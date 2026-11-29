@@ -1,6 +1,10 @@
 # Staging deployment on beautyboxmarket.com (DR-044)
 
-## What is deployed — 23 November 2026
+## What is deployed — 29 November 2026
+
+PRs #18, #19, #20 and #21 were merged on 29 November. After PR #21's merge (`8cf0e36`, real offers, DR-073 and DR-074) both `beautyboxmarket.com` and `staging.beautyboxmarket.com` answered with `X-Beautybox-Revision: 8cf0e36…` (checked at 16:42 UTC). The wall held: staging showed "Launching soon" without the access code, `/shop` on the main domain went back to the wall, the API answered 401, and `/staff/offers` went to staff sign-in. The founder confirmed on 29 November that the deployment is live on the staging site. Migration `20261130000000_offers`, the demo offers and the 57 real season offers were applied before the merge (see "Real offers on staging" below).
+
+## Earlier deployment — 23 November 2026
 
 PRs #6, #8, #7 and #9 were merged on 16, 16, 18 and 23 November. Each merge to `main` deployed, and on 23 November `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered with `X-Beautybox-Revision: 3986f28…` (PR #9's merge). The wall held: both hosts showed "Launching soon", `/shop` showed the wall, and the API answered 401 without the access code. Pages behind the code were not opened in that check.
 
