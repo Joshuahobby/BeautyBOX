@@ -29,3 +29,14 @@ After merging through the authenticated repository owner, confirm the merge SHA'
 ## Readiness follow-up
 
 The readiness PR preserves this homepage update and the approved carousel, menus, product/cart journey and business decisions. It adds responsive copies of the existing artwork without replacing originals or real SKU photographs, plus loading/read recovery. Current measurements, verification and direct PNG previews are in [READINESS-IMPROVEMENTS.md](READINESS-IMPROVEMENTS.md). Existing Vercel PR preview automation is observed; no hosted configuration/data change or public launch is authorized.
+
+## Marketplace homepage, Part A — 29 November 2026
+
+Built on branch `design/marketplace-homepage` from `main` at `56c00a3`, from the reviewed design in [design-explorations/marketplace-homepage](design-explorations/marketplace-homepage/HANDOFF.md) (DR-065 to DR-069).
+
+- **Header.** A dark top bar (shop line, Help, Delivery & returns). A sticky row with the "BeautyBOX" wordmark, search with a Search button, a "Delivery in Kigali · Fee shown before you pay" link and a Cart button that shows the item count and subtotal. At 1024 px and wider, a department row (Shop all, stocked departments, Under RWF 10,000) with mega menus: Shop by type, Brands, Quick picks and a featured product, all from the stocked shelf, with no counts. 1024–1299 px use short labels and drop Shop all so the row fits. Below 1024 px a Categories button opens a side panel; phones get a delivery line under the header.
+- **Cart panel.** The header cart opens a side panel with steppers and totals, "Go to checkout" and "View full cart". Anything that needs attention sends the shopper to `/cart`.
+- **Hero.** The three existing features on coloured panels with a photograph, playing every 8 seconds with the pause rules in DR-066. Beside it: a Featured product (the existing editorial order) with Add to cart, and an Under RWF 10,000 tile (hidden at 900 px and below).
+- **Sections.** Shop by category (round tiles). On the shelf now. A delivery fee band linking to Delivery & returns, showing the configured delivery promise when Settings has one. Under RWF 10,000 (6, 4 or 2×2, with See all N). Top brands. How ordering works (4 steps). Good to know (the existing five questions). A new burgundy footer.
+- **Removed from the homepage:** the "everyday edit", "Find your own rhythm" and "About" sections and the old assurance row. The About page, help centre and FAQ copy are unchanged.
+- No sideways scrolling at any width from 320 to 1920 px.

@@ -1,14 +1,16 @@
 import { expect, test } from "./fixtures";
 import { addSimpleToCart, expectNoHorizontalScroll } from "./helpers";
 
-test("feature carousel changes the collection and CTA without automatic movement", async ({
+test("feature carousel dots change the collection and CTA", async ({
   page,
 }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "for every day.",
   );
-  await page.getByRole("button", { name: "Next feature", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Show feature 2", exact: true })
+    .click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "all your own.",
   );
@@ -16,7 +18,7 @@ test("feature carousel changes the collection and CTA without automatic movement
     page.getByRole("link", { name: "Explore makeup", exact: true }),
   ).toHaveAttribute("href", "/shop?category=makeup");
   await page
-    .getByRole("button", { name: "Previous feature", exact: true })
+    .getByRole("button", { name: "Show feature 1", exact: true })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText(
     "for every day.",
@@ -40,7 +42,8 @@ test("department mega menu supports keyboard dismissal and real category navigat
   const trigger = page
     .getByRole("navigation", { name: "Shop departments" })
     .getByRole("button", { name: "Skincare", exact: true });
-  await trigger.click();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(
     page.getByRole("link", { name: "Cleansers", exact: true }),
@@ -48,7 +51,7 @@ test("department mega menu supports keyboard dismissal and real category navigat
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await trigger.click();
+  await page.keyboard.press("Enter");
   await page.getByRole("link", { name: "Cleansers", exact: true }).click();
   await expect(page).toHaveURL(/category=cleansers/);
   await expect(
@@ -116,7 +119,8 @@ test("homepage budget discovery uses the real catalog price filter", async ({
 }) => {
   await page.goto("/");
   await page
-    .getByRole("link", { name: "Explore the finds", exact: true })
+    .getByRole("region", { name: "Under RWF 10,000" })
+    .getByRole("link", { name: /^See all \d+/ })
     .click();
   await expect(page).toHaveURL(/maxPriceRwf=10000/);
   const cards = page
@@ -133,26 +137,25 @@ test("campaign artwork and the four featured demo product images load", async ({
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
     const edit = page.getByRole("list", {
-      name: "The everyday edit",
+      name: "On the shelf now",
       exact: true,
     });
-    await expect(edit.locator("img")).toHaveCount(4);
+    const featured = edit.getByRole("listitem").locator("img");
+    await expect(featured.nth(3)).toBeVisible();
     await edit.scrollIntoViewIfNeeded();
     await expect
       .poll(() =>
-        edit
-          .locator("img")
-          .evaluateAll((images) =>
-            images.every(
-              (image) => (image as HTMLImageElement).naturalWidth > 0,
-            ),
-          ),
+        featured.evaluateAll((images) =>
+          images
+            .slice(0, 4)
+            .every((image) => (image as HTMLImageElement).naturalWidth > 0),
+        ),
       )
       .toBe(true);
     await expect
       .poll(() =>
         page
-          .getByRole("img", { name: /emerald jar/ })
+          .getByRole("img", { name: /Beauty campaign portrait/ })
           .evaluate((img) => (img as HTMLImageElement).naturalWidth),
       )
       .toBeGreaterThan(0);
@@ -180,17 +183,9 @@ test("hero copy stays clear of campaign art and search stays usable across table
       await hero
         .getByRole("button", { name: "Show feature " + slide, exact: true })
         .click();
-      const art = (await hero.locator("img").first().boundingBox())!;
+      const art = (await hero.locator("img[data-active]").boundingBox())!;
       const body = (await hero.locator("h1 + p").boundingBox())!;
       const action = (await hero.getByRole("link").boundingBox())!;
-      const intro = (await hero
-        .getByText("From our shop in Kigali", { exact: true })
-        .boundingBox())!;
-      const highlight = (await hero.locator("h1 span").first().boundingBox())!;
-      expect(
-        intro.y + intro.height,
-        `intro at ${width}px / slide ${slide}`,
-      ).toBeLessThanOrEqual(highlight.y);
       const spans = await hero
         .locator("h1 span")
         .evaluateAll((nodes) =>

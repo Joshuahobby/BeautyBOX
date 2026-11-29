@@ -1,5 +1,11 @@
 # Implementation progress
 
+## Marketplace homepage, Part A — 29 November 2026
+
+Branch `design/marketplace-homepage`, from `main` at `56c00a3`. The founder approved building Part A of the 28 November 2026 marketplace homepage design (DR-065): a new shop header with a top bar, a delivery link, the cart side panel (DR-067) and a department row with mega menus, which becomes a Categories side panel below 1024 px. The homepage gets an automatic hero slideshow (DR-066) with Featured and Under RWF 10,000 tiles; Shop by category; On the shelf now (department tabs, an Under RWF 10,000 chip, sort, 12 products or 8 on phones, then Show all); a delivery fee band; Under RWF 10,000; Top brands; How ordering works; Good to know; and a new footer. The wordmark reads "BeautyBOX" (DR-068) and the existing tokens stay (DR-069). There is no schema, migration, API or settings change. The design handoff is in `docs/design-explorations/marketplace-homepage/`.
+
+**Not in Part A:** offers and campaigns, promo codes, gift boxes, bundles and the box builder, gift guides, merchandising (Product of the week, Bestsellers), Made in Rwanda, the seasonal hero tile and French. Each needs a founder decision and, for most, new data. The braiding-hair picker waits for real braiding-hair stock. Verification and what was not run are in `docs/TEST-EVIDENCE.md`. Merging deploys staging, so the founder reviews the branch first.
+
 ## Bulk supplier catalogue preparation — 26 November 2026
 
 The founder authorized a reusable bulk-import workflow, confirmed that Her Majesty permits BeautyBOX to copy/host its website photographs, and approved a **staging-only** deployment after checks pass. In isolated branch `feat/bulk-catalog-import-owner`, the staff bulk page now preflights a local JSON manifest and owned-storage photo uploads, creates audited product drafts, and stops on conflicting existing slugs/SKUs. The private intake folder outside Git contains 43 products, 103 proposed options and 43 local photos; after holding the already-existing Ice Roller draft, 34 products pass draft eligibility and nine remain held (the original eight discrepancies plus Ice Roller). This is **not** a claim of supplier-origin SKUs, independently counted shelf stock, reviewed packaging copy, publication, demo withdrawal or a hosted bulk import. `docs/CATALOG-BULK-IMPORT.md` records the sequence.

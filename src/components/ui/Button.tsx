@@ -64,9 +64,14 @@ export function ButtonLink({
   full,
   children,
   className,
-}: Common & { href: string }) {
+  onClick,
+}: Common & { href: string; onClick?: () => void }) {
   return (
-    <Link href={href} className={classes({ variant, full, className })}>
+    <Link
+      href={href}
+      className={classes({ variant, full, className })}
+      onClick={onClick}
+    >
       {children}
     </Link>
   );

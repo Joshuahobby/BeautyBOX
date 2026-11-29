@@ -44,3 +44,7 @@ The Signature, Rare Boutique, Beauties Colour and Coral Discovery studies were s
 ### Catalogue homepage reference
 
 ![Coral Discovery homepage mockup](images/08-Coral-Discovery.png)
+
+## Marketplace homepage design (28 November 2026)
+
+[`marketplace-homepage/HANDOFF.md`](marketplace-homepage/HANDOFF.md) is the design handoff for the marketplace homepage, with full-page screenshots at 1440, 1024, 768 and 390 px and the design source. Part A is implemented (DR-065 to DR-069); Part B awaits founder decisions.

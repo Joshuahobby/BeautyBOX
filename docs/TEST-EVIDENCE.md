@@ -1,5 +1,14 @@
 # Test evidence
 
+## Marketplace homepage, Part A — 29 November 2026
+
+- Source: `main` at `56c00a3` plus the uncommitted homepage work on branch `design/marketplace-homepage` (DR-065 to DR-069). Run in a Linux cloud container with Node 22.23.5, PostgreSQL 16.15 (`PG_BIN=/usr/lib/postgresql/16/bin npm run setup:local`, synthetic seed only) and Chromium 158 from `/opt/pw-browsers`.
+- `npm run verify` passed: token, contract and image checks, generated types, `tsc`, ESLint on the whole repository (including the CSP rule against inline `style`), and **239/239 unit tests**.
+- Browser suite (`npx playwright test --trace off`, production build on port 3100 against the test database): **82 passed, 0 failed**. That includes the new `tests/e2e/marketplace-homepage.spec.ts` (8 tests): no sideways scroll at 320–1920 px; the department row on one line at 1024–1299 px and replaced by the Categories button at 1023 px; the Categories panel (focus, Escape, navigation); mega menus by hover, keyboard and mouse click; the shelf (12 cards, 8 on phones, Show all, tabs, Under RWF 10,000 chip, sorting); hero autoplay with a fake clock (8 s, paused while hovered or paused); no autoplay with reduced motion; and the cart panel (add, Escape returns focus, Go to checkout reaches "Who is receiving?"). Existing tests updated for the new markup: `storefront-rebuild`, `readiness`, `storefront-content`, `detail-audit`. The axe checks in those files pass at their widths.
+- `npm run test:integration`: **197 passed, 1 failed, 6 skipped**. The failure is `contract.test.ts` › "covers every implemented operation": `expected [ 'POST /staff/products/bulk-action' ] to deeply equal []`. It is already on `main`: CC-26 (`e492dc2`) added that operation to the contract without a conformance case, and this branch changes nothing under `tests/integration`, `docs/api`, `scripts/contract` or `src/app/api`. It is not fixed here.
+- Screens were checked by eye at 1440, 1024, 768 and 390 px on the local dev server.
+- Not run: `npm run build` separately (the browser suite does its own production build), any push, pull request, GitHub Quality run, staging deployment or hosted check. GitHub refused this session push access to the repository, so the GitHub Quality run on the pull request will be the CI evidence.
+
 ## Bulk importer review outcomes and final verification — 26 November 2026
 
 - Two independent read-only reviews examined the server finalize path. The first (`deleg_50c138b5`) reported a possible orphaned private derivative when a concurrent finalize or a crash landed between the storage write and the database update; finalize was then changed to reserve one immutable key (`products/<uploadId>.webp`) in the database **before** the private write and to converge concurrent or retrying finalizers on the already-stored object.
