@@ -1,0 +1,470 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { BEST, BUNDLES, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
+import { businessContact } from "@/content/beautybox";
+import { firstVariant, offerPrice, rwf, type CampaignState, type MarketItem } from "@/lib/marketplace";
+import theme from "@/components/market/theme.module.css";
+import { useCartAdd } from "./cart";
+import { Dot, ProductTile } from "./ProductTile";
+import styles from "./home.module.css";
+
+const byIdIn = (items: MarketItem[]) => (id: string) => items.find((i) => i.id === id);
+
+/** Bundle & save. Bundle prices are display-only: "Add bundle" adds the three products at
+ * their regular prices until bundle pricing exists. */
+export function Bundles({ items }: { items: MarketItem[] }) {
+  const { add, busy, error } = useCartAdd();
+  const [inCart, setInCart] = useState<string[]>([]);
+  const [all, setAll] = useState(false);
+  const byId = byIdIn(items);
+  const bundles = BUNDLES.map((b) => {
+    const list = b.ids.map(byId).filter((x): x is MarketItem => Boolean(x));
+    const sum = list.reduce((a, p) => a + p.price, 0);
+    return { b, list, sum, price: Math.floor((sum * (1 - b.off / 100)) / 500) * 500 };
+  }).filter((x) => x.list.length === x.b.ids.length);
+  if (!bundles.length) return null;
+  return (
+    <section id="mk-bundles" className={styles.section} aria-labelledby="mk-bundles-t">
+      <div className={styles.head + " " + styles.headGap}>
+        <div className={styles.stack6}>
+          <h2 id="mk-bundles-t" className={styles.h2}>
+            Bundle &amp; save
+          </h2>
+          <p className={styles.sub}>Sets that work together, priced lower than buying each one.</p>
+        </div>
+      </div>
+      <div className={styles.grid4 + " " + styles.bundleGrid + (all ? " " + styles.all : "")}>
+        {bundles.map(({ b, list, sum, price }) => {
+          const on = inCart.includes(b.id);
+          return (
+            <article key={b.id} className={styles.boxCard}>
+              <div className={styles.bundleThumbs + " " + theme[b.tint]} aria-hidden="true">
+                {list.map((p) =>
+                  p.img ? (
+                    <img key={p.id} src={p.img} alt="" width={140} height={140} loading="lazy" className={theme[p.tint]} />
+                  ) : null,
+                )}
+              </div>
+              <div className={styles.boxBody}>
+                <h3 className={styles.boxTitle}>{b.name}</h3>
+                <p className={styles.boxInside}>{list.map((p) => p.name).join(" + ")}</p>
+                <span className={styles.bundlePrice}>
+                  <span className="tabular">{rwf(price)}</span>
+                  <span className={styles.srOnly}>Bought separately</span>
+                  <s>{rwf(sum)}</s>
+                </span>
+                <span className={styles.save}>Save {rwf(sum - price)}</span>
+                <button
+                  type="button"
+                  className={styles.bundleBtn + (on ? " " + styles.bundleBtnOn : "")}
+                  aria-label={(on ? "In cart, add another" : "Add bundle") + ": " + b.name + ", " + rwf(price)}
+                  disabled={busy}
+                  onClick={async () => {
+                    const ids = list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
+                    if (await add(ids, b.name + " bundle")) setInCart((c) => [...c, b.id]);
+                  }}
+                >
+                  {on ? "✓ In cart · add another" : "Add bundle"}
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      <div className={styles.xsOnly + " " + styles.center}>
+        <button type="button" className={styles.outlineBtn} onClick={() => setAll(!all)}>
+          {all ? "Show fewer bundles" : "Show all " + bundles.length + " bundles"}
+        </button>
+      </div>
+      {error ? (
+        <p role="alert" className={styles.cardError}>
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+export function Collections({ onPick }: { onPick: (c: CollectionId) => void }) {
+  return (
+    <section className={styles.sectionL + " " + styles.collSection} aria-labelledby="mk-coll-t">
+      <h2 id="mk-coll-t" className={styles.h2}>
+        Collections
+      </h2>
+      <div className={styles.coll}>
+        <a href="#mk-shelf" className={styles.collTile + " " + styles.collMen} onClick={() => onPick("men")}>
+          <img src="/images/marketplace/p-beard.webp" alt="Beard oil" width={300} height={200} loading="lazy" />
+          <span className={styles.collText}>
+            <span className={styles.collTitle}>Men’s Grooming</span>
+            <span className={styles.collDesc}>Beard, skin and hair care →</span>
+          </span>
+        </a>
+        <a href="#mk-shelf" className={styles.collTile + " " + styles.collPro} onClick={() => onPick("pro")}>
+          <img src="/images/marketplace/p-comb.webp" alt="Detangling comb" width={300} height={200} loading="lazy" />
+          <span className={styles.collText}>
+            <span className={styles.collTitle}>Professional Essentials</span>
+            <span className={styles.collDesc}>Supplies for stylists and nail techs →</span>
+          </span>
+        </a>
+      </div>
+    </section>
+  );
+}
+
+/** The design's fee check. There is no public fee quote yet, so it explains that the exact
+ * fee is shown at checkout once the pin is confirmed, and links to how delivery works. */
+export function FeeBand() {
+  const [area, setArea] = useState<string | null>(null);
+  return (
+    <section id="mk-fee" className={styles.sectionL} aria-label="Delivery">
+      <div className={styles.feeBox}>
+        <div className={styles.feeText}>
+          <span className={styles.feeTitle}>See your delivery fee before you pay.</span>
+          <span>Drop your pin — we deliver from our Kigali shop to selected areas.</span>
+        </div>
+        <form
+          className={styles.feeForm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const input = e.currentTarget.elements.namedItem("area") as HTMLInputElement | null;
+            setArea((input?.value ?? "").trim());
+          }}
+        >
+          <label htmlFor="mk-area" className={styles.srOnly}>
+            Your street or neighbourhood
+          </label>
+          <input id="mk-area" name="area" type="text" placeholder="e.g. Kimihurura, KG 7 Ave" />
+          <button type="submit" className={styles.feeBtn}>
+            Check fee
+          </button>
+          <p role="status" className={styles.feeStatus}>
+            {area === null ? null : area ? (
+              <>
+                <strong>Delivery to {area}: </strong>
+                <span>
+                  your exact fee is set by road distance from our shop and shown at checkout, once you confirm your
+                  pin and before you pay. <Link href="/help/delivery-returns">How delivery works</Link>
+                </span>
+              </>
+            ) : (
+              <strong>Type your street or neighbourhood first.</strong>
+            )}
+          </p>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+export function BudgetRail({
+  items,
+  state,
+  onSeeAll,
+}: {
+  items: MarketItem[];
+  state: CampaignState;
+  onSeeAll: () => void;
+}) {
+  const under = items.filter((p) => offerPrice(state, p) <= 10000);
+  const rail = under.filter((p) => !p.local).sort((a, b) => offerPrice(state, a) - offerPrice(state, b));
+  if (!rail.length) return null;
+  return (
+    <section id="mk-budget" className={styles.sectionL} aria-labelledby="mk-budget-t">
+      <div className={styles.head}>
+        <h2 id="mk-budget-t" className={styles.h2}>
+          Under RWF 10,000
+        </h2>
+        <a href="#mk-shelf" className={styles.underline} onClick={onSeeAll}>
+          See all {under.length} ↗
+        </a>
+      </div>
+      <ul id="mk-budget-rail" className={styles.cardGrid + " " + styles.budgetGrid} aria-label="Under RWF 10,000">
+        {rail.map((p) => (
+          <li key={p.id}>
+            <ProductTile item={p} state={state} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Braiding hair: colour and length pick the real variant (DEMO-MK-07-C*-L*). */
+export function Braids({ items }: { items: MarketItem[] }) {
+  const { add, busy, error } = useCartAdd();
+  const [shade, setShade] = useState(1);
+  const [length, setLength] = useState(1);
+  const [added, setAdded] = useState(false);
+  const hair = items.find((i) => i.id === "braidhair");
+  const colour = HAIR_SHADES[shade]!;
+  const len = HAIR_LENGTHS[length]!;
+  const variant = hair?.variants.find((v) => v.colour === colour.name && v.length === len);
+  return (
+    <section id="mk-braids" className={styles.sectionL} aria-labelledby="mk-braids-t">
+      <div className={styles.braidBox}>
+        <div className={styles.braidPort}>
+          <img src="/images/marketplace/portrait-braids.webp" alt="Woman with long box braids" width={400} height={480} loading="lazy" />
+        </div>
+        <div className={styles.braidMain}>
+          <h2 id="mk-braids-t" className={styles.braidTitle}>
+            Braiding hair, in your colour.
+          </h2>
+          <p className={styles.braidLead}>
+            Pre-stretched and ready to braid. Pick a colour and length — we only show what’s in stock.
+          </p>
+          <div className={styles.optGroup}>
+            <span className={styles.optLabel}>
+              Colour: <span>{colour.name}</span>
+            </span>
+            <div role="radiogroup" aria-label="Colour" className={styles.optRow}>
+              {HAIR_SHADES.map((s, i) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  role="radio"
+                  aria-checked={i === shade}
+                  aria-label={s.name}
+                  className={styles.shadeBtn}
+                  onClick={() => {
+                    setShade(i);
+                    setAdded(false);
+                  }}
+                >
+                  <Dot hex={s.hex} size={36} ring={i === shade ? "selected" : "plain"} />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={styles.optGroup}>
+            <span className={styles.optLabel}>Length</span>
+            <div role="radiogroup" aria-label="Length" className={styles.optRow}>
+              {HAIR_LENGTHS.map((l, i) => (
+                <button
+                  key={l}
+                  type="button"
+                  role="radio"
+                  aria-checked={i === length}
+                  className={styles.lengthBtn}
+                  onClick={() => {
+                    setLength(i);
+                    setAdded(false);
+                  }}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className={styles.braidBuy}>
+            <span className={styles.braidPrice}>
+              {rwf(variant?.priceRwf ?? hair?.price ?? 3500)} <span>/ pack</span>
+            </span>
+            <button
+              type="button"
+              className={styles.deepBtn}
+              disabled={busy || !variant?.available}
+              onClick={async () => {
+                if (variant && (await add([variant.id], "Braiding hair, " + colour.name + ", " + len))) setAdded(true);
+              }}
+            >
+              {added ? "✓ Added" : variant?.available === false ? "Out of stock" : "Add to cart"}
+            </button>
+          </div>
+          {error ? (
+            <p role="alert" className={styles.cardError}>
+              {error}
+            </p>
+          ) : null}
+        </div>
+        <div className={styles.braidPrev}>
+          <img
+            src={colour.img}
+            alt={"Braiding hair pack in " + colour.name.replace(/^[^·]*· /, "") + ", " + len.replace('"', " inch")}
+            width={300}
+            height={400}
+            loading="lazy"
+          />
+          <span aria-live="polite" className={styles.braidCaption}>
+            {colour.name} · {len}
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function Local({
+  items,
+  state,
+  onShop,
+}: {
+  items: MarketItem[];
+  state: CampaignState;
+  onShop: () => void;
+}) {
+  const local = items.filter((p) => p.local);
+  if (!local.length) return null;
+  return (
+    <section id="mk-local" className={styles.sectionL} aria-labelledby="mk-local-t">
+      <div className={styles.localBox}>
+        <div className={styles.localText}>
+          <h2 id="mk-local-t" className={styles.localTitle}>
+            Made in Rwanda
+          </h2>
+          <p>Beauty and body care from local makers — stocked and delivered with everything else.</p>
+          <a href="#mk-shelf" className={styles.deepLink} onClick={onShop}>
+            Shop local ↗
+          </a>
+        </div>
+        <ul className={styles.localGrid} aria-label="Made in Rwanda">
+          {local.map((p) => (
+            <li key={p.id}>
+              <ProductTile item={p} state={state} hideBadge />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+export function Brands({ items }: { items: MarketItem[] }) {
+  const score = (brand: string) =>
+    items
+      .filter((p) => p.brand === brand)
+      .reduce((a, p) => {
+        const r = BEST.indexOf(p.id);
+        return a + (r < 0 ? 0 : 10 - r);
+      }, 0);
+  const brands: string[] = [];
+  for (const p of items) if (!brands.includes(p.brand)) brands.push(p.brand);
+  // The design lists named brands by bestseller score, then the two synthetic makers.
+  const synthetic = ["Sample Studio", "Sample Makers Kigali"];
+  const named = brands.filter((b) => !synthetic.includes(b)).sort((a, b) => score(b) - score(a));
+  const list = [...named, ...synthetic.filter((b) => brands.includes(b))];
+  if (!list.length) return null;
+  return (
+    <section className={styles.sectionXL} aria-labelledby="mk-brands-t">
+      <h2 id="mk-brands-t" className={styles.h2 + " " + styles.brandsH}>
+        Top brands
+      </h2>
+      <div className={styles.brandGrid}>
+        {list.map((b) => (
+          <Link key={b} href={"/shop?brand=" + encodeURIComponent(b)}>
+            <span className={styles.brandName}>{b}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const STEPS = [
+  { t: "Fill your cart", b: "Everything ships together from our Kigali shop." },
+  { t: "Drop your pin", b: "See the delivery fee and full total first." },
+  { t: "Pay on your phone", b: "Approve the MTN MoMo or Airtel Money prompt." },
+  { t: "Track it", b: "With the private order link we send you." },
+];
+
+/** How ordering works, and the design's "Where's my order?" form. Orders open from their
+ * private link (there is no lookup by order number), so the form says where to find it. */
+export function Help() {
+  const [result, setResult] = useState<{ order: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <section id="mk-help" className={styles.sectionXL} aria-labelledby="mk-how-t">
+      <div className={styles.helpBox}>
+        <div className={styles.how}>
+          <h2 id="mk-how-t" className={styles.h2}>
+            How ordering works
+          </h2>
+          <ol className={styles.steps}>
+            {STEPS.map((s, i) => (
+              <li key={s.t}>
+                <span className={styles.stepNo} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className={styles.stepT}>{s.t}</span>
+                <span className={styles.stepB}>{s.b}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <form
+          className={styles.track}
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = e.currentTarget.elements;
+            const order = ((f.namedItem("order") as HTMLInputElement).value ?? "").trim();
+            const phone = ((f.namedItem("phone") as HTMLInputElement).value ?? "").trim();
+            if (!order || !phone) {
+              setResult(null);
+              setErr(
+                !order && !phone
+                  ? "Enter your order number and the phone you paid with."
+                  : !order
+                    ? "Enter your order number."
+                    : "Enter the phone you paid with.",
+              );
+              (f.namedItem(!order ? "order" : "phone") as HTMLInputElement).focus();
+              return;
+            }
+            setErr(null);
+            setResult({ order: order.toUpperCase() });
+          }}
+        >
+          <h3>Where’s my order?</h3>
+          <label htmlFor="mk-order">Order number</label>
+          <input id="mk-order" name="order" type="text" placeholder="BB-000000" />
+          <label htmlFor="mk-phone">Phone you paid with</label>
+          <input id="mk-phone" name="phone" type="tel" placeholder="07X XXX XXXX" />
+          <button type="submit">Track order</button>
+          <div role="status">
+            {err ? <p className={styles.trackErr}>{err}</p> : null}
+            {result ? (
+              <div className={styles.trackResult}>
+                <strong>Order {result.order}</strong>
+                <span>
+                  Open the private order link from your order message to see its live status. For security we don’t show
+                  orders by number here.
+                </span>
+                <Link href="/help">Get help with an order</Link>
+              </div>
+            ) : null}
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}
+
+export function Faq({ open, setOpen }: { open: number; setOpen: (i: number) => void }) {
+  return (
+    <section id="mk-faq" className={styles.faq} aria-labelledby="mk-faq-t">
+      <div className={styles.faqIntro}>
+        <h2 id="mk-faq-t" className={styles.h2}>
+          Good to know
+        </h2>
+        <p>
+          Still stuck? Call {businessContact.phone}, {businessContact.hours}.
+        </p>
+      </div>
+      <div className={styles.faqList}>
+        {FAQS.map((f, i) => (
+          <div key={f.q} className={styles.faqItem}>
+            <h3>
+              <button type="button" aria-expanded={open === i} onClick={() => setOpen(open === i ? -1 : i)}>
+                <span>{f.q}</span>
+                <span aria-hidden="true">{open === i ? "−" : "+"}</span>
+              </button>
+            </h3>
+            {open === i ? <p>{f.a}</p> : null}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

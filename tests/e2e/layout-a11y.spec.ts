@@ -163,6 +163,10 @@ test("shade selection and add to cart work with the keyboard alone", async ({
     .getByRole("button", { name: "Use " + chosen, exact: true })
     .focus();
   await page.keyboard.press("Enter");
+  // Focus returns to the button that opened the dialog.
+  await expect(
+    page.getByRole("button", { name: /^Change shade/ }),
+  ).toBeFocused();
   // Tab forward (the disabled decrease button is skipped) until the add button has focus.
   let focused = "";
   for (let i = 0; i < 6 && !focused.includes("Add to cart"); i++) {

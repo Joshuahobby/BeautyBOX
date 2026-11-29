@@ -1,36 +1,38 @@
 import { CartProvider } from "@/components/cart/CartProvider";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
+import theme from "@/components/market/theme.module.css";
+import { campaignState } from "@/lib/marketplace";
+import { buildNav, type MarketNav } from "@/lib/market-nav";
 import { messages } from "@/messages";
-import {
-  buildMenu,
-  loadStorefront,
-  type StorefrontMenu,
-} from "@/modules/catalog/storefront";
+import { loadMarket, requestNow } from "@/modules/catalog/storefront";
 import { serverEnv } from "@/server/env";
 
 export const dynamic = "force-dynamic";
 
-// Storefront chrome: demo notice (never in production), top bar and shop header with the
-// stocked departments, guest cart context and the footer.
+// Storefront chrome of the marketplace design (DR-070): demo notice (never in production),
+// campaign top bar, shop header with its category row, guest cart context and the footer.
+// The campaign theme (Kigali calendar) colours the top bar and offer badges on every page.
 export default async function ShopLayout({ children }: { children: React.ReactNode }) {
   const env = serverEnv();
   const showDemo = env.APP_ENV !== "production" || env.DEMO_CATALOG_VISIBLE;
-  const menu: StorefrontMenu = await loadStorefront()
-    .then(({ categories, products }) => buildMenu(categories, products))
-    .catch(() => ({ departments: [] }));
+  const state = campaignState(requestNow());
+  const items = await loadMarket().catch(() => []);
+  const nav: MarketNav = buildNav(items, state);
   return (
-    <CartProvider>
-      <span id="top" />
-      <a href="#main" className="skip-link">
-        {messages.nav.skipToContent}
-      </a>
-      {showDemo ? <DemoBanner /> : null}
-      <SiteHeader menu={menu} />
-      <main id="main" tabIndex={-1}>
-        {children}
-      </main>
-      <SiteFooter menu={menu} />
-    </CartProvider>
+    <div className={theme.theme + (state.theme ? " " + theme[state.theme] : "")}>
+      <CartProvider>
+        <span id="top" />
+        <a href="#main" className="skip-link">
+          {messages.nav.skipToContent}
+        </a>
+        {showDemo ? <DemoBanner /> : null}
+        <SiteHeader nav={nav} topLong={state.topLong} topShort={state.topShort} />
+        <main id="main" tabIndex={-1}>
+          {children}
+        </main>
+        <SiteFooter />
+      </CartProvider>
+    </div>
   );
 }

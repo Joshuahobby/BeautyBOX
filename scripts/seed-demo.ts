@@ -6,6 +6,7 @@
 import { db } from "@/server/db";
 import { assertFixturesAllowed, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { createDemoCategories, createSyntheticProducts } from "@/modules/dev/synthetic-catalog";
+import { ensureDesignCatalog } from "@/modules/dev/design-catalog";
 
 const REFERENCE_NOTE =
   "Design reference product used to demonstrate the shopping journey. A verified description, usage and label information will replace this text before any real listing is published.";
@@ -13,6 +14,15 @@ const REFERENCE_NOTE =
 async function main() {
   await assertFixturesAllowed();
   if ((await db().seller.count()) > 0) {
+    // An existing demo database still gets anything new in the marketplace design catalogue
+    // (DR-070); nothing already there is changed.
+    const current = await db().settingsVersion.findFirst({ orderBy: { version: "desc" } });
+    if (current) {
+      const location = await db().dispatchLocation.findUniqueOrThrow({ where: { id: current.activeLocationId } });
+      const added = await ensureDesignCatalog({ sellerId: location.sellerId, locationId: location.id });
+      console.log(`[seed] demo data already present; added ${added.categoriesAdded} categories and ${added.productsAdded} design products`);
+      return;
+    }
     console.log("[seed] demo data already present; run `npm run setup:local -- --reset` to start from empty");
     return;
   }
@@ -78,6 +88,8 @@ async function main() {
   });
 
   await createSyntheticProducts(base);
+  // The marketplace design's 27 products (DR-070), so the homepage matches the design.
+  await ensureDesignCatalog(base);
   console.log(`[seed] demo catalog ready: ${await db().product.count()} products, ${await db().variant.count()} variants`);
 }
 

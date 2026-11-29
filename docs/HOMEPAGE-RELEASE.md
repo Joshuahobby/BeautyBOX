@@ -30,6 +30,24 @@ After merging through the authenticated repository owner, confirm the merge SHA'
 
 The readiness PR preserves this homepage update and the approved carousel, menus, product/cart journey and business decisions. It adds responsive copies of the existing artwork without replacing originals or real SKU photographs, plus loading/read recovery. Current measurements, verification and direct PNG previews are in [READINESS-IMPROVEMENTS.md](READINESS-IMPROVEMENTS.md). Existing Vercel PR preview automation is observed; no hosted configuration/data change or public launch is authorized.
 
+## Marketplace homepage, made identical to the design — 29 November 2026
+
+Built on branch `design/marketplace-homepage-v2` from `main` at `fd66fd5` (DR-070 to DR-072), after the founder found Part A "totally different" from the design. Source: the founder's design file `Marketplace.dc.html` (the same file as [design-explorations/marketplace-homepage/reference](design-explorations/marketplace-homepage/reference/Marketplace.dc.html)) and its photographs.
+
+- **Whole site:** the design's colours (tokens v1.2), DM Sans text, Bodoni Moda display, Inter 700 wordmark, 1,320 px content width (1,520 px from 1,680 px), coral focus ring and "normal" line height in the shop chrome. Other pages keep their layouts with the new type and colours.
+- **Header and footer** as designed: campaign top bar with Track order, Help and EN | FR; logo, pill search, "Deliver to · Drop your pin", cart with count and total; the category row Offers · Gifts · Shop all · eight departments · Made in Rwanda, each with the design's mega menu; the phone "Deliver to" row and Categories drawer; the burgundy footer with "Visit or call us" (founder contact details), Shop, Help and BeautyBOX links.
+- **Homepage sections**, in the design's order: campaign hero slider with product of the week and a gift-box or bundle tile; Shop by category; the campaign offers band (countdown, terms, 12 Days calendar); On the shelf now (tabs, filters, sort, 12 or 8 cards with tints, badges, offer prices, inline shade picker and in-cart stepper); The Season to Glow with gift boxes, Build your own BeautyBOX and gift guides; Bundle & save; Collections; the delivery-fee band; Under RWF 10,000; Braiding hair, in your colour; Made in Rwanda; Top brands; How ordering works with "Where's my order?"; Good to know.
+- **Campaign calendar (Kigali time):** Black Friday Weekend 27–30 Nov, 12 Days of Beauty 1–12 Dec, Christmas Beauty Gifts 13–24 Dec, New Year Glow 25–31 Dec, New Year, New Routine 1–10 Jan, Weekend Beauty Deals on other Fridays to Sundays. The offer percentages are the design's SAMPLE values in `src/content/marketplace.ts`.
+- **Demo fallbacks (DR-071), to make real in later pull requests:** offer and bundle prices are display-only and the cart charges regular prices; bundles, gift boxes, the builder and "full look" add each product separately; the fee check and "Where's my order?" explain the checkout fee and the private order link; promo codes and French are "not available yet". The design's social links are left out until real addresses exist.
+- **Small, deliberate differences from the design:**
+  - Between 641 and 767 px the header's "Search" text button is hidden so the field stays usable. Enter still searches.
+  - The braiding-hair card says "Choose colour", because it needs a colour and length.
+  - Button names spoken by screen readers start with their visible text, for example "Add to cart: Makeup Bag".
+  - The cart lists a bundle's or box's products separately.
+  - Department links go to the shop's category pages. The design filtered the homepage shelf instead.
+- **Products (DR-072):** the design's 27 products as synthetic `demo-` products with the design's photographs, added by `scripts/seed-demo.ts` (also to an existing local database) and `scripts/seed-staging.ts`.
+- **Before merging, staging needs the new products.** From a checkout of this branch, with the founder's staging settings file: `npx tsx --conditions=react-server --env-file=.env.staging.local scripts/seed-staging.ts`. It only adds missing categories and `demo-` products and changes nothing else. Without it, staging shows the new look with whichever design products exist, and leaves out sections whose products are missing.
+
 ## Marketplace homepage, Part A — 29 November 2026
 
 Built on branch `design/marketplace-homepage` from `main` at `56c00a3`, from the reviewed design in [design-explorations/marketplace-homepage](design-explorations/marketplace-homepage/HANDOFF.md) (DR-065 to DR-069).

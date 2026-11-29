@@ -1,22 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowUpRight, ChevronRight, Menu, ShoppingBag, X } from "lucide-react";
 import { useCart } from "@/components/cart/CartProvider";
 import { CartPanel } from "@/components/cart/CartPanel";
 import { formatRwf } from "@/modules/shared/money";
-import { format, messages } from "@/messages";
-import type {
-  MenuDepartment,
-  StorefrontMenu,
-} from "@/modules/catalog/storefront";
+import type { MarketNav, NavEntry, NavRow } from "@/lib/market-nav";
+import theme from "@/components/market/theme.module.css";
 import styles from "./Layout.module.css";
 
-/** Closes an overlay when the route changes. (Query-only changes are covered by the
- * links' own click handlers and by closing on form submits; reading the query here
- * would make the whole shop chrome suspend on every query change.) */
+/** Closes an overlay when the route changes. */
 function useCloseOnNavigation(close: () => void) {
   const pathname = usePathname();
   const [last, setLast] = useState(pathname);
@@ -24,174 +18,6 @@ function useCloseOnNavigation(close: () => void) {
     setLast(pathname);
     close();
   }
-}
-
-/** Header cart: opens the cart panel (DR-067). Count and total appear after the first item. */
-export function CartButton() {
-  const { cart, count, status } = useCart();
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const ready = status === "ready";
-  // The spoken name starts with the visible text ("Cart" and, at 1024 px and wider,
-  // the subtotal) so voice users can say what they see (WCAG 2.5.3).
-  const items = count === 1 ? "1 item" : `${count} items`;
-  const label =
-    !ready || count === 0 || !cart
-      ? "Cart, empty"
-      : `Cart ${formatRwf(cart.subtotalRwf)}, ${items}`;
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className={styles.cartButton}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={label}
-        onClick={() => setOpen(true)}
-      >
-        <span className={styles.cartIcon}>
-          <ShoppingBag size={20} strokeWidth={1.75} aria-hidden="true" />
-          {ready && count > 0 ? (
-            <span className={styles.cartBadge} aria-hidden="true">
-              {count}
-            </span>
-          ) : null}
-        </span>
-        <span className={styles.cartText} aria-hidden="true">
-          {ready && count > 0 && cart ? (
-            <>
-              <span className={styles.cartSmall}>{messages.nav.cart}</span>{" "}
-              <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>
-            </>
-          ) : (
-            messages.nav.cart
-          )}
-        </span>
-      </button>
-      {open ? (
-        <CartPanel
-          onClose={() => {
-            setOpen(false);
-            window.setTimeout(() => button.current?.focus(), 0);
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-/** Below 1024 px: a "Categories" button that opens a side panel listing every stocked
- * department. Focus moves into the panel, stays there, and returns on close. */
-export function CategoriesMenu({ menu }: { menu: StorefrontMenu }) {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  const close = () => {
-    setOpen(false);
-    window.setTimeout(() => button.current?.focus(), 0);
-  };
-  useCloseOnNavigation(() => setOpen(false));
-
-  useEffect(() => {
-    if (!open) return;
-    panel.current?.querySelector<HTMLElement>("button, a[href]")?.focus();
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        window.setTimeout(() => button.current?.focus(), 0);
-      }
-    };
-    // A search submitted from the header leaves the panel behind: close it.
-    const onSubmit = () => setOpen(false);
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("submit", onSubmit, true);
-    return () => {
-      document.body.style.overflow = previous;
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("submit", onSubmit, true);
-    };
-  }, [open]);
-
-  return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        className={styles.menuButton}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={messages.nav.menu}
-        onClick={() => setOpen(true)}
-      >
-        <Menu size={20} aria-hidden="true" />
-        <span className={styles.menuButtonText} aria-hidden="true">
-          Categories
-        </span>
-      </button>
-      {open ? (
-        <div className={styles.drawerRoot}>
-          <div
-            className={styles.scrim}
-            aria-hidden="true"
-            onClick={close}
-          />
-          <div
-            ref={panel}
-            className={styles.drawer}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") trapFocus(event, panel.current, close);
-            }}
-          >
-            <div className={styles.drawerHead}>
-              <h2 id={titleId}>{messages.store.categoriesHeading}</h2>
-              <button
-                type="button"
-                className={styles.closeButton}
-                onClick={close}
-                aria-label={messages.nav.closeMenu}
-              >
-                <X size={22} aria-hidden="true" />
-              </button>
-            </div>
-            <nav aria-label="Categories">
-              <ul className={styles.drawerList}>
-                <li>
-                  <Link href="/shop" onClick={() => setOpen(false)}>
-                    <strong>{messages.nav.shopAll}</strong>
-                    <ChevronRight size={20} aria-hidden="true" />
-                  </Link>
-                </li>
-                {menu.departments.map((d) => (
-                  <li key={d.id}>
-                    <Link href={d.href} onClick={() => setOpen(false)}>
-                      {d.title}
-                      <ChevronRight size={20} aria-hidden="true" />
-                    </Link>
-                  </li>
-                ))}
-                <li>
-                  <Link
-                    href="/shop?maxPriceRwf=10000&sort=PRICE_ASC"
-                    onClick={() => setOpen(false)}
-                  >
-                    {messages.store.under10k}
-                    <ChevronRight size={20} aria-hidden="true" />
-                  </Link>
-                </li>
-              </ul>
-            </nav>
-          </div>
-        </div>
-      ) : null}
-    </>
-  );
 }
 
 /** Keeps Tab inside a modal panel and closes it with Escape. */
@@ -223,11 +49,221 @@ export function trapFocus(
   }
 }
 
-/** 1024 px and wider: the department row with mega menus. Hover opens a panel after a
- * short pause; a mouse click on a name goes straight to the department; Enter/Space
- * toggles the panel; Escape closes it and returns focus; tabbing out closes it. It does
- * not use ARIA menu roles, which would impose application-style arrow keys. */
-export function DesktopNavigation({ menu }: { menu: StorefrontMenu }) {
+/** The sticky header, with the design's shadow once the page has scrolled. */
+export function StickyHeader({ children }: { children: ReactNode }) {
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setStuck(window.scrollY > 20);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  return (
+    <header className={styles.header + (stuck ? " " + styles.stuck : "")}>
+      {children}
+    </header>
+  );
+}
+
+/** EN | FR. French copy is not written yet, so FR says so instead of switching. */
+export function LanguageSwitch() {
+  const [note, setNote] = useState(false);
+  return (
+    <>
+      <div role="group" aria-label="Language" className={styles.lang}>
+        <button type="button" aria-pressed="true" aria-label="EN, English" lang="en">
+          EN
+        </button>
+        <button
+          type="button"
+          aria-pressed="false"
+          aria-label="FR, Français"
+          lang="fr"
+          onClick={() => setNote(true)}
+        >
+          FR
+        </button>
+      </div>
+      <span role="status" className={styles.langNote}>
+        {note ? "Français : bientôt disponible" : ""}
+      </span>
+    </>
+  );
+}
+
+/** Header cart: opens the cart panel (DR-067). Count and total appear after the first item. */
+export function CartButton() {
+  const { cart, count, status } = useCart();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const ready = status === "ready";
+  const has = ready && count > 0 && Boolean(cart);
+  const total = cart ? formatRwf(cart.subtotalRwf) : "";
+  const items = count === 1 ? "1 item" : `${count} items`;
+  // The spoken name starts with the visible text (WCAG 2.5.3).
+  const label = has ? `Cart ${total}, ${items}` : "Cart, empty";
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={styles.cart}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={() => setOpen(true)}
+      >
+        <span className={styles.cartIcon} aria-hidden="true">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M5 8h14l-1 12H6L5 8z" />
+            <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+          </svg>
+          {has ? <span className={styles.cartBadge} data-count={count} /> : null}
+        </span>
+        <span className={styles.cartText} aria-hidden="true">
+          {has ? (
+            <span className={styles.cartTxtFull}>
+              <span>Cart</span> <span className="tabular">{total}</span>
+            </span>
+          ) : (
+            <span className={styles.cartTxt}>Cart</span>
+          )}
+        </span>
+      </button>
+      {open ? (
+        <CartPanel
+          onClose={() => {
+            setOpen(false);
+            window.setTimeout(() => button.current?.focus(), 0);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Below 1,024 px: the "Categories" button and its drawer (the design's left panel). */
+export function CategoriesMenu({ nav }: { nav: MarketNav }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const close = () => {
+    setOpen(false);
+    window.setTimeout(() => button.current?.focus(), 0);
+  };
+  useCloseOnNavigation(() => setOpen(false));
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector<HTMLElement>("button")?.focus();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        window.setTimeout(() => button.current?.focus(), 0);
+      }
+    };
+    const onSubmit = () => setOpen(false);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("submit", onSubmit, true);
+    return () => {
+      document.body.style.overflow = previous;
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("submit", onSubmit, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={styles.menuButton}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label="Shop categories"
+        onClick={() => setOpen(true)}
+      >
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        >
+          <path d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+        <span className={styles.hideXs} aria-hidden="true">
+          Categories
+        </span>
+      </button>
+      {open ? (
+        <div className={styles.drawerRoot}>
+          <div className={styles.scrim} aria-hidden="true" onClick={close} />
+          <div
+            ref={panel}
+            className={styles.drawer}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") trapFocus(event, panel.current, close);
+            }}
+          >
+            <div className={styles.drawerHead}>
+              <h2 id={titleId}>Shop by category</h2>
+              <button
+                type="button"
+                className={styles.close}
+                onClick={close}
+                aria-label="Close categories"
+              >
+                ✕
+              </button>
+            </div>
+            <nav aria-label="Categories">
+              <ul className={styles.drawerList}>
+                {nav.entries.map((n) => (
+                  <li key={n.id}>
+                    <Link
+                      href={n.href}
+                      onClick={() => setOpen(false)}
+                      className={
+                        (n.red ? styles.red : "") + (n.bold ? " " + styles.bold : "")
+                      }
+                    >
+                      <span>{n.label}</span>
+                      <span aria-hidden="true">›</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** 1,024 px and wider: the category row. Hover opens a panel after a short pause; a mouse
+ * click goes to the entry's page; Enter/Space toggles the panel; Escape closes it and
+ * returns focus; tabbing out closes it. */
+export function CategoryRow({ nav }: { nav: MarketNav }) {
   const [active, setActive] = useState<string | null>(null);
   const root = useRef<HTMLElement>(null);
   const triggers = useRef(new Map<string, HTMLButtonElement>());
@@ -248,175 +284,182 @@ export function DesktopNavigation({ menu }: { menu: StorefrontMenu }) {
 
   const hoverOpen = (id: string) => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(
-      () => setActive(id),
-      active ? 0 : 140,
-    );
+    timer.current = window.setTimeout(() => setActive(id), active ? 0 : 140);
   };
   const hoverClose = () => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setActive(null), 120);
+    timer.current = window.setTimeout(() => setActive(null), 200);
+  };
+  const go = (href: string) => {
+    setActive(null);
+    router.push(href);
   };
 
   return (
     <nav
       ref={root}
-      className={styles.departments}
-      aria-label={messages.store.departments}
+      className={styles.nav}
+      aria-label="Shop departments"
       onKeyDown={(event) => {
         if (event.key === "Escape" && active) {
+          event.preventDefault();
+          const id = active;
           setActive(null);
-          triggers.current.get(active)?.focus();
+          triggers.current.get(id)?.focus();
         }
       }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setActive(null);
       }}
-      onMouseLeave={hoverClose}
     >
-      <ul className={"container " + styles.departmentList}>
-        <li className={styles.shopAllItem}>
-          <Link href="/shop" className={styles.departmentLink}>
-            <strong>{messages.nav.shopAll}</strong>
-          </Link>
-        </li>
-        {menu.departments.map((d) => (
-          <li key={d.id} onMouseEnter={() => hoverOpen(d.id)}>
-            <button
-              type="button"
-              ref={(node) => {
-                if (node) triggers.current.set(d.id, node);
-              }}
-              className={styles.departmentButton}
-              aria-expanded={active === d.id}
-              aria-controls={prefix + "-" + d.id}
-              onClick={(event) => {
-                // A pointer click goes to the department; keyboard activation
-                // (detail 0) opens or closes its panel.
-                if (event.detail > 0) {
-                  setActive(null);
-                  router.push(d.href);
-                  return;
-                }
-                setActive(active === d.id ? null : d.id);
-              }}
+      <ul className={styles.navInner}>
+        {nav.entries.map((n) => {
+          const cls =
+            (n.red ? styles.red + " " : "") + (n.bold ? styles.bold + " " : "");
+          if (!n.cols && !n.all) {
+            return (
+              <li key={n.id}>
+                <Link href={n.href} className={styles.navLink + " " + cls}>
+                  {n.label}
+                </Link>
+              </li>
+            );
+          }
+          const open = active === n.id;
+          return (
+            <li
+              key={n.id}
+              className={n.hideMid ? styles.hideMid : undefined}
+              onMouseEnter={() => hoverOpen(n.id)}
+              onMouseLeave={hoverClose}
             >
-              <span className={styles.longLabel}>{d.title}</span>
-              <span className={styles.shortLabel}>{d.shortTitle}</span>
-            </button>
-            <MegaPanel
-              id={prefix + "-" + d.id}
-              department={d}
-              open={active === d.id}
-              onNavigate={() => setActive(null)}
-            />
-          </li>
-        ))}
-        <li>
-          <Link
-            href="/shop?maxPriceRwf=10000&sort=PRICE_ASC"
-            className={styles.departmentLink}
-          >
-            {messages.store.under10k}
-          </Link>
-        </li>
+              <button
+                type="button"
+                ref={(node) => {
+                  if (node) triggers.current.set(n.id, node);
+                }}
+                className={styles.navBtn + " " + cls}
+                aria-expanded={open}
+                aria-controls={prefix + "-" + n.id}
+                onClick={(event) => {
+                  // A pointer click goes to the page; keyboard activation (detail 0)
+                  // opens or closes the panel.
+                  if (event.detail > 0) {
+                    go(n.href);
+                    return;
+                  }
+                  window.clearTimeout(timer.current);
+                  setActive(open ? null : n.id);
+                }}
+              >
+                {n.short ? (
+                  <>
+                    <span className={styles.long}>{n.label}</span>
+                    <span className={styles.short}>{n.short}</span>
+                  </>
+                ) : (
+                  n.label
+                )}
+              </button>
+              <MegaPanel
+                id={prefix + "-" + n.id}
+                entry={n}
+                open={open}
+                onNavigate={() => setActive(null)}
+              />
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );
 }
 
+function Rows({ rows, onNavigate }: { rows: NavRow[]; onNavigate: () => void }) {
+  return rows.map((t) => (
+    <Link
+      key={t.label}
+      href={t.href}
+      onClick={onNavigate}
+      className={styles.megaLink + (t.strong ? " " + styles.strong : "")}
+    >
+      <span>{t.label}</span>
+      {t.note ? <span className={styles.megaNote}>{t.note}</span> : null}
+    </Link>
+  ));
+}
+
 function MegaPanel({
   id,
-  department,
+  entry,
   open,
   onNavigate,
 }: {
   id: string;
-  department: MenuDepartment;
+  entry: NavEntry;
   open: boolean;
   onNavigate: () => void;
 }) {
-  const types = [
-    {
-      label: format(messages.store.allOf, { title: department.title }),
-      href: department.href,
-      strong: true,
-    },
-    ...department.types.map((t) => ({ ...t, strong: false })),
-  ];
+  const cols = entry.cols;
+  const all = entry.all;
   return (
-    <div id={id} hidden={!open} className={styles.megaPanel}>
-      <div className={"container " + styles.megaInner}>
-        <div>
-          <p className={styles.megaHeading}>{messages.store.shopByType}</p>
-          <ul className={styles.megaLinks}>
-            {types.map((t) => (
-              <li key={t.href}>
-                <Link
-                  href={t.href}
-                  onClick={onNavigate}
-                  className={t.strong ? styles.megaStrong : undefined}
-                >
-                  {t.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div>
-          <p className={styles.megaHeading}>{messages.store.brands}</p>
-          <ul className={styles.megaLinks}>
-            {department.brands.map((b) => (
-              <li key={b.href}>
-                <Link href={b.href} onClick={onNavigate}>
-                  {b.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div>
-          <p className={styles.megaHeading}>{messages.store.quickPicks}</p>
-          <ul className={styles.megaLinks}>
-            {department.picks.map((p) => (
-              <li key={p.href}>
-                <Link href={p.href} onClick={onNavigate}>
-                  {p.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-        {department.feature ? (
-          <div className={styles.megaFeature}>
-            {department.feature.imageUrl ? (
-              <img
-                src={department.feature.imageUrl}
-                alt=""
-                width={220}
-                height={220}
-                loading="lazy"
-              />
-            ) : (
-              <span className={styles.megaFeaturePlaceholder} />
-            )}
+    <div id={id} hidden={!open} className={styles.mega}>
+      <div className={styles.megaInner}>
+        {cols ? (
+          <div className={styles.megaCols}>
+            <div className={styles.megaCol}>
+              <p className={styles.megaH}>{cols.h1}</p>
+              <Rows rows={cols.col1} onNavigate={onNavigate} />
+            </div>
+            <div className={styles.megaCol}>
+              <p className={styles.megaH}>{cols.h2}</p>
+              <Rows rows={cols.col2} onNavigate={onNavigate} />
+            </div>
+            <div className={styles.megaCol}>
+              <p className={styles.megaH}>{cols.h3}</p>
+              <Rows rows={cols.col3} onNavigate={onNavigate} />
+            </div>
+            <Link
+              href={cols.feat.href}
+              onClick={onNavigate}
+              className={
+                styles.megaFeat +
+                " " +
+                (cols.feat.bg === "theme"
+                  ? styles.featTheme
+                  : cols.feat.bg === "deep"
+                    ? styles.featDeep
+                    : theme[cols.feat.bg])
+              }
+            >
+              {cols.feat.img ? (
+                <img src={cols.feat.img} alt="" loading="lazy" width={150} height={168} />
+              ) : null}
+              <span className={styles.megaFeatText}>
+                <span>{cols.feat.kicker}</span>
+                <span>{cols.feat.name}</span>
+                <span className="tabular">{cols.feat.priceText}</span>
+                <span>{cols.feat.cta}</span>
+              </span>
+            </Link>
+          </div>
+        ) : null}
+        {all ? (
+          <div className={styles.megaAll}>
             <div>
-              <p className={styles.megaHeading}>{messages.store.featured}</p>
-              <p className={styles.megaFeatureTitle}>
-                {department.feature.title}
-              </p>
-              <p className="tabular">
-                {department.feature.fromPrice ? "From " : ""}
-                {formatRwf(department.feature.priceRwf)}
-              </p>
-              <Link
-                href={department.feature.href}
-                onClick={onNavigate}
-                className={styles.textLink}
-              >
-                {messages.store.viewProduct}
-                <ArrowUpRight size={16} aria-hidden="true" />
-              </Link>
+              <p className={styles.megaH}>All categories</p>
+              <div className={styles.megaCats}>
+                {all.cats.map((c) => (
+                  <Link key={c.label} href={c.href} onClick={onNavigate} className={styles.megaCat}>
+                    <img src={c.img} alt="" loading="lazy" width={56} height={56} className={theme[c.tint]} />
+                    <span>{c.label}</span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+            <div className={styles.megaCol}>
+              <p className={styles.megaH}>Quick picks</p>
+              <Rows rows={all.picks} onNavigate={onNavigate} />
             </div>
           </div>
         ) : null}

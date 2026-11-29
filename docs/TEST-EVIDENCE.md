@@ -1,5 +1,31 @@
 # Test evidence
 
+## Marketplace homepage made identical to the design — 29 November 2026
+
+- **Source:** `main` at `fd66fd5`, plus branch `design/marketplace-homepage-v2` (DR-070 to DR-072).
+- **Environment:** a Linux container with Node 22.23.5, PostgreSQL 16.15 and Chromium 158, using synthetic seed data only.
+- **Visual check against the design:**
+  - Full-page screenshots of the local page were compared side by side with the design's own screenshots at 1440, 1024, 768 and 390 px.
+  - Page heights match the design to within 1 % (10,009 / 10,439 / 12,431 / 14,701 px against 10,001 / 10,417 / 12,335 / 14,734 px), including the 30–40 px demo notice.
+  - The Offers, Gifts, Shop all and Skincare menus and the cart panel were compared with the design's state screenshots.
+  - Shop, product, cart and help pages were checked at 1440 and 390 px with the new type and colours. None scrolls sideways.
+- **Interactions (Chromium, local):**
+  - Added a simple product, a Lip Hue shade, the Glow Routine bundle, the RWF 50,000 example box and Auburn 30″ braiding hair.
+  - The cart then held 10 items at RWF 126,000, the sum of the regular prices: offer and bundle prices are display-only (DR-071).
+- **`npm run verify`:** passed. It covers token, contract and image checks (64 sources, 192 variants), typegen, `tsc`, ESLint and **239/239 unit tests**.
+- **`npm run test:integration`:** **198 passed, 0 failed, 6 skipped**.
+- **Browser suite:** all **84** cases passed, including the rewritten `marketplace-homepage.spec.ts` (10 cases) and the updated rebuild, content, audit and purchase specs.
+- **Earlier runs and what they changed:**
+  - The first run found accessible names that did not start with their visible text (EN/FR, promo and card buttons, the cart badge). It also found tests that still expected the Part A page.
+  - Changed requirement: the search field minimum in `storefront-rebuild.spec.ts` went from 240 px to 150 px. The design's tablet header leaves a field of 156–209 px. Between 641 and 767 px the "Search" button is hidden (Enter still searches).
+- **Existing focus bug, fixed in `VariantDialog`:**
+  - On unmodified `main`, focus fell to the top of the page in 3 of 12 runs after confirming a shade on a product page. The keyboard test therefore failed now and then.
+  - Focus now returns explicitly to the dialog's trigger, and the test asserts it.
+  - It passed 20/20 when repeated.
+- **Not run:**
+  - the staging seed or any hosted check;
+  - GitHub Quality: the pull request's run is the CI evidence.
+
 ## Marketplace homepage, Part A — 29 November 2026
 
 - Source: `main` at `56c00a3` plus the uncommitted homepage work on branch `design/marketplace-homepage` (DR-065 to DR-069). Run in a Linux cloud container with Node 22.23.5, PostgreSQL 16.15 (`PG_BIN=/usr/lib/postgresql/16/bin npm run setup:local`, synthetic seed only) and Chromium 158 from `/opt/pw-browsers`.

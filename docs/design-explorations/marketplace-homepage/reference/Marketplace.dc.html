@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>BeautyBOX — Marketplace homepage</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -521,7 +523,7 @@ main section{scroll-margin-top:124px}
 <a href="#mk-guides" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border: 1.5px solid #E8D3A8; color: #F3E4C4; font-size: 15px; font-weight: 700">Gift guides</a>
 </nav>
 </div>
-<img class="mk-gift-hero-img" src="/_blob/755ea80fe843833c50610dc376201b2d" alt="Burgundy gift box with a gold ribbon, filled with skincare and a lip gloss" style="flex: 1 1 380px; min-width: 0; min-height: 340px; object-fit: cover">
+<img class="mk-gift-hero-img" src="./assets/755ea80fe843833c50610dc376201b2d.jpg" alt="Burgundy gift box with a gold ribbon, filled with skincare and a lip gloss" style="flex: 1 1 380px; min-width: 0; min-height: 340px; object-fit: cover">
 </div>
 
 <div id="mk-boxes" style="padding-top: clamp(32px, 4vw, 48px); display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 90px">
@@ -686,14 +688,14 @@ main section{scroll-margin-top:124px}
 <div class="mk-coll" style="display: flex; flex-wrap: wrap; gap: 16px">
 <div class="mk-coll-col" style="flex: 1 1 100%; min-width: 0; display: flex; flex-wrap: wrap; gap: 16px">
 <a href="#mk-shelf" onClick="{{seeMen}}" style="flex: 1 1 360px; min-height: 200px; position: relative; overflow: hidden; background: #24121A; color: #FFFFFF; display: flex">
-<img src="/_blob/8126ec5790f1b90a40860c21ae5c1157" alt="Beard oil" style="position: absolute; right: 0; top: 0; width: 38%; height: 100%; object-fit: cover">
+<img src="./assets/8126ec5790f1b90a40860c21ae5c1157.jpg" alt="Beard oil" style="position: absolute; right: 0; top: 0; width: 38%; height: 100%; object-fit: cover">
 <span style="position: relative; width: 62%; padding: 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px">
 <span style="font-family: 'Bodoni Moda', Georgia, serif; font-size: 30px; font-weight: 700; line-height: 1.1">Men’s Grooming</span>
 <span style="font-size: 14px; color: #EBD3CC">Beard, skin and hair care →</span>
 </span>
 </a>
 <a href="#mk-shelf" onClick="{{seePro}}" style="flex: 1 1 360px; min-height: 200px; position: relative; overflow: hidden; background: #CDEBDC; color: #24121A; display: flex">
-<img src="/_blob/2956dcb0af6313ac8cf1e61ed657f067" alt="Detangling comb" style="position: absolute; right: 0; top: 0; width: 38%; height: 100%; object-fit: cover">
+<img src="./assets/2956dcb0af6313ac8cf1e61ed657f067.jpg" alt="Detangling comb" style="position: absolute; right: 0; top: 0; width: 38%; height: 100%; object-fit: cover">
 <span style="position: relative; width: 62%; padding: 22px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px">
 <span style="font-family: 'Bodoni Moda', Georgia, serif; font-size: 30px; font-weight: 700; line-height: 1.1">Professional Essentials</span>
 <span style="font-size: 14px; color: #24402F">Supplies for stylists and nail techs →</span>
@@ -770,7 +772,7 @@ main section{scroll-margin-top:124px}
 <!-- ============ Braiding hair spotlight ============ -->
 <section id="mk-braids" aria-labelledby="mk-braids-t" style="max-width: 1320px; margin: 0 auto; padding: clamp(48px, 6vw, 72px) clamp(16px, 3vw, 40px) 0">
 <div style="display: flex; flex-wrap: wrap; background: #E2D7EF">
-<div class="mk-braid-port" style="flex: 1 1 300px; min-height: 360px; position: relative"><img src="/_blob/8f30fd0c8eacc19a7003b9e2aa603b5f" alt="Woman with long box braids" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover"></div>
+<div class="mk-braid-port" style="flex: 1 1 300px; min-height: 360px; position: relative"><img src="./assets/8f30fd0c8eacc19a7003b9e2aa603b5f.jpg" alt="Woman with long box braids" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover"></div>
 <div style="flex: 1.4 1 420px; min-width: 0; padding: clamp(24px, 3.6vw, 48px); display: flex; flex-direction: column; gap: 18px">
 <h2 id="mk-braids-t" style="margin: 0; font-family: 'Bodoni Moda', Georgia, serif; font-size: clamp(30px, 3.4vw, 46px); font-weight: 700; letter-spacing: -0.01em; line-height: 1.05">Braiding hair, in your colour.</h2>
 <p style="margin: 0; font-size: 16px; line-height: 1.55; color: #3D2A32">Pre-stretched and ready to braid. Pick a colour and length — we only show what’s in stock.</p>
@@ -1018,13 +1020,13 @@ main section{scroll-margin-top:124px}
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"autoplay":{"editor":"boolean","default":true},"campaign":{"editor":"enum","default":"auto","options":["auto","black-friday","12-days","christmas","new-year","new-routine","weekend","none"]},"$preview":{"width":1440,"height":9900}}'>
 var IMG = {
-jar: '/_blob/a2214adeaa23fb774ec8df21fa6fb167', cleanser: '/_blob/0817fc93a532dd2d443ead406c3eb204', lip: '/_blob/44ad34b54fca5000951be318e3be9e6f',
-bag: '/_blob/0d55b1a9f04310d0724479a91dad7fd2', sun: '/_blob/06709af04b775f03b802fe0c19eb56c2', makeupP: '/_blob/db8fcf4dab169a2849b60a72ba4d6d1e',
-sponge: '/_blob/298febf2e246ab9736762b05ab7e6619', comb: '/_blob/2956dcb0af6313ac8cf1e61ed657f067', edge: '/_blob/149274b84692ddc13efbe2e98cd6f2f4', leavein: '/_blob/d0268a50294fac7272f51f391bd3a580', gloss: '/_blob/84cf353fb8a0890f468e88a8d646bda4', brow: '/_blob/96b4e1ad869d90f0882585cb30a6a64e', serum: '/_blob/6404b84357cdbc0823ce8aae0b6a3566',
-shea: '/_blob/1d75b9f44fade8ae1bd712a1058f108b', braidhair: '/_blob/ff9b86ee54bd3800b9e72e45981fb237', perfume: '/_blob/8c2033f0e1a8d2f08b31510b6fe2cff5', nails: '/_blob/e4f449e9a1c54c0878b335a6d6135948', lashes: '/_blob/f3d8e5cc8ab5aa56c73511251c80e672', shampoo: '/_blob/3f492f65c6a7645ed2ced50024ef16cf',
-hairoil: '/_blob/4fdfd08c928882eb3594056133e8fdca', bodywash: '/_blob/303006898db7c6e85d37da20c9212d81', foundation: '/_blob/1d2f51e8e73fc8a109324a5f2a067d2b', palette: '/_blob/b0e092a6c34bb00e00142bc7796e8fde', bonnet: '/_blob/d23058ab268be3b38ed665b52f6fc370',
-avocado: '/_blob/9243636951f0898fcf6af84d75483ec2', honey: '/_blob/0cbcad1d542e383dfd5517a1d2fdd135', soap: '/_blob/c5e7fe47531aea9f5cac53b688870e54', beard: '/_blob/8126ec5790f1b90a40860c21ae5c1157', night: '/_blob/6811d54a953ac21a00226caaeca9064c',
-hairP: '/_blob/8a8565b4c272a1e89eb10247c3bea1db', braidsP: '/_blob/8f30fd0c8eacc19a7003b9e2aa603b5f'
+jar: './assets/a2214adeaa23fb774ec8df21fa6fb167.jpg', cleanser: './assets/0817fc93a532dd2d443ead406c3eb204.jpg', lip: './assets/44ad34b54fca5000951be318e3be9e6f.jpg',
+bag: './assets/0d55b1a9f04310d0724479a91dad7fd2.jpg', sun: './assets/06709af04b775f03b802fe0c19eb56c2.jpg', makeupP: './assets/db8fcf4dab169a2849b60a72ba4d6d1e.jpg',
+sponge: './assets/298febf2e246ab9736762b05ab7e6619.jpg', comb: './assets/2956dcb0af6313ac8cf1e61ed657f067.jpg', edge: './assets/149274b84692ddc13efbe2e98cd6f2f4.jpg', leavein: './assets/d0268a50294fac7272f51f391bd3a580.jpg', gloss: './assets/84cf353fb8a0890f468e88a8d646bda4.jpg', brow: './assets/96b4e1ad869d90f0882585cb30a6a64e.jpg', serum: './assets/6404b84357cdbc0823ce8aae0b6a3566.jpg',
+shea: './assets/1d75b9f44fade8ae1bd712a1058f108b.jpg', braidhair: './assets/ff9b86ee54bd3800b9e72e45981fb237.jpg', perfume: './assets/8c2033f0e1a8d2f08b31510b6fe2cff5.jpg', nails: './assets/e4f449e9a1c54c0878b335a6d6135948.jpg', lashes: './assets/f3d8e5cc8ab5aa56c73511251c80e672.jpg', shampoo: './assets/3f492f65c6a7645ed2ced50024ef16cf.jpg',
+hairoil: './assets/4fdfd08c928882eb3594056133e8fdca.jpg', bodywash: './assets/303006898db7c6e85d37da20c9212d81.jpg', foundation: './assets/1d2f51e8e73fc8a109324a5f2a067d2b.jpg', palette: './assets/b0e092a6c34bb00e00142bc7796e8fde.jpg', bonnet: './assets/d23058ab268be3b38ed665b52f6fc370.jpg',
+avocado: './assets/9243636951f0898fcf6af84d75483ec2.jpg', honey: './assets/0cbcad1d542e383dfd5517a1d2fdd135.jpg', soap: './assets/c5e7fe47531aea9f5cac53b688870e54.jpg', beard: './assets/8126ec5790f1b90a40860c21ae5c1157.jpg', night: './assets/6811d54a953ac21a00226caaeca9064c.jpg',
+hairP: './assets/8a8565b4c272a1e89eb10247c3bea1db.jpg', braidsP: './assets/8f30fd0c8eacc19a7003b9e2aa603b5f.jpg'
 };
 var MINT = '#CDEBDC', LILAC = '#E2D7EF', PINK = '#F4D4CF', BUTTER = '#F7EBC6', PEACH = '#F8DCCB';
 // cat: skin | makeup | hair | braids | body | fragrance | nails | tools ; rank = featured order ; age: lower = newer
@@ -1075,9 +1077,9 @@ var SLIDES = [
 { kicker: 'Haircare', t1: 'Hair,', t2: 'well loved.', body: 'Shampoo, oils and leave-ins for natural and relaxed hair.', cta: 'Shop haircare', img: IMG.hairP, alt: 'Woman with natural curly hair', bg: MINT, tab: 'hair' }
 ];
 var HAIR = [
-{ name: '1 · Jet black', hex: '#121010', img: '/_blob/1df3992c82ddbf4a77e24abfc422dc3b' }, { name: '1B · Off black', hex: '#2A1E1A', img: '/_blob/4ccc7ba61c018172864e846c2d71ddc5' }, { name: '2 · Darkest brown', hex: '#3B2418', img: '/_blob/a8250e3c6c26f1759ecf127275776ecc' },
-{ name: '4 · Medium brown', hex: '#5C3A24', img: '/_blob/49775ee4616e3fefa5e7b9599382596a' }, { name: '30 · Auburn', hex: '#8A4A22', img: '/_blob/14e8f65f4e17bd026e7a2ca9ed970385' }, { name: '27 · Honey blonde', hex: '#C98A3F', img: '/_blob/ff9b86ee54bd3800b9e72e45981fb237' },
-{ name: '99J · Burgundy', hex: '#5E1A2B', img: '/_blob/224ec39fff59e381e782036ab8f342cc' }, { name: '613 · Light blonde', hex: '#E8CF9A', img: '/_blob/3345e6bd7896d64c3ce23b1652bf2b4f' }, { name: 'Grey', hex: '#9A9A9A', img: '/_blob/3b4658355f2aedad6140ed69e86dcf4b' }
+{ name: '1 · Jet black', hex: '#121010', img: './assets/1df3992c82ddbf4a77e24abfc422dc3b.jpg' }, { name: '1B · Off black', hex: '#2A1E1A', img: './assets/4ccc7ba61c018172864e846c2d71ddc5.jpg' }, { name: '2 · Darkest brown', hex: '#3B2418', img: './assets/a8250e3c6c26f1759ecf127275776ecc.jpg' },
+{ name: '4 · Medium brown', hex: '#5C3A24', img: './assets/49775ee4616e3fefa5e7b9599382596a.jpg' }, { name: '30 · Auburn', hex: '#8A4A22', img: './assets/14e8f65f4e17bd026e7a2ca9ed970385.jpg' }, { name: '27 · Honey blonde', hex: '#C98A3F', img: './assets/ff9b86ee54bd3800b9e72e45981fb237.jpg' },
+{ name: '99J · Burgundy', hex: '#5E1A2B', img: './assets/224ec39fff59e381e782036ab8f342cc.jpg' }, { name: '613 · Light blonde', hex: '#E8CF9A', img: './assets/3345e6bd7896d64c3ce23b1652bf2b4f.jpg' }, { name: 'Grey', hex: '#9A9A9A', img: './assets/3b4658355f2aedad6140ed69e86dcf4b.jpg' }
 ];
 var LENGTHS = ['20"', '26"', '30"'];
 var FAQS = [
@@ -1091,7 +1093,7 @@ var FAQS = [
 ];
 var COLL = { men: { label: 'Men’s Grooming', ids: ['beard', 'cleanser', 'shampoo', 'hairoil', 'comb', 'sun'] }, pro: { label: 'Professional Essentials', ids: ['comb', 'sponge', 'edge', 'brow', 'nails', 'lashes', 'bonnet', 'braidhair'] } };
 var SIZE = { cleanser: '200 ml', lip: 'Liquid lip colour', serum: '30 ml', palette: '9 shades', sun: '50 ml', shea: '250 ml', braidhair: '1 pack', perfume: '50 ml', leavein: '400 ml', nails: '24 pieces', bag: 'One size', foundation: '30 ml', edge: '100 ml', gloss: '8 ml', shampoo: '500 ml', night: '50 ml', lashes: '1 pair', hairoil: '120 ml', brow: '1 pencil', bodywash: '400 ml', sponge: 'Set of 2', comb: 'One size', bonnet: 'One size', beard: '30 ml', avocado: '100 ml', honey: '15 g', soap: '120 g' };
-var FEST = { bf: '/_blob/e22f34415c272f8ef5a1deee5522e6cd', gift: '/_blob/755ea80fe843833c50610dc376201b2d', mini: '/_blob/14635a17e85e1c77dc1aa269edb58fcf', lux: '/_blob/be6f0a716de45767650d7227058fc6d7', him: '/_blob/7ed945dd5dc476e48b7d6ccc7f58dbfa', build: '/_blob/cb860a8f9d8732e27936e8a89fa686dd', premium: '/_blob/1ad1dce70eb79cbb1cbb3ca02a5d2ca6', ny: '/_blob/22aa9a90c270724e78d4edcb1d8bcef9' };
+var FEST = { bf: './assets/e22f34415c272f8ef5a1deee5522e6cd.jpg', gift: './assets/755ea80fe843833c50610dc376201b2d.jpg', mini: './assets/14635a17e85e1c77dc1aa269edb58fcf.jpg', lux: './assets/be6f0a716de45767650d7227058fc6d7.jpg', him: './assets/7ed945dd5dc476e48b7d6ccc7f58dbfa.jpg', build: './assets/cb860a8f9d8732e27936e8a89fa686dd.jpg', premium: './assets/1ad1dce70eb79cbb1cbb3ca02a5d2ca6.jpg', ny: './assets/22aa9a90c270724e78d4edcb1d8bcef9.jpg' };
 // ---- Festive season (SAMPLE offers, prices and rankings: set real ones before launch) ----
 var BEST = ['shea', 'lip', 'cleanser', 'edge', 'braidhair', 'serum', 'honey', 'foundation'];
 var POW = 'serum';

@@ -1,0 +1,120 @@
+/* Campaign themes of the marketplace design (DR-070). The shop layout puts one of these on
+   a display: contents wrapper, so every page shares the campaign's top bar and offer
+   badge colours. Values are copied from the design's CAMPS themes. */
+
+.theme {
+  display: contents;
+  --deep: #3d0f25;
+  --t-bg: #3d0f25;
+  --t-fg: #ffffff;
+  --t-muted: #ebd3cc;
+  --t-accent: #e8d3a8;
+  --t-accent-fg: #3d0f25;
+  --t-hl: #e8d3a8;
+  --t-hl-fg: #3d0f25;
+  --t-line: rgba(232, 211, 168, 0.45);
+  --t-top-bg: #3d0f25;
+  --t-top-fg: #fbede8;
+  --t-sale-bg: #b8323a;
+  --t-sale-fg: #ffffff;
+}
+
+/* Black Friday Weekend */
+.bf {
+  --t-bg: #111111;
+  --t-fg: #ffffff;
+  --t-muted: #d8cdbe;
+  --t-accent: #d4af5a;
+  --t-accent-fg: #111111;
+  --t-hl: #d4af5a;
+  --t-hl-fg: #111111;
+  --t-line: rgba(212, 175, 90, 0.5);
+  --t-top-bg: #111111;
+  --t-top-fg: #f2e6c9;
+  --t-sale-bg: #111111;
+  --t-sale-fg: #f2d58a;
+}
+
+/* 12 Days of Beauty and Christmas */
+.dark {
+  --t-bg: #3d0f25;
+  --t-fg: #ffffff;
+  --t-muted: #ebd3cc;
+  --t-accent: #e8d3a8;
+  --t-accent-fg: #3d0f25;
+  --t-hl: #e8d3a8;
+  --t-hl-fg: #3d0f25;
+  --t-line: rgba(232, 211, 168, 0.45);
+  --t-top-bg: #3d0f25;
+  --t-top-fg: #f3e4c4;
+  --t-sale-bg: #3d0f25;
+  --t-sale-fg: #f3e4c4;
+}
+
+/* New Year Glow */
+.ny {
+  --t-bg: #0d0d12;
+  --t-fg: #ffffff;
+  --t-muted: #c9ccd3;
+  --t-accent: #d9c27a;
+  --t-accent-fg: #0d0d12;
+  --t-hl: #c9ccd3;
+  --t-hl-fg: #0d0d12;
+  --t-line: rgba(201, 204, 211, 0.45);
+  --t-top-bg: #0d0d12;
+  --t-top-fg: #e6e8ec;
+  --t-sale-bg: #0d0d12;
+  --t-sale-fg: #e9d08a;
+}
+
+/* New Year, New Routine */
+.routine {
+  --t-bg: #efe9e1;
+  --t-fg: #24121a;
+  --t-muted: #4a3a40;
+  --t-accent: #7a2e45;
+  --t-accent-fg: #ffffff;
+  --t-hl: #ffffff;
+  --t-hl-fg: #24121a;
+  --t-line: rgba(36, 18, 26, 0.25);
+  --t-top-bg: #3d0f25;
+  --t-top-fg: #fbede8;
+  --t-sale-bg: #24121a;
+  --t-sale-fg: #ffffff;
+}
+
+/* Weekend Beauty Deals */
+.weekend {
+  --t-bg: #f4d4cf;
+  --t-fg: #24121a;
+  --t-muted: #3d2a32;
+  --t-accent: #7a2e45;
+  --t-accent-fg: #ffffff;
+  --t-hl: #ffffff;
+  --t-hl-fg: #24121a;
+  --t-line: rgba(36, 18, 26, 0.25);
+  --t-top-bg: #3d0f25;
+  --t-top-fg: #fbede8;
+  --t-sale-bg: #b8323a;
+  --t-sale-fg: #ffffff;
+}
+
+/* Product tints */
+.mint {
+  background-color: #cdebdc;
+}
+.lilac {
+  background-color: #e2d7ef;
+}
+.pink {
+  background-color: #f4d4cf;
+}
+.butter {
+  background-color: #f7ebc6;
+}
+.peach {
+  background-color: #f8dccb;
+}
+.rose {
+  background-color: #f6c9c6;
+}

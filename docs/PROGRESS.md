@@ -1,5 +1,13 @@
 # Implementation progress
 
+## Marketplace homepage, identical to the design — 29 November 2026
+
+Part A (`fd66fd5`) was merged and deployed to staging, but the founder found it "totally different" from the design: it had kept the repository's styles and only the sections the catalogue could support. Branch `design/marketplace-homepage-v2` now makes the homepage match the design at 1440, 1024, 768 and 390 px and applies the design's fonts and colours to the whole site (DR-070). Features the system does not have yet run on demo content with safe fallbacks (DR-071), and the design's 27 products are added as synthetic demo products (DR-072).
+
+**Next actions:**
+1. Founder: before merging, run the staging seed from this branch with the staging settings file so staging has the design's products (command in [HOMEPAGE-RELEASE.md](HOMEPAGE-RELEASE.md)).
+2. Make the demo features real, one pull request each: sale prices with a checkout that charges them, bundle and gift-box pricing, a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+
 ## Marketplace homepage, Part A — 29 November 2026
 
 Branch `design/marketplace-homepage`, from `main` at `56c00a3`. The founder approved building Part A of the 28 November 2026 marketplace homepage design (DR-065): a new shop header with a top bar, a delivery link, the cart side panel (DR-067) and a department row with mega menus, which becomes a Categories side panel below 1024 px. The homepage gets an automatic hero slideshow (DR-066) with Featured and Under RWF 10,000 tiles; Shop by category; On the shelf now (department tabs, an Under RWF 10,000 chip, sort, 12 products or 8 on phones, then Show all); a delivery fee band; Under RWF 10,000; Top brands; How ordering works; Good to know; and a new footer. The wordmark reads "BeautyBOX" (DR-068) and the existing tokens stay (DR-069). There is no schema, migration, API or settings change. The design handoff is in `docs/design-explorations/marketplace-homepage/`.

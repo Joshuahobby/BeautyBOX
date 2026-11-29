@@ -1,4 +1,6 @@
+/* Cart panel of the marketplace design (DR-070). */
 .root {
+  line-height: normal;
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -8,165 +10,273 @@
 .scrim {
   position: absolute;
   inset: 0;
-  background: rgba(34, 23, 32, 0.45);
+  background: rgba(36, 18, 26, 0.45);
 }
 .panel {
   position: relative;
   width: min(420px, 100%);
   height: 100%;
-  background: var(--color-canvas);
+  background: #fcf6f1;
   display: flex;
   flex-direction: column;
-  box-shadow: var(--shadow-popover);
+  box-shadow: -12px 0 32px rgba(36, 18, 26, 0.18);
 }
 .head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-rule);
+  gap: 12px;
+  padding: 14px 16px 14px 20px;
+  border-bottom: 1px solid #eadbd4;
 }
 .head h2 {
+  margin: 0;
   font-size: 22px;
-  line-height: 30px;
+  font-weight: 700;
 }
 .close {
+  font: inherit;
   width: 44px;
   height: 44px;
   border: 0;
   border-radius: 99px;
   background: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  color: #24121a;
+  font-size: 22px;
   cursor: pointer;
 }
 .empty {
-  padding: var(--space-6) var(--space-5);
-  display: grid;
-  gap: var(--space-4);
-  justify-items: start;
+  flex: 1;
+  padding: 40px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  font-size: 15px;
+  color: #5c4650;
+}
+.empty p {
+  margin: 0;
+}
+.emptyTitle {
+  font-size: 19px;
+  font-weight: 600;
+  color: #24121a;
+}
+.empty .primary {
+  width: auto;
+  padding: 0 24px;
+  min-height: 48px;
+  font-size: 15px;
 }
 .lines {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-5);
+  padding: 4px 20px;
   flex: 1;
   overflow-y: auto;
 }
 .line {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--color-rule);
+  display: flex;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #eadbd4;
 }
-.line > :first-child {
+.thumb {
+  flex: none;
   width: 64px;
+  height: 64px;
+  overflow: hidden;
+  background: #f4d4cf;
 }
-.line > :first-child p {
+.thumb > * {
+  width: 64px;
+  height: 64px;
+}
+.thumb img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+}
+.thumb p {
   display: none;
 }
 .lineBody {
-  display: grid;
-  gap: 4px;
+  flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 .lineTitle {
+  font-size: 15px;
   font-weight: 600;
+  color: #24121a;
   text-decoration: none;
+}
+.lineTitle:hover {
+  text-decoration: underline;
+  color: #24121a;
 }
 .lineDetail {
   font-size: 13px;
-  line-height: 18px;
-  color: var(--color-muted);
+  color: #5c4650;
 }
 .lineIssue {
+  margin: 0;
   font-size: 13px;
-  line-height: 18px;
-  color: var(--color-warning-text);
+  font-weight: 600;
+  color: #7a4a00;
 }
 .lineFoot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 6px;
 }
 .qty {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  border: 1px solid var(--color-input-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
+  border: 1px solid #d9c6be;
+  background: #ffffff;
 }
 .qty button {
-  width: 44px;
-  height: 40px;
+  font: inherit;
+  width: 36px;
+  height: 36px;
   border: 0;
   background: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  color: #24121a;
+  font-size: 18px;
   cursor: pointer;
 }
 .qty button:disabled {
-  opacity: 0.4;
-  cursor: default;
+  color: #b9a9ad;
+  cursor: not-allowed;
 }
 .qty span {
-  min-width: 24px;
+  min-width: 26px;
   text-align: center;
+  font-size: 15px;
   font-weight: 600;
 }
+.lineTotal {
+  font-size: 15px;
+  font-weight: 700;
+}
 .summary {
-  border-top: 1px solid var(--color-rule);
-  background: var(--color-surface);
-  padding: var(--space-4) var(--space-5) var(--space-5);
-  display: grid;
-  gap: var(--space-2);
+  padding: 16px 20px 20px;
+  border-top: 1px solid #eadbd4;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.code {
+  display: flex;
+  gap: 8px;
+}
+.code input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #8c7880;
+  font: inherit;
+  font-size: 15px;
+  text-transform: uppercase;
+  background: #ffffff;
+  color: #24121a;
+}
+.code input::placeholder {
+  text-transform: none;
+  color: #7a6870;
+}
+.code button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1.5px solid #24121a;
+  background: #ffffff;
+  color: #24121a;
+  cursor: pointer;
+}
+.codeMsg {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #5c4650;
 }
 .row {
   display: flex;
   justify-content: space-between;
-  gap: var(--space-3);
   font-size: 15px;
 }
-.total {
-  font-weight: 700;
+.rowTotal {
+  display: flex;
+  justify-content: space-between;
   font-size: 17px;
+}
+.rowTotal > span {
+  font-weight: 600;
 }
 .delivery {
   display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 2px var(--space-3);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--color-muted);
-  margin-bottom: var(--space-2);
+  gap: 16px;
+  font-size: 14px;
+  color: #5c4650;
+}
+.delivery > span:last-child {
+  text-align: right;
 }
 .error {
-  font-size: 14px;
-  color: var(--color-danger-text);
-}
-.viewCart {
-  justify-self: center;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
+  color: #a3241f;
+}
+.primary {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 52px;
+  border: 0;
+  background: var(--deep, #3d0f25);
+  color: #fcf6f1;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.primary:hover {
+  color: #fcf6f1;
+  background: #5a1a30;
+}
+.primary:disabled {
+  opacity: 0.7;
+  cursor: progress;
 }
 .payNote {
+  margin: 0;
+  font-size: 13px;
+  color: #5c4650;
   text-align: center;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--color-muted);
 }
 @media (max-width: 640px) {
   .delivery {
     flex-direction: column;
+    gap: 2px;
+  }
+  .delivery > span:last-child {
+    text-align: left;
   }
 }

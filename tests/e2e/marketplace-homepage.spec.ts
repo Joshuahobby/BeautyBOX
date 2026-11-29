@@ -1,7 +1,8 @@
 import { expect, test } from "./fixtures";
 import { expectNoHorizontalScroll } from "./helpers";
 
-// Marketplace homepage (Part A of the 28 November 2026 design; DR-065 to DR-069).
+// Marketplace homepage, made identical to the 28 November 2026 design (DR-070). The first
+// hero slide follows the Kigali campaign calendar, so slides are found by their fixed names.
 // Assertions use visible elements only: streaming can briefly render hidden duplicates.
 
 const heading = (page: import("@playwright/test").Page) =>
@@ -16,7 +17,7 @@ test("no section scrolls sideways from 320 to 1920 px", async ({ page }) => {
   }
 });
 
-test("the department row fits on one line from 1024 to 1299 px and hides below", async ({
+test("the category row fits on one line from 1024 to 1299 px and hides below", async ({
   page,
 }) => {
   for (const width of [1024, 1100, 1299, 1300, 1440]) {
@@ -69,7 +70,7 @@ test("Categories panel traps focus, closes with Escape and navigates", async ({
   await expect(panel).toBeHidden();
 });
 
-test("mega menus open on hover and keyboard; a mouse click goes to the department", async ({
+test("mega menus open on hover and keyboard; a mouse click goes to the page", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -86,6 +87,13 @@ test("mega menus open on hover and keyboard; a mouse click goes to the departmen
   ).toBeVisible();
   await page.mouse.move(700, 900);
   await expect(skincare).toHaveAttribute("aria-expanded", "false");
+
+  const offers = nav.getByRole("button", { name: "Offers", exact: true });
+  await offers.hover();
+  await expect(
+    nav.getByText("Season calendar", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await page.mouse.move(700, 900);
 
   await skincare.focus();
   await page.keyboard.press("Enter");
@@ -123,10 +131,10 @@ test("the shelf shows 12 products (8 on phones), filters by tab and price, and s
       shelf.getByRole("tab", { name: "Makeup", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     expect(await cards.count()).toBeGreaterThan(0);
-    await shelf.getByRole("button", { name: "Remove filter: Makeup" }).click();
+    await shelf.getByRole("tab", { name: "All", exact: true }).click();
 
     await shelf.getByRole("button", { name: "Under RWF 10,000" }).click();
-    await shelf.getByLabel("Sort by").selectOption("PRICE_ASC");
+    await shelf.getByLabel("Sort by").selectOption("low");
     const prices = await shelf
       .getByRole("article")
       .evaluateAll((articles) =>
@@ -150,29 +158,28 @@ test("the hero moves on every 8 seconds, but not while hovered or paused", async
   await page.clock.install();
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
-  await expect(heading(page)).toContainText("for every day.");
+  const first = (await heading(page).textContent()) ?? "";
   await page.mouse.move(5, 990);
   await page.clock.runFor(8_100);
-  await expect(heading(page)).toContainText("all your own.");
+  await expect(heading(page)).not.toHaveText(first);
+  const second = (await heading(page).textContent()) ?? "";
 
-  const hero = page.getByRole("region", {
-    name: "BeautyBOX featured collections",
-  });
+  const hero = page.getByRole("region", { name: "Featured collections" });
   await hero.hover();
   await page.clock.runFor(16_200);
-  await expect(heading(page)).toContainText("all your own.");
+  await expect(heading(page)).toHaveText(second);
 
   await hero.getByRole("button", { name: "Pause slides" }).click();
   await page.mouse.move(5, 990);
   await page.clock.runFor(16_200);
-  await expect(heading(page)).toContainText("all your own.");
+  await expect(heading(page)).toHaveText(second);
   await expect(hero.getByRole("button", { name: "Play slides" })).toBeVisible();
 
-  await hero.getByRole("button", { name: "Show feature 3" }).click();
-  await expect(heading(page)).toContainText("good mornings.");
-  await expect(hero.getByRole("link", { name: "Find your skincare" })).toHaveAttribute(
+  await hero.getByRole("button", { name: /: Hair, well loved\.$/ }).click();
+  await expect(heading(page)).toContainText("well loved.");
+  await expect(hero.getByRole("link", { name: /Shop haircare/ })).toHaveAttribute(
     "href",
-    "/shop?category=skincare",
+    "/shop?category=haircare",
   );
 });
 
@@ -182,12 +189,11 @@ test("the hero does not play on its own when reduced motion is requested", async
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.install();
   await page.goto("/");
-  const hero = page.getByRole("region", {
-    name: "BeautyBOX featured collections",
-  });
+  const hero = page.getByRole("region", { name: "Featured collections" });
   await expect(hero.getByRole("button", { name: "Play slides" })).toBeVisible();
+  const first = (await heading(page).textContent()) ?? "";
   await page.clock.runFor(16_200);
-  await expect(heading(page)).toContainText("for every day.");
+  await expect(heading(page)).toHaveText(first);
 });
 
 test("the cart panel shows the cart, closes with Escape and goes to checkout", async ({
@@ -204,6 +210,10 @@ test("the cart panel shows the cart, closes with Escape and goes to checkout", a
     .getByRole("button", { name: /^Cart RWF 10,000, 1 item$/ })
     .filter({ visible: true });
   await expect(cart).toBeVisible();
+  // The card turns into an in-cart quantity stepper.
+  await expect(
+    page.getByRole("group", { name: "Quantity of Makeup Bag" }).first(),
+  ).toContainText("1 in cart");
   await cart.click();
   const panel = page.getByRole("dialog", { name: /Your cart/ });
   await expect(panel).toBeVisible();
@@ -218,4 +228,70 @@ test("the cart panel shows the cart, closes with Escape and goes to checkout", a
   await expect(
     page.getByRole("heading", { name: "Who is receiving?" }),
   ).toBeVisible();
+});
+
+test("a shade, a bundle, the box builder and braiding hair all add real products", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Choose shade: Lip Hue" })
+    .filter({ visible: true })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "Berry", exact: true }).first().click();
+  await page.getByRole("button", { name: "Add Berry to cart: Lip Hue" }).click();
+  await expect(page.getByText("✓ In cart: Berry ×1").first()).toBeVisible();
+
+  await page
+    .getByRole("button", { name: /^Add bundle: Glow Routine/ })
+    .filter({ visible: true })
+    .first()
+    .click();
+  // Three products at their regular prices (bundle pricing is display-only for now).
+  await expect(
+    page.getByRole("button", { name: /^Cart RWF [\d,]+, 4 items$/ }).filter({ visible: true }),
+  ).toBeVisible();
+
+  const build = page.locator("#mk-build");
+  await build.getByRole("button", { name: /^What RWF 50,000 gets you$/ }).click();
+  await expect(build.locator("#mk-build-box").getByText("4 of 6 products")).toBeVisible();
+  await build.getByRole("button", { name: /^Add my BeautyBOX to cart/ }).click();
+  await expect(build.getByText("✓ Your BeautyBOX is in the cart.")).toBeVisible();
+
+  const braids = page.locator("#mk-braids");
+  await braids.getByRole("radio", { name: "30 · Auburn" }).click();
+  await braids.getByRole("radio", { name: '30"' }).click();
+  await braids.getByRole("button", { name: "Add to cart" }).click();
+  await expect(braids.getByText("✓ Added")).toBeVisible();
+
+  const cart = page.getByRole("button", { name: /^Cart RWF/ }).filter({ visible: true });
+  await expect(cart).toHaveAttribute("aria-label", /, 9 items$/);
+  await cart.click();
+  const panel = page.getByRole("dialog", { name: /Your cart/ });
+  await expect(panel.getByText(/30 · Auburn/)).toBeVisible();
+});
+
+test("the campaign offers band, gift boxes and FAQ work as in the design", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  const deals = page.locator("#mk-deals");
+  if (await deals.count()) {
+    await deals.getByRole("button", { name: "Offer terms" }).click();
+    await expect(deals.getByText("Offer prices are off our regular shelf price.")).toBeVisible();
+  }
+  const boxes = page.locator("#mk-boxes");
+  await expect(boxes.getByRole("article")).toHaveCount(4);
+  await boxes.getByRole("button", { name: /^Add gift box: Mini Beauty Box/ }).click();
+  await expect(boxes.getByRole("button", { name: /: Mini Beauty Box/ })).toHaveText(
+    "✓ Added to cart",
+  );
+  const faq = page.locator("#mk-faq");
+  const returns = faq.getByRole("button", { name: /Can I return something\?/ });
+  await returns.click();
+  await expect(returns).toHaveAttribute("aria-expanded", "true");
+  await expect(faq.getByText(/seven calendar days/)).toBeVisible();
 });
