@@ -28,6 +28,9 @@ export type CartLineView = {
   /** The regular price while a live offer lowers it (DR-073); null otherwise. */
   regularUnitPriceRwf: number | null;
   offerPercentOff: number | null;
+  /** DR-075: the bundle saving on this line (0 when none), and the bundles that gave it. */
+  bundleSavingRwf: number;
+  bundleNames: string[];
   lineTotalRwf: number;
   availableQuantity: number;
   issues: LineIssue[];
@@ -105,6 +108,8 @@ async function buildView(
       previousUnitPriceRwf: l.issues.includes("PRICE_CHANGED")
         ? l.seenPriceRwf
         : null,
+      bundleSavingRwf: l.bundleSavingRwf,
+      bundleNames: [...new Set(l.bundles.map((b) => b.name))],
       lineTotalRwf: l.lineTotalRwf,
       availableQuantity: l.availableQuantity,
       issues: l.issues,

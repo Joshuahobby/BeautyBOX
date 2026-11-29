@@ -525,11 +525,12 @@ model Product {
   createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller   Seller         @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  category Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  variants Variant[]
-  media    ProductMedia[]
-  offers   Offer[]
+  seller      Seller         @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  category    Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  variants    Variant[]
+  media       ProductMedia[]
+  offers      Offer[]
+  bundleItems BundleItem[]
 
   @@index([publishState, categoryId])
   @@map("products")
@@ -830,6 +831,8 @@ model OrderLine {
   attributes       Json
   unitPriceRwf     BigInt @map("unit_price_rwf")
   quantity         Int
+  /// DR-075: the bundle saving taken off this line; line total = unit price × quantity − saving.
+  bundleSavingRwf  BigInt @default(0) @map("bundle_saving_rwf")
   lineTotalRwf     BigInt @map("line_total_rwf")
 
   order            Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
@@ -1347,5 +1350,39 @@ model Offer {
 
   @@index([productId, startsAt, endsAt])
   @@map("offers")
+  @@schema("commerce")
+}
+
+/// DR-075: a set of products sold together for less. While live, each complete set in a cart
+/// is charged the better of each product's offer price and its bundle price.
+model Bundle {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String
+  percentOff Int        @map("percent_off")
+  startsAt   DateTime   @map("starts_at") @db.Timestamptz(3)
+  endsAt     DateTime?  @map("ends_at") @db.Timestamptz(3)
+  endedAt    DateTime?  @map("ended_at") @db.Timestamptz(3)
+  createdBy  String?    @map("created_by") @db.Uuid
+  dataOrigin DataOrigin @map("data_origin")
+  version    Int        @default(1)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  items BundleItem[]
+
+  @@map("bundles")
+  @@schema("commerce")
+}
+
+model BundleItem {
+  bundleId  String @map("bundle_id") @db.Uuid
+  productId String @map("product_id") @db.Uuid
+  position  Int
+
+  bundle  Bundle  @relation(fields: [bundleId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([bundleId, productId])
+  @@index([productId])
+  @@map("bundle_items")
   @@schema("commerce")
 }

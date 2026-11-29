@@ -98,14 +98,16 @@ test("variant choice is required and unavailable shades cannot be chosen", async
   page,
 }) => {
   await page.goto("/products/lip-hue");
+  // Visible elements only: streaming can briefly render a hidden duplicate (AGENTS.md).
   await expect(
-    page.getByRole("button", { name: "Add to cart", exact: true }),
+    page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true }),
   ).toBeDisabled();
   await expect(
-    page.getByText("Choose a shade before adding this item."),
+    page.getByText("Choose a shade before adding this item.").filter({ visible: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Choose your shade", exact: true })
+    .filter({ visible: true })
     .click();
   await expect(
     page.getByRole("radio", { name: "Royal, unavailable" }),

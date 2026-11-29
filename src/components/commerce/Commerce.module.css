@@ -183,3 +183,11 @@
   background: #b8323a;
   vertical-align: middle;
 }
+
+/* "incl. bundle saving RWF 1,500" under a line total (DR-075). */
+.bundleNote {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-success-text);
+}

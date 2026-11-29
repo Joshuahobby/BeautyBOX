@@ -21,7 +21,9 @@ function detailOf(line: CartLine) {
   const offer = line.regularUnitPriceRwf
     ? ` (offer, was ${formatRwf(line.regularUnitPriceRwf)})`
     : "";
-  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf) + offer;
+  // In a bundle (DR-075): the saving already taken off this line's total.
+  const bundle = line.bundleSavingRwf > 0 ? ` · bundle saving ${formatRwf(line.bundleSavingRwf)}` : "";
+  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf) + offer + bundle;
 }
 
 /** Side cart in the marketplace design (DR-067, DR-070): the server cart with quantity

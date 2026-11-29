@@ -93,3 +93,16 @@ Staff endpoints (ADMIN and OPERATIONS; SUPPORT and FINANCE get 403):
 - `GET /staff/offers?include=current|all` lists offers (`StaffOfferList`); `current`, the default, leaves out ended offers.
 - `POST /staff/offers` (`OfferInput`: `productIds` 1–100, `campaign` 1–80 characters, `percentOff` 1–90, `startsAt` and `endsAt` with a UTC offset; `Idempotency-Key` required) creates one offer per product and answers 201 with the created offers. The whole request fails with 422 `VALIDATION_ERROR` and field errors when the end is not after the start or is already past, a product is archived, or a product already has an offer that overlaps the window.
 - `POST /staff/offers/{offerId}/end` (`EndOfferInput`: `expectedVersion`, `reason`; `Idempotency-Key` required) ends a scheduled or live offer at once. A stale version answers 409 `VERSION_CONFLICT`; an offer that has already ended answers 409 `ACTION_NOT_ALLOWED`.
+
+## CC-28 — Bundles (v1.2, DR-075)
+
+Additive only:
+
+- `CartLine.bundleSavingRwf` (integer, 0 when none) is the bundle saving taken off the line, and `CartLine.bundleNames` (array of strings) names the bundles that gave it. `lineTotalRwf` and the cart's `subtotalRwf` already have the saving taken off: `lineTotalRwf = unitPriceRwf × quantity − bundleSavingRwf`. `unitPriceRwf` stays the price of one unit outside a bundle (its offer price or regular price).
+- `OrderLine.bundleSavingRwf` (integer, 0 when none) is the saving taken off the line when the order was placed, with the same relation to `lineTotalRwf`. Orders placed before this change have 0.
+
+Staff endpoints (ADMIN and OPERATIONS; SUPPORT and FINANCE get 403):
+
+- `GET /staff/bundles?include=current|all` lists bundles (`StaffBundleList`); `current`, the default, leaves out ended bundles.
+- `POST /staff/bundles` (`BundleInput`: `name` 1–80 characters, `percentOff` 1–90, `productIds` 2–6, `startsAt`, and `endsAt` or null for no end; `Idempotency-Key` required) answers 201 with the bundle (`StaffBundle`). It fails with 422 `VALIDATION_ERROR` and field errors when a product is archived or repeated, when real and demo products are mixed, or when the end is not after the start or already past.
+- `POST /staff/bundles/{bundleId}/end` (`EndBundleInput`: `expectedVersion`, `reason`; `Idempotency-Key` required) ends a scheduled or live bundle at once. A stale version answers 409 `VERSION_CONFLICT`; a bundle that has already ended answers 409 `ACTION_NOT_ALLOWED`.

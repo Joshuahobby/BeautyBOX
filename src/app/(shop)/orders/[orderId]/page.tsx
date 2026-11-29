@@ -12,6 +12,7 @@ import { getCustomerOrderView, type CustomerOrderView } from "@/modules/orders/c
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import { PrivateLink, RequestCancellation } from "./OrderActions";
+import { BundleNote } from "@/components/commerce/BundleNote";
 import styles from "./order.module.css";
 
 export const metadata: Metadata = { title: "Your order", robots: { index: false, follow: false } };
@@ -201,6 +202,7 @@ export default async function OrderPage({ params }: { params: Promise<{ orderId:
                 <span>
                   {l.title}
                   {l.attributes.shade ? ` / ${l.attributes.shade}` : ""} × {l.quantity}
+                  {l.bundleSavingRwf > 0 ? <BundleNote amount={l.bundleSavingRwf} /> : null}
                 </span>
                 <Money amount={l.lineTotalRwf} />
               </li>

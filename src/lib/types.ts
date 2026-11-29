@@ -15,6 +15,9 @@ export type CartLine = {
   regularUnitPriceRwf: number | null;
   offerPercentOff: number | null;
   previousUnitPriceRwf: number | null;
+  /** The bundle saving on this line (DR-075), 0 when none; lineTotalRwf already has it taken off. */
+  bundleSavingRwf: number;
+  bundleNames: string[];
   lineTotalRwf: number;
   availableQuantity: number;
   issues: LineIssue[];

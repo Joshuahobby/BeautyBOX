@@ -20,7 +20,8 @@ const variantIds = (list: MarketItem[]) =>
   list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
 
 /** The gift shop: season band, ready-made boxes, the box builder and gift guides. Boxes,
- * the builder and "full look" add each product to the cart at its regular price. */
+ * the builder and "full look" add each product at its own price (its offer price when it has
+ * one); the cart applies a bundle when a complete set is in it (DR-075). */
 export function Gifts({
   items,
   state,
@@ -70,14 +71,14 @@ export function Gifts({
           loading="lazy"
         />
       </div>
-      <Boxes listOf={listOf} />
+      <Boxes listOf={listOf} state={state} />
       <Builder items={items} state={state} listOf={listOf} budget={budget} setBudget={setBudget} exampleTick={exampleTick} />
       <Guides items={items} state={state} listOf={listOf} guide={guide} setGuide={setGuide} />
     </section>
   );
 }
 
-function Boxes({ listOf }: { listOf: (ids: string[]) => MarketItem[] }) {
+function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; state: CampaignState }) {
   const { add, busy, error } = useCartAdd();
   const [done, setDone] = useState<string | null>(null);
   return (
@@ -90,7 +91,8 @@ function Boxes({ listOf }: { listOf: (ids: string[]) => MarketItem[] }) {
         {BOXES.map((b) => {
           const list = listOf(b.ids);
           if (list.length !== b.ids.length) return null;
-          const total = list.reduce((a, p) => a + p.price, 0);
+          // The plain total at today's prices, offer prices included, as the cart charges it.
+          const total = list.reduce((a, p) => a + offerPrice(state, p), 0);
           const isDone = done === b.id;
           return (
             <article key={b.id} className={styles.boxCard}>

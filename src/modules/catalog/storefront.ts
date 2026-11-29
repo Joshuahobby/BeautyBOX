@@ -1,8 +1,10 @@
 import "server-only";
 import { cache } from "react";
 import { productImage } from "@/lib/product-imagery";
-import { DEPARTMENTS, MERCH, type Tint } from "@/content/marketplace";
-import { deptLabel, type MarketItem, type MarketVariant } from "@/lib/marketplace";
+import { BUNDLES, DEPARTMENTS, MERCH, type Tint } from "@/content/marketplace";
+import { deptLabel, type MarketBundle, type MarketItem, type MarketVariant } from "@/lib/marketplace";
+import { db } from "@/server/db";
+import { liveBundles } from "./bundles";
 import { listCategories, listProducts, type PublicCategory, type PublicProduct } from "./catalog";
 
 // One read of the stocked shelf per request, shared by the shop header (menus) and the
@@ -155,6 +157,28 @@ export function buildMarket(products: PublicProduct[], categories: PublicCategor
 export const loadMarket = cache(async () => {
   const { products, categories } = await loadStorefront();
   return buildMarket(products, categories);
+});
+
+/** The homepage's "Bundle & save" (DR-075): live bundles whose products are all on the
+ * homepage, real bundles first, at most four (the design's grid). A demo bundle keeps the
+ * design's tint; others take one in turn. */
+export const loadMarketBundles = cache(async (): Promise<MarketBundle[]> => {
+  const [{ products }, items, bundles] = await Promise.all([loadStorefront(), loadMarket(), liveBundles(db(), null)]);
+  const slugOfId = new Map(products.map((p) => [p.id, p.slug]));
+  const itemOfSlug = new Map(items.map((i) => [i.slug, i]));
+  const designTint = new Map(BUNDLES.map((b) => [b.name, b.tint]));
+  const shown = bundles
+    .map((b) => ({ b, list: b.productIds.map((id) => itemOfSlug.get(slugOfId.get(id) ?? "")) }))
+    .filter((x): x is { b: (typeof bundles)[number]; list: MarketItem[] } => x.list.every(Boolean))
+    .sort((x, y) => Number(x.b.isDemo) - Number(y.b.isDemo))
+    .slice(0, 4);
+  return shown.map(({ b, list }, i) => ({
+    id: b.id,
+    name: b.name,
+    percentOff: b.percentOff,
+    itemIds: list.map((item) => item.id),
+    tint: (b.isDemo ? designTint.get(b.name) : undefined) ?? TINTS[i % TINTS.length]!,
+  }));
 });
 
 /** The request's clock, read once so the header and the homepage agree on the campaign. */

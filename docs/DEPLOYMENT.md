@@ -12,6 +12,17 @@ These PRs added no schema migration and changed no hosted settings or data. Stag
 
 To check which build a host serves: `curl -sI https://staging.beautyboxmarket.com/ | grep -i x-beautybox-revision`.
 
+## Bundles on staging (DR-075)
+
+The bundles change adds migration `20261201000000_bundles` (two new tables and an order-line column), and the new code reads them on every cart and checkout request. Do these steps **in this order**, from a checkout of the bundles branch, because merging to `main` deploys:
+
+1. Apply the migration: `npm run staging:bootstrap -- --env-file <path to .env.staging.local>`.
+2. Regenerate the database client (`npx prisma generate`), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. It adds the design's four demo bundles (and nothing that is already there).
+3. Check the real bundles, then create them: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/ops/real-bundles.ts` lists each bundle with its products and price and creates nothing; the same command with `--apply` at the end creates the ones marked "new", recorded under the staging ADMIN. Running it again only adds what is missing.
+4. Merge. Then check the wall still holds, and, behind the access code, that the homepage's Bundle & save shows the real bundles, that adding one shows "incl. bundle saving" in the cart, and that Staff → Bundles lists them.
+
+Rollback: the previous build ignores the new tables and charges full prices for bundles; its order lines still pass the widened check, so redeploying it is safe.
+
 ## Real offers on staging (DR-073)
 
 The offers change adds migration `20261130000000_offers` (a new `commerce.offers` table), and the new code reads it on every catalogue, cart and checkout request. Do these steps **in this order**, because merging to `main` deploys:

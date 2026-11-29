@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/server/db";
 import { createCategory, createProduct } from "./fixtures";
 import { SYNTHETIC_NOTE } from "./synthetic-catalog";
-import { CAMPAIGNS, DAYS, MERCH } from "@/content/marketplace";
+import { BUNDLES, CAMPAIGNS, DAYS, MERCH } from "@/content/marketplace";
 import { seasonWindows } from "@/lib/season-calendar";
 
 // The 27 products of the 28 November 2026 marketplace design, as SYNTHETIC_DEMO records
@@ -216,4 +216,37 @@ export async function ensureDesignOffers(at: Date = new Date()): Promise<{ offer
     }
   }
   return { offersAdded };
+}
+
+/**
+ * The design's four bundles (Glow Routine, Lip Trio, Braid Day Kit, Body Glow Set) as real
+ * bundles on the design's demo products (DR-075), with the design's percentages and no end.
+ * Adds only what is missing: a demo bundle with the same name is left alone, even if staff
+ * ended it.
+ */
+export async function ensureDesignBundles(at: Date = new Date()): Promise<{ bundlesAdded: number }> {
+  const slugOf = new Map(MERCH.map((m) => [m.id, m.slug]));
+  const products = await db().product.findMany({
+    where: { slug: { in: MERCH.map((m) => m.slug) } },
+    select: { id: true, slug: true },
+  });
+  const idOfSlug = new Map(products.map((p) => [p.slug, p.id]));
+  let bundlesAdded = 0;
+  for (const b of BUNDLES) {
+    const productIds = b.ids.map((id) => idOfSlug.get(slugOf.get(id) ?? ""));
+    if (productIds.some((id) => !id)) continue;
+    const exists = await db().bundle.findFirst({ where: { name: b.name, dataOrigin: "SYNTHETIC_DEMO" }, select: { id: true } });
+    if (exists) continue;
+    await db().bundle.create({
+      data: {
+        name: b.name,
+        percentOff: b.off,
+        startsAt: at,
+        dataOrigin: "SYNTHETIC_DEMO",
+        items: { create: productIds.map((productId, position) => ({ productId: productId!, position })) },
+      },
+    });
+    bundlesAdded++;
+  }
+  return { bundlesAdded };
 }

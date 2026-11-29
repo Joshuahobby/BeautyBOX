@@ -1,5 +1,29 @@
 # Implementation progress
 
+## Bundles — 29 November 2026
+
+Branch `feat/bundles`, from `main` at `8cf0e36` plus the docs commit of PR #22. Bundles are now real (DR-075):
+
+- **What a bundle is:** 2–6 products sold together for a percentage off, created and ended in **Staff → Bundles**.
+- **Pricing:** each complete set in a cart takes the percentage off each product's regular price. A product on a better offer keeps its offer price, so savings never stack (founder's choice).
+- **Where the saving shows:** it is charged at checkout, stored on the order line, and shown as "incl. bundle saving" in the cart, the checkout, the order page and the staff order page.
+- **Homepage:** Bundle & save reads live bundles from the database, priced with the same rule.
+- **Gift boxes:** they stay a plain set at the sum of current prices, now including offer prices, so the box total matches the cart (founder's choice).
+- **Demo bundles:** both seeds add the design's four bundles as demo bundles.
+- **Real bundles, proposed:** four sets of Her Majesty products at 10%, all products with one option and 20 units:
+  - Skin Routine Set: RWF 47,380 → 42,600;
+  - Body Ritual Set: RWF 27,810 → 25,100;
+  - Eye Definition Set: RWF 46,350 → 41,800;
+  - Glow & Set Kit: RWF 54,590 → 49,100.
+  `scripts/ops/real-bundles.ts` lists them with their prices and creates them only with `--apply`.
+- **API:** CC-28.
+- **New migration:** `20261201000000_bundles`.
+
+**Next actions:**
+1. Founder, before the merge, from a checkout of this branch: apply the migration, run the staging seed, check the real bundles' prices and create them with `--apply` (steps in [DEPLOYMENT.md](DEPLOYMENT.md), "Bundles on staging").
+2. Review the pull request; merging deploys staging.
+3. Then the next demo feature: a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+
 ## Real offers — 29 November 2026
 
 **Live on staging since 29 November 2026:** PR #21 was merged as `8cf0e36` and deployed; both hosts answered with that build at 16:42 UTC (`X-Beautybox-Revision`), the access wall held, and the founder confirmed the deployment on the staging site. Before the merge the founder applied migration `20261130000000_offers`, added the 60 demo offers and created the 57 real season offers (read back from the staging database: 57 `VERIFIED` offers in 15 campaigns, one audit event each, recorded under the founder's ADMIN account). Offers are now real (DR-073): staff create a percentage off one or many products for a period in **Staff → Offers**, and end one early with a reason. While an offer is live the catalogue, the product page, the homepage, the cart, the checkout and the order all use the offer price, rounded to the nearest RWF 100; the regular price is shown struck through. An offer that starts or ends while an item is in a cart is shown to the shopper as a price change before they pay. Offers on one product cannot overlap. The seeds add the design's season calendar (Black Friday, 12 Days of Beauty, Christmas, New Year, New Routine) as demo offers on the design's demo products only. The same calendar carries **real season offers** on the real catalogue (DR-074): 57 offers at 10–20% on 33 published products, mostly Her Majesty Cosmetics, created by `scripts/ops/season-offers.ts` after the founder has seen the full price list. No stock lot records a cost yet, so the founder checks margins before applying. The API additions are CC-27; CC-26 (bulk publication), which had no entry, is now described in `docs/CONTRACT-CHANGES.md`. New migration: `20261130000000_offers`.
@@ -11,7 +35,7 @@
 **Next actions:**
 1. Founder: behind the access code, spot-check one real offer (for example Ember Perfume at RWF 20,600 instead of RWF 25,750 until 30 November, 23:59) and Staff → Offers. Change or end any offer there; the season offers run to 10 January.
 2. Record each stock lot's cost, so later offers can be checked against margins (DR-074 capped discounts at 20% because none is recorded).
-3. Make the next demo feature real: bundle and gift-box pricing, a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+3. Make the next demo feature real: bundle pricing (in progress, "Bundles" above), a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
 
 ## Marketplace homepage, identical to the design — 29 November 2026
 

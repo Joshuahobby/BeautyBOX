@@ -221,6 +221,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                   <td>
                     {l.title}
                     {Object.values(l.attributes).length > 0 ? ` · ${Object.values(l.attributes).join(", ")}` : ""}
+                    {l.bundleSavingRwf > 0 ? ` · bundle saving ${formatRwf(l.bundleSavingRwf)}` : ""}
                   </td>
                   <td className={styles.num}>{l.quantity}</td>
                   <td className={styles.num}>{formatRwf(l.lineTotalRwf)}</td>

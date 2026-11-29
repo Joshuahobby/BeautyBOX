@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { Notice } from "@/components/ui/Notice";
-import { loadMarket, requestNow } from "@/modules/catalog/storefront";
+import { loadMarket, loadMarketBundles, requestNow } from "@/modules/catalog/storefront";
 import { Marketplace } from "./home/Marketplace";
 
 // The marketplace homepage (DR-070). The design's products are loaded on the server; the
@@ -8,7 +8,7 @@ import { Marketplace } from "./home/Marketplace";
 // from that data.
 export default async function HomePage() {
   const nowMs = requestNow();
-  const items = await loadMarket();
+  const [items, bundles] = await Promise.all([loadMarket(), loadMarketBundles()]);
   if (!items.length) {
     return (
       <div className="container page">
@@ -18,7 +18,7 @@ export default async function HomePage() {
   }
   return (
     <Suspense>
-      <Marketplace items={items} nowMs={nowMs} />
+      <Marketplace items={items} bundles={bundles} nowMs={nowMs} />
     </Suspense>
   );
 }

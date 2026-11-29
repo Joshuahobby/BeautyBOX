@@ -7,6 +7,7 @@ import { Minus, Plus, Trash2 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { WasPrice } from "@/components/commerce/WasPrice";
+import { BundleNote } from "@/components/commerce/BundleNote";
 import { Notice } from "@/components/ui/Notice";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
@@ -188,6 +189,11 @@ export function CartView() {
                       </>
                     ) : null}
                   </p>
+                  {line.bundleSavingRwf > 0 ? (
+                    <p className="label-text">
+                      <BundleNote amount={line.bundleSavingRwf} names={line.bundleNames} />
+                    </p>
+                  ) : null}
                   {line.previousUnitPriceRwf !== null ? (
                     <p className="label-text u-warning">
                       {format(messages.cart.priceChanged, {
