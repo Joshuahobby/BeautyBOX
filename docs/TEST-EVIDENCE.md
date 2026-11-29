@@ -1,5 +1,18 @@
 # Test evidence
 
+## Contract conformance for bulk publication (CC-26) — 29 November 2026
+
+- `main` at `56c00a3` failed `contract.test.ts` › "covers every implemented operation" in GitHub Quality ([run 46010173045](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46010173045) on `e492dc2`, [run 46021828829](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46021828829) on `56c00a3`): `POST /staff/products/bulk-action` was in the contract but no test called it.
+- The staff catalog scenario in `tests/integration/contract.test.ts` now calls it three times, validating each response against the contract:
+  1. As OPERATIONS, archive the verified product and the synthetic `draft-item`. Both succeed.
+  2. As ADMIN, publish both. The verified product is published. The synthetic one is refused on its own line (`PUBLICATION_BLOCKED`, field error `SYNTHETIC_RECORD`) and stays archived.
+  3. As SUPPORT, get 403 with the contract's error body.
+- Run in a Linux container with Node 22.23.5 and PostgreSQL 16.15, on synthetic seed data:
+  - `contract.test.ts`: 6/6 passed.
+  - `npm run test:integration`: **198 passed, 0 failed, 6 skipped**.
+  - `npm run verify`: passed, with **239/239 unit tests**.
+- No application code changed. Not run: the browser suite (this change touches tests and docs only), any deployment or hosted check.
+
 ## Bulk importer review outcomes and final verification — 26 November 2026
 
 - Two independent read-only reviews examined the server finalize path. The first (`deleg_50c138b5`) reported a possible orphaned private derivative when a concurrent finalize or a crash landed between the storage write and the database update; finalize was then changed to reserve one immutable key (`products/<uploadId>.webp`) in the database **before** the private write and to converge concurrent or retrying finalizers on the already-stored object.
