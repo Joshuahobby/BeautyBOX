@@ -14,7 +14,8 @@ The offers change adds migration `20261130000000_offers` (a new `commerce.offers
 
 1. Before merging, from a checkout of the offers branch, apply the migration: `npm run staging:bootstrap -- --env-file <path to .env.staging.local>`. It runs `prisma migrate deploy` as the owner and keeps the runtime password while the app's connection still logs in. The table gets the runtime role's default privileges (read, insert, update).
 2. Still before merging, in the same checkout, regenerate the database client so the seed knows the new table (`npx prisma generate`; `npm install` does it too), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. It only adds what is missing: the design's season calendar as demo offers on the design's demo products (windows already over are skipped). Real products get no offer from the seed.
-3. Merge. Then check that `/` still shows the wall without the access code, and, behind the code, that a Black Friday or 12 Days product shows its offer price and that Staff → Offers lists the demo offers.
+3. Still before merging, check the real season offers (DR-074) and then create them: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/ops/season-offers.ts` lists every planned offer with its regular and offer price and creates nothing; the same command with `--apply` at the end creates the ones marked "new", recorded under the staging ADMIN. Running it again only adds what is missing. Change or end any of them later in Staff → Offers.
+4. Merge. Then check that `/` still shows the wall without the access code, and, behind the code, that a Black Friday or 12 Days product shows its offer price and that Staff → Offers lists the demo and real offers.
 
 Rollback: the previous build ignores the table and charges regular prices, so redeploying it is safe; the table can stay.
 

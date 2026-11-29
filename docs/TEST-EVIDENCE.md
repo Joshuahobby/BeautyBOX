@@ -1,5 +1,33 @@
 # Test evidence
 
+## Real season offers (DR-074) — 29 November 2026
+
+- **Source:** branch `feat/real-offers` after `ad97431`, in the same environment as the entry below.
+- **The plan was checked against staging, read-only:**
+  - The founder's Supabase connection was used for read-only queries.
+  - All 33 products in `src/content/season-offers.ts` exist on staging as published `VERIFIED` products.
+  - Staging has one active ADMIN.
+  - No stock lot records a cost, so margins could not be checked; discounts were capped at 20%.
+  - No staging data was written.
+- **`npm run verify`:** passed, with **244/244 unit tests**. The new `season-offers.test.ts` checks that:
+  - the calendar runs from 27 November to 10 January in Kigali time, without gaps or overlaps;
+  - January counts as the previous year's season;
+  - the plan uses only real window keys, valid slugs and 10–20% off, 57 offers in all.
+- **`npm run test:integration`:** **209 passed, 0 failed, 6 skipped**. The new `season-offers.test.ts` (3 cases) checks that:
+  - planning writes nothing and prices each offer (20% off RWF 15,000 gives RWF 12,000);
+  - unpublished, synthetic and unknown products are skipped;
+  - an offer overlapping a staff offer is left alone;
+  - applying creates the rest through `createOffers`, with audit events and the staff member's id;
+  - running it again adds nothing;
+  - windows already over are skipped;
+  - an ambiguous ADMIN is refused unless one is named.
+- **`scripts/ops/season-offers.ts` against the local database, without `--apply`:**
+  - It printed every window in Kigali time and reported "0 new, 0 already made, 57 skipped", because the real products exist only on staging.
+  - It created nothing.
+- **Not run:**
+  - the command against staging, which the founder runs (DEPLOYMENT.md);
+  - the browser suite again. The demo seed's refactor to the shared calendar is covered by the integration test, which still adds 8 Black Friday offers.
+
 ## Real offers — 29 November 2026
 
 - **Source:** `main` at `3d78ec6`, plus branch `feat/real-offers` (DR-073, CC-27, migration `20261130000000_offers`).

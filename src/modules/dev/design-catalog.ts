@@ -3,6 +3,7 @@ import { db } from "@/server/db";
 import { createCategory, createProduct } from "./fixtures";
 import { SYNTHETIC_NOTE } from "./synthetic-catalog";
 import { CAMPAIGNS, DAYS, MERCH } from "@/content/marketplace";
+import { seasonWindows } from "@/lib/season-calendar";
 
 // The 27 products of the 28 November 2026 marketplace design, as SYNTHETIC_DEMO records
 // (founder decision on 29 November 2026, DR-070). They exist so the homepage can match the
@@ -170,26 +171,19 @@ export async function ensureDesignCatalog(base: {
  * start is left alone.
  */
 export async function ensureDesignOffers(at: Date = new Date()): Promise<{ offersAdded: number }> {
-  const kigali = new Date(at.getTime() + 2 * 3600 * 1000);
-  const year = kigali.getUTCMonth() === 0 ? kigali.getUTCFullYear() - 1 : kigali.getUTCFullYear();
-  const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d, -2, 0, 0)); // 00:00 Kigali
-  const windows: { campaign: string; start: Date; end: Date; deals: Record<string, number> }[] = [];
-  const add = (id: keyof typeof CAMPAIGNS, start: Date, end: Date) => {
-    const deals = CAMPAIGNS[id].deals;
-    if (deals) windows.push({ campaign: CAMPAIGNS[id].name, start, end, deals });
+  // The demo deals per window: the campaigns' sample percentages and the 12 Days calendar.
+  const dealsOf = (key: string): Record<string, number> | undefined => {
+    const day = /^12-days-(\d+)$/.exec(key);
+    if (day) {
+      const d = DAYS[Number(day[1]) - 1]!;
+      return Object.fromEntries(d.ids.map((id) => [id, d.pct]));
+    }
+    return CAMPAIGNS[key as keyof typeof CAMPAIGNS]?.deals;
   };
-  add("black-friday", day(year, 10, 27), day(year, 11, 1));
-  DAYS.forEach((d, i) =>
-    windows.push({
-      campaign: `${CAMPAIGNS["12-days"].name} · Day ${i + 1}`,
-      start: day(year, 11, i + 1),
-      end: day(year, 11, i + 2),
-      deals: Object.fromEntries(d.ids.map((id) => [id, d.pct])),
-    }),
-  );
-  add("christmas", day(year, 11, 13), day(year, 11, 25));
-  add("new-year", day(year, 11, 25), day(year + 1, 0, 1));
-  add("new-routine", day(year + 1, 0, 1), day(year + 1, 0, 11));
+  const windows = seasonWindows(at).flatMap((w) => {
+    const deals = dealsOf(w.key);
+    return deals ? [{ campaign: w.campaign, start: w.startsAt, end: w.endsAt, deals }] : [];
+  });
 
   const slugOf = new Map(MERCH.map((m) => [m.id, m.slug]));
   const products = await db().product.findMany({
