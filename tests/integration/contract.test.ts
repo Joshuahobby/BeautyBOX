@@ -53,6 +53,8 @@ import * as staffProducts from "@/app/api/v1/staff/products/route";
 import * as staffProduct from "@/app/api/v1/staff/products/[productId]/route";
 import * as publication from "@/app/api/v1/staff/products/[productId]/publication/route";
 import * as bulkAction from "@/app/api/v1/staff/products/bulk-action/route";
+import * as staffOffers from "@/app/api/v1/staff/offers/route";
+import * as staffOfferEnd from "@/app/api/v1/staff/offers/[offerId]/end/route";
 import * as members from "@/app/api/v1/staff/members/route";
 import * as member from "@/app/api/v1/staff/members/[memberId]/route";
 import * as mediaIntents from "@/app/api/v1/staff/media/upload-intents/route";
@@ -879,6 +881,42 @@ describe("API contract conformance (v1.1)", () => {
       staff: await staffHeader("SUPPORT"),
       status: 403,
       body: { productIds: [productId], action: "ARCHIVE", reason: "No role" },
+    });
+
+    // CC-27 real offers: create, see it in the public catalogue, list, then end it.
+    const offerCreated = await call(staffOffers.POST, "POST", "/staff/offers", {
+      staff: admin,
+      status: 201,
+      body: {
+        productIds: [productId],
+        campaign: "Contract campaign",
+        percentOff: 20,
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+    });
+    const offer = (offerCreated.body.items as Json[])[0]!;
+    const onOffer = await call(productBySlug.GET, "GET", "/catalog/products/contract-serum", {
+      params: { slug: "contract-serum" },
+    });
+    expect((onOffer.body.offer as Json).percentOff).toBe(20);
+    expect((onOffer.body.variants as Json[])[0]!.regularPriceRwf).toBe(9000);
+    await call(staffOffers.GET, "GET", "/staff/offers", { staff: admin });
+    await call(staffOfferEnd.POST, "POST", `/staff/offers/${offer.id}/end`, {
+      staff: admin,
+      params: { offerId: String(offer.id) },
+      body: { expectedVersion: offer.version, reason: "Contract check" },
+    });
+    await call(staffOffers.POST, "POST", "/staff/offers", {
+      staff: await staffHeader("SUPPORT"),
+      status: 403,
+      body: {
+        productIds: [productId],
+        campaign: "No role",
+        percentOff: 10,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 120_000).toISOString(),
+      },
     });
     expectConformance();
   });

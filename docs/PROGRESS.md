@@ -1,12 +1,23 @@
 # Implementation progress
 
+## Real offers — 29 November 2026
+
+Branch `feat/real-offers`, from `main` at `3d78ec6`. Offers are now real (DR-073): staff create a percentage off one or many products for a period in **Staff → Offers**, and end one early with a reason. While an offer is live the catalogue, the product page, the homepage, the cart, the checkout and the order all use the offer price, rounded to the nearest RWF 100; the regular price is shown struck through. An offer that starts or ends while an item is in a cart is shown to the shopper as a price change before they pay. Offers on one product cannot overlap. The seeds add the design's season calendar (Black Friday, 12 Days of Beauty, Christmas, New Year, New Routine) as demo offers on the design's demo products only. The same calendar carries **real season offers** on the real catalogue (DR-074): 57 offers at 10–20% on 33 published products, mostly Her Majesty Cosmetics, created by `scripts/ops/season-offers.ts` after the founder has seen the full price list. No stock lot records a cost yet, so the founder checks margins before applying. The API additions are CC-27; CC-26 (bulk publication), which had no entry, is now described in `docs/CONTRACT-CHANGES.md`. New migration: `20261130000000_offers`.
+
+**Catalogue status, corrected.** Earlier notes in this file (the 26 November bulk-catalogue section) describe the Her Majesty import as 34 products prepared as drafts. That is out of date: on 29 November the founder showed, with screenshots of the staging homepage and Staff → Catalogue, that the Her Majesty products and other brands' products (Rivoli, AXE, Fa, Tampax and ALO among them) have been reviewed and **published on staging**. The homepage's shelf lists these real products after the design's demo products. This workspace did not read the staging database to count them.
+
+**Still display-only (DR-071):** bundle and gift-box savings, the box builder's price and "Add the full look" (each product goes in at its own price, which is now its offer price when it has one). The homepage's offers band follows the season calendar and shows only when at least one offer is live.
+
+**Next actions:**
+1. Founder, before the merge, from a checkout of this branch: apply the migration to staging, run the staging seed, check the real season offers' price list and create them with `--apply` (steps in [DEPLOYMENT.md](DEPLOYMENT.md), "Real offers on staging").
+2. Review the pull request; merging deploys staging.
+3. Then make the next demo feature real: bundle and gift-box pricing, a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+
 ## Marketplace homepage, identical to the design — 29 November 2026
 
 Part A (`fd66fd5`) was merged and deployed to staging, but the founder found it "totally different" from the design: it had kept the repository's styles and only the sections the catalogue could support. Branch `design/marketplace-homepage-v2` now makes the homepage match the design at 1440, 1024, 768 and 390 px and applies the design's fonts and colours to the whole site (DR-070). Features the system does not have yet run on demo content with safe fallbacks (DR-071), and the design's 27 products are added as synthetic demo products (DR-072).
 
-**Next actions:**
-1. Founder: before merging, run the staging seed from this branch with the staging settings file so staging has the design's products (command in [HOMEPAGE-RELEASE.md](HOMEPAGE-RELEASE.md)).
-2. Make the demo features real, one pull request each: sale prices with a checkout that charges them, bundle and gift-box pricing, a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+**Done:** the founder ran the staging seed from this branch ("119 products, 31 categories; this run added 20 categories and 27 products") and PR #20 was merged as `3d78ec6`, which deployed staging. Sale prices are the next item, in "Real offers" above.
 
 ## Marketplace homepage, Part A — 29 November 2026
 
@@ -16,7 +27,7 @@ Branch `design/marketplace-homepage`, from `main` at `56c00a3`. The founder appr
 
 ## Bulk supplier catalogue preparation — 26 November 2026
 
-The founder authorized a reusable bulk-import workflow, confirmed that Her Majesty permits BeautyBOX to copy/host its website photographs, and approved a **staging-only** deployment after checks pass. In isolated branch `feat/bulk-catalog-import-owner`, the staff bulk page now preflights a local JSON manifest and owned-storage photo uploads, creates audited product drafts, and stops on conflicting existing slugs/SKUs. The private intake folder outside Git contains 43 products, 103 proposed options and 43 local photos; after holding the already-existing Ice Roller draft, 34 products pass draft eligibility and nine remain held (the original eight discrepancies plus Ice Roller). This is **not** a claim of supplier-origin SKUs, independently counted shelf stock, reviewed packaging copy, publication, demo withdrawal or a hosted bulk import. `docs/CATALOG-BULK-IMPORT.md` records the sequence.
+The founder authorized a reusable bulk-import workflow, confirmed that Her Majesty permits BeautyBOX to copy/host its website photographs, and approved a **staging-only** deployment after checks pass. In isolated branch `feat/bulk-catalog-import-owner`, the staff bulk page now preflights a local JSON manifest and owned-storage photo uploads, creates audited product drafts, and stops on conflicting existing slugs/SKUs. The private intake folder outside Git contains 43 products, 103 proposed options and 43 local photos; after holding the already-existing Ice Roller draft, 34 products pass draft eligibility and nine remain held (the original eight discrepancies plus Ice Roller). This is **not** a claim of supplier-origin SKUs, independently counted shelf stock, reviewed packaging copy, publication, demo withdrawal or a hosted bulk import. (Update, 29 November 2026: the founder has since reviewed and published these products on staging; see "Real offers" above.) `docs/CATALOG-BULK-IMPORT.md` records the sequence.
 
 Node 22.23.5 was installed locally for this worktree. Next.js 16.4.2 failed a production build due to documented security advisories; the branch now pins 16.4.6. Local `npm run verify` passed (237 unit tests across 30 files, typecheck, lint, design/contract/image checks), Python generator suite passed 4 tests, and `npm run build` passed with the new staff route. The original WIP checkout remains untouched. Deployment, hosted readback, integration/browser CI and review are separate checkpoints.
 

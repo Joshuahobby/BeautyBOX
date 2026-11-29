@@ -6,8 +6,9 @@ import { ApiError } from "@/lib/api-client";
 import type { Cart } from "@/lib/types";
 
 /** Adds variants to the real server cart one after another (bundles, gift boxes, the box
- * builder and "add the full look" add several products). Each product goes in at its
- * regular price: offer and bundle prices are display-only until sale pricing exists. */
+ * builder and "add the full look" add several products). Each product goes in at its own
+ * price: the live offer price when it is on offer (DR-073), otherwise the regular price.
+ * Bundle and gift-box savings are still display-only (DR-071). */
 export function useCartAdd() {
   const { cart, setLine, announce } = useCart();
   const [busy, setBusy] = useState(false);

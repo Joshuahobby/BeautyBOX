@@ -2,6 +2,8 @@ import "server-only";
 import { db } from "@/server/db";
 import { createCategory, createProduct } from "./fixtures";
 import { SYNTHETIC_NOTE } from "./synthetic-catalog";
+import { CAMPAIGNS, DAYS, MERCH } from "@/content/marketplace";
+import { seasonWindows } from "@/lib/season-calendar";
 
 // The 27 products of the 28 November 2026 marketplace design, as SYNTHETIC_DEMO records
 // (founder decision on 29 November 2026, DR-070). They exist so the homepage can match the
@@ -159,4 +161,59 @@ export async function ensureDesignCatalog(base: {
     productsAdded++;
   }
   return { categoriesAdded, productsAdded };
+}
+
+/**
+ * The design's season calendar as real offers on the design's demo products (DR-073), so the
+ * homepage's offers band is driven by the same offers the checkout charges. Kigali time;
+ * the season that includes the current date (late November to 10 January); windows already
+ * over are skipped. Adds only what is missing: an offer with the same product, campaign and
+ * start is left alone.
+ */
+export async function ensureDesignOffers(at: Date = new Date()): Promise<{ offersAdded: number }> {
+  // The demo deals per window: the campaigns' sample percentages and the 12 Days calendar.
+  const dealsOf = (key: string): Record<string, number> | undefined => {
+    const day = /^12-days-(\d+)$/.exec(key);
+    if (day) {
+      const d = DAYS[Number(day[1]) - 1]!;
+      return Object.fromEntries(d.ids.map((id) => [id, d.pct]));
+    }
+    return CAMPAIGNS[key as keyof typeof CAMPAIGNS]?.deals;
+  };
+  const windows = seasonWindows(at).flatMap((w) => {
+    const deals = dealsOf(w.key);
+    return deals ? [{ campaign: w.campaign, start: w.startsAt, end: w.endsAt, deals }] : [];
+  });
+
+  const slugOf = new Map(MERCH.map((m) => [m.id, m.slug]));
+  const products = await db().product.findMany({
+    where: { slug: { in: MERCH.map((m) => m.slug) } },
+    select: { id: true, slug: true },
+  });
+  const idOfSlug = new Map(products.map((p) => [p.slug, p.id]));
+  let offersAdded = 0;
+  for (const w of windows) {
+    if (w.end <= at) continue;
+    for (const [designId, pct] of Object.entries(w.deals)) {
+      const productId = idOfSlug.get(slugOf.get(designId) ?? "");
+      if (!productId) continue;
+      const exists = await db().offer.findFirst({
+        where: { productId, campaign: w.campaign, startsAt: w.start },
+        select: { id: true },
+      });
+      if (exists) continue;
+      await db().offer.create({
+        data: {
+          productId,
+          campaign: w.campaign,
+          percentOff: pct,
+          startsAt: w.start,
+          endsAt: w.end,
+          dataOrigin: "SYNTHETIC_DEMO",
+        },
+      });
+      offersAdded++;
+    }
+  }
+  return { offersAdded };
 }

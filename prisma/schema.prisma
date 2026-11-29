@@ -529,6 +529,7 @@ model Product {
   category Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   variants Variant[]
   media    ProductMedia[]
+  offers   Offer[]
 
   @@index([publishState, categoryId])
   @@map("products")
@@ -1322,5 +1323,29 @@ model MediaUpload {
   stagingClearedAt DateTime?        @map("staging_cleared_at") @db.Timestamptz(3)
 
   @@map("media_uploads")
+  @@schema("commerce")
+}
+
+/// A time-boxed percentage offer on one product (all its active variants), DR-073. The
+/// checkout charges the offer price while the offer is live: starts_at <= now < ends_at and
+/// not ended early. The offer price is the regular price less percent_off, rounded to the
+/// nearest RWF 100 (never at or above the regular price).
+model Offer {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productId  String     @map("product_id") @db.Uuid
+  campaign   String
+  percentOff Int        @map("percent_off")
+  startsAt   DateTime   @map("starts_at") @db.Timestamptz(3)
+  endsAt     DateTime   @map("ends_at") @db.Timestamptz(3)
+  endedAt    DateTime?  @map("ended_at") @db.Timestamptz(3)
+  createdBy  String?    @map("created_by") @db.Uuid
+  dataOrigin DataOrigin @map("data_origin")
+  version    Int        @default(1)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([productId, startsAt, endsAt])
+  @@map("offers")
   @@schema("commerce")
 }

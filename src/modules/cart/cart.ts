@@ -10,7 +10,7 @@ import {
   requestHash,
 } from "@/modules/idempotency/idempotency";
 import { kigaliToday, currentSettings } from "@/modules/settings/settings";
-import { evaluateBasket, type LineIssue } from "./basket";
+import { currentUnitPrice, evaluateBasket, type LineIssue } from "./basket";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { invalidateEditableCheckout } from "@/modules/checkout/invalidation";
 
@@ -25,6 +25,9 @@ export type CartLineView = {
   quantity: number;
   unitPriceRwf: number;
   previousUnitPriceRwf: number | null;
+  /** The regular price while a live offer lowers it (DR-073); null otherwise. */
+  regularUnitPriceRwf: number | null;
+  offerPercentOff: number | null;
   lineTotalRwf: number;
   availableQuantity: number;
   issues: LineIssue[];
@@ -97,6 +100,8 @@ async function buildView(
       attributes: l.attributes,
       quantity: l.quantity,
       unitPriceRwf: l.unitPriceRwf,
+      regularUnitPriceRwf: l.offer ? l.regularUnitPriceRwf : null,
+      offerPercentOff: l.offer?.percentOff ?? null,
       previousUnitPriceRwf: l.issues.includes("PRICE_CHANGED")
         ? l.seenPriceRwf
         : null,
@@ -224,17 +229,19 @@ export async function setCartLine(
       });
     }
 
+    // The shopper has seen the current price (offer applied, DR-073).
+    const seenPriceRwf = BigInt(await currentUnitPrice(tx, variant));
     await tx.cartLine.upsert({
       where: { cartId_variantId: { cartId: cart.id, variantId: variant.id } },
       create: {
         cartId: cart.id,
         variantId: variant.id,
         quantity: input.quantity,
-        seenPriceRwf: variant.priceRwf,
+        seenPriceRwf,
       },
       update: {
         quantity: input.quantity,
-        seenPriceRwf: variant.priceRwf,
+        seenPriceRwf,
         updatedAt: now(),
       },
     });
@@ -304,6 +311,7 @@ export async function replaceCartLine(
           "STOCK_CHANGED",
           "That option cannot hold this quantity. Your original item is still in your cart.",
         );
+      const replacementPrice = BigInt(await currentUnitPrice(tx, replacement));
       await tx.cartLine.upsert({
         where: {
           cartId_variantId: { cartId: cart.id, variantId: replacement.id },
@@ -312,11 +320,11 @@ export async function replaceCartLine(
           cartId: cart.id,
           variantId: replacement.id,
           quantity,
-          seenPriceRwf: replacement.priceRwf,
+          seenPriceRwf: replacementPrice,
         },
         update: {
           quantity,
-          seenPriceRwf: replacement.priceRwf,
+          seenPriceRwf: replacementPrice,
           updatedAt: now(),
         },
       });

@@ -17,7 +17,11 @@ function detailOf(line: CartLine) {
     .filter(([, v]) => Boolean(v))
     .map(([k, v]) => (k === "shade" ? "Shade: " + v : v))
     .join(", ");
-  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf);
+  // On offer (DR-073): say so, with the regular price.
+  const offer = line.regularUnitPriceRwf
+    ? ` (offer, was ${formatRwf(line.regularUnitPriceRwf)})`
+    : "";
+  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf) + offer;
 }
 
 /** Side cart in the marketplace design (DR-067, DR-070): the server cart with quantity

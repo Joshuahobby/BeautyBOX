@@ -162,3 +162,24 @@
     gap: 12px;
   }
 }
+
+/* Offers (DR-073): offer price in red, regular price struck through, percentage tag. */
+.offerPrice {
+  color: #b8323a;
+}
+.wasPrice {
+  margin-left: var(--space-2);
+  font-size: 14px;
+  font-weight: 400;
+  color: #6b5660;
+}
+.offerTag {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  background: #b8323a;
+  vertical-align: middle;
+}
