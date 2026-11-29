@@ -52,6 +52,7 @@ import * as importApply from "@/app/api/v1/staff/inventory/import-previews/[prev
 import * as staffProducts from "@/app/api/v1/staff/products/route";
 import * as staffProduct from "@/app/api/v1/staff/products/[productId]/route";
 import * as publication from "@/app/api/v1/staff/products/[productId]/publication/route";
+import * as bulkAction from "@/app/api/v1/staff/products/bulk-action/route";
 import * as members from "@/app/api/v1/staff/members/route";
 import * as member from "@/app/api/v1/staff/members/[memberId]/route";
 import * as mediaIntents from "@/app/api/v1/staff/media/upload-intents/route";
@@ -817,6 +818,67 @@ describe("API contract conformance (v1.1)", () => {
         isActive: true,
         reason: "Role change",
       },
+    });
+
+    // CC-26 bulk publication: archive always succeeds with a reason; publish keeps
+    // every per-product gate, so a synthetic record is refused on its own line while
+    // the verified product in the same request is published.
+    const demo = await db().product.findUniqueOrThrow({
+      where: { slug: "draft-item" },
+    });
+    expect(demo.dataOrigin).not.toBe("VERIFIED");
+    const archived = await call(
+      bulkAction.POST,
+      "POST",
+      "/staff/products/bulk-action",
+      {
+        staff: await staffHeader("OPERATIONS"),
+        body: {
+          productIds: [productId, demo.id],
+          action: "ARCHIVE",
+          reason: "Season ended",
+        },
+      },
+    );
+    expect(archived.body.results).toEqual([
+      { productId, ok: true, publishState: "ARCHIVED" },
+      { productId: demo.id, ok: true, publishState: "ARCHIVED" },
+    ]);
+    const republished = await call(
+      bulkAction.POST,
+      "POST",
+      "/staff/products/bulk-action",
+      {
+        staff: admin,
+        body: {
+          productIds: [productId, demo.id],
+          action: "PUBLISH",
+          reason: "Back in season",
+        },
+      },
+    );
+    const [verified, synthetic] = republished.body.results as Json[];
+    expect(verified).toEqual({ productId, ok: true, publishState: "PUBLISHED" });
+    expect(synthetic).toMatchObject({
+      productId: demo.id,
+      ok: false,
+      code: "PUBLICATION_BLOCKED",
+    });
+    expect(synthetic!.fieldErrors).toContainEqual({
+      field: "publication",
+      message: "SYNTHETIC_RECORD",
+    });
+    const after = await db().product.findMany({
+      where: { id: { in: [productId, demo.id] } },
+      select: { id: true, publishState: true },
+    });
+    expect(Object.fromEntries(after.map((p) => [p.id, p.publishState]))).toEqual(
+      { [productId]: "PUBLISHED", [demo.id]: "ARCHIVED" },
+    );
+    await call(bulkAction.POST, "POST", "/staff/products/bulk-action", {
+      staff: await staffHeader("SUPPORT"),
+      status: 403,
+      body: { productIds: [productId], action: "ARCHIVE", reason: "No role" },
     });
     expectConformance();
   });
