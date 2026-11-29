@@ -1,37 +1,26 @@
 import { expect, test } from "./fixtures";
 import { addSimpleToCart, expectNoHorizontalScroll } from "./helpers";
 
-test("feature carousel dots change the collection and CTA", async ({
-  page,
-}) => {
+// The first hero slide follows the Kigali campaign calendar (DR-070), so slides are found by
+// their fixed names rather than their position.
+test("hero dots show each slide with its own link", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "for every day.",
-  );
-  await page
-    .getByRole("button", { name: "Show feature 2", exact: true })
-    .click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "all your own.",
-  );
+  const hero = page.getByRole("region", { name: "Featured collections" });
+  const h1 = page.getByRole("heading", { level: 1 }).filter({ visible: true });
+  await hero.getByRole("button", { name: /: Braids, your way\.$/ }).click();
+  await expect(h1).toContainText("your way.");
   await expect(
-    page.getByRole("link", { name: "Explore makeup", exact: true }),
-  ).toHaveAttribute("href", "/shop?category=makeup");
-  await page
-    .getByRole("button", { name: "Show feature 1", exact: true })
-    .click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(
-    "for every day.",
+    hero.getByRole("link", { name: /Shop braiding hair/ }),
+  ).toHaveAttribute("href", "/shop?category=braiding-hair-wigs");
+  await hero.getByRole("button", { name: /: Hair, well loved\.$/ }).click();
+  await expect(h1).toContainText("well loved.");
+  await expect(
+    hero.getByRole("button", { name: /: Hair, well loved\.$/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await expect(hero.getByRole("link", { name: /Shop haircare/ })).toHaveAttribute(
+    "href",
+    "/shop?category=haircare",
   );
-  await page
-    .getByRole("button", { name: "Show feature 3", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Show feature 3", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
-  await expect(
-    page.getByRole("link", { name: "Find your skincare", exact: true }),
-  ).toHaveAttribute("href", "/shop?category=skincare");
 });
 
 test("department mega menu supports keyboard dismissal and real category navigation", async ({
@@ -114,7 +103,7 @@ test("brand discovery stays selected when price filters are applied", async ({
   );
 });
 
-test("homepage budget discovery uses the real catalog price filter", async ({
+test("homepage budget discovery filters the shelf to products under RWF 10,000", async ({
   page,
 }) => {
   await page.goto("/");
@@ -122,12 +111,19 @@ test("homepage budget discovery uses the real catalog price filter", async ({
     .getByRole("region", { name: "Under RWF 10,000" })
     .getByRole("link", { name: /^See all \d+/ })
     .click();
-  await expect(page).toHaveURL(/maxPriceRwf=10000/);
-  const cards = page
-    .getByRole("list", { name: "Products", exact: true })
-    .getByRole("article");
-  await expect(cards.first()).toBeVisible();
-  expect(await cards.count()).toBeGreaterThan(0);
+  const shelf = page.getByRole("region", { name: "On the shelf now" });
+  await expect(
+    shelf.getByRole("button", { name: "Under RWF 10,000" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const prices = await shelf
+    .getByRole("article")
+    .evaluateAll((cards) =>
+      cards.map((c) =>
+        Number((c.textContent ?? "").match(/RWF\s*([\d,]+)/)![1]!.replace(/,/g, "")),
+      ),
+    );
+  expect(prices.length).toBeGreaterThan(0);
+  expect(prices.every((p) => p <= 10000)).toBe(true);
 });
 
 test("campaign artwork and the four featured demo product images load", async ({
@@ -155,7 +151,8 @@ test("campaign artwork and the four featured demo product images load", async ({
     await expect
       .poll(() =>
         page
-          .getByRole("img", { name: /Beauty campaign portrait/ })
+          .getByRole("region", { name: "Featured collections" })
+          .locator("img[data-active]")
           .evaluate((img) => (img as HTMLImageElement).naturalWidth),
       )
       .toBeGreaterThan(0);
@@ -174,15 +171,16 @@ test("hero copy stays clear of campaign art and search stays usable across table
       name: "Search products",
       exact: true,
     });
-    expect((await search.boundingBox())!.width).toBeGreaterThanOrEqual(240);
-    const hero = page.getByRole("region", {
-      name: "BeautyBOX featured collections",
-    });
+    // The marketplace design's tablet header (DR-070) leaves a narrower field than the
+    // earlier 240 px rule; between 641 and 767 px the "Search" button is hidden so the field
+    // stays at least 150 px wide (Enter still searches).
+    expect((await search.boundingBox())!.width).toBeGreaterThanOrEqual(150);
+    const hero = page.getByRole("region", { name: "Featured collections" });
+    const dots = hero.getByRole("button", { name: /^Show slide \d+:/ });
+    const count = await dots.count();
 
-    for (const slide of [1, 2, 3]) {
-      await hero
-        .getByRole("button", { name: "Show feature " + slide, exact: true })
-        .click();
+    for (let slide = 0; slide < count; slide++) {
+      await dots.nth(slide).click();
       const art = (await hero.locator("img[data-active]").boundingBox())!;
       const body = (await hero.locator("h1 + p").boundingBox())!;
       const action = (await hero.getByRole("link").boundingBox())!;
@@ -193,15 +191,15 @@ test("hero copy stays clear of campaign art and search stays usable across table
         );
       expect(
         body.x + body.width,
-        `body at ${width}px / slide ${slide}`,
+        `body at ${width}px / slide ${slide + 1}`,
       ).toBeLessThanOrEqual(art.x);
       expect(
         action.x + action.width,
-        `CTA at ${width}px / slide ${slide}`,
+        `CTA at ${width}px / slide ${slide + 1}`,
       ).toBeLessThanOrEqual(art.x);
       expect(
         Math.max(...spans),
-        `headline at ${width}px / slide ${slide}`,
+        `headline at ${width}px / slide ${slide + 1}`,
       ).toBeLessThanOrEqual(art.x);
       await expectNoHorizontalScroll(page);
     }

@@ -159,7 +159,7 @@ test("home section spacing survives the shared container rule at phone and deskt
     // (CI runs 45151009162, 45291924231): read only the visible one, and poll in case
     // it is swapped mid-read.
     const section = page
-      .locator('section[aria-labelledby="shelf-heading"]')
+      .locator('section[aria-labelledby="mk-shelf-t"]')
       .filter({ visible: true });
     await expect(section).toBeVisible();
     await expect

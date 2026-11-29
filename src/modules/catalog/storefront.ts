@@ -1,45 +1,12 @@
 import "server-only";
 import { cache } from "react";
 import { productImage } from "@/lib/product-imagery";
-import {
-  listCategories,
-  listProducts,
-  type PublicCategory,
-  type PublicProduct,
-} from "./catalog";
+import { MERCH } from "@/content/marketplace";
+import { deptLabel, type MarketItem, type MarketVariant } from "@/lib/marketplace";
+import { listCategories, listProducts, type PublicProduct } from "./catalog";
 
 // One read of the stocked shelf per request, shared by the shop header (menus) and the
 // homepage. React's cache() deduplicates the call within a single server render.
-
-export type MenuLink = { label: string; href: string };
-
-export type MenuFeature = {
-  title: string;
-  href: string;
-  priceRwf: number;
-  fromPrice: boolean;
-  imageUrl: string | null;
-  imageAlt: string;
-};
-
-export type MenuDepartment = {
-  id: string;
-  slug: string;
-  title: string;
-  shortTitle: string;
-  href: string;
-  types: MenuLink[];
-  brands: MenuLink[];
-  picks: MenuLink[];
-  feature: MenuFeature | null;
-};
-
-export type StorefrontMenu = { departments: MenuDepartment[] };
-
-const SHORT_TITLES: Record<string, string> = {
-  "braiding-hair-wigs": "Braids & Wigs",
-  "tools-accessories": "Tools",
-};
 
 export const loadStorefront = cache(async () => {
   const [categories, catalogue] = await Promise.all([
@@ -54,84 +21,64 @@ export const loadStorefront = cache(async () => {
   return { categories, products: catalogue.items };
 });
 
-function inDepartment(
-  product: PublicProduct,
-  department: PublicCategory,
-  categories: PublicCategory[],
-) {
-  if (product.categorySlug === department.slug) return true;
-  const child = categories.find((c) => c.slug === product.categorySlug);
-  return child?.parentId === department.id;
-}
+// ---- Marketplace design (DR-070) -------------------------------------------------------
 
-/** Only stocked departments appear; types, brands and the featured product come from
- * the products actually on the shelf. No product counts are shown (design decision). */
-export function buildMenu(
-  categories: PublicCategory[],
-  products: PublicProduct[],
-): StorefrontMenu {
-  const departments = categories
-    .filter((c) => !c.parentId)
-    .map((department) => ({
-      department,
-      items: products.filter((p) => inDepartment(p, department, categories)),
-    }))
-    .filter(({ items }) => items.length > 0)
-    .map(({ department, items }): MenuDepartment => {
-      const base = "/shop?category=" + encodeURIComponent(department.slug);
-      const types = categories
-        .filter(
-          (c) =>
-            c.parentId === department.id &&
-            items.some((p) => p.categorySlug === c.slug),
-        )
-        .map((c) => ({
-          label: c.title,
-          href: "/shop?category=" + encodeURIComponent(c.slug),
-        }));
-      const brands = [...new Set(items.map((p) => p.brand).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b))
-        .slice(0, 6)
-        .map((brand) => ({
-          label: brand,
-          href: base + "&brand=" + encodeURIComponent(brand),
-        }));
-      const cheap = items.some((p) =>
-        p.variants.some((v) => v.isAvailable && v.priceRwf <= 10000),
-      );
-      const picks: MenuLink[] = [
-        { label: "Newest first", href: base + "&sort=NEWEST" },
-        { label: "Price: low to high", href: base + "&sort=PRICE_ASC" },
-        ...(cheap
-          ? [{ label: "Under RWF 10,000", href: base + "&maxPriceRwf=10000" }]
-          : []),
-      ];
-      const featured =
-        items.find((p) => productImage(p)) ?? items[0] ?? null;
-      let feature: MenuFeature | null = null;
-      if (featured) {
-        const prices = featured.variants.map((v) => v.priceRwf);
-        const image = productImage(featured);
-        feature = {
-          title: featured.title,
-          href: "/products/" + featured.slug,
-          priceRwf: Math.min(...prices),
-          fromPrice: new Set(prices).size > 1,
-          imageUrl: image?.url ?? null,
-          imageAlt: image?.alt ?? "",
-        };
-      }
+/** The design's products, in its featured order, built from the stocked shelf. Products
+ * that are missing (not seeded) or have no available variant are left out. */
+export function buildMarket(products: PublicProduct[]): MarketItem[] {
+  const bySlug = new Map(products.map((p) => [p.slug, p]));
+  const items: MarketItem[] = [];
+  MERCH.forEach((m, index) => {
+    const p = bySlug.get(m.slug);
+    if (!p) return;
+    const variants: MarketVariant[] = p.variants.map((v) => {
+      const shade = v.attributes.shade;
+      const colour = v.attributes.colour;
+      const length = v.attributes.length;
       return {
-        id: department.id,
-        slug: department.slug,
-        title: department.title,
-        shortTitle: SHORT_TITLES[department.slug] ?? department.title,
-        href: base,
-        types,
-        brands,
-        picks,
-        feature,
+        id: v.id,
+        label: Object.values(v.attributes).join(" / "),
+        shade,
+        hex: shade ? m.swatches?.[shade] : undefined,
+        colour,
+        length,
+        available: v.isAvailable,
+        priceRwf: v.priceRwf,
       };
     });
-  return { departments };
+    const available = variants.filter((v) => v.available);
+    if (available.length === 0) return;
+    const image = productImage(p);
+    items.push({
+      id: m.id,
+      slug: p.slug,
+      href: "/products/" + p.slug,
+      name: p.title,
+      brand: p.brand,
+      dept: m.dept,
+      deptLabel: deptLabel(m.dept),
+      type: m.type,
+      categorySlug: p.categorySlug,
+      size: p.packSize ?? "",
+      price: Math.min(...available.map((v) => v.priceRwf)),
+      img: image?.url ?? null,
+      tint: m.tint,
+      rank: index + 1,
+      age: m.age,
+      isNew: Boolean(m.isNew),
+      low: Boolean(m.low),
+      local: Boolean(m.local),
+      variants,
+      shaded: Boolean(m.swatches) && variants.some((v) => v.shade),
+    });
+  });
+  return items;
 }
+
+export const loadMarket = cache(async () => {
+  const { products } = await loadStorefront();
+  return buildMarket(products);
+});
+
+/** The request's clock, read once so the header and the homepage agree on the campaign. */
+export const requestNow = cache((): number => Date.now());

@@ -3,24 +3,27 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Minus, Plus, X } from "lucide-react";
 import { useCart } from "@/components/cart/CartProvider";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { trapFocus } from "@/components/layout/HeaderClient";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { Money } from "@/components/ui/Money";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
-import { format, messages } from "@/messages";
+import { formatRwf } from "@/modules/shared/money";
+import { messages } from "@/messages";
 import styles from "./CartPanel.module.css";
 
-function variantText(attributes: Record<string, string>) {
-  return Object.values(attributes).filter(Boolean).join(" · ");
+function detailOf(line: CartLine) {
+  const variant = Object.entries(line.attributes)
+    .filter(([, v]) => Boolean(v))
+    .map(([k, v]) => (k === "shade" ? "Shade: " + v : v))
+    .join(", ");
+  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf);
 }
 
-/** Side cart (DR-067). A quick view of the server cart with quantity steppers. Anything
- * that needs attention (unavailable lines, stock, special delivery, a pending payment)
- * sends the shopper to the full /cart page, which keeps every recovery path. */
+/** Side cart in the marketplace design (DR-067, DR-070): the server cart with quantity
+ * steppers, totals before delivery and "Go to checkout". Anything that needs attention
+ * (unavailable lines, stock, special delivery, a pending payment) sends the shopper to the
+ * full /cart page, which keeps every recovery path. Promo codes are not available yet. */
 export function CartPanel({ onClose }: { onClose: () => void }) {
   const { cart, status, setLine, refresh } = useCart();
   const router = useRouter();
@@ -29,6 +32,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
   const [busyLine, setBusyLine] = useState<string | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [codeMsg, setCodeMsg] = useState<string | null>(null);
 
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -101,39 +105,40 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
         }}
       >
         <div className={styles.head}>
-          <h2 id={titleId}>
-            {messages.cart.heading}
-            {count ? ` (${count})` : ""}
-          </h2>
+          <h2 id={titleId}>{count ? `Your cart (${count})` : "Your cart"}</h2>
           <button
             type="button"
             className={styles.close}
             onClick={onClose}
-            aria-label={messages.store.closeCart}
+            aria-label="Close cart"
           >
-            <X size={22} aria-hidden="true" />
+            ✕
           </button>
         </div>
         {status === "loading" ? (
-          <p className={styles.empty}>{messages.catalog.loading}</p>
+          <div className={styles.empty}>
+            <p>{messages.catalog.loading}</p>
+          </div>
         ) : !cart || cart.lines.length === 0 ? (
           <div className={styles.empty}>
-            <p>{messages.cart.empty}</p>
-            <ButtonLink href="/shop" onClick={onClose}>
-              {messages.cart.shopProducts}
-            </ButtonLink>
+            <p className={styles.emptyTitle}>Your cart is empty</p>
+            <p>Everything on the shelf is in our Kigali shop, ready to pack.</p>
+            <Link href="/#mk-shelf" onClick={onClose} className={styles.primary}>
+              Start shopping
+            </Link>
           </div>
         ) : (
           <>
-            <ul className={styles.lines} aria-label={messages.cart.heading}>
+            <ul className={styles.lines} aria-label="Your cart">
               {cart.lines.map((line) => {
                 const busy = busyLine === line.variantId;
-                const variant = variantText(line.attributes);
                 const blocked =
                   cart.paymentPending || line.issues.includes("UNAVAILABLE");
                 return (
                   <li key={line.variantId} className={styles.line}>
-                    <CartProductImage line={line} />
+                    <span className={styles.thumb}>
+                      <CartProductImage line={line} />
+                    </span>
                     <div className={styles.lineBody}>
                       <Link
                         href={`/products/${line.productSlug}`}
@@ -142,59 +147,49 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                       >
                         {line.title}
                       </Link>
-                      <p className={styles.lineDetail}>
-                        {variant ? variant + " · " : ""}
-                        <Money amount={line.unitPriceRwf} />
-                      </p>
+                      <span className={styles.lineDetail}>{detailOf(line)}</span>
                       {line.issues.length ? (
-                        <p className={styles.lineIssue}>
+                        <span className={styles.lineIssue}>
                           {messages.store.cartAttention}
-                        </p>
+                        </span>
                       ) : null}
                       <div className={styles.lineFoot}>
                         <div
                           className={styles.qty}
                           role="group"
-                          aria-label={`${messages.product.quantity}: ${line.title}`}
+                          aria-label={`Quantity of ${line.title}`}
                         >
                           <button
                             type="button"
                             aria-label={
                               line.quantity <= 1
-                                ? format(messages.cart.removeLabel, {
-                                    title: line.title,
-                                  })
-                                : messages.product.decrease
+                                ? `Remove ${line.title} from cart`
+                                : `Remove one ${line.title}`
                             }
                             disabled={busy || blocked}
-                            onClick={() =>
-                              void change(line, line.quantity - 1)
-                            }
+                            onClick={() => void change(line, line.quantity - 1)}
                           >
-                            <Minus size={16} aria-hidden="true" />
+                            −
                           </button>
                           <span aria-live="polite" className="tabular">
                             {line.quantity}
                           </span>
                           <button
                             type="button"
-                            aria-label={messages.product.increase}
+                            aria-label={`Add one more ${line.title}`}
                             disabled={
                               busy ||
                               blocked ||
-                              line.quantity >=
-                                Math.min(99, line.availableQuantity)
+                              line.quantity >= Math.min(99, line.availableQuantity)
                             }
-                            onClick={() =>
-                              void change(line, line.quantity + 1)
-                            }
+                            onClick={() => void change(line, line.quantity + 1)}
                           >
-                            <Plus size={16} aria-hidden="true" />
+                            +
                           </button>
                         </div>
-                        <strong className="tabular">
-                          <Money amount={line.lineTotalRwf} />
-                        </strong>
+                        <span className={styles.lineTotal + " tabular"}>
+                          {formatRwf(line.lineTotalRwf)}
+                        </span>
                       </div>
                     </div>
                   </li>
@@ -202,17 +197,39 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
               })}
             </ul>
             <div className={styles.summary}>
+              <form
+                className={styles.code}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setCodeMsg("Promo codes are not available yet.");
+                }}
+              >
+                <label htmlFor={titleId + "-code"} className="visually-hidden">
+                  Promo code
+                </label>
+                <input
+                  id={titleId + "-code"}
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Promo code"
+                />
+                <button type="submit">Apply</button>
+              </form>
+              <p role="status" className={styles.codeMsg}>
+                {codeMsg ??
+                  "One code per order. Codes don’t apply to items already on offer."}
+              </p>
               <div className={styles.row}>
-                <span>{messages.cart.subtotal}</span>
-                <Money amount={cart.subtotalRwf} />
+                <span>Subtotal</span>
+                <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>
               </div>
-              <div className={`${styles.row} ${styles.total}`}>
-                <span>{messages.store.totalBeforeDelivery}</span>
-                <Money amount={cart.subtotalRwf} />
+              <div className={styles.rowTotal}>
+                <span>Total before delivery</span>
+                <strong className="tabular">{formatRwf(cart.subtotalRwf)}</strong>
               </div>
               <div className={styles.delivery}>
-                <span>{messages.store.deliveryRow}</span>
-                <span>{messages.store.deliveryRowNote}</span>
+                <span>Delivery</span>
+                <span>Shown before you pay, once you drop your pin</span>
               </div>
               {error ? (
                 <p role="alert" className={styles.error}>
@@ -221,29 +238,25 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
               ) : null}
               {needsAttention ? (
                 <>
-                  <p className={styles.lineIssue}>
-                    {messages.store.cartAttention}
-                  </p>
-                  <ButtonLink href="/cart" full onClick={onClose}>
-                    {messages.store.reviewCart}
-                  </ButtonLink>
-                </>
-              ) : (
-                <>
-                  <Button
-                    full
-                    busy={continuing}
-                    busyLabel={messages.store.goToCheckout}
-                    onClick={() => void checkout(cart)}
-                  >
-                    {messages.store.goToCheckout}
-                  </Button>
-                  <Link href="/cart" onClick={onClose} className={styles.viewCart}>
-                    {messages.store.viewCart}
+                  <p className={styles.lineIssue}>{messages.store.cartAttention}</p>
+                  <Link href="/cart" onClick={onClose} className={styles.primary}>
+                    Review your cart
                   </Link>
                 </>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.primary}
+                  aria-busy={continuing || undefined}
+                  disabled={continuing}
+                  onClick={() => void checkout(cart)}
+                >
+                  Go to checkout
+                </button>
               )}
-              <p className={styles.payNote}>{messages.store.paymentNote}</p>
+              <p className={styles.payNote}>
+                MTN MoMo or Airtel Money · No account needed
+              </p>
             </div>
           </>
         )}

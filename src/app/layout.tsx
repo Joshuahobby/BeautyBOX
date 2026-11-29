@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { CspNonce } from "@/components/CspNonce";
 import { serverEnv } from "@/server/env";
-import { editorial, manrope } from "./fonts";
+import { fontVariables } from "./fonts";
 import "./globals.css";
 
 // A function, so server settings are read when a page is requested. A constant would read
@@ -21,7 +21,7 @@ export function generateMetadata(): Metadata {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#F7F2EC",
+  themeColor: "#FCF6F1",
 };
 
 export const dynamic = "force-dynamic";
@@ -34,7 +34,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={manrope.variable + " " + editorial.variable}>
+    <html lang="en" className={fontVariables}>
       <body>
         <CspNonce />
         {children}

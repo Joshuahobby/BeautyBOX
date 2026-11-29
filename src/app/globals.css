@@ -10,16 +10,25 @@
 }
 
 :root {
-  --font-ui: var(--font-manrope), system-ui, "Segoe UI", Arial, sans-serif;
+  --font-ui: var(--font-dm-sans), system-ui, "Segoe UI", Arial, sans-serif;
+  --font-wordmark-stack: var(--font-wordmark), "Avenir Next", "Segoe UI", Arial, sans-serif;
   --header-height: 126px;
-  --gutter: var(--layout-gutter-mobile);
+  /* The marketplace design's gutter and width (DR-070): 1,320 px including the gutter,
+     1,520 px from 1,680 px wide. */
+  --gutter: clamp(16px, 3vw, 40px);
+  --page-max: var(--layout-max-content);
   color-scheme: light;
 }
 
 @media (min-width: 768px) {
   :root {
-    --gutter: var(--layout-gutter-desktop);
     --header-height: 159px;
+  }
+}
+
+@media (min-width: 1680px) {
+  :root {
+    --page-max: 1520px;
   }
 }
 
@@ -83,13 +92,13 @@ textarea {
 /* Focus: 2 px aubergine outline with a 2 px gap that shows the surface behind it,
    so it stays visible on dark buttons too (DESIGN.md). */
 :focus-visible {
-  outline: var(--control-focus-width) solid var(--color-text);
+  outline: 3px solid var(--color-accent);
   outline-offset: var(--control-focus-gap);
 }
 
 .container {
   width: 100%;
-  max-width: calc(var(--layout-max-content) + 2 * var(--gutter));
+  max-width: var(--page-max);
   margin: 0 auto;
   padding-inline: var(--gutter);
 }

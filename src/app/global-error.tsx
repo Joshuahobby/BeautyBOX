@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/Button";
 import { messages } from "@/messages";
-import { manrope } from "./fonts";
+import { fontVariables } from "./fonts";
 import "./globals.css";
 
 // Last-resort error page. Next.js's built-in one is styled with inline <style> and style=""
@@ -11,7 +11,7 @@ import "./globals.css";
 // itself is never shown: production sends only a digest that matches the server logs.
 export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
   return (
-    <html lang="en" className={manrope.variable}>
+    <html lang="en" className={fontVariables}>
       <body>
         <title>BeautyBOX</title>
         <main id="main" className="container page u-max-712">

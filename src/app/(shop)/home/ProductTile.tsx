@@ -1,0 +1,242 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import {
+  badgeOf,
+  offerPct,
+  offerPrice,
+  rwf,
+  type CampaignState,
+  type MarketItem,
+} from "@/lib/marketplace";
+import theme from "@/components/market/theme.module.css";
+import { useCartAdd } from "./cart";
+import styles from "./home.module.css";
+
+/** A dot of a given colour. SVG presentation attributes are not inline styles, so dynamic
+ * colours stay within the production CSP. */
+export function Dot({
+  hex,
+  size,
+  ring,
+}: {
+  hex: string;
+  size: number;
+  ring: "selected" | "plain" | "soft";
+}) {
+  const r = size / 2;
+  return (
+    <svg aria-hidden="true" width={size + 4} height={size + 4} viewBox={`0 0 ${size + 4} ${size + 4}`}>
+      {ring === "selected" ? (
+        <circle cx={r + 2} cy={r + 2} r={r + 1.5} fill="none" stroke="#24121A" strokeWidth="2" />
+      ) : (
+        <circle
+          cx={r + 2}
+          cy={r + 2}
+          r={r + 0.5}
+          fill="none"
+          stroke={ring === "soft" ? "rgba(36,18,26,0.15)" : "#CDB9C0"}
+          strokeWidth="1"
+        />
+      )}
+      <circle cx={r + 2} cy={r + 2} r={ring === "selected" ? r - 1.5 : r} fill={hex} />
+    </svg>
+  );
+}
+
+/** The design's product card: tint, badges, offer price, inline shade picker and an in-cart
+ * quantity stepper. */
+export function ProductTile({
+  item,
+  state,
+  hideBadge = false,
+  eager = false,
+}: {
+  item: MarketItem;
+  state: CampaignState;
+  hideBadge?: boolean;
+  eager?: boolean;
+}) {
+  const { add, set, qty, busy, error } = useCartAdd();
+  const [pick, setPick] = useState<number | null>(null);
+  const pct = offerPct(state, item);
+  const now = offerPrice(state, item);
+  const badge = hideBadge && !item.isNew ? null : badgeOf(item);
+  const shades = item.shaded ? item.variants.filter((v) => v.shade) : [];
+  const single = !item.shaded && item.variants.length === 1 ? item.variants[0]! : null;
+  const q = single ? qty(single.id) : 0;
+  const inCart = shades
+    .map((v) => (qty(v.id) ? `${v.shade} ×${qty(v.id)}` : ""))
+    .filter(Boolean);
+  const picked = pick !== null ? shades[pick] : null;
+
+  let button: React.ReactNode = null;
+  if (item.shaded) {
+    if (picked) {
+      const text = "Add " + picked.shade + " to cart";
+      button = (
+        <button
+          type="button"
+          className={styles.cardBtn + " " + styles.cardBtnFill}
+          aria-label={text + ": " + item.name}
+          disabled={busy || !picked.available}
+          onClick={async () => {
+            if (await add([picked.id], item.name + ", " + picked.shade)) setPick(null);
+          }}
+        >
+          {text}
+        </button>
+      );
+    } else {
+      button = (
+        <button
+          type="button"
+          className={styles.cardBtn}
+          aria-label={(inCart.length ? "Add another shade" : "Choose shade") + ": " + item.name}
+          onClick={() => setPick(Math.max(0, shades.findIndex((v) => v.available)))}
+        >
+          {inCart.length ? "Add another shade" : "Choose shade"}
+        </button>
+      );
+    }
+  } else if (!single) {
+    button = (
+      <Link href={item.href} className={styles.cardBtn} aria-label={"Choose colour: " + item.name}>
+        Choose colour
+      </Link>
+    );
+  } else if (q === 0) {
+    button = (
+      <button
+        type="button"
+        className={styles.cardBtn}
+        aria-label={"Add to cart: " + item.name}
+        disabled={busy || !single.available}
+        onClick={() => void add([single.id], item.name)}
+      >
+        Add to cart
+      </button>
+    );
+  }
+
+  return (
+    <article className={styles.card}>
+      <div className={styles.cardMedia + " " + theme[item.tint]}>
+        <Link href={item.href} aria-label={item.name} tabIndex={-1}>
+          {item.img ? (
+            <img
+              src={item.img}
+              alt={item.name}
+              width={300}
+              height={300}
+              loading={eager ? "eager" : "lazy"}
+            />
+          ) : null}
+        </Link>
+        {badge ? (
+          <span className={styles.badge + " " + styles["badge_" + badge.kind]}>{badge.text}</span>
+        ) : null}
+        {pct ? <span className={styles.saleTag + " " + styles.saleBL}>{"−" + pct + "%"}</span> : null}
+        {item.low ? <span className={styles.low}>Only a few left</span> : null}
+        {picked ? (
+          <div role="group" aria-label={"Shades of " + item.name} className={styles.picker}>
+            <div className={styles.pickerHead}>
+              <span>
+                Shade: <span>{picked.shade}</span>
+              </span>
+              <button
+                type="button"
+                aria-label="Close shade picker"
+                className={styles.pickerClose}
+                onClick={() => setPick(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className={styles.pickerDots}>
+              {shades.map((v, i) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={styles.pickDot}
+                  aria-label={v.shade + (v.available ? "" : " (out of stock)")}
+                  aria-pressed={i === pick}
+                  disabled={!v.available}
+                  onClick={() => setPick(i)}
+                >
+                  <Dot hex={v.hex ?? "#ccc"} size={24} ring={i === pick ? "selected" : "plain"} />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <div className={styles.cardBody}>
+        <span className={styles.meta} title={item.brand + " · " + item.deptLabel}>
+          {item.brand} · {item.deptLabel}
+        </span>
+        <h3 className={styles.cardName}>
+          <Link href={item.href}>{item.name}</Link>
+        </h3>
+        <div className={styles.sizeRow}>
+          {item.shaded ? (
+            <span className={styles.swatches}>
+              {shades.slice(0, 4).map((v, i) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  className={styles.swatch}
+                  aria-label={"Choose " + v.shade + " for " + item.name}
+                  onClick={() => setPick(i)}
+                >
+                  <Dot hex={v.hex ?? "#ccc"} size={14} ring={pick === i ? "selected" : "soft"} />
+                </button>
+              ))}
+              <span className={styles.shadeCount}>{shades.length} shades</span>
+            </span>
+          ) : (
+            <span className={styles.size}>{item.size}</span>
+          )}
+        </div>
+        <span className={styles.priceBox}>
+          <span className={styles.price + (pct ? " " + styles.red : "")}>{rwf(now)}</span>
+          {pct ? (
+            <>
+              <span className={styles.srOnly}>Regular price</span>
+              <s>{rwf(item.price)}</s>
+            </>
+          ) : null}
+        </span>
+        {inCart.length ? <span className={styles.inCart}>✓ In cart: {inCart.join(", ")}</span> : null}
+        {button}
+        {single && q > 0 ? (
+          <div role="group" aria-label={"Quantity of " + item.name} className={styles.qty}>
+            <button
+              type="button"
+              aria-label={q === 1 ? "Remove " + item.name + " from cart" : "Remove one " + item.name}
+              disabled={busy}
+              onClick={() => void set(single.id, q - 1, item.name)}
+            >
+              −
+            </button>
+            <span aria-live="polite">{q} in cart</span>
+            <button
+              type="button"
+              aria-label={"Add one more " + item.name}
+              disabled={busy}
+              onClick={() => void set(single.id, q + 1, item.name)}
+            >
+              +
+            </button>
+          </div>
+        ) : null}
+        {error ? (
+          <p role="alert" className={styles.cardError}>
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </article>
+  );
+}

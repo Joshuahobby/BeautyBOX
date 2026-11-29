@@ -15,7 +15,7 @@ test("guest buys a shade variant and simple item, sees verified payment and a pr
 }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: /Beauty,.*for every day/ }),
+    page.getByRole("heading", { level: 1 }).filter({ visible: true }),
   ).toBeVisible();
 
   await addShadeToCart(page, "lip-hue", "Brownie", 2);

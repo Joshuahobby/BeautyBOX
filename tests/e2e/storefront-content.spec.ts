@@ -60,17 +60,18 @@ test("the homepage story and footer lead to the actual BeautyBOX information", a
   await page.goto("/");
   await page
     .getByRole("contentinfo")
-    .getByRole("link", { name: "About BeautyBOX", exact: true })
+    .getByRole("link", { name: "About us", exact: true })
     .click();
   await expect(page).toHaveURL(/\/about$/);
+  // The footer also gives the address (marketplace design, DR-070): read the page's own.
   await expect(
-    page.getByText("Silverback Mall, Kicukiro, Kigali, Rwanda", {
+    page.getByRole("main").getByText("Silverback Mall, Kicukiro, Kigali, Rwanda", {
       exact: true,
     }),
   ).toBeVisible();
   await page
     .getByRole("contentinfo")
-    .getByRole("link", { name: "Help", exact: true })
+    .getByRole("link", { name: "Contact us", exact: true })
     .click();
   await expect(page).toHaveURL(/\/help$/);
   await expect(

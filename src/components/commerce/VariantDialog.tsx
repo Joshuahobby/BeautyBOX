@@ -50,6 +50,19 @@ export function VariantDialog({
     try {
       await onConfirm(variant.id);
       onClose();
+      // The dialog unmounts after an asynchronous confirm, and the library's own focus
+      // return (onCloseAutoFocus) does not always run then: keyboard focus could fall to
+      // the top of the page. Return it to the button that opened the dialog explicitly.
+      const target = returnFocusRef?.current;
+      window.setTimeout(() => {
+        const el =
+          target?.isConnected
+            ? target
+            : returnFocusId
+              ? document.getElementById(returnFocusId)
+              : null;
+        if (el && document.activeElement !== el) el.focus();
+      }, 0);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.errors.generic);
     } finally {
