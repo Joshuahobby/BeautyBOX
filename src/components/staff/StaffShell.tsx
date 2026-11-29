@@ -10,6 +10,7 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff", label: "Overview", capability: "orders.read" },
   { href: "/staff/orders", label: "Orders", capability: "orders.read" },
   { href: "/staff/catalog", label: "Catalog", capability: "catalog.read" },
+  { href: "/staff/offers", label: "Offers", capability: "catalog.read" },
   { href: "/staff/stock", label: "Stock", capability: "catalog.read" },
   { href: "/staff/finance", label: "Payments & refunds", capability: "payments.read" },
   { href: "/staff/suppliers", label: "Suppliers", capability: "suppliers.read" },

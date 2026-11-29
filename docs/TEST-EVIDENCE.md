@@ -1,5 +1,32 @@
 # Test evidence
 
+## Real offers — 29 November 2026
+
+- **Source:** `main` at `3d78ec6`, plus branch `feat/real-offers` (DR-073, CC-27, migration `20261130000000_offers`).
+- **Environment:** a Linux container with Node 22.23.5, PostgreSQL 16.15 and Chromium 158, using synthetic seed data only. The local clock was 29 November 2026, so the seeded Black Friday Weekend demo offers were live during the browser runs.
+- **Migration:** applied to the local development and test databases. `prisma migrate diff` from the migrated database to `schema.prisma` reports an empty migration.
+- **`npm run verify`:** passed. It covers token, contract and image checks (64 sources, 192 variants), typegen, `tsc`, ESLint and **241/241 unit tests**, including the new `offer-price.test.ts`.
+- **`npm run test:integration`:** **206 passed, 0 failed, 6 skipped**. The new `offers.test.ts` (8 cases) checks that:
+  - the offer price is charged through cart, checkout, payment and the order line (20% off RWF 15,000 gives RWF 12,000 per unit);
+  - an offer that ends while the item is in the cart is reported as `PRICE_CHANGED` with the earlier price;
+  - catalogue filters and the price sort use the offer price;
+  - an offer has no effect before it starts;
+  - offers on one product cannot overlap, ending one works once, and the period is free again afterwards, with 3 audit events;
+  - archived products and windows already over are refused;
+  - the demo seed adds the season calendar once (8 Black Friday offers).
+- **`contract.test.ts`:** creates, reads, lists and ends an offer through the API, and gets 403 for SUPPORT.
+- **Browser suite:**
+  - **First run:** all **84** cases passed (`npx playwright test --trace off`, production build).
+  - **Changes after that run:** the homepage offers band now hides when no offer is live, the new `offers.spec.ts` was added, and `/staff/offers` joined the staff accessibility sweep in `detail-audit.spec.ts`.
+  - **Second run (those three specs):** 17 passed. `offers.spec.ts` failed once on its last check, which matched a hidden duplicate of "RWF 6,000". Its checks were changed to use visible elements only, and it then passed.
+  - **What `offers.spec.ts` covers:** an ADMIN creates a 20% offer on Citrus Shower Gel in Staff → Offers. The product page then shows RWF 4,800 with RWF 6,000 struck through. The cart, the checkout and the paid order show RWF 4,800. Ending the offer in Staff restores RWF 6,000.
+  - **Changed requirement:** the cart-panel case in `marketplace-homepage.spec.ts` now adds Satin Sleep Bonnet (RWF 4,500), the one design product on no seeded offer, because the Makeup Bag's price now depends on the date.
+- **A warning that does not come from this branch:** pg prints "Calling client.query() when the client is already executing a query is deprecated" during `contract.test.ts`, from inside Prisma's transaction runner. Unchanged `main` (`3d78ec6`) prints the same warning in the same test.
+- **Not run:**
+  - the migration or the seed on staging, which the founder runs before the merge (DEPLOYMENT.md);
+  - any hosted check;
+  - GitHub Quality: the pull request's run is the CI evidence.
+
 ## Marketplace homepage made identical to the design — 29 November 2026
 
 - **Source:** `main` at `fd66fd5`, plus branch `design/marketplace-homepage-v2` (DR-070 to DR-072).

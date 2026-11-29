@@ -1,7 +1,8 @@
 // Content of the 28 November 2026 marketplace design (DR-070), ported from its data block so
-// the homepage matches it. Offers, rankings, boxes and bundles are the design's SAMPLE
-// merchandising: offer prices are shown on the homepage only and the cart still charges the
-// regular price until sale pricing exists (see docs/HOMEPAGE-RELEASE.md). Products are the
+// the homepage matches it. Rankings, boxes and bundles are the design's SAMPLE merchandising.
+// Offers are real since DR-073: the page shows each product's live offer from the database and
+// the checkout charges it. The campaigns' `deals` and DAYS below only feed the demo seed
+// (ensureDesignOffers), which turns the design's season calendar into demo offers. Products are the
 // synthetic "demo-" products from src/modules/dev/design-catalog.ts, found by slug; a product
 // that is missing or unavailable is simply left out.
 

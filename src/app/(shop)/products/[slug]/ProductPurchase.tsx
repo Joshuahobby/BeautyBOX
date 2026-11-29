@@ -5,6 +5,7 @@ import { ArrowRight, Check, Minus, Plus } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { VariantDialog } from "@/components/commerce/VariantDialog";
 import { Money } from "@/components/ui/Money";
+import { OfferTag, WasPrice } from "@/components/commerce/WasPrice";
 import { Notice } from "@/components/ui/Notice";
 import { useCart } from "@/components/cart/CartProvider";
 import { ApiError } from "@/lib/api-client";
@@ -83,6 +84,7 @@ export function ProductPurchase({
   return (
     <div className="stack-5">
       <p className={styles.price}>
+        {product.offer ? <OfferTag percent={product.offer.percentOff} /> : null}
         {!variant &&
         new Set(product.variants.map((v) => v.priceRwf)).size > 1 ? (
           <span className="label-text">From </span>
@@ -93,7 +95,31 @@ export function ProductPurchase({
             Math.min(...product.variants.map((v) => v.priceRwf))
           }
         />
+        {(() => {
+          // The regular price, struck through, while an offer is live (DR-073).
+          const regular =
+            variant?.regularPriceRwf ??
+            (variant
+              ? null
+              : product.offer
+                ? Math.min(...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf))
+                : null);
+          return regular ? <WasPrice amount={regular} /> : null;
+        })()}
       </p>
+      {product.offer ? (
+        <p className="label-text">
+          {product.offer.campaign}: {product.offer.percentOff}% off until{" "}
+          {new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Africa/Kigali",
+            day: "numeric",
+            month: "long",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(new Date(product.offer.endsAt))}
+          .
+        </p>
+      ) : null}
 
       {!single ? (
         <div className={styles.optionSection}>

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
+import { OfferTag, WasPrice } from "./WasPrice";
 import { messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
 import { ProductMedia } from "./ProductMedia";
@@ -22,6 +23,9 @@ export function ProductCard({
 }) {
   const prices = product.variants.map((v) => v.priceRwf);
   const min = Math.min(...prices);
+  // On offer (DR-073): the lowest regular price, shown struck through.
+  const regularMin = Math.min(...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf));
+  const onOffer = Boolean(product.offer) && regularMin > min;
   const available = product.variants.some((v) => v.isAvailable);
   const variable = product.variants.length > 1;
   const href = `/products/${product.slug}`;
@@ -42,11 +46,13 @@ export function ProductCard({
         <div className={styles.cardMeta}>
           <p className={styles.cardBrand}>{product.brand}</p>
           <h3 className={styles.cardTitle}>{product.title}</h3>
-          <p className={styles.price}>
+          <p className={styles.price + (onOffer ? " " + styles.offerPrice : "")}>
+            {onOffer && product.offer ? <OfferTag percent={product.offer.percentOff} /> : null}
             {variable && Math.max(...prices) !== min ? (
               <span className="label-text">From </span>
             ) : null}
             <Money amount={min} />
+            {onOffer ? <WasPrice amount={regularMin} /> : null}
           </p>
           {!available ? (
             <span className={`${styles.badge} ${styles.badgeNeutral}`}>

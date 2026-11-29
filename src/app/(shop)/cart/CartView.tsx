@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
+import { WasPrice } from "@/components/commerce/WasPrice";
 import { Notice } from "@/components/ui/Notice";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
@@ -179,6 +180,13 @@ export function CartView() {
                   ) : null}
                   <p className="label-text muted">
                     <Money amount={line.unitPriceRwf} /> each
+                    {line.regularUnitPriceRwf ? (
+                      <>
+                        {" "}
+                        <WasPrice amount={line.regularUnitPriceRwf} />
+                        {line.offerPercentOff ? ` · ${line.offerPercentOff}% off` : null}
+                      </>
+                    ) : null}
                   </p>
                   {line.previousUnitPriceRwf !== null ? (
                     <p className="label-text u-warning">

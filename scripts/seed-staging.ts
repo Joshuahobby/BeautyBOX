@@ -10,7 +10,7 @@
 import { db } from "@/server/db";
 import { assertFixturesAllowed, seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { ensureSyntheticCatalog } from "@/modules/dev/synthetic-catalog";
-import { ensureDesignCatalog } from "@/modules/dev/design-catalog";
+import { ensureDesignCatalog, ensureDesignOffers } from "@/modules/dev/design-catalog";
 
 async function shopBase(): Promise<{ sellerId: string; locationId: string }> {
   // The base configuration (seller, dispatch point, tariff, settings) is created in one
@@ -31,9 +31,11 @@ async function main() {
   const base = await shopBase();
   const result = await ensureSyntheticCatalog(base);
   const design = await ensureDesignCatalog(base);
+  const offers = await ensureDesignOffers();
   console.log(
     `[seed-staging] ready: ${await db().product.count()} products, ${await db().category.count()} categories` +
-      ` (this run added ${result.categoriesAdded + design.categoriesAdded} categories and ${result.productsAdded + design.productsAdded} products, and finished ${result.productsCompleted})`,
+      ` (this run added ${result.categoriesAdded + design.categoriesAdded} categories, ${result.productsAdded + design.productsAdded} products` +
+      ` and ${offers.offersAdded} demo offers, and finished ${result.productsCompleted})`,
   );
 }
 

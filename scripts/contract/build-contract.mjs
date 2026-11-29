@@ -176,10 +176,212 @@ schemas.BulkActionResponse = {
   required: ["results"],
   additionalProperties: false,
 };
+// CC-27 (DR-073): real offers. Catalogue and cart responses carry the live offer; staff
+// create offers and end them early. Response additions are optional so older clients keep
+// working; the server always sends them.
+schemas.Variant.properties.regularPriceRwf = {
+  type: ["integer", "null"],
+  minimum: 1,
+  description:
+    "CC-27: the regular price when a live offer lowers priceRwf (which is what the shopper pays); null otherwise.",
+};
+schemas.Product.properties.offer = {
+  oneOf: [
+    { type: "null" },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["percentOff", "campaign", "endsAt"],
+      properties: {
+        percentOff: { type: "integer", minimum: 1, maximum: 90 },
+        campaign: { type: "string", minLength: 1, maxLength: 80 },
+        endsAt: { type: "string", format: "date-time" },
+      },
+    },
+  ],
+  description:
+    "CC-27: the live offer on this product (all its variants), or null.",
+};
+schemas.CartLine.properties.regularUnitPriceRwf = {
+  type: ["integer", "null"],
+  minimum: 1,
+  description:
+    "CC-27: the regular unit price when a live offer lowers unitPriceRwf (the price charged); null otherwise.",
+};
+schemas.CartLine.properties.offerPercentOff = {
+  type: ["integer", "null"],
+  minimum: 1,
+  maximum: 90,
+  description: "CC-27: the live offer's percentage on this line, or null.",
+};
+schemas.StaffOffer = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "productId",
+    "productTitle",
+    "productBrand",
+    "campaign",
+    "percentOff",
+    "startsAt",
+    "endsAt",
+    "endedAt",
+    "status",
+    "isDemo",
+    "version",
+  ],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    productId: { type: "string", format: "uuid" },
+    productTitle: { type: "string" },
+    productBrand: { type: "string" },
+    campaign: { type: "string", minLength: 1, maxLength: 80 },
+    percentOff: { type: "integer", minimum: 1, maximum: 90 },
+    startsAt: { type: "string", format: "date-time" },
+    endsAt: { type: "string", format: "date-time" },
+    endedAt: { type: ["string", "null"], format: "date-time" },
+    status: { type: "string", enum: ["SCHEDULED", "LIVE", "ENDED"] },
+    isDemo: { type: "boolean" },
+    version: { type: "integer", minimum: 1 },
+  },
+};
+schemas.StaffOfferList = {
+  type: "object",
+  additionalProperties: false,
+  required: ["items"],
+  properties: {
+    items: { type: "array", items: { $ref: "#/components/schemas/StaffOffer" } },
+  },
+};
+schemas.OfferInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["productIds", "campaign", "percentOff", "startsAt", "endsAt"],
+  properties: {
+    productIds: {
+      type: "array",
+      items: { type: "string", format: "uuid" },
+      minItems: 1,
+      maxItems: 100,
+    },
+    campaign: { type: "string", minLength: 1, maxLength: 80 },
+    percentOff: { type: "integer", minimum: 1, maximum: 90 },
+    startsAt: { type: "string", format: "date-time" },
+    endsAt: { type: "string", format: "date-time" },
+  },
+};
+schemas.EndOfferInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["expectedVersion", "reason"],
+  properties: {
+    expectedVersion: { type: "integer", minimum: 1, maximum: 2147483647 },
+    reason: { type: "string", minLength: 1, maxLength: 500 },
+  },
+};
+const staffError = {
+  description:
+    "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+  content: {
+    "application/json": { schema: { $ref: "#/components/schemas/Error" } },
+  },
+};
+contract.paths["/staff/offers"] = {
+  get: {
+    operationId: "listOffers",
+    summary: "CC-27: offers that are scheduled or live (all offers with include=all)",
+    security: [{ StaffSession: [] }],
+    parameters: [
+      {
+        name: "include",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["current", "all"] },
+      },
+    ],
+    responses: {
+      200: {
+        description: "Offers",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffOfferList" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+  post: {
+    operationId: "createOffers",
+    summary: "CC-27: put products on offer for a period",
+    description:
+      "One offer per product: a percentage off every active variant between startsAt and endsAt. Fails as a whole if a product is archived or already has an offer in that period.",
+    security: [{ StaffSession: [] }],
+    parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/OfferInput" },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "The offers created",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffOfferList" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
+contract.paths["/staff/offers/{offerId}/end"] = {
+  post: {
+    operationId: "endOffer",
+    summary: "CC-27: end a scheduled or live offer now",
+    security: [{ StaffSession: [] }],
+    parameters: [
+      { $ref: "#/components/parameters/IdempotencyKey" },
+      {
+        name: "offerId",
+        in: "path",
+        required: true,
+        schema: { type: "string", format: "uuid" },
+      },
+    ],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/EndOfferInput" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "The ended offer",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffOffer" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
 contract.info.version = "1.2.0";
 contract.info.description +=
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once).";
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers.";
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

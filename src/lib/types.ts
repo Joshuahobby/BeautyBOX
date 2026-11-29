@@ -11,6 +11,9 @@ export type CartLine = {
   attributes: Record<string, string>;
   quantity: number;
   unitPriceRwf: number;
+  /** The regular price when a live offer lowers this line's price (DR-073), else null. */
+  regularUnitPriceRwf: number | null;
+  offerPercentOff: number | null;
   previousUnitPriceRwf: number | null;
   lineTotalRwf: number;
   availableQuantity: number;

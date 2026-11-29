@@ -102,8 +102,8 @@ export function ProductTile({
     }
   } else if (!single) {
     button = (
-      <Link href={item.href} className={styles.cardBtn} aria-label={"Choose colour: " + item.name}>
-        Choose colour
+      <Link href={item.href} className={styles.cardBtn} aria-label={item.chooseLabel + ": " + item.name}>
+        {item.chooseLabel}
       </Link>
     );
   } else if (q === 0) {

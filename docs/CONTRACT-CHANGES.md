@@ -74,3 +74,22 @@ Adds `notificationsEnabled` (boolean) to the `Settings` schema of `GET /staff/se
 ## CC-25 — Receipt launch check (DR-062)
 
 Staff settings can return `CUSTOMER_MESSAGES_DISABLED` in the existing string array `publicationBlocks`. It follows the saved Customer messages switch independently of `EMAIL_ADAPTER_NOT_LIVE`. Production checkout uses the same checks.
+
+## CC-26 — Bulk publication in the staff catalogue
+
+Adds `POST /staff/products/bulk-action` (operation `bulkSetProductPublication`, ADMIN and OPERATIONS, `Idempotency-Key` required). It applies one publication action, publish or archive, to many products and answers 200 with a result for each product. Each product is processed on its own: publishing passes only when all of that product's publication checks pass, archiving needs a reason, and synthetic or reference records can be archived but not published. No existing method, request or response field changes. (This entry was missing when CC-26 was merged; the conformance case was added by PR #19.)
+
+## CC-27 — Real offers (v1.2, DR-073)
+
+Public responses, additive only:
+
+- `Variant.priceRwf` is the price the shopper pays now: the live offer price while an offer is live, otherwise the regular price. The new `Variant.regularPriceRwf` (integer or null) is the regular price while an offer lowers it, and null otherwise.
+- `Product.offer` (null or `{ percentOff, campaign, endsAt }`) describes the product's live offer.
+- `CartLine.regularUnitPriceRwf` and `CartLine.offerPercentOff` (both integer or null) are set while a live offer lowers the line's unit price. `unitPriceRwf`, `lineTotalRwf` and the subtotal already use the offer price, and an offer that starts or ends while the item is in the cart is reported with the existing `PRICE_CHANGED` issue and `previousUnitPriceRwf`.
+- Catalogue `minPriceRwf`/`maxPriceRwf` filters and the `PRICE_ASC`/`PRICE_DESC` sorts use the offer price.
+
+Staff endpoints (ADMIN and OPERATIONS; SUPPORT and FINANCE get 403):
+
+- `GET /staff/offers?include=current|all` lists offers (`StaffOfferList`); `current`, the default, leaves out ended offers.
+- `POST /staff/offers` (`OfferInput`: `productIds` 1–100, `campaign` 1–80 characters, `percentOff` 1–90, `startsAt` and `endsAt` with a UTC offset; `Idempotency-Key` required) creates one offer per product and answers 201 with the created offers. The whole request fails with 422 `VALIDATION_ERROR` and field errors when the end is not after the start or is already past, a product is archived, or a product already has an offer that overlaps the window.
+- `POST /staff/offers/{offerId}/end` (`EndOfferInput`: `expectedVersion`, `reason`; `Idempotency-Key` required) ends a scheduled or live offer at once. A stale version answers 409 `VERSION_CONFLICT`; an offer that has already ended answers 409 `ACTION_NOT_ALLOWED`.

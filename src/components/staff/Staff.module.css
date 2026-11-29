@@ -395,3 +395,21 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Offers (DR-073): the product checklist in the new-offer form. */
+.checkList {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-3);
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.checkList label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  min-height: 32px;
+}

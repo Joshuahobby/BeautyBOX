@@ -53,6 +53,8 @@ export function Deals({ items, state, nowMs }: { items: MarketItem[]; state: Cam
   const deals = items
     .filter((i) => offerPct(state, i) > 0 && i.id !== POW)
     .sort((a, b) => offerPct(state, b) - offerPct(state, a) || a.rank - b.rank);
+  // Offers are real (DR-073): with no live offer there is nothing to show, whatever the calendar says.
+  if (deals.length === 0) return null;
   const termList = [
     "Selected products only, while stock lasts.",
     state.id === "12-days" ? "Each day’s deal ends at 23:59, Kigali time." : state.endsText + ", Kigali time.",

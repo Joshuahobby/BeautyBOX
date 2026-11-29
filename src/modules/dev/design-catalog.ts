@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/server/db";
 import { createCategory, createProduct } from "./fixtures";
 import { SYNTHETIC_NOTE } from "./synthetic-catalog";
+import { CAMPAIGNS, DAYS, MERCH } from "@/content/marketplace";
 
 // The 27 products of the 28 November 2026 marketplace design, as SYNTHETIC_DEMO records
 // (founder decision on 29 November 2026, DR-070). They exist so the homepage can match the
@@ -159,4 +160,66 @@ export async function ensureDesignCatalog(base: {
     productsAdded++;
   }
   return { categoriesAdded, productsAdded };
+}
+
+/**
+ * The design's season calendar as real offers on the design's demo products (DR-073), so the
+ * homepage's offers band is driven by the same offers the checkout charges. Kigali time;
+ * the season that includes the current date (late November to 10 January); windows already
+ * over are skipped. Adds only what is missing: an offer with the same product, campaign and
+ * start is left alone.
+ */
+export async function ensureDesignOffers(at: Date = new Date()): Promise<{ offersAdded: number }> {
+  const kigali = new Date(at.getTime() + 2 * 3600 * 1000);
+  const year = kigali.getUTCMonth() === 0 ? kigali.getUTCFullYear() - 1 : kigali.getUTCFullYear();
+  const day = (y: number, m: number, d: number) => new Date(Date.UTC(y, m, d, -2, 0, 0)); // 00:00 Kigali
+  const windows: { campaign: string; start: Date; end: Date; deals: Record<string, number> }[] = [];
+  const add = (id: keyof typeof CAMPAIGNS, start: Date, end: Date) => {
+    const deals = CAMPAIGNS[id].deals;
+    if (deals) windows.push({ campaign: CAMPAIGNS[id].name, start, end, deals });
+  };
+  add("black-friday", day(year, 10, 27), day(year, 11, 1));
+  DAYS.forEach((d, i) =>
+    windows.push({
+      campaign: `${CAMPAIGNS["12-days"].name} · Day ${i + 1}`,
+      start: day(year, 11, i + 1),
+      end: day(year, 11, i + 2),
+      deals: Object.fromEntries(d.ids.map((id) => [id, d.pct])),
+    }),
+  );
+  add("christmas", day(year, 11, 13), day(year, 11, 25));
+  add("new-year", day(year, 11, 25), day(year + 1, 0, 1));
+  add("new-routine", day(year + 1, 0, 1), day(year + 1, 0, 11));
+
+  const slugOf = new Map(MERCH.map((m) => [m.id, m.slug]));
+  const products = await db().product.findMany({
+    where: { slug: { in: MERCH.map((m) => m.slug) } },
+    select: { id: true, slug: true },
+  });
+  const idOfSlug = new Map(products.map((p) => [p.slug, p.id]));
+  let offersAdded = 0;
+  for (const w of windows) {
+    if (w.end <= at) continue;
+    for (const [designId, pct] of Object.entries(w.deals)) {
+      const productId = idOfSlug.get(slugOf.get(designId) ?? "");
+      if (!productId) continue;
+      const exists = await db().offer.findFirst({
+        where: { productId, campaign: w.campaign, startsAt: w.start },
+        select: { id: true },
+      });
+      if (exists) continue;
+      await db().offer.create({
+        data: {
+          productId,
+          campaign: w.campaign,
+          percentOff: pct,
+          startsAt: w.start,
+          endsAt: w.end,
+          dataOrigin: "SYNTHETIC_DEMO",
+        },
+      });
+      offersAdded++;
+    }
+  }
+  return { offersAdded };
 }

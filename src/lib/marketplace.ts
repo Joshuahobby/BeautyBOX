@@ -1,7 +1,8 @@
 // Isomorphic logic of the marketplace homepage design (DR-070): the product model the page
 // renders, the Kigali-calendar campaign, offer percentages and the countdown. Ported from the
-// design's script so behaviour matches it. Offer prices are display-only (see
-// src/content/marketplace.ts).
+// design's script so behaviour matches it. Offer percentages come from the database's live
+// offers (DR-073), which the checkout charges; the campaign calendar only frames the page.
+import { offerUnitPrice } from "@/lib/offer-price";
 import {
   BEST,
   CAMPAIGNS,
@@ -27,19 +28,25 @@ export type MarketVariant = {
 };
 
 export type MarketItem = {
+  /** The design's product id for the design's 27 products; the slug for other products. */
   id: string;
   slug: string;
   href: string;
   name: string;
   brand: string;
-  dept: DeptId;
+  /** The design department, or null for a product outside the design's eight. */
+  dept: DeptId | null;
   deptLabel: string;
   type: string;
   /** The catalogue category of the item's type (for links). */
   categorySlug: string;
   size: string;
-  /** Regular shelf price (lowest available variant). */
+  /** Regular shelf price (lowest available variant), before any offer. */
   price: number;
+  /** The live offer's percentage (DR-073), 0 when the product is not on offer. */
+  offerPct: number;
+  /** The live offer's campaign name, when there is one. */
+  offerCampaign: string | null;
   img: string | null;
   tint: Tint;
   rank: number;
@@ -50,6 +57,8 @@ export type MarketItem = {
   variants: MarketVariant[];
   /** True when the product is chosen by shade (swatches on the card). */
   shaded: boolean;
+  /** Button text for a product with several options and no swatches. */
+  chooseLabel: string;
 };
 
 export const rwf = (n: number) => "RWF " + n.toLocaleString("en-US");
@@ -83,7 +92,6 @@ export type CampaignState = {
   theme: ThemeId | null;
   dark: boolean;
   dayNo: number;
-  deals: Record<string, number>;
   endMs: number | null;
   endsText: string;
   dealTitle: string;
@@ -102,19 +110,17 @@ export function campaignState(nowMs: number): CampaignState {
   const base = CAMPAIGNS[id ?? "weekend"];
   if (!id) {
     return {
-      id: null, name: "", theme: null, dark: false, dayNo: 0, deals: {}, endMs: null, endsText: "", dealTitle: "", dealSub: "",
+      id: null, name: "", theme: null, dark: false, dayNo: 0, endMs: null, endsText: "", dealTitle: "", dealSub: "",
       topLong: "Delivering across selected Kigali areas · Pay with MTN MoMo or Airtel Money · No account needed",
       topShort: "Kigali · MoMo & Airtel Money", inSeason: false, slide: null, dates: "",
     };
   }
-  let deals = base.deals ?? {};
   let dealTitle = base.dealTitle ?? "";
   let dealSub = base.dealSub ?? "";
   let dayNo = 0;
   if (id === "12-days") {
     dayNo = kd.getUTCDate();
     const today = DAYS[dayNo - 1]!;
-    deals = Object.fromEntries(today.ids.map((i) => [i, today.pct]));
     dealTitle = "Day " + dayNo + ": " + today.t;
     dealSub = today.pct + "% off today’s picks until 23:59. A new deal opens tomorrow morning.";
   }
@@ -139,7 +145,6 @@ export function campaignState(nowMs: number): CampaignState {
     theme: base.theme,
     dark: DARK_THEMES.includes(base.theme),
     dayNo,
-    deals,
     endMs,
     endsText,
     dealTitle,
@@ -167,13 +172,15 @@ export function countdown(endMs: number, nowMs: number) {
       : dM + " min";
 }
 
-export function offerPct(state: CampaignState, item: Pick<MarketItem, "id">) {
-  return state.deals[item.id] ?? 0;
+// Offers are real (DR-073): the percentage comes from the product's live offer in the
+// database, and the price from the same rule the checkout charges (src/lib/offer-price.ts).
+// The campaign state only sets the season's theme and copy.
+export function offerPct(_state: CampaignState, item: Pick<MarketItem, "offerPct">) {
+  return item.offerPct || 0;
 }
 
-export function offerPrice(state: CampaignState, item: Pick<MarketItem, "id" | "price">) {
-  const pct = offerPct(state, item);
-  return pct ? round100(item.price * (1 - pct / 100)) : item.price;
+export function offerPrice(_state: CampaignState, item: Pick<MarketItem, "offerPct" | "price">) {
+  return offerUnitPrice(item.price, item.offerPct || 0);
 }
 
 export function badgeOf(item: MarketItem): { text: string; kind: "new" | "local" | "best" } | null {

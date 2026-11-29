@@ -11,6 +11,8 @@ import {
   type StockScope,
 } from "@/modules/inventory/eligibility";
 import { mediaUrl } from "./media";
+import { liveOffers, livePercentSql, offerPriceSql } from "./offers";
+import { offerUnitPrice } from "@/lib/offer-price";
 
 // Public catalog reads (FSD CAT-01..04). Only published, visible products; prices
 // and availability are discovery snapshots. Every cart/checkout write revalidates.
@@ -19,7 +21,10 @@ export type PublicVariant = {
   id: string;
   sku: string;
   attributes: Record<string, string>;
+  /** What the shopper pays now: the live offer price when there is one (DR-073). */
   priceRwf: number;
+  /** The regular price when a live offer lowers it, else null. */
+  regularPriceRwf: number | null;
   isAvailable: boolean;
   imageUrl: string | null;
 };
@@ -37,6 +42,8 @@ export type PublicProduct = {
   isDemo: boolean;
   images: { url: string; alt: string }[];
   variants: PublicVariant[];
+  /** The live offer on this product (all its variants), if any (DR-073). */
+  offer: { percentOff: number; campaign: string; endsAt: string } | null;
 };
 
 export type PublicCategory = {
@@ -134,10 +141,13 @@ export async function listProducts(query: ProductQuery): Promise<{
     where.push(Prisma.sql`lower(p.brand) = ${query.brand.toLowerCase()}`);
   const min = query.minPriceRwf ?? null;
   const max = query.maxPriceRwf ?? null;
+  // Price filters and sorting use what the shopper pays now (live offers applied, DR-073).
+  const at = now();
+  const pricePv = offerPriceSql(Prisma.sql`pv.price_rwf`, livePercentSql(Prisma.sql`p.id`, at));
   if (min !== null || max !== null) {
     where.push(Prisma.sql`EXISTS (SELECT 1 FROM commerce.variants pv WHERE pv.product_id = p.id AND pv.is_active
-      AND (${min}::bigint IS NULL OR pv.price_rwf >= ${min}::bigint)
-      AND (${max}::bigint IS NULL OR pv.price_rwf <= ${max}::bigint)
+      AND (${min}::bigint IS NULL OR ${pricePv} >= ${min}::bigint)
+      AND (${max}::bigint IS NULL OR ${pricePv} <= ${max}::bigint)
       ${query.availableOnly ? Prisma.sql`AND EXISTS (SELECT 1 FROM avail pa WHERE pa.variant_id = pv.id AND pa.available > 0)` : Prisma.empty})`);
   }
 
@@ -160,7 +170,8 @@ export async function listProducts(query: ProductQuery): Promise<{
        GROUP BY l.variant_id
     ), candidates AS (
       SELECT p.id, p.title, p.published_at, ${relevance} AS relevance,
-             (SELECT MIN(v.price_rwf) FROM commerce.variants v WHERE v.product_id = p.id AND v.is_active) AS min_price,
+             (SELECT MIN(${offerPriceSql(Prisma.sql`v.price_rwf`, livePercentSql(Prisma.sql`p.id`, at))})
+                FROM commerce.variants v WHERE v.product_id = p.id AND v.is_active) AS min_price,
              COALESCE((SELECT SUM(GREATEST(a.available, 0)) FROM commerce.variants v
                          JOIN avail a ON a.variant_id = v.id
                         WHERE v.product_id = p.id AND v.is_active), 0) AS available
@@ -243,6 +254,7 @@ async function loadProducts(
     products.flatMap((p) => p.variants.map((v) => v.id)),
     scope,
   );
+  const offers = await liveOffers(db(), products.map((p) => p.id), now());
   const byId = new Map(products.map((p) => [p.id, p]));
   return ids
     .map((id) => byId.get(id))
@@ -261,13 +273,21 @@ async function loadProducts(
       images: p.media
         .filter((m) => !m.variantId)
         .map((m) => ({ url: mediaUrl(m.storageKey), alt: m.alt })),
+      offer: (() => {
+        const o = offers.get(p.id);
+        return o ? { percentOff: o.percentOff, campaign: o.campaign, endsAt: o.endsAt.toISOString() } : null;
+      })(),
       variants: p.variants.map((v) => {
         const media = p.media.find((m) => m.variantId === v.id);
+        const regular = toRwf(v.priceRwf);
+        const o = offers.get(p.id);
+        const price = o ? offerUnitPrice(regular, o.percentOff) : regular;
         return {
           id: v.id,
           sku: v.sku,
           attributes: v.attributes as Record<string, string>,
-          priceRwf: toRwf(v.priceRwf),
+          priceRwf: price,
+          regularPriceRwf: price < regular ? regular : null,
           isAvailable: (available.get(v.id) ?? 0) > 0,
           imageUrl: media ? mediaUrl(media.storageKey) : null,
         };

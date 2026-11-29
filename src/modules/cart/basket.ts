@@ -6,6 +6,9 @@ import { toRwf, multiplyRwf, sumRwf } from "@/modules/shared/money";
 import { sellableLotCondition, type StockScope } from "@/modules/inventory/eligibility";
 import { serverEnv } from "@/server/env";
 import { DomainError } from "@/modules/shared/errors";
+import { now } from "@/modules/shared/clock";
+import { liveOffers } from "@/modules/catalog/offers";
+import { offerUnitPrice } from "@/lib/offer-price";
 
 // Authoritative evaluation of a cart against current catalog state (FSD CHK-02,
 // CHK-04). The browser never supplies prices or availability.
@@ -20,7 +23,12 @@ export type EvaluatedLine = {
   title: string;
   attributes: Record<string, string>;
   quantity: number;
+  /** What the shopper pays: the live offer price, or the regular price (DR-073). */
   unitPriceRwf: number;
+  /** The regular shelf price, before any offer. */
+  regularUnitPriceRwf: number;
+  /** The live offer applied to this line, if any. */
+  offer: { id: string; percentOff: number; campaign: string } | null;
   priceVersion: number;
   seenPriceRwf: number;
   lineTotalRwf: number;
@@ -56,12 +64,20 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
     for (const r of rows) availability.set(r.variant_id, Math.max(0, Number(r.available)));
   }
 
+  const offers = await liveOffers(client, lines.map((l) => l.variant.productId), now());
+
   const evaluated: EvaluatedLine[] = lines.map((line) => {
     const { variant } = line;
     const { product } = variant;
     const visible =
       product.publishState === "PUBLISHED" && variant.isActive && (demoVisible || product.dataOrigin === "VERIFIED");
-    const unitPriceRwf = toRwf(variant.priceRwf);
+    const regularUnitPriceRwf = toRwf(variant.priceRwf);
+    const live = offers.get(product.id) ?? null;
+    const unitPriceRwf = live ? offerUnitPrice(regularUnitPriceRwf, live.percentOff) : regularUnitPriceRwf;
+    const offer =
+      live && unitPriceRwf < regularUnitPriceRwf
+        ? { id: live.id, percentOff: live.percentOff, campaign: live.campaign }
+        : null;
     const available = visible ? (availability.get(variant.id) ?? 0) : 0;
     const issues: LineIssue[] = [];
     if (!visible || available === 0) issues.push("UNAVAILABLE");
@@ -77,6 +93,8 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       attributes: variant.attributes as Record<string, string>,
       quantity: line.quantity,
       unitPriceRwf,
+      regularUnitPriceRwf,
+      offer,
       priceVersion: variant.priceVersion,
       seenPriceRwf: toRwf(line.seenPriceRwf),
       lineTotalRwf: multiplyRwf(unitPriceRwf, line.quantity),
@@ -96,7 +114,8 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
   };
 }
 
-/** Binds a quote to the exact priced basket: variant, quantity, price version, parcel class. */
+/** Binds a quote to the exact priced basket: variant, quantity, charged price (so an offer
+ * starting or ending invalidates the quote), price version and parcel class. */
 export function basketFingerprint(
   lines: Pick<EvaluatedLine, "variantId" | "quantity" | "unitPriceRwf" | "priceVersion" | "parcelClass">[],
 ): string {
@@ -120,4 +139,15 @@ export function assertBasketPurchasable(basket: EvaluatedBasket): void {
     });
   }
   throw new DomainError("STOCK_CHANGED", "The available quantity changed. Review your basket to continue.");
+}
+
+/** The price a shopper pays for one variant now (live offer applied), for the cart's
+ * "seen price" so an offer price added to the cart is not reported as a price change. */
+export async function currentUnitPrice(
+  client: Db | Tx,
+  variant: { productId: string; priceRwf: bigint | number },
+): Promise<number> {
+  const regular = toRwf(variant.priceRwf);
+  const live = (await liveOffers(client, [variant.productId], now())).get(variant.productId);
+  return live ? offerUnitPrice(regular, live.percentOff) : regular;
 }

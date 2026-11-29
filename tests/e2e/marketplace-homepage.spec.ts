@@ -196,28 +196,29 @@ test("the hero does not play on its own when reduced motion is requested", async
   await expect(heading(page)).toHaveText(first);
 });
 
+// Satin Sleep Bonnet is on no seeded offer on any date, so its price is fixed (DR-073).
 test("the cart panel shows the cart, closes with Escape and goes to checkout", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await page
-    .getByRole("button", { name: "Add to cart: Makeup Bag" })
+    .getByRole("button", { name: "Add to cart: Satin Sleep Bonnet" })
     .filter({ visible: true })
     .first()
     .click();
   const cart = page
-    .getByRole("button", { name: /^Cart RWF 10,000, 1 item$/ })
+    .getByRole("button", { name: /^Cart RWF 4,500, 1 item$/ })
     .filter({ visible: true });
   await expect(cart).toBeVisible();
   // The card turns into an in-cart quantity stepper.
   await expect(
-    page.getByRole("group", { name: "Quantity of Makeup Bag" }).first(),
+    page.getByRole("group", { name: "Quantity of Satin Sleep Bonnet" }).first(),
   ).toContainText("1 in cart");
   await cart.click();
   const panel = page.getByRole("dialog", { name: /Your cart/ });
   await expect(panel).toBeVisible();
-  await expect(panel.getByText("Makeup Bag")).toBeVisible();
+  await expect(panel.getByText("Satin Sleep Bonnet")).toBeVisible();
   await expect(panel.getByText("Total before delivery")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
