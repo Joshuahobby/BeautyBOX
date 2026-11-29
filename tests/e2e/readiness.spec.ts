@@ -391,7 +391,9 @@ test("route read recovery preserves the cart and accessible outer navigation", a
   await expect(
     page.getByRole("heading", { name: "We couldn’t load this page" }),
   ).toBeFocused();
-  await expect(page.getByRole("link", { name: /Cart.*1/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Cart.*1/ }).filter({ visible: true }),
+  ).toBeVisible();
   await context.addCookies([
     {
       name: "bb-test-read-recovered",

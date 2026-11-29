@@ -58,7 +58,10 @@ test("the homepage story and footer lead to the actual BeautyBOX information", a
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("link", { name: "Meet BeautyBOX", exact: true }).click();
+  await page
+    .getByRole("contentinfo")
+    .getByRole("link", { name: "About BeautyBOX", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/about$/);
   await expect(
     page.getByText("Silverback Mall, Kicukiro, Kigali, Rwanda", {

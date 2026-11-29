@@ -1,22 +1,21 @@
 import Link from "next/link";
-import {
-  ArrowRight,
-  ArrowUpRight,
-  ChevronDown,
-  MapPin,
-  ShoppingBag,
-  Smartphone,
-} from "lucide-react";
+import { ArrowRight, ArrowUpRight, ChevronDown, MapPin } from "lucide-react";
 import { FeatureCarousel } from "@/components/commerce/FeatureCarousel";
-import { productImage } from "@/lib/product-imagery";
+import { ProductCard } from "@/components/commerce/ProductCard";
+import { QuickAdd } from "@/components/commerce/QuickAdd";
+import { ButtonLink } from "@/components/ui/Button";
+import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
-import { ProductGrid } from "@/components/commerce/ProductCard";
-import { listCategories, listProducts } from "@/modules/catalog/catalog";
-import { messages } from "@/messages";
-import { beautybox } from "@/content/beautybox";
-import styles from "./page.module.css";
+import { productImage } from "@/lib/product-imagery";
 import { responsiveImage } from "@/lib/responsive-image";
+import { format, messages } from "@/messages";
+import type { PublicProduct } from "@/modules/catalog/catalog";
+import { buildMenu, loadStorefront } from "@/modules/catalog/storefront";
+import { currentSettings } from "@/modules/settings/settings";
+import { HomeShelf, type ShelfTab } from "./HomeShelf";
+import styles from "./page.module.css";
 
+// Editorial category art (demo assets) for the round category tiles.
 const categoryImages: Record<string, string> = {
   skincare: "green-ritual",
   makeup: "lip-hue",
@@ -26,239 +25,297 @@ const categoryImages: Record<string, string> = {
   "tools-accessories": "makeup-bag",
 };
 
+// The editorial "featured" order already used on the homepage. Products not listed
+// follow, newest first. A merchandising setting can replace this list later (Part B).
+const FEATURED = [
+  "pure-zen-cleanser",
+  "lip-hue",
+  "makeup-bag",
+  "radishield-sun-cream",
+];
+
+const fromPrice = (p: PublicProduct) =>
+  Math.min(...p.variants.map((v) => v.priceRwf));
+const cheap = (p: PublicProduct) =>
+  p.variants.some((v) => v.isAvailable && v.priceRwf <= 10000);
+
 export default async function HomePage() {
-  const [categories, catalogue] = await Promise.all([
-    listCategories(),
-    listProducts({
-      availableOnly: true,
-      standardDeliveryOnly: true,
-      limit: 100,
-      sort: "NEWEST",
-    }),
+  const [{ categories, products }, settings] = await Promise.all([
+    loadStorefront(),
+    currentSettings().catch(() => null),
   ]);
-  const top = categories.filter((c) => !c.parentId);
-  const preferred = [
-    "pure-zen-cleanser",
-    "lip-hue",
-    "makeup-bag",
-    "radishield-sun-cream",
-  ];
-  const edit = [...catalogue.items]
-    .sort((a, b) => {
-      const ai = preferred.indexOf(a.slug),
-        bi = preferred.indexOf(b.slug);
-      return (ai < 0 ? 100 : ai) - (bi < 0 ? 100 : bi);
-    })
-    .slice(0, 4);
-  const affordable = catalogue.items
-    .filter((p) => p.variants.some((v) => v.isAvailable && v.priceRwf <= 10000))
+  const menu = buildMenu(categories, products);
+  const withImage = (p: PublicProduct) => Boolean(productImage(p));
+
+  const tabs: ShelfTab[] = menu.departments.map((d) => ({
+    id: d.slug,
+    label: d.title,
+    slugs: [
+      d.slug,
+      ...categories.filter((c) => c.parentId === d.id).map((c) => c.slug),
+    ],
+  }));
+  const featured =
+    FEATURED.map((slug) => products.find((p) => p.slug === slug)).find(
+      (p): p is PublicProduct => Boolean(p && withImage(p)),
+    ) ??
+    products.find(withImage) ??
+    null;
+  const under = products
+    .filter(cheap)
     .sort(
       (a, b) =>
-        Number(Boolean(productImage(b))) - Number(Boolean(productImage(a))),
-    )
-    .slice(0, 4);
-  const brands = [
-    ...new Set(catalogue.items.map((p) => p.brand).filter(Boolean)),
-  ].slice(0, 4);
+        Number(withImage(b)) - Number(withImage(a)) ||
+        fromPrice(a) - fromPrice(b),
+    );
+  const underFrom = under.length ? Math.min(...under.map(fromPrice)) : null;
+  const underArt = under.find(withImage);
+  const brands = [...new Set(products.map((p) => p.brand).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 6);
+  const featuredImage = featured ? productImage(featured) : null;
+  const underImage = underArt ? productImage(underArt) : null;
+
   return (
     <>
-      <FeatureCarousel />
       <section
-        className={"container " + styles.section}
-        aria-labelledby="edit-heading"
+        className={"container " + styles.heroRow}
+        aria-label="Featured"
       >
-        <div className={styles.sectionHead}>
-          <div>
-            <p className={styles.eyebrow}>A FEW GOOD FINDS</p>
-            <h2 id="edit-heading" className={styles.display}>
-              The everyday edit
-            </h2>
-          </div>
-          <Link href="/shop" className={styles.shopLink}>
-            Shop all <ArrowUpRight size={20} aria-hidden="true" />
-          </Link>
+        <FeatureCarousel />
+        <div className={styles.side}>
+          {featured ? (
+            <div className={styles.tile + " " + styles.tileFeature}>
+              {featuredImage ? (
+                <img
+                  src={featuredImage.url}
+                  alt=""
+                  width={400}
+                  height={400}
+                  {...responsiveImage(featuredImage.url, "200px")}
+                />
+              ) : null}
+              <div className={styles.tileText}>
+                <p className={styles.tileKicker}>
+                  {messages.store.sideFeatured}
+                </p>
+                <Link
+                  href={"/products/" + featured.slug}
+                  className={styles.tileTitle}
+                >
+                  {featured.title}
+                </Link>
+                <p className={styles.tilePrice}>
+                  <Money amount={fromPrice(featured)} />
+                </p>
+                {featured.variants.length > 1 ? (
+                  <ButtonLink href={"/products/" + featured.slug}>
+                    {featured.optionLabel?.toLowerCase() === "shade"
+                      ? messages.product.chooseShade
+                      : messages.product.chooseOptions}
+                  </ButtonLink>
+                ) : (
+                  <QuickAdd
+                    variantId={featured.variants[0]!.id}
+                    title={featured.title}
+                  />
+                )}
+              </div>
+            </div>
+          ) : null}
+          {underFrom !== null ? (
+            <div className={styles.tile + " " + styles.tileUnder}>
+              {underImage ? (
+                <img
+                  src={underImage.url}
+                  alt=""
+                  width={400}
+                  height={400}
+                  {...responsiveImage(underImage.url, "200px")}
+                />
+              ) : null}
+              <div className={styles.tileText}>
+                <p className={styles.tileKicker}>
+                  {messages.store.sideUnderHeading}
+                </p>
+                <p className={styles.tileTitle}>{messages.store.under10k}</p>
+                <p className={styles.tileBody}>
+                  {format(messages.store.sideUnderBody, {
+                    price: "RWF " + underFrom.toLocaleString("en-US"),
+                  })}
+                </p>
+                <Link href="#under-heading" className={styles.tileLink}>
+                  {messages.store.sideUnderCta}
+                  <ArrowRight size={16} aria-hidden="true" />
+                </Link>
+              </div>
+            </div>
+          ) : null}
         </div>
-        {edit.length ? (
-          <ProductGrid products={edit} label="The everyday edit" />
-        ) : (
-          <Notice title="Your next favourites are on their way." />
-        )}
       </section>
-      {top.length ? (
+
+      {menu.departments.length ? (
         <section
           className={"container " + styles.section}
           aria-labelledby="categories-heading"
         >
           <div className={styles.sectionHead}>
-            <div>
-              <p className={styles.eyebrow}>MAKE IT YOURS</p>
-              <h2 id="categories-heading" className={styles.display}>
-                Find your kind of beauty
-              </h2>
-            </div>
+            <h2 id="categories-heading" className={styles.heading}>
+              {messages.store.categoriesHeading}
+            </h2>
+            <Link href="/shop" className={styles.headLink}>
+              {messages.store.allCategories}
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
           </div>
           <ul className={styles.categories}>
-            {top.map((c) => (
-              <li key={c.id}>
-                <Link href={"/shop?category=" + c.slug}>
-                  <div className={styles.categoryImage}>
-                    <img
-                      src={
-                        "/images/editorial/" +
-                        (categoryImages[c.slug] ?? "green-ritual") +
-                        ".webp"
-                      }
-                      alt=""
-                      width={300}
-                      height={300}
-                      {...responsiveImage(
-                        `/images/editorial/${categoryImages[c.slug] ?? "green-ritual"}.webp`,
-                        "(max-width: 767px) calc((100vw - 60px) / 3), (max-width: 1264px) calc((100vw - 164px) / 6), 184px",
-                      )}
-                      loading="lazy"
-                    />
-                  </div>
-                  <span>
-                    {c.title}
-                    <ArrowUpRight size={16} aria-hidden="true" />
-                  </span>
-                </Link>
+            {menu.departments.map((d) => {
+              const art = categoryImages[d.slug] ?? "green-ritual";
+              return (
+                <li key={d.id}>
+                  <Link href={d.href}>
+                    <span className={styles.categoryImage}>
+                      <img
+                        src={"/images/editorial/" + art + ".webp"}
+                        alt=""
+                        width={300}
+                        height={300}
+                        {...responsiveImage(
+                          `/images/editorial/${art}.webp`,
+                          "(max-width: 640px) 25vw, 160px",
+                        )}
+                        loading="lazy"
+                      />
+                    </span>
+                    <span className={styles.categoryName}>{d.title}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
+      <section
+        className={"container " + styles.section}
+        aria-labelledby="shelf-heading"
+      >
+        <h2 id="shelf-heading" className={styles.heading}>
+          {messages.store.shelfHeading}
+        </h2>
+        {products.length ? (
+          <HomeShelf products={products} featured={FEATURED} tabs={tabs} />
+        ) : (
+          <Notice title="Your next favourites are on their way." />
+        )}
+      </section>
+
+      <section
+        className={"container " + styles.section}
+        aria-labelledby="fee-heading"
+      >
+        <div className={styles.feeBand}>
+          <div>
+            <h2 id="fee-heading">{messages.store.feeHeading}</h2>
+            <p>{messages.store.feeBody}</p>
+            {settings?.deliveryPromise?.trim() ? (
+              <p className={styles.feePromise}>
+                <MapPin size={16} aria-hidden="true" />
+                {settings.deliveryPromise.trim()}
+              </p>
+            ) : null}
+          </div>
+          <Link href="/help/delivery-returns" className={styles.feeCta}>
+            {messages.store.feeCta}
+            <ArrowRight size={18} aria-hidden="true" />
+          </Link>
+        </div>
+      </section>
+
+      {under.length ? (
+        <section
+          className={"container " + styles.section}
+          aria-labelledby="under-heading"
+        >
+          <div className={styles.sectionHead}>
+            <h2 id="under-heading" className={styles.heading}>
+              {messages.store.underHeading}
+            </h2>
+            <Link
+              href="/shop?maxPriceRwf=10000&sort=PRICE_ASC"
+              className={styles.headLink}
+            >
+              {format(messages.store.seeAll, { count: under.length })}
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+          <ul className={styles.rowGrid} aria-label={messages.store.underHeading}>
+            {under.slice(0, 6).map((p) => (
+              <li key={p.id}>
+                <ProductCard
+                  product={p}
+                  imageSizes="(max-width: 640px) calc((100vw - 42px) / 2), (max-width: 1139px) calc((100vw - 112px) / 4), 190px"
+                />
               </li>
             ))}
           </ul>
         </section>
       ) : null}
-      <section className={styles.ritual} aria-labelledby="ritual-heading">
-        <img
-          src="/images/editorial/hibiscus-ritual.webp"
-          alt=""
-          width={1600}
-          height={700}
-          {...responsiveImage(
-            "/images/editorial/hibiscus-ritual.webp",
-            "(max-width: 767px) 50vw, 60vw",
-          )}
-          loading="lazy"
-        />
-        <div className={"container " + styles.ritualInner}>
-          <div>
-            <p className={styles.eyebrow}>A MOMENT FOR YOU</p>
-            <h2 id="ritual-heading">
-              Find your
-              <br />
-              own rhythm.
-            </h2>
-            <Link href="/shop?category=skincare">
-              Shop skincare <ArrowUpRight size={22} aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
-      </section>
-      {affordable.length ? (
-        <section
-          className={"container " + styles.section}
-          aria-labelledby="affordable-heading"
-        >
-          <div className={styles.sectionHead}>
-            <div>
-              <p className={styles.eyebrow}>LITTLE THINGS. EVERYDAY JOY.</p>
-              <h2 id="affordable-heading" className={styles.display}>
-                Good finds, within reach
-              </h2>
-              <p className={styles.sectionBody}>
-                Explore essentials at RWF 10,000 or less.
-              </p>
-            </div>
-            <Link href="/shop?maxPriceRwf=10000" className={styles.shopLink}>
-              Explore the finds <ArrowUpRight size={20} aria-hidden="true" />
-            </Link>
-          </div>
-          <ProductGrid
-            products={affordable}
-            label="Finds at RWF 10,000 or less"
-          />
-        </section>
-      ) : null}
+
       {brands.length ? (
         <section
           className={"container " + styles.section}
           aria-labelledby="brands-heading"
         >
-          <div className={styles.sectionHead}>
-            <div>
-              <p className={styles.eyebrow}>MORE TO EXPLORE</p>
-              <h2 id="brands-heading" className={styles.display}>
-                On the beauty shelf
-              </h2>
-            </div>
-          </div>
+          <h2 id="brands-heading" className={styles.heading}>
+            {messages.store.brandsHeading}
+          </h2>
           <ul className={styles.brands}>
             {brands.map((brand) => (
               <li key={brand}>
                 <Link href={"/shop?brand=" + encodeURIComponent(brand)}>
-                  <span>Explore the brand</span>
-                  <h3>{brand}</h3>
-                  <ArrowUpRight size={24} aria-hidden="true" />
+                  {brand}
                 </Link>
               </li>
             ))}
           </ul>
         </section>
       ) : null}
+
       <section
-        className={`container ${styles.about}`}
-        aria-labelledby="about-heading"
+        className={"container " + styles.section}
+        aria-labelledby="how-heading"
       >
-        <div>
-          <p className={styles.eyebrow}>BEAUTYBOX · KIGALI</p>
-          <h2 id="about-heading" className={styles.display}>
-            {beautybox.headline}
+        <div className={styles.how}>
+          <h2 id="how-heading" className={styles.heading}>
+            {messages.store.howHeading}
           </h2>
-        </div>
-        <div className="stack-4">
-          <p>{beautybox.intro}</p>
-          <p>{beautybox.homepageBody}</p>
-          <Link href="/about" className={styles.shopLink}>
-            {beautybox.aboutLink}
-            <ArrowUpRight size={18} aria-hidden="true" />
-          </Link>
-        </div>
-      </section>
-      <section
-        className={"container " + styles.assurances}
-        aria-labelledby="shopping-heading"
-      >
-        <h2 id="shopping-heading" className={styles.assuranceHeading}>
-          {messages.home.howHeading}
-        </h2>
-        <div>
-          <ShoppingBag size={24} aria-hidden="true" />
-          <h3>{messages.home.guestHeading}</h3>
-          <p>{messages.home.guestBody}</p>
-        </div>
-        <div>
-          <MapPin size={24} aria-hidden="true" />
-          <h3>{messages.home.deliveryHeading}</h3>
-          <p>{messages.home.deliveryBody}</p>
-        </div>
-        <div>
-          <Smartphone size={24} aria-hidden="true" />
-          <h3>{messages.home.paymentHeading}</h3>
-          <p>{messages.home.paymentBody}</p>
+          <ol className={styles.steps}>
+            {messages.store.steps.map((step, i) => (
+              <li key={step.title}>
+                <span className={styles.stepNumber} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <h3>{step.title}</h3>
+                <p>{step.body}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
+
       <section
-        className={"container " + styles.faq}
+        className={"container " + styles.section + " " + styles.faq}
         aria-labelledby="faq-heading"
       >
         <div className={styles.faqIntro}>
-          <h2 id="faq-heading" className={styles.display}>
+          <h2 id="faq-heading" className={styles.heading}>
             {messages.home.faqHeading}
           </h2>
           <p>{messages.home.faqIntro}</p>
-          <Link href="/help" className={styles.shopLink}>
+          <Link href="/help" className={styles.headLink}>
             {messages.home.faqHelp}
-            <ArrowRight size={18} aria-hidden="true" />
+            <ArrowRight size={16} aria-hidden="true" />
           </Link>
         </div>
         <div className={styles.faqItems}>

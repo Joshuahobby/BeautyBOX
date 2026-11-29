@@ -1,5 +1,14 @@
 # Test evidence
 
+## Marketplace homepage, Part A — 29 November 2026
+
+- Source: `main` at `56c00a3` plus the uncommitted homepage work on branch `design/marketplace-homepage` (DR-065 to DR-069). Run in a Linux cloud container with Node 22.23.5, PostgreSQL 16.15 (`PG_BIN=/usr/lib/postgresql/16/bin npm run setup:local`, synthetic seed only) and Chromium 158 from `/opt/pw-browsers`.
+- `npm run verify` passed: token, contract and image checks, generated types, `tsc`, ESLint on the whole repository (including the CSP rule against inline `style`), and **239/239 unit tests**.
+- Browser suite (`npx playwright test --trace off`, production build on port 3100 against the test database): **82 passed, 0 failed**. That includes the new `tests/e2e/marketplace-homepage.spec.ts` (8 tests): no sideways scroll at 320–1920 px; the department row on one line at 1024–1299 px and replaced by the Categories button at 1023 px; the Categories panel (focus, Escape, navigation); mega menus by hover, keyboard and mouse click; the shelf (12 cards, 8 on phones, Show all, tabs, Under RWF 10,000 chip, sorting); hero autoplay with a fake clock (8 s, paused while hovered or paused); no autoplay with reduced motion; and the cart panel (add, Escape returns focus, Go to checkout reaches "Who is receiving?"). Existing tests updated for the new markup: `storefront-rebuild`, `readiness`, `storefront-content`, `detail-audit`. The axe checks in those files pass at their widths.
+- `npm run test:integration`: **197 passed, 1 failed, 6 skipped**. The failure is `contract.test.ts` › "covers every implemented operation": `expected [ 'POST /staff/products/bulk-action' ] to deeply equal []`. It is already on `main`: CC-26 (`e492dc2`) added that operation to the contract without a conformance case, and this branch changes nothing under `tests/integration`, `docs/api`, `scripts/contract` or `src/app/api`. PR #19 fixed it on `main` (`d655191`), and this branch has since merged `main`.
+- Screens were checked by eye at 1440, 1024, 768 and 390 px on the local dev server.
+- Not run: `npm run build` separately (the browser suite does its own production build), any push, pull request, GitHub Quality run, staging deployment or hosted check. The GitHub Quality run on PR #18 after the merge of `main` is the CI evidence. The first run on PR #18 ([run 46216901819](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46216901819)) stopped at the integration failure above and skipped the browser step.
+
 ## Contract conformance for bulk publication (CC-26) — 29 November 2026
 
 - `main` at `56c00a3` failed `contract.test.ts` › "covers every implemented operation" in GitHub Quality ([run 46010173045](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46010173045) on `e492dc2`, [run 46021828829](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46021828829) on `56c00a3`): `POST /staff/products/bulk-action` was in the contract but no test called it.
