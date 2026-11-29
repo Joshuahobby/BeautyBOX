@@ -1,38 +1,10 @@
-import fs from "node:fs";
-import pg from "pg";
 import { test, expect, type Page } from "./fixtures";
-import { addSimpleToCart, checkoutToPayment, pay } from "./helpers";
+import { addSimpleToCart, adminHeader, checkoutToPayment, kigaliLocal, pay } from "./helpers";
 
 // DR-073: an offer created in Staff → Offers is shown in the shop, charged at checkout and
 // kept on the order; ending it brings the regular price back at once. Citrus Shower Gel
 // (RWF 6,000) is used by no other browser test, and the offer is ended before the test
 // finishes, so later tests see regular prices.
-
-async function adminHeader(): Promise<string> {
-  const env: Record<string, string> = {};
-  for (const line of fs.readFileSync(".env.test", "utf8").split(/\r?\n/)) {
-    const at = line.indexOf("=");
-    if (at > 0 && !line.startsWith("#")) env[line.slice(0, at)] = line.slice(at + 1);
-  }
-  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test"))
-    throw new Error("TEST target only");
-  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
-  await client.connect();
-  const authId = crypto.randomUUID();
-  try {
-    await client.query(
-      "INSERT INTO commerce.staff_members (auth_user_id,email,display_name,role) VALUES ($1,$2,$3,'ADMIN')",
-      [authId, `offers-${authId}@example.test`, "Offers Admin"],
-    );
-  } finally {
-    await client.end();
-  }
-  return `${authId}:aal2`;
-}
-
-/** A date-time-local value in Kigali time (UTC+2), offset from now. */
-const kigaliLocal = (offsetMs: number) =>
-  new Date(Date.now() + offsetMs + 2 * 3600_000).toISOString().slice(0, 16);
 
 async function asStaff(page: Page, header: string | null) {
   await page.setExtraHTTPHeaders(header ? { "x-test-staff": header } : {});

@@ -4,6 +4,7 @@ import { forwardRef } from "react";
 import { Money } from "@/components/ui/Money";
 import { messages } from "@/messages";
 import type { Cart } from "@/lib/types";
+import { BundleNote } from "@/components/commerce/BundleNote";
 import styles from "./checkout.module.css";
 
 export type StepKey = "contact" | "delivery" | "payment";
@@ -90,6 +91,7 @@ export function CheckoutSummary({
               {l.title}
               {l.attributes.shade ? ` / ${l.attributes.shade}` : ""} ×{" "}
               {l.quantity}
+              {l.bundleSavingRwf > 0 ? <BundleNote amount={l.bundleSavingRwf} names={l.bundleNames} /> : null}
             </span>
             <Money amount={l.lineTotalRwf} />
           </li>

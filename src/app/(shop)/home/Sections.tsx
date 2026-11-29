@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { BEST, BUNDLES, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
+import { BEST, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
 import { businessContact } from "@/content/beautybox";
-import { firstVariant, offerPrice, rwf, type CampaignState, type MarketItem } from "@/lib/marketplace";
+import { firstVariant, offerPrice, rwf, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
+import { bundleSetPrice } from "@/lib/bundle-price";
 import theme from "@/components/market/theme.module.css";
 import { useCartAdd } from "./cart";
 import { Dot, ProductTile } from "./ProductTile";
@@ -12,18 +13,25 @@ import styles from "./home.module.css";
 
 const byIdIn = (items: MarketItem[]) => (id: string) => items.find((i) => i.id === id);
 
-/** Bundle & save. Bundle prices are display-only: "Add bundle" adds the three products at
- * their regular prices until bundle pricing exists. */
-export function Bundles({ items }: { items: MarketItem[] }) {
+/** Bundle & save (DR-075): live bundles from the database. The price is what the cart charges
+ * for one set: each product at the better of its current price (offer or regular) and its
+ * bundle price (src/lib/bundle-price.ts). "Bought separately" is the sum of current prices. */
+export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; bundles: MarketBundle[]; state: CampaignState }) {
   const { add, busy, error } = useCartAdd();
   const [inCart, setInCart] = useState<string[]>([]);
   const [all, setAll] = useState(false);
   const byId = byIdIn(items);
-  const bundles = BUNDLES.map((b) => {
-    const list = b.ids.map(byId).filter((x): x is MarketItem => Boolean(x));
-    const sum = list.reduce((a, p) => a + p.price, 0);
-    return { b, list, sum, price: Math.floor((sum * (1 - b.off / 100)) / 500) * 500 };
-  }).filter((x) => x.list.length === x.b.ids.length);
+  const bundles = live
+    .map((b) => {
+      const list = b.itemIds.map(byId).filter((x): x is MarketItem => Boolean(x));
+      const sum = list.reduce((a, p) => a + offerPrice(state, p), 0);
+      const price = bundleSetPrice(
+        list.map((p) => ({ unitPriceRwf: offerPrice(state, p), regularUnitPriceRwf: p.price })),
+        b.percentOff,
+      );
+      return { b, list, sum, price };
+    })
+    .filter((x) => x.list.length === x.b.itemIds.length);
   if (!bundles.length) return null;
   return (
     <section id="mk-bundles" className={styles.section} aria-labelledby="mk-bundles-t">
@@ -55,7 +63,7 @@ export function Bundles({ items }: { items: MarketItem[] }) {
                   <span className={styles.srOnly}>Bought separately</span>
                   <s>{rwf(sum)}</s>
                 </span>
-                <span className={styles.save}>Save {rwf(sum - price)}</span>
+                {sum > price ? <span className={styles.save}>Save {rwf(sum - price)}</span> : null}
                 <button
                   type="button"
                   className={styles.bundleBtn + (on ? " " + styles.bundleBtnOn : "")}

@@ -1,5 +1,38 @@
 # Test evidence
 
+## Bundles (DR-075) — 29 November 2026
+
+- **Source:** branch `feat/bundles`, from `main` at `8cf0e36` plus the docs commit of PR #22. Same environment as the entries below.
+- **Migration:** `20261201000000_bundles` was applied to the local development and test databases. `prisma migrate diff` from the migrated database to `schema.prisma` reports an empty migration.
+- **The plan was checked against staging, read-only:** the 12 products in `src/content/real-bundles.ts` exist on staging as published `VERIFIED` products with one active option each. No staging data was written.
+- **`npm run verify`:** passed, with **250/250 unit tests**. The new `bundle-price.test.ts` (6 cases) checks that:
+  - a complete set takes 10% off each product, rounded to RWF 100;
+  - only complete sets count;
+  - an offer and a bundle never stack, with the better price winning either way;
+  - a unit is used in one set only, filling the higher percentage first;
+  - the dearest option goes first;
+  - the homepage set price matches.
+- **`npm run test:integration`:** **214 passed, 0 failed, 6 skipped**. The new `bundles.test.ts` (5 cases) checks that:
+  - the saving is charged through cart, checkout and payment and stored on the order lines (one set: RWF 1,500 and RWF 1,200; the second cleanser pays full price);
+  - with a better offer the product keeps its offer price;
+  - ending the bundle restores full prices at once, and ending it twice is refused;
+  - archived products, and real products mixed with demo products, are refused, with 2 audit events;
+  - the design's four demo bundles are added once;
+  - real bundles are planned with their prices, written only on apply, and never twice.
+  - `contract.test.ts` also creates, lists and ends a bundle, and gets 403 for SUPPORT.
+- **Browser suite:**
+  - **Full run:** **85 passed, 1 failed** of 86. The failure was the new `bundles.spec.ts`, at its check after ending the bundle: the bundle's name also appears in the "Reason for ending" label, so the locator matched two elements. Everything before it had passed: the Staff create, the cart savings of RWF 500 and RWF 1,200 on RWF 17,500, and checkout and the paid order at RWF 15,800.
+  - **Fix and re-run:** the check now looks for the table row, and the spec passed on its own.
+  - The full run includes `marketplace-homepage.spec.ts` adding the Glow Routine demo bundle, and `/staff/bundles` in the staff accessibility sweep.
+- **Screens checked by eye (1440 px):**
+  - the homepage's Bundle & save, showing the four demo bundles with database prices and today's Black Friday offers counted in;
+  - the gift boxes;
+  - Staff → Bundles.
+- **Not run:**
+  - the migration, seed or real-bundle command on staging, which the founder runs (DEPLOYMENT.md);
+  - any hosted check;
+  - GitHub Quality: the pull request's run is the CI evidence.
+
 ## Real season offers (DR-074) — 29 November 2026
 
 - **Source:** branch `feat/real-offers` after `ad97431`, in the same environment as the entry below.

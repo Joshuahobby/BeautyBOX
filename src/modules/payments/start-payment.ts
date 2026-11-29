@@ -280,6 +280,7 @@ async function upsertOrderSnapshot(
         attributes: line.attributes,
         unitPriceRwf: BigInt(line.unitPriceRwf),
         quantity: line.quantity,
+        bundleSavingRwf: BigInt(line.bundleSavingRwf),
         lineTotalRwf: BigInt(line.lineTotalRwf),
       },
     });

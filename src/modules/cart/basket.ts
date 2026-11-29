@@ -9,6 +9,8 @@ import { DomainError } from "@/modules/shared/errors";
 import { now } from "@/modules/shared/clock";
 import { liveOffers } from "@/modules/catalog/offers";
 import { offerUnitPrice } from "@/lib/offer-price";
+import { liveBundles } from "@/modules/catalog/bundles";
+import { applyBundles } from "@/lib/bundle-price";
 
 // Authoritative evaluation of a cart against current catalog state (FSD CHK-02,
 // CHK-04). The browser never supplies prices or availability.
@@ -31,6 +33,11 @@ export type EvaluatedLine = {
   offer: { id: string; percentOff: number; campaign: string } | null;
   priceVersion: number;
   seenPriceRwf: number;
+  /** DR-075: taken off this line for the units in complete bundle sets (0 when none). */
+  bundleSavingRwf: number;
+  /** The bundles that gave the saving, with how many of this line's units each took. */
+  bundles: { id: string; name: string; units: number }[];
+  /** unitPriceRwf × quantity − bundleSavingRwf. */
   lineTotalRwf: number;
   availableQuantity: number;
   parcelClass: "STANDARD" | "BULKY" | "SPECIAL_HANDLING";
@@ -64,7 +71,10 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
     for (const r of rows) availability.set(r.variant_id, Math.max(0, Number(r.available)));
   }
 
-  const offers = await liveOffers(client, lines.map((l) => l.variant.productId), now());
+  const at = now();
+  const productIds = lines.map((l) => l.variant.productId);
+  const offers = await liveOffers(client, productIds, at);
+  const bundles = await liveBundles(client, productIds, at);
 
   const evaluated: EvaluatedLine[] = lines.map((line) => {
     const { variant } = line;
@@ -97,6 +107,8 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       offer,
       priceVersion: variant.priceVersion,
       seenPriceRwf: toRwf(line.seenPriceRwf),
+      bundleSavingRwf: 0,
+      bundles: [],
       lineTotalRwf: multiplyRwf(unitPriceRwf, line.quantity),
       availableQuantity: available,
       parcelClass: variant.parcelClass,
@@ -104,6 +116,27 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       issues,
     };
   });
+
+  // Bundles (DR-075) apply only to lines the shopper can buy now.
+  const applied = applyBundles(
+    evaluated
+      .filter((l) => l.purchasable && l.availableQuantity > 0)
+      .map((l) => ({
+        key: l.variantId,
+        productId: l.productId,
+        quantity: Math.min(l.quantity, l.availableQuantity),
+        unitPriceRwf: l.unitPriceRwf,
+        regularUnitPriceRwf: l.regularUnitPriceRwf,
+      })),
+    bundles,
+  );
+  for (const line of evaluated) {
+    const saving = applied.lines.get(line.variantId);
+    if (!saving || saving.savingRwf === 0) continue;
+    line.bundleSavingRwf = saving.savingRwf;
+    line.bundles = saving.bundles;
+    line.lineTotalRwf = multiplyRwf(line.unitPriceRwf, line.quantity) - saving.savingRwf;
+  }
 
   const blocking = evaluated.some((l) => l.issues.some((i) => i !== "PRICE_CHANGED"));
   return {
@@ -115,13 +148,19 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
 }
 
 /** Binds a quote to the exact priced basket: variant, quantity, charged price (so an offer
- * starting or ending invalidates the quote), price version and parcel class. */
+ * starting or ending invalidates the quote), bundle saving (likewise for bundles, DR-075),
+ * price version and parcel class. */
 export function basketFingerprint(
-  lines: Pick<EvaluatedLine, "variantId" | "quantity" | "unitPriceRwf" | "priceVersion" | "parcelClass">[],
+  lines: (Pick<EvaluatedLine, "variantId" | "quantity" | "unitPriceRwf" | "priceVersion" | "parcelClass"> &
+    Partial<Pick<EvaluatedLine, "bundleSavingRwf">>)[],
 ): string {
   const canonical = [...lines]
     .sort((a, b) => (a.variantId < b.variantId ? -1 : 1))
-    .map((l) => `${l.variantId}:${l.quantity}:${l.unitPriceRwf}:${l.priceVersion}:${l.parcelClass}`)
+    .map(
+      (l) =>
+        `${l.variantId}:${l.quantity}:${l.unitPriceRwf}:${l.priceVersion}:${l.parcelClass}` +
+        (l.bundleSavingRwf ? `:b${l.bundleSavingRwf}` : ""),
+    )
     .join("|");
   return sha256Hex(canonical);
 }

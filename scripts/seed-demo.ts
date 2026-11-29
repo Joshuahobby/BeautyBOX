@@ -6,7 +6,7 @@
 import { db } from "@/server/db";
 import { assertFixturesAllowed, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { createDemoCategories, createSyntheticProducts } from "@/modules/dev/synthetic-catalog";
-import { ensureDesignCatalog, ensureDesignOffers } from "@/modules/dev/design-catalog";
+import { ensureDesignBundles, ensureDesignCatalog, ensureDesignOffers } from "@/modules/dev/design-catalog";
 
 const REFERENCE_NOTE =
   "Design reference product used to demonstrate the shopping journey. A verified description, usage and label information will replace this text before any real listing is published.";
@@ -21,7 +21,8 @@ async function main() {
       const location = await db().dispatchLocation.findUniqueOrThrow({ where: { id: current.activeLocationId } });
       const added = await ensureDesignCatalog({ sellerId: location.sellerId, locationId: location.id });
       const offers = await ensureDesignOffers();
-      console.log(`[seed] demo data already present; added ${added.categoriesAdded} categories, ${added.productsAdded} design products and ${offers.offersAdded} demo offers`);
+      const bundles = await ensureDesignBundles();
+      console.log(`[seed] demo data already present; added ${added.categoriesAdded} categories, ${added.productsAdded} design products, ${offers.offersAdded} demo offers and ${bundles.bundlesAdded} demo bundles`);
       return;
     }
     console.log("[seed] demo data already present; run `npm run setup:local -- --reset` to start from empty");
@@ -93,6 +94,8 @@ async function main() {
   await ensureDesignCatalog(base);
   // The design's season calendar as real offers on those products (DR-073).
   await ensureDesignOffers();
+  // The design's four bundles on those products (DR-075).
+  await ensureDesignBundles();
   console.log(`[seed] demo catalog ready: ${await db().product.count()} products, ${await db().variant.count()} variants`);
 }
 

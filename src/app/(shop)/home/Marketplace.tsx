@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BUDGETS, FAQS, GUIDES, type CollectionId } from "@/content/marketplace";
-import { campaignState, type MarketItem } from "@/lib/marketplace";
+import { campaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
 import { Gifts } from "./Gifts";
 import { Hero } from "./Hero";
 import { BudgetRail, Braids, Brands, Bundles, Collections, Faq, FeeBand, Help, Local } from "./Sections";
@@ -33,7 +33,7 @@ const VIEWS: Record<string, Partial<ShelfState>> = {
 /** The marketplace homepage of the 28 November 2026 design (DR-070). Links from the header
  * menus ("/?view=new#mk-shelf", "/?guide=him#mk-guides", "/?build=50000#mk-build",
  * "/?faq=returns#mk-faq") set the matching shelf view, guide, budget or open question. */
-export function Marketplace({ items, nowMs }: { items: MarketItem[]; nowMs: number }) {
+export function Marketplace({ items, bundles, nowMs }: { items: MarketItem[]; bundles: MarketBundle[]; nowMs: number }) {
   const now = useNow(nowMs);
   const state = campaignState(now);
   const params = useSearchParams();
@@ -84,7 +84,7 @@ export function Marketplace({ items, nowMs }: { items: MarketItem[]; nowMs: numb
         setBudget={setBudget}
         exampleTick={exampleTick}
       />
-      <Bundles items={items} />
+      <Bundles items={items} bundles={bundles} state={state} />
       <Collections onPick={(c: CollectionId) => view({ coll: c, showAll: true })} />
       <FeeBand />
       <BudgetRail items={items} state={state} onSeeAll={() => view({ fUnder: true, sort: "low", showAll: true })} />

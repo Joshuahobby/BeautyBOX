@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import pg from "pg";
 import { expect, type Page } from "@playwright/test";
 
 export async function addShadeToCart(
@@ -75,3 +77,30 @@ export async function expectNoHorizontalScroll(page: Page) {
   );
   expect(overflow, "horizontal overflow in CSS px").toBeLessThanOrEqual(1);
 }
+
+/** Adds an active ADMIN to the TEST database and returns its `x-test-staff` header value. */
+export async function adminHeader(): Promise<string> {
+  const env: Record<string, string> = {};
+  for (const line of fs.readFileSync(".env.test", "utf8").split(/\r?\n/)) {
+    const at = line.indexOf("=");
+    if (at > 0 && !line.startsWith("#")) env[line.slice(0, at)] = line.slice(at + 1);
+  }
+  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test"))
+    throw new Error("TEST target only");
+  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
+  await client.connect();
+  const authId = crypto.randomUUID();
+  try {
+    await client.query(
+      "INSERT INTO commerce.staff_members (auth_user_id,email,display_name,role) VALUES ($1,$2,$3,'ADMIN')",
+      [authId, `admin-${authId}@example.test`, "Test Admin"],
+    );
+  } finally {
+    await client.end();
+  }
+  return `${authId}:aal2`;
+}
+
+/** A date-time-local value in Kigali time (UTC+2), offset from now. */
+export const kigaliLocal = (offsetMs: number) =>
+  new Date(Date.now() + offsetMs + 2 * 3600_000).toISOString().slice(0, 16);

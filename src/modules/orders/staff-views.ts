@@ -17,7 +17,7 @@ export type StaffOrderView = {
   version: number;
   state: OrderState;
   paymentState: string;
-  lines: { title: string; sku: string; attributes: Record<string, string>; quantity: number; unitPriceRwf: number; lineTotalRwf: number }[];
+  lines: { title: string; sku: string; attributes: Record<string, string>; quantity: number; unitPriceRwf: number; bundleSavingRwf: number; lineTotalRwf: number }[];
   productsRwf: number;
   deliveryRwf: number;
   totalRwf: number;
@@ -183,6 +183,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
       attributes: l.attributes as Record<string, string>,
       quantity: l.quantity,
       unitPriceRwf: toRwf(l.unitPriceRwf),
+      bundleSavingRwf: toRwf(l.bundleSavingRwf),
       lineTotalRwf: toRwf(l.lineTotalRwf),
     })),
     productsRwf: toRwf(order.productsRwf),

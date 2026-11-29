@@ -27,6 +27,15 @@ export type MarketVariant = {
   priceRwf: number;
 };
 
+/** A live bundle on the homepage (DR-075), by market item ids, in the bundle's order. */
+export type MarketBundle = {
+  id: string;
+  name: string;
+  percentOff: number;
+  itemIds: string[];
+  tint: Tint;
+};
+
 export type MarketItem = {
   /** The design's product id for the design's 27 products; the slug for other products. */
   id: string;

@@ -378,10 +378,178 @@ contract.paths["/staff/offers/{offerId}/end"] = {
     "x-required-roles": ["ADMIN", "OPERATIONS"],
   },
 };
+// CC-28 (DR-075): bundles. Cart and order lines carry the bundle saving taken off the line
+// total; staff create bundles and end them early. Response additions are optional so older
+// clients keep working; the server always sends them.
+schemas.CartLine.properties.bundleSavingRwf = {
+  type: "integer",
+  minimum: 0,
+  description:
+    "CC-28: the bundle saving taken off this line (0 when none). lineTotalRwf = unitPriceRwf × quantity − bundleSavingRwf.",
+};
+schemas.CartLine.properties.bundleNames = {
+  type: "array",
+  items: { type: "string", minLength: 1, maxLength: 80 },
+  description: "CC-28: the bundles that gave this line its saving (empty when none).",
+};
+schemas.OrderLine.properties.bundleSavingRwf = {
+  type: "integer",
+  minimum: 0,
+  description:
+    "CC-28: the bundle saving taken off this line when the order was placed (0 when none). lineTotalRwf = unitPriceRwf × quantity − bundleSavingRwf.",
+};
+schemas.StaffBundle = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "name", "percentOff", "products", "startsAt", "endsAt", "endedAt", "status", "isDemo", "version"],
+  properties: {
+    id: { type: "string", format: "uuid" },
+    name: { type: "string", minLength: 1, maxLength: 80 },
+    percentOff: { type: "integer", minimum: 1, maximum: 90 },
+    products: {
+      type: "array",
+      minItems: 2,
+      maxItems: 6,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "title", "brand"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          title: { type: "string" },
+          brand: { type: "string" },
+        },
+      },
+    },
+    startsAt: { type: "string", format: "date-time" },
+    endsAt: { type: ["string", "null"], format: "date-time" },
+    endedAt: { type: ["string", "null"], format: "date-time" },
+    status: { type: "string", enum: ["SCHEDULED", "LIVE", "ENDED"] },
+    isDemo: { type: "boolean" },
+    version: { type: "integer", minimum: 1 },
+  },
+};
+schemas.StaffBundleList = {
+  type: "object",
+  additionalProperties: false,
+  required: ["items"],
+  properties: {
+    items: { type: "array", items: { $ref: "#/components/schemas/StaffBundle" } },
+  },
+};
+schemas.BundleInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["name", "percentOff", "productIds", "startsAt", "endsAt"],
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 80 },
+    percentOff: { type: "integer", minimum: 1, maximum: 90 },
+    productIds: {
+      type: "array",
+      items: { type: "string", format: "uuid" },
+      minItems: 2,
+      maxItems: 6,
+    },
+    startsAt: { type: "string", format: "date-time" },
+    endsAt: { type: ["string", "null"], format: "date-time" },
+  },
+};
+schemas.EndBundleInput = schemas.EndOfferInput;
+contract.paths["/staff/bundles"] = {
+  get: {
+    operationId: "listBundles",
+    summary: "CC-28: bundles that are scheduled or live (all bundles with include=all)",
+    security: [{ StaffSession: [] }],
+    parameters: [
+      {
+        name: "include",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["current", "all"] },
+      },
+    ],
+    responses: {
+      200: {
+        description: "Bundles",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffBundleList" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+  post: {
+    operationId: "createBundle",
+    summary: "CC-28: sell 2 to 6 products together for less",
+    description:
+      "While live, each complete set in a cart takes percentOff off each product's regular price; a product on a better offer keeps its offer price (savings never stack). Fails if a product is archived, repeated, or if real and demo products are mixed. endsAt null means no end.",
+    security: [{ StaffSession: [] }],
+    parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/BundleInput" },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "The bundle created",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffBundle" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
+contract.paths["/staff/bundles/{bundleId}/end"] = {
+  post: {
+    operationId: "endBundle",
+    summary: "CC-28: end a scheduled or live bundle now",
+    security: [{ StaffSession: [] }],
+    parameters: [
+      { $ref: "#/components/parameters/IdempotencyKey" },
+      {
+        name: "bundleId",
+        in: "path",
+        required: true,
+        schema: { type: "string", format: "uuid" },
+      },
+    ],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/EndBundleInput" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "The ended bundle",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffBundle" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
 contract.info.version = "1.2.0";
 contract.info.description +=
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers.";
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles.";
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

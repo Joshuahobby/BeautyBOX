@@ -322,6 +322,7 @@ test("all staff workspace entry pages fit phone width and pass automated accessi
     "/staff/orders",
     "/staff/catalog",
     "/staff/offers",
+    "/staff/bundles",
     "/staff/stock",
     "/staff/stock/import",
     "/staff/finance",

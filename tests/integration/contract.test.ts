@@ -55,6 +55,8 @@ import * as publication from "@/app/api/v1/staff/products/[productId]/publicatio
 import * as bulkAction from "@/app/api/v1/staff/products/bulk-action/route";
 import * as staffOffers from "@/app/api/v1/staff/offers/route";
 import * as staffOfferEnd from "@/app/api/v1/staff/offers/[offerId]/end/route";
+import * as staffBundles from "@/app/api/v1/staff/bundles/route";
+import * as staffBundleEnd from "@/app/api/v1/staff/bundles/[bundleId]/end/route";
 import * as members from "@/app/api/v1/staff/members/route";
 import * as member from "@/app/api/v1/staff/members/[memberId]/route";
 import * as mediaIntents from "@/app/api/v1/staff/media/upload-intents/route";
@@ -917,6 +919,31 @@ describe("API contract conformance (v1.1)", () => {
         startsAt: new Date(Date.now() + 60_000).toISOString(),
         endsAt: new Date(Date.now() + 120_000).toISOString(),
       },
+    });
+
+    // CC-28 bundles: create, list, end; SUPPORT cannot create.
+    const pair = await db().product.findMany({ where: { slug: { in: ["test-cleanser", "test-lip"] } }, select: { id: true } });
+    const bundle = await call(staffBundles.POST, "POST", "/staff/bundles", {
+      staff: admin,
+      status: 201,
+      body: {
+        name: "Contract bundle",
+        percentOff: 10,
+        productIds: pair.map((p) => p.id),
+        startsAt: new Date(Date.now() - 60_000).toISOString(),
+        endsAt: null,
+      },
+    });
+    await call(staffBundles.GET, "GET", "/staff/bundles", { staff: admin });
+    await call(staffBundleEnd.POST, "POST", `/staff/bundles/${bundle.body.id}/end`, {
+      staff: admin,
+      params: { bundleId: String(bundle.body.id) },
+      body: { expectedVersion: bundle.body.version, reason: "Contract check" },
+    });
+    await call(staffBundles.POST, "POST", "/staff/bundles", {
+      staff: await staffHeader("SUPPORT"),
+      status: 403,
+      body: { name: "No role", percentOff: 10, productIds: pair.map((p) => p.id), startsAt: new Date().toISOString(), endsAt: null },
     });
     expectConformance();
   });
