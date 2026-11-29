@@ -24,6 +24,10 @@
   - **Full run:** **85 passed, 1 failed** of 86. The failure was the new `bundles.spec.ts`, at its check after ending the bundle: the bundle's name also appears in the "Reason for ending" label, so the locator matched two elements. Everything before it had passed: the Staff create, the cart savings of RWF 500 and RWF 1,200 on RWF 17,500, and checkout and the paid order at RWF 15,800.
   - **Fix and re-run:** the check now looks for the table row, and the spec passed on its own.
   - The full run includes `marketplace-homepage.spec.ts` adding the Glow Routine demo bundle, and `/staff/bundles` in the staff accessibility sweep.
+- **GitHub Quality on `247ab8b`:** [run 46287707308](https://github.com/Joshuahobby/BeautyBOX/actions/runs/46287707308) had **85 passed, 1 failed**.
+  - **The failure:** `purchase.spec.ts` › "variant choice is required…", a test this branch does not change. `getByText('Choose a shade before adding this item.')` matched two elements, the streaming duplicate that AGENTS.md describes.
+  - **The fix:** the test's three locators now use `.filter({ visible: true })`. The test then passed 8 times out of 8 locally (`--repeat-each 8`).
+  - **A side result:** repeating the whole purchase file three times also failed "guest buys a shade variant…" on the third repeat. That repeat buys the same seeded shade three times, so it ran out of stock. This comes from repeating a buying test, not from a defect.
 - **Screens checked by eye (1440 px):**
   - the homepage's Bundle & save, showing the four demo bundles with database prices and today's Black Friday offers counted in;
   - the gift boxes;
