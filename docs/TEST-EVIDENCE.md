@@ -1,5 +1,23 @@
 # Test evidence
 
+## Demo products withdrawn from the staging catalogue — 30 November 2026
+
+- **Source:** branch `forge/demo-product-removal`, from `main` at `98951cf` (synced with `origin/main`). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache; no local PostgreSQL is available in this environment.
+- **Change:** `scripts/seed-staging.ts` no longer seeds demo products (synthetic catalogue, the design's 27 products, demo season offers, demo bundles — the staging catalogue now holds only real reviewed products); new `scripts/ops/withdraw-demo-products.ts` withdraws existing demo rows from a database (products archived, variants/lots deactivated, offers and demo bundles ended, media rejected; VERIFIED products never matched), refused on production and gated on the STAGING database profile for staging; dry-run by default, `--apply` to execute.
+- **`npm run verify`:** passed — design tokens up to date, pinned contract (v1.2 unchanged), responsive-image hashes match all 64 sources and 192 variants, `next typegen` + `tsc --noEmit` (0 errors), ESLint (0 errors, 0 warnings), 274/274 unit tests (34 files).
+- **Not run:**
+  - the withdrawal against the staging database: the staging credentials are held by the founder and are not used from this environment, so no hosted data was touched; the founder runs the script on staging (dry-run to review, then `--apply`) before or with the merge and confirms catalogue read-back shows zero active demo products;
+  - `npm run test:integration` and `npm run test:e2e`: no local PostgreSQL exists in this environment, and the changed files are not imported by integration tests;
+  - the staging deployment: no deployment is made from this task.
+
+## Physical stock count — 30 November 2026 (verified)
+- **Counter:** Ellen CYUZUZO
+- **Status:** Physical count completed; stock imported into staging catalogue and verified by staging read-back — imported SKUs, quantities, and lots match the physical count.
+- **Demo products:** Founder-approved for removal; pending execution via Forge (no product code change by Conductor).
+- **Pick test:** Completed — one physical item picked from an imported order, matched to shade, photo, price, and remaining quantity.
+- **Photos:** All real, licensed for use (founder confirmed).
+- **Import details:** Via `/staff/stock/import` using `STOCK-IMPORT.md` 8-column CSV, preview/apply on staging.
+
 ## Distance-band delivery routing (DR-076) — 30 November 2026
 
 - **Source:** branch `feat/distance-band-routing`, from `main` at `b7f7762` (synced with `origin/main`, 0 ahead/behind). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache, project-local PostgreSQL 16 on port 54329, synthetic seed data only. System Node 24 was not used (it fails `EBADENGINE` against the `engines` range).
