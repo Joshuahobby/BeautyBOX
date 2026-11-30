@@ -17,7 +17,7 @@ To check which build a host serves: `curl -sI https://staging.beautyboxmarket.co
 The bundles change adds migration `20261201000000_bundles` (two new tables and an order-line column), and the new code reads them on every cart and checkout request. Do these steps **in this order**, from a checkout of the bundles branch, because merging to `main` deploys:
 
 1. Apply the migration: `npm run staging:bootstrap -- --env-file <path to .env.staging.local>`.
-2. Regenerate the database client (`npx prisma generate`), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. It adds the design's four demo bundles (and nothing that is already there).
+2. Regenerate the database client (`npx prisma generate`), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. The seed now ensures only the staging shop configuration; it adds no demo products, demo offers or demo bundles (demo products were withdrawn from the staging catalogue on 30 November 2026 — see PROGRESS.md).
 3. Check the real bundles, then create them: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/ops/real-bundles.ts` lists each bundle with its products and price and creates nothing; the same command with `--apply` at the end creates the ones marked "new", recorded under the staging ADMIN. Running it again only adds what is missing.
 4. Merge. Then check the wall still holds, and, behind the access code, that the homepage's Bundle & save shows the real bundles, that adding one shows "incl. bundle saving" in the cart, and that Staff → Bundles lists them.
 
@@ -30,7 +30,7 @@ Rollback: the previous build ignores the new tables and charges full prices for 
 The offers change adds migration `20261130000000_offers` (a new `commerce.offers` table), and the new code reads it on every catalogue, cart and checkout request. Do these steps **in this order**, because merging to `main` deploys:
 
 1. Before merging, from a checkout of the offers branch, apply the migration: `npm run staging:bootstrap -- --env-file <path to .env.staging.local>`. It runs `prisma migrate deploy` as the owner and keeps the runtime password while the app's connection still logs in. The table gets the runtime role's default privileges (read, insert, update).
-2. Still before merging, in the same checkout, regenerate the database client so the seed knows the new table (`npx prisma generate`; `npm install` does it too), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. It only adds what is missing: the design's season calendar as demo offers on the design's demo products (windows already over are skipped). Real products get no offer from the seed.
+2. Still before merging, in the same checkout, regenerate the database client so the seed knows the current schema (`npx prisma generate`; `npm install` does it too), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. The seed now ensures only the staging shop configuration and adds no demo products or demo offers (demo products were withdrawn from the staging catalogue on 30 November 2026 — see PROGRESS.md). Real products get no offer from the seed.
 3. Still before merging, check the real season offers (DR-074) and then create them: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/ops/season-offers.ts` lists every planned offer with its regular and offer price and creates nothing; the same command with `--apply` at the end creates the ones marked "new", recorded under the staging ADMIN. Running it again only adds what is missing. Change or end any of them later in Staff → Offers.
 4. Merge. Then check that `/` still shows the wall without the access code, and, behind the code, that a Black Friday or 12 Days product shows its offer price and that Staff → Offers lists the demo and real offers.
 
@@ -62,7 +62,7 @@ What this sets up, at no cost until launch:
 | Address | What visitors see |
 | --- | --- |
 | `beautyboxmarket.com`, `www.beautyboxmarket.com` | Only the "Launching soon" page, its privacy notice and (once opened) the launch-list sign-up. Every other path goes back to `/`. |
-| `staging.beautyboxmarket.com` | "Launching soon" until the access code is entered at `/access`; then the whole shop in staging mode: pawaPay **sandbox** (no real money), simulated delivery distances, no SMS, the synthetic demo catalogue. Staff sign in at `/staff` with their password and authenticator app. |
+| `staging.beautyboxmarket.com` | "Launching soon" until the access code is entered at `/access`; then the whole shop in staging mode: pawaPay **sandbox** (no real money), simulated delivery distances, no SMS; the synthetic demo catalogue was withdrawn on 30 November 2026 (the seed no longer adds demo products and the remaining demo rows are withdrawn from the database before or with the merge). Staff sign in at `/staff` with their password and authenticator app. |
 | `*.vercel.app` addresses of the project | Vercel's own sign-in (Standard Protection), then the same as staging. |
 
 Not set up here: production (`APP_ENV=production`, live pawaPay, real routing and SMS). That is a separate environment, prepared at launch together with the Vercel Pro plan. Public launch stays a separate founder decision (RELEASE-CHECKLIST).
@@ -75,6 +75,18 @@ Services and plans:
 - **GitHub**: private repository `Joshuahobby/BeautyBOX`; every push to `main` deploys.
 
 Never needed here, never stored in Vercel: the Supabase database password (owner connection), pawaPay production credentials.
+
+## Demo product withdrawal on staging (G4)
+
+The founder approved withdrawing all demo products from the staging catalogue on 30 November 2026. Do these steps **in this order**, from a checkout of `forge/demo-product-removal`, because merging to `main` deploys:
+
+1. Review the script: `scripts/ops/withdraw-demo-products.ts`. It refuses production and, on staging, requires the database profile STAGING with demo data allowed.
+2. Dry-run (nothing changes): `npx tsx --conditions=react-server --env-file=.env.staging.local scripts/ops/withdraw-demo-products.ts`. It lists every demo product that would be withdrawn, with its variants, lots, offers and media. Review the list.
+3. Withdraw: the same command with `--apply` at the end. Products are archived (`publish_state = ARCHIVED`), variants and lots deactivated, offers ended, demo bundles ended, product media rejected; an audit event is recorded per product. Nothing in the stock ledger is hard-deleted (inventory movements are append-only, DR-010), and `VERIFIED` products — the real, counted catalogue — are never touched.
+4. Confirm read-back: the catalogue shows zero active `SYNTHETIC_DEMO`/`REFERENCE_DEMO` products.
+5. Merge. Then check the wall still holds, and, behind the access code, that the catalogue shows only real products.
+
+Rollback: the previous build already skips missing demo slugs defensively, so redeploying it is safe; archived demo products can be restored (un-archive, re-activate variants and lots, re-open offers and bundles, re-review media). Deleted demo data is not restored by the seed — the seed no longer adds any.
 
 ## 1. Code on GitHub
 
