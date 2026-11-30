@@ -50,7 +50,7 @@ function groupBy<T, K extends string | number>(
 async function main() {
   const args = process.argv.slice(2);
   const apply = args.includes("--apply");
-  const unknown = args.find((a) => !a.startsWith("--env-file="));
+  const unknown = args.find((a) => !a.startsWith("--env-file=") && a !== "--apply");
   if (unknown) {
     throw new Error(`withdraw-demo-products: unknown argument ${unknown}; usage: --apply`);
   }
