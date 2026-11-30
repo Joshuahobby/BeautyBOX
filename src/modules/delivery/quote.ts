@@ -13,6 +13,7 @@ import { serverEnv } from "@/server/env";
 import { assertEditable, lockOwnCheckout, quoteServiceDescription } from "@/modules/checkout/checkout";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { isInsideCoverage, parseCoverage } from "./coverage";
+import { bandForDistanceKm, bandLabelForFee } from "./bands";
 import { deliveryFeeRwf } from "./tariff";
 
 // Server delivery quote (DEL-02..07). The route is fetched outside any database lock;
@@ -90,16 +91,31 @@ export async function requestQuote(
   if (route.kind === "UNAVAILABLE") {
     throw new DomainError("PROVIDER_UNAVAILABLE", "We couldn't calculate delivery right now. Your basket is saved. Please try again.");
   }
+  if (route.kind === "REQUIRES_REVIEW") {
+    throw new DomainError(
+      "DELIVERY_REQUIRES_STAFF_REVIEW",
+      "This delivery distance needs a staff-set fee before we can take payment. Contact us or choose a location within 20 km of the shop.",
+      { fieldErrors: [{ field: "destination", message: "Beyond 20 km: the delivery fee needs staff review." }] },
+    );
+  }
   if (route.kind === "NO_ROUTE" || route.distanceMetres > ctx.tariff.maxDistanceMetres) throw outside();
 
-  const amountRwf = deliveryFeeRwf(route.distanceMetres, {
-    baseRwf: toRwf(ctx.tariff.baseRwf),
-    includedMetres: ctx.tariff.includedMetres,
-    extraRwfPerKm: toRwf(ctx.tariff.extraRwfPerKm),
-    roundingRwf: toRwf(ctx.tariff.roundingRwf),
-  });
+  let amountRwf: number;
+  if (routingAdapter().provider === "BANDS") {
+    const banded = bandForDistanceKm(route.distanceMetres / 1000);
+    if (!banded || banded.band.staffReview) throw outside();
+    amountRwf = banded.feeRwf;
+    // Distance bands keep the straight-line distance on the quote.
+  } else {
+    amountRwf = deliveryFeeRwf(route.distanceMetres, {
+      baseRwf: toRwf(ctx.tariff.baseRwf),
+      includedMetres: ctx.tariff.includedMetres,
+      extraRwfPerKm: toRwf(ctx.tariff.extraRwfPerKm),
+      roundingRwf: toRwf(ctx.tariff.roundingRwf),
+    });
+  }
   // Distance is kept only where the routing provider's terms allow it (Decisions §4).
-  const retainDistance = routingAdapter().provider === "FAKE";
+  const retainDistance = routingAdapter().provider === "FAKE" || routingAdapter().provider === "BANDS";
 
   const quoteId = await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
@@ -149,6 +165,6 @@ async function quoteView(quoteId: string): Promise<QuoteView> {
     currency: "RWF",
     tariffVersion: quote.tariffVersion,
     validUntil: quote.validUntil.toISOString(),
-    serviceDescription: quoteServiceDescription(quote.routeProvider),
+    serviceDescription: quoteServiceDescription(quote.routeProvider, toRwf(quote.amountRwf), bandLabelForFee(toRwf(quote.amountRwf))),
   };
 }

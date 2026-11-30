@@ -43,6 +43,8 @@ export type StaffOrderView = {
   }[];
   allocationState: "UNALLOCATED" | "RESERVED" | "COMMITTED" | "SHIPPED" | "RELEASED";
   riderReference: string | null;
+  /** Straight-line distance from Silverback Mall in metres, when the quote stored it. */
+  distanceMetres: number | null;
   exceptions: string[];
   audit: { occurredAt: string; action: string; actorLabel: string; reason: string | null }[];
   // Additions (CC-11)
@@ -218,6 +220,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
       })),
     allocationState,
     riderReference: order.fulfillment?.riderReference ?? null,
+    distanceMetres: order.distanceMetres === null ? null : Number(order.distanceMetres),
     exceptions,
     audit: auditRows.map((r) => ({
       occurredAt: r.occurredAt.toISOString(),

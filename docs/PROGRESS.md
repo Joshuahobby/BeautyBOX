@@ -1,5 +1,19 @@
 # Implementation progress
 
+## Distance-band delivery routing — 30 November 2026
+
+Branch `feat/distance-band-routing`, from `main` at `b7f7762`. Delivery is now priced by straight-line distance band from Silverback Mall instead of a Google road route (DR-076):
+
+- **Fee bands:** Haversine straight-line distance from the dispatch point (-1.968846, 30.102513) to the customer's confirmed pin, mapped to fixed bands — 0-2 km RWF 1,500; 2-4 km RWF 2,000; 4-6 km RWF 2,500; 6-8 km RWF 3,000; 8-12 km RWF 3,500; 12-20 km RWF 4,500. Beyond 20 km there is no automatic fee: the order awaits a staff-set delivery fee before payment.
+- **Shown before payment:** the checkout quote shows the band and the fee ("Straight-line delivery from Silverback Mall · Band 0-2 km · RWF 1,500"), so the customer pays a total that already includes the delivery charge.
+- **Staff override:** Staff → Orders shows the straight-line distance and band on each order and offers "Override delivery fee" (capability `delivery.override`, ADMIN and OPERATIONS) for orders awaiting payment with no payment in flight; the new fee supersedes the live quote, is recorded in the order history, and the customer pays the new total.
+- **No Google:** `ROUTING_PROVIDER=bands` makes no provider calls, needs no Google key and no billing account. `fake` remains the local default and staging's current setting; Google stays blocked by closed billing (DR-052).
+- **No migration:** the change reuses the existing `distance_metres` columns on quotes and orders; `prisma migrate diff` is empty.
+
+**Next actions:**
+1. Founder sets `ROUTING_PROVIDER=bands` in `.env.staging.local`, runs `npm run staging:env-push -- --target production` and redeploys (steps in DEPLOYMENT.md, "Distance bands on staging"). No migration applies first — none is needed.
+2. Review the pull request; merging deploys staging.
+
 ## Bundles — 29 November 2026
 
 Branch `feat/bundles`, from `main` at `8cf0e36` plus the docs commit of PR #22. Bundles are now real (DR-075):

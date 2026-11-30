@@ -87,8 +87,8 @@ export function publicationBlocks(ctx: OperatingContext): PublicationBlock[] {
   if (env.PAYMENT_PROVIDER !== "pawapay")
     blocks.push("PAYMENT_ADAPTER_NOT_LIVE");
   if (
-    env.ROUTING_PROVIDER !== "google" ||
-    !env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED
+    env.ROUTING_PROVIDER === "fake" ||
+    (env.ROUTING_PROVIDER === "google" && !env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED)
   )
     blocks.push("ROUTING_ADAPTER_NOT_LIVE");
   // DR-057: e-mail is the launch channel for the order confirmation and private link.

@@ -8,6 +8,7 @@ export type Capability =
   | "orders.read"
   | "orders.readContact" // recipient phone/destination: fulfilment and support needs only
   | "fulfillment.write" // prepare, assign rider, handover, delivery attempts
+  | "delivery.override" // set or correct an order's delivery fee before payment
   | "orders.cancel" // staff-confirmed cancellation decision
   | "cancellation.request"
   | "catalog.read"
@@ -30,14 +31,14 @@ export type Capability =
 
 const MATRIX: Record<StaffRole, readonly Capability[]> = {
   ADMIN: [
-    "orders.read", "orders.readContact", "fulfillment.write", "orders.cancel", "cancellation.request",
+    "orders.read", "orders.readContact", "fulfillment.write", "delivery.override", "orders.cancel", "cancellation.request",
     "catalog.read", "catalog.write", "catalog.publish", "stock.adjust", "stock.import",
     "payments.read", "payments.reconcile", "refunds.request", "refunds.approve",
     "suppliers.read", "suppliers.write", "suppliers.settle", "access.reissue",
     "settings.read", "settings.write", "staff.manage", "audit.read",
   ],
   OPERATIONS: [
-    "orders.read", "orders.readContact", "fulfillment.write", "orders.cancel", "cancellation.request",
+    "orders.read", "orders.readContact", "fulfillment.write", "delivery.override", "orders.cancel", "cancellation.request",
     "catalog.read", "catalog.write", "catalog.publish", "stock.adjust", "stock.import",
     "refunds.request", "suppliers.read", "access.reissue",
   ],

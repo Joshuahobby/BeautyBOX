@@ -15,10 +15,15 @@ export type RouteResult =
       evidenceRef: string | null;
     }
   | { kind: "NO_ROUTE" }
-  | { kind: "UNAVAILABLE"; reason: string };
+  | { kind: "UNAVAILABLE"; reason: string }
+  | {
+      kind: "REQUIRES_REVIEW";
+      /** Straight-line distance in metres from the dispatch point. */
+      distanceMetres: number;
+    };
 
 export interface RoutingAdapter {
-  readonly provider: "FAKE" | "GOOGLE";
+  readonly provider: "FAKE" | "GOOGLE" | "BANDS";
   route(origin: GeoPoint, destination: GeoPoint): Promise<RouteResult>;
 }
 
