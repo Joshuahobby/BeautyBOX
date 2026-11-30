@@ -21,3 +21,6 @@ next-env.d.ts
 Thumbs.db
 .next-e2e/
 .vercel/
+
+.vercel
+.env*

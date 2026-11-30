@@ -2,7 +2,7 @@
 
 ## What is deployed — 29 November 2026
 
-PRs #18, #19, #20 and #21 were merged on 29 November. After PR #21's merge (`8cf0e36`, real offers, DR-073 and DR-074) both `beautyboxmarket.com` and `staging.beautyboxmarket.com` answered with `X-Beautybox-Revision: 8cf0e36…` (checked at 16:42 UTC). The wall held: staging showed "Launching soon" without the access code, `/shop` on the main domain went back to the wall, the API answered 401, and `/staff/offers` went to staff sign-in. The founder confirmed on 29 November that the deployment is live on the staging site. Migration `20261130000000_offers`, the demo offers and the 57 real season offers were applied before the merge (see "Real offers on staging" below).
+PRs #18, #19, #20, #21 and #23 were merged on 29 November. After PR #21's merge (`8cf0e36`, real offers, DR-073 and DR-074) both `beautyboxmarket.com` and `staging.beautyboxmarket.com` answered with `X-Beautybox-Revision: 8cf0e36…` (checked at 16:42 UTC). PR #23 (bundles, DR-075, CC-28) was merged as `b7f7762`; both hosts now answer `X-Beautybox-Revision: b7f7762…` (verified via header check). The wall held: staging showed "Launching soon" without the access code, `/shop` on the main domain went back to the wall, the API answered 401, and `/staff/offers` went to staff sign-in. The founder confirmed on 29 November that the deployment is live on the staging site. Migration `20261130000000_offers`, the demo offers and the 57 real season offers were applied before the merge (see "Real offers on staging" below).
 
 ## Earlier deployment — 23 November 2026
 
@@ -20,6 +20,8 @@ The bundles change adds migration `20261201000000_bundles` (two new tables and a
 2. Regenerate the database client (`npx prisma generate`), then run the staging seed: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/seed-staging.ts`. It adds the design's four demo bundles (and nothing that is already there).
 3. Check the real bundles, then create them: `npx tsx --conditions=react-server --env-file=<path to .env.staging.local> scripts/ops/real-bundles.ts` lists each bundle with its products and price and creates nothing; the same command with `--apply` at the end creates the ones marked "new", recorded under the staging ADMIN. Running it again only adds what is missing.
 4. Merge. Then check the wall still holds, and, behind the access code, that the homepage's Bundle & save shows the real bundles, that adding one shows "incl. bundle saving" in the cart, and that Staff → Bundles lists them.
+
+PR #23 (`feat/bundles`) merged as `b7f7762` and deployed; both hosts answer `X-Beautybox-Revision: b7f7762…` (verified via header check).
 
 Rollback: the previous build ignores the new tables and charges full prices for bundles; its order lines still pass the widened check, so redeploying it is safe.
 

@@ -34,9 +34,8 @@ Branch `feat/bundles`, from `main` at `8cf0e36` plus the docs commit of PR #22. 
 - **New migration:** `20261201000000_bundles`.
 
 **Next actions:**
-1. Founder, before the merge, from a checkout of this branch: apply the migration, run the staging seed, check the real bundles' prices and create them with `--apply` (steps in [DEPLOYMENT.md](DEPLOYMENT.md), "Bundles on staging").
-2. Review the pull request; merging deploys staging.
-3. Then the next demo feature: a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
+1. (Done) PR #23 (`feat/bundles`) merged as `b7f7762` and deployed; both hosts answer `X-Beautybox-Revision: b7f7762…` (verified via header check). Confirm the bundles staging data steps (migration `20261201000000_bundles`, staging seed, `scripts/ops/real-bundles.ts --apply`) ran against the staging database — see "Bundles on staging" in DEPLOYMENT.md.
+2. Then the next demo feature: a public delivery-fee check, order lookup, promo codes, French copy, and the social links once the accounts exist.
 
 ## Real offers — 29 November 2026
 
