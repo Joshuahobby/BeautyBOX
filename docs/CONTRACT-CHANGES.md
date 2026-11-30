@@ -106,3 +106,11 @@ Staff endpoints (ADMIN and OPERATIONS; SUPPORT and FINANCE get 403):
 - `GET /staff/bundles?include=current|all` lists bundles (`StaffBundleList`); `current`, the default, leaves out ended bundles.
 - `POST /staff/bundles` (`BundleInput`: `name` 1–80 characters, `percentOff` 1–90, `productIds` 2–6, `startsAt`, and `endsAt` or null for no end; `Idempotency-Key` required) answers 201 with the bundle (`StaffBundle`). It fails with 422 `VALIDATION_ERROR` and field errors when a product is archived or repeated, when real and demo products are mixed, or when the end is not after the start or already past.
 - `POST /staff/bundles/{bundleId}/end` (`EndBundleInput`: `expectedVersion`, `reason`; `Idempotency-Key` required) ends a scheduled or live bundle at once. A stale version answers 409 `VERSION_CONFLICT`; a bundle that has already ended answers 409 `ACTION_NOT_ALLOWED`.
+
+## CC-29 — Distance-band delivery routing (v1.2, DR-076)
+
+Additive only:
+
+- `StaffOrder.distanceMetres` (integer or null): the straight-line distance from Silverback Mall (-1.968846, 30.102513) to the delivery pin in metres, stored on quotes and orders when the routing provider keeps it (`bands` and `fake`), null otherwise. Staff → Orders uses it to show the band and fee before any delivery-fee override.
+
+No new method, request field or status code; `POST /staff/orders/{orderId}/commands` gains the `OVERRIDE_DELIVERY_FEE` action on the existing command endpoint (behaviour note: accepted only for an order awaiting payment with no payment in flight; requires the `delivery.override` capability).

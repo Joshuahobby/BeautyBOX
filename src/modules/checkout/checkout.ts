@@ -3,8 +3,9 @@ import { db, transaction, type Tx } from "@/server/db";
 import type { Checkout } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { toRwf, sumRwf } from "@/modules/shared/money";
+import { toRwf, sumRwf, formatRwf } from "@/modules/shared/money";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
+import { bandLabelForFee } from "@/modules/delivery/bands";
 import { z } from "zod";
 import {
   claimIdempotencyKey,
@@ -157,7 +158,11 @@ export async function buildCheckoutView(
             amountRwf: toRwf(quote.amountRwf),
             validUntil: quote.validUntil.toISOString(),
             tariffVersion: quote.tariffVersion,
-            serviceDescription: quoteServiceDescription(quote.routeProvider),
+            serviceDescription: quoteServiceDescription(
+              quote.routeProvider,
+              toRwf(quote.amountRwf),
+              bandLabelForFee(toRwf(quote.amountRwf)),
+            ),
           }
         : null,
     orderId: order?.id ?? null,
@@ -169,10 +174,18 @@ export async function buildCheckoutView(
   };
 }
 
-export function quoteServiceDescription(routeProvider: string): string {
-  return routeProvider === "FAKE"
-    ? "Motorcycle delivery from BeautyBOX (demo tariff and simulated route)"
-    : "Motorcycle delivery from BeautyBOX · Route by Google Maps";
+export function quoteServiceDescription(
+  routeProvider: string,
+  amountRwf: number,
+  bandLabel: string | null = null,
+): string {
+  if (routeProvider === "FAKE")
+    return "Motorcycle delivery from BeautyBOX (demo tariff and simulated route)";
+  if (routeProvider === "BANDS") {
+    const band = bandLabel ? ` · Band ${bandLabel}` : "";
+    return `Straight-line delivery from Silverback Mall${band} · ${formatRwf(amountRwf)}`;
+  }
+  return `Motorcycle delivery from BeautyBOX · Route by Google Maps`;
 }
 
 export async function createOrReuseCheckout(

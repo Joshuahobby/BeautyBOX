@@ -151,6 +151,12 @@ export const orderCommandInput = z.discriminatedUnion("action", [
     expectedVersion: version,
     reason,
   }),
+  z.strictObject({
+    action: z.literal("OVERRIDE_DELIVERY_FEE"),
+    expectedVersion: version,
+    reason,
+    deliveryRwf: z.number().int().min(1).max(1_000_000),
+  }),
 ]);
 
 export const staffOrderQuery = z.object({

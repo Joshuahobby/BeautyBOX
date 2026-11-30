@@ -9,6 +9,7 @@ import { getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import { can, type Capability } from "@/modules/staff/capabilities";
+import { bandForDistanceKm } from "@/modules/delivery/bands";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
 
@@ -111,6 +112,27 @@ function commandsFor(order: StaffOrderView): Cmd[] {
       confirmLabel: "Cancel order",
     });
   }
+  const paymentNotCollected =
+    order.state === "AWAITING_PAYMENT" &&
+    order.attempts.every((a) => a.state !== "CREATED" && a.state !== "PENDING") &&
+    order.receipts.length === 0;
+  if (paymentNotCollected) {
+    out.push({
+      action: "OVERRIDE_DELIVERY_FEE",
+      capability: "delivery.override",
+      triggerLabel: "Override delivery fee",
+      triggerVariant: "secondary",
+      title: "Override the delivery fee",
+      summary: summary(
+        "Sets a new delivery fee for this order. The customer pays the new total when they complete payment, and the change is recorded in the order history.",
+      ),
+      fields: [
+        { name: "deliveryRwf", label: "Delivery fee (RWF)", kind: "amount", defaultValue: String(order.deliveryRwf) },
+        reason("Reason for the new fee"),
+      ],
+      confirmLabel: "Override fee",
+    });
+  }
   return out;
 }
 
@@ -148,6 +170,8 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   const canReconcile = can(staff.role, "payments.reconcile");
   const canSeePayments = can(staff.role, "payments.read") || canRefund;
   const paid = order.receipts.some((r) => r.disposition === "APPLIED");
+  const distanceBand =
+    order.distanceMetres !== null ? bandForDistanceKm(order.distanceMetres / 1000) : null;
 
   return (
     <div className={styles.stack}>
@@ -262,6 +286,14 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         ) : (
           <p className="label-text muted">Contact and pin are hidden for your role.</p>
         )}
+        {distanceBand ? (
+          <p className="label-text">
+            Straight-line distance from Silverback Mall:{" "}
+            {distanceBand.distanceKm.toFixed(2)} km · {distanceBand.band.label} · {formatRwf(
+              order.deliveryRwf,
+            )}
+          </p>
+        ) : null}
         <p className="label-text">Rider: {order.riderReference ?? "not assigned"}</p>
         {order.deliveryAttempts.length > 0 ? (
           <ul className="label-text u-m-0 u-indent">

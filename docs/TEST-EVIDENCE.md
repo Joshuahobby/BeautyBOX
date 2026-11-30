@@ -1,5 +1,17 @@
 # Test evidence
 
+## Distance-band delivery routing (DR-076) — 30 November 2026
+
+- **Source:** branch `feat/distance-band-routing`, from `main` at `b7f7762` (synced with `origin/main`, 0 ahead/behind). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache, project-local PostgreSQL 16 on port 54329, synthetic seed data only. System Node 24 was not used (it fails `EBADENGINE` against the `engines` range).
+- **No migration:** the change reuses the existing `distance_metres` columns on `commerce.delivery_quotes` and `commerce.orders`; `prisma migrate diff` from the migrated database to `schema.prisma` reports an empty migration.
+- **`npm run verify`:** passed — design tokens up to date, the pinned contract (v1.2 regenerated with CC-29 via `scripts/contract/build-contract.mjs`; `npm run contract:check` passes), responsive-image hashes match all 64 sources and 192 variants, `next typegen` + `tsc --noEmit` (0 errors), ESLint (0 errors, 0 warnings), and **274/274 unit tests** (34 files). The new `tests/unit/bands.test.ts` covers Haversine (0 m at the dispatch point, ~111 km per degree of latitude), every band edge (0, 2, 4, 6, 8, 12, 20 km) and its RWF fee (1,500 / 2,000 / 2,500 / 3,000 / 3,500 / 4,500; 0 and staff review beyond 20 km), and the adapter: `OK` within 20 km, `REQUIRES_REVIEW` beyond 20 km with no Google call, `UNAVAILABLE` for non-finite input. The new `tests/unit/env.test.ts` cases confirm `ROUTING_PROVIDER=bands` validates locally and in production with no Google key, that `google` still requires `GOOGLE_ROUTES_API_KEY`, and that `fake` is refused in production.
+- **`npm run test:integration`:** **214 passed, 0 failed, 6 skipped** against real local PostgreSQL. `contract.test.ts` validates every response (including `StaffOrder.distanceMetres`) against the regenerated v1.2 contract; additional-properties conformance passed.
+- **No provider calls anywhere:** the bands adapter computes Haversine locally and never contacts Google. No Google key, billing account, routing call, live pawaPay or SMS was used, and no secret appears in chat, Git or commits.
+- **Not run:**
+  - the browser suite (`npm run test:e2e`): the staff override is covered by unit and integration tests only; no Playwright case covers the Staff → Orders override dialog yet;
+  - the staging deployment and any hosted check (the founder applies the environment change and pushes; DEPLOYMENT.md, "Distance bands on staging");
+  - live Google: blocked by the owner's closed billing account (DR-052); no motorcycle coverage or road fee is claimed verified.
+
 ## Bundles (DR-075) — 29 November 2026
 
 - **Source:** branch `feat/bundles`, from `main` at `8cf0e36` plus the docs commit of PR #22. Same environment as the entries below.

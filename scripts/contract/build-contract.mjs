@@ -546,10 +546,21 @@ contract.paths["/staff/bundles/{bundleId}/end"] = {
     "x-required-roles": ["ADMIN", "OPERATIONS"],
   },
 };
+// CC-29 (DR-076): distance-band delivery routing. The staff order response carries the
+// straight-line distance from Silverback Mall (metres, null when not stored), so
+// Staff → Orders can show the band and fee alongside the order.
+schemas.StaffOrder.properties.distanceMetres = {
+  type: ["integer", "null"],
+  minimum: 0,
+  description:
+    "CC-29: the straight-line distance from Silverback Mall to the delivery pin in metres; " +
+    "stored on quotes and orders when the routing provider keeps it (bands and fake), null otherwise.",
+};
+
 contract.info.version = "1.2.0";
 contract.info.description +=
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles.";
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes."
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

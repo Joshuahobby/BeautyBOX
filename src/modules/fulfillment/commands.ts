@@ -25,7 +25,8 @@ export type OrderCommand =
   | { action: "CONFIRM_DELIVERY"; expectedVersion: number; reason: string; occurredAt: string; confirmationReference: string }
   | { action: "RECORD_FAILED_ATTEMPT"; expectedVersion: number; reason: string; occurredAt: string; custody: "RIDER" | "BEAUTYBOX" | "RECIPIENT" }
   | { action: "CANCEL"; expectedVersion: number; reason: string }
-  | { action: "HOLD"; expectedVersion: number; reason: string };
+  | { action: "HOLD"; expectedVersion: number; reason: string }
+  | { action: "OVERRIDE_DELIVERY_FEE"; expectedVersion: number; reason: string; deliveryRwf: number };
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 
@@ -77,7 +78,8 @@ async function assertDispatchable(tx: Tx, order: Order) {
   }
 }
 
-export const capabilityFor = (action: OrderCommand["action"]): "orders.cancel" | "fulfillment.write" => (action === "CANCEL" ? "orders.cancel" : "fulfillment.write");
+export const capabilityFor = (action: OrderCommand["action"]): "orders.cancel" | "fulfillment.write" | "delivery.override" =>
+  action === "CANCEL" ? "orders.cancel" : action === "OVERRIDE_DELIVERY_FEE" ? "delivery.override" : "fulfillment.write";
 
 export async function applyOrderCommand(
   staff: StaffIdentity,
@@ -190,6 +192,80 @@ export async function applyOrderCommand(
         if (order.state !== "PAID" && order.state !== "PREPARING") throw notAllowed("Only paid orders that are not yet dispatched can be put on hold.");
         await tx.order.update({ where: { id: order.id }, data: { state: "ON_HOLD", holdReason: "MANUAL", version: { increment: 1 } } });
         after = { state: "ON_HOLD", holdReason: "MANUAL" };
+        break;
+      }
+      case "OVERRIDE_DELIVERY_FEE": {
+        // A delivery-fee correction before any money is collected: operations
+        // sets the fee for a staff-reviewed destination (beyond the 20 km band)
+        // or fixes a quoted fee. The live quote is superseded so a later payment
+        // starts from the same fee, and the order snapshot follows it.
+        if (order.state !== "AWAITING_PAYMENT") {
+          throw notAllowed("Only an order awaiting payment can have its delivery fee overridden.");
+        }
+        const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id } });
+        if (attempts.some((a) => a.state === "CREATED" || a.state === "PENDING")) {
+          throw notAllowed("A payment for this order is still being checked. Do not change the fee.");
+        }
+        const receipts = await tx.paymentReceipt.count({ where: { orderId: order.id } });
+        if (receipts > 0) throw notAllowed("This order already has a verified payment.");
+        if (
+          !Number.isSafeInteger(command.deliveryRwf) ||
+          command.deliveryRwf < 1 ||
+          command.deliveryRwf > 1_000_000
+        ) {
+          throw new DomainError(
+            "VALIDATION_ERROR",
+            "Enter a whole delivery fee in RWF (1 to 1,000,000).",
+            { fieldErrors: [{ field: "deliveryRwf", message: "Enter a whole delivery fee in RWF (1 to 1,000,000)." }] },
+          );
+        }
+        const nextDeliveryRwf = BigInt(command.deliveryRwf);
+        const nextTotalRwf = order.productsRwf + nextDeliveryRwf;
+        if (nextTotalRwf > BigInt(Number.MAX_SAFE_INTEGER)) {
+          throw new RangeError("delivery fee exceeds safe integer range");
+        }
+
+        const checkout = await tx.checkout.findUnique({ where: { id: order.checkoutId } });
+        if (!checkout) throw notFound();
+        await tx.deliveryQuote.updateMany({
+          where: { checkoutId: checkout.id, state: "VALID" },
+          data: { state: "SUPERSEDED" },
+        });
+        const current = checkout.currentQuoteId
+          ? await tx.deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } })
+          : null;
+        if (current) {
+          const replacement = await tx.deliveryQuote.create({
+            data: {
+              checkoutId: current.checkoutId,
+              checkoutRevision: current.checkoutRevision,
+              basketFingerprint: current.basketFingerprint,
+              originLocationId: current.originLocationId,
+              originVersion: current.originVersion,
+              originLat: current.originLat,
+              originLng: current.originLng,
+              destinationLat: current.destinationLat,
+              destinationLng: current.destinationLng,
+              distanceMetres: current.distanceMetres,
+              amountRwf: nextDeliveryRwf,
+              tariffId: current.tariffId,
+              tariffVersion: current.tariffVersion,
+              routeProvider: current.routeProvider,
+              providerEvidenceRef: current.providerEvidenceRef,
+              validUntil: current.validUntil,
+              createdAt: now(),
+            },
+          });
+          await tx.checkout.update({
+            where: { id: checkout.id },
+            data: { currentQuoteId: replacement.id },
+          });
+        }
+        await tx.order.update({
+          where: { id: order.id },
+          data: { deliveryRwf: nextDeliveryRwf, totalRwf: nextTotalRwf, version: { increment: 1 } },
+        });
+        after = { deliveryRwf: command.deliveryRwf, totalRwf: Number(nextTotalRwf) };
         break;
       }
     }

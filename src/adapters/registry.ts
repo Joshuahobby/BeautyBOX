@@ -9,6 +9,7 @@ import { ResendEmailAdapter } from "./email/resend";
 import { FakePaymentAdapter } from "./payments/fake";
 import { PAWAPAY_BASE_URLS, PawapayPaymentAdapter } from "./payments/pawapay";
 import { GooglePlacesAdapter, GoogleRoutingAdapter } from "./routing/google";
+import { BandsRoutingAdapter } from "./routing/bands";
 import { FakePlacesAdapter, FakeRoutingAdapter } from "./routing/fake";
 import { DisabledSmsAdapter, FakeSmsAdapter } from "./sms/fake";
 import { AfricasTalkingSmsAdapter } from "./sms/africastalking";
@@ -55,10 +56,12 @@ function build(): Required<Overrides> {
     routing:
       env.ROUTING_PROVIDER === "fake"
         ? new FakeRoutingAdapter()
-        : new GoogleRoutingAdapter(
-            env.GOOGLE_ROUTES_API_KEY!,
-            env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED,
-          ),
+        : env.ROUTING_PROVIDER === "bands"
+          ? new BandsRoutingAdapter()
+          : new GoogleRoutingAdapter(
+              env.GOOGLE_ROUTES_API_KEY!,
+              env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED,
+            ),
     places:
       env.ROUTING_PROVIDER === "fake"
         ? new FakePlacesAdapter()

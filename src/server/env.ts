@@ -66,7 +66,7 @@ const schema = z
     TOKEN_HASH_SECRET: z.string().min(32),
     WORKER_SECRET: z.string().min(32),
     PAYMENT_PROVIDER: z.enum(["fake", "pawapay"]),
-    ROUTING_PROVIDER: z.enum(["fake", "google"]),
+    ROUTING_PROVIDER: z.enum(["fake", "google", "bands"]),
     SMS_PROVIDER: z.enum(["disabled", "fake", "africastalking"]),
     // Order e-mail (DR-057, DR-059): the launch channel for confirmations and private links.
     EMAIL_PROVIDER: z.enum(["disabled", "fake", "resend"]).default("disabled"),

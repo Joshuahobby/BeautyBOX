@@ -34,6 +34,16 @@ The offers change adds migration `20261130000000_offers` (a new `commerce.offers
 
 Rollback: the previous build ignores the table and charges regular prices, so redeploying it is safe; the table can stay.
 
+## Distance bands on staging (DR-076)
+
+The distance-band change adds **no migration**: it reuses the existing `distance_metres` columns on quotes and orders, and `prisma migrate diff` is empty. Staging keeps `ROUTING_PROVIDER=fake` until the founder switches it; bands need no Google key and no billing account, and make no provider calls. Do these steps **in this order**, because merging to `main` deploys:
+
+1. From a checkout of the bands branch, set `ROUTING_PROVIDER=bands` in `.env.staging.local` (never committed). Validate it first: `npm run staging:env-push -- --dry-run --target production` prints what would be sent.
+2. Push and redeploy: `npm run staging:env-push -- --target production`, then `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
+3. Check that `/` still shows the wall without the access code, and, behind the code, that a checkout to a pin within 20 km of Silverback Mall shows the band and fee ("Straight-line delivery from Silverback Mall · Band 0-2 km · RWF 1,500") before payment, and that Staff → Orders shows the distance and band on an order awaiting payment and offers "Override delivery fee".
+
+Rollback: set `ROUTING_PROVIDER=fake`, push and redeploy; stored distances and fees on quotes and orders are unchanged.
+
 ## Order e-mail on staging (DR-059)
 
 The order e-mail change adds migration `20261124000000_order_recipient_email`, and the new code reads its column. Do these steps **in this order**, because merging to `main` deploys:
