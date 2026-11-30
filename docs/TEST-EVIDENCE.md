@@ -1,5 +1,15 @@
 # Test evidence
 
+## Demo products withdrawn from the staging catalogue — 30 November 2026
+
+- **Source:** branch `feat/remove-staging-demo-products`, from `main` at `17ae876` (synced with `origin/main`). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache; project-local PostgreSQL 16 on port 54329, synthetic seed data only.
+- **Change:** `scripts/seed-staging.ts` no longer seeds demo products (synthetic catalogue, the design's 27 products, demo season offers, demo bundles — the staging catalogue now holds only real reviewed products); new `scripts/ops/withdraw-demo-products.ts` withdraws existing demo rows from a database (products archived, variants/lots deactivated, offers/bundle items/media/demo bundles deleted), refused on production and gated on the STAGING database profile for staging. Verified locally against the project-local development database: 54 demo products withdrawn, their 81 variants and lots deactivated, demo offers and bundles removed. Hard deletion of stocked lots is impossible because inventory movements are append-only (DR-010), so withdrawal (archive/deactivate/delete dependents) is used instead.
+- **`npm run verify`:** passed — design tokens up to date, the pinned contract (v1.2 unchanged), responsive-image hashes match all 64 sources and 192 variants, `next typegen` + `tsc --noEmit` (0 errors), ESLint (0 errors, 0 warnings), and **274/274 unit tests** (34 files).
+- **Not run:**
+  - the withdrawal against the staging database: `.env.staging.local` is not in this workspace and the staging credentials are held by the founder, so no hosted data was touched; the founder runs the script on staging (with the owner database connection) before or with the merge and confirms read-back shows zero demo products;
+  - the browser suite (`npm run test:e2e`) and the staging deployment: no code path they cover changed (the storefront already skips missing demo slugs defensively) and no deployment is made from this task;
+  - `npm run test:integration`: the changed files are not imported by integration tests and the local test database is not seeded in this checkout.
+
 ## Distance-band delivery routing (DR-076) — 30 November 2026
 
 - **Source:** branch `feat/distance-band-routing`, from `main` at `b7f7762` (synced with `origin/main`, 0 ahead/behind). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache, project-local PostgreSQL 16 on port 54329, synthetic seed data only. System Node 24 was not used (it fails `EBADENGINE` against the `engines` range).

@@ -1,16 +1,16 @@
-// Staging shop configuration and SYNTHETIC catalog (DR-044). Runs against the staging database
+// Staging shop configuration (DR-044). Runs against the staging database
 // with the staging settings file, from the operator's machine (staging-bootstrap.ts --seed):
 //   npx tsx --conditions=react-server --env-file=.env.staging.local scripts/seed-staging.ts
-// Refused unless APP_ENV=staging and the database profile says STAGING with demo data allowed
-// (scripts/ops/staging-bootstrap.ts sets that up). Only invented SYNTHETIC_DEMO products are
-// added, with no real stock or prices. Since DR-070 that includes the 27 products of the
-// marketplace design, whose "demo-" slugs and DEMO-MK- SKUs keep them apart from the real
-// catalogue import. Safe to run again: it adds only what is missing, so it also finishes a
-// run that was interrupted.
+// Refused unless APP_ENV=staging and the database profile says STAGING
+// (scripts/ops/staging-bootstrap.ts sets that up).
+//
+// The staging catalogue's products come from the reviewed supplier import, not from this
+// seed. The founder approved withdrawing all demo products from the staging catalogue on
+// 30 November 2026, so this seed adds no products, offers or bundles: it only ensures the
+// shop's base configuration (seller, dispatch location, tariff, settings version) exists.
+// Safe to run again: it adds only what is missing. Existing rows are never changed.
 import { db } from "@/server/db";
 import { assertFixturesAllowed, seedBaseConfiguration } from "@/modules/dev/fixtures";
-import { ensureSyntheticCatalog } from "@/modules/dev/synthetic-catalog";
-import { ensureDesignBundles, ensureDesignCatalog, ensureDesignOffers } from "@/modules/dev/design-catalog";
 
 async function shopBase(): Promise<{ sellerId: string; locationId: string }> {
   // The base configuration (seller, dispatch point, tariff, settings) is created in one
@@ -28,16 +28,8 @@ async function shopBase(): Promise<{ sellerId: string; locationId: string }> {
 
 async function main() {
   await assertFixturesAllowed({ staging: true });
-  const base = await shopBase();
-  const result = await ensureSyntheticCatalog(base);
-  const design = await ensureDesignCatalog(base);
-  const offers = await ensureDesignOffers();
-  const bundles = await ensureDesignBundles();
-  console.log(
-    `[seed-staging] ready: ${await db().product.count()} products, ${await db().category.count()} categories` +
-      ` (this run added ${result.categoriesAdded + design.categoriesAdded} categories, ${result.productsAdded + design.productsAdded} products` +
-      `, ${offers.offersAdded} demo offers and ${bundles.bundlesAdded} demo bundles, and finished ${result.productsCompleted})`,
-  );
+  await shopBase();
+  console.log("[seed-staging] staging shop configuration present; no demo products are seeded");
 }
 
 main()

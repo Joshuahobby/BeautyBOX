@@ -1,5 +1,15 @@
 # Implementation progress
 
+## Demo products withdrawn from the staging catalogue — 30 November 2026
+
+The founder approved removing all demo products from the staging catalogue — G4's last item. Branch `feat/remove-staging-demo-products`, from `main` at `17ae876`:
+
+- **`scripts/seed-staging.ts` no longer seeds demo products.** The synthetic catalogue, the 27 marketplace-design products, the demo season offers and the demo bundles are no longer added to staging; the seed ensures only the staging shop configuration (seller, dispatch point, tariff, settings). Real products come from the reviewed supplier import (counted stock verified on 30 November 2026).
+- **`scripts/ops/withdraw-demo-products.ts`** withdraws the demo rows already in a database: products are archived (`publish_state = ARCHIVED`), variants and lots deactivated, offers, bundle items and media deleted, demo bundles removed. Stocked lots cannot be hard-deleted because inventory movements are append-only (DR-010). The script refuses production and, on staging, requires the database profile STAGING with demo data allowed.
+- **Not run against staging:** `.env.staging.local` (with the staging credentials the founder holds) is not in this workspace, so no hosted data was touched from here. The founder runs `scripts/ops/withdraw-demo-products.ts` on staging — with the owner database connection, since the runtime role cannot delete stocked lots — before or with the merge, and confirms read-back shows zero `SYNTHETIC_DEMO`/`REFERENCE_DEMO` products.
+
+**Local checks:** `npm run verify` passed — tokens, contract (v1.2 unchanged), responsive-image hashes (64 sources, 192 variants), typegen + `tsc --noEmit` (0 errors), ESLint (0 errors, 0 warnings) and **274/274 unit tests**. Not run: the browser suite, the staging deployment, and the staging-database withdrawal itself (no staging credentials in this workspace).
+
 ## Distance-band delivery routing — 30 November 2026
 
 Branch `feat/distance-band-routing`, from `main` at `b7f7762`. Delivery is now priced by straight-line distance band from Silverback Mall instead of a Google road route (DR-076):
