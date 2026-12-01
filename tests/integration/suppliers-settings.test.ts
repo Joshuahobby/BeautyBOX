@@ -119,7 +119,7 @@ describe("suppliers", () => {
     await command(ops, cancelled.id, { action: "CANCEL", reason: "Customer request" });
     // A consigned lot without an agreed cost basis.
     const sup = await db().supplier.findFirstOrThrow({ where: { name: "Test supplier" } });
-    await receiveStock({ variantId: shop.last.id, locationId: shop.location.id, quantity: 2, ownership: "CONSIGNED", supplierId: sup.id, costBasisRwf: null, expiryDate: "2026-12-01", batchReference: "U-1", dataOrigin: "SYNTHETIC_DEMO" });
+    await receiveStock({ variantId: shop.last.id, locationId: shop.location.id, quantity: 2, ownership: "CONSIGNED", supplierId: sup.id, costBasisRwf: null, expiryDate: "2027-12-01", batchReference: "U-1", dataOrigin: "SYNTHETIC_DEMO" });
     const unvaluedOrder = await paidOrder(shop.last.id, 1);
     void unvaluedOrder;
     const list = await call(obligations.GET, "GET", "/staff/supplier-obligations", { as: finance.header });
