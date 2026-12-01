@@ -95,4 +95,20 @@ describe("pawaPay configuration guard", () => {
     configure({ PAWAPAY_MODE: "sandbox", PAWAPAY_SIGNING_KEY_ID: "KEY_1" });
     expect(problems()).toMatch(/PAWAPAY_SIGNING_KEY_ID: set both/);
   });
+
+  it("allows production pawaPay on APP_ENV=production (staging now runs as production)", () => {
+    configure({
+      APP_ENV: "production",
+      APP_ORIGIN: "https://staging.beautyboxmarket.com",
+      PAWAPAY_MODE: "production",
+      ROUTING_PROVIDER: "bands",
+      SMS_PROVIDER: "disabled",
+      MEDIA_STORAGE: "supabase",
+      DATABASE_SSL: "verify",
+      DATABASE_SSL_CA: "-----BEGIN CERTIFICATE-----\\nAAAA\\n-----END CERTIFICATE-----",
+      NEXT_PUBLIC_SUPABASE_URL: "https://ref.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_x",
+    });
+    expect(problems()).toBe("");
+  });
 });
