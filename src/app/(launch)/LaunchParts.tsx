@@ -11,7 +11,7 @@ export function LaunchFrame({ linkHome = false, footer, children }: { linkHome?:
     <div className={styles.page}>
       <header className={styles.header}>
         {linkHome ? (
-          <a href="/launching-soon" className={styles.lockupLink}>
+          <a href="/launching-soon" className={styles.lockupLink} aria-label={messages.brand.name}>
             {logo}
           </a>
         ) : (
