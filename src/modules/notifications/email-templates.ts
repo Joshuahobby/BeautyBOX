@@ -33,7 +33,7 @@ type Rendered = {
 };
 
 const LINK_NOTE =
-  "This private link opens your order once and works for 7 days. After you open it, this browser keeps access to the order for 7 days. Please do not forward it: anyone with the link can see your order.";
+  "This private link opens your order once and works for 7 days. After you open it, this browser keeps access to the order for 7 days. Please do not forward it: anyone with the link can see your order. If you didn't request this, contact support using the details below.";
 
 export const EMAIL_TEMPLATES: Record<
   string,
@@ -99,6 +99,7 @@ export const EMAIL_TEMPLATES: Record<
       paragraphs: [
         `Hello ${v.recipientName},`,
         `As requested, here is a new private link for order ${v.reference}. Earlier links no longer work.`,
+        `If you didn't request this, contact support using the details below.`,
       ],
       linkLabel: "Open your order",
     }),
