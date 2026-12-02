@@ -1,19 +1,17 @@
 import { Fragment, type ReactNode } from "react";
+import { Wordmark } from "@/components/layout/Wordmark";
 import icon from "@/design/brand/BeautyBox_Platform_Hub_Icon.svg";
-// The supplied lockup with its wordmark as Inter outlines (scripts/design/outline-lockup.mjs):
-// an <img> cannot load web fonts, so the supplied file's live text fell back to system fonts.
-import lockup from "@/design/brand/BeautyBox_Platform_Hub_Lockup_Outlined.svg";
 import { currentKigaliYear, messages } from "@/messages";
 import styles from "./Launch.module.css";
 
 /** The shared frame of the pre-launch pages (DR-044): the lockup, the page body and a quiet footer. */
 export function LaunchFrame({ linkHome = false, footer, children }: { linkHome?: boolean; footer?: ReactNode; children: ReactNode }) {
-  const logo = <img src={lockup.src} alt={messages.brand.name} width={200} height={42} className={styles.lockup} decoding="async" fetchPriority="high" />;
+  const logo = <Wordmark width={200} height={42} />;
   return (
     <div className={styles.page}>
       <header className={styles.header}>
         {linkHome ? (
-          <a href="/launching-soon" className={styles.lockupLink}>
+          <a href="/launching-soon" className={styles.lockupLink} aria-label={messages.brand.name}>
             {logo}
           </a>
         ) : (

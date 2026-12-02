@@ -158,7 +158,7 @@
   color: #221720;
 }
 .word span {
-  color: #d85f58;
+  color: #E2614e;
 }
 .footWord {
   composes: word;
@@ -166,7 +166,7 @@
   color: #ffffff;
 }
 .footWord span {
-  color: #f28c7c;
+  color: #E2614e;
 }
 .search {
   flex: 1 1 360px;
