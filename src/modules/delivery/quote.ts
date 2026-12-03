@@ -8,8 +8,7 @@ import { toRwf } from "@/modules/shared/money";
 import { sha256Hex } from "@/server/crypto";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { assertBasketPurchasable, evaluateBasket } from "@/modules/cart/basket";
-import { kigaliToday, operatingContext, publicationBlocks } from "@/modules/settings/settings";
-import { serverEnv } from "@/server/env";
+import { kigaliToday, operatingContext } from "@/modules/settings/settings";
 import { assertEditable, lockOwnCheckout, quoteServiceDescription } from "@/modules/checkout/checkout";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { isInsideCoverage, parseCoverage } from "./coverage";
@@ -65,9 +64,6 @@ export async function requestQuote(
   }
 
   const ctx = await operatingContext();
-  if (serverEnv().APP_ENV === "production" && publicationBlocks(ctx).some((b) => b !== "CHECKOUT_DISABLED")) {
-    throw new DomainError("PROVIDER_UNAVAILABLE", "Delivery quotes are not available yet. Your basket is saved.");
-  }
   const basket = await evaluateBasket(db(), checkout.cartId, {
     locationId: ctx.location.id,
     todayKigali: kigaliToday(now()),

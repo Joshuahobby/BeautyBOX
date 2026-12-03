@@ -1,5 +1,22 @@
 # Test evidence
 
+## Simpler checkout and delivery-fee fix (DR-092) — 3 December 2026
+
+- **Source:** branch `design/purchase-flow-part-a`, on top of `9bd38c7` (`fix(a11y): replace 3-letter map-pin abbreviations with MapPin icon (WCAG 2.5.3)`). Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/app`); `docs/RELEASE-CHECKLIST.md` and untracked `check-db.mjs` left untouched.
+- **Commands run and results:**
+  - `npm run verify` → **PASS (exit 0)**:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2 matches generated additions to the pinned v1.1 baseline`
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants`
+    - `typecheck` (`next typegen && tsc --noEmit`): 0 errors
+    - `lint` (`eslint .`): 0 errors, 0 warnings
+    - `test:unit` (`vitest run --project unit`): **36/36 test files, 283/283 unit tests passed** (includes new `tests/unit/delivery-estimate.test.ts` with 4 tests covering Kicukiro 0–2 km RWF 1,500, Kimihurura match, >20 km `staffReview`, and `NaN` handling).
+  - `npx next build` → **PASS (exit 0)**: Next.js 16.4.6 (Turbopack) production build compiled and generated all routes including `/checkout`.
+  - `git grep -n "Confirm pin and get fee\|Accept fee and continue\|Who is receiving\|Continue to delivery\|Review delivery" -- src tests scripts` → **PASS** (no removed checkout labels remain; only unrelated `src/messages/en.ts:129: deliveryHeading: "Review delivery first"`).
+- **Not run locally, and why:**
+  - `npm run test:integration`, `npm run test:e2e`, and a live browser run: PostgreSQL server binaries are not installed in this Windows environment. Both suites run in GitHub Actions CI on draft PR #32 (`design/purchase-flow-part-a`).
+  - Staging deployment: not run; merging to `main` deploys staging and awaits founder approval.
+
 ## Purchase flow screens, Part A (DR-087..DR-091, CC-30) — 3 December 2026
 
 - **Source:** branch `design/purchase-flow-part-a`, branched from `origin/main` at `052e93e` (`Merge pull request #31 from Joshuahobby/fix/od-005-wordmark-email`). Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/app`); uncommitted Conductor doc entries (`DR-077`–`DR-086`) preserved, `docs/RELEASE-CHECKLIST.md` and untracked `check-db.mjs` left untouched.

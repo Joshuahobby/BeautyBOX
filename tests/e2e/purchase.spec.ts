@@ -160,10 +160,9 @@ test("an unsupported destination blocks payment with a clear recovery path", asy
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
   await page.getByLabel("E-mail address").fill("buyer@example.com");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
   await page.getByLabel(/Search for a place/).fill("Musanze");
   await page.getByRole("button", { name: /Musanze/ }).click();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(page.getByText("Outside our delivery area")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Pay RWF/ })).toHaveCount(0);
 });

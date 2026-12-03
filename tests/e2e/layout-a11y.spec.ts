@@ -86,16 +86,12 @@ for (const width of WIDTHS) {
     await axe(page);
     await page.getByRole("button", { name: "Continue to checkout" }).click();
     await expect(
-      page.getByRole("heading", { name: "Who is receiving?" }),
+      page.getByRole("heading", { name: "Where should we deliver?" }),
     ).toBeVisible();
     await expectNoHorizontalScroll(page);
-    await page.screenshot({
-      path: `${SCREENS}/checkout-contact-${width}.png`,
-      fullPage: true,
-    });
     await axe(page);
     // Invalid submit: error summary announces/links to the fields and focus moves to the first invalid field (DR-087).
-    await page.getByRole("button", { name: "Continue to delivery" }).click();
+    await page.getByRole("button", { name: "Continue to payment" }).click();
     await expect(
       page
         .getByRole("alert")
@@ -106,7 +102,6 @@ for (const width of WIDTHS) {
     await page.getByLabel("Recipient name").fill("Demo Recipient");
     await page.getByLabel("Delivery phone").fill("0788 555 111");
     await page.getByLabel("E-mail address").fill("buyer@example.com");
-    await page.getByRole("button", { name: "Continue to delivery" }).click();
     await page.getByLabel(/Search for a place/).fill("Kicukiro");
     await page.getByRole("button", { name: /Kicukiro Centre/ }).click();
     await expect(
@@ -118,8 +113,7 @@ for (const width of WIDTHS) {
       fullPage: true,
     });
     await axe(page);
-    await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
-    await page.getByRole("button", { name: "Accept fee and continue" }).click();
+    await page.getByRole("button", { name: "Continue to payment" }).click();
     await expect(
       page.getByRole("heading", { name: "Review and pay" }),
     ).toBeVisible();
@@ -141,7 +135,7 @@ test("checkout reflows at 320 CSS px without horizontal scrolling", async ({
   await expectNoHorizontalScroll(page);
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Who is receiving?" }),
+    page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
   await expectNoHorizontalScroll(page);
 });

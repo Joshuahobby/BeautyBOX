@@ -71,7 +71,7 @@ try {
   await capture("cart-mobile");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Who is receiving?" }),
+    page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
   await capture("checkout-mobile");
   if (errors.length)

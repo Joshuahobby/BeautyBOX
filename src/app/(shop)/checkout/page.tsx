@@ -27,6 +27,10 @@ export default function CheckoutPage() {
       <CheckoutFlow
         demoScenarios={demoScenarios}
         googlePlaces={env.ROUTING_PROVIDER === "google"}
+        bandsPricing={env.ROUTING_PROVIDER === "bands"}
+        placeSearch={
+          env.ROUTING_PROVIDER !== "bands" || Boolean(env.GOOGLE_PLACES_API_KEY)
+        }
         mapEmbedKey={env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY}
       />
     </div>

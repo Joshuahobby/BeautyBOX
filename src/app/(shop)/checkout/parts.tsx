@@ -8,8 +8,8 @@ import type { Cart } from "@/lib/types";
 import { messages } from "@/messages";
 import styles from "./checkout.module.css";
 
-export type StepKey = "contact" | "delivery" | "payment";
-const ORDER: StepKey[] = ["contact", "delivery", "payment"];
+export type StepKey = "delivery" | "payment";
+const ORDER: StepKey[] = ["delivery", "payment"];
 
 export function StepProgress({ current }: { current: StepKey }) {
   const index = ORDER.indexOf(current);
