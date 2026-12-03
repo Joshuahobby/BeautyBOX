@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FCF6F1">
+<title>Checkout — BeautyBOX Kigali</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700;6..96,800&amp;family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&amp;family=Inter:wght@700&amp;display=swap">
+<style>
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{margin:0;background:#FCF6F1;color:#24121A;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:contain}
+a{color:#24121A;text-decoration:none}
+*{box-sizing:border-box}
+input,textarea,select{font-size:16px}
+input::placeholder,textarea::placeholder{color:#7A6870}
+button,a,[role="button"],[role="tab"],[role="radio"]{touch-action:manipulation}
+button,[role="button"],[role="tab"],[role="radio"]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-press{transition:transform 130ms var(--ease-out),background-color 140ms var(--ease-out),border-color 140ms var(--ease-out)}
+.mk-press:active{transform:scale(0.97)}
+@media (hover:hover) and (pointer:fine){
+  .mk-btn-hover:hover{opacity:0.92}
+}
+@media (prefers-reduced-motion:reduce){
+  .mk-press,.mk-checkout-enter{animation:none !important;transition:none !important}
+}
+header.mk-header{position:sticky;top:0;z-index:30;padding-top:env(safe-area-inset-top,0px);transition:box-shadow 200ms var(--ease-out)}
+header.mk-header.mk-stuck{box-shadow:0 6px 18px rgba(36,18,26,0.10)}
+/* ============ Checkout Screen ============ */
+.mk-checkout-screen{background:#FCF6F1;min-height:100dvh}
+.mk-checkout-header{background:#FFFFFF;border-bottom:1px solid #EADBD4;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-checkout-title{margin:0 0 8px;font-family:'Bodoni Moda',Georgia,serif;font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-0.02em;color:#24121A}
+.mk-checkout-sub{margin:0;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-checkout-sheet{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px);margin-bottom:clamp(16px,3vw,24px)}
+.mk-checkout-sheet-title{margin:0 0 14px;font-size:17px;font-weight:700;color:#24121A}
+.mk-checkout-item{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid #F3E8E3}
+.mk-checkout-item:last-child{border-bottom:none}
+.mk-checkout-item-img{flex:none;width:46px;height:46px;border-radius:8px;background:#F3E8E3;object-fit:cover;overflow:hidden}
+.mk-checkout-item-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mk-checkout-item-name{font-size:14px;font-weight:700;color:#24121A}
+.mk-checkout-item-detail{font-size:13px;color:#5C4650;line-height:1.4}
+.mk-checkout-item-qty{font-size:14px;font-weight:700;color:#3D2A32;font-variant-numeric:tabular-nums}
+.mk-checkout-divider{border-top:1px solid #F3E8E3;padding-top:8px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.mk-checkout-row{display:flex;justify-content:space-between;color:#5C4650}
+.mk-checkout-row.mk-checkout-total{font-size:16px;font-weight:700;color:#24121A}
+.mk-checkout-step{font-size:14px;font-weight:700;margin-bottom:6px;color:#24121A}
+.mk-checkout-chips{display:flex;flex-wrap:wrap;gap:6px}
+.mk-checkout-chip{font:inherit;font-size:13px;font-weight:600;min-height:44px;padding:0 12px;border-radius:999px;border:1.5px solid #D9C6BE;background:#FFFFFF;color:#24121A;cursor:pointer}
+.mk-checkout-chip.on{background:#3D0F25;color:#FFFFFF;border-color:#3D0F25}
+.mk-checkout-input{width:100%;min-height:48px;padding:0 14px;border:1px solid #BFA9A0;background:#FFFFFF;font:inherit;font-size:16px;color:#24121A;border-radius:8px}
+.mk-checkout-input:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.mk-checkout-field{display:flex;flex-direction:column;gap:4px;margin-bottom:12px}
+.mk-checkout-label{font-size:13px;font-weight:600;color:#24121A}
+.mk-checkout-radio{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mk-checkout-radio-btn{font:inherit;min-height:46px;padding:0 12px;border:1.5px solid #D9C6BE;background:#FFFFFF;color:#24121A;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:99px}
+.mk-checkout-radio-btn.on{border-color:#24121A;background:#FBF3F0}
+.mk-checkout-radio-dot{width:10px;height:10px;border-radius:99px;background:#FFCC00}
+.mk-checkout-radio-dot.on{background:#24121A}
+.mk-checkout-err{margin:0;font-size:14px;font-weight:600;color:#A3241F}
+.mk-checkout-btn{width:100%;min-height:54px;padding:0 20px;border:0;background:#3D0F25;color:#FCF6F1;font:inherit;font-size:16px;font-weight:700;cursor:pointer;border-radius:8px}
+.mk-checkout-btn:hover{background:#24121A}
+.mk-checkout-btn:disabled{opacity:0.5;cursor:not-allowed}
+.mk-checkout-spin{animation:spin 1s linear infinite}
+@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.mk-checkout-confirmed{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(24px,4vw,40px);text-align:center}
+.mk-checkout-badge{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:2px 10px;border-radius:99px;background:#EEF6F1;color:#1E6B45;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase}
+.mk-checkout-confirmed h3{margin:0 0 12px;font-family:'Bodoni Moda',Georgia,serif;font-size:clamp(24px,2.4vw,28px);font-weight:700;line-height:1.1;color:#24121A}
+.mk-checkout-confirmed p{margin:0 0 16px;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-checkout-confirmed .mk-checkout-detail{background:#FCF6F1;border:1px solid #EADBD4;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:4px;font-size:14px;margin-bottom:16px}
+.mk-checkout-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mk-checkout-actions a,.mk-checkout-actions button{flex:1;min-width:140px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;text-decoration:none;border-radius:8px}
+.mk-checkout-actions a{background:#3D0F25;color:#FCF6F1}
+.mk-checkout-actions button{border:1.5px solid #24121A;background:#FFFFFF;color:#24121A;cursor:pointer}
+.mk-checkout-actions button:hover{background:#FBF3F0}
+.mk-checkout-payment-note{margin-top:16px;font-size:13px;color:#5C4650}
+.mk-checkout-footer-pad{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+</style>
+</helmet>
+<div style="width:100%;min-height:100dvh;background:#FCF6F1;color:#24121A;font-family:'DM Sans',system-ui,sans-serif">
+<header class="mk-header" style="background:#FFFFFF;border-bottom:1px solid #EADBD4;display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+<button type="button" onClick="{{goBack}}" aria-label="Back to cart" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:#FCF6F1;color:#24121A;font-size:22px;cursor:pointer">←</button>
+<h1 style="margin:0;font-size:20px;font-weight:700;flex:1">Checkout</h1>
+<button type="button" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:transparent;color:#24121A;font-size:14px;font-weight:700;cursor:pointer;visibility:hidden" aria-hidden="true"></button>
+</header>
+
+<div aria-live="polite" class="sr-only">{{checkoutState === 'form' ? 'Checkout form' : checkoutState === 'waiting' ? 'Waiting for phone approval' : 'Order confirmed'}}</div>
+<!-- ============ State 1: Checkout Form ============ -->
+<sc-if value="{{checkoutState === 'form'}}" hint-placeholder-val="{{ true }}">
+<main class="mk-checkout-screen mk-checkout-enter">
+<div class="mk-checkout-header">
+<h1 class="mk-checkout-title">Checkout</h1>
+<p class="mk-checkout-sub">Review your order and pay with Mobile Money.</p>
+</div>
+<div class="mk-checkout-sheet">
+<h2 class="mk-checkout-sheet-title">Order summary</h2>
+<sc-for list="{{items}}" as="item" hint-placeholder-count="3">
+<div class="mk-checkout-item">
+<img src="{{item.img}}" alt="{{item.name}}" class="mk-checkout-item-img">
+<div class="mk-checkout-item-info">
+<span class="mk-checkout-item-name">{{item.name}}</span>
+<sc-if value="{{item.shade}}" hint-placeholder-val="{{ false }}"><span class="mk-checkout-item-detail">{{item.shade}}</span></sc-if>
+<span class="mk-checkout-item-detail">{{item.qty}} × {{rwf(item.price)}}</span>
+</div>
+<span class="mk-checkout-item-qty">{{rwf(item.price * item.qty)}}</span>
+</div>
+</sc-for>
+<div class="mk-checkout-divider">
+<div class="mk-checkout-row"><span>Subtotal</span><span>{{rwf(subtotal)}}</span></div>
+<sc-if value="{{hasDiscount}}" hint-placeholder-val="{{ false }}">
+<div class="mk-checkout-row"><span>{{discountLabel}}</span><strong style="color:#1E6B45">{{discountText}}</strong></div>
+</sc-if>
+<div class="mk-checkout-row"><span>Delivery ({{zoneName}})</span><span>{{rwf(deliveryFee)}}</span></div>
+<div class="mk-checkout-row mk-checkout-total"><span>Total to pay</span><span>{{rwf(grandTotal)}}</span></div>
+</div>
+</div>
+<div class="mk-checkout-sheet">
+<div class="mk-checkout-step">1. Delivery area in Kigali</div>
+<div class="mk-checkout-chips">
+<sc-for list="{{zones}}" as="z" hint-placeholder-count="6">
+<button type="button" onClick="{{z.pick}}" class="mk-checkout-chip {{z.on ? 'on' : ''}}" aria-pressed="{{z.on}}">{{z.name}} · {{z.feeText}}</button>
+</sc-for>
+</div>
+<div class="mk-checkout-field">
+<label class="mk-checkout-label" for="mk-checkout-street">Street / gate / landmark (optional)</label>
+<input id="mk-checkout-street" type="text" placeholder="e.g. KG 7 Ave, Gate 12" value="{{streetVal}}" class="mk-checkout-input">
+</div>
+</div>
+<div class="mk-checkout-sheet">
+<div class="mk-checkout-step">2. Pay with Mobile Money</div>
+<div class="mk-checkout-radio">
+<sc-for list="{{payMethods}}" as="pm" hint-placeholder-count="2">
+<button type="button" role="radio" aria-checked="{{pm.on}}" onClick="{{pm.pick}}" class="mk-checkout-radio-btn {{pm.on ? 'on' : ''}}">
+<span class="mk-checkout-radio-dot {{pm.on ? 'on' : ''}}"></span>
+<span>{{pm.label}}</span>
+</button>
+</sc-for>
+</div>
+<div class="mk-checkout-field">
+<label class="mk-checkout-label" for="mk-checkout-phone">Mobile Money phone number</label>
+<input id="mk-checkout-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="078 XXX XXXX or 073 XXX XXXX" class="mk-checkout-input" aria-describedby="mk-checkout-err" aria-invalid="{{payErr ? 'true' : 'false'}}" onInput="{{clearPayErr}}">
+</div>
+<div class="mk-checkout-field">
+<label class="mk-checkout-label" for="mk-checkout-name">Your name</label>
+<input id="mk-checkout-name" type="text" autocomplete="name" placeholder="First and last name" class="mk-checkout-input" aria-describedby="mk-checkout-err" aria-invalid="{{payErr ? 'true' : 'false'}}" onInput="{{clearPayErr}}">
+</div>
+<sc-if value="{{payErr}}" hint-placeholder-val="{{ false }}"><p class="mk-checkout-err" id="mk-checkout-err" role="alert">{{payErr}}</p></sc-if>
+<button type="button" onClick="{{submitCheckout}}" class="mk-checkout-btn mk-btn-hover">
+<span style="display:inline-flex;align-items:center;justify-content:center;gap:8px">
+Pay {{rwf(grandTotal)}} on my phone
+<sc-if value="{{payLoading}}" hint-placeholder-val="{{ false }}">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="mk-checkout-spin">
+<circle cx="12" cy="12" r="10"></circle><path d="M12 6a6 6 0 0 1 6 6 6 6 0 0 1-6-6 6 6 0 0 1-6-6 6 6 0 0 1 6-6z"></path>
+</svg>
+</sc-if>
+</span>
+</button>
+<p class="mk-checkout-payment-note">MTN MoMo or Airtel Money · No account needed</p>
+</div>
+</main>
+</sc-if>
+
+<!-- ============ State 2: Waiting for Phone Approval ============ -->
+<sc-if value="{{checkoutState === 'waiting'}}" hint-placeholder-val="{{ false }}">
+<main class="mk-checkout-screen mk-checkout-enter">
+<div class="mk-checkout-header">
+<h1 class="mk-checkout-title">Confirm payment</h1>
+<p class="mk-checkout-sub">Check your phone to complete the order.</p>
+</div>
+<div class="mk-checkout-confirmed">
+<span class="mk-checkout-badge">Payment pending</span>
+<h3>Check {{phone}}</h3>
+<p>We sent a <strong>{{payLabel}}</strong> payment prompt for <strong>{{rwf(grandTotal)}}</strong>. Enter your PIN on your phone to confirm.</p>
+<div style="width:100%;display:flex;flex-direction:column;gap:8px;padding-top:6px">
+<button type="button" onClick="{{confirmPaid}}" class="mk-press" style="width:100%;min-height:50px;border:0;background:#1E6B45;color:#FFFFFF;font:inherit;font-size:15px;font-weight:700;cursor:pointer">I approved the prompt</button>
+<button type="button" onClick="{{backToForm}}" style="width:100%;min-height:44px;border:1px solid #D9C6BE;background:#FFFFFF;color:#24121A;font:inherit;font-size:14px;font-weight:600;cursor:pointer">Edit phone number or area</button>
+</div>
+</div>
+</main>
+</sc-if>
+
+<!-- ============ State 3: Order Confirmed ============ -->
+<sc-if value="{{checkoutState === 'done'}}" hint-placeholder-val="{{ false }}">
+<main class="mk-checkout-screen mk-checkout-enter">
+<div class="mk-checkout-header">
+<h1 class="mk-checkout-title">Order confirmed</h1>
+<p class="mk-checkout-sub">Thank you for shopping with BeautyBOX Kigali.</p>
+</div>
+<div class="mk-checkout-confirmed">
+<span class="mk-checkout-badge">Order confirmed</span>
+<h3>Thank you, {{name}}.</h3>
+<p>Order <strong style="color:#24121A">{{orderId}}</strong> is being packed at our Kigali shop for delivery to <strong>{{zoneName}}</strong> ({{eta}}).</p>
+<div class="mk-checkout-detail">
+<span><strong>Paid:</strong> {{rwf(grandTotal)}} via {{payLabel}}</span>
+<span><strong>Phone:</strong> {{phone}}</span>
+</div>
+<div class="mk-checkout-actions">
+<a href="./Tracking.dc.html?order={{orderId}}&phone={{phone}}" class="mk-checkout-actions-link">Track order</a>
+<button type="button" onClick="{{keepShopping}}" class="mk-checkout-actions-link">Keep shopping</button>
+</div>
+<p class="mk-checkout-payment-note">Delivery in 1–3 hours · MTN MoMo or Airtel Money</p>
+</div>
+</main>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"$preview":{"width":1440,"height":1750}}'>
+var rwf=function(n){return 'RWF '+n.toLocaleString('en-US');};
+var readLS=function(k,fallback){try{var raw=window.localStorage.getItem(k);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}};
+var writeLS=function(k,val){try{window.localStorage.setItem(k,JSON.stringify(val));}catch(e){}};
+var CODES={GLOW10:{pct:10,min:30000,label:'GLOW10: 10% off full-price items'},NOV26:{ended:'NOV26 ended on 25 November.'}};
+var P=[{id:'lip',name:'Lip Hue',brand:'BeautyBOX',price:10200,cat:'makeup',img:'./assets/44ad34b54fca5000951be318e3be9e6f.jpg',bg:'#E2D7EF',shades:['#C98A3F','#8A4A22','#5E1A2B','#E8CF9A'],shadeNames:['Honey','Auburn','Burgundy','Blonde'],shadeNotes:['Warm golden','Rich terracotta','Deep wine','Soft champagne'],size:'5 ml'}, {id:'serum',name:'Glow C Serum',brand:'Pure Zen',price:18000,cat:'skin',img:'./assets/6404b84357cdbc0823ce8aae0b6a3566.jpg',bg:'#F8DCCB',size:'30 ml'}, {id:'shea',name:'Whipped Shea Body Butter',brand:'Kigali Naturals',price:9500,cat:'body',img:'./assets/1d75b9f44fade8ae1bd712a1058f108b.jpg',bg:'#F8DCCB',size:'200 ml'}, {id:'cleanser',name:'Pure Zen Cleanser',brand:'Pure Zen',price:15000,cat:'skin',img:'./assets/0817fc93a532dd2d443ead406c3eb204.jpg',bg:'#CDEBDC',size:'150 ml'}, {id:'perfume',name:'Kigali Nights EDP',brand:'BeautyBOX',price:25000,cat:'fragrance',img:'./assets/db8fcf4dab169a2849b60a72ba4d6d1e.jpg',bg:'#F3E8E3',size:'50 ml'}];
+var ZONES=[{id:'kimihurura',name:'Kimihurura',fee:1500,eta:'1–2 hrs'},{id:'cbd',name:'Kigali CBD',fee:1000,eta:'45–90 min'},{id:'kacyiru',name:'Kacyiru',fee:1500,eta:'1–2 hrs'},{id:'nyarutarama',name:'Nyarutarama',fee:2000,eta:'1–3 hrs'},{id:'remera',name:'Remera',fee:2000,eta:'1–3 hrs'},{id:'kicukiro',name:'Kicukiro',fee:2500,eta:'2–3 hrs'}];
+var PAY=[{id:'momo',label:'MTN MoMo',dot:'#FFCC00'},{id:'airtel',label:'Airtel Money',dot:'#E2001A'}];
+class Component extends DCLogic {
+constructor(props){super(props);var savedCart=readLS('bb_cart_v1',{});var savedPin=readLS('bb_pin_v1',{zoneId:'kimihurura',street:''});this.state={cart:savedCart,zoneId:savedPin.zoneId||'kimihurura',street:savedPin.street||'',code:null,payMethod:'momo',phone:'',name:'',payErr:'',checkoutState:'form',orderId:'',payLoading:false};}
+add(p,key,delta){var qty=Object.assign({},this.state.cart),k=key||p.id,d=delta||1;var next=Math.max(0,(qty[k]||0)+d);if(next===0)delete qty[k];else qty[k]=next;writeLS('bb_cart_v1',qty);this.setState({cart:qty});}
+removeFromCart(key){var qty=Object.assign({},this.state.cart);delete qty[key];writeLS('bb_cart_v1',qty);this.setState({cart:qty});}
+setZone(zoneId,street){var s=street!==undefined?street:this.state.street;writeLS('bb_pin_v1',{zoneId:zoneId,street:s});this.setState({zoneId:zoneId,street:s});}
+openPin(){this.setState({pinOpen:true});}
+closePin(){this.setState({pinOpen:false});}
+goBack(e){if(e&&e.preventDefault)e.preventDefault();window.location.href='./Marketplace.dc.html';}
+keepShopping(e){if(e&&e.preventDefault)e.preventDefault();window.location.href='./Marketplace.dc.html';}
+clearPayErr(){this.setState({payErr:''});}
+submitCheckout(e){if(e&&e.preventDefault)e.preventDefault();var ph=((document.getElementById('mk-checkout-phone')||{}).value||'').trim();var nm=((document.getElementById('mk-checkout-name')||{}).value||'').trim();if(!ph||ph.replace(/\D/g,'').length<9){this.setState({payErr:'Enter a valid Rwanda phone number (e.g. 078 XXX XXXX).'});var f=document.getElementById('mk-checkout-phone');if(f)f.focus();return;}if(!nm){this.setState({payErr:'Enter your name so our rider knows who to call.'});var nf=document.getElementById('mk-checkout-name');if(nf)nf.focus();return;}var self=this;if(document.startViewTransition){document.startViewTransition(function(){self.setState({phone:ph,name:nm,payErr:'',checkoutState:'waiting',payLoading:false});});}else{this.setState({phone:ph,name:nm,payErr:'',checkoutState:'waiting',payLoading:false});}}
+confirmPaid(){var self=this;if(document.startViewTransition){document.startViewTransition(function(){self.setState({checkoutState:'done',orderId:'BB-'+String(Math.floor(100000+Math.random()*899999))});});}else{this.setState({checkoutState:'done',orderId:'BB-'+String(Math.floor(100000+Math.random()*899999))});}}
+backToForm(){var self=this;if(document.startViewTransition){document.startViewTransition(function(){self.setState({checkoutState:'form'});});}else{this.setState({checkoutState:'form'});}}
+zPick(z){this.setZone(z.id);this.setState({payMethod:z.id});}
+pmPick(pm){this.setState({payMethod:pm.id});}
+renderVals(){var st=this.state;var cartLines=[],count=0,subtotal=0;Object.keys(st.cart).forEach(function(key){var n=st.cart[key];var parts=key.split(':');if(parts[0]==='build'){cartLines.push({name:'Your BeautyBOX',detail:'Custom beauty box',img:'./assets/a2214adeaa23fb774ec8df21fa6fb167.jpg',bg:'#F4D4CF',qty:n,lineTotal:rwf(35000*n)});count+=n;subtotal+=35000*n;return;}var p=P.filter(function(pp){return pp.id===parts[0];})[0];if(!p)return;cartLines.push({name:p.name,img:p.img,bg:p.bg,qty:n,lineTotal:rwf(p.price*n),shade:parts.length>1?p.shadeNames[+parts[1]]:''});count+=n;subtotal+=p.price*n;});var discount=0,codeLabel='',discountText='',hasDiscount=false;if(st.code){var c=CODES[st.code];if(c&&!c.ended&&subtotal>=c.min){discount=Math.round(subtotal*c.pct/100/100)*100;codeLabel='Code '+st.code;discountText='−'+rwf(discount);hasDiscount=true;}}var total=subtotal-discount;var feeNum=1500;var zone=ZONES.filter(function(z){return z.id===st.zoneId;})[0]||ZONES[0];var zoneName=zone.name;var grandTotal=total+feeNum;var items=cartLines.map(function(l){return{name:l.name,img:l.img,bg:l.bg,qty:l.qty,price:l.lineTotal/l.qty,shade:l.shade};});var payLabel=st.payMethod==='momo'?'MTN MoMo':'Airtel Money';return{items:items,subtotal:rwf(subtotal),deliveryFee:rwf(feeNum),grandTotal:rwf(grandTotal),zoneName:zoneName,eta:'Today, 1–2 hrs',zones:ZONES.map(function(z){var on=st.zoneId===z.id;return{name:z.name,feeText:rwf(z.fee),on:on,pick:function(){}};}),payMethods:PAY.map(function(pm){var on=st.payMethod===pm.id;return{label:pm.label,dot:pm.dot,on:on,pick:function(){}};}),phone:st.phone,name:st.name,payErr:st.payErr,payLabel:payLabel,payLoading:st.payLoading,checkoutState:st.checkoutState,orderId:st.orderId,goBack:this.goBack.bind(this),keepShopping:this.keepShopping.bind(this),clearPayErr:this.clearPayErr.bind(this),submitCheckout:this.submitCheckout.bind(this),confirmPaid:this.confirmPaid.bind(this),backToForm:this.backToForm.bind(this),zPick:this.zPick.bind(this),pmPick:this.pmPick.bind(this)};}
+}
+</script>
+</body>
+</html>

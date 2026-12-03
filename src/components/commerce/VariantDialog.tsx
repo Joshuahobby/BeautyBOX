@@ -80,6 +80,7 @@ export function VariantDialog({
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
         <Dialog.Content
+          aria-modal="true"
           className={styles.panel}
           onCloseAutoFocus={(event) => {
             event.preventDefault();

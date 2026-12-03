@@ -10,12 +10,13 @@
 .change {
   display: inline-flex;
   align-items: center;
-  min-height: 36px;
-  padding: 0;
+  min-height: var(--control-min-hit-target);
+  padding: 0 2px;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--color-accent);
-  font-size: 12px;
+  border-bottom: 1.5px solid var(--color-accent);
+  font-size: 13px;
+  font-weight: 600;
   text-decoration: none;
   cursor: pointer;
 }

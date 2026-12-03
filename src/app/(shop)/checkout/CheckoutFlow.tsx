@@ -22,10 +22,13 @@ import {
   ensureGuestSession,
   newIdempotencyKey,
 } from "@/lib/api-client";
+import {
+  KIGALI_ZONES,
+  writeSavedZone,
+  type KigaliZone,
+  type KigaliZoneId,
+} from "@/lib/kigali-zones";
 import { displayRwandaPhone, toCanonicalRwandaPhone } from "@/lib/phone-input";
-
-// A quick browser check; the server validates the address properly (DR-059).
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 import type {
   Checkout,
   PaymentAttempt,
@@ -34,6 +37,7 @@ import type {
   Point,
   Quote,
 } from "@/lib/types";
+import { runViewTransition } from "@/lib/view-transition";
 import { format, formatKigaliTime, messages } from "@/messages";
 import { formatRwf } from "@/modules/shared/money";
 import {
@@ -43,8 +47,15 @@ import {
   type FieldIssue,
   type StepKey,
 } from "./parts";
+import {
+  DeliveryZonePicker,
+  ManualLocation,
+  StreetMapPreview,
+} from "./LocationControls";
 import styles from "./checkout.module.css";
-import { ManualLocation, StreetMapPreview } from "./LocationControls";
+
+// A quick browser check; the server validates the address properly (DR-059).
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const NUDGE_DEGREES = 0.000225; // ~25 m
 
@@ -75,6 +86,26 @@ function problemFrom(error: unknown, phase: "quote" | "pay"): Problem {
   return { kind: "generic", message: error.message };
 }
 
+function focusFirstInvalid(issues: FieldIssue[], fallback: HTMLElement | null) {
+  window.requestAnimationFrame(() => {
+    const first = issues[0]
+      ? document.getElementById(issues[0].fieldId)
+      : null;
+    if (first) first.focus();
+    else fallback?.focus();
+  });
+}
+
+function matchingZoneId(point: Point | null): KigaliZoneId | null {
+  if (!point) return null;
+  const hit = KIGALI_ZONES.find(
+    (z) =>
+      Math.abs(z.point.lat - point.lat) < 1e-5 &&
+      Math.abs(z.point.lng - point.lng) < 1e-5,
+  );
+  return hit ? hit.id : null;
+}
+
 export function CheckoutFlow({
   demoScenarios,
   googlePlaces = false,
@@ -89,10 +120,12 @@ export function CheckoutFlow({
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState<StepKey>("contact");
+  const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   // Last location intent wins across asynchronous Places and GPS responses.
   const pinIntent = useRef(0);
+  const paySubmitLock = useRef(false);
 
   // Contact (U06)
   const [name, setName] = useState("");
@@ -129,10 +162,27 @@ export function CheckoutFlow({
   const payKey = useRef<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const goTo = useCallback((next: StepKey) => {
-    setStep(next);
-    setProblem(null);
-    window.requestAnimationFrame(() => headingRef.current?.focus());
+  const goTo = useCallback((next: StepKey, onReady?: () => void) => {
+    const announcement =
+      next === "contact"
+        ? `Step 1 of 3: ${messages.checkout.contactHeading}`
+        : next === "delivery"
+          ? `Step 2 of 3: ${messages.checkout.locationHeading}`
+          : `Step 3 of 3: ${messages.checkout.reviewHeading}`;
+    runViewTransition(
+      () => {
+        setStep(next);
+        setProblem(null);
+        setStepAnnouncement(announcement);
+      },
+      () => {
+        if (onReady) {
+          onReady();
+        } else {
+          headingRef.current?.focus();
+        }
+      },
+    );
   }, []);
 
   const load = useCallback(async () => {
@@ -147,7 +197,7 @@ export function CheckoutFlow({
         `/checkouts/${currentCart.checkoutId}`,
       );
       if (current.state === "PAYMENT_PENDING" && current.activeAttemptId) {
-        router.replace(`/payment/${current.activeAttemptId}`); // recover, never a second payment
+        router.replace(`/payment/${current.activeAttemptId}`);
         return;
       }
       if (current.state === "CONVERTED" && current.orderId) {
@@ -236,6 +286,22 @@ export function CheckoutFlow({
       });
   }, [step, methods]);
 
+  function clearContactFieldError(fieldId: string) {
+    setContactIssues((prev) =>
+      prev.some((i) => i.fieldId === fieldId)
+        ? prev.filter((i) => i.fieldId !== fieldId)
+        : prev,
+    );
+  }
+
+  function clearPayFieldError(fieldId: string) {
+    setPayIssues((prev) =>
+      prev.some((i) => i.fieldId === fieldId)
+        ? prev.filter((i) => i.fieldId !== fieldId)
+        : prev,
+    );
+  }
+
   function submitContact(event: React.FormEvent) {
     event.preventDefault();
     const issues: FieldIssue[] = [];
@@ -256,7 +322,7 @@ export function CheckoutFlow({
       });
     setContactIssues(issues);
     if (issues.length > 0) {
-      window.requestAnimationFrame(() => summaryRef.current?.focus());
+      focusFirstInvalid(issues, summaryRef.current);
       return;
     }
     if (!payerPhone) setPayerPhone(phone);
@@ -266,6 +332,23 @@ export function CheckoutFlow({
       (checkout?.recipient?.email ?? "") !== email.trim().toLowerCase();
     if (recipientChanged) setQuote(null);
     goTo("delivery");
+  }
+
+  function pickKigaliZone(zone: KigaliZone) {
+    pinIntent.current++;
+    setResolvingPlace(false);
+    setLocating(false);
+    setDestination(zone.point);
+    setPlaceLabel(zone.name);
+    setQuote(null);
+    setDestinationIssues([]);
+    writeSavedZone({
+      zoneId: zone.id,
+      landmark: landmark.trim() || undefined,
+    });
+    setLocationMessage(
+      `Pin set to ${zone.name} (Band ${zone.bandLabel}). Adjust if needed, then confirm below to get your fee.`,
+    );
   }
 
   async function choosePlace(place: PlaceSuggestion) {
@@ -305,7 +388,6 @@ export function CheckoutFlow({
       (pos) => {
         if (intent !== pinIntent.current) return;
         setLocating(false);
-        // GPS only proposes a pin; the customer still confirms it (never auto-submitted).
         setDestination({
           lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
           lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
@@ -344,7 +426,7 @@ export function CheckoutFlow({
   }
 
   async function confirmPinAndQuote() {
-    if (!checkout) return;
+    if (!checkout || quoting || resolvingPlace) return;
     const canonical = toCanonicalRwandaPhone(phone);
     const issues: FieldIssue[] = [];
     if (!destination)
@@ -358,7 +440,7 @@ export function CheckoutFlow({
       return;
     }
     if (issues.length > 0) {
-      window.requestAnimationFrame(() => summaryRef.current?.focus());
+      focusFirstInvalid(issues, summaryRef.current);
       return;
     }
     setQuoting(true);
@@ -386,11 +468,13 @@ export function CheckoutFlow({
         body: { expectedRevision: updated.revision },
       });
       const after = await api<Checkout>(`/checkouts/${updated.id}`);
-      setCheckout(after);
-      setPreviousFee(
-        quote && quote.amountRwf !== fresh.amountRwf ? quote.amountRwf : null,
-      );
-      setQuote(fresh);
+      runViewTransition(() => {
+        setCheckout(after);
+        setPreviousFee(
+          quote && quote.amountRwf !== fresh.amountRwf ? quote.amountRwf : null,
+        );
+        setQuote(fresh);
+      });
     } catch (e) {
       if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
         setNotice(messages.checkout.staleRevision);
@@ -399,18 +483,17 @@ export function CheckoutFlow({
         e instanceof ApiError &&
         e.fieldErrors.some((f) => f.field.startsWith("recipient"))
       ) {
-        setContactIssues(
-          e.fieldErrors.map((f) => ({
-            fieldId:
-              f.field === "recipient.name"
-                ? "recipient-name"
-                : f.field === "recipient.email"
-                  ? "recipient-email"
-                  : "recipient-phone",
-            message: f.message,
-          })),
-        );
-        goTo("contact");
+        const mapped = e.fieldErrors.map((f) => ({
+          fieldId:
+            f.field === "recipient.name"
+              ? "recipient-name"
+              : f.field === "recipient.email"
+                ? "recipient-email"
+                : "recipient-phone",
+          message: f.message,
+        }));
+        setContactIssues(mapped);
+        goTo("contact", () => focusFirstInvalid(mapped, summaryRef.current));
       } else {
         setProblem(problemFrom(e, "quote"));
       }
@@ -434,7 +517,7 @@ export function CheckoutFlow({
       if (quote && quote.amountRwf !== fresh.amountRwf) {
         setPreviousFee(quote.amountRwf);
         setQuote(fresh);
-        goTo("delivery"); // a changed total must be reviewed and accepted again
+        goTo("delivery");
       } else {
         setQuote(fresh);
       }
@@ -447,7 +530,14 @@ export function CheckoutFlow({
 
   async function pay(event: React.FormEvent) {
     event.preventDefault();
-    if (!checkout || !quote || checkout.totalRwf === null) return;
+    if (
+      !checkout ||
+      !quote ||
+      checkout.totalRwf === null ||
+      paying ||
+      paySubmitLock.current
+    )
+      return;
     const canonicalPayer = toCanonicalRwandaPhone(payerPhone);
     const issues: FieldIssue[] = [];
     if (!method)
@@ -462,9 +552,10 @@ export function CheckoutFlow({
       });
     setPayIssues(issues);
     if (issues.length > 0) {
-      window.requestAnimationFrame(() => summaryRef.current?.focus());
+      focusFirstInvalid(issues, summaryRef.current);
       return;
     }
+    paySubmitLock.current = true;
     setPaying(true);
     setProblem(null);
     // One key per reviewed intent: a network retry replays the same intent, never a new one.
@@ -484,15 +575,20 @@ export function CheckoutFlow({
           },
         },
       );
-      router.push(`/payment/${attempt.id}`);
+      setStepAnnouncement("Waiting for phone approval");
+      runViewTransition(() => {
+        router.push(`/payment/${attempt.id}`);
+      });
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) {
         setProblem({ kind: "generic", message: messages.errors.network });
         setPaying(false);
+        paySubmitLock.current = false;
         return; // keep the key: retrying resends the same intent
       }
       payKey.current = null;
       setPaying(false);
+      paySubmitLock.current = false;
       if (!(e instanceof ApiError)) return setProblem(problemFrom(e, "pay"));
       if (e.code === "PAYMENT_UNRESOLVED") return void load();
       if (
@@ -509,13 +605,12 @@ export function CheckoutFlow({
         return;
       }
       if (e.fieldErrors.length > 0) {
-        setPayIssues(
-          e.fieldErrors.map((f) => ({
-            fieldId: f.field === "method" ? "method-first" : "payer-phone",
-            message: f.message,
-          })),
-        );
-        window.requestAnimationFrame(() => summaryRef.current?.focus());
+        const mapped = e.fieldErrors.map((f) => ({
+          fieldId: f.field === "method" ? "method-first" : "payer-phone",
+          message: f.message,
+        }));
+        setPayIssues(mapped);
+        focusFirstInvalid(mapped, summaryRef.current);
         return;
       }
       setProblem(problemFrom(e, "pay"));
@@ -524,22 +619,28 @@ export function CheckoutFlow({
 
   if (loadError) {
     return (
-      <Notice
-        tone="danger"
-        title={loadError}
-        actions={
-          <Button variant="secondary" onClick={() => void load()}>
-            {messages.catalog.retry}
-          </Button>
-        }
-      />
+      <div className="stack-4">
+        <h1 className="page-title">Checkout</h1>
+        <Notice
+          tone="danger"
+          title={loadError}
+          actions={
+            <Button variant="secondary" onClick={() => void load()}>
+              {messages.catalog.retry}
+            </Button>
+          }
+        />
+      </div>
     );
   }
   if (!checkout) {
     return (
-      <p role="status" className="muted">
-        {messages.a11y.loading}
-      </p>
+      <div className="stack-3">
+        <h1 className="page-title">Checkout</h1>
+        <p role="status" className="muted">
+          {messages.a11y.loading}
+        </p>
+      </div>
     );
   }
 
@@ -549,401 +650,457 @@ export function CheckoutFlow({
     : false;
   const deliveryFee = quote && !quoteExpired ? quote.amountRwf : null;
   const total = checkout.totalRwf;
+  const activeZoneId = matchingZoneId(destination);
 
   return (
     <div className={styles.layout}>
       <div className={styles.main}>
+        <p className="visually-hidden" role="status" aria-live="polite">
+          {stepAnnouncement}
+        </p>
         <StepProgress current={step} />
         {notice ? <Notice tone="warning" title={notice} role="status" /> : null}
 
         {step === "contact" ? (
           <form className={styles.form} onSubmit={submitContact} noValidate>
-            <h1 ref={headingRef} tabIndex={-1} className="page-title">
-              {messages.checkout.contactHeading}
-            </h1>
-            <ErrorSummary ref={summaryRef} issues={contactIssues} />
-            <TextField
-              id="recipient-name"
-              label={messages.checkout.recipientName}
-              autoComplete="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={120}
-              error={
-                contactIssues.find((i) => i.fieldId === "recipient-name")
-                  ?.message
-              }
-            />
-            <TextField
-              id="recipient-phone"
-              label={messages.checkout.recipientPhone}
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="+250 7XX XXX XXX"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              help={messages.checkout.recipientPhoneHelp}
-              error={
-                contactIssues.find((i) => i.fieldId === "recipient-phone")
-                  ?.message
-              }
-            />
-            <TextField
-              id="recipient-email"
-              label={messages.checkout.recipientEmail}
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              maxLength={254}
-              help={messages.checkout.recipientEmailHelp}
-              error={
-                contactIssues.find((i) => i.fieldId === "recipient-email")
-                  ?.message
-              }
-            />
-            <p className="label-text muted">{messages.checkout.noAccount}</p>
-            <Button type="submit" full>
-              {messages.checkout.continueToDelivery}
-            </Button>
+            <div className={styles.sheetCard}>
+              <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
+                {messages.checkout.contactHeading}
+              </h1>
+              <ErrorSummary ref={summaryRef} issues={contactIssues} />
+              <TextField
+                id="recipient-name"
+                label={messages.checkout.recipientName}
+                autoComplete="name"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearContactFieldError("recipient-name");
+                }}
+                maxLength={120}
+                error={
+                  contactIssues.find((i) => i.fieldId === "recipient-name")
+                    ?.message
+                }
+              />
+              <TextField
+                id="recipient-phone"
+                label={messages.checkout.recipientPhone}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="+250 7XX XXX XXX"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  clearContactFieldError("recipient-phone");
+                }}
+                help={messages.checkout.recipientPhoneHelp}
+                error={
+                  contactIssues.find((i) => i.fieldId === "recipient-phone")
+                    ?.message
+                }
+              />
+              <TextField
+                id="recipient-email"
+                label={messages.checkout.recipientEmail}
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearContactFieldError("recipient-email");
+                }}
+                maxLength={254}
+                help={messages.checkout.recipientEmailHelp}
+                error={
+                  contactIssues.find((i) => i.fieldId === "recipient-email")
+                    ?.message
+                }
+              />
+              <p className="label-text muted">{messages.checkout.noAccount}</p>
+              <Button type="submit" full>
+                {messages.checkout.continueToDelivery}
+              </Button>
+            </div>
           </form>
         ) : null}
 
         {step === "delivery" ? (
           <div className={styles.form}>
-            <h1 ref={headingRef} tabIndex={-1} className="page-title">
-              {quote && !quoteExpired
-                ? messages.checkout.deliveryReviewHeading
-                : messages.checkout.locationHeading}
-            </h1>
-            <ErrorSummary ref={summaryRef} issues={destinationIssues} />
-            {!quote || quoteExpired ? (
-              <>
-                <div className="stack-2">
-                  <TextField
-                    id="place-search"
-                    label={messages.checkout.searchPlace}
-                    type="search"
-                    placeholder={messages.checkout.searchPlacePlaceholder}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onCompositionStart={() => setComposing(true)}
-                    onCompositionEnd={() => setComposing(false)}
-                    optional
-                    autoComplete="off"
-                    error={
-                      destinationIssues.find(
-                        (i) => i.fieldId === "place-search",
-                      )?.message
-                    }
+            <div className={styles.sheetCard}>
+              <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
+                {quote && !quoteExpired
+                  ? messages.checkout.deliveryReviewHeading
+                  : messages.checkout.locationHeading}
+              </h1>
+              <ErrorSummary ref={summaryRef} issues={destinationIssues} />
+              {!quote || quoteExpired ? (
+                <>
+                  <DeliveryZonePicker
+                    selectedZoneId={activeZoneId}
+                    onSelectZone={pickKigaliZone}
                   />
-                  {placesError ? (
+
+                  <div className="stack-2">
+                    <TextField
+                      id="place-search"
+                      label={messages.checkout.searchPlace}
+                      type="search"
+                      placeholder={messages.checkout.searchPlacePlaceholder}
+                      value={query}
+                      onChange={(e) => {
+                        setQuery(e.target.value);
+                        if (destinationIssues.length > 0)
+                          setDestinationIssues([]);
+                      }}
+                      onCompositionStart={() => setComposing(true)}
+                      onCompositionEnd={() => setComposing(false)}
+                      optional
+                      autoComplete="off"
+                      error={
+                        destinationIssues.find(
+                          (i) => i.fieldId === "place-search",
+                        )?.message
+                      }
+                    />
+                    {placesError ? (
+                      <p className="label-text muted">
+                        {messages.checkout.placesUnavailable}
+                      </p>
+                    ) : null}
+                    {visiblePlaces && visiblePlaces.length === 0 ? (
+                      <p className="label-text muted">
+                        {messages.checkout.noPlaceResults}
+                      </p>
+                    ) : null}
+                    {visiblePlaces && visiblePlaces.length > 0 ? (
+                      <ul
+                        className={styles.places}
+                        aria-label={messages.checkout.placeResults}
+                      >
+                        {visiblePlaces.map((p) => (
+                          <li key={p.placeId}>
+                            <button
+                              type="button"
+                              className={styles.placeButton}
+                              onClick={() => void choosePlace(p)}
+                            >
+                              <strong>{p.label}</strong>
+                              {p.secondary ? (
+                                <span className="label-text muted">
+                                  {" "}
+                                  · {p.secondary}
+                                </span>
+                              ) : null}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {googlePlaces ? (
+                      <img
+                        className={styles.googleAttribution}
+                        src="/images/attribution/google-maps.svg"
+                        alt="Google Maps"
+                        width={98}
+                        height={18}
+                      />
+                    ) : null}
+                  </div>
+
+                  <div className={styles.panel}>
                     <p className="label-text muted">
-                      {messages.checkout.placesUnavailable}
+                      {messages.checkout.locationExplain}
                     </p>
-                  ) : null}
-                  {visiblePlaces && visiblePlaces.length === 0 ? (
-                    <p className="label-text muted">
-                      {messages.checkout.noPlaceResults}
-                    </p>
-                  ) : null}
-                  {visiblePlaces && visiblePlaces.length > 0 ? (
-                    <ul
-                      className={styles.places}
-                      aria-label={messages.checkout.placeResults}
+                    <Button
+                      variant="secondary"
+                      onClick={useMyLocation}
+                      busy={locating}
+                      busyLabel={messages.checkout.locating}
                     >
-                      {visiblePlaces.map((p) => (
-                        <li key={p.placeId}>
-                          <button
-                            type="button"
-                            className={styles.placeButton}
-                            onClick={() => void choosePlace(p)}
-                          >
-                            <strong>{p.label}</strong>
-                            {p.secondary ? (
-                              <span className="label-text muted">
-                                {" "}
-                                · {p.secondary}
-                              </span>
-                            ) : null}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {googlePlaces ? (
-                    <img
-                      className={styles.googleAttribution}
-                      src="/images/attribution/google-maps.svg"
-                      alt="Google Maps"
-                      width={98}
-                      height={18}
+                      <LocateFixed size={18} aria-hidden="true" />{" "}
+                      {messages.checkout.useMyLocation}
+                    </Button>
+                  </div>
+
+                  <PinPanel
+                    destination={destination}
+                    placeLabel={placeLabel}
+                    onNudge={nudge}
+                  />
+                  <StreetMapPreview
+                    point={destination}
+                    browserKey={mapEmbedKey}
+                  />
+                  <ManualLocation
+                    onPick={(point) => {
+                      pinIntent.current++;
+                      setResolvingPlace(false);
+                      setLocating(false);
+                      setDestination(point);
+                      setPlaceLabel(null);
+                      setQuote(null);
+                      setDestinationIssues([]);
+                      setLocationMessage(
+                        "Pin set from your coordinates. Check it, then confirm to calculate delivery.",
+                      );
+                    }}
+                  />
+                  <p role="status" aria-live="polite" className="label-text">
+                    {locationMessage}
+                  </p>
+                  <TextField
+                    id="landmark"
+                    label={messages.checkout.landmark}
+                    optional
+                    placeholder={messages.checkout.landmarkPlaceholder}
+                    value={landmark}
+                    onChange={(e) => setLandmark(e.target.value)}
+                    maxLength={240}
+                  />
+                  <TextAreaField
+                    id="instructions"
+                    label={messages.checkout.instructions}
+                    optional
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    maxLength={500}
+                  />
+                  {quoteExpired ? (
+                    <Notice
+                      tone="warning"
+                      title={messages.checkout.quoteExpired}
                     />
                   ) : null}
-                </div>
-                <div className={styles.panel}>
-                  <p className="label-text muted">
-                    {messages.checkout.locationExplain}
-                  </p>
-                  <Button
-                    variant="secondary"
-                    onClick={useMyLocation}
-                    busy={locating}
-                    busyLabel={messages.checkout.locating}
-                  >
-                    <LocateFixed size={18} aria-hidden="true" />{" "}
-                    {messages.checkout.useMyLocation}
-                  </Button>
-                </div>
-                <PinPanel
-                  destination={destination}
-                  placeLabel={placeLabel}
-                  onNudge={nudge}
-                />
-                <StreetMapPreview
-                  point={destination}
-                  browserKey={mapEmbedKey}
-                />
-                <ManualLocation
-                  onPick={(point) => {
-                    pinIntent.current++;
-                    setResolvingPlace(false);
-                    setLocating(false);
-                    setDestination(point);
-                    setPlaceLabel(null);
-                    setQuote(null);
-                    setDestinationIssues([]);
-                    setLocationMessage(
-                      "Pin set from your coordinates. Check it, then confirm to calculate delivery.",
-                    );
-                  }}
-                />
-                <p role="status" className="label-text">
-                  {locationMessage}
-                </p>
-                <TextField
-                  id="landmark"
-                  label={messages.checkout.landmark}
-                  optional
-                  placeholder={messages.checkout.landmarkPlaceholder}
-                  value={landmark}
-                  onChange={(e) => setLandmark(e.target.value)}
-                  maxLength={240}
-                />
-                <TextAreaField
-                  id="instructions"
-                  label={messages.checkout.instructions}
-                  optional
-                  value={instructions}
-                  onChange={(e) => setInstructions(e.target.value)}
-                  maxLength={500}
-                />
-                {quoteExpired ? (
-                  <Notice
-                    tone="warning"
-                    title={messages.checkout.quoteExpired}
+                  <ProblemNotice
+                    problem={problem}
+                    onRetry={() => void confirmPinAndQuote()}
                   />
-                ) : null}
-                <ProblemNotice
-                  problem={problem}
-                  onRetry={() => void confirmPinAndQuote()}
+                  <Button
+                    full
+                    onClick={() => void confirmPinAndQuote()}
+                    busy={quoting || resolvingPlace}
+                    busyLabel={
+                      resolvingPlace
+                        ? messages.a11y.loading
+                        : messages.checkout.calculating
+                    }
+                  >
+                    <MapPin size={18} aria-hidden="true" />{" "}
+                    {messages.checkout.confirmPin}
+                  </Button>
+                </>
+              ) : (
+                <QuoteReview
+                  quote={quote}
+                  previousFee={previousFee}
+                  productsRwf={checkout.productsRwf}
+                  totalRwf={total}
+                  recipient={checkout.recipient}
+                  destination={checkout.destination}
+                  placeLabel={placeLabel}
+                  onChange={() => {
+                    runViewTransition(() => {
+                      setQuote(null);
+                      setPreviousFee(null);
+                    });
+                  }}
+                  onAccept={() => goTo("payment")}
                 />
-                <Button
-                  full
-                  onClick={() => void confirmPinAndQuote()}
-                  busy={quoting || resolvingPlace}
-                  busyLabel={
-                    resolvingPlace
-                      ? messages.a11y.loading
-                      : messages.checkout.calculating
-                  }
-                >
-                  <MapPin size={18} aria-hidden="true" />{" "}
-                  {messages.checkout.confirmPin}
-                </Button>
-              </>
-            ) : (
-              <QuoteReview
-                quote={quote}
-                previousFee={previousFee}
-                productsRwf={checkout.productsRwf}
-                totalRwf={total}
-                recipient={checkout.recipient}
-                destination={checkout.destination}
-                placeLabel={placeLabel}
-                onChange={() => {
-                  setQuote(null);
-                  setPreviousFee(null);
-                }}
-                onAccept={() => goTo("payment")}
-              />
-            )}
-            <Button variant="quiet" onClick={() => goTo("contact")}>
-              {messages.checkout.editContact}
-            </Button>
+              )}
+              <Button variant="quiet" onClick={() => goTo("contact")}>
+                {messages.checkout.editContact}
+              </Button>
+            </div>
           </div>
         ) : null}
 
         {step === "payment" && quote ? (
           <form className={styles.form} onSubmit={pay} noValidate>
-            <h1 ref={headingRef} tabIndex={-1} className="page-title">
-              {messages.checkout.reviewHeading}
-            </h1>
-            <ErrorSummary ref={summaryRef} issues={payIssues} />
-            <DeliveryAddress
-              recipient={checkout.recipient}
-              destination={checkout.destination}
-              placeLabel={placeLabel}
-            />
-            <div className={styles.panel}>
-              <div className={styles.row}>
-                <span>{messages.checkout.products}</span>
-                <Money amount={checkout.productsRwf} />
-              </div>
-              <div className={styles.row}>
-                <span>{messages.checkout.delivery}</span>
-                <Money amount={quote.amountRwf} />
-              </div>
-              {total !== null ? (
-                <div className={`${styles.row} ${styles.totalRow}`}>
-                  <span>{messages.checkout.total}</span>
-                  <Money amount={total} />
+            <div className={styles.sheetCard}>
+              <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
+                {messages.checkout.reviewHeading}
+              </h1>
+              <ErrorSummary ref={summaryRef} issues={payIssues} />
+              <DeliveryAddress
+                recipient={checkout.recipient}
+                destination={checkout.destination}
+                placeLabel={placeLabel}
+              />
+              <div className={styles.panel}>
+                <div className={styles.row}>
+                  <span>{messages.checkout.products}</span>
+                  <Money amount={checkout.productsRwf} />
                 </div>
-              ) : null}
-              <p className="label-text muted">{quote.serviceDescription}</p>
-              {quoteExpired ? (
+                <div className={styles.row}>
+                  <span>{messages.checkout.delivery}</span>
+                  <Money amount={quote.amountRwf} />
+                </div>
+                {total !== null ? (
+                  <div className={`${styles.row} ${styles.totalRow}`}>
+                    <span>{messages.checkout.total}</span>
+                    <Money amount={total} />
+                  </div>
+                ) : null}
+                <p className="label-text muted">{quote.serviceDescription}</p>
+                {quoteExpired ? (
+                  <Notice
+                    tone="warning"
+                    title={messages.checkout.quoteExpired}
+                    actions={
+                      <Button
+                        variant="secondary"
+                        busy={quoting}
+                        onClick={() => void recalculate()}
+                      >
+                        {messages.checkout.recalculate}
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <p className="label-text muted">
+                    {format(messages.checkout.quoteValidUntil, {
+                      time: formatKigaliTime(quote.validUntil),
+                    })}
+                  </p>
+                )}
+              </div>
+
+              {methods === null ? (
+                <p role="status" className="muted">
+                  {messages.a11y.loading}
+                </p>
+              ) : methodsUnavailable ? (
                 <Notice
                   tone="warning"
-                  title={messages.checkout.quoteExpired}
-                  actions={
-                    <Button
-                      variant="secondary"
-                      busy={quoting}
-                      onClick={() => void recalculate()}
-                    >
-                      {messages.checkout.recalculate}
-                    </Button>
-                  }
+                  title={messages.checkout.methodUnavailable}
                 />
               ) : (
-                <p className="label-text muted">
-                  {format(messages.checkout.quoteValidUntil, {
-                    time: formatKigaliTime(quote.validUntil),
-                  })}
-                </p>
+                <fieldset
+                  className={styles.methods}
+                  aria-describedby={
+                    payIssues.some((i) => i.fieldId === "method-first")
+                      ? "method-error"
+                      : undefined
+                  }
+                >
+                  <legend>{messages.checkout.networkLabel}</legend>
+                  <div className={styles.methodGrid}>
+                    {methods.map((m, i) => (
+                      <span key={m} className={styles.method}>
+                        <input
+                          id={i === 0 ? "method-first" : `method-${m}`}
+                          type="radio"
+                          name="method"
+                          value={m}
+                          checked={method === m}
+                          onChange={() => {
+                            setMethod(m);
+                            clearPayFieldError("method-first");
+                          }}
+                        />
+                        <label
+                          htmlFor={i === 0 ? "method-first" : `method-${m}`}
+                          className={styles.methodLabel}
+                          data-method={m}
+                        >
+                          <span
+                            className={styles.methodDot}
+                            data-method={m}
+                            aria-hidden="true"
+                          />
+                          <span>{messages.methods[m]}</span>
+                        </label>
+                      </span>
+                    ))}
+                  </div>
+                  {payIssues.some((i) => i.fieldId === "method-first") ? (
+                    <p
+                      id="method-error"
+                      role="alert"
+                      className="label-text u-danger u-w-500 u-mt-2"
+                    >
+                      {messages.checkout.methodRequired}
+                    </p>
+                  ) : null}
+                </fieldset>
               )}
-            </div>
 
-            {methods === null ? (
-              <p role="status" className="muted">
-                {messages.a11y.loading}
-              </p>
-            ) : methodsUnavailable ? (
-              <Notice
-                tone="warning"
-                title={messages.checkout.methodUnavailable}
-              />
-            ) : (
-              <fieldset
-                className={styles.methods}
-                aria-describedby={
-                  payIssues.some((i) => i.fieldId === "method-first")
-                    ? "method-error"
-                    : undefined
+              <TextField
+                id="payer-phone"
+                label={messages.checkout.payingPhone}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="+250 7XX XXX XXX"
+                value={payerPhone}
+                onChange={(e) => {
+                  setPayerPhone(e.target.value);
+                  clearPayFieldError("payer-phone");
+                }}
+                help={messages.checkout.payingPhoneHelp}
+                error={
+                  payIssues.find((i) => i.fieldId === "payer-phone")?.message
                 }
-              >
-                <legend>{messages.checkout.networkLabel}</legend>
-                <div className={styles.methodGrid}>
-                  {methods.map((m, i) => (
-                    <span key={m} className={styles.method}>
-                      <input
-                        id={i === 0 ? "method-first" : `method-${m}`}
-                        type="radio"
-                        name="method"
-                        value={m}
-                        checked={method === m}
-                        onChange={() => setMethod(m)}
-                      />
-                      <label
-                        htmlFor={i === 0 ? "method-first" : `method-${m}`}
-                        className={styles.methodLabel}
-                      >
-                        {messages.methods[m]}
-                      </label>
-                    </span>
-                  ))}
-                </div>
-                {payIssues.some((i) => i.fieldId === "method-first") ? (
-                  <p
-                    id="method-error"
-                    className="label-text u-danger u-w-500 u-mt-2"
-                  >
-                    {messages.checkout.methodRequired}
+              />
+              <Notice title={messages.checkout.beforePayment} />
+              {demoScenarios ? (
+                <div className={`${styles.panel} ${styles.demoHint}`}>
+                  <p>
+                    <strong>Demo payment simulator.</strong> No real money moves.
+                    The last three digits of the paying number choose the
+                    simulated outcome:
                   </p>
-                ) : null}
-              </fieldset>
-            )}
-
-            <TextField
-              id="payer-phone"
-              label={messages.checkout.payingPhone}
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="+250 7XX XXX XXX"
-              value={payerPhone}
-              onChange={(e) => setPayerPhone(e.target.value)}
-              help={messages.checkout.payingPhoneHelp}
-              error={
-                payIssues.find((i) => i.fieldId === "payer-phone")?.message
-              }
-            />
-            <Notice title={messages.checkout.beforePayment} />
-            {demoScenarios ? (
-              <div className={`${styles.panel} ${styles.demoHint}`}>
-                <p>
-                  <strong>Demo payment simulator.</strong> No real money moves.
-                  The last three digits of the paying number choose the
-                  simulated outcome:
+                  <ul>
+                    {demoScenarios.map((s) => (
+                      <li key={s.suffix}>
+                        <span className="tabular">…{s.suffix}</span>: {s.label}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              <p className="label-text">
+                By placing this order you accept the{" "}
+                <Link href="/help/terms">{messages.checkout.termsLink}</Link>.
+                Read the{" "}
+                <Link href="/help/privacy">
+                  {messages.checkout.privacyLink}
+                </Link>
+                .
+              </p>
+              <ProblemNotice
+                problem={problem}
+                onRetry={() => void recalculate()}
+              />
+              <div className={styles.payBar}>
+                <Button
+                  type="submit"
+                  full
+                  busy={paying}
+                  busyLabel={messages.checkout.starting}
+                  disabled={
+                    paying ||
+                    methodsUnavailable ||
+                    quoteExpired ||
+                    total === null
+                  }
+                >
+                  {total !== null
+                    ? format(messages.checkout.payButton, {
+                        amount: formatRwf(total),
+                      })
+                    : messages.checkout.reviewHeading}
+                </Button>
+                <p className={styles.payNote}>
+                  MTN MoMo or Airtel Money · No account needed
                 </p>
-                <ul>
-                  {demoScenarios.map((s) => (
-                    <li key={s.suffix}>
-                      <span className="tabular">…{s.suffix}</span>: {s.label}
-                    </li>
-                  ))}
-                </ul>
+                <Button variant="quiet" onClick={() => goTo("delivery")}>
+                  {messages.checkout.changeLocation}
+                </Button>
               </div>
-            ) : null}
-            <p className="label-text">
-              By placing this order you accept the{" "}
-              <Link href="/help/terms">{messages.checkout.termsLink}</Link>.
-              Read the{" "}
-              <Link href="/help/privacy">{messages.checkout.privacyLink}</Link>.
-            </p>
-            <ProblemNotice
-              problem={problem}
-              onRetry={() => void recalculate()}
-            />
-            <div className={styles.payBar}>
-              <Button
-                type="submit"
-                full
-                busy={paying}
-                busyLabel={messages.checkout.starting}
-                disabled={methodsUnavailable || quoteExpired || total === null}
-              >
-                {total !== null
-                  ? format(messages.checkout.payButton, {
-                      amount: formatRwf(total),
-                    })
-                  : messages.checkout.reviewHeading}
-              </Button>
-              <Button variant="quiet" onClick={() => goTo("delivery")}>
-                {messages.checkout.changeLocation}
-              </Button>
             </div>
           </form>
         ) : null}

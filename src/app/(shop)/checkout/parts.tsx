@@ -2,9 +2,10 @@
 
 import { forwardRef } from "react";
 import { Money } from "@/components/ui/Money";
-import { messages } from "@/messages";
-import type { Cart } from "@/lib/types";
+import { CartProductImage } from "@/components/cart/CartProductImage";
 import { BundleNote } from "@/components/commerce/BundleNote";
+import type { Cart } from "@/lib/types";
+import { messages } from "@/messages";
 import styles from "./checkout.module.css";
 
 export type StepKey = "contact" | "delivery" | "payment";
@@ -79,47 +80,75 @@ export function CheckoutSummary({
 }) {
   if (!cart) return null;
   const total = deliveryRwf === null ? null : cart.subtotalRwf + deliveryRwf;
+  const itemCount = cart.lines.reduce((n, l) => n + l.quantity, 0);
   return (
     <aside className={styles.summary} aria-labelledby="summary-title">
-      <h2 id="summary-title" className="u-body-size u-w-600">
-        {messages.checkout.summaryHeading}
-      </h2>
+      <div className={styles.summaryHead}>
+        <h2 id="summary-title" className="u-body-size u-w-700">
+          {messages.checkout.summaryHeading}
+        </h2>
+        <span className="label-text muted tabular">
+          {itemCount} {itemCount === 1 ? "item" : "items"}
+        </span>
+      </div>
+
       <ul className={styles.summaryLines}>
         {cart.lines.map((l) => (
-          <li key={l.variantId} className={styles.row}>
-            <span>
-              {l.title}
-              {l.attributes.shade ? ` / ${l.attributes.shade}` : ""} ×{" "}
-              {l.quantity}
-              {l.bundleSavingRwf > 0 ? <BundleNote amount={l.bundleSavingRwf} names={l.bundleNames} /> : null}
+          <li key={l.variantId} className={styles.summaryItem}>
+            <span className={styles.summaryThumb}>
+              <CartProductImage line={l} />
             </span>
-            <Money amount={l.lineTotalRwf} />
+            <div className={styles.summaryItemBody}>
+              <span className={styles.summaryItemName}>{l.title}</span>
+              <span className={styles.summaryItemMeta}>
+                {l.attributes.shade ? `${l.attributes.shade} · ` : ""}Qty{" "}
+                {l.quantity}
+              </span>
+              {l.bundleSavingRwf > 0 ? (
+                <BundleNote
+                  amount={l.bundleSavingRwf}
+                  names={l.bundleNames}
+                />
+              ) : null}
+            </div>
+            <strong className="tabular">
+              <Money amount={l.lineTotalRwf} />
+            </strong>
           </li>
         ))}
       </ul>
-      <div className={styles.row}>
-        <span>{messages.checkout.products}</span>
-        <Money amount={cart.subtotalRwf} />
-      </div>
-      <div className={styles.row}>
-        <span>{messages.checkout.delivery}</span>
-        {deliveryRwf === null ? (
-          <span className="muted label-text">{messages.cart.deliveryNote}</span>
-        ) : (
-          <Money amount={deliveryRwf} />
-        )}
-      </div>
-      {total !== null ? (
-        <div className={`${styles.row} ${styles.totalRow}`}>
-          <span>{messages.checkout.total}</span>
-          <Money amount={total} />
+
+      <div className={styles.summaryTotals}>
+        <div className={styles.row}>
+          <span>{messages.checkout.products}</span>
+          <span className="tabular">
+            <Money amount={cart.subtotalRwf} />
+          </span>
         </div>
-      ) : null}
-      <p className="label-text muted">
-        {cart.lines.reduce((n, l) => n + l.quantity, 0)}{" "}
-        {cart.lines.reduce((n, l) => n + l.quantity, 0) === 1
-          ? "item"
-          : "items"}
+        <div className={styles.row}>
+          <span>{messages.checkout.delivery}</span>
+          {deliveryRwf === null ? (
+            <span className="muted label-text">
+              {messages.cart.deliveryNote}
+            </span>
+          ) : (
+            <span className="tabular">
+              <Money amount={deliveryRwf} />
+            </span>
+          )}
+        </div>
+        {total !== null ? (
+          <div className={`${styles.row} ${styles.totalRow}`}>
+            <span>{messages.checkout.total}</span>
+            <span className="tabular">
+              <Money amount={total} />
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <p className={styles.summaryPayNote}>
+        MTN MoMo or Airtel Money · No account needed
       </p>
     </aside>
   );

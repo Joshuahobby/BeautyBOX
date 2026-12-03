@@ -67,7 +67,7 @@ export function RequestCancellation({ orderId, version }: { orderId: string; ver
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.dialogOverlay} />
-        <Dialog.Content className={styles.dialog} aria-describedby="cancel-body">
+        <Dialog.Content aria-modal="true" className={styles.dialog} aria-describedby="cancel-body">
           <Dialog.Title className="section-title">{messages.order.cancelTitle}</Dialog.Title>
           <p id="cancel-body">{messages.order.cancelBody}</p>
           <form className="stack-4" onSubmit={submit} noValidate>
@@ -127,7 +127,7 @@ export function PrivateLink({ orderId }: { orderId: string }) {
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.dialogOverlay} />
-        <Dialog.Content className={styles.dialog} aria-describedby="link-body">
+        <Dialog.Content aria-modal="true" className={styles.dialog} aria-describedby="link-body">
           <Dialog.Title className="section-title">{messages.order.linkTitle}</Dialog.Title>
           <p id="link-body">{messages.order.linkBody}</p>
           {url ? (

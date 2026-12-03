@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FCF6F1">
+<title>Cart — BeautyBOX Kigali</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700;6..96,800&amp;family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&amp;family=Inter:wght@700&amp;display=swap">
+<style>
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{margin:0;background:#FCF6F1;color:#24121A;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:contain}
+a{color:#24121A;text-decoration:none}
+*{box-sizing:border-box}
+input,textarea,select{font-size:16px}
+input::placeholder,textarea::placeholder{color:#7A6870}
+button,a,[role="button"],[role="tab"],[role="radio"]{touch-action:manipulation}
+button,[role="button"],[role="tab"],[role="radio"]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-press{transition:transform 130ms var(--ease-out),background-color 140ms var(--ease-out),border-color 140ms var(--ease-out)}
+.mk-press:active{transform:scale(0.97)}
+@media (hover:hover) and (pointer:fine){
+  .mk-btn-hover:hover{opacity:0.92}
+}
+@media (prefers-reduced-motion:reduce){
+  .mk-press,.mk-cart-enter{animation:none !important;transition:none !important}
+}
+header.mk-header{position:sticky;top:0;z-index:30;padding-top:env(safe-area-inset-top,0px);transition:box-shadow 200ms var(--ease-out)}
+header.mk-header.mk-stuck{box-shadow:0 6px 18px rgba(36,18,26,0.10)}
+/* ============ Cart Screen ============ */
+.mk-cart-screen{background:#FCF6F1;min-height:100dvh}
+.mk-cart-header{background:#FFFFFF;border-bottom:1px solid #EADBD4;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-cart-title{margin:0 0 8px;font-family:'Bodoni Moda',Georgia,serif;font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-0.02em;color:#24121A}
+.mk-cart-sub{margin:0;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-cart-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:clamp(40px,6vw,80px) clamp(16px,3vw,40px)}
+.mk-cart-empty-title{margin:0;font-size:19px;font-weight:600;color:#24121A}
+.mk-cart-empty-desc{margin:0;font-size:15px;line-height:1.6;color:#5C4650}
+.mk-cart-list{flex:1;overflow-y:auto;list-style:none;margin:0;padding:0}
+.mk-cart-item{display:flex;gap:12px;padding:14px 16px;border-bottom:1px solid #EADBD4}
+.mk-cart-item-img{flex:none;width:64px;height:64px;border-radius:8px;background:#F3E8E3;object-fit:cover;overflow:hidden}
+.mk-cart-item-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.mk-cart-item-name{font-size:15px;font-weight:600;color:#24121A}
+.mk-cart-item-detail{font-size:13px;color:#5C4650}
+.mk-cart-item-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.mk-cart-qty-group{display:flex;align-items:center;border:1px solid #D9C6BE;background:#FFFFFF}
+.mk-cart-qty-btn{font:inherit;width:44px;height:44px;border:0;background:transparent;color:#24121A;font-size:20px;cursor:pointer}
+.mk-cart-qty-val{aria-live="polite";min-width:26px;text-align:center;font-size:15px;font-weight:600}
+.mk-cart-item-total{font-size:15px;font-weight:700;color:#24121A}
+.mk-cart-item-remove{font-size:14px;font-weight:600;color:#A3241F;border:0;background:transparent;cursor:pointer;text-decoration:underline;min-height:44px;display:inline-flex;align-items:center;padding:0 8px}
+.mk-cart-item-remove:hover{color:#7A1B15}
+.mk-cart-summary{border-top:1px solid #EADBD4;background:#FFFFFF;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:10px}
+.mk-cart-promo{display:flex;gap:8px}
+.mk-cart-promo-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-cart-promo-input{flex:1;min-width:0;min-height:44px;padding:0 12px;border:1px solid #BFA9A0;font:inherit;font-size:16px;text-transform:uppercase;background:#FFFFFF;color:#24121A}
+.mk-cart-promo-btn{font:inherit;font-size:14px;font-weight:700;min-height:44px;padding:0 16px;border:1.5px solid #24121A;background:#FFFFFF;color:#24121A;cursor:pointer}
+.mk-cart-promo-btn:hover{background:#FBF3F0}
+.mk-cart-code-msg{margin:0;font-size:13px;line-height:1.4}
+.mk-cart-row{display:flex;justify-content:space-between;font-size:14px;color:#5C4650;padding:4px 0}
+.mk-cart-row.mk-cart-total{font-size:17px;font-weight:700;color:#24121A;border-top:1px solid #EADBD4;padding-top:10px}
+.mk-cart-row span.mk-cart-label{font-weight:600}
+.mk-cart-row span.mk-cart-value{color:#3D2A32}
+.mk-cart-row span.mk-cart-discount{color:#1E6B45}
+.mk-cart-delivery{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:#5C4650;padding:4px 0}
+.mk-cart-delivery span.mk-cart-delivery-label{font-weight:600;color:#24121A}
+.mk-cart-delivery span.mk-cart-delivery-value{color:#5C4650}
+.mk-cart-change-area{font-size:12px;font-weight:600;padding:4px 10px;border:1px solid #D9C6BE;border-radius:99px;background:#FFFFFF;color:#24121A;cursor:pointer;min-height:32px}
+.mk-cart-checkout{width:100%;min-height:52px;border:0;background:#3D0F25;color:#FCF6F1;font:inherit;font-size:16px;font-weight:700;cursor:pointer}
+.mk-cart-checkout:hover{background:#24121A}
+.mk-cart-checkout:disabled{opacity:0.5;cursor:not-allowed}
+.mk-cart-payment-note{margin:0;font-size:13px;color:#5C4650;text-align:center}
+.mk-cart-footer-pad{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+</style>
+</helmet>
+<div style="width:100%;min-height:100dvh;background:#FCF6F1;color:#24121A;font-family:'DM Sans',system-ui,sans-serif">
+<header class="mk-header" style="background:#FFFFFF;border-bottom:1px solid #EADBD4;display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+<button type="button" onClick="{{goBack}}" aria-label="Back to shopping" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:#FCF6F1;color:#24121A;font-size:22px;cursor:pointer">←</button>
+<h1 style="margin:0;font-size:20px;font-weight:700;flex:1">Your cart</h1>
+<button type="button" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:transparent;color:#24121A;font-size:14px;font-weight:700;cursor:pointer;visibility:hidden" aria-hidden="true"></button>
+</header>
+
+<!-- ============ Empty Cart ============ -->
+<sc-if value="{{cartEmpty}}" hint-placeholder-val="{{ true }}">
+<div class="mk-cart-empty">
+<p class="mk-cart-empty-title">Your cart is empty</p>
+<p class="mk-cart-empty-desc">Everything on the shelf is in our Kigali shop, ready to pack.</p>
+<button type="button" onClick="{{goBack}}" style="font:inherit;min-height:48px;padding:0 28px;border:0;background:#3D0F25;color:#FCF6F1;font-size:15px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px">Back to shop</button>
+</div>
+</sc-if>
+
+<!-- ============ Cart with Items ============ -->
+<sc-if value="{{hasItems}}" hint-placeholder-val="{{ false }}">
+<main class="mk-cart-screen">
+<div class="mk-cart-header">
+<h1 class="mk-cart-title">Your cart</h1>
+<p class="mk-cart-sub">{{cartCount}} item{{cartCount === 1 ? '' : 's'}} · {{cartTotal}} subtotal</p>
+</div>
+<ul class="mk-cart-list">
+<sc-for list="{{cartLines}}" as="l" hint-placeholder-count="3">
+<li class="mk-cart-item">
+<img src="{{l.img}}" alt="{{l.name}}" class="mk-cart-item-img">
+<div class="mk-cart-item-info">
+<span class="mk-cart-item-name">{{l.name}}</span>
+<span class="mk-cart-item-detail">{{l.detail}}</span>
+<div class="mk-cart-item-controls">
+<div class="mk-cart-qty-group" role="group" aria-label="{{l.group}}">
+<button type="button" aria-label="{{l.decLabel}}" onClick="{{l.dec}}" class="mk-cart-qty-btn">−</button>
+<span class="mk-cart-qty-val">{{l.qty}}</span>
+<button type="button" aria-label="{{l.incLabel}}" onClick="{{l.inc}}" class="mk-cart-qty-btn">+</button>
+</div>
+<span class="mk-cart-item-total">{{l.lineTotal}}</span>
+</div>
+</div>
+<button type="button" onClick="{{l.removeFromCart}}" class="mk-cart-item-remove" aria-label="{{l.removeLabel}}">Remove</button>
+</li>
+</sc-for>
+</ul>
+<div class="mk-cart-summary mk-cart-footer-pad">
+<form onSubmit="{{applyCode}}" class="mk-cart-promo" novalidate="">
+<label class="mk-cart-promo-label" for="mk-cart-code">Promo code</label>
+<input id="mk-cart-code" type="text" autocomplete="off" placeholder="Promo code (try GLOW10)" class="mk-cart-promo-input">
+<button type="submit" class="mk-cart-promo-btn">Apply</button>
+</form>
+<p class="mk-cart-code-msg" role="status" style="color:{{codeMsgColor}}">{{codeMsg}}</p>
+<div class="mk-cart-row"><span class="mk-cart-label">Subtotal</span><span class="mk-cart-value">{{cartSubtotal}}</span></div>
+<sc-if value="{{hasDiscount}}" hint-placeholder-val="{{ false }}">
+<div class="mk-cart-row"><span class="mk-cart-label" style="display:flex;align-items:center;gap:8px">{{discountLabel}}<button type="button" onClick="{{removeCode}}" style="font:inherit;font-size:13px;min-height:32px;padding:0;border:0;background:transparent;color:#5C4650;text-decoration:underline;cursor:pointer">Remove</button></span><strong class="mk-cart-discount">{{discountText}}</strong></div>
+</sc-if>
+<div class="mk-cart-delivery"><span class="mk-cart-delivery-label">Delivery</span><span style="font-weight:600;color:#24121A">{{cartDeliveryLine}}</span><button type="button" onClick="{{openPin}}" class="mk-cart-change-area">Change area</button></div>
+<div class="mk-cart-row mk-cart-total"><span class="mk-cart-label">Total</span><strong class="mk-cart-value">{{cartGrandTotal}}</strong></div>
+<button type="button" onClick="{{goCheckout}}" class="mk-cart-checkout mk-btn-hover">Go to checkout</button>
+<p class="mk-cart-payment-note">MTN MoMo or Airtel Money · No account needed</p>
+</div>
+</main>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"$preview":{"width":1440,"height":1750}}'>
+var rwf=function(n){return 'RWF '+n.toLocaleString('en-US');};
+var readLS=function(k,fallback){try{var raw=window.localStorage.getItem(k);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}};
+var writeLS=function(k,val){try{window.localStorage.setItem(k,JSON.stringify(val));}catch(e){}};
+var CODES={GLOW10:{pct:10,min:30000,label:'GLOW10: 10% off full-price items'},NOV26:{ended:'NOV26 ended on 25 November.'}};
+var P=[{id:'lip',name:'Lip Hue',brand:'BeautyBOX',price:10200,cat:'makeup',img:'./assets/44ad34b54fca5000951be318e3be9e6f.jpg',bg:'#E2D7EF',shades:['#C98A3F','#8A4A22','#5E1A2B','#E8CF9A'],shadeNames:['Honey','Auburn','Burgundy','Blonde'],shadeNotes:['Warm golden','Rich terracotta','Deep wine','Soft champagne'],size:'5 ml'}, {id:'serum',name:'Glow C Serum',brand:'Pure Zen',price:18000,cat:'skin',img:'./assets/6404b84357cdbc0823ce8aae0b6a3566.jpg',bg:'#F8DCCB',size:'30 ml'}, {id:'shea',name:'Whipped Shea Body Butter',brand:'Kigali Naturals',price:9500,cat:'body',img:'./assets/1d75b9f44fade8ae1bd712a1058f108b.jpg',bg:'#F8DCCB',size:'200 ml'}, {id:'cleanser',name:'Pure Zen Cleanser',brand:'Pure Zen',price:15000,cat:'skin',img:'./assets/0817fc93a532dd2d443ead406c3eb204.jpg',bg:'#CDEBDC',size:'150 ml'}, {id:'perfume',name:'Kigali Nights EDP',brand:'BeautyBOX',price:25000,cat:'fragrance',img:'./assets/db8fcf4dab169a2849b60a72ba4d6d1e.jpg',bg:'#F3E8E3',size:'50 ml'}];
+class Component extends DCLogic {
+constructor(props){super(props);var savedCart=readLS('bb_cart_v1',{});var savedPin=readLS('bb_pin_v1',{zoneId:'kimihurura',street:''});this.state={cart:savedCart,zoneId:savedPin.zoneId||'kimihurura',street:savedPin.street||'',code:null,codeErr:'',codeMsg:'',codeMsgColor:'#5C4650'};}
+add(p,key,delta){var qty=Object.assign({},this.state.cart),k=key||p.id,d=delta||1;var next=Math.max(0,(qty[k]||0)+d);if(next===0)delete qty[k];else qty[k]=next;writeLS('bb_cart_v1',qty);this.setState({cart:qty});}
+removeFromCart(key){var qty=Object.assign({},this.state.cart);delete qty[key];writeLS('bb_cart_v1',qty);this.setState({cart:qty});}
+setZone(zoneId,street){var s=street!==undefined?street:this.state.street;writeLS('bb_pin_v1',{zoneId:zoneId,street:s});this.setState({zoneId:zoneId,street:s});}
+openPin(){this.setState({pinOpen:true});}
+closePin(){this.setState({pinOpen:false});}
+goBack(e){if(e&&e.preventDefault)e.preventDefault();window.location.href='./Marketplace.dc.html';}
+goCheckout(e){if(e&&e.preventDefault)e.preventDefault();window.location.href='./Checkout.dc.html';}
+applyCode(e){if(e&&e.preventDefault)e.preventDefault();var inp=document.getElementById('mk-cart-code'),v=((inp&&inp.value)||'').trim().toUpperCase();if(!v){this.setState({codeErr:'Type a promo code first.'});return;}var c=CODES[v];if(!c){this.setState({codeErr:"We don't recognise "+v+". Check the spelling."});return;}if(c.ended){this.setState({codeErr:c.ended});return;}if(inp)inp.value='';this.setState({code:v,codeErr:'',codeMsg:c.label+' applied.',codeMsgColor:'#1E6B45'});}
+removeCode(){this.setState({code:null,codeErr:'',codeMsg:'',codeMsgColor:'#5C4650'});}
+renderVals(){var st=this.state;var cartLines=[];var count=0;var subtotal=0;var keys=Object.keys(st.cart);for(var i=0;i<keys.length;i++){var key=keys[i];var n=st.cart[key];var parts=key.split(':');if(parts[0]==='build'){cartLines.push({name:'Your BeautyBOX',detail:'Custom beauty box',img:'./assets/a2214adeaa23fb774ec8df21fa6fb167.jpg',bg:'#F4D4CF',qty:n,lineTotal:rwf(35000*n),group:'Quantity of Your BeautyBOX',decLabel:'Remove one Your BeautyBOX',incLabel:'Add one more Your BeautyBOX',dec:function(){},inc:function(){},removeLabel:'Remove Your BeautyBOX from cart',removeFromCart:function(){}});count+=n;subtotal+=35000*n;continue;}var p=P.filter(function(pp){return pp.id===parts[0];})[0];if(!p){continue;}var detail=parts.length===3?'Shade: '+p.shadeNames[+parts[1]]:(parts.length===2?'Size: '+p.size:'');var unit=p.price;cartLines.push({name:p.name,detail:detail+' · '+rwf(unit)+(p.pct>0?' (offer)':''),img:p.img,bg:p.bg,qty:n,lineTotal:rwf(unit*n),group:'Quantity of '+p.name,decLabel:n===1?'Remove '+p.name+' from cart':'Remove one '+p.name,incLabel:'Add one more '+p.name,dec:function(){},inc:function(){},removeLabel:'Remove '+p.name+' from cart',removeFromCart:function(){}});count+=n;subtotal+=unit*n;}var discount=0;var codeLabel='';var discountText='';var codeMsg=st.codeMsg;var codeMsgColor=st.codeMsgColor;var hasDiscount=false;if(st.code){var c=CODES[st.code];if(c&&!c.ended&&subtotal>=c.min){discount=Math.round(eligible*c.pct/100/100)*100;codeLabel='Code '+st.code;discountText='−'+rwf(discount);hasDiscount=true;}}var total=subtotal-discount;var feeNum=1500;var pinSet=!!st.zoneId;var zoneName=st.zoneId==='kimihurura'?'Kimihurura':(st.zoneId==='cbd'?'Kigali CBD':st.zoneId);var deliveryLine=pinSet?zoneName+' · '+rwf(feeNum):'Select area at checkout';var grandTotal=total+feeNum;return{cartCount:count,cartTotal:rwf(subtotal),cartSubtotal:rwf(subtotal),cartDeliveryLine:deliveryLine,cartGrandTotal:rwf(grandTotal),cartLabel:count?'Cart, '+count+(count===1?' item, ':' items, ')+rwf(subtotal):'Cart, empty',hasItems:count>0,cartEmpty:count===0,cartLines:cartLines,hasDiscount:hasDiscount,discountLabel:codeLabel,discountText:discountText,codeMsg:codeMsg,codeMsgColor:codeMsgColor,applyCode:this.applyCode.bind(this),removeCode:this.removeCode.bind(this),openPin:this.openPin.bind(this),goBack:this.goBack.bind(this),goCheckout:this.goCheckout.bind(this)};}
+}
+</script>
+</body>
+</html>

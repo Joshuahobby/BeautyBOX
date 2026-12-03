@@ -28,6 +28,7 @@ import * as order from "@/app/api/v1/orders/[orderId]/route";
 import * as cancellation from "@/app/api/v1/orders/[orderId]/cancellation-requests/route";
 import * as ownerLink from "@/app/api/v1/orders/[orderId]/access-link/route";
 import * as exchange from "@/app/api/v1/order-access/exchange/route";
+import * as lookup from "@/app/api/v1/order-access/lookup/route";
 import * as guestOperation from "@/app/api/v1/operations/[operationId]/route";
 import * as places from "@/app/api/v1/places/route";
 import * as place from "@/app/api/v1/places/[placeId]/route";
@@ -404,6 +405,20 @@ describe("API contract conformance (v1.1)", () => {
       params: { orderId },
     });
     expect(viewed.body.state).toBe("PAID");
+    const orderReference = String(viewed.body.reference);
+    await call(lookup.POST, "POST", "/order-access/lookup", {
+      status: 422,
+      body: { reference: "BAD-REF", phone: "+250788555111" },
+    });
+    const readyLookup = await call(lookup.POST, "POST", "/order-access/lookup", {
+      cookies,
+      body: { reference: orderReference, phone: "+250788555111" },
+    });
+    expect(readyLookup.body).toEqual({ status: "READY", orderId });
+    const anonLookup = await call(lookup.POST, "POST", "/order-access/lookup", {
+      body: { reference: orderReference, phone: "+250788555111" },
+    });
+    expect(anonLookup.body).toEqual({ status: "LINK_SENT_IF_MATCH" });
     const link = await call(
       ownerLink.POST,
       "POST",

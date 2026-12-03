@@ -1,5 +1,6 @@
 .layout {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
 }
 
@@ -11,10 +12,10 @@
 
 .steps {
   list-style: none;
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-1);
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
   counter-reset: step;
 }
@@ -41,11 +42,11 @@
 
 .stepCurrent {
   color: var(--color-text);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .stepCurrent::before {
-  background: var(--color-text);
+  background: var(--color-primary);
 }
 
 .form {
@@ -53,13 +54,174 @@
   gap: var(--space-4);
 }
 
-.panel {
+.sheetCard {
   background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  padding: clamp(16px, 3vw, 24px);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.stepTitle {
+  font-family: var(--font-editorial), Georgia, serif;
+  font-size: clamp(26px, 2.6vw, 34px);
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.panel {
+  background: var(--color-canvas);
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-panel);
   padding: var(--space-4);
   display: grid;
   gap: var(--space-3);
+}
+
+/* ============ Kigali Delivery Zone Picker ============ */
+.zoneSheet {
+  background: var(--color-canvas);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zoneSheetHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.zoneSheetTitle {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.zoneDispatchTag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.zoneMap {
+  position: relative;
+  width: 100%;
+  height: 192px;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f3e8e3;
+}
+
+.zoneMapSvg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.zoneMapPin {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+.zoneMapPinDot {
+  min-width: 34px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 2px solid var(--color-primary);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(36, 18, 26, 0.18);
+}
+
+.zoneMapPinActive .zoneMapPinDot {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+  border-color: var(--color-surface);
+  box-shadow: 0 2px 10px rgba(61, 15, 37, 0.42);
+}
+
+.pinCbd {
+  left: 22%;
+  top: 52%;
+}
+.pinKimihurura {
+  left: 44%;
+  top: 48%;
+}
+.pinKacyiru {
+  left: 38%;
+  top: 26%;
+}
+.pinNyarutarama {
+  left: 60%;
+  top: 26%;
+}
+.pinRemera {
+  left: 74%;
+  top: 46%;
+}
+.pinKicukiro {
+  left: 62%;
+  top: 76%;
+}
+
+.zoneChipList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.zoneChipBtn {
+  min-height: var(--control-min-hit-target);
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.5px solid #d9c6be;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.zoneChipBtnActive {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+  border-color: var(--color-primary);
+}
+
+.zoneChipFee {
+  font-variant-numeric: tabular-nums;
 }
 
 .places {
@@ -94,7 +256,7 @@
     linear-gradient(var(--color-rule) 1px, transparent 1px) 0 0 / 32px 32px,
     linear-gradient(90deg, var(--color-rule) 1px, transparent 1px) 0 0 / 32px
       32px,
-    var(--color-canvas);
+    var(--color-surface);
   overflow: hidden;
 }
 
@@ -104,7 +266,6 @@
   color: var(--color-accent-text);
 }
 
-/* Preview pin at the map centre (was an inline style; DR-039). */
 .pinCentered {
   left: 50%;
   top: 50%;
@@ -112,16 +273,6 @@
 
 .pin svg {
   fill: var(--color-accent);
-}
-
-.origin {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--color-primary);
-  border: 2px solid var(--color-surface);
 }
 
 .nudge {
@@ -133,6 +284,8 @@
 }
 
 .nudge button {
+  min-width: 48px;
+  min-height: 48px;
   border: 1px solid var(--color-input-border);
   border-radius: var(--radius-control);
   background: var(--color-surface);
@@ -154,14 +307,20 @@
 }
 
 .methods legend {
-  font-weight: 500;
+  font-weight: 700;
   margin-bottom: var(--space-3);
 }
 
 .methodGrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 380px) {
+  .methodGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .method {
@@ -180,52 +339,137 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: 8px;
   min-height: var(--control-primary-height);
-  border: 1px solid var(--color-input-border);
-  border-radius: var(--radius-control);
+  border: 1.5px solid #d9c6be;
+  border-radius: 999px;
   background: var(--color-surface);
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 700;
   cursor: pointer;
   text-align: center;
-  padding: 0 var(--space-3);
+  padding: 0 12px;
+}
+
+.methodDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: none;
+  background: #ffcc00;
+}
+
+.methodDot[data-method="AIRTEL_RWA"] {
+  background: #e2001a;
 }
 
 .method input:checked + .methodLabel {
   border: 2px solid var(--color-text);
-  background: var(--color-canvas);
-  font-weight: 600;
+  background: #fbf3f0;
 }
 
 .method input:focus-visible + .methodLabel {
-  outline: var(--control-focus-width) solid var(--color-text);
-  outline-offset: var(--control-focus-gap);
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 .summary {
   background: var(--color-surface);
   border: 1px solid var(--color-rule);
-  border-radius: var(--radius-panel);
-  padding: var(--space-5);
+  border-radius: 12px;
+  padding: clamp(16px, 3vw, 24px);
   display: grid;
-  gap: var(--space-3);
+  gap: 12px;
   align-self: start;
+}
+
+.summaryHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .summaryLines {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.summaryItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f3e8e3;
+  font-size: 14px;
+}
+
+.summaryItem:last-child {
+  border-bottom: 0;
+}
+
+.summaryThumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f3e8e3;
+}
+
+.summaryThumb > * {
+  width: 48px;
+  height: 48px;
+}
+
+.summaryThumb img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+}
+
+.summaryThumb p {
+  display: none;
+}
+
+.summaryItemBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summaryItemName {
+  font-weight: 700;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.summaryItemMeta {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.summaryTotals {
+  border-top: 1px solid var(--color-rule);
+  padding-top: 10px;
   display: grid;
-  gap: var(--space-2);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
+  gap: 6px;
+}
+
+.summaryPayNote {
+  font-size: 13px;
+  color: var(--color-muted);
+  text-align: center;
 }
 
 .row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: 4px var(--space-3);
 }
 
 .totalRow {
@@ -239,6 +483,12 @@
 .payBar {
   display: grid;
   gap: var(--space-3);
+}
+
+.payNote {
+  font-size: 13px;
+  color: var(--color-muted);
+  text-align: center;
 }
 
 .errorSummary {
@@ -255,8 +505,11 @@
 }
 
 .errorSummary a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
   color: var(--color-danger-text);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .demoHint {
@@ -271,7 +524,7 @@
 
 @media (min-width: 1024px) {
   .layout {
-    grid-template-columns: 60fr 40fr;
+    grid-template-columns: minmax(0, 60fr) minmax(0, 40fr);
     gap: var(--space-6);
     align-items: start;
   }
@@ -279,18 +532,6 @@
     position: sticky;
     top: calc(var(--header-height) + var(--space-4));
   }
-}
-
-.main h1 {
-  letter-spacing: -0.035em;
-}
-.panel {
-  background: var(--color-canvas);
-  border-radius: 6px;
-}
-.summary {
-  background: var(--color-canvas);
-  border-radius: 6px;
 }
 
 .googleAttribution {
@@ -307,15 +548,18 @@
   border-block: 1px solid var(--color-rule);
   padding-block: 12px;
 }
+
 .manualLocation summary {
   cursor: pointer;
   min-height: 44px;
   padding-block: 12px;
   font-weight: 600;
 }
+
 .manualLocation > div {
   padding-block: 16px;
 }
+
 .streetMap {
   display: block;
   width: 100%;
@@ -323,6 +567,7 @@
   border: 1px solid var(--color-rule);
   border-radius: 6px;
 }
+
 .destinationDetails {
   overflow-wrap: anywhere;
 }

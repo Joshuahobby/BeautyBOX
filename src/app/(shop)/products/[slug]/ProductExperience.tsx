@@ -1,37 +1,189 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ChevronDown, Truck } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, MapPin } from "lucide-react";
 import { ProductGallery } from "@/components/commerce/ProductGallery";
+import { ProductGrid } from "@/components/commerce/ProductCard";
 import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
+import { Money } from "@/components/ui/Money";
+import {
+  KIGALI_ZONES,
+  readSavedZone,
+  writeSavedZone,
+  type KigaliZoneId,
+} from "@/lib/kigali-zones";
+import { prefersReducedMotion } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
-import { ProductPurchase } from "./ProductPurchase";
+import { formatRwf } from "@/modules/shared/money";
+import {
+  ProductPurchase,
+  swatchToneFor,
+  variantLabel,
+} from "./ProductPurchase";
 import styles from "./product.module.css";
 
-export function ProductExperience({ product }: { product: PublicProduct }) {
+export function ProductExperience({
+  product,
+  related = [],
+}: {
+  product: PublicProduct;
+  related?: PublicProduct[];
+}) {
+  const single = product.variants.length === 1;
   const [variantId, setVariantId] = useState<string | null>(
-    product.variants.length === 1 ? product.variants[0]!.id : null,
+    single ? product.variants[0]!.id : null,
   );
+  const [selectedZoneId, setSelectedZoneId] = useState<KigaliZoneId>(() => {
+    const saved = readSavedZone();
+    return saved?.zoneId ?? "kimihurura";
+  });
+  const [zoneAnnouncement, setZoneAnnouncement] = useState("");
+  const [openAccordion, setOpenAccordion] = useState<number | null>(0);
+  const [stickyVisible, setStickyVisible] = useState(false);
+  const accBaseId = useId();
+
   const available = product.variants.some((v) => v.isAvailable);
-  return (
-    <>
-      <div className={styles.layout}>
-        <ProductGallery product={product} variantId={variantId} />
-        <div className={styles.productInfo}>
-          <div className="stack-2">
+  const selectedVariant =
+    product.variants.find((v) => v.id === variantId) ?? null;
+  const isShade = product.optionLabel?.toLowerCase() === "shade";
+  const selectedLabel =
+    !single && selectedVariant
+      ? variantLabel(selectedVariant.attributes)
+      : null;
+  const swatchTone =
+    isShade && selectedLabel ? swatchToneFor(selectedLabel) : null;
+
+  const activeZone =
+    KIGALI_ZONES.find((z) => z.id === selectedZoneId) ?? KIGALI_ZONES[0]!;
+  const activePriceRwf =
+    selectedVariant?.priceRwf ??
+    Math.min(...product.variants.map((v) => v.priceRwf));
+
+  useEffect(() => {
+    const onScroll = () => {
+      const box = document.getElementById("pdp-buy-box");
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      setStickyVisible(rect.bottom < 72);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  function pickZone(id: KigaliZoneId) {
+    setSelectedZoneId(id);
+    const current = readSavedZone();
+    writeSavedZone({ zoneId: id, landmark: current?.landmark });
+    const found = KIGALI_ZONES.find((z) => z.id === id);
+    if (found) {
+      setZoneAnnouncement(
+        `Delivery area set to ${found.name}. Straight-line band ${found.bandLabel}, ${formatRwf(found.bandFeeRwf)}.`,
+      );
+    }
+  }
+
+  function toggleAccordion(idx: number) {
+    setOpenAccordion((current) => (current === idx ? null : idx));
+  }
+
+  const accordions = [
+    {
+      title: "Product details & what you’ll receive",
+      content: (
+        <div className="stack-3">
+          <p>{product.description}</p>
+          <p className="label-text muted">
+            <strong>What you’ll receive:</strong> 1 × {product.title}
+            {product.packSize ? `, ${product.packSize}` : ""}
+            {product.optionLabel
+              ? `, in your chosen ${product.optionLabel.toLowerCase()}`
+              : ""}
+            .
+          </p>
+        </div>
+      ),
+    },
+    {
+      title: "Pack size & options",
+      content: (
+        <div className="stack-2">
+          <p>
+            <strong>Pack size:</strong>{" "}
+            {product.packSize ?? "Standard shelf pack"}
+          </p>
+          {product.variants.length > 1 ? (
             <p className="label-text muted">
-              {product.brand} / {product.categoryTitle}
+              {product.variants.filter((v) => v.isAvailable).length} of{" "}
+              {product.variants.length}{" "}
+              {(product.optionLabel ?? "option").toLowerCase()} choices
+              currently in Kigali stock.
             </p>
+          ) : (
+            <p className="label-text muted">
+              Single option · SKU {product.variants[0]?.sku}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "Kigali delivery, MoMo payment & returns",
+      content: (
+        <div className="stack-3">
+          <p>
+            Dispatched from our Kigali shop at Silverback Mall, Kicukiro.
+            Confirm your delivery location at checkout to review your exact
+            delivery fee and total before approving MTN MoMo or Airtel Money on
+            your phone. No account is needed.
+          </p>
+          <div className={styles.accordionLinks}>
+            <Link href="/help/delivery-returns">
+              <span>Delivery &amp; 7-day unopened returns</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </Link>
+            <Link href="/help">
+              <span>Need help choosing?</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className={stickyVisible && available ? styles.withStickyPad : undefined}>
+      <div className={styles.layout}>
+        <ProductGallery
+          product={product}
+          variantId={variantId}
+          selectedLabel={selectedLabel}
+          swatchTone={swatchTone}
+        />
+
+        <div className={styles.productInfo}>
+          <div className={styles.headerMeta}>
+            <Link
+              href={"/shop?brand=" + encodeURIComponent(product.brand)}
+              className={styles.brandLink}
+            >
+              {product.brand} · {product.categoryTitle}
+            </Link>
             <h1 className={styles.title}>{product.title}</h1>
             {product.packSize ? (
-              <p className="label-text">{product.packSize}</p>
+              <p className={styles.subtitle}>{product.packSize}</p>
             ) : null}
           </div>
+
           {available ? (
-            <ProductPurchase product={product} onVariantChange={setVariantId} />
+            <ProductPurchase
+              product={product}
+              variantId={variantId}
+              onVariantChange={setVariantId}
+            />
           ) : (
             <div className="stack-4">
               <Notice title={messages.product.outOfStock}>
@@ -47,18 +199,108 @@ export function ProductExperience({ product }: { product: PublicProduct }) {
               </ButtonLink>
             </div>
           )}
-          <div className={styles.deliveryHelp}>
-            <p>
-              <Truck size={18} aria-hidden="true" />
-              Delivery calculated after you confirm your location.
+
+          <section
+            aria-labelledby={`${accBaseId}-zone-heading`}
+            className={styles.zoneCard}
+          >
+            <div className={styles.zoneCardHead}>
+              <div className={styles.zoneHeadline}>
+                <MapPin size={18} aria-hidden="true" />
+                <h2 id={`${accBaseId}-zone-heading`}>
+                  Kigali delivery: {activeZone.name} ·{" "}
+                  {formatRwf(activeZone.bandFeeRwf)}
+                </h2>
+              </div>
+              <span className={styles.zoneBandTag}>
+                Band {activeZone.bandLabel}
+              </span>
+            </div>
+
+            <div
+              className={styles.zoneChips}
+              role="group"
+              aria-label="Kigali delivery area guide"
+            >
+              {KIGALI_ZONES.map((z) => {
+                const on = z.id === selectedZoneId;
+                return (
+                  <button
+                    key={z.id}
+                    type="button"
+                    aria-pressed={on}
+                    className={
+                      styles.zoneChip + (on ? " " + styles.zoneChipActive : "")
+                    }
+                    onClick={() => pickZone(z.id)}
+                  >
+                    {z.name} · {formatRwf(z.bandFeeRwf)}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className={styles.zoneNote}>
+              Delivered within 3 hours in Kigali from Silverback Mall. Exact
+              delivery fee is confirmed at checkout before you pay · No account
+              needed.
             </p>
-            <Link href="/help/delivery-returns">
-              Delivery & returns <ArrowRight size={16} aria-hidden="true" />
-            </Link>
-            <Link href="/help">
-              Need help choosing? <ArrowRight size={16} aria-hidden="true" />
-            </Link>
+            <div className={styles.zoneLinks}>
+              <Link href="/help/delivery-returns">
+                <span>Delivery zones &amp; returns</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </Link>
+              <Link href="/help">
+                <span>Questions &amp; support</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
+            <p className="visually-hidden" role="status" aria-live="polite">
+              {zoneAnnouncement}
+            </p>
+          </section>
+
+          <div className={styles.accordionGroup}>
+            {accordions.map((item, idx) => {
+              const isOpen = openAccordion === idx;
+              const panelId = `${accBaseId}-panel-${idx}`;
+              const btnId = `${accBaseId}-btn-${idx}`;
+              return (
+                <div key={item.title} className={styles.accordionItem}>
+                  <h3 className={styles.accordionHeading}>
+                    <button
+                      id={btnId}
+                      type="button"
+                      className={styles.accordionTrigger}
+                      aria-expanded={isOpen}
+                      aria-controls={panelId}
+                      onClick={() => toggleAccordion(idx)}
+                    >
+                      <span>{item.title}</span>
+                      <ChevronDown
+                        size={18}
+                        aria-hidden="true"
+                        className={
+                          styles.accordionIcon +
+                          (isOpen ? " " + styles.accordionIconOpen : "")
+                        }
+                      />
+                    </button>
+                  </h3>
+                  <div
+                    id={panelId}
+                    role="region"
+                    aria-labelledby={btnId}
+                    hidden={!isOpen}
+                    className={styles.accordionBody}
+                  >
+                    {item.content}
+                  </div>
+                </div>
+              );
+            })}
           </div>
+
           {product.isDemo ? (
             <p className={styles.demoNote} role="note">
               {messages.demo.productNotice}
@@ -66,38 +308,63 @@ export function ProductExperience({ product }: { product: PublicProduct }) {
           ) : null}
         </div>
       </div>
-      <div className={styles.productDetails}>
-        <section aria-labelledby="receive-heading">
-          <h2 id="receive-heading">What you’ll receive</h2>
-          <p>
-            1 × {product.title}
-            {product.packSize ? ", " + product.packSize : ""}
-            {product.optionLabel
-              ? ", in your chosen " + product.optionLabel.toLowerCase()
-              : ""}
-            .
-          </p>
-        </section>
-        <div>
-          <details className={styles.details} open>
-            <summary>
-              Product details
-              <ChevronDown size={18} aria-hidden="true" />
-            </summary>
-            <p>{product.description}</p>
-          </details>
-          <details className={styles.details}>
-            <summary>Delivery & returns</summary>
-            <p>
-              Confirm your location at checkout to review the delivery fee and
-              final total.
-            </p>
-            <Link href="/help/delivery-returns">
-              Read delivery and returns information
+
+      {related.length > 0 ? (
+        <section
+          aria-labelledby={`${accBaseId}-related`}
+          className={styles.relatedSection}
+        >
+          <div className={styles.relatedHead}>
+            <div>
+              <h2 id={`${accBaseId}-related`} className={styles.relatedTitle}>
+                More from {product.categoryTitle}
+              </h2>
+              <p className="muted">
+                Available in our Kigali shop right now.
+              </p>
+            </div>
+            <Link
+              href={
+                "/shop?category=" + encodeURIComponent(product.categorySlug)
+              }
+              className={styles.seeAllLink}
+            >
+              <span>See all {product.categoryTitle}</span>
+              <ArrowUpRight size={16} aria-hidden="true" />
             </Link>
-          </details>
+          </div>
+          <ProductGrid
+            products={related}
+            label={"More from " + product.categoryTitle}
+          />
+        </section>
+      ) : null}
+
+      {stickyVisible && available ? (
+        <div className={styles.stickyBar} role="region" aria-label="Quick purchase bar">
+          <div className={styles.stickyMeta}>
+            <span className={styles.stickyTitle}>{product.title}</span>
+            <span className={styles.stickyPrice}>
+              <Money amount={activePriceRwf} />
+              {selectedLabel ? ` · ${selectedLabel}` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            className={styles.stickyButton}
+            onClick={() => {
+              const box = document.getElementById("pdp-buy-box");
+              box?.scrollIntoView({
+                behavior: prefersReducedMotion() ? "auto" : "smooth",
+                block: "center",
+              });
+              box?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+            }}
+          >
+            {!single && !selectedVariant ? "Select option" : "Buy options"}
+          </button>
         </div>
-      </div>
-    </>
+      ) : null}
+    </div>
   );
 }

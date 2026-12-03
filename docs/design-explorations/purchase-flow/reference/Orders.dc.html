@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FCF6F1">
+<title>Orders — BeautyBOX Kigali</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700;6..96,800&amp;family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&amp;family=Inter:wght@700&amp;display=swap">
+<style>
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{margin:0;background:#FCF6F1;color:#24121A;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:contain}
+a{color:#24121A;text-decoration:none}
+*{box-sizing:border-box}
+input,textarea,select{font-size:16px}
+button,a,[role="button"],[role="tab"],[role="radio"]{touch-action:manipulation}
+button,[role="button"],[role="tab"],[role="radio"]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-press{transition:transform 130ms var(--ease-out),background-color 140ms var(--ease-out),border-color 140ms var(--ease-out)}
+.mk-press:active{transform:scale(0.97)}
+@media (hover:hover) and (pointer:fine){
+  .mk-btn-hover:hover{opacity:0.92}
+}
+@media (prefers-reduced-motion:reduce){
+  .mk-press,.mk-orders-enter{animation:none !important;transition:none !important}
+}
+header.mk-header{position:sticky;top:0;z-index:30;padding-top:env(safe-area-inset-top,0px);transition:box-shadow 200ms var(--ease-out)}
+header.mk-header.mk-stuck{box-shadow:0 6px 18px rgba(36,18,26,0.10)}
+/* ============ Orders Screen ============ */
+.mk-orders-screen{background:#FCF6F1;min-height:100dvh}
+.mk-orders-header{background:#FFFFFF;border-bottom:1px solid #EADBD4;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-orders-title{margin:0 0 8px;font-family:'Bodoni+Moda',Georgia,serif;font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-0.02em;color:#24121A}
+.mk-orders-sub{margin:0;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-orders-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:clamp(40px,6vw,80px) clamp(16px,3vw,40px)}
+.mk-orders-empty-title{margin:0;font-size:19px;font-weight:600;color:#24121A}
+.mk-orders-empty-desc{margin:0;font-size:15px;line-height:1.6;color:#5C4650}
+.mk-orders-list{list-style:none;margin:0;padding:0}
+.mk-orders-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px);margin-bottom:clamp(16px,3vw,24px)}
+.mk-orders-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.mk-orders-card-id{font-size:14px;font-weight:700;color:#24121A}
+.mk-orders-card-status{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px}
+.mk-orders-card-status.paid{background:#EEF6F1;color:#1E6B45}
+.mk-orders-card-status.packed{background:#FBEDE8;color:#3D0F25}
+.mk-orders-card-status.shipped{background:#F3E8E3;color:#B8323A}
+.mk-orders-card-status.delivered{background:#EAF3EC;color:#1E6B45}
+.mk-orders-card-date{font-size:13px;color:#7A6870}
+.mk-orders-card-items{display:flex;gap:10px;margin-bottom:10px}
+.mk-orders-card-item-img{flex:none;width:44px;height:44px;border-radius:8px;background:#F3E8E3;object-fit:cover;overflow:hidden}
+.mk-orders-card-item-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mk-orders-card-item-name{font-size:14px;font-weight:600;color:#24121A}
+.mk-orders-card-item-qty{font-size:13px;color:#5C4650}
+.mk-orders-card-total{display:flex;justify-content:space-between;font-size:15px;font-weight:700;color:#24121A;margin-bottom:10px}
+.mk-orders-card-actions{display:flex;gap:8px}
+.mk-orders-card-actions a,.mk-orders-card-actions button{flex:1;min-height:44px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;border-radius:8px}
+.mk-orders-card-actions a.track{background:#3D0F25;color:#FCF6F1;text-decoration:none}
+.mk-orders-card-actions button.reorder{border:1.5px solid #24121A;background:#FFFFFF;color:#24121A;cursor:pointer}
+.mk-orders-card-actions button.reorder:hover{background:#FBF3F0}
+.mk-orders-footer-pad{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+.mk-orders-sr-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</helmet>
+<div style="width:100%;min-height:100dvh;background:#FCF6F1;color:#24121A;font-family:'DM Sans',system-ui,sans-serif">
+<header class="mk-header" style="background:#FFFFFF;border-bottom:1px solid #EADBD4;display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+<button type="button" onClick="{{goBack}}" aria-label="Back" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:#FCF6F1;color:#24121A;font-size:22px;cursor:pointer">←</button>
+<h1 style="margin:0;font-size:20px;font-weight:700;flex:1">Orders</h1>
+<button type="button" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:transparent;color:#24121A;font-size:14px;font-weight:700;cursor:pointer;visibility:hidden" aria-hidden="true"></button>
+</header>
+
+<!-- ============ Empty State ============ -->
+<sc-if value="{{orders.length === 0}}" hint-placeholder-val="{{ true }}">
+<div class="mk-orders-empty">
+<p class="mk-orders-empty-title">No orders yet</p>
+<p class="mk-orders-empty-desc">Your order history will appear here once you place your first order.</p>
+<button type="button" onClick="{{goShop}}" style="font:inherit;min-height:48px;padding:0 28px;border:0;background:#3D0F25;color:#FCF6F1;font-size:15px;font-weight:600;cursor:pointer">Start shopping</button>
+</div>
+</sc-if>
+
+<!-- ============ Orders List ============ -->
+<sc-if value="{{orders.length > 0}}" hint-placeholder-val="{{ false }}">
+<main class="mk-orders-screen">
+<div aria-live="polite" class="mk-orders-sr-live">{{trackAnnounce}}</div>
+<div class="mk-orders-header">
+<h1 class="mk-orders-title">Orders</h1>
+<p class="mk-orders-sub">Your order history from BeautyBOX Kigali.</p>
+</div>
+<ul class="mk-orders-list">
+<sc-for list="{{orders}}" as="o" hint-placeholder-count="5">
+<li class="mk-orders-card">
+<div class="mk-orders-card-head">
+<span class="mk-orders-card-id">#{{o.id}}</span>
+<span class="mk-orders-card-status {{o.status}}">{{o.statusLabel}}</span>
+<span class="mk-orders-card-date">{{o.date}}</span>
+</div>
+<div class="mk-orders-card-items">
+<sc-for list="{{o.items}}" as="item" hint-placeholder-count="2">
+<div class="mk-orders-card-item-img" style="background:{{item.bg}}">{{item.initial}}</div>
+<div class="mk-orders-card-item-info">
+<span class="mk-orders-card-item-name">{{item.name}}</span>
+<span class="mk-orders-card-item-qty">{{item.qty}} × {{rwf(item.price)}}</span>
+</div>
+</sc-for>
+</div>
+<div class="mk-orders-card-total"><span>Total</span><span>{{rwf(o.total)}}</span></div>
+<div class="mk-orders-card-actions">
+<a href="./Tracking.dc.html?order={{o.id}}&phone={{o.phone}}" class="mk-orders-card-actions track">Track</a>
+<button type="button" onClick="{{reorder}}" class="mk-orders-card-actions reorder" data-order="{{o.id}}">Reorder</button>
+</div>
+</li>
+</sc-for>
+</ul>
+<div class="mk-orders-footer-pad"></div>
+</main>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"$preview":{"width":1440,"height":1750}}'>
+var rwf=function(n){return 'RWF '+n.toLocaleString('en-US');};
+var readLS=function(k,fallback){try{var raw=window.localStorage.getItem(k);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}};
+var writeLS=function(k,val){try{window.localStorage.setItem(k,JSON.stringify(val));}catch(e){}};
+var STATUS_LABELS={paid:'Paid',packed:'Packed',shipped:'On the way',delivered:'Delivered'};
+var STATUS_COLORS={paid:'#EEF6F1',packed:'#FBEDE8',shipped:'#F3E8E3',delivered:'#EAF3EC'};
+class Component extends DCLogic {
+constructor(props){super(props);var savedOrders=readLS('bb_orders_v1',[]);this.state={orders:savedOrders||[],trackAnnounce:''};}
+goBack(e){if(e&&e.preventDefault)e.preventDefault();if(document.startViewTransition){document.startViewTransition(function(){window.location.href='./Marketplace.dc.html';});}else{window.location.href='./Marketplace.dc.html';}}
+goShop(e){if(e&&e.preventDefault)e.preventDefault();if(document.startViewTransition){document.startViewTransition(function(){window.location.href='./Marketplace.dc.html';});}else{window.location.href='./Marketplace.dc.html';}}
+reorder(e){var id=(e&&e.currentTarget&&e.currentTarget.getAttribute('data-order'))||'';var o=this.state.orders.find(function(x){return x.id===id;});if(!o)return;var qty={};o.items.forEach(function(it){qty[it.id]=(qty[it.id]||0)+it.qty;});writeLS('bb_cart_v1',qty);this.setState({cart:qty});window.location.href='./Cart.dc.html';}
+renderVals(){var st=this.state;return{orders:st.orders,trackAnnounce:st.trackAnnounce,rwf:rwf,goBack:this.goBack.bind(this),goShop:this.goShop.bind(this),reorder:this.reorder.bind(this)};}
+}
+</script>
+</body>
+</html>
