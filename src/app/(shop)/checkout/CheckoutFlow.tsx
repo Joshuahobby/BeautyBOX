@@ -162,19 +162,27 @@ export function CheckoutFlow({
   const payKey = useRef<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const goTo = useCallback((next: StepKey) => {
-    runViewTransition(() => {
-      setStep(next);
-      setProblem(null);
-    });
-    setStepAnnouncement(
+  const goTo = useCallback((next: StepKey, onReady?: () => void) => {
+    const announcement =
       next === "contact"
         ? `Step 1 of 3: ${messages.checkout.contactHeading}`
         : next === "delivery"
           ? `Step 2 of 3: ${messages.checkout.locationHeading}`
-          : `Step 3 of 3: ${messages.checkout.reviewHeading}`,
+          : `Step 3 of 3: ${messages.checkout.reviewHeading}`;
+    runViewTransition(
+      () => {
+        setStep(next);
+        setProblem(null);
+        setStepAnnouncement(announcement);
+      },
+      () => {
+        if (onReady) {
+          onReady();
+        } else {
+          headingRef.current?.focus();
+        }
+      },
     );
-    window.requestAnimationFrame(() => headingRef.current?.focus());
   }, []);
 
   const load = useCallback(async () => {
@@ -485,8 +493,7 @@ export function CheckoutFlow({
           message: f.message,
         }));
         setContactIssues(mapped);
-        goTo("contact");
-        focusFirstInvalid(mapped, summaryRef.current);
+        goTo("contact", () => focusFirstInvalid(mapped, summaryRef.current));
       } else {
         setProblem(problemFrom(e, "quote"));
       }

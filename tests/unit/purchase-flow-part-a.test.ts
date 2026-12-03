@@ -41,4 +41,42 @@ describe("purchase-flow Part A helpers", () => {
     });
     expect(called).toBe(1);
   });
+
+  it("defers afterCommit until an asynchronous startViewTransition callback commits", async () => {
+    const order: string[] = [];
+    const fakeDoc = {
+      startViewTransition(cb: () => void) {
+        order.push("scheduled");
+        setTimeout(cb, 0);
+        return {};
+      },
+    };
+    const prevDoc = globalThis.document;
+    try {
+      Object.defineProperty(globalThis, "document", {
+        value: fakeDoc,
+        configurable: true,
+      });
+      runViewTransition(
+        () => {
+          order.push("updated");
+        },
+        () => {
+          order.push("afterCommit");
+        },
+      );
+      expect(order).toEqual(["scheduled"]);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      expect(order).toEqual(["scheduled", "updated", "afterCommit"]);
+    } finally {
+      if (prevDoc === undefined) {
+        delete (globalThis as { document?: unknown }).document;
+      } else {
+        Object.defineProperty(globalThis, "document", {
+          value: prevDoc,
+          configurable: true,
+        });
+      }
+    }
+  });
 });

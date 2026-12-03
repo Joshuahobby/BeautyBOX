@@ -12,10 +12,24 @@ export function prefersReducedMotion(): boolean {
  * Progressive view transition wrapper (DR-091).
  * Runs synchronously without animation during SSR, when reduced motion is enabled,
  * or when `document.startViewTransition` is unsupported.
+ *
+ * When `afterCommit` is supplied, it runs after the DOM update has committed
+ * (immediately after `flushSync` inside `startViewTransition`, or on the next
+ * animation frame otherwise) so focus targets the newly rendered element.
  */
-export function runViewTransition(update: () => void): void {
-  if (typeof document === "undefined" || prefersReducedMotion()) {
+export function runViewTransition(
+  update: () => void,
+  afterCommit?: () => void,
+): void {
+  if (typeof document === "undefined") {
     update();
+    return;
+  }
+  if (prefersReducedMotion()) {
+    update();
+    if (afterCommit) {
+      window.requestAnimationFrame(afterCommit);
+    }
     return;
   }
   const doc = document as Document & {
@@ -24,10 +38,19 @@ export function runViewTransition(update: () => void): void {
   if (typeof doc.startViewTransition === "function") {
     try {
       doc.startViewTransition(() => {
+        let synced = false;
         try {
           flushSync(update);
+          synced = true;
         } catch {
           update();
+        }
+        if (afterCommit) {
+          if (synced) {
+            afterCommit();
+          } else {
+            window.requestAnimationFrame(afterCommit);
+          }
         }
       });
       return;
@@ -36,4 +59,7 @@ export function runViewTransition(update: () => void): void {
     }
   }
   update();
+  if (afterCommit) {
+    window.requestAnimationFrame(afterCommit);
+  }
 }

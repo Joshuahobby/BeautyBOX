@@ -230,9 +230,14 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
     .click();
   await expect(orderInput).toBeFocused();
   await expect(orderInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#lookup-reference-error")).toContainText(
+    /Order not found — check the order number format/,
+  );
   await expect(
-    page.getByText(/Order not found — check the order number format/).filter({ visible: true }),
-  ).toBeVisible();
+    page
+      .getByRole("status")
+      .filter({ hasText: /Order not found — check the order number format/ }),
+  ).toHaveCount(1);
 
   await orderInput.fill(orderRef!);
   await expect(orderInput).not.toHaveAttribute("aria-invalid", "true");
@@ -253,10 +258,16 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await strangerPage.goto(`/order-access?order=${orderRef!}`);
   await strangerPage
     .getByLabel("Phone you paid or ordered with")
+    .filter({ visible: true })
     .fill("0788 555 222");
-  await strangerPage.getByRole("button", { name: "Track order" }).click();
+  await strangerPage
+    .getByRole("button", { name: "Track order" })
+    .filter({ visible: true })
+    .click();
   await expect(
-    strangerPage.getByRole("heading", { name: "Check your e-mail" }),
+    strangerPage
+      .getByRole("heading", { name: "Check your e-mail" })
+      .filter({ visible: true }),
   ).toBeVisible();
   await expect(strangerPage.getByText("Keza Uwase")).toHaveCount(0);
   await otherCtx.close();

@@ -94,13 +94,14 @@ for (const width of WIDTHS) {
       fullPage: true,
     });
     await axe(page);
-    // Invalid submit: error summary takes focus and links to the fields.
+    // Invalid submit: error summary announces/links to the fields and focus moves to the first invalid field (DR-087).
     await page.getByRole("button", { name: "Continue to delivery" }).click();
     await expect(
       page
         .getByRole("alert")
         .filter({ hasText: "Check the highlighted details" }),
-    ).toBeFocused();
+    ).toBeVisible();
+    await expect(page.getByLabel("Recipient name")).toBeFocused();
     await axe(page);
     await page.getByLabel("Recipient name").fill("Demo Recipient");
     await page.getByLabel("Delivery phone").fill("0788 555 111");
