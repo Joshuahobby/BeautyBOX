@@ -29,7 +29,7 @@ async function expectMinHitTarget(locator: Locator, label: string) {
 
 async function expectZeroAxeViolations(page: Page) {
   const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(
     results.violations.map((v) => ({ id: v.id, impact: v.impact })),

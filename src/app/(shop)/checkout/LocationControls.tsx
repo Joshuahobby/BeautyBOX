@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { MapPin } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/TextField";
 import {
@@ -107,7 +108,7 @@ export function DeliveryZonePicker({
               onClick={() => onSelectZone(zone)}
             >
               <span className={styles.zoneMapPinDot} aria-hidden="true">
-                {zone.shortCode}
+                <MapPin size={15} aria-hidden="true" />
               </span>
             </button>
           );
