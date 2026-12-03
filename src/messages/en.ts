@@ -266,7 +266,6 @@ export const en = {
   },
   checkout: {
     steps: {
-      contact: "Contact",
       delivery: "Delivery",
       payment: "Payment",
       label: "Checkout progress",
@@ -274,7 +273,7 @@ export const en = {
       done: "completed",
     },
     errorSummary: "Check the highlighted details",
-    contactHeading: "Who is receiving?",
+    detailsHeading: "Your details",
     recipientName: "Recipient name",
     recipientPhone: "Delivery phone",
     recipientPhoneHelp: "Used to coordinate your delivery.",
@@ -284,10 +283,11 @@ export const en = {
     emailInvalid: "Enter an e-mail address where we can send your order link.",
     noAccount:
       "No account needed. Your paying number can be different from your delivery number.",
-    continueToDelivery: "Continue to delivery",
     nameRequired: "Enter the recipient's name.",
     phoneInvalid: "Enter a phone number we can use for delivery.",
     locationHeading: "Where should we deliver?",
+    locationSection: "Delivery location",
+    zonesHeading: "Or pick your area",
     searchPlace: "Search for a place",
     searchPlacePlaceholder: "Search address or landmark",
     placeResults: "Place results",
@@ -301,7 +301,6 @@ export const en = {
     locationUnavailable:
       "We couldn't get your location. You can place the delivery pin manually.",
     locating: "Finding your location",
-    pinHeading: "Delivery pin",
     pinHelp: "Adjust the pin to your entrance.",
     pinNudge: "Move pin {direction}",
     pinNorth: "north",
@@ -310,15 +309,15 @@ export const en = {
     pinWest: "west",
     pinCoordinates: "Pin position {lat}, {lng}",
     pinNotSet: "Choose a place or use your location to set the pin.",
-    mapPreviewNote:
-      "Coordinate preview only. Use search, coordinates or the arrow controls to set your delivery pin.",
+    estimateFee: "Delivery fee: {amount} ({band} from Silverback Mall)",
+    estimateStaffReview:
+      "Over 20 km from our shop. We set this fee by hand: contact us or choose a closer pin.",
+    feeNextStep: "Your delivery fee appears on the next step.",
     landmark: "Landmark",
     landmarkPlaceholder: "Gate, building or nearby place",
     instructions: "Delivery instructions",
-    confirmPin: "Confirm pin and get fee",
+    continueToPayment: "Continue to payment",
     pinRequired: "Set and confirm the delivery pin.",
-    deliveryReviewHeading: "Review delivery",
-    confirmedDestination: "Confirmed destination",
     changeLocation: "Change location",
     deliveryFee: "Delivery fee",
     calculating: "Calculating delivery",
@@ -339,7 +338,6 @@ export const en = {
       "Delivery is not available to this location yet. Choose another location or contact us.",
     parcelUnsupported:
       "Some items in your cart need special delivery that isn't available yet. Remove them to continue.",
-    acceptFee: "Accept fee and continue",
     products: "Products",
     delivery: "Delivery",
     total: "Total",
@@ -368,7 +366,6 @@ export const en = {
     stockChanged:
       "The available quantity changed. Review your basket to continue.",
     summaryHeading: "Order summary",
-    editContact: "Edit contact",
   },
   methods: {
     MTN_MOMO_RWA: "MTN MoMo",

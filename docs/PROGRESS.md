@@ -1,5 +1,17 @@
 # Implementation progress
 
+## Simpler checkout and delivery-fee fix — 3 December 2026
+
+On branch `design/purchase-flow-part-a` (draft PR #32, **DR-092**), fixed the `/checkout` delivery-fee error and simplified checkout from 3 steps to 2:
+
+- **Cause of the `/checkout` error:** Since DR-082, staging runs `APP_ENV=production`. `requestQuote` (`src/modules/delivery/quote.ts`) refused every quote in production while any publication block other than `CHECKOUT_DISABLED` existed, and `problemFrom()` in `CheckoutFlow.tsx` mapped every `PROVIDER_UNAVAILABLE` error to `"We couldn't calculate delivery right now"`. Additionally, with `ROUTING_PROVIDER=bands` and no Google Places key, place search could not succeed.
+- **Server fix:** Removed the `publicationBlocks` gate from `requestQuote` (`src/modules/delivery/quote.ts`). `assertSaleFlowOpen` in `start-payment.ts` remains untouched, so payment initiation stays closed until G5. `problemFrom()` now surfaces the server's controlled `PROVIDER_UNAVAILABLE` message on quote errors.
+- **2-step checkout (`CheckoutFlow.tsx`, `parts.tsx`, `LocationControls.tsx`, `src/lib/delivery-estimate.ts`):**
+  - Step **1. Delivery** combines recipient details (`Your details`) and delivery location (`Use my current location`, simplified Kigali area chips without the decorative SVG map, optional place search when `ROUTING_PROVIDER !== "bands"` or `GOOGLE_PLACES_API_KEY` is set, manual coordinates, pin nudge controls, landmark, instructions).
+  - Setting a pin shows an immediate straight-line distance-band fee estimate (`estimateDeliveryFee`) in the location card and Order summary when `ROUTING_PROVIDER=bands`.
+  - **Continue to payment** validates details and pin, saves and quotes in one action, and moves directly to **2. Payment** (`Review and pay`), removing the separate contact step and the intermediate `Review delivery` screen.
+- **Checks:** `npm run verify` passed (exit 0; 36/36 unit test files, **283/283** unit tests including `tests/unit/delivery-estimate.test.ts`, 0 tsc errors, 0 ESLint errors/warnings). `npx next build` and updated e2e tests (`tests/e2e/`) verified in CI on PR #32. Not run locally: PostgreSQL-backed integration and e2e tests (no local PostgreSQL server binaries in this Windows environment) and staging deployment (awaits PR #32 merge and founder approval).
+
 ## Purchase flow screens, Part A — 3 December 2026
 
 Branch `design/purchase-flow-part-a`, from `main` at `052e93e` (synced with `origin/main` after PR #31). Rebuilds the six guest purchase-flow screens from `docs/design-explorations/purchase-flow/` (DR-087 to DR-091; CC-30) while keeping customer accounts (`Login`, `Account`, `Orders` list — Part B) post-launch and public checkout closed:

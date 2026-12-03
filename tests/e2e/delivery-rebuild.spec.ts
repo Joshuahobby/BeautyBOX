@@ -6,14 +6,13 @@ async function startDelivery(page: import("@playwright/test").Page) {
   await addSimpleToCart(page, "makeup-bag");
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
-  await page.getByLabel("Recipient name").fill("Demo Recipient");
-  await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page.getByLabel("E-mail address").fill("buyer@example.com");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
   const heading = page.getByRole("heading", {
     name: "Where should we deliver?",
   });
-  await expect(heading).toBeFocused();
+  await expect(heading).toBeVisible();
+  await page.getByLabel("Recipient name").fill("Demo Recipient");
+  await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page.getByLabel("E-mail address").fill("buyer@example.com");
   const [titleBox, headerBox] = await Promise.all([
     heading.boundingBox(),
     page.locator("header").boundingBox(),
@@ -32,7 +31,7 @@ async function selectFixture(
       name: new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
     })
     .click();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
 }
 
 test("Kigali starting prices are recalculated and reviewed after a location change", async ({
@@ -41,7 +40,7 @@ test("Kigali starting prices are recalculated and reviewed after a location chan
   await startDelivery(page);
   await selectFixture(page, "Fixture: 5.0 km");
   await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
+    page.getByRole("heading", { name: "Review and pay" }),
   ).toBeVisible();
   await expect(
     page.getByRole("complementary", { name: "Order summary" }),
@@ -51,15 +50,11 @@ test("Kigali starting prices are recalculated and reviewed after a location chan
     .click();
   await selectFixture(page, "Fixture: 3.1 km");
   await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
+    page.getByRole("heading", { name: "Review and pay" }),
   ).toBeVisible();
   await expect(
     page.getByRole("complementary", { name: "Order summary" }),
   ).toContainText("RWF 1,600");
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review and pay" }),
-  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Pay RWF 11,600" }),
   ).toBeVisible();
@@ -126,7 +121,7 @@ test("a slow Places response cannot replace a later pin adjustment", async ({
       request.method() === "PATCH" &&
       /\/checkouts\/[^/]+$/.test(new URL(request.url()).pathname),
   );
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   expect((await saved).postDataJSON().destination).toEqual({
     lat: -1.951775,
     lng: 30.072,

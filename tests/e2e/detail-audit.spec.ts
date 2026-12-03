@@ -11,7 +11,6 @@ async function delivery(page: Page) {
   await page.getByLabel("Recipient name").fill("Audit Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
   await page.getByLabel("E-mail address").fill("buyer@example.com");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
 }
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -56,17 +55,15 @@ test("GPS denial plus unavailable search still permits a confirmed manual destin
   await page
     .getByLabel("Delivery instructions", { exact: false })
     .fill("Call at the gate");
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
+    page.getByRole("heading", { name: "Review and pay" }),
   ).toBeVisible();
   const address = page.getByRole("region", { name: "Delivery details" });
   await expect(address).toContainText("Audit Recipient");
   await expect(address).toContainText("-1.952000, 30.072000");
   await expect(address).toContainText("Audit blue gate");
   await expect(address).toContainText("Call at the gate");
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
-  await expect(address).toContainText("Audit Recipient");
   await expect(
     page.getByRole("button", { name: "Pay RWF 12,000" }),
   ).toBeVisible();
@@ -107,7 +104,7 @@ test("the optional map loads only after a request and does not change the delive
   expect(requests).toBe(1);
   await page.getByRole("button", { name: "Hide street map" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
     page.getByRole("region", { name: "Delivery details" }),
   ).toContainText("-1.952000, 30.072000");
@@ -183,22 +180,23 @@ test("editing a quoted recipient saves the new contact before payment, including
   await delivery(page);
   await page.getByLabel(/Search for a place/).fill("Fixture: 5.0 km");
   await page.getByRole("button", { name: /Fixture: 5\.0 km/ }).click();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
     page.getByRole("region", { name: "Delivery details" }),
   ).toContainText("Audit Recipient");
-  await page.getByRole("button", { name: "Edit contact", exact: true }).click();
-  await page.getByLabel("Recipient name").fill("Updated Audit Recipient");
-  await page.getByLabel("Delivery phone").fill("0788 555 222");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
+  await page.getByRole("button", { name: "Change location", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
+  await page.getByLabel("Recipient name").fill("Updated Audit Recipient");
+  await page.getByLabel("Delivery phone").fill("0788 555 222");
+  await page.getByRole("button", { name: "Continue to payment" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review and pay" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Delivery details" }),
   ).toContainText("Updated Audit Recipient");
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Review and pay" }),

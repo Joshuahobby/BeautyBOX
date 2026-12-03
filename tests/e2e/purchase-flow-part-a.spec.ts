@@ -123,7 +123,7 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await expect(page).toHaveURL(/\/checkout$/);
 
   await page
-    .getByRole("button", { name: "Continue to delivery" })
+    .getByRole("button", { name: "Continue to payment" })
     .filter({ visible: true })
     .click();
   const nameInput = page.getByLabel("Recipient name").filter({ visible: true });
@@ -134,31 +134,23 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await expect(nameInput).not.toHaveAttribute("aria-invalid", "true");
   await page.getByLabel("Delivery phone").fill("0788 555 222");
   await page.getByLabel("E-mail address").fill("keza@example.com");
-  await page
-    .getByRole("button", { name: "Continue to delivery" })
-    .filter({ visible: true })
-    .click();
 
-  // Delivery zone picker: 44px map pin button & zone chip list -> fee shown before payment
-  const mapPin = page
-    .getByRole("button", { name: /^Map pin: Kimihurura/ })
+  // Delivery zone picker: 44px zone chip list -> fee shown before payment
+  const zoneChip = page
+    .getByRole("button", { name: /^Kimihurura/ })
     .filter({ visible: true });
-  await expectMinHitTarget(mapPin, "Delivery map pin button");
-  await mapPin.click();
-  await expect(mapPin).toHaveAttribute("aria-pressed", "true");
+  await expectMinHitTarget(zoneChip, "Delivery zone chip");
+  await zoneChip.click();
+  await expect(zoneChip).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel(/Landmark/).fill("KG 28 Ave, Gate 4");
 
   await page
-    .getByRole("button", { name: "Confirm pin and get fee" })
+    .getByRole("button", { name: "Continue to payment" })
     .filter({ visible: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Review delivery" }).filter({ visible: true }),
+    page.getByRole("heading", { name: "Review and pay" }).filter({ visible: true }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Accept fee and continue" })
-    .filter({ visible: true })
-    .click();
 
   // Payment step: MoMo radio, no double-submit while pending
   await page.getByLabel("MTN MoMo").check();
@@ -286,7 +278,7 @@ test("express buy-now adds the chosen item and opens /checkout directly", async 
   await expect(page).toHaveURL(/\/checkout$/);
   await expect(
     page
-      .getByRole("heading", { name: "Who is receiving?" })
+      .getByRole("heading", { name: "Where should we deliver?" })
       .filter({ visible: true }),
   ).toBeVisible();
 });
@@ -363,10 +355,6 @@ test("no horizontal scroll from 320 to 1920 px, reduced motion respected, axe AA
   await page.getByLabel("Recipient name").fill("Aline Mukamana");
   await page.getByLabel("Delivery phone").fill("0788 555 333");
   await page.getByLabel("E-mail address").fill("aline@example.com");
-  await page
-    .getByRole("button", { name: "Continue to delivery" })
-    .filter({ visible: true })
-    .click();
 
   for (const width of [320, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });

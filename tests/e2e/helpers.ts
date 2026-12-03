@@ -34,15 +34,11 @@ export async function checkoutToPayment(page: Page, place = "Kimironko") {
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Who is receiving?" }),
+    page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
   await page.getByLabel("E-mail address").fill("buyer@example.com");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
-  ).toBeVisible();
   await page.getByLabel(/Search for a place/).fill(place);
   await page
     .getByRole("button", { name: new RegExp(place) })
@@ -51,11 +47,7 @@ export async function checkoutToPayment(page: Page, place = "Kimironko") {
   await expect(
     page.getByRole("status").filter({ hasText: "Pin set to" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
     page.getByRole("heading", { name: "Review and pay" }),
   ).toBeVisible();

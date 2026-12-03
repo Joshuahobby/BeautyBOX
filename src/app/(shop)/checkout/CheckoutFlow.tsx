@@ -9,7 +9,6 @@ import {
   ArrowRight,
   ArrowUp,
   LocateFixed,
-  MapPin,
 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
@@ -22,6 +21,10 @@ import {
   ensureGuestSession,
   newIdempotencyKey,
 } from "@/lib/api-client";
+import {
+  estimateDeliveryFee,
+  type DeliveryEstimate,
+} from "@/lib/delivery-estimate";
 import {
   KIGALI_ZONES,
   writeSavedZone,
@@ -61,7 +64,7 @@ const NUDGE_DEGREES = 0.000225; // ~25 m
 
 type Problem =
   | { kind: "outside" }
-  | { kind: "route" }
+  | { kind: "route"; message: string }
   | { kind: "parcel"; message: string }
   | { kind: "stock" }
   | { kind: "paused"; message: string }
@@ -80,7 +83,7 @@ function problemFrom(error: unknown, phase: "quote" | "pay"): Problem {
   }
   if (error.code === "PROVIDER_UNAVAILABLE") {
     return phase === "quote"
-      ? { kind: "route" }
+      ? { kind: "route", message: error.message }
       : { kind: "paused", message: error.message };
   }
   return { kind: "generic", message: error.message };
@@ -106,20 +109,29 @@ function matchingZoneId(point: Point | null): KigaliZoneId | null {
   return hit ? hit.id : null;
 }
 
+function samePoint(a: Point | null, b: Point | null): boolean {
+  if (!a || !b) return false;
+  return Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
+}
+
 export function CheckoutFlow({
   demoScenarios,
   googlePlaces = false,
+  bandsPricing = false,
+  placeSearch = true,
   mapEmbedKey,
 }: {
   demoScenarios: { suffix: string; label: string }[] | null;
   googlePlaces?: boolean;
+  bandsPricing?: boolean;
+  placeSearch?: boolean;
   mapEmbedKey?: string;
 }) {
   const router = useRouter();
   const { cart, refresh: refreshCart } = useCart();
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [step, setStep] = useState<StepKey>("contact");
+  const [step, setStep] = useState<StepKey>("delivery");
   const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -127,13 +139,10 @@ export function CheckoutFlow({
   const pinIntent = useRef(0);
   const paySubmitLock = useRef(false);
 
-  // Contact (U06)
+  // Details & destination (Step 1)
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [contactIssues, setContactIssues] = useState<FieldIssue[]>([]);
-
-  // Destination (U07)
   const [destination, setDestination] = useState<Point | null>(null);
   const [placeLabel, setPlaceLabel] = useState<string | null>(null);
   const [landmark, setLandmark] = useState("");
@@ -145,9 +154,9 @@ export function CheckoutFlow({
   const [locating, setLocating] = useState(false);
   const [resolvingPlace, setResolvingPlace] = useState(false);
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
-  const [destinationIssues, setDestinationIssues] = useState<FieldIssue[]>([]);
+  const [detailsIssues, setDetailsIssues] = useState<FieldIssue[]>([]);
 
-  // Quote (U08) and payment (U09)
+  // Quote & payment (Step 2)
   const [quote, setQuote] = useState<Quote | null>(null);
   const [previousFee, setPreviousFee] = useState<number | null>(null);
   const [quoting, setQuoting] = useState(false);
@@ -164,11 +173,9 @@ export function CheckoutFlow({
 
   const goTo = useCallback((next: StepKey, onReady?: () => void) => {
     const announcement =
-      next === "contact"
-        ? `Step 1 of 3: ${messages.checkout.contactHeading}`
-        : next === "delivery"
-          ? `Step 2 of 3: ${messages.checkout.locationHeading}`
-          : `Step 3 of 3: ${messages.checkout.reviewHeading}`;
+      next === "delivery"
+        ? `Step 1 of 2: ${messages.checkout.locationHeading}`
+        : `Step 2 of 2: ${messages.checkout.reviewHeading}`;
     runViewTransition(
       () => {
         setStep(next);
@@ -222,7 +229,9 @@ export function CheckoutFlow({
           currency: "RWF",
         });
         setStep("payment");
-      } else if (current.recipient) setStep("delivery");
+      } else {
+        setStep("delivery");
+      }
       if (current.lastAttempt?.state === "FAILED" && !current.quote) {
         setNotice(messages.payment.failedRecheck);
       }
@@ -246,7 +255,7 @@ export function CheckoutFlow({
 
   // Place search: 300 ms debounce, IME-safe, stale responses cancelled.
   useEffect(() => {
-    if (composing) return;
+    if (!placeSearch || composing) return;
     const q = query.trim();
     if (q.length < 2) return;
     const controller = new AbortController();
@@ -266,7 +275,7 @@ export function CheckoutFlow({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [query, composing]);
+  }, [query, composing, placeSearch]);
 
   useEffect(() => {
     if (step !== "payment" || methods !== null) return;
@@ -286,8 +295,8 @@ export function CheckoutFlow({
       });
   }, [step, methods]);
 
-  function clearContactFieldError(fieldId: string) {
-    setContactIssues((prev) =>
+  function clearDetailsFieldError(fieldId: string) {
+    setDetailsIssues((prev) =>
       prev.some((i) => i.fieldId === fieldId)
         ? prev.filter((i) => i.fieldId !== fieldId)
         : prev,
@@ -302,38 +311,6 @@ export function CheckoutFlow({
     );
   }
 
-  function submitContact(event: React.FormEvent) {
-    event.preventDefault();
-    const issues: FieldIssue[] = [];
-    if (!name.trim())
-      issues.push({
-        fieldId: "recipient-name",
-        message: messages.checkout.nameRequired,
-      });
-    if (!toCanonicalRwandaPhone(phone))
-      issues.push({
-        fieldId: "recipient-phone",
-        message: messages.checkout.phoneInvalid,
-      });
-    if (!EMAIL_PATTERN.test(email.trim()))
-      issues.push({
-        fieldId: "recipient-email",
-        message: messages.checkout.emailInvalid,
-      });
-    setContactIssues(issues);
-    if (issues.length > 0) {
-      focusFirstInvalid(issues, summaryRef.current);
-      return;
-    }
-    if (!payerPhone) setPayerPhone(phone);
-    const recipientChanged =
-      checkout?.recipient?.name !== name.trim().replace(/\s+/g, " ") ||
-      checkout?.recipient?.phone !== toCanonicalRwandaPhone(phone) ||
-      (checkout?.recipient?.email ?? "") !== email.trim().toLowerCase();
-    if (recipientChanged) setQuote(null);
-    goTo("delivery");
-  }
-
   function pickKigaliZone(zone: KigaliZone) {
     pinIntent.current++;
     setResolvingPlace(false);
@@ -341,13 +318,14 @@ export function CheckoutFlow({
     setDestination(zone.point);
     setPlaceLabel(zone.name);
     setQuote(null);
-    setDestinationIssues([]);
+    setProblem(null);
+    clearDetailsFieldError("use-my-location");
     writeSavedZone({
       zoneId: zone.id,
       landmark: landmark.trim() || undefined,
     });
     setLocationMessage(
-      `Pin set to ${zone.name} (Band ${zone.bandLabel}). Adjust if needed, then confirm below to get your fee.`,
+      `Pin set to ${zone.name} (Band ${zone.bandLabel}). Adjust if needed.`,
     );
   }
 
@@ -363,7 +341,8 @@ export function CheckoutFlow({
       setDestination(resolved.point);
       setPlaceLabel(resolved.label);
       setQuote(null);
-      setDestinationIssues([]);
+      setProblem(null);
+      clearDetailsFieldError("use-my-location");
       setLocationMessage(
         format("Pin set to {place}. Adjust it to your entrance if needed.", {
           place: resolved.label,
@@ -394,7 +373,8 @@ export function CheckoutFlow({
         });
         setPlaceLabel(null);
         setQuote(null);
-        setDestinationIssues([]);
+        setProblem(null);
+        clearDetailsFieldError("use-my-location");
         setLocationMessage(
           "Pin set to your current location. Check it and adjust it to your entrance.",
         );
@@ -423,26 +403,57 @@ export function CheckoutFlow({
       lng: Math.round((destination.lng + dLng) * 1e6) / 1e6,
     });
     setQuote(null);
+    setProblem(null);
   }
 
-  async function confirmPinAndQuote() {
+  async function continueToPayment(event?: React.FormEvent) {
+    event?.preventDefault();
     if (!checkout || quoting || resolvingPlace) return;
     const canonical = toCanonicalRwandaPhone(phone);
     const issues: FieldIssue[] = [];
+    if (!name.trim())
+      issues.push({
+        fieldId: "recipient-name",
+        message: messages.checkout.nameRequired,
+      });
+    if (!canonical)
+      issues.push({
+        fieldId: "recipient-phone",
+        message: messages.checkout.phoneInvalid,
+      });
+    if (!EMAIL_PATTERN.test(email.trim()))
+      issues.push({
+        fieldId: "recipient-email",
+        message: messages.checkout.emailInvalid,
+      });
     if (!destination)
       issues.push({
-        fieldId: "place-search",
+        fieldId: "use-my-location",
         message: messages.checkout.pinRequired,
       });
-    setDestinationIssues(issues);
-    if (!canonical || !name.trim() || !EMAIL_PATTERN.test(email.trim())) {
-      goTo("contact");
-      return;
-    }
+    setDetailsIssues(issues);
     if (issues.length > 0) {
       focusFirstInvalid(issues, summaryRef.current);
       return;
     }
+    if (!payerPhone) setPayerPhone(phone);
+
+    const activeQuoteValid =
+      quote !== null && new Date(quote.validUntil).getTime() > Date.now();
+    const unchanged =
+      activeQuoteValid &&
+      samePoint(destination, checkout.destination) &&
+      checkout.recipient?.name === name.trim().replace(/\s+/g, " ") &&
+      checkout.recipient?.phone === canonical &&
+      (checkout.recipient?.email ?? "") === email.trim().toLowerCase() &&
+      (checkout.recipient?.landmark ?? "") === landmark.trim() &&
+      (checkout.recipient?.instructions ?? "") === instructions.trim();
+
+    if (unchanged) {
+      goTo("payment");
+      return;
+    }
+
     setQuoting(true);
     setProblem(null);
     try {
@@ -468,13 +479,12 @@ export function CheckoutFlow({
         body: { expectedRevision: updated.revision },
       });
       const after = await api<Checkout>(`/checkouts/${updated.id}`);
-      runViewTransition(() => {
-        setCheckout(after);
-        setPreviousFee(
-          quote && quote.amountRwf !== fresh.amountRwf ? quote.amountRwf : null,
-        );
-        setQuote(fresh);
-      });
+      setCheckout(after);
+      setPreviousFee(
+        quote && quote.amountRwf !== fresh.amountRwf ? quote.amountRwf : null,
+      );
+      setQuote(fresh);
+      goTo("payment");
     } catch (e) {
       if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
         setNotice(messages.checkout.staleRevision);
@@ -492,8 +502,8 @@ export function CheckoutFlow({
                 : "recipient-phone",
           message: f.message,
         }));
-        setContactIssues(mapped);
-        goTo("contact", () => focusFirstInvalid(mapped, summaryRef.current));
+        setDetailsIssues(mapped);
+        focusFirstInvalid(mapped, summaryRef.current);
       } else {
         setProblem(problemFrom(e, "quote"));
       }
@@ -516,11 +526,10 @@ export function CheckoutFlow({
       setCheckout(after);
       if (quote && quote.amountRwf !== fresh.amountRwf) {
         setPreviousFee(quote.amountRwf);
-        setQuote(fresh);
-        goTo("delivery");
       } else {
-        setQuote(fresh);
+        setPreviousFee(null);
       }
+      setQuote(fresh);
     } catch (e) {
       setProblem(problemFrom(e, "quote"));
     } finally {
@@ -644,11 +653,17 @@ export function CheckoutFlow({
     );
   }
 
-  const visiblePlaces = query.trim().length >= 2 ? places : null;
+  const visiblePlaces = placeSearch && query.trim().length >= 2 ? places : null;
   const quoteExpired = quote
     ? new Date(quote.validUntil).getTime() <= now
     : false;
   const deliveryFee = quote && !quoteExpired ? quote.amountRwf : null;
+  const estimate = destination ? estimateDeliveryFee(destination) : null;
+  const summaryDelivery =
+    deliveryFee ??
+    (bandsPricing && estimate && !estimate.staffReview
+      ? estimate.feeRwf
+      : null);
   const total = checkout.totalRwf;
   const activeZoneId = matchingZoneId(destination);
 
@@ -661,13 +676,17 @@ export function CheckoutFlow({
         <StepProgress current={step} />
         {notice ? <Notice tone="warning" title={notice} role="status" /> : null}
 
-        {step === "contact" ? (
-          <form className={styles.form} onSubmit={submitContact} noValidate>
+        {step === "delivery" ? (
+          <form className={styles.form} onSubmit={continueToPayment} noValidate>
             <div className={styles.sheetCard}>
               <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
-                {messages.checkout.contactHeading}
+                {messages.checkout.locationHeading}
               </h1>
-              <ErrorSummary ref={summaryRef} issues={contactIssues} />
+              <ErrorSummary ref={summaryRef} issues={detailsIssues} />
+
+              <h2 className={styles.sectionHeading}>
+                {messages.checkout.detailsHeading}
+              </h2>
               <TextField
                 id="recipient-name"
                 label={messages.checkout.recipientName}
@@ -675,11 +694,11 @@ export function CheckoutFlow({
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
-                  clearContactFieldError("recipient-name");
+                  clearDetailsFieldError("recipient-name");
                 }}
                 maxLength={120}
                 error={
-                  contactIssues.find((i) => i.fieldId === "recipient-name")
+                  detailsIssues.find((i) => i.fieldId === "recipient-name")
                     ?.message
                 }
               />
@@ -693,11 +712,11 @@ export function CheckoutFlow({
                 value={phone}
                 onChange={(e) => {
                   setPhone(e.target.value);
-                  clearContactFieldError("recipient-phone");
+                  clearDetailsFieldError("recipient-phone");
                 }}
                 help={messages.checkout.recipientPhoneHelp}
                 error={
-                  contactIssues.find((i) => i.fieldId === "recipient-phone")
+                  detailsIssues.find((i) => i.fieldId === "recipient-phone")
                     ?.message
                 }
               />
@@ -710,211 +729,185 @@ export function CheckoutFlow({
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
-                  clearContactFieldError("recipient-email");
+                  clearDetailsFieldError("recipient-email");
                 }}
                 maxLength={254}
                 help={messages.checkout.recipientEmailHelp}
                 error={
-                  contactIssues.find((i) => i.fieldId === "recipient-email")
+                  detailsIssues.find((i) => i.fieldId === "recipient-email")
                     ?.message
                 }
               />
               <p className="label-text muted">{messages.checkout.noAccount}</p>
-              <Button type="submit" full>
-                {messages.checkout.continueToDelivery}
+
+              <h2 className={styles.sectionHeading}>
+                {messages.checkout.locationSection}
+              </h2>
+              <div className={styles.panel}>
+                <Button
+                  id="use-my-location"
+                  variant="secondary"
+                  full
+                  onClick={useMyLocation}
+                  busy={locating}
+                  busyLabel={messages.checkout.locating}
+                >
+                  <LocateFixed size={18} aria-hidden="true" />{" "}
+                  {messages.checkout.useMyLocation}
+                </Button>
+                <p className="label-text muted">
+                  {messages.checkout.locationExplain}
+                </p>
+                {detailsIssues.some((i) => i.fieldId === "use-my-location") ? (
+                  <p role="alert" className="label-text u-danger u-w-500">
+                    {
+                      detailsIssues.find(
+                        (i) => i.fieldId === "use-my-location",
+                      )?.message
+                    }
+                  </p>
+                ) : null}
+              </div>
+
+              <DeliveryZonePicker
+                selectedZoneId={activeZoneId}
+                onSelectZone={pickKigaliZone}
+              />
+
+              {placeSearch ? (
+                <div className="stack-2">
+                  <TextField
+                    id="place-search"
+                    label={messages.checkout.searchPlace}
+                    type="search"
+                    placeholder={messages.checkout.searchPlacePlaceholder}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onCompositionStart={() => setComposing(true)}
+                    onCompositionEnd={() => setComposing(false)}
+                    optional
+                    autoComplete="off"
+                  />
+                  {placesError ? (
+                    <p className="label-text muted">
+                      {messages.checkout.placesUnavailable}
+                    </p>
+                  ) : null}
+                  {visiblePlaces && visiblePlaces.length === 0 ? (
+                    <p className="label-text muted">
+                      {messages.checkout.noPlaceResults}
+                    </p>
+                  ) : null}
+                  {visiblePlaces && visiblePlaces.length > 0 ? (
+                    <ul
+                      className={styles.places}
+                      aria-label={messages.checkout.placeResults}
+                    >
+                      {visiblePlaces.map((p) => (
+                        <li key={p.placeId}>
+                          <button
+                            type="button"
+                            className={styles.placeButton}
+                            onClick={() => void choosePlace(p)}
+                          >
+                            <strong>{p.label}</strong>
+                            {p.secondary ? (
+                              <span className="label-text muted">
+                                {" "}
+                                · {p.secondary}
+                              </span>
+                            ) : null}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {googlePlaces ? (
+                    <img
+                      className={styles.googleAttribution}
+                      src="/images/attribution/google-maps.svg"
+                      alt="Google Maps"
+                      width={98}
+                      height={18}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+
+              <ManualLocation
+                onPick={(point) => {
+                  pinIntent.current++;
+                  setResolvingPlace(false);
+                  setLocating(false);
+                  setDestination(point);
+                  setPlaceLabel(null);
+                  setQuote(null);
+                  setProblem(null);
+                  clearDetailsFieldError("use-my-location");
+                  setLocationMessage(
+                    "Pin set from your coordinates. Check it, then continue to payment.",
+                  );
+                }}
+              />
+
+              {locationMessage ? (
+                <p role="status" aria-live="polite" className="label-text">
+                  {locationMessage}
+                </p>
+              ) : null}
+
+              {destination ? (
+                <DeliveryLocationCard
+                  destination={destination}
+                  placeLabel={placeLabel}
+                  bandsPricing={bandsPricing}
+                  estimate={estimate}
+                  mapEmbedKey={mapEmbedKey}
+                  onNudge={nudge}
+                />
+              ) : null}
+
+              <TextField
+                id="landmark"
+                label={messages.checkout.landmark}
+                optional
+                placeholder={messages.checkout.landmarkPlaceholder}
+                value={landmark}
+                onChange={(e) => setLandmark(e.target.value)}
+                maxLength={240}
+              />
+              <TextAreaField
+                id="instructions"
+                label={messages.checkout.instructions}
+                optional
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                maxLength={500}
+              />
+              {quoteExpired ? (
+                <Notice
+                  tone="warning"
+                  title={messages.checkout.quoteExpired}
+                />
+              ) : null}
+              <ProblemNotice
+                problem={problem}
+                onRetry={() => void continueToPayment()}
+              />
+              <Button
+                type="submit"
+                full
+                busy={quoting || resolvingPlace}
+                busyLabel={
+                  resolvingPlace
+                    ? messages.a11y.loading
+                    : messages.checkout.calculating
+                }
+              >
+                {messages.checkout.continueToPayment}
               </Button>
             </div>
           </form>
-        ) : null}
-
-        {step === "delivery" ? (
-          <div className={styles.form}>
-            <div className={styles.sheetCard}>
-              <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
-                {quote && !quoteExpired
-                  ? messages.checkout.deliveryReviewHeading
-                  : messages.checkout.locationHeading}
-              </h1>
-              <ErrorSummary ref={summaryRef} issues={destinationIssues} />
-              {!quote || quoteExpired ? (
-                <>
-                  <DeliveryZonePicker
-                    selectedZoneId={activeZoneId}
-                    onSelectZone={pickKigaliZone}
-                  />
-
-                  <div className="stack-2">
-                    <TextField
-                      id="place-search"
-                      label={messages.checkout.searchPlace}
-                      type="search"
-                      placeholder={messages.checkout.searchPlacePlaceholder}
-                      value={query}
-                      onChange={(e) => {
-                        setQuery(e.target.value);
-                        if (destinationIssues.length > 0)
-                          setDestinationIssues([]);
-                      }}
-                      onCompositionStart={() => setComposing(true)}
-                      onCompositionEnd={() => setComposing(false)}
-                      optional
-                      autoComplete="off"
-                      error={
-                        destinationIssues.find(
-                          (i) => i.fieldId === "place-search",
-                        )?.message
-                      }
-                    />
-                    {placesError ? (
-                      <p className="label-text muted">
-                        {messages.checkout.placesUnavailable}
-                      </p>
-                    ) : null}
-                    {visiblePlaces && visiblePlaces.length === 0 ? (
-                      <p className="label-text muted">
-                        {messages.checkout.noPlaceResults}
-                      </p>
-                    ) : null}
-                    {visiblePlaces && visiblePlaces.length > 0 ? (
-                      <ul
-                        className={styles.places}
-                        aria-label={messages.checkout.placeResults}
-                      >
-                        {visiblePlaces.map((p) => (
-                          <li key={p.placeId}>
-                            <button
-                              type="button"
-                              className={styles.placeButton}
-                              onClick={() => void choosePlace(p)}
-                            >
-                              <strong>{p.label}</strong>
-                              {p.secondary ? (
-                                <span className="label-text muted">
-                                  {" "}
-                                  · {p.secondary}
-                                </span>
-                              ) : null}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                    {googlePlaces ? (
-                      <img
-                        className={styles.googleAttribution}
-                        src="/images/attribution/google-maps.svg"
-                        alt="Google Maps"
-                        width={98}
-                        height={18}
-                      />
-                    ) : null}
-                  </div>
-
-                  <div className={styles.panel}>
-                    <p className="label-text muted">
-                      {messages.checkout.locationExplain}
-                    </p>
-                    <Button
-                      variant="secondary"
-                      onClick={useMyLocation}
-                      busy={locating}
-                      busyLabel={messages.checkout.locating}
-                    >
-                      <LocateFixed size={18} aria-hidden="true" />{" "}
-                      {messages.checkout.useMyLocation}
-                    </Button>
-                  </div>
-
-                  <PinPanel
-                    destination={destination}
-                    placeLabel={placeLabel}
-                    onNudge={nudge}
-                  />
-                  <StreetMapPreview
-                    point={destination}
-                    browserKey={mapEmbedKey}
-                  />
-                  <ManualLocation
-                    onPick={(point) => {
-                      pinIntent.current++;
-                      setResolvingPlace(false);
-                      setLocating(false);
-                      setDestination(point);
-                      setPlaceLabel(null);
-                      setQuote(null);
-                      setDestinationIssues([]);
-                      setLocationMessage(
-                        "Pin set from your coordinates. Check it, then confirm to calculate delivery.",
-                      );
-                    }}
-                  />
-                  <p role="status" aria-live="polite" className="label-text">
-                    {locationMessage}
-                  </p>
-                  <TextField
-                    id="landmark"
-                    label={messages.checkout.landmark}
-                    optional
-                    placeholder={messages.checkout.landmarkPlaceholder}
-                    value={landmark}
-                    onChange={(e) => setLandmark(e.target.value)}
-                    maxLength={240}
-                  />
-                  <TextAreaField
-                    id="instructions"
-                    label={messages.checkout.instructions}
-                    optional
-                    value={instructions}
-                    onChange={(e) => setInstructions(e.target.value)}
-                    maxLength={500}
-                  />
-                  {quoteExpired ? (
-                    <Notice
-                      tone="warning"
-                      title={messages.checkout.quoteExpired}
-                    />
-                  ) : null}
-                  <ProblemNotice
-                    problem={problem}
-                    onRetry={() => void confirmPinAndQuote()}
-                  />
-                  <Button
-                    full
-                    onClick={() => void confirmPinAndQuote()}
-                    busy={quoting || resolvingPlace}
-                    busyLabel={
-                      resolvingPlace
-                        ? messages.a11y.loading
-                        : messages.checkout.calculating
-                    }
-                  >
-                    <MapPin size={18} aria-hidden="true" />{" "}
-                    {messages.checkout.confirmPin}
-                  </Button>
-                </>
-              ) : (
-                <QuoteReview
-                  quote={quote}
-                  previousFee={previousFee}
-                  productsRwf={checkout.productsRwf}
-                  totalRwf={total}
-                  recipient={checkout.recipient}
-                  destination={checkout.destination}
-                  placeLabel={placeLabel}
-                  onChange={() => {
-                    runViewTransition(() => {
-                      setQuote(null);
-                      setPreviousFee(null);
-                    });
-                  }}
-                  onAccept={() => goTo("payment")}
-                />
-              )}
-              <Button variant="quiet" onClick={() => goTo("contact")}>
-                {messages.checkout.editContact}
-              </Button>
-            </div>
-          </div>
         ) : null}
 
         {step === "payment" && quote ? (
@@ -929,6 +922,19 @@ export function CheckoutFlow({
                 destination={checkout.destination}
                 placeLabel={placeLabel}
               />
+              {previousFee !== null ? (
+                <Notice
+                  tone="warning"
+                  title={messages.checkout.quoteChanged}
+                  role="status"
+                >
+                  <p>
+                    {format(messages.checkout.previousAmount, {
+                      amount: formatRwf(previousFee),
+                    })}
+                  </p>
+                </Notice>
+              ) : null}
               <div className={styles.panel}>
                 <div className={styles.row}>
                   <span>{messages.checkout.products}</span>
@@ -1105,102 +1111,99 @@ export function CheckoutFlow({
           </form>
         ) : null}
       </div>
-      <CheckoutSummary cart={cart} deliveryRwf={deliveryFee} />
+      <CheckoutSummary cart={cart} deliveryRwf={summaryDelivery} />
     </div>
   );
 }
 
-function PinPanel({
+function DeliveryLocationCard({
   destination,
   placeLabel,
+  bandsPricing,
+  estimate,
+  mapEmbedKey,
   onNudge,
 }: {
-  destination: Point | null;
+  destination: Point;
   placeLabel: string | null;
+  bandsPricing: boolean;
+  estimate: DeliveryEstimate | null;
+  mapEmbedKey?: string;
   onNudge: (dLat: number, dLng: number) => void;
 }) {
   return (
-    <div className={styles.panel}>
-      <h2 className="u-body-size u-w-600">{messages.checkout.pinHeading}</h2>
-      <div
-        className={styles.map}
-        role="img"
-        aria-label={
-          destination
-            ? format(messages.checkout.pinCoordinates, {
-                lat: destination.lat.toFixed(5),
-                lng: destination.lng.toFixed(5),
-              })
-            : messages.checkout.pinNotSet
-        }
-      >
-        {destination ? (
-          <span className={`${styles.pin} ${styles.pinCentered}`}>
-            <MapPin size={36} strokeWidth={1.75} aria-hidden="true" />
-          </span>
-        ) : null}
-      </div>
-      <p className="label-text muted">{messages.checkout.mapPreviewNote}</p>
-      {destination ? (
-        <>
-          <p className="label-text">
-            {placeLabel ? <strong>{placeLabel} · </strong> : null}
-            <span className="tabular">
-              {destination.lat.toFixed(5)}, {destination.lng.toFixed(5)}
-            </span>
+    <div className={styles.locationCard}>
+      <p className="label-text">
+        {placeLabel ? <strong>{placeLabel} · </strong> : null}
+        <span className="tabular">
+          {destination.lat.toFixed(5)}, {destination.lng.toFixed(5)}
+        </span>
+      </p>
+      {bandsPricing && estimate ? (
+        estimate.staffReview ? (
+          <p className="label-text u-danger">
+            {messages.checkout.estimateStaffReview}
           </p>
-          <p className="label-text muted">{messages.checkout.pinHelp}</p>
-          <div
-            className={styles.nudge}
-            role="group"
-            aria-label={messages.checkout.pinHelp}
-          >
-            <span />
-            <button
-              type="button"
-              onClick={() => onNudge(NUDGE_DEGREES, 0)}
-              aria-label={format(messages.checkout.pinNudge, {
-                direction: messages.checkout.pinNorth,
-              })}
-            >
-              <ArrowUp size={18} aria-hidden="true" />
-            </button>
-            <span />
-            <button
-              type="button"
-              onClick={() => onNudge(0, -NUDGE_DEGREES)}
-              aria-label={format(messages.checkout.pinNudge, {
-                direction: messages.checkout.pinWest,
-              })}
-            >
-              <ArrowLeft size={18} aria-hidden="true" />
-            </button>
-            <span />
-            <button
-              type="button"
-              onClick={() => onNudge(0, NUDGE_DEGREES)}
-              aria-label={format(messages.checkout.pinNudge, {
-                direction: messages.checkout.pinEast,
-              })}
-            >
-              <ArrowRight size={18} aria-hidden="true" />
-            </button>
-            <span />
-            <button
-              type="button"
-              onClick={() => onNudge(-NUDGE_DEGREES, 0)}
-              aria-label={format(messages.checkout.pinNudge, {
-                direction: messages.checkout.pinSouth,
-              })}
-            >
-              <ArrowDown size={18} aria-hidden="true" />
-            </button>
-            <span />
-          </div>
-        </>
+        ) : (
+          <p className={styles.locationFee}>
+            {format(messages.checkout.estimateFee, {
+              amount: formatRwf(estimate.feeRwf),
+              band: estimate.bandLabel,
+            })}
+          </p>
+        )
       ) : (
-        <p className="label-text">{messages.checkout.pinNotSet}</p>
+        <p className={styles.locationMeta}>{messages.checkout.feeNextStep}</p>
       )}
+      <p className="label-text muted">{messages.checkout.pinHelp}</p>
+      <div
+        className={styles.nudge}
+        role="group"
+        aria-label={messages.checkout.pinHelp}
+      >
+        <span />
+        <button
+          type="button"
+          onClick={() => onNudge(NUDGE_DEGREES, 0)}
+          aria-label={format(messages.checkout.pinNudge, {
+            direction: messages.checkout.pinNorth,
+          })}
+        >
+          <ArrowUp size={18} aria-hidden="true" />
+        </button>
+        <span />
+        <button
+          type="button"
+          onClick={() => onNudge(0, -NUDGE_DEGREES)}
+          aria-label={format(messages.checkout.pinNudge, {
+            direction: messages.checkout.pinWest,
+          })}
+        >
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <span />
+        <button
+          type="button"
+          onClick={() => onNudge(0, NUDGE_DEGREES)}
+          aria-label={format(messages.checkout.pinNudge, {
+            direction: messages.checkout.pinEast,
+          })}
+        >
+          <ArrowRight size={18} aria-hidden="true" />
+        </button>
+        <span />
+        <button
+          type="button"
+          onClick={() => onNudge(-NUDGE_DEGREES, 0)}
+          aria-label={format(messages.checkout.pinNudge, {
+            direction: messages.checkout.pinSouth,
+          })}
+        >
+          <ArrowDown size={18} aria-hidden="true" />
+        </button>
+        <span />
+      </div>
+      <StreetMapPreview point={destination} browserKey={mapEmbedKey} />
     </div>
   );
 }
@@ -1241,87 +1244,6 @@ function DeliveryAddress({
   );
 }
 
-function QuoteReview({
-  quote,
-  previousFee,
-  productsRwf,
-  totalRwf,
-  recipient,
-  destination,
-  placeLabel,
-  onChange,
-  onAccept,
-}: {
-  quote: Quote;
-  previousFee: number | null;
-  productsRwf: number;
-  totalRwf: number | null;
-  recipient: Checkout["recipient"];
-  destination: Point | null;
-  placeLabel: string | null;
-  onChange: () => void;
-  onAccept: () => void;
-}) {
-  return (
-    <div className="stack-4">
-      <DeliveryAddress
-        recipient={recipient}
-        destination={destination}
-        placeLabel={placeLabel}
-      />
-      {previousFee !== null ? (
-        <Notice
-          tone="warning"
-          title={messages.checkout.quoteChanged}
-          role="status"
-        >
-          <p>
-            {format(messages.checkout.previousAmount, {
-              amount: formatRwf(previousFee),
-            })}
-          </p>
-        </Notice>
-      ) : null}
-      <div className={styles.panel} role="status" aria-live="polite">
-        <p className="label-text muted">
-          {messages.checkout.confirmedDestination}
-        </p>
-        <div className={styles.row}>
-          <span>{messages.checkout.deliveryFee}</span>
-          <strong>
-            <Money amount={quote.amountRwf} />
-          </strong>
-        </div>
-        <p className="label-text muted">{quote.serviceDescription}</p>
-        <p className="label-text muted">
-          {messages.checkout.deliveryWindowPending}
-        </p>
-        <p className="label-text muted">
-          {format(messages.checkout.quoteValidUntil, {
-            time: formatKigaliTime(quote.validUntil),
-          })}
-        </p>
-        <div className={styles.row}>
-          <span>{messages.checkout.products}</span>
-          <Money amount={productsRwf} />
-        </div>
-        {totalRwf !== null ? (
-          <div className={`${styles.row} ${styles.totalRow}`}>
-            <span>{messages.checkout.total}</span>
-            <Money amount={totalRwf} />
-          </div>
-        ) : null}
-      </div>
-      <Button full onClick={onAccept}>
-        {messages.checkout.acceptFee}
-      </Button>
-      <Button variant="secondary" full onClick={onChange}>
-        {messages.checkout.changeLocation}
-      </Button>
-    </div>
-  );
-}
-
 function ProblemNotice({
   problem,
   onRetry,
@@ -1350,7 +1272,7 @@ function ProblemNotice({
       return (
         <Notice
           tone="warning"
-          title={messages.checkout.routeFailed}
+          title={problem.message}
           role="alert"
           actions={
             <>

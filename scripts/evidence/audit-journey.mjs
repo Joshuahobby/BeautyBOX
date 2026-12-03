@@ -92,7 +92,7 @@ try {
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Audit Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
+  await page.getByLabel("E-mail address").fill("buyer@example.com");
   await page.evaluate(() => {
     navigator.geolocation.getCurrentPosition = (_success, failure) =>
       failure?.({ code: 1, PERMISSION_DENIED: 1 });
@@ -126,12 +126,7 @@ try {
   await page.unroute("**/api/v1/places?*");
   await page.getByLabel(/Search for a place/).fill("Fixture: 5.0 km");
   await page.getByRole("button", { name: /Fixture: 5\.0 km/ }).click();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
-  ).toBeVisible();
-  await capture("09-delivery-review");
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
     page.getByRole("heading", { name: "Review and pay" }),
   ).toBeVisible();

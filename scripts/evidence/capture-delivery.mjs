@@ -24,16 +24,9 @@ try {
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page.getByRole("button", { name: "Continue to delivery" }).click();
+  await page.getByLabel("E-mail address").fill("buyer@example.com");
   await page.getByLabel(/Search for a place/).fill("Fixture: 5.0 km");
   await page.getByRole("button", { name: /Fixture: 5\.0 km/ }).click();
-  await page.getByRole("button", { name: "Confirm pin and get fee" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Review delivery" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("complementary", { name: "Order summary" }),
-  ).toContainText("RWF 2,000");
   await page.evaluate(async () => {
     window.scrollTo({ top: 0, behavior: "instant" });
     await new Promise((resolve) =>
@@ -44,7 +37,13 @@ try {
     path: directory + "/delivery-review-mobile.png",
     fullPage: true,
   });
-  await page.getByRole("button", { name: "Accept fee and continue" }).click();
+  await page.getByRole("button", { name: "Continue to payment" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review and pay" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("complementary", { name: "Order summary" }),
+  ).toContainText("RWF 2,000");
   await expect(
     page.getByRole("button", { name: "Pay RWF 12,000" }),
   ).toBeVisible();
