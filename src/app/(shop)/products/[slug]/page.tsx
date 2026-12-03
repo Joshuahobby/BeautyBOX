@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import { messages } from "@/messages";
-import { getProductBySlug } from "@/modules/catalog/catalog";
+import {
+  getProductBySlug,
+  listProducts,
+  type PublicProduct,
+} from "@/modules/catalog/catalog";
 import { ProductExperience } from "./ProductExperience";
 import styles from "./product.module.css";
 
@@ -17,34 +22,75 @@ export async function generateMetadata({
   return { title: product?.title ?? messages.errors.notFoundTitle };
 }
 
+async function loadRelatedProducts(
+  product: PublicProduct,
+): Promise<PublicProduct[]> {
+  const inCategory = await listProducts({
+    category: product.categorySlug,
+    availableOnly: true,
+    limit: 5,
+  });
+  const items = inCategory.items.filter((item) => item.id !== product.id);
+  if (items.length >= 4) return items.slice(0, 4);
+
+  const fallback = await listProducts({ availableOnly: true, limit: 8 });
+  for (const candidate of fallback.items) {
+    if (candidate.id !== product.id && !items.some((x) => x.id === candidate.id)) {
+      items.push(candidate);
+      if (items.length >= 4) break;
+    }
+  }
+  return items.slice(0, 4);
+}
+
 // U03 / U03V / U04. Drafts and archived products 404 (CAT-01). No reviews, urgency or
 // fabricated claims; description is the reviewed text stored for the product.
 export default async function ProductPage({ params }: { params: Params }) {
   const product = await getProductBySlug((await params).slug);
   if (!product) notFound();
+
+  const related = await loadRelatedProducts(product);
+  const available = product.variants.some((v) => v.isAvailable);
+
   return (
     <div className="container page">
-      <nav
-        aria-label={messages.product.breadcrumb}
-        className={styles.breadcrumb}
-      >
-        <ol>
-          <li>
-            <Link href="/shop">{messages.nav.shopAll}</Link>
-          </li>
-          <li>
-            <Link
-              href={
-                "/shop?category=" + encodeURIComponent(product.categorySlug)
-              }
-            >
-              {product.categoryTitle}
-            </Link>
-          </li>
-          <li aria-current="page">{product.title}</li>
-        </ol>
-      </nav>
-      <ProductExperience product={product} />
+      <div className={styles.breadcrumbRow}>
+        <nav
+          aria-label={messages.product.breadcrumb}
+          className={styles.breadcrumb}
+        >
+          <ol>
+            <li>
+              <Link href="/shop" className={styles.breadcrumbBack}>
+                <ArrowLeft size={15} aria-hidden="true" />
+                <span>{messages.nav.shopAll}</span>
+              </Link>
+            </li>
+            <li>
+              <Link
+                href={
+                  "/shop?category=" + encodeURIComponent(product.categorySlug)
+                }
+              >
+                {product.categoryTitle}
+              </Link>
+            </li>
+            <li aria-current="page" className={styles.breadcrumbCurrent}>
+              {product.title}
+            </li>
+          </ol>
+        </nav>
+        <span
+          className={
+            styles.stockPill +
+            " " +
+            (available ? styles.stockPillAvailable : styles.stockPillOut)
+          }
+        >
+          {available ? "In Kigali stock" : messages.product.outOfStock}
+        </span>
+      </div>
+      <ProductExperience product={product} related={related} />
     </div>
   );
 }

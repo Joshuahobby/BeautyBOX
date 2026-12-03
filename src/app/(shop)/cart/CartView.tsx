@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { ArrowLeft, Minus, Plus, Trash2 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { WasPrice } from "@/components/commerce/WasPrice";
@@ -14,6 +14,7 @@ import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
 import { useCart } from "@/components/cart/CartProvider";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
+import { runViewTransition } from "@/lib/view-transition";
 import { formatRwf } from "@/modules/shared/money";
 import { format, messages } from "@/messages";
 import styles from "./cart.module.css";
@@ -28,10 +29,14 @@ function variantText(attributes: Record<string, string>) {
     .join(", ");
 }
 
-/** U05 / U05C. The server cart is the truth; the UI never truncates a quantity itself. */
+/** U05 / U05C / DR-087. The server cart is the truth; the UI never truncates a quantity itself. */
 export function CartView() {
   const { cart, status, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
+  const promoInputId = useId();
+  const promoInputRef = useRef<HTMLInputElement>(null);
+  const checkoutLockRef = useRef(false);
+
   const [pendingLine, setPendingLine] = useState<string | null>(null);
   const [lineError, setLineError] = useState<{
     variantId: string;
@@ -39,6 +44,11 @@ export function CartView() {
   } | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Promo code safe fallback (DR-071): never invent sample codes; link errors to input.
+  const [promoCode, setPromoCode] = useState("");
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoStatus, setPromoStatus] = useState<string | null>(null);
 
   async function change(line: CartLine, quantity: number) {
     setPendingLine(line.variantId);
@@ -60,6 +70,8 @@ export function CartView() {
   }
 
   async function continueToCheckout(current: Cart) {
+    if (checkoutLockRef.current) return;
+    checkoutLockRef.current = true;
     setContinuing(true);
     setError(null);
     try {
@@ -67,19 +79,43 @@ export function CartView() {
         method: "POST",
         body: { cartId: current.id, expectedCartVersion: current.version },
       });
-      router.push("/checkout");
+      runViewTransition(() => {
+        router.push("/checkout");
+      });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.errors.generic);
       await refresh();
       setContinuing(false);
+      checkoutLockRef.current = false;
+      return;
     }
+    checkoutLockRef.current = false;
   }
 
   async function openPendingPayment(current: Cart) {
     if (!current.checkoutId) return;
     const checkout = await api<Checkout>(`/checkouts/${current.checkoutId}`);
-    if (checkout.activeAttemptId)
-      router.push(`/payment/${checkout.activeAttemptId}`);
+    if (checkout.activeAttemptId) {
+      runViewTransition(() => {
+        router.push(`/payment/${checkout.activeAttemptId}`);
+      });
+    }
+  }
+
+  function handlePromoSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const trimmed = promoCode.trim();
+    if (!trimmed) {
+      setPromoStatus(null);
+      setPromoError("Enter a promo code before applying.");
+      promoInputRef.current?.focus();
+      return;
+    }
+    setPromoError(null);
+    const note =
+      "Promo codes are not available yet. Live offers and bundle savings apply automatically.";
+    setPromoStatus(note);
+    announce(note);
   }
 
   if (status === "loading" || (!cart && status !== "error")) {
@@ -104,30 +140,48 @@ export function CartView() {
   }
   if (cart.lines.length === 0) {
     return (
-      <div className="stack-4">
-        <h1 className="page-title">{messages.cart.heading}</h1>
-        <p>{messages.cart.empty}</p>
+      <div className={styles.emptyState}>
+        <h1 className={styles.emptyTitle}>{messages.cart.heading}</h1>
+        <p className={styles.emptyPrimary}>{messages.cart.empty}</p>
+        <p className={styles.emptySub}>
+          Everything on the shelf is in our Kigali shop, ready to pack.
+        </p>
         <ButtonLink href="/shop">{messages.cart.shopProducts}</ButtonLink>
       </div>
     );
   }
 
+  const itemCount = cart.lines.reduce((sum, line) => sum + line.quantity, 0);
+  const totalBundleSavingRwf = cart.lines.reduce(
+    (sum, line) => sum + line.bundleSavingRwf,
+    0,
+  );
   const needsAttention = cart.lines.some((l) =>
     l.issues.some((i) => i !== "PRICE_CHANGED"),
   );
+
   return (
     <div className="stack-5">
-      <div className={styles.cartHead}>
-        <h1 id="cart-heading" tabIndex={-1} className="page-title">
-          {needsAttention
-            ? messages.cart.attentionHeading
-            : messages.cart.heading}{" "}
-          <span>
-            ({cart.lines.reduce((sum, line) => sum + line.quantity, 0)})
-          </span>
-        </h1>
-        <Link href="/shop">Continue shopping</Link>
+      <div className={styles.cartHeaderBanner}>
+        <div className={styles.cartHeadMain}>
+          <h1 id="cart-heading" tabIndex={-1} className={styles.cartHeading}>
+            {needsAttention
+              ? messages.cart.attentionHeading
+              : messages.cart.heading}{" "}
+            <span className="tabular">({itemCount})</span>
+          </h1>
+          <p className={styles.cartSubtitle}>
+            {itemCount} {itemCount === 1 ? "item" : "items"} ·{" "}
+            <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>{" "}
+            subtotal before Kigali delivery
+          </p>
+        </div>
+        <Link href="/shop" className={styles.continueLink}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span>Continue shopping</span>
+        </Link>
       </div>
+
       {cart.paymentPending ? (
         <Notice
           tone="warning"
@@ -144,6 +198,7 @@ export function CartView() {
           <p>{messages.cart.paymentPending}</p>
         </Notice>
       ) : null}
+
       <div className={styles.layout}>
         <ul className={styles.lines} aria-label={messages.cart.heading}>
           {cart.lines.map((line) => {
@@ -157,7 +212,9 @@ export function CartView() {
                 className={styles.line}
                 aria-busy={busy || undefined}
               >
-                <CartProductImage line={line} />
+                <div className={styles.thumbWrap}>
+                  <CartProductImage line={line} />
+                </div>
                 <div className={styles.lineBody}>
                   <div className={styles.lineTop}>
                     <Link
@@ -166,34 +223,43 @@ export function CartView() {
                     >
                       {line.title}
                     </Link>
-                    <strong>
+                    <strong className={styles.lineTotal + " tabular"}>
                       <Money amount={line.lineTotalRwf} />
                     </strong>
                   </div>
+
                   {variant ? (
-                    <>
+                    <div className={styles.variantRow}>
                       <p className="label-text">{variant}</p>
                       <CartVariantEditor
                         line={line}
                         disabled={busy || cart.paymentPending || unavailable}
                       />
-                    </>
+                    </div>
                   ) : null}
+
                   <p className="label-text muted">
                     <Money amount={line.unitPriceRwf} /> each
                     {line.regularUnitPriceRwf ? (
                       <>
                         {" "}
                         <WasPrice amount={line.regularUnitPriceRwf} />
-                        {line.offerPercentOff ? ` · ${line.offerPercentOff}% off` : null}
+                        {line.offerPercentOff
+                          ? ` · ${line.offerPercentOff}% off`
+                          : null}
                       </>
                     ) : null}
                   </p>
+
                   {line.bundleSavingRwf > 0 ? (
                     <p className="label-text">
-                      <BundleNote amount={line.bundleSavingRwf} names={line.bundleNames} />
+                      <BundleNote
+                        amount={line.bundleSavingRwf}
+                        names={line.bundleNames}
+                      />
                     </p>
                   ) : null}
+
                   {line.previousUnitPriceRwf !== null ? (
                     <p className="label-text u-warning">
                       {format(messages.cart.priceChanged, {
@@ -201,6 +267,7 @@ export function CartView() {
                       })}
                     </p>
                   ) : null}
+
                   {unavailable ? (
                     <Notice
                       tone="warning"
@@ -211,6 +278,7 @@ export function CartView() {
                       })}
                     />
                   ) : null}
+
                   {insufficient ? (
                     <Notice
                       tone="warning"
@@ -233,12 +301,14 @@ export function CartView() {
                       }
                     />
                   ) : null}
+
                   {line.issues.includes("SPECIAL_PARCEL") ? (
                     <Notice
                       tone="warning"
                       title={messages.cart.specialParcelLine}
                     />
                   ) : null}
+
                   <div className={styles.lineControls}>
                     {!unavailable ? (
                       <div
@@ -274,6 +344,7 @@ export function CartView() {
                         </button>
                       </div>
                     ) : null}
+
                     <Button
                       variant="quiet"
                       onClick={() => void change(line, 0)}
@@ -285,12 +356,14 @@ export function CartView() {
                       <Trash2 size={16} aria-hidden="true" />{" "}
                       {messages.cart.remove}
                     </Button>
+
                     {busy ? (
                       <span className={styles.pending}>
                         {messages.cart.updating}
                       </span>
                     ) : null}
                   </div>
+
                   {lineError?.variantId === line.variantId ? (
                     <p role="alert" className="label-text u-danger u-w-500">
                       {lineError.message}
@@ -301,21 +374,107 @@ export function CartView() {
             );
           })}
         </ul>
+
         <aside
           className={styles.summary}
           data-needs-attention={needsAttention || undefined}
           aria-label={messages.checkout.summaryHeading}
         >
-          <div className={`${styles.row} ${styles.total}`}>
-            <span>{messages.cart.subtotal}</span>
-            <Money amount={cart.subtotalRwf} />
+          <h2 className={styles.summaryTitle}>
+            {messages.checkout.summaryHeading}
+          </h2>
+
+          <form
+            className={styles.promoForm}
+            noValidate
+            onSubmit={handlePromoSubmit}
+          >
+            <label htmlFor={promoInputId} className="visually-hidden">
+              Promo code
+            </label>
+            <input
+              ref={promoInputRef}
+              id={promoInputId}
+              type="text"
+              autoComplete="off"
+              placeholder="Promo code"
+              value={promoCode}
+              onChange={(event) => {
+                setPromoCode(event.target.value);
+                if (promoError) setPromoError(null);
+              }}
+              aria-invalid={Boolean(promoError) || undefined}
+              aria-describedby={
+                promoError
+                  ? `${promoInputId}-err`
+                  : `${promoInputId}-note`
+              }
+              className={styles.promoInput}
+            />
+            <button type="submit" className={styles.promoBtn}>
+              Apply
+            </button>
+          </form>
+
+          {promoError ? (
+            <p
+              id={`${promoInputId}-err`}
+              role="alert"
+              className={styles.promoError}
+            >
+              {promoError}
+            </p>
+          ) : (
+            <p
+              id={`${promoInputId}-note`}
+              role="status"
+              className={styles.promoNote}
+            >
+              {promoStatus ??
+                "One code per order. Live offers and bundle savings apply automatically."}
+            </p>
+          )}
+
+          <div className={styles.totalsStack}>
+            <div className={styles.row}>
+              <span>{messages.cart.subtotal}</span>
+              <span className="tabular">
+                <Money amount={cart.subtotalRwf} />
+              </span>
+            </div>
+
+            {totalBundleSavingRwf > 0 ? (
+              <div className={styles.row + " " + styles.savingRow}>
+                <span>Bundle saving (already deducted)</span>
+                <strong className="tabular">
+                  −{formatRwf(totalBundleSavingRwf)}
+                </strong>
+              </div>
+            ) : null}
+
+            <div className={styles.row}>
+              <span>{messages.checkout.delivery}</span>
+              <span className={styles.deliveryHint}>
+                Shown before you pay at checkout
+              </span>
+            </div>
+
+            <div className={`${styles.row} ${styles.total}`}>
+              <span>Total before delivery</span>
+              <span className="tabular">
+                <Money amount={cart.subtotalRwf} />
+              </span>
+            </div>
           </div>
+
           <p className="label-text muted">{messages.cart.deliveryNote}</p>
           <p className="label-text muted">{messages.cart.recheckNote}</p>
+
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
+
           <Button
             full
-            disabled={!cart.canCheckout}
+            disabled={!cart.canCheckout || continuing}
             busy={continuing}
             onClick={() => void continueToCheckout(cart)}
           >
@@ -323,6 +482,10 @@ export function CartView() {
               ? messages.cart.continueToCheckout
               : messages.cart.resolveToContinue}
           </Button>
+
+          <p className={styles.payNote}>
+            MTN MoMo or Airtel Money · No account needed
+          </p>
         </aside>
       </div>
     </div>

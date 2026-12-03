@@ -64,6 +64,11 @@ export const orderTokenExchangeInput = z.strictObject({
   token: z.string().min(40).max(200),
 });
 
+export const orderAccessLookupInput = z.strictObject({
+  reference: z.string().min(1).max(32),
+  phone: rwPhone,
+});
+
 export const cancellationRequestInput = z.strictObject({
   expectedVersion: safeInt(1),
   reason: z.string().min(1).max(500),

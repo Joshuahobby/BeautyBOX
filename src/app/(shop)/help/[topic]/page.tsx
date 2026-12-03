@@ -1,17 +1,24 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import { Notice } from "@/components/ui/Notice";
 import { POLICIES, type PolicyTopic } from "@/content/policies";
 import { messages } from "@/messages";
 import { currentSettings } from "@/modules/settings/settings";
 import { serverEnv } from "@/server/env";
 import { DeliveryDetails } from "../DeliveryDetails";
+import styles from "../help.module.css";
 
 export const dynamic = "force-dynamic";
 
 type Params = Promise<{ topic: string }>;
 
-export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+export async function generateMetadata({
+  params,
+}: {
+  params: Params;
+}): Promise<Metadata> {
   const policy = POLICIES[(await params).topic as PolicyTopic];
   return { title: policy?.title ?? messages.errors.notFoundTitle };
 }
@@ -29,16 +36,32 @@ export default async function PolicyPage({ params }: { params: Params }) {
   return (
     <div className="container page u-max-712">
       <article className="stack-5">
-        <h1 className="page-title">{policy.title}</h1>
+        <div className={styles.policyTopNav}>
+          <Link href="/help" className={styles.backPill}>
+            <ArrowLeft size={16} aria-hidden="true" />
+            <span>Help &amp; FAQ</span>
+          </Link>
+        </div>
+
+        <header className={styles.headerBanner}>
+          <div className={styles.headerMain}>
+            <h1 className={styles.headerTitle}>{policy.title}</h1>
+          </div>
+        </header>
+
         {!approved && production ? (
           <Notice title="This policy is being finalised and will be published before ordering opens." />
         ) : (
           <>
-            {!approved ? <Notice tone="warning" title={messages.demo.draftPolicy} /> : null}
-            {topic === "delivery-returns" && <DeliveryDetails settings={settings} />}
+            {!approved ? (
+              <Notice tone="warning" title={messages.demo.draftPolicy} />
+            ) : null}
+            {topic === "delivery-returns" && (
+              <DeliveryDetails settings={settings} />
+            )}
             {policy.sections.map((section) => (
-              <section key={section.heading} className="stack-3">
-                <h2 className="section-title">{section.heading}</h2>
+              <section key={section.heading} className={styles.topicSheet}>
+                <h2 className={styles.sheetTitle}>{section.heading}</h2>
                 {section.paragraphs.map((p) => (
                   <p key={p.slice(0, 40)}>{p}</p>
                 ))}

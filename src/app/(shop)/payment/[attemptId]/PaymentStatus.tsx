@@ -9,14 +9,16 @@ import { Notice } from "@/components/ui/Notice";
 import { api, ApiError } from "@/lib/api-client";
 import { useCart } from "@/components/cart/CartProvider";
 import type { PaymentAttempt } from "@/lib/types";
+import { runViewTransition } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
+import styles from "./payment.module.css";
 
 const DELAYED_AFTER_MS = 60_000;
 
 /**
- * U10 / U10U / U11. Shows only what the server has verified. A delay is never shown as
- * a failure, there is no countdown, and no new payment action exists until the
- * provider has confirmed failure (FSD PAY-07, UX spec section 6).
+ * U10 / U10U / U11 / DR-089. Maps Checkout.dc.html's waiting state onto /payment/[attemptId].
+ * Shows only what the server has verified. A delay is never shown as a failure, there is
+ * no countdown, and no unverified button ever marks an order paid (DR-013, FSD PAY-07).
  */
 export function PaymentStatus({ attemptId }: { attemptId: string }) {
   const router = useRouter();
@@ -28,8 +30,11 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
   const [announcement, setAnnouncement] = useState("");
   const timer = useRef<number | null>(null);
   const lastState = useRef<string | null>(null);
+  const checkLock = useRef(false);
 
   const check = useCallback(async () => {
+    if (checkLock.current) return null;
+    checkLock.current = true;
     setChecking(true);
     try {
       const next = await api<PaymentAttempt>(`/payments/${attemptId}`);
@@ -37,18 +42,25 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
       setAgeMs(Date.now() - new Date(next.createdAt).getTime());
       setError(null);
       if (lastState.current && lastState.current !== next.state) {
-        setAnnouncement(format(messages.payment.statusUpdated, { status: next.state.toLowerCase() }));
+        setAnnouncement(
+          format(messages.payment.statusUpdated, {
+            status: next.state.toLowerCase(),
+          }),
+        );
       }
       lastState.current = next.state;
       if (next.state === "SUCCEEDED") {
         await refreshCart(); // the paid cart was replaced by a fresh one on the server
-        router.replace(`/orders/${next.orderId}`);
+        runViewTransition(() => {
+          router.replace(`/orders/${next.orderId}`);
+        });
       }
       return next;
     } catch (e) {
       setError(e instanceof ApiError && e.status === 404 ? "notFound" : "network");
       return null;
     } finally {
+      checkLock.current = false;
       setChecking(false);
     }
   }, [attemptId, router, refreshCart]);
@@ -58,14 +70,19 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
     const loop = async () => {
       const next = await check();
       if (cancelled) return;
-      const unresolved = !next || next.state === "CREATED" || next.state === "PENDING";
+      const unresolved =
+        !next || next.state === "CREATED" || next.state === "PENDING";
       if (unresolved && document.visibilityState === "visible") {
-        timer.current = window.setTimeout(loop, Math.max(3, next?.nextCheckAfterSeconds ?? 5) * 1000);
+        timer.current = window.setTimeout(
+          loop,
+          Math.max(3, next?.nextCheckAfterSeconds ?? 5) * 1000,
+        );
       }
     };
     void loop();
     const onVisible = () => {
-      if (document.visibilityState === "visible" && timer.current === null) void loop();
+      if (document.visibilityState === "visible" && timer.current === null)
+        void loop();
     };
     const onHidden = () => {
       if (document.visibilityState === "hidden" && timer.current !== null) {
@@ -85,88 +102,145 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
 
   if (error === "notFound") {
     return (
-      <Notice tone="warning" title={messages.order.accessUnavailableTitle} actions={<ButtonLink href="/help" variant="secondary">{messages.checkout.contactSupport}</ButtonLink>}>
-        <p>{messages.order.accessUnavailableBody}</p>
-      </Notice>
+      <div className="stack-4">
+        <h1 className="page-title">{messages.order.accessUnavailableTitle}</h1>
+        <Notice
+          tone="warning"
+          title={messages.order.accessUnavailableTitle}
+          actions={
+            <ButtonLink href="/help" variant="secondary">
+              {messages.checkout.contactSupport}
+            </ButtonLink>
+          }
+        >
+          <p>{messages.order.accessUnavailableBody}</p>
+        </Notice>
+      </div>
     );
   }
+
   if (!attempt) {
     return (
-      <p role="status" className="muted">
-        {error === "network" ? messages.errors.network : messages.a11y.loading}
-      </p>
+      <div className="stack-3">
+        <h1 className="page-title">{messages.payment.pendingTitle}</h1>
+        <p role="status" className="muted">
+          {error === "network" ? messages.errors.network : messages.a11y.loading}
+        </p>
+      </div>
     );
   }
 
   const unresolved = attempt.state === "CREATED" || attempt.state === "PENDING";
-  const delayed = unresolved && (ageMs > DELAYED_AFTER_MS || attempt.verificationFlag !== null);
-  const methodLine = format(messages.payment.amountWithMethod, { method: messages.methods[attempt.method], phone: attempt.payerPhoneMasked });
+  const delayed =
+    unresolved && (ageMs > DELAYED_AFTER_MS || attempt.verificationFlag !== null);
+  const methodName = messages.methods[attempt.method];
+  const methodLine = format(messages.payment.amountWithMethod, {
+    method: methodName,
+    phone: attempt.payerPhoneMasked,
+  });
+
+  const badgeTone =
+    attempt.state === "SUCCEEDED"
+      ? styles.badgeSuccess
+      : attempt.state === "FAILED"
+        ? styles.badgeDanger
+        : styles.badgePending;
+
+  const badgeLabel =
+    attempt.state === "SUCCEEDED"
+      ? "Order confirmed"
+      : attempt.state === "FAILED"
+        ? "Payment not completed"
+        : delayed
+          ? "Still checking"
+          : "Payment pending";
+
+  const heading =
+    attempt.state === "FAILED"
+      ? messages.payment.failedTitle
+      : attempt.state === "SUCCEEDED"
+        ? messages.payment.confirmedTitle
+        : delayed
+          ? messages.payment.delayedTitle
+          : messages.payment.pendingTitle;
 
   return (
-    <div className="stack-5">
+    <div className={styles.card}>
+      <span className={styles.badge + " " + badgeTone}>{badgeLabel}</span>
+
+      <h1 className={styles.title}>{heading}</h1>
+
       {attempt.state === "FAILED" ? (
-        <>
-          <h1 className="page-title">{messages.payment.failedTitle}</h1>
-          <Notice tone="danger" title={messages.payment.failedTitle}>
-            <p>{messages.payment.failedBody}</p>
-            <p>{messages.payment.failedRecheck}</p>
-          </Notice>
-        </>
+        <Notice tone="danger" title={messages.payment.failedTitle}>
+          <p>{messages.payment.failedBody}</p>
+          <p>{messages.payment.failedRecheck}</p>
+        </Notice>
       ) : attempt.state === "SUCCEEDED" ? (
-        <>
-          <h1 className="page-title">{messages.payment.confirmedTitle}</h1>
-          <p role="status">{messages.a11y.loading}</p>
-        </>
+        <p role="status" className={styles.sub}>
+          Opening your confirmed order…
+        </p>
       ) : delayed ? (
-        <>
-          <h1 className="page-title">{messages.payment.delayedTitle}</h1>
-          <Notice tone="warning" title={messages.payment.unresolvedTitle}>
-            <p>{messages.payment.unresolvedBody}</p>
-            <p>{messages.payment.notDispatched}</p>
-          </Notice>
-        </>
+        <Notice tone="warning" title={messages.payment.unresolvedTitle}>
+          <p>{messages.payment.unresolvedBody}</p>
+          <p>{messages.payment.notDispatched}</p>
+        </Notice>
       ) : (
-        <>
-          <h1 className="page-title">{messages.payment.pendingTitle}</h1>
-          <Notice title={messages.payment.pendingNotice}>
-            <p>{messages.payment.pendingBody}</p>
-          </Notice>
-        </>
+        <div className={styles.promptBlock}>
+          <h2 className={styles.phoneHeading}>
+            Check {attempt.payerPhoneMasked}
+          </h2>
+          <p className={styles.sub}>
+            We sent a <strong>{methodName}</strong> payment prompt for{" "}
+            <strong className="tabular">
+              <Money amount={attempt.amountRwf} />
+            </strong>
+            . {messages.payment.pendingBody}
+          </p>
+        </div>
       )}
 
-      <dl className="stack-2 u-m-0">
-        <div>
-          <dt className="label-text muted">{messages.checkout.total}</dt>
-          <dd className="u-m-0 u-w-700 u-price-size">
+      <dl className={styles.detailBox}>
+        <div className={styles.detailRow}>
+          <dt>{messages.checkout.total}</dt>
+          <dd className="tabular u-w-700">
             <Money amount={attempt.amountRwf} />
           </dd>
         </div>
-        <div>
-          <dt className="visually-hidden">{messages.checkout.payingPhone}</dt>
-          <dd className="u-m-0">{methodLine}</dd>
+        <div className={styles.detailRow}>
+          <dt>{messages.checkout.payingPhone}</dt>
+          <dd>{methodLine}</dd>
         </div>
-        <div>
-          <dt className="visually-hidden">Order reference</dt>
-          <dd className="tabular u-m-0">
-            {format(messages.payment.orderReference, { reference: attempt.orderReference })}
+        <div className={styles.detailRow}>
+          <dt>Order reference</dt>
+          <dd className="tabular">
+            {format(messages.payment.orderReference, {
+              reference: attempt.orderReference,
+            })}
           </dd>
         </div>
       </dl>
 
       {unresolved ? (
-        <div className="stack-3">
-          <p className="label-text">{messages.payment.doNotPayAgain}</p>
-          <Button variant="secondary" full onClick={() => void check()} busy={checking} busyLabel={messages.payment.checking}>
-            {messages.payment.checkStatus}
+        <div className={styles.actionsStack}>
+          <p className={styles.warningNote}>{messages.payment.doNotPayAgain}</p>
+          <Button
+            full
+            onClick={() => void check()}
+            busy={checking}
+            busyLabel={messages.payment.checking}
+          >
+            I approved the prompt — check status
           </Button>
-          <p>
-            <Link href="/help">{messages.payment.getHelp}</Link>
+          <p className={styles.helpRow}>
+            <Link href="/help" className={styles.helpLink}>
+              {messages.payment.getHelp}
+            </Link>
           </p>
         </div>
       ) : null}
 
       {attempt.state === "FAILED" ? (
-        <div className="stack-3">
+        <div className={styles.actionsStack}>
           <ButtonLink href="/checkout" full>
             {messages.payment.reviewAndRetry}
           </ButtonLink>

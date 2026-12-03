@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FCF6F1">
+<title>Track Order — BeautyBOX Kigali</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700;6..96,800&amp;family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&amp;family=Inter:wght@700&amp;display=swap">
+<style>
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{margin:0;background:#FCF6F1;color:#24121A;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:contain}
+a{color:#24121A;text-decoration:none}
+*{box-sizing:border-box}
+input,textarea,select{font-size:16px}
+input::placeholder,textarea::placeholder{color:#7A6870}
+button,a,[role="button"],[role="tab"],[role="radio"]{touch-action:manipulation}
+button,[role="button"],[role="tab"],[role="radio"]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-press{transition:transform 130ms var(--ease-out),background-color 140ms var(--ease-out),border-color 140ms var(--ease-out)}
+.mk-press:active{transform:scale(0.97)}
+@media (hover:hover) and (pointer:fine){
+  .mk-ghost-hover:hover{background:#FBF3F0 !important}
+}
+@media (prefers-reduced-motion:reduce){
+  .mk-press,.mk-track-stepper,.mk-track-enter{animation:none !important;transition:none !important}
+}
+header.mk-header{position:sticky;top:0;z-index:30;padding-top:env(safe-area-inset-top,0px);transition:box-shadow 200ms var(--ease-out)}
+header.mk-header.mk-stuck{box-shadow:0 6px 18px rgba(36,18,26,0.10)}
+/* ============ Order Tracking Screen ============ */
+.mk-track-screen{background:#FCF6F1;min-height:100dvh}
+.mk-track-header{background:#FFFFFF;border-bottom:1px solid #EADBD4;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-track-title{margin:0 0 8px;font-family:'Bodoni Moda',Georgia,serif;font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-0.02em;color:#24121A}
+.mk-track-sub{margin:0;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-track-order-badge{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid #D9C6BE;border-radius:999px;background:#FFFFFF;color:#24121A;font-size:14px;font-weight:700;cursor:pointer}
+.mk-track-order-badge:hover{background:#FBF3F0}
+.mk-track-stepper{display:flex;flex-direction:column;gap:24px;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-track-enter{animation:mk-track-up 300ms var(--ease-out) both}
+@keyframes mk-track-up{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+.mk-track-step{display:flex;gap:16px;align-items:flex-start}
+.mk-track-step-circle{flex:none;width:44px;height:44px;border-radius:99px;border:2px solid #D9C6BE;background:#FFFFFF;color:#24121A;font:inherit;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;z-index:2}
+.mk-track-step-circle.complete{background:#24121A;color:#FFFFFF;border-color:#24121A}
+.mk-track-step-circle.active{background:#E2614E;color:#FFFFFF;border-color:#E2614E}
+.mk-track-step-content{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;position:relative}
+.mk-track-step-content::before{content:'';position:absolute;left:-20px;top:16px;bottom:16px;width:2px;background:#D9C6BE;z-index:1}
+.mk-track-step-content:first-child::before{top:28px}
+.mk-track-step-content:last-child::before{bottom:28px}
+.mk-track-step-complete .mk-track-step-content::before{background:#24121A}
+.mk-track-step-active .mk-track-step-content::before{background:#E2614E}
+.mk-track-step-title{font-size:16px;font-weight:700;color:#24121A}
+.mk-track-step-desc{font-size:14px;color:#5C4650;line-height:1.5}
+.mk-track-step-meta{font-size:12px;color:#7A6870;font-variant-numeric:tabular-nums}
+.mk-track-items-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px);margin-bottom:clamp(16px,3vw,24px)}
+.mk-track-items-title{margin:0 0 14px;font-size:17px;font-weight:700;color:#24121A}
+.mk-track-item{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid #F3E8E3}
+.mk-track-item:last-child{border-bottom:none}
+.mk-track-item-img{flex:none;width:64px;height:64px;border-radius:8px;background:#F3E8E3;object-fit:cover;overflow:hidden}
+.mk-track-item-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.mk-track-item-name{font-size:15px;font-weight:700;color:#24121A}
+.mk-track-item-detail{font-size:13px;color:#5C4650;line-height:1.4}
+.mk-track-item-qty{font-size:14px;font-weight:700;color:#3D2A32;font-variant-numeric:tabular-nums}
+.mk-track-delivery-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px);margin-bottom:clamp(16px,3vw,24px)}
+.mk-track-delivery-title{margin:0 0 14px;font-size:17px;font-weight:700;color:#24121A}
+.mk-track-delivery-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;color:#3D2A32;padding:8px 0;border-bottom:1px solid #F3E8E3}
+.mk-track-delivery-row:last-child{border-bottom:none}
+.mk-track-delivery-label{font-weight:600;color:#24121A}
+.mk-track-delivery-value{color:#5C4650}
+.mk-track-support-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px)}
+.mk-track-support-title{margin:0 0 14px;font-size:17px;font-weight:700;color:#24121A}
+.mk-track-support-row{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid #F3E8E3}
+.mk-track-support-row:last-child{border-bottom:none}
+.mk-track-support-icon{flex:none;width:40px;height:40px;border-radius:12px;background:#F7F2EC;color:#24121A;display:flex;align-items:center;justify-content:center;font-size:18px}
+.mk-track-support-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mk-track-support-name{font-size:15px;font-weight:700;color:#24121A}
+.mk-track-support-role{font-size:13px;color:#5C4650}
+.mk-track-support-action{display:block;margin-top:8px;padding:10px 16px;border:1.5px solid #24121A;border-radius:999px;background:#FFFFFF;color:#24121A;font:inherit;font-size:14px;font-weight:700;cursor:pointer;text-align:center;text-decoration:none}
+.mk-track-support-action:hover{background:#24121A;color:#FCF6F1}
+.mk-track-error-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(24px,4vw,40px);text-align:center}
+.mk-track-error-title{margin:0 0 12px;font-size:20px;font-weight:700;color:#24121A}
+.mk-track-error-desc{margin:0 0 20px;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-track-error-msg{margin:0 0 20px;font-size:14px;font-weight:600;color:#A3241F}
+.mk-track-lookup-card{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(24px,4vw,40px)}
+.mk-track-lookup-title{margin:0 0 16px;font-size:20px;font-weight:700;color:#24121A}
+.mk-track-lookup-desc{margin:0 0 20px;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-track-lookup-field{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
+.mk-track-lookup-label{font-size:14px;font-weight:600;color:#24121A}
+.mk-track-lookup-input{width:100%;min-height:48px;padding:0 14px;border:1px solid #BFA9A0;background:#FFFFFF;font:inherit;font-size:16px;color:#24121A;border-radius:8px}
+.mk-track-lookup-input:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.mk-track-lookup-btn{width:100%;min-height:52px;padding:0 20px;border:0;background:#3D0F25;color:#FCF6F1;font:inherit;font-size:16px;font-weight:700;cursor:pointer;border-radius:8px}
+.mk-track-lookup-btn:hover{background:#24121A}
+.mk-track-footer{background:#3D0F25;color:#FCF6F1;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-track-footer-title{margin:0 0 12px;font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#FBEDE8}
+.mk-track-footer-link{display:block;padding:8px 0;font-size:15px;color:#EBD3CC;text-decoration:none}
+.mk-track-footer-link:hover{color:#FFFFFF}
+@media (min-width: 901px){
+  .mk-track-stepper{flex-direction:row}
+  .mk-track-step-content::before{left:20px;top:-20px;right:-20px;bottom:auto;width:auto;height:2px}
+  .mk-track-step-content:first-child::before{top:-20px;bottom:auto;left:20px;right:-20px}
+  .mk-track-step-content:last-child::before{bottom:auto;top:-20px;left:20px;right:-20px}
+  .mk-track-screen{display:grid;grid-template-columns:1fr 340px;gap:clamp(24px,4vw,40px);padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px);max-width:1320px;margin:0 auto}
+  .mk-track-header{position:sticky;top:0;z-index:10}
+  .mk-track-support-card{position:sticky;top:clamp(24px,4vw,40px)}
+  .mk-track-items-card,.mk-track-delivery-card{position:sticky;top:clamp(24px,4vw,40px)}
+}
+@media (max-width: 900px){
+  .mk-track-screen{padding:clamp(24px,4vw,40px) 16px}
+  .mk-track-stepper{padding:24px 0}
+}
+.mk-track-sr-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-track-spinner{width:20px;height:20px;border:3px solid #EADBD4;border-top-color:#E2614E;border-radius:50%;animation:mk-spin 800ms linear infinite}
+@keyframes mk-spin{to{transform:rotate(360deg)}}
+.mk-track-support-action{min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.mk-track-lookup-btn[aria-busy="true"]::before{content:'';display:inline-block;width:16px;height:16px;border:2px solid #EADBD4;border-top-color:#E2614E;border-radius:50%;animation:mk-spin 800ms linear infinite;margin-right:8px;vertical-align:middle}
+</style>
+</helmet>
+<div style="width:100%;min-height:100dvh;background:#FCF6F1;color:#24121A;font-family:'DM Sans',system-ui,sans-serif">
+<header class="mk-header" style="background:#FFFFFF;border-bottom:1px solid #EADBD4;display:flex;align-items:center;justify-content:space-between;padding:14px 16px;position:sticky;top:0;z-index:40">
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-family:Inter,'Avenir Next','Segoe UI',Arial,sans-serif;font-weight:700;letter-spacing:-0.052em;line-height:1;font-size:24px">BeautyBOX</span>
+<span style="font-size:13px;font-weight:700;color:#5C4650">Kigali · RWF</span>
+</div>
+<button type="button" onClick="{{goHome}}" aria-label="Home" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:#FCF6F1;color:#24121A;font-size:22px;cursor:pointer">⌂</button>
+</header>
+
+<!-- ============ Lookup state ============ -->
+<sc-if value="{{trackState === 'idle'}}" hint-placeholder-val="{{ true }}">
+<div class="mk-track-lookup-card">
+<h2 class="mk-track-lookup-title">Where’s my order?</h2>
+<p class="mk-track-lookup-desc">Enter your order number and the phone you paid with to see live tracking.</p>
+<form onSubmit="{{trackOrder}}" novalidate="" style="display:flex;flex-direction:column;gap:10px">
+<div class="mk-track-lookup-field"><label class="mk-track-lookup-label" for="mk-order-idle">Order number</label><input id="mk-order-idle" type="text" placeholder="BB-000000" class="mk-track-lookup-input" aria-invalid="false" aria-describedby="mk-track-err-idle" onInput="{{clearTrackErr}}"></div>
+<div class="mk-track-lookup-field"><label class="mk-track-lookup-label" for="mk-phone-idle">Phone you paid with</label><input id="mk-phone-idle" type="tel" placeholder="07X XXX XXXX" class="mk-track-lookup-input" aria-invalid="false" aria-describedby="mk-track-err-idle" onInput="{{clearTrackErr}}"></div>
+<sc-if value="{{trackErr}}" hint-placeholder-val="{{ false }}"><p class="mk-track-error-msg" id="mk-track-err-idle">{{trackErr}}</p></sc-if>
+<button type="submit" class="mk-track-lookup-btn" aria-busy="{{isLoading}}">Track order</button>
+</form>
+</div>
+</sc-if>
+
+<!-- ============ Tracking state ============ -->
+<sc-if value="{{trackState === 'tracking'}}" hint-placeholder-val="{{ false }}">
+<div aria-live="polite" class="mk-track-sr-live">{{trackAnnounce}}</div>
+<div class="mk-track-screen mk-track-enter">
+<header class="mk-track-header">
+<h1 class="mk-track-title">Track your order</h1>
+<p class="mk-track-sub">Order {{trackOrderData.orderId}} · {{trackOrderData.eta}} · {{trackOrderData.zone}}</p>
+<button type="button" class="mk-track-order-badge" onClick="{{backToLookup}}" aria-label="Change order number">Different order</button>
+</header>
+<div class="mk-track-stepper">
+<sc-for list="{{trackOrderData.statusSteps}}" as="step, i" hint-placeholder-count="4">
+<div class="mk-track-step {{i < trackOrderData.statusIndex ? 'mk-track-step-complete' : ''}}{{i === trackOrderData.statusIndex ? ' mk-track-step-active' : ''}}">
+<div class="mk-track-step-circle">{{i < trackOrderData.statusIndex ? '✓' : i === trackOrderData.statusIndex ? '●' : i + 1}}</div>
+<div class="mk-track-step-content">
+<span class="mk-track-step-title">{{step.title}}</span>
+<span class="mk-track-step-desc">{{step.desc}}</span>
+<sc-if value="{{step.time}}" hint-placeholder-val="{{ false }}"><span class="mk-track-step-meta">{{step.time}}</span></sc-if>
+</div>
+</div>
+</sc-for>
+</div>
+<div class="mk-track-items-card">
+<h2 class="mk-track-items-title">Items ordered</h2>
+<sc-for list="{{trackOrderData.items}}" as="item" hint-placeholder-count="3">
+<div class="mk-track-item">
+<img src="{{item.img}}" alt="{{item.name}}" class="mk-track-item-img">
+<div class="mk-track-item-info">
+<span class="mk-track-item-name">{{item.name}}</span>
+<sc-if value="{{item.shade}}" hint-placeholder-val="{{ false }}"><span class="mk-track-item-detail">{{item.shade}}</span></sc-if>
+<span class="mk-track-item-detail">{{item.qty}} × {{rwf(item.price)}}</span>
+</div>
+<span class="mk-track-item-qty">{{rwf(item.price * item.qty)}}</span>
+</div>
+</sc-for>
+</div>
+<div class="mk-track-delivery-card">
+<h2 class="mk-track-delivery-title">Delivery</h2>
+<div class="mk-track-delivery-row"><span class="mk-track-delivery-label">Area</span><span class="mk-track-delivery-value">{{trackOrderData.zone}}</span></div>
+<div class="mk-track-delivery-row"><span class="mk-track-delivery-label">Fee</span><span class="mk-track-delivery-value">{{rwf(trackOrderData.deliveryFee)}}</span></div>
+<div class="mk-track-delivery-row"><span class="mk-track-delivery-label">ETA</span><span class="mk-track-delivery-value">{{trackOrderData.eta}}</span></div>
+</div>
+</div>
+<div class="mk-track-support-card">
+<h2 class="mk-track-support-title">Support</h2>
+<div class="mk-track-support-row">
+<div class="mk-track-support-icon">🛵</div>
+<div class="mk-track-support-info">
+<span class="mk-track-support-name">{{trackOrderData.rider}}</span>
+<span class="mk-track-support-role">Your delivery rider</span>
+</div>
+<a href="https://wa.me/{{trackOrderData.riderPhone}}" class="mk-track-support-action" target="_blank" rel="noopener">Message rider on WhatsApp</a>
+</div>
+<div class="mk-track-support-row">
+<div class="mk-track-support-icon">💬</div>
+<div class="mk-track-support-info">
+<span class="mk-track-support-name">BeautyBOX Support</span>
+<span class="mk-track-support-role">Kigali shop · Daily 8am–8pm</span>
+</div>
+<a href="https://wa.me/250788123456" class="mk-track-support-action" target="_blank" rel="noopener">WhatsApp support</a>
+</div>
+</div>
+</div>
+</sc-if>
+
+<!-- ============ Error state ============ -->
+<sc-if value="{{trackState === 'error'}}" hint-placeholder-val="{{ false }}">
+<div class="mk-track-error-card">
+<h2 class="mk-track-error-title">Order not found</h2>
+<p class="mk-track-error-msg" id="mk-track-err-err">{{trackErr}}</p>
+<form onSubmit="{{trackOrder}}" novalidate="" style="display:flex;flex-direction:column;gap:10px">
+<div class="mk-track-lookup-field"><label class="mk-track-lookup-label" for="mk-order-err">Order number</label><input id="mk-order-err" type="text" placeholder="BB-000000" class="mk-track-lookup-input" aria-invalid="false" aria-describedby="mk-track-err-err" onInput="{{clearTrackErr}}"></div>
+<div class="mk-track-lookup-field"><label class="mk-track-lookup-label" for="mk-phone-err">Phone you paid with</label><input id="mk-phone-err" type="tel" placeholder="07X XXX XXXX" class="mk-track-lookup-input" aria-invalid="false" aria-describedby="mk-track-err-err" onInput="{{clearTrackErr}}"></div>
+<button type="submit" class="mk-track-lookup-btn" aria-busy="{{isLoading}}">Track order</button>
+<button type="button" onClick="{{backToLookup}}" class="mk-track-support-action" style="margin-top:12px">Back</button>
+</form>
+</div>
+</sc-if>
+
+<footer class="mk-track-footer">
+<div style="max-width:1320px;margin:0 auto">
+<h2 class="mk-track-footer-title">BeautyBOX Kigali</h2>
+<a href="#" class="mk-track-footer-link">Shop all products</a>
+<a href="#" class="mk-track-footer-link">Delivery zones & fees</a>
+<a href="#" class="mk-track-footer-link">Help & FAQ</a>
+<a href="#" class="mk-track-footer-link">Contact us</a>
+<p style="margin-top:20px;font-size:12px;color:#EBD3CC">BeautyBOX LTD · Kigali, Rwanda · MTN MoMo &amp; Airtel Money · 3-hour delivery</p>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"$preview":{"width":1440,"height":1750}}'>
+var rwf=function(n){return 'RWF '+n.toLocaleString('en-US');};
+var readLS=function(k,fallback){try{var raw=window.localStorage.getItem(k);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}};
+var writeLS=function(k,val){try{window.localStorage.setItem(k,JSON.stringify(val));}catch(e){}};
+function urlParam(name){try{var sp=new URLSearchParams(window.location.search);return sp.get(name);}catch(e){return null;}}
+class Component extends DCLogic {
+constructor(props){super(props);this.state={track:null,trackErr:'',trackState:'idle',trackOrderData:null,isLoading:false,trackAnnounce:''};}
+setZone(zoneId,street){var s=street!==undefined?street:this.state.street;writeLS('bb_pin_v1',{zoneId:zoneId,street:s});this.setState({zoneId:zoneId,street:s});}
+trapFocus(panelId,e,closeFn){if(e.key==='Escape'){e.preventDefault();closeFn();return;}if(e.key!=='Tab')return;var f=Array.prototype.slice.call(document.querySelectorAll('#'+panelId+' button, #'+panelId+' a[href], #'+panelId+' input, #'+panelId+' select'));if(!f.length)return;var first=f[0],last=f[f.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}
+goHome(e){if(e&&e.preventDefault)e.preventDefault();if(document.startViewTransition){document.startViewTransition(function(){window.location.href='./Marketplace.dc.html';});}else{window.location.href='./Marketplace.dc.html';}}
+trackOrder(e){if(e&&e.preventDefault)e.preventDefault();var o=((document.getElementById('mk-order-idle')||{}).value||'').trim(),ph=((document.getElementById('mk-phone-idle')||{}).value||'').trim();if(!o||!ph){var errMsg=!o&&!ph?'Enter your order number and the phone you paid with.':(!o?'Enter your order number.':'Enter the phone you paid with.');this.setState({track:null,trackErr:errMsg,trackState:'idle'});var f=document.getElementById(!o?'mk-order-idle':'mk-phone-idle');if(f)f.focus();return;}this.setState({isLoading:true});
+var orderId=o.toUpperCase();var items=[{id:'lip',name:'Lip Hue',shade:'Rose',qty:2,price:12000,img:'./assets/44ad34b54fca5000951be318e3be9e6f.jpg',bg:'#E2D7EF'},{id:'serum',name:'Glow C Serum',shade:'',qty:1,price:18000,img:'./assets/6404b84357cdbc0823ce8aae0b6a3566.jpg',bg:'#F8DCCB'},{id:'shea',name:'Whipped Shea Body Butter',shade:'',qty:1,price:9500,img:'./assets/1d75b9f44fade8ae1bd712a1058f108b.jpg',bg:'#F8DCCB'}];var total=items.reduce(function(a,i){return a+i.price*i.qty;},0);this.setState({track:orderId,trackErr:'',trackState:'tracking',trackOrderData:{orderId:orderId,phone:ph,items:items,subtotal:total,deliveryFee:1500,grandTotal:total+1500,zone:'Kimihurura',eta:'Today, 1–2 hrs',rider:'Amina U.',riderPhone:'0788 123 456',statusIndex:1,statusSteps:[{title:'Paid',desc:'Payment confirmed via MoMo / Airtel Money',time:'10:14 AM'},{title:'Packed',desc:'Order packed at our Kigali shop',time:'10:38 AM'},{title:'On the way',desc:'Rider heading to your pin',time:null},{title:'Delivered',desc:'Order handed to you',time:null}]}});this.setState({isLoading:false,trackAnnounce:'Order '+orderId+'. Status: Packed.'});}
+backToLookup(){if(document.startViewTransition){document.startViewTransition(()=>{this.setState({trackState:'idle',track:null,trackErr:'',trackOrderData:null,trackAnnounce:'Back to order lookup.'});});}else{this.setState({trackState:'idle',track:null,trackErr:'',trackOrderData:null,trackAnnounce:'Back to order lookup.'});}}
+clearTrackErr(e){this.setState({trackErr:''});}
+renderVals(){var st=this.state;return{track:st.track,trackErr:st.trackErr,trackState:st.trackState,trackOrderData:st.trackOrderData,isLoading:st.isLoading,trackAnnounce:st.trackAnnounce,rwf:rwf,goHome:this.goHome.bind(this),trackOrder:this.trackOrder.bind(this),backToLookup:this.backToLookup.bind(this),clearTrackErr:this.clearTrackErr.bind(this)};}
+}
+</script>
+</body>
+</html>

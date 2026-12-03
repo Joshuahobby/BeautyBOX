@@ -47,6 +47,8 @@ export function CartVariantEditor({
         type="button"
         className={styles.change}
         disabled={disabled || busy}
+        aria-haspopup="dialog"
+        aria-expanded={Boolean(product)}
         aria-busy={busy || undefined}
         onClick={() => void open()}
       >

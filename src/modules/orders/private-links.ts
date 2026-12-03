@@ -1,10 +1,11 @@
 import "server-only";
-import { transaction, type Tx } from "@/server/db";
-import { hashToken, newOpaqueToken } from "@/server/crypto";
+import { db, transaction, type Tx } from "@/server/db";
+import { constantTimeEqual, decryptField, hashToken, newOpaqueToken } from "@/server/crypto";
 import { serverEnv } from "@/server/env";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { orderAccess, type OrderViewer } from "./access";
+import { createNotificationIntent } from "@/modules/notifications/intents";
+import { canViewOrder, orderAccess, type OrderViewer } from "./access";
 
 // Private order links (Security-and-Operations "Private order access"; decisions: 7 days,
 // one-time exchange into an order-scoped session; T15).
@@ -102,5 +103,72 @@ export async function issueLinkForOwner(viewer: OrderViewer, orderId: string): P
     const { token, expiresAt } = await issuePrivateLink(tx, orderId, { reason: "Requested by the guest session that placed the order" });
     return { url: privateLinkUrl(token), expiresAt: expiresAt.toISOString() };
   });
+}
+
+const ORDER_REFERENCE_PATTERN = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
+
+export type OrderLookupResult =
+  | { status: "READY"; orderId: string }
+  | { status: "LINK_SENT_IF_MATCH" };
+
+/**
+ * CC-30 / DR-090: Order tracking lookup that preserves private-link security.
+ * Never discloses whether an order exists to an unauthenticated caller.
+ * - If the caller's browser already holds valid access (guest session or order cookie)
+ *   and the phone matches the recipient or payer phone, returns READY with orderId.
+ * - Otherwise, if a matching paid order has a recipient e-mail, queues at most one
+ *   fresh private tracking link per 10-minute bucket and returns LINK_SENT_IF_MATCH.
+ */
+export async function lookupOrderAccess(
+  input: { reference: string; phone: string },
+  viewer: OrderViewer,
+): Promise<OrderLookupResult> {
+  const compact = input.reference.trim().toUpperCase().replace(/\s+/g, "");
+  const normalized = /^BB[A-Z0-9]{8}$/.test(compact)
+    ? `BB-${compact.slice(2, 6)}-${compact.slice(6)}`
+    : compact;
+  if (!ORDER_REFERENCE_PATTERN.test(normalized)) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Check the order number — BeautyBOX order references look like BB-XXXX-XXXX.",
+      { fieldErrors: [{ field: "reference", message: "Use the format BB-XXXX-XXXX." }] },
+    );
+  }
+
+  const order = await db().order.findUnique({
+    where: { reference: normalized },
+    include: { attempts: { select: { payerPhoneEncrypted: true } } },
+  });
+  if (!order) {
+    return { status: "LINK_SENT_IF_MATCH" };
+  }
+
+  const recipientMatches = constantTimeEqual(order.recipientPhone, input.phone);
+  const payerMatches = order.attempts.some((attempt) => {
+    try {
+      return constantTimeEqual(decryptField(attempt.payerPhoneEncrypted), input.phone);
+    } catch {
+      return false;
+    }
+  });
+  if (!recipientMatches && !payerMatches) {
+    return { status: "LINK_SENT_IF_MATCH" };
+  }
+
+  if (await canViewOrder(order.id, viewer)) {
+    return { status: "READY", orderId: order.id };
+  }
+
+  await transaction(async (tx) => {
+    if (!(await hasVerifiedCollection(tx, order)) || !order.recipientEmail) return;
+    const windowBucket = Math.floor(now().getTime() / (10 * 60 * 1000));
+    await createNotificationIntent(tx, {
+      orderId: order.id,
+      event: "ACCESS_LINK",
+      intentKey: `lookup:${windowBucket}`,
+    });
+  });
+
+  return { status: "LINK_SENT_IF_MATCH" };
 }
 

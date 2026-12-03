@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#FCF6F1">
+<title>Account — BeautyBOX Kigali</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,600;6..96,700;6..96,800&amp;family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&amp;family=Inter:wght@700&amp;display=swap">
+<style>
+html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+body{margin:0;background:#FCF6F1;color:#24121A;font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:contain}
+a{color:#24121A;text-decoration:none}
+*{box-sizing:border-box}
+input,textarea,select{font-size:16px}
+input::placeholder,textarea::placeholder{color:#7A6870}
+button,a,[role="button"],[role="tab"],[role="radio"]{touch-action:manipulation}
+button,[role="button"],[role="tab"],[role="radio"]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.mk-press{transition:transform 130ms var(--ease-out),background-color 140ms var(--ease-out),border-color 140ms var(--ease-out)}
+.mk-press:active{transform:scale(0.97)}
+@media (hover:hover) and (pointer:fine){
+  .mk-btn-hover:hover{opacity:0.92}
+}
+@media (prefers-reduced-motion:reduce){
+  .mk-press,.mk-account-enter{animation:none !important;transition:none !important}
+}
+header.mk-header{position:sticky;top:0;z-index:30;padding-top:env(safe-area-inset-top,0px);transition:box-shadow 200ms var(--ease-out)}
+header.mk-header.mk-stuck{box-shadow:0 6px 18px rgba(36,18,26,0.10)}
+/* ============ Account Screen ============ */
+.mk-account-screen{background:#FCF6F1;min-height:100dvh}
+.mk-account-header{background:#FFFFFF;border-bottom:1px solid #EADBD4;padding:clamp(24px,4vw,40px) clamp(16px,3vw,40px)}
+.mk-account-title{margin:0 0 8px;font-family:'Bodoni Moda',Georgia,serif;font-size:clamp(26px,2.6vw,34px);font-weight:700;letter-spacing:-0.02em;color:#24121A}
+.mk-account-sub{margin:0;font-size:15px;line-height:1.6;color:#3D2A32}
+.mk-account-sheet{background:#FFFFFF;border:1px solid #EADBD4;border-radius:12px;padding:clamp(16px,3vw,24px);margin-bottom:clamp(16px,3vw,24px)}
+.mk-account-sheet-title{margin:0 0 14px;font-size:17px;font-weight:700;color:#24121A}
+.mk-account-field{display:flex;flex-direction:column;gap:4px;margin-bottom:16px}
+.mk-account-label{font-size:13px;font-weight:600;color:#24121A}
+.mk-account-input{width:100%;min-height:48px;padding:0 14px;border:1px solid #BFA9A0;background:#FFFFFF;font:inherit;font-size:16px;color:#24121A;border-radius:8px}
+.mk-account-input:focus-visible{outline:3px solid #E2614E;outline-offset:2px}
+.mk-account-err{margin:0;font-size:14px;font-weight:600;color:#A3241F}
+.mk-account-btn{width:100%;min-height:54px;padding:0 20px;border:0;background:#3D0F25;color:#FCF6F1;font:inherit;font-size:16px;font-weight:700;cursor:pointer;border-radius:8px}
+.mk-account-btn:hover{background:#24121A}
+.mk-account-btn:disabled{opacity:0.5;cursor:not-allowed}
+.mk-account-divider{display:flex;align-items:center;gap:12px;margin:clamp(20px,3vw,28px) 0;color:#7A6870;font-size:13px}
+.mk-account-divider::before,.mk-account-divider::after{content:'';flex:1;height:1px;background:#EADBD4}
+.mk-account-delivery{display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid #F3E8E3}
+.mk-account-delivery:last-child{border-bottom:none}
+.mk-account-delivery-icon{flex:none;width:40px;height:40px;border-radius:12px;background:#F7F2EC;color:#24121A;display:flex;align-items:center;justify-content:center;font-size:18px}
+.mk-account-delivery-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mk-account-delivery-name{font-size:15px;font-weight:700;color:#24121A}
+.mk-account-delivery-role{font-size:13px;color:#5C4650}
+.mk-account-delivery-edit{font-size:14px;font-weight:600;color:#3D0F25;border:0;background:transparent;cursor:pointer;text-decoration:underline;min-height:44px;display:inline-flex;align-items:center;padding:0 8px}
+.mk-account-delivery-edit:hover{color:#24121A}
+.mk-account-logout{width:100%;min-height:52px;padding:0 20px;border:1.5px solid #A3241F;background:#FFFFFF;color:#A3241F;font:inherit;font-size:16px;font-weight:700;cursor:pointer;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.mk-account-logout:hover{background:#A3241F;color:#FFFFFF}
+.mk-account-footer-pad{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+</style>
+</helmet>
+<div style="width:100%;min-height:100dvh;background:#FCF6F1;color:#24121A;font-family:'DM Sans',system-ui,sans-serif">
+<header class="mk-header" style="background:#FFFFFF;border-bottom:1px solid #EADBD4;display:flex;align-items:center;justify-content:space-between;padding:14px 16px">
+<button type="button" onClick="{{goBack}}" aria-label="Back" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:#FCF6F1;color:#24121A;font-size:22px;cursor:pointer">←</button>
+<h1 style="margin:0;font-size:20px;font-weight:700;flex:1">Account</h1>
+<button type="button" style="font:inherit;width:44px;height:44px;border:0;border-radius:99px;background:transparent;color:#24121A;font-size:14px;font-weight:700;cursor:pointer;visibility:hidden" aria-hidden="true"></button>
+</header>
+
+<main class="mk-account-screen">
+<div class="mk-account-header">
+<h1 class="mk-account-title">Account</h1>
+<p class="mk-account-sub">Manage your profile, delivery addresses, and preferences.</p>
+</div>
+
+<!-- ============ Profile ============ -->
+<div class="mk-account-sheet">
+<h2 class="mk-account-sheet-title">Profile</h2>
+<div class="mk-account-field">
+<label class="mk-account-label" for="mk-account-name">Full name</label>
+<input id="mk-account-name" type="text" autocomplete="name" placeholder="First and last name" value="{{name}}" class="mk-account-input" aria-describedby="mk-account-err" aria-invalid="{{profileErr ? 'true' : 'false'}}" onInput="{{clearErr}}">
+</div>
+<div class="mk-account-field">
+<label class="mk-account-label" for="mk-account-phone">Phone number</label>
+<input id="mk-account-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="078 XXX XXXX or 073 XXX XXXX" value="{{phone}}" class="mk-account-input" aria-describedby="mk-account-err" aria-invalid="{{phoneErr ? 'true' : 'false'}}" onInput="{{clearErr}}">
+</div>
+<sc-if value="{{profileErr || phoneErr}}" hint-placeholder-val="{{ false }}"><p class="mk-account-err" id="mk-account-err" role="alert">{{profileErr || phoneErr}}</p></sc-if>
+<button type="button" onClick="{{saveProfile}}" class="mk-account-btn mk-btn-hover">Save changes</button>
+</div>
+
+<!-- ============ Delivery Addresses ============ -->
+<div class="mk-account-sheet">
+<h2 class="mk-account-sheet-title">Delivery addresses</h2>
+<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#3D2A32">Saved addresses for faster checkout.</p>
+<sc-for list="{{addresses}}" as="addr" hint-placeholder-count="3">
+<div class="mk-account-delivery">
+<div class="mk-account-delivery-icon">📍</div>
+<div class="mk-account-delivery-info">
+<span class="mk-account-delivery-name">{{addr.label}}</span>
+<span class="mk-account-delivery-role">{{addr.street}} · {{addr.zone}}</span>
+</div>
+<button type="button" onClick="{{editAddress}}" class="mk-account-delivery-edit" aria-label="Edit {{addr.label}}">Edit</button>
+</div>
+</sc-for>
+<div class="mk-account-field" style="margin-top:8px">
+<button type="button" onClick="{{addAddress}}" class="mk-account-btn" style="background:#FFFFFF;border:1.5px solid #D9C6BE;color:#24121A">Add delivery address</button>
+</div>
+</div>
+
+<!-- ============ Logout ============ -->
+<div class="mk-account-sheet" style="padding:clamp(24px,4vw,40px)">
+<button type="button" onClick="{{logout}}" class="mk-account-logout">Sign out</button>
+</div>
+
+<div class="mk-account-footer-pad"></div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"deep":{"editor":"color","default":"#3D0F25","options":["#3D0F25","#24121A","#5A1A30"]},"$preview":{"width":1440,"height":1750}}'>
+var rwf=function(n){return 'RWF '+n.toLocaleString('en-US');};
+var readLS=function(k,fallback){try{var raw=window.localStorage.getItem(k);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}};
+var writeLS=function(k,val){try{window.localStorage.setItem(k,JSON.stringify(val));}catch(e){}};
+class Component extends DCLogic {
+constructor(props){super(props);this.state={name:'Customer',phone:'',profileErr:'',phoneErr:'',addresses:[{label:'Home',street:'KG 7 Ave, near Kigali Heights',zone:'Kimihurura'},{label:'Work',street:'KN 3 Rd, Kigali CBD',zone:'Kigali CBD'}]};}
+goBack(e){if(e&&e.preventDefault)e.preventDefault();window.location.href='./Marketplace.dc.html';}
+clearErr(){this.setState({profileErr:'',phoneErr:''});}
+saveProfile(e){var name=((document.getElementById('mk-account-name')||{}).value||'').trim();var ph=((document.getElementById('mk-account-phone')||{}).value||'').trim();if(!name){this.setState({profileErr:'Please enter your name.'});var f=document.getElementById('mk-account-name');if(f)f.focus();return;}if(!ph||ph.replace(/\D/g,'').length<9){this.setState({phoneErr:'Enter a valid Rwanda phone number.'});var f=document.getElementById('mk-account-phone');if(f)f.focus();return;}this.setState({name:name,phone:ph,profileErr:'',phoneErr:''});var self=this;setTimeout(function(){self.setState({profileErr:'Profile saved.'});},800);}
+editAddress(e){var a=((e&&e.currentTarget&&e.currentTarget.getAttribute('data-addr'))||'');window.location.href='./Delivery.dc.html?addr='+encodeURIComponent(a||'');}
+addAddress(e){window.location.href='./Delivery.dc.html';}
+logout(e){writeLS('bb_cart_v1',{});writeLS('bb_pin_v1',{zoneId:'kimihurura',street:''});window.location.href='./Login.dc.html';}
+renderVals(){var st=this.state;return{name:st.name,phone:st.phone,profileErr:st.profileErr,phoneErr:st.phoneErr,addresses:st.addresses,goBack:this.goBack.bind(this),saveProfile:this.saveProfile.bind(this),editAddress:this.editAddress.bind(this),addAddress:this.addAddress.bind(this),logout:this.logout.bind(this),clearErr:this.clearErr.bind(this)};}
+}
+</script>
+</body>
+</html>

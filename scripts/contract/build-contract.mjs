@@ -557,10 +557,58 @@ schemas.StaffOrder.properties.distanceMetres = {
     "stored on quotes and orders when the routing provider keeps it (bands and fake), null otherwise.",
 };
 
+// CC-30 (DR-090): private-link-safe order tracking lookup.
+schemas.OrderAccessLookupInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["reference", "phone"],
+  properties: {
+    reference: { type: "string", minLength: 1, maxLength: 32 },
+    phone: { type: "string", pattern: "^\\+2507[0-9]{8}$" },
+  },
+};
+schemas.OrderAccessLookupResult = {
+  type: "object",
+  additionalProperties: false,
+  required: ["status"],
+  properties: {
+    status: { type: "string", enum: ["READY", "LINK_SENT_IF_MATCH"] },
+    orderId: { type: "string", format: "uuid" },
+  },
+};
+contract.paths["/order-access/lookup"] = {
+  post: {
+    operationId: "lookupOrderAccess",
+    summary: "CC-30: look up an order by reference and phone without leaking order PII",
+    description:
+      "Returns READY with orderId only when the caller already holds valid access for that matching order; otherwise queues a fresh one-time private link to the order's e-mail when matched and returns LINK_SENT_IF_MATCH whether or not an order matched.",
+    security: [],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/OrderAccessLookupInput" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Lookup outcome",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/OrderAccessLookupResult" },
+          },
+        },
+      },
+      default: staffError,
+    },
+  },
+};
+
 contract.info.version = "1.2.0";
 contract.info.description +=
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes."
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone."
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

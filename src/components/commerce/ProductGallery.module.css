@@ -1,35 +1,200 @@
 .gallery {
   min-width: 0;
 }
+
+.stageRow {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.frame {
+  flex: 1 1 auto;
+  min-width: 0;
+  position: relative;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+
 .thumbnails {
   display: flex;
-  gap: 12px;
-  margin-top: 14px;
-  overflow: auto;
-  padding: 4px;
+  flex-direction: column;
+  gap: 10px;
+  width: 72px;
+  flex: none;
 }
+
 .thumbnails button {
   padding: 0;
-  border: 1px solid var(--color-input-border);
-  background: transparent;
-  border-radius: 5px;
+  border: 2px solid var(--color-rule);
+  background: var(--color-surface);
+  border-radius: var(--radius-control);
   overflow: hidden;
-  min-width: 76px;
-  min-height: 76px;
+  min-width: 72px;
+  min-height: 72px;
   cursor: pointer;
 }
+
 .thumbnails button[aria-pressed="true"] {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  border-color: var(--color-text);
 }
+
 .thumbnails img {
-  width: 80px;
-  height: 80px;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
 }
+
+.offerBadge {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 5px 10px;
+  border-radius: var(--radius-status);
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+  font-size: 13px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.variantOverlay {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.variantMeta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.variantTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.variantSelectedTag {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-success-text);
+  white-space: nowrap;
+}
+
+.swatchDot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  flex: none;
+  border: 2px solid var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-text);
+  background: #b5656c;
+}
+
+.swatchDot[data-swatch="rose"] {
+  background: #b9475a;
+}
+.swatchDot[data-swatch="berry"] {
+  background: #6b2238;
+}
+.swatchDot[data-swatch="coral"] {
+  background: #df6c5a;
+}
+.swatchDot[data-swatch="nude"] {
+  background: #c98f7a;
+}
+.swatchDot[data-swatch="honey"] {
+  background: #c58a42;
+}
+.swatchDot[data-swatch="mocha"] {
+  background: #7a4a30;
+}
+.swatchDot[data-swatch="espresso"] {
+  background: #3d2218;
+}
+
+.dotsBar {
+  display: none;
+}
+
+.dotButton {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.5);
+  display: block;
+}
+
+.dotActive {
+  width: 18px;
+  background: var(--color-surface);
+}
+
+.counter {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 4px;
+}
+
 .caption {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-muted);
-  line-height: 17px;
-  margin-top: 14px;
+  line-height: 18px;
+  margin-top: 10px;
+}
+
+@media (min-width: 901px) {
+  .gallery {
+    position: sticky;
+    top: 96px;
+  }
+}
+
+@media (max-width: 900px) {
+  .thumbnails {
+    display: none;
+  }
+  .dotsBar {
+    position: absolute;
+    right: 12px;
+    top: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: rgba(36, 18, 26, 0.82);
+    color: var(--color-primary-text);
+    padding: 0 10px 0 4px;
+    border-radius: 999px;
+  }
 }

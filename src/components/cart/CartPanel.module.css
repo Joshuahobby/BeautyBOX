@@ -146,8 +146,8 @@
 }
 .qty button {
   font: inherit;
-  width: 36px;
-  height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   border: 0;
   background: transparent;
   color: #24121a;

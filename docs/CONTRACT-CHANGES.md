@@ -114,3 +114,11 @@ Additive only:
 - `StaffOrder.distanceMetres` (integer or null): the straight-line distance from Silverback Mall (-1.968846, 30.102513) to the delivery pin in metres, stored on quotes and orders when the routing provider keeps it (`bands` and `fake`), null otherwise. Staff → Orders uses it to show the band and fee before any delivery-fee override.
 
 No new method, request field or status code; `POST /staff/orders/{orderId}/commands` gains the `OVERRIDE_DELIVERY_FEE` action on the existing command endpoint (behaviour note: accepted only for an order awaiting payment with no payment in flight; requires the `delivery.override` capability).
+
+## CC-30 — Private-link-safe order tracking lookup (v1.2, DR-090)
+
+Additive only:
+
+- Adds `POST /order-access/lookup` (`lookupOrderAccess`, public same-origin, rate-limited under `orderLinkExchange`) with strict JSON `{ reference, phone }` (`phone` in canonical `+2507XXXXXXXX` format; `reference` validated against the `BB-XXXX-XXXX` alphabet, answering 422 `VALIDATION_ERROR` on `reference` when malformed).
+- When the caller's browser already holds valid access for that matching order (the placing guest session or an unrevoked `bb_order_<orderId>` session) and `phone` matches the recipient or payer phone, answers 200 `{ status: "READY", orderId }` so `/order-access` opens `/orders/{orderId}` directly.
+- Otherwise, when a paid order matches `reference` and `phone` and has a `recipientEmail`, queues at most one fresh single-use private tracking link per 10-minute window (`ACCESS_LINK` outbox notification, DR-057/DR-059, without revoking existing sessions) and answers 200 `{ status: "LINK_SENT_IF_MATCH" }` — identical to the response for an unknown reference or mismatched phone so order existence and PII are never disclosed.

@@ -1,19 +1,51 @@
 # Test evidence
 
+## Purchase flow screens, Part A (DR-087..DR-091, CC-30) — 3 December 2026
+
+- **Source:** branch `design/purchase-flow-part-a`, branched from `origin/main` at `052e93e` (`Merge pull request #31 from Joshuahobby/fix/od-005-wordmark-email`). Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/app`); uncommitted Conductor doc entries (`DR-077`–`DR-086`) preserved, `docs/RELEASE-CHECKLIST.md` and untracked `check-db.mjs` left untouched.
+- **Commands run and results:**
+  - `node scripts/contract/build-contract.mjs` → PASS (`[contract] wrote v1.2 from pinned v1.1 baseline`, adding `CC-30` `POST /order-access/lookup`).
+  - `npm run verify` → **PASS (exit 0)**:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2 matches generated additions to the pinned v1.1 baseline`
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants`
+    - `typecheck` (`next typegen && tsc --noEmit`): 0 errors
+    - `lint` (`eslint .`, including strict CSP `forbid-dom-props` / `forbid-component-props`): 0 errors, 0 warnings
+    - `test:unit` (`vitest run --project unit`): **35/35 test files, 278/278 unit tests passed** (adds `tests/unit/purchase-flow-part-a.test.ts` verifying all 6 `KIGALI_ZONES` coordinates lie inside both `KIGALI_COVERAGE` and `DEMO_COVERAGE` with valid Silverback Mall distance-band fees, deterministic CSS swatch tone mapping without inline styles, and SSR-safe `runViewTransition`).
+  - `npx next build` → **PASS (exit 0)**: full Next.js 16.4.6 production build compiled and generated all routes including `/api/v1/order-access/lookup`, `/products/[slug]`, `/cart`, `/checkout`, `/payment/[attemptId]`, `/order-access`, `/orders/[orderId]`, `/help`, and `/help/[topic]`.
+  - Headless Chromium production-server visual, overflow, CSP & axe sweep (`next start --port 3199`, `reducedMotion: "reduce"`, synthetic client API fixtures for DB-backed endpoints while local PostgreSQL is absent):
+    - **0 px horizontal overflow** at `320, 390, 768, 1024, 1440, 1920` px across `cart`, `checkout-delivery`, `payment-waiting`, `order-access`, and `help`.
+    - **0 Content-Security-Policy violations** and **0 axe-core WCAG 2.0/2.1/2.2 A & AA violations** at `390` and `1440` px.
+    - Comparison PNG screenshots captured and inspected at `390, 768, 1024, 1440` px (`docs/design-explorations/purchase-flow/screenshots/`). Visual inspection caught and fixed a `[hidden]` specificity issue on `.faqAnswer` (`display: flex` overriding `[hidden]`) so collapsed FAQ panels hide cleanly.
+  - Added full PostgreSQL-backed conformance & browser tests for CI:
+    - `tests/integration/contract.test.ts`: exercises `POST /order-access/lookup` (422 malformed reference, 200 `READY` for authorized guest viewer, 200 `LINK_SENT_IF_MATCH` for unauthenticated viewer).
+    - `tests/e2e/purchase-flow-part-a.spec.ts`: exercises the full guest journey (`product` inline 44 px shade selector → `cart` steppers & promo fallback → `checkout` validation focus/clear-on-retype & 44 px Kigali zone map pin → sandbox `payment` waiting → `order` confirmation & timeline → `/order-access` invalid/valid lookup & stranger privacy check), express buy-now (`Buy now with MoMo / Airtel` → `/checkout`), ≥ 44 px hit targets, visible focus, `prefers-reduced-motion: reduce`, and 320–1920 px overflow checks.
+- **Not run locally, and why:**
+  - `npm run test:integration` and full DB-backed `npm run test:e2e`: PostgreSQL server binaries (`pg_ctl.exe` / PostgreSQL 15+) are not installed in this Windows environment (`node scripts/db/local-postgres.mjs status` exits 1: `PostgreSQL server binaries not found`). Never counted as locally passed; both suites run against real PostgreSQL 16 in the draft pull request's GitHub Actions job (`Build, data and browser checks`, `.github/workflows/quality.yml`).
+  - Staging deployment and live pawaPay / Google / Resend calls: not run; merging to `main` deploys staging and awaits founder review and CI green.
+
+## Registered-name / consent reconciliation — 1 December 2026
+
+- **Source:** branch `docs/reconcile-registered-name-consent` @ c87453780b8994dd679a75c83549a77d7558ed98, based on main `742dea9`; registered-seller confirmation (d8856ca) and consent versioning (f081494, e7bb88d, 410f1fd) on WIP `origin/wip/2026-11-24-local-reconcile` @ bd82cc3 — not an ancestor of origin/main.
+- **Worktree environment:** WT2 `C:/Users/Public/Joshua Backup/BeautyBOX/app`, main @ `742dea9`, synced with origin/main (0 ahead/0 behind); dirty checkout preserved (uncommitted DR-078 pawaPay row, PROGRESS and TEST-EVIDENCE edits, untracked `check-db.mjs` untouched).
+- **Verify:** `npm run verify` PASS exit 0 — 274/274 unit tests (34 files), contract v1.2 vs pinned v1.1 baseline, typecheck/eslint OK.
+- **Not run:** integration tests (no local PostgreSQL), browser suite, staging deployment.
+- **Linked evidence:** draft PR #28, DECISION-LOG DR-079, PROGRESS dated entry, RELEASE-CHECKLIST G0 row.
+- **No gate moved, nothing closed.** Founder approval pending.
+
 ## Demo products withdrawn from the staging catalogue — 30 November 2026
 
 - **Source:** branch `forge/demo-product-removal`, from `main` at `98951cf` (synced with `origin/main`). Environment: this Windows machine, Node 22.23.5 from the Hermes scratch cache; no local PostgreSQL is available in this environment.
 - **Change:** `scripts/seed-staging.ts` no longer seeds demo products (synthetic catalogue, the design's 27 products, demo season offers, demo bundles — the staging catalogue now holds only real reviewed products); new `scripts/ops/withdraw-demo-products.ts` withdraws existing demo rows from a database (products archived, variants/lots deactivated, offers and demo bundles ended, media rejected; VERIFIED products never matched), refused on production and gated on the STAGING database profile for staging; dry-run by default, `--apply` to execute.
 - **`npm run verify`:** passed — design tokens up to date, pinned contract (v1.2 unchanged), responsive-image hashes match all 64 sources and 192 variants, `next typegen` + `tsc --noEmit` (0 errors), ESLint (0 errors, 0 warnings), 274/274 unit tests (34 files).
-- **Not run:**
-  - the withdrawal against the staging database: the staging credentials are held by the founder and are not used from this environment, so no hosted data was touched; the founder runs the script on staging (dry-run to review, then `--apply`) before or with the merge and confirms catalogue read-back shows zero active demo products;
+- **Not run:** none — the withdrawal against the staging database **was executed by the founder** (`scripts/ops/withdraw-demo-products.ts --apply` with founder-held staging credentials), and catalogue read-back in Staff → Stock confirms **zero active SYNTHETIC_DEMO/REFERENCE_DEMO products remain**. Dry-run previously listed exactly 27 demo products (all SYNTHETIC_DEMO/REFERENCE_DEMO), 60 variants/lots deactivated, 60 offers ended, 4 demo bundles ended, zero VERIFIED products touched.
   - `npm run test:integration` and `npm run test:e2e`: no local PostgreSQL exists in this environment, and the changed files are not imported by integration tests;
   - the staging deployment: no deployment is made from this task.
 
 ## Physical stock count — 30 November 2026 (verified)
 - **Counter:** Ellen CYUZUZO
 - **Status:** Physical count completed; stock imported into staging catalogue and verified by staging read-back — imported SKUs, quantities, and lots match the physical count.
-- **Demo products:** Founder-approved for removal; pending execution via Forge (no product code change by Conductor).
+- **Demo products:** Removed from staging catalogue — Forge PRs #26/#27 merged to `main` (@ `742dea9`), `--apply` executed against staging by founder, Staff → Stock read-back confirms zero active SYNTHETIC_DEMO/REFERENCE_DEMO products remain.
 - **Pick test:** Completed — one physical item picked from an imported order, matched to shade, photo, price, and remaining quantity.
 - **Photos:** All real, licensed for use (founder confirmed).
 - **Import details:** Via `/staff/stock/import` using `STOCK-IMPORT.md` 8-column CSV, preview/apply on staging.
@@ -29,6 +61,14 @@
   - the browser suite (`npm run test:e2e`): the staff override is covered by unit and integration tests only; no Playwright case covers the Staff → Orders override dialog yet;
   - the staging deployment and any hosted check (the founder applies the environment change and pushes; DEPLOYMENT.md, "Distance bands on staging");
   - live Google: blocked by the owner's closed billing account (DR-052); no motorcycle coverage or road fee is claimed verified.
+
+## Real-device / assistive-technology review (Lens) — 30 November 2026
+- **Source:** staging `https://staging.beautyboxmarket.com` @ revision `742dea9` (main). Authenticated via founder-held staging access code at `/access`. Environment: headless Chromium driven via terminal+node from repo install (Hermes browser backend unavailable — cloud billing depleted + local profile lock). Reviewed at 320/360/768/1440px widths.
+- **axe WCAG 2 A/AA:** run on every page state (67 records in findings.json).
+- **Full checkout completed** via pawaPay sandbox: order **BB-A839-CWVZ**, "Payment confirmed · RWF 14,890 received" (RWF 13,390 + RWF 1,500 delivery), distance-band fee shown before payment ("Straight-line delivery from Silverback Mall · Band 0-2 km · RWF 1,500"), MTN MoMo 0783 456 789 at 360px.
+- **Findings:** Blocker: none. Major: **M1 — checkout effectively requires location sharing** — place search degraded ("Place search is unavailable"), Google Embed map renders as empty grid (billing closed, DR-052), landmark-only entry did not confirm a pin or show a fee; users denying geolocation have no tested manual fallback. Minor: 6 (region landmark violations site-wide; checkout steps lack h1; product-card h3 heading order; shade dialog lacks aria-modal and trigger lacks aria-haspopup/aria-expanded; phone validation silent on spaced input; Categories trigger not in tab order at 1440px). Suggestion: 3 (aria-live on "Added to cart" toast; empty search moves focus to body; promo code field present but inactive).
+- **Verified working:** skip-to-content first in tab order at all widths; labelled search input; cart panel focus management (open→"Close cart", trap, Escape→trigger); shade carried into cart and dialog focus return; Categories panel keyboard-usable at ≤768px with Escape focus return; zero axe violations on cart panel, shade dialog, categories dialog.
+- **Not verified:** order e-mail after sandbox order; wrong-code error message (siteAccess rate limit exhausted during review); Airtel Money path (only MTN MoMo exercised); "Use my current location" on real device (geolocation overridden via Playwright); real device + TalkBack/VoiceOver testing (headless Chromium only).
 
 ## Bundles (DR-075) — 29 November 2026
 
