@@ -20,6 +20,7 @@ import {
   feeText,
   writeDeliveryLocation,
 } from "@/lib/delivery-location";
+import { promiseSentence } from "@/lib/delivery-promise";
 import { KIGALI_ZONES, zoneById, type KigaliZoneId } from "@/lib/kigali-zones";
 import { useDeliveryLocation } from "@/lib/use-delivery-location";
 import { prefersReducedMotion } from "@/lib/view-transition";
@@ -36,10 +37,14 @@ import styles from "./product.module.css";
 export function ProductExperience({
   product,
   related = [],
+  deliveryPromise = null,
 }: {
   product: PublicProduct;
   related?: PublicProduct[];
+  /** Staff → Settings `deliveryPromise`; no speed promise is shown without it. */
+  deliveryPromise?: string | null;
 }) {
+  const promise = promiseSentence(deliveryPromise);
   const single = product.variants.length === 1;
   const [variantId, setVariantId] = useState<string | null>(
     single ? product.variants[0]!.id : null,
@@ -264,9 +269,9 @@ export function ProductExperience({
             </button>
 
             <p className={styles.zoneNote}>
-              Delivered within 3 hours in Kigali from Silverback Mall. Exact
-              delivery fee is confirmed at checkout before you pay · No account
-              needed.
+              {promise ? `${promise} ` : ""}Sent from our shop at Silverback
+              Mall, Kicukiro. Exact delivery fee is confirmed at checkout before
+              you pay · No account needed.
             </p>
             <div className={styles.zoneLinks}>
               <Link href="/help/delivery-returns">

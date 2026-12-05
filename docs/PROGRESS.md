@@ -2,13 +2,13 @@
 
 ## Delivery location picker ("Deliver to") — 5 December 2026
 
-On branch `fix/header-deliver-to`, draft PR #38 (**DR-093**, **CC-31**; not merged):
+On branch `fix/header-deliver-to`, draft PR #38 (**DR-093**, **DR-094**, **CC-31**; not merged):
 
 - **What was wrong:** the header's "Deliver to · Drop your pin" controls only linked to the homepage fee band, whose free-text "Check fee" form said the fee was "set by road distance" (out of date since DR-076). Nothing let the shopper set a location, the header never changed, and checkout saved an area but never read it back.
 - **Now:** one picker (`src/components/delivery/DeliveryPicker.tsx`) opens from the header pill and phone row, the homepage fee band and the product page. It offers "Use my current location", place search (where the server has it) and the six Kigali areas with their fees. Current-location and place pins are checked against the shop's coverage first (`POST /delivery/check`, CC-31): a place we don't deliver to is refused in the picker and never saved.
 - **Saved location:** the exact pin, its name and the last checked fee stay in this browser (`bb_delivery_location_v1`), set only by the shopper and removable with "Forget saved location". The header, fee band, product page and checkout all follow it; checkout starts from it, and a checkout quote writes the real fee back.
 - **Checks:** see `docs/TEST-EVIDENCE.md` (5 December 2026).
-- **Not changed, for the founder:** the product page still says "Delivered within 3 hours in Kigali", a hard-coded promise the marketplace handoff says should come from the `deliveryPromise` setting.
+- **Delivery promise (DR-094):** the product page and the Help FAQ no longer hard-code "within 3 hours"; both show the `deliveryPromise` set in Staff → Settings (the founder's "Delivered within 3 hours in Kigali", DR-058) and make no speed promise when it is empty.
 
 ## Simpler checkout and delivery-fee fix — 3 December 2026
 
