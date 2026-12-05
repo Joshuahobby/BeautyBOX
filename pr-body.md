@@ -4,7 +4,7 @@ This PR removes manual coordinate inputs, nudge arrows, and Google Maps embed pr
 
 ## Changes
 
-### UI Simplification (DR-093)
+### UI Simplification (DR-095)
 
 - **Removed from checkout:**
   - Manual latitude/longitude form and coordinate displays

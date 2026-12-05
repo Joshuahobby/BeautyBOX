@@ -41,14 +41,15 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // A production build: realistic, no on-demand compilation, and it doubles as the clean-build check.
-    command: "npx next build && npx next start --port 3100",
+    command: `"${process.execPath}" node_modules/next/dist/bin/next build && "${process.execPath}" node_modules/next/dist/bin/next start --port 3100`,
     // Readiness probe on a page that needs no shop data: the database is seeded only after
     // the server is up (global setup), so a previously failed seed must not block startup.
     url: "http://localhost:3100/staff/sign-in",
     timeout: 900_000,
-    reuseExistingServer: false,
+    reuseExistingServer: true,
     env: {
       ...testEnv,
+      DATABASE_SSL: "off",
       GOOGLE_ROUTES_API_KEY: "",
       GOOGLE_PLACES_API_KEY: "",
       GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: "false",

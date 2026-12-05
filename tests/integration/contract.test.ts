@@ -1134,6 +1134,29 @@ describe("API contract conformance (v1.1)", () => {
     expectConformance();
   });
 
+  it("clear-cart responses conform for success, validation and stale versions", async () => {
+    const session = await call(sessionRoute.POST, "POST", "/session");
+    const token = (session.res as unknown as { cookies: { get(n: string): { value: string } | undefined } }).cookies.get(GUEST_COOKIE)!.value;
+    const cookies = { [GUEST_COOKIE]: token };
+    const empty = await call(cart.GET, "GET", "/cart", { cookies });
+    const added = await call(cartLines.POST, "POST", "/cart/lines", {
+      cookies,
+      body: { variantId: shop.cleanser.id, quantity: 1, expectedVersion: empty.body.version },
+    });
+    await call(cart.DELETE, "DELETE", "/cart", {
+      cookies, status: 422, body: { expectedVersion: added.body.version, unknown: true },
+    });
+    await call(cart.DELETE, "DELETE", "/cart", {
+      cookies, status: 409, body: { expectedVersion: empty.body.version },
+    });
+    const cleared = await call(cart.DELETE, "DELETE", "/cart", {
+      cookies, body: { expectedVersion: added.body.version },
+    });
+    expect(cleared.body.lines).toEqual([]);
+    expect(cleared.body.subtotalRwf).toBe(0);
+    expectConformance();
+  });
+
   it("covers every implemented operation", () => {
     // Operations not yet implemented are listed explicitly so the gap stays visible.
     // The provider callback has its own signed-body tests (payments.test.ts); its wire format

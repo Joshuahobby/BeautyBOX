@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
+import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { trapFocus } from "@/components/layout/HeaderClient";
 import { api, ApiError } from "@/lib/api-client";
@@ -22,8 +23,16 @@ function detailOf(line: CartLine) {
     ? ` (offer, was ${formatRwf(line.regularUnitPriceRwf)})`
     : "";
   // In a bundle (DR-075): the saving already taken off this line's total.
-  const bundle = line.bundleSavingRwf > 0 ? ` · bundle saving ${formatRwf(line.bundleSavingRwf)}` : "";
-  return (variant ? variant + " · " : "") + formatRwf(line.unitPriceRwf) + offer + bundle;
+  const bundle =
+    line.bundleSavingRwf > 0
+      ? ` · bundle saving ${formatRwf(line.bundleSavingRwf)}`
+      : "";
+  return (
+    (variant ? variant + " · " : "") +
+    formatRwf(line.unitPriceRwf) +
+    offer +
+    bundle
+  );
 }
 
 /** Side cart in the marketplace design (DR-067, DR-070): the server cart with quantity
@@ -52,7 +61,11 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
     // Escape closes the panel even when focus has left it (a stepper button is
     // disabled while its change is saved).
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeRef.current();
+      if (
+        event.key === "Escape" &&
+        !document.querySelector('[role="alertdialog"]')
+      )
+        closeRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => {
@@ -129,7 +142,11 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
           <div className={styles.empty}>
             <p className={styles.emptyTitle}>Your cart is empty</p>
             <p>Everything on the shelf is in our Kigali shop, ready to pack.</p>
-            <Link href="/#mk-shelf" onClick={onClose} className={styles.primary}>
+            <Link
+              href="/#mk-shelf"
+              onClick={onClose}
+              className={styles.primary}
+            >
               Start shopping
             </Link>
           </div>
@@ -153,7 +170,9 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                       >
                         {line.title}
                       </Link>
-                      <span className={styles.lineDetail}>{detailOf(line)}</span>
+                      <span className={styles.lineDetail}>
+                        {detailOf(line)}
+                      </span>
                       {line.issues.length ? (
                         <span className={styles.lineIssue}>
                           {messages.store.cartAttention}
@@ -186,7 +205,8 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                             disabled={
                               busy ||
                               blocked ||
-                              line.quantity >= Math.min(99, line.availableQuantity)
+                              line.quantity >=
+                                Math.min(99, line.availableQuantity)
                             }
                             onClick={() => void change(line, line.quantity + 1)}
                           >
@@ -231,7 +251,9 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
               </div>
               <div className={styles.rowTotal}>
                 <span>Total before delivery</span>
-                <strong className="tabular">{formatRwf(cart.subtotalRwf)}</strong>
+                <strong className="tabular">
+                  {formatRwf(cart.subtotalRwf)}
+                </strong>
               </div>
               <div className={styles.delivery}>
                 <span>Delivery</span>
@@ -242,10 +264,24 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                   {error}
                 </p>
               ) : null}
+              <div className={styles.clearCartWrapper}>
+                <ClearCartButton
+                  disabled={
+                    cart.paymentPending || busyLine !== null || continuing
+                  }
+                />
+              </div>
+
               {needsAttention ? (
                 <>
-                  <p className={styles.lineIssue}>{messages.store.cartAttention}</p>
-                  <Link href="/cart" onClick={onClose} className={styles.primary}>
+                  <p className={styles.lineIssue}>
+                    {messages.store.cartAttention}
+                  </p>
+                  <Link
+                    href="/cart"
+                    onClick={onClose}
+                    className={styles.primary}
+                  >
                     Review your cart
                   </Link>
                 </>

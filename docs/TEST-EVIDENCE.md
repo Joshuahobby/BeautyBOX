@@ -1,5 +1,9 @@
 # Test evidence
 
+## Clear cart merge with delivery picker ? 5 December 2026
+
+Source: merge `1eb30e6` (feature `bc4ad40`, main `dcb0e68`). `npm run build` and `npm run contract:check` passed locally. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.
+
 ## Delivery location picker ("Deliver to", DR-093, CC-31) — 5 December 2026
 
 - **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The checks ran on the change before it was committed as `d7e96e0` (same content) and opened as draft PR #38, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
@@ -505,6 +509,34 @@ Not run: physical-device and screen-reader testing, PostgreSQL integration tests
 
 Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.
 
+## Clear cart (CC-32, DR-095) — 5 December 2026
+
+- **Source:** branch `feat/clear-cart`, on top of `origin/main` at `65b2fec`. Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-clear-cart`); uncommitted Conductor doc entries preserved; primary checkout (`app/`) stash backup `0a4265e` retained.
+- **Commands run and results:**
+  - `npm run verify` → **PASS (exit 0)**:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2.1 matches generated additions to the pinned v1.1 baseline`
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants`
+    - `typecheck` (`next typegen && tsc --noEmit`): 0 errors
+    - `lint` (`eslint .`): 0 errors, 0 warnings
+    - `test:unit` (`vitest run --project unit`): **38/38 test files, 293/293 unit tests passed** (adds `tests/unit/cart-clear-input.test.ts` 7 schema tests, plus existing coverage).
+  - `npm run test:integration` → **PASS (exit 0)**: **24/24 test files, 230/230 integration tests passed** (adds `tests/integration/cart-clear.test.ts` 10 atomic/race/idempotency/rate-limit tests for the new `DELETE /cart` endpoint).
+  - `npx next build` → **PASS (exit 0)**: Next.js 16.4.6 production build compiled and generated all routes including `/api/v1/cart` `DELETE`.
+  - `npx playwright test tests/e2e/clear-cart.spec.ts tests/e2e/cart-remove.spec.ts --trace off` → **9/9 passed** covering:
+    - full page clear with cancel, Escape focus management, persisted removal across reload
+    - header side cart clear with confirmation and focus return
+    - network-failure reconciliation: lost DELETE response never reports success when items remain
+    - keyboard tab order, default-to-Cancel, Escape cancels confirmation
+    - double-submit reconciliation: rapid confirmation clicks reconcile to a single server mutation
+    - stale version guard: changed cart in another window forces review before reconfirming
+    - real payment-pending lock: both remove and clear stay disabled while FAKE provider scenario `002` (never settles) is unresolved
+    - existing individual remove/quantity decrement coverage preserved
+  - **Contract added:** `DELETE /cart` (`clearCart` operationId) with versioned, idempotent, guest-scoped, same-origin semantics (`scripts/contract/build-contract.mjs` → `docs/api/API-Contract-v1.2.openapi.json` bumped to `1.2.1`).
+- **Not run locally, and why:**
+  - Full `npm run test:e2e` suite: PostgreSQL server binaries are not installed in this Windows environment; the complete browser suite runs in GitHub Actions CI on draft PR.
+  - Staging deployment: merging to `main` deploys staging and awaits founder approval (RELEASE-CHECKLIST G5). Public checkout remains closed; the access wall stays up.
+- **Linked evidence:** PR for this feature, DECISION-LOG DR-095, CONTRACT-CHANGES CC-32, RELEASE-CHECKLIST (no gate moved; checkout stays closed).
+
 ## Staff workspace design pass — 5 December 2026
 
 Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. `npm run verify` passed: token, contract and image checks, typecheck, lint, and 286 unit tests across 37 files. Not run: page-specific browser and mobile visual checks, integration and browser suites, and deployment. The reference screenshot was reviewed; the reference website could not be opened by the web reader.
@@ -520,3 +552,7 @@ Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. A local d
 Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. The test proxy had not forwarded Next.js's development WebSocket; `scripts/evidence/staff-preview.mjs` now forwards it and restricts access to GET/HEAD against a local test server. Its cleanup command was checked after stopping the server. With the repaired development preview and a separate production build, catalog bulk action selection updated its count and action, a product variant was added in the form, blank product validation focused the first field, stock filtering worked, and supplier, stock and staff access dialogs opened and closed. Offer and bundle end forms opened and were dismissed; their mobile columns were widened. An invented order in the local TEST database rendered at 320 and 390 px, with cancel and delivery-fee dialogs opening and closing; focus returned after cancellation. No actions were submitted.
 
 The synthetic order and some synthetic preview identities remain in the local TEST database from interrupted preview processes; no database reset or hosted write was performed. `node --check scripts/evidence/staff-preview.mjs` and `npm run verify` passed (37 unit files, 286 tests). Not run: the new database-backed catalog browser spec, full browser and integration suites, physical-device or screen-reader tests, or deployment. The production build was checked before the last CSS-only table-width change; that change was checked in development preview.
+
+## Clear cart merge build � 5 December 2026
+
+Source: merge 87ae71a (clear cart a9b88cb with origin/main cf71a97). `npm run build` passed locally on Windows. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.

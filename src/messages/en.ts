@@ -33,6 +33,9 @@ export const en = {
     back: "Back",
     help: "Help",
   },
+  common: {
+    cancel: "Cancel",
+  },
   store: {
     topLine: "Beauty and personal care from our shop in Kigali",
     topLineShort: "From our shop in Kigali",
@@ -263,6 +266,16 @@ export const en = {
       "A payment for this cart is still being checked. Your cart can't be changed until it is resolved.",
     shade: "Shade: {shade}",
     lineTotal: "Line total",
+    clearCart: "Clear all items from cart",
+    clearCartLabel: "Clear all items from cart",
+    clearCartConfirmTitle: "Clear all items?",
+    clearCartConfirmText:
+      "This will remove all items from your cart. This action cannot be undone.",
+    clearCartConfirm: "Yes, clear cart",
+    cleared: "Cart cleared.",
+    clearing: "Clearing cart…",
+    clearCartChanged:
+      "Your cart changed. Cancel and review it before clearing again.",
   },
   checkout: {
     steps: {

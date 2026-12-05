@@ -133,3 +133,7 @@ Additive only:
   - With distance-band pricing (`ROUTING_PROVIDER=bands`, DR-076): `DELIVERABLE` with the band fee and label (for example `1500`, `"0-2 km"`), or `STAFF_REVIEW` beyond 20 km, where staff set the fee before payment. The bands adapter is local maths, so no provider is called.
   - With road-distance pricing (Google, or the fake test router): `DELIVERABLE` with `feeRwf` and `bandLabel` null. No route call is made; the fee is shown at checkout.
 - Not a quote: checkout still saves the confirmed pin and quotes it before payment. 401 without a guest session, 403 from another origin, 422 for a malformed or out-of-range pin.
+
+## CC-32 ? Clear cart (v1.2.1, DR-095)
+
+`DELETE /cart` clears all cart lines in a single versioned, idempotent operation. It uses the guest session and protects pending payments.
