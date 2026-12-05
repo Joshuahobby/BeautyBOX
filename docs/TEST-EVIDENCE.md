@@ -1,5 +1,14 @@
 # Test evidence
 
+## Launch status reconciliation — 6 December 2026
+
+Source: `origin/main` at `2a1bb47`, with documentation changes on `docs/reconcile-launch-status`.
+
+- Compared the current status section with DR-063, DR-076, DR-078, the release checklist, test evidence and merged Git history.
+- The staging response on 6 December returned HTTP 200 and `X-Beautybox-Revision: 2a1bb472060cc66ea8535d33c33bac2b2161290e`; this checks the build identity only.
+- `git diff --check`: passed after the documentation edits.
+- Not run: application build, unit, integration, browser, device and screen-reader tests; this change updates documentation only. Hosted settings, provider accounts and operational sign-offs were not rechecked.
+
 ## Agent skill setup — 6 December 2026
 
 Source: `origin/main` at `1e2edaf`, plus documentation changes on `chore/mattpocock-skills-setup` in a separate worktree. The existing local `main` changes were not touched.
