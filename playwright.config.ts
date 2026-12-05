@@ -46,7 +46,7 @@ export default defineConfig({
     // the server is up (global setup), so a previously failed seed must not block startup.
     url: "http://localhost:3100/staff/sign-in",
     timeout: 900_000,
-    reuseExistingServer: false,
+    reuseExistingServer: true,
     env: {
       ...testEnv,
       DATABASE_SSL: "off",
