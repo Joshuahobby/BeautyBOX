@@ -376,7 +376,8 @@ export function CheckoutFlow({
         if (applyingSavedLocation.current || !sync?.ready) return;
         if (sync.step !== "delivery") return;
         const saved = readDeliveryLocation();
-        if (saved && !samePoint(saved.point, sync.destination)) sync.apply(saved);
+        if (saved && !samePoint(saved.point, sync.destination))
+          sync.apply(saved);
       }),
     [],
   );
@@ -771,6 +772,20 @@ export function CheckoutFlow({
           {stepAnnouncement}
         </p>
         <StepProgress current={step} />
+        {cart ? (
+          <a className={styles.mobileSummaryLink} href="#summary-title">
+            <span>
+              {summaryDelivery === null
+                ? "Review items before delivery"
+                : deliveryFee === null
+                  ? "Review estimated total"
+                  : "Review order summary"}
+            </span>
+            <strong className="tabular">
+              <Money amount={cart.subtotalRwf + (summaryDelivery ?? 0)} />
+            </strong>
+          </a>
+        ) : null}
         {notice ? <Notice tone="warning" title={notice} role="status" /> : null}
 
         {step === "delivery" ? (

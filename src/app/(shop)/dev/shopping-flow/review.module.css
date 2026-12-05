@@ -1,0 +1,17 @@
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modes a {
+  padding: 10px 14px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+}
+.modes a[aria-current] {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+}
+.summary {
+  max-inline-size: 28rem;
+}

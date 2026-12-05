@@ -144,6 +144,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+@media (max-width: 480px) {
+  .zoneChipList {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .zoneChipBtn {
+    min-width: 0;
+    padding: 8px 12px;
+    border-radius: var(--radius-control);
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+}
+
 .places {
   list-style: none;
   margin: 0;
@@ -344,6 +360,7 @@
 .summaryItemMeta {
   font-size: 13px;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 
 .summaryTotals {
@@ -440,4 +457,23 @@
 
 .destinationDetails {
   overflow-wrap: anywhere;
+}
+
+.mobileSummaryLink {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-min-hit-target);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-size: var(--type-label-size);
+}
+.summaryHead h2 { scroll-margin-block-start: 9rem; }
+@media (min-width: 1024px) {
+  .mobileSummaryLink { display: none; }
 }

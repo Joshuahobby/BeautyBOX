@@ -345,3 +345,18 @@
   padding-top: 8px;
   border-top: 1px solid var(--color-rule);
 }
+
+.summaryJump {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
+  width: fit-content;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.summaryTitle { scroll-margin-block-start: 9rem; }
+.variantRow { overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  .summaryJump { display: none; }
+}

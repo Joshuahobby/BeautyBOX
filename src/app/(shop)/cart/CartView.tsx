@@ -200,6 +200,9 @@ export function CartView() {
         </Notice>
       ) : null}
 
+      {cart.canCheckout && !cart.paymentPending && itemCount > 1 ? (
+        <a href="#cart-summary" className={styles.summaryJump}>Review total and check out</a>
+      ) : null}
       <div className={styles.layout}>
         <ul className={styles.lines} aria-label={messages.cart.heading}>
           {cart.lines.map((line) => {
@@ -381,7 +384,7 @@ export function CartView() {
           data-needs-attention={needsAttention || undefined}
           aria-label={messages.checkout.summaryHeading}
         >
-          <h2 className={styles.summaryTitle}>
+          <h2 id="cart-summary" tabIndex={-1} className={styles.summaryTitle}>
             {messages.checkout.summaryHeading}
           </h2>
 

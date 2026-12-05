@@ -63,6 +63,7 @@ export function ProductPurchase({
   const [expressBusy, setExpressBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(false);
+  const [expressRecovery, setExpressRecovery] = useState(false);
   const submittingRef = useRef(false);
   const groupId = useId();
   const [choosing, setChoosing] = useState(false);
@@ -87,7 +88,9 @@ export function ProductPurchase({
     (variant
       ? null
       : product.offer
-        ? Math.min(...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf))
+        ? Math.min(
+            ...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf),
+          )
         : null);
   const savingsRwf =
     regularPriceRwf && regularPriceRwf > activePriceRwf
@@ -100,13 +103,16 @@ export function ProductPurchase({
       setInternalVariantId(id);
       onVariantChange?.(id);
       setAdded(false);
+      setExpressRecovery(false);
       setError(null);
     });
     if (chosen) {
       const label = variantLabel(chosen.attributes);
       announce(
         format(
-          isShade ? messages.product.selectedShade : messages.product.selectedOption,
+          isShade
+            ? messages.product.selectedShade
+            : messages.product.selectedOption,
           { shade: label, option: label },
         ),
       );
@@ -159,8 +165,10 @@ export function ProductPurchase({
     setExpressBusy(true);
     setAdded(false);
     setError(null);
+    let itemAdded = false;
     try {
       const updated = await setLine(variant.id, inCart + quantity);
+      itemAdded = true;
       const needsCartReview =
         updated.paymentPending ||
         !updated.canCheckout ||
@@ -180,7 +188,16 @@ export function ProductPurchase({
         router.push("/checkout");
       });
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : messages.product.addFailed);
+      if (itemAdded) {
+        setExpressRecovery(true);
+        setError(
+          "Your item was added, but checkout couldn’t open. Review your cart to continue.",
+        );
+      } else {
+        setError(
+          e instanceof ApiError ? e.message : messages.product.addFailed,
+        );
+      }
       await refreshCart();
       setExpressBusy(false);
       submittingRef.current = false;
@@ -209,7 +226,9 @@ export function ProductPurchase({
     <div id="pdp-buy-box" className={styles.purchaseStack}>
       <div className={styles.priceBlock}>
         <div className={styles.priceMain}>
-          {product.offer ? <OfferTag percent={product.offer.percentOff} /> : null}
+          {product.offer ? (
+            <OfferTag percent={product.offer.percentOff} />
+          ) : null}
           {!variant &&
           new Set(product.variants.map((v) => v.priceRwf)).size > 1 ? (
             <span className="label-text">From </span>
@@ -276,7 +295,9 @@ export function ProductPurchase({
           <div
             className={styles.quickSwatches}
             role="group"
-            aria-label={isShade ? "Quick shade choices" : "Quick option choices"}
+            aria-label={
+              isShade ? "Quick shade choices" : "Quick option choices"
+            }
           >
             {product.variants.map((v) => {
               const label = variantLabel(v.attributes);
@@ -370,7 +391,9 @@ export function ProductPurchase({
               <button
                 type="button"
                 aria-label={messages.product.decrease}
-                disabled={!quantityValid || quantity <= 1 || busy || expressBusy}
+                disabled={
+                  !quantityValid || quantity <= 1 || busy || expressBusy
+                }
                 onClick={() => stepQuantity(quantity - 1)}
               >
                 <Minus size={18} aria-hidden="true" />
@@ -438,34 +461,47 @@ export function ProductPurchase({
           </p>
         ) : null}
 
-        <button
-          type="button"
-          className={styles.expressButton}
-          disabled={missingChoice || !quantityValid || busy || expressBusy}
-          aria-busy={expressBusy || undefined}
-          aria-describedby={missingChoice ? `${groupId}-why` : undefined}
-          onClick={() => void buyNowExpress()}
-        >
-          {expressBusy ? (
-            <>
-              <Loader2
-                size={18}
-                className={styles.spinner}
-                aria-hidden="true"
-              />
-              <span>Opening checkout…</span>
-            </>
-          ) : (
-            <>
-              <span>Buy now with MoMo / Airtel</span>
-              {quantityValid ? (
-                <span className={styles.expressAmount}>
-                  · {formatRwf(activePriceRwf * quantity)}
-                </span>
-              ) : null}
-            </>
-          )}
-        </button>
+        {expressRecovery ? (
+          <ButtonLink href="/cart" full>
+            Review cart and continue
+          </ButtonLink>
+        ) : (
+          <button
+            type="button"
+            className={styles.expressButton}
+            disabled={missingChoice || !quantityValid || busy || expressBusy}
+            aria-busy={expressBusy || undefined}
+            aria-describedby={missingChoice ? `${groupId}-why` : undefined}
+            onClick={() => void buyNowExpress()}
+          >
+            {expressBusy ? (
+              <>
+                <Loader2
+                  size={18}
+                  className={styles.spinner}
+                  aria-hidden="true"
+                />
+                <span>Opening checkout…</span>
+              </>
+            ) : (
+              <>
+                <span>Buy now with MoMo / Airtel</span>
+                {quantityValid ? (
+                  <span className={styles.expressAmount}>
+                    · {formatRwf(activePriceRwf * quantity)}
+                  </span>
+                ) : null}
+              </>
+            )}
+          </button>
+        )}
+
+        {cart && cart.lines.length > 0 && !expressRecovery ? (
+          <p className="label-text muted">
+            Buy now includes the items already in your cart. Delivery is added
+            at checkout.
+          </p>
+        ) : null}
 
         <button
           type="button"
