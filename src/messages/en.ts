@@ -291,33 +291,32 @@ export const en = {
     searchPlace: "Search for a place",
     searchPlacePlaceholder: "Search address or landmark",
     placeResults: "Place results",
-    noPlaceResults: "No matching places. Adjust the pin manually instead.",
+    noPlaceResults:
+      "No matching places. Pick your area or use your current location.",
     placesUnavailable:
-      "Place search is unavailable. You can still place the pin manually.",
+      "Place search is unavailable. Pick your area or use your current location.",
     useMyLocation: "Use my current location",
     locationExplain:
-      "Your browser will ask to share your location once, to place the pin. You can adjust it afterwards.",
-    locationDeclined: "You can place the delivery pin manually.",
+      "Your browser will ask to share your location. Or pick your area below without sharing.",
+    locationDeclined:
+      "Location access was declined. Pick your area below instead.",
     locationUnavailable:
-      "We couldn't get your location. You can place the delivery pin manually.",
+      "We couldn't get your location. Pick your area below instead.",
     locating: "Finding your location",
-    pinHelp: "Adjust the pin to your entrance.",
-    pinNudge: "Move pin {direction}",
-    pinNorth: "north",
-    pinSouth: "south",
-    pinEast: "east",
-    pinWest: "west",
-    pinCoordinates: "Pin position {lat}, {lng}",
-    pinNotSet: "Choose a place or use your location to set the pin.",
+    currentLocation: "Current location",
+    savedLocation: "Saved delivery location",
+    locationHelp:
+      "Add a gate, building or nearby landmark below to help our rider find you. You can change your area or use your current location above.",
     estimateFee: "Delivery fee: {amount} ({band} from Silverback Mall)",
     estimateStaffReview:
-      "Over 20 km from our shop. We set this fee by hand: contact us or choose a closer pin.",
+      "Over 20 km from our shop. We set this fee by hand: contact us or choose a closer location.",
     feeNextStep: "Your delivery fee appears on the next step.",
     landmark: "Landmark",
     landmarkPlaceholder: "Gate, building or nearby place",
     instructions: "Delivery instructions",
     continueToPayment: "Continue to payment",
-    pinRequired: "Set and confirm the delivery pin.",
+    pinRequired:
+      "Pick your area, search for a place or use your current location.",
     changeLocation: "Change location",
     deliveryFee: "Delivery fee",
     calculating: "Calculating delivery",

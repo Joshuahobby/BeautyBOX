@@ -3,13 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  LocateFixed,
-} from "lucide-react";
+import { LocateFixed } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
@@ -50,17 +44,11 @@ import {
   type FieldIssue,
   type StepKey,
 } from "./parts";
-import {
-  DeliveryZonePicker,
-  ManualLocation,
-  StreetMapPreview,
-} from "./LocationControls";
+import { DeliveryZonePicker } from "./LocationControls";
 import styles from "./checkout.module.css";
 
 // A quick browser check; the server validates the address properly (DR-059).
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const NUDGE_DEGREES = 0.000225; // ~25 m
 
 type Problem =
   | { kind: "outside" }
@@ -91,9 +79,7 @@ function problemFrom(error: unknown, phase: "quote" | "pay"): Problem {
 
 function focusFirstInvalid(issues: FieldIssue[], fallback: HTMLElement | null) {
   window.requestAnimationFrame(() => {
-    const first = issues[0]
-      ? document.getElementById(issues[0].fieldId)
-      : null;
+    const first = issues[0] ? document.getElementById(issues[0].fieldId) : null;
     if (first) first.focus();
     else fallback?.focus();
   });
@@ -119,13 +105,11 @@ export function CheckoutFlow({
   googlePlaces = false,
   bandsPricing = false,
   placeSearch = true,
-  mapEmbedKey,
 }: {
   demoScenarios: { suffix: string; label: string }[] | null;
   googlePlaces?: boolean;
   bandsPricing?: boolean;
   placeSearch?: boolean;
-  mapEmbedKey?: string;
 }) {
   const router = useRouter();
   const { cart, refresh: refreshCart } = useCart();
@@ -220,7 +204,14 @@ export function CheckoutFlow({
         setLandmark(current.recipient.landmark ?? "");
         setInstructions(current.recipient.instructions ?? "");
       }
-      if (current.destination) setDestination(current.destination);
+      if (current.destination) {
+        setDestination(current.destination);
+        setPlaceLabel(
+          KIGALI_ZONES.find(
+            (zone) => zone.id === matchingZoneId(current.destination),
+          )?.name ?? null,
+        );
+      }
       if (current.quote) {
         setQuote({
           ...current.quote,
@@ -325,7 +316,7 @@ export function CheckoutFlow({
       landmark: landmark.trim() || undefined,
     });
     setLocationMessage(
-      `Pin set to ${zone.name} (Band ${zone.bandLabel}). Adjust if needed.`,
+      `Area selected: ${zone.name}. This uses an approximate neighbourhood location. Add your building or gate landmark so our rider can find you.`,
     );
   }
 
@@ -344,9 +335,12 @@ export function CheckoutFlow({
       setProblem(null);
       clearDetailsFieldError("use-my-location");
       setLocationMessage(
-        format("Pin set to {place}. Adjust it to your entrance if needed.", {
-          place: resolved.label,
-        }),
+        format(
+          "Pin set to {place}. Add a landmark so our rider can find you.",
+          {
+            place: resolved.label,
+          },
+        ),
       );
     } catch {
       if (intent === pinIntent.current) setPlacesError(true);
@@ -371,12 +365,12 @@ export function CheckoutFlow({
           lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
           lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
         });
-        setPlaceLabel(null);
+        setPlaceLabel(messages.checkout.currentLocation);
         setQuote(null);
         setProblem(null);
         clearDetailsFieldError("use-my-location");
         setLocationMessage(
-          "Pin set to your current location. Check it and adjust it to your entrance.",
+          "Pin set to your current location. Add a landmark so our rider can find you.",
         );
       },
       (err) => {
@@ -390,20 +384,6 @@ export function CheckoutFlow({
       },
       { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
     );
-  }
-
-  function nudge(dLat: number, dLng: number) {
-    if (!destination) return;
-    pinIntent.current++;
-    setResolvingPlace(false);
-    setLocating(false);
-    setPlaceLabel(null);
-    setDestination({
-      lat: Math.round((destination.lat + dLat) * 1e6) / 1e6,
-      lng: Math.round((destination.lng + dLng) * 1e6) / 1e6,
-    });
-    setQuote(null);
-    setProblem(null);
   }
 
   async function continueToPayment(event?: React.FormEvent) {
@@ -474,6 +454,12 @@ export function CheckoutFlow({
           destinationConfirmed: "CUSTOMER_CONFIRMED",
         },
       });
+      // The save has committed even if quoting or the final read fails. Keep its
+      // revision so one retry does not resubmit an obsolete expectedRevision.
+      setCheckout(updated);
+      // PATCH supersedes any previous quote, even when only contact details
+      // changed. Never let a failed refresh reuse that obsolete client quote.
+      setQuote(null);
       const fresh = await api<Quote>(`/checkouts/${updated.id}/quotes`, {
         method: "POST",
         body: { expectedRevision: updated.revision },
@@ -761,9 +747,8 @@ export function CheckoutFlow({
                 {detailsIssues.some((i) => i.fieldId === "use-my-location") ? (
                   <p role="alert" className="label-text u-danger u-w-500">
                     {
-                      detailsIssues.find(
-                        (i) => i.fieldId === "use-my-location",
-                      )?.message
+                      detailsIssues.find((i) => i.fieldId === "use-my-location")
+                        ?.message
                     }
                   </p>
                 ) : null}
@@ -834,22 +819,6 @@ export function CheckoutFlow({
                 </div>
               ) : null}
 
-              <ManualLocation
-                onPick={(point) => {
-                  pinIntent.current++;
-                  setResolvingPlace(false);
-                  setLocating(false);
-                  setDestination(point);
-                  setPlaceLabel(null);
-                  setQuote(null);
-                  setProblem(null);
-                  clearDetailsFieldError("use-my-location");
-                  setLocationMessage(
-                    "Pin set from your coordinates. Check it, then continue to payment.",
-                  );
-                }}
-              />
-
               {locationMessage ? (
                 <p role="status" aria-live="polite" className="label-text">
                   {locationMessage}
@@ -858,12 +827,9 @@ export function CheckoutFlow({
 
               {destination ? (
                 <DeliveryLocationCard
-                  destination={destination}
                   placeLabel={placeLabel}
                   bandsPricing={bandsPricing}
                   estimate={estimate}
-                  mapEmbedKey={mapEmbedKey}
-                  onNudge={nudge}
                 />
               ) : null}
 
@@ -885,10 +851,7 @@ export function CheckoutFlow({
                 maxLength={500}
               />
               {quoteExpired ? (
-                <Notice
-                  tone="warning"
-                  title={messages.checkout.quoteExpired}
-                />
+                <Notice tone="warning" title={messages.checkout.quoteExpired} />
               ) : null}
               <ProblemNotice
                 problem={problem}
@@ -1055,8 +1018,8 @@ export function CheckoutFlow({
               {demoScenarios ? (
                 <div className={`${styles.panel} ${styles.demoHint}`}>
                   <p>
-                    <strong>Demo payment simulator.</strong> No real money moves.
-                    The last three digits of the paying number choose the
+                    <strong>Demo payment simulator.</strong> No real money
+                    moves. The last three digits of the paying number choose the
                     simulated outcome:
                   </p>
                   <ul>
@@ -1117,27 +1080,18 @@ export function CheckoutFlow({
 }
 
 function DeliveryLocationCard({
-  destination,
   placeLabel,
   bandsPricing,
   estimate,
-  mapEmbedKey,
-  onNudge,
 }: {
-  destination: Point;
   placeLabel: string | null;
   bandsPricing: boolean;
   estimate: DeliveryEstimate | null;
-  mapEmbedKey?: string;
-  onNudge: (dLat: number, dLng: number) => void;
 }) {
   return (
     <div className={styles.locationCard}>
       <p className="label-text">
-        {placeLabel ? <strong>{placeLabel} · </strong> : null}
-        <span className="tabular">
-          {destination.lat.toFixed(5)}, {destination.lng.toFixed(5)}
-        </span>
+        <strong>{placeLabel ?? messages.checkout.savedLocation}</strong>
       </p>
       {bandsPricing && estimate ? (
         estimate.staffReview ? (
@@ -1155,55 +1109,7 @@ function DeliveryLocationCard({
       ) : (
         <p className={styles.locationMeta}>{messages.checkout.feeNextStep}</p>
       )}
-      <p className="label-text muted">{messages.checkout.pinHelp}</p>
-      <div
-        className={styles.nudge}
-        role="group"
-        aria-label={messages.checkout.pinHelp}
-      >
-        <span />
-        <button
-          type="button"
-          onClick={() => onNudge(NUDGE_DEGREES, 0)}
-          aria-label={format(messages.checkout.pinNudge, {
-            direction: messages.checkout.pinNorth,
-          })}
-        >
-          <ArrowUp size={18} aria-hidden="true" />
-        </button>
-        <span />
-        <button
-          type="button"
-          onClick={() => onNudge(0, -NUDGE_DEGREES)}
-          aria-label={format(messages.checkout.pinNudge, {
-            direction: messages.checkout.pinWest,
-          })}
-        >
-          <ArrowLeft size={18} aria-hidden="true" />
-        </button>
-        <span />
-        <button
-          type="button"
-          onClick={() => onNudge(0, NUDGE_DEGREES)}
-          aria-label={format(messages.checkout.pinNudge, {
-            direction: messages.checkout.pinEast,
-          })}
-        >
-          <ArrowRight size={18} aria-hidden="true" />
-        </button>
-        <span />
-        <button
-          type="button"
-          onClick={() => onNudge(-NUDGE_DEGREES, 0)}
-          aria-label={format(messages.checkout.pinNudge, {
-            direction: messages.checkout.pinSouth,
-          })}
-        >
-          <ArrowDown size={18} aria-hidden="true" />
-        </button>
-        <span />
-      </div>
-      <StreetMapPreview point={destination} browserKey={mapEmbedKey} />
+      <p className="label-text muted">{messages.checkout.locationHelp}</p>
     </div>
   );
 }
@@ -1229,13 +1135,7 @@ function DeliveryAddress({
         {displayRwandaPhone(recipient.phone)}
       </p>
       {recipient.email ? <p>{recipient.email}</p> : null}
-      {placeLabel ? <p>{placeLabel}</p> : null}
-      <p className="label-text">
-        Confirmed pin:{" "}
-        <span className="tabular">
-          {destination.lat.toFixed(6)}, {destination.lng.toFixed(6)}
-        </span>
-      </p>
+      <p>{placeLabel ?? messages.checkout.savedLocation}</p>
       {recipient.landmark ? <p>Landmark: {recipient.landmark}</p> : null}
       {recipient.instructions ? (
         <p>Instructions: {recipient.instructions}</p>

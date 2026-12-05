@@ -34,7 +34,7 @@ test("closing the shade sheet discards draft choices; confirmation enables addin
     page.getByRole("button", { name: "Change shade", exact: true }),
   ).toBeFocused();
   await expect(add).toBeEnabled();
-  await expect(page.getByText("Selected shade: Rosy")).toBeVisible();
+  await expect(page.locator("#pdp-buy-box").getByText("Selected shade: Rosy")).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
 

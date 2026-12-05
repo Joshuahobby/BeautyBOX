@@ -31,92 +31,105 @@ type Overrides = {
   media?: MediaStorage;
 };
 let overrides: Overrides = {};
-let cache: Required<Overrides> | undefined;
+const cache: Overrides = {};
 
-function build(): Required<Overrides> {
+function buildPayment(): PaymentAdapter {
   const env = serverEnv();
-  return {
-    payments:
-      env.PAYMENT_PROVIDER === "fake"
-        ? new FakePaymentAdapter()
-        : new PawapayPaymentAdapter({
-            // env validation guarantees the mode/address rules (production only in production).
-            baseUrl:
-              env.PAWAPAY_BASE_URL ??
-              PAWAPAY_BASE_URLS[env.PAWAPAY_MODE ?? "sandbox"],
-            apiToken: env.PAWAPAY_API_TOKEN!,
-            signing:
-              env.PAWAPAY_SIGNING_PRIVATE_KEY && env.PAWAPAY_SIGNING_KEY_ID
-                ? {
-                    keyId: env.PAWAPAY_SIGNING_KEY_ID,
-                    privateKeyPem: env.PAWAPAY_SIGNING_PRIVATE_KEY,
-                  }
-                : undefined,
-          }),
-    routing:
-      env.ROUTING_PROVIDER === "fake"
-        ? new FakeRoutingAdapter()
-        : env.ROUTING_PROVIDER === "bands"
-          ? new BandsRoutingAdapter()
-          : new GoogleRoutingAdapter(
-              env.GOOGLE_ROUTES_API_KEY!,
-              env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED,
-            ),
-    places:
-      env.ROUTING_PROVIDER === "fake"
-        ? new FakePlacesAdapter()
-        : new GooglePlacesAdapter(
-            env.GOOGLE_PLACES_API_KEY ?? env.GOOGLE_ROUTES_API_KEY!,
-          ),
-    sms:
-      env.SMS_PROVIDER === "fake"
-        ? new FakeSmsAdapter()
-        : env.SMS_PROVIDER === "disabled" || !env.AFRICASTALKING_SEND_ENABLED
-          ? new DisabledSmsAdapter()
-          : new AfricasTalkingSmsAdapter({
-              sendEnabled: env.AFRICASTALKING_SEND_ENABLED,
-              mode: env.AFRICASTALKING_MODE,
-              appEnv: env.APP_ENV,
-              username: env.AFRICASTALKING_USERNAME,
-              apiKey: env.AFRICASTALKING_API_KEY,
-              senderId: env.AFRICASTALKING_SENDER_ID,
-            }),
-    email:
-      env.EMAIL_PROVIDER === "fake"
-        ? new FakeEmailAdapter()
-        : env.EMAIL_PROVIDER === "resend"
-          ? new ResendEmailAdapter({
-              apiKey: env.RESEND_API_KEY!,
-              from: env.EMAIL_FROM,
-              replyTo: env.EMAIL_REPLY_TO,
-            })
-          : new DisabledEmailAdapter(),
-    media:
-      env.MEDIA_STORAGE === "local"
-        ? new LocalMediaStorage(
-            path.resolve(process.cwd(), ".local", "media", env.APP_ENV),
-            env.APP_ORIGIN,
-          )
-        : new SupabaseMediaStorage(
-            env.NEXT_PUBLIC_SUPABASE_URL!,
-            env.SUPABASE_SECRET_KEY!,
-            env.SUPABASE_PRIVATE_MEDIA_BUCKET,
-            env.SUPABASE_PUBLIC_MEDIA_BUCKET,
-          ),
-  };
+  return env.PAYMENT_PROVIDER === "fake"
+    ? new FakePaymentAdapter()
+    : new PawapayPaymentAdapter({
+        baseUrl:
+          env.PAWAPAY_BASE_URL ??
+          PAWAPAY_BASE_URLS[env.PAWAPAY_MODE ?? "sandbox"],
+        apiToken: env.PAWAPAY_API_TOKEN!,
+        signing:
+          env.PAWAPAY_SIGNING_PRIVATE_KEY && env.PAWAPAY_SIGNING_KEY_ID
+            ? {
+                keyId: env.PAWAPAY_SIGNING_KEY_ID,
+                privateKeyPem: env.PAWAPAY_SIGNING_PRIVATE_KEY,
+              }
+            : undefined,
+      });
 }
 
-function adapters(): Required<Overrides> {
-  cache ??= build();
-  return { ...cache, ...overrides } as Required<Overrides>;
+function buildRouting(): RoutingAdapter {
+  const env = serverEnv();
+  return env.ROUTING_PROVIDER === "fake"
+    ? new FakeRoutingAdapter()
+    : env.ROUTING_PROVIDER === "bands"
+      ? new BandsRoutingAdapter()
+      : new GoogleRoutingAdapter(
+          env.GOOGLE_ROUTES_API_KEY!,
+          env.GOOGLE_TWO_WHEELER_COVERAGE_APPROVED,
+        );
 }
 
-export const paymentAdapter = () => adapters().payments;
-export const routingAdapter = () => adapters().routing;
-export const placesAdapter = () => adapters().places;
-export const smsAdapter = () => adapters().sms;
-export const emailAdapter = () => adapters().email;
-export const mediaStorage = () => adapters().media;
+function buildPlaces(): PlacesAdapter {
+  const env = serverEnv();
+  return env.ROUTING_PROVIDER === "fake"
+    ? new FakePlacesAdapter()
+    : new GooglePlacesAdapter(
+        env.GOOGLE_PLACES_API_KEY ?? env.GOOGLE_ROUTES_API_KEY!,
+      );
+}
+
+function buildSms(): SmsAdapter {
+  const env = serverEnv();
+  return env.SMS_PROVIDER === "fake"
+    ? new FakeSmsAdapter()
+    : env.SMS_PROVIDER === "disabled" || !env.AFRICASTALKING_SEND_ENABLED
+      ? new DisabledSmsAdapter()
+      : new AfricasTalkingSmsAdapter({
+          sendEnabled: env.AFRICASTALKING_SEND_ENABLED,
+          mode: env.AFRICASTALKING_MODE,
+          appEnv: env.APP_ENV,
+          username: env.AFRICASTALKING_USERNAME,
+          apiKey: env.AFRICASTALKING_API_KEY,
+          senderId: env.AFRICASTALKING_SENDER_ID,
+        });
+}
+
+function buildEmail(): EmailAdapter {
+  const env = serverEnv();
+  return env.EMAIL_PROVIDER === "fake"
+    ? new FakeEmailAdapter()
+    : env.EMAIL_PROVIDER === "resend"
+      ? new ResendEmailAdapter({
+          apiKey: env.RESEND_API_KEY!,
+          from: env.EMAIL_FROM,
+          replyTo: env.EMAIL_REPLY_TO,
+        })
+      : new DisabledEmailAdapter();
+}
+
+function buildMedia(): MediaStorage {
+  const env = serverEnv();
+  return env.MEDIA_STORAGE === "local"
+    ? new LocalMediaStorage(
+        path.resolve(process.cwd(), ".local", "media", env.APP_ENV),
+        env.APP_ORIGIN,
+      )
+    : new SupabaseMediaStorage(
+        env.NEXT_PUBLIC_SUPABASE_URL!,
+        env.SUPABASE_SECRET_KEY!,
+        env.SUPABASE_PRIVATE_MEDIA_BUCKET,
+        env.SUPABASE_PUBLIC_MEDIA_BUCKET,
+      );
+}
+
+// Initialize only the requested adapter. A payment configuration failure must not
+// prevent an independent distance-band quote, catalogue image or e-mail adapter.
+export const paymentAdapter = () =>
+  overrides.payments ?? (cache.payments ??= buildPayment());
+export const routingAdapter = () =>
+  overrides.routing ?? (cache.routing ??= buildRouting());
+export const placesAdapter = () =>
+  overrides.places ?? (cache.places ??= buildPlaces());
+export const smsAdapter = () => overrides.sms ?? (cache.sms ??= buildSms());
+export const emailAdapter = () =>
+  overrides.email ?? (cache.email ??= buildEmail());
+export const mediaStorage = () =>
+  overrides.media ?? (cache.media ??= buildMedia());
 
 /** Test hook: replace adapters (e.g. a fault-injecting payment provider). */
 export function setAdaptersForTests(next: Overrides) {

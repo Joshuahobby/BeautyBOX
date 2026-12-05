@@ -81,7 +81,7 @@ for (const [label, message] of [
   });
 }
 
-test("a slow Places response cannot replace a later pin adjustment", async ({
+test("a slow Places response cannot replace a later area selection", async ({
   page,
 }) => {
   await startDelivery(page);
@@ -111,7 +111,7 @@ test("a slow Places response cannot replace a later pin adjustment", async ({
   await page.getByLabel(/Search for a place/).fill("Kigali Convention Centre");
   await page.getByRole("button", { name: /Kigali Convention Centre/ }).click();
   await arrived;
-  await page.getByRole("button", { name: "Move pin north" }).click();
+  await page.getByRole("button", { name: /^Kicukiro ·/ }).click();
   const lateResponse = page.waitForResponse("**/api/v1/places/demo-kcc");
   release();
   await lateResponse;
@@ -123,7 +123,7 @@ test("a slow Places response cannot replace a later pin adjustment", async ({
   );
   await page.getByRole("button", { name: "Continue to payment" }).click();
   expect((await saved).postDataJSON().destination).toEqual({
-    lat: -1.951775,
-    lng: 30.072,
+    lat: -1.9745,
+    lng: 30.1042,
   });
 });
