@@ -15,7 +15,7 @@ async function delivery(page: Page) {
 
 test.use({ viewport: { width: 390, height: 844 } });
 
-test("GPS denial plus unavailable search still permits a confirmed manual destination", async ({
+test("GPS denial plus unavailable search still permits delivery by area", async ({
   page,
 }) => {
   await delivery(page);
@@ -29,7 +29,7 @@ test("GPS denial plus unavailable search still permits a confirmed manual destin
       json: {
         code: "PROVIDER_UNAVAILABLE",
         message:
-          "Place search is unavailable. You can still place the pin manually.",
+          "Place search is unavailable. Pick your area or use your current location.",
       },
     }),
   );
@@ -37,20 +37,10 @@ test("GPS denial plus unavailable search still permits a confirmed manual destin
   await page.getByLabel(/Search for a place/).fill("Kigali");
   await expect(
     page.getByText(
-      "Place search is unavailable. You can still place the pin manually.",
+      "Place search is unavailable. Pick your area or use your current location.",
     ),
   ).toBeVisible();
-  await page.getByText("Enter a location manually", { exact: true }).click();
-  await page.getByLabel("Latitude", { exact: false }).fill("91");
-  await page.getByLabel("Longitude", { exact: false }).fill("30.072");
-  await page.getByRole("button", { name: "Use these coordinates" }).click();
-  await expect(
-    page.getByText(
-      "Enter a latitude from -90 to 90 and a longitude from -180 to 180.",
-    ),
-  ).toBeVisible();
-  await page.getByLabel("Latitude", { exact: false }).fill("-1.952");
-  await page.getByRole("button", { name: "Use these coordinates" }).click();
+  await page.getByRole("button", { name: /^Kicukiro ·/ }).click();
   await page.getByLabel("Landmark", { exact: false }).fill("Audit blue gate");
   await page
     .getByLabel("Delivery instructions", { exact: false })
@@ -61,11 +51,11 @@ test("GPS denial plus unavailable search still permits a confirmed manual destin
   ).toBeVisible();
   const address = page.getByRole("region", { name: "Delivery details" });
   await expect(address).toContainText("Audit Recipient");
-  await expect(address).toContainText("-1.952000, 30.072000");
+  await expect(address).toContainText("Kicukiro");
   await expect(address).toContainText("Audit blue gate");
   await expect(address).toContainText("Call at the gate");
   await expect(
-    page.getByRole("button", { name: "Pay RWF 12,000" }),
+    page.getByRole("button", { name: "Pay RWF 11,500" }),
   ).toBeVisible();
   expect(
     (
@@ -76,38 +66,34 @@ test("GPS denial plus unavailable search still permits a confirmed manual destin
   ).toEqual([]);
 });
 
-test("the optional map loads only after a request and does not change the delivery pin", async ({
+test("place search preserves the destination without loading a map preview", async ({
   page,
 }) => {
   let requests = 0;
-  await page.route("https://www.google.com/maps/embed/**", async (route) => {
-    requests++;
-    const url = new URL(route.request().url());
-    expect(url.searchParams.get("key")).toBe("test-browser-key");
-    expect(url.searchParams.get("q")).toBe("-1.952,30.072");
-    await route.fulfill({
-      contentType: "text/html",
-      body: "<!doctype html><title>Mock Google map</title><p>Test map preview</p>",
-    });
+  page.on("request", (request) => {
+    if (request.url().includes("/maps/embed/")) requests++;
   });
   await delivery(page);
   await page.getByLabel(/Search for a place/).fill("Fixture: 5.0 km");
   await page.getByRole("button", { name: /Fixture: 5\.0 km/ }).click();
-  expect(requests).toBe(0);
+  await expect(page.getByRole("button", { name: /street map/i })).toHaveCount(
+    0,
+  );
   await expect(page.locator("iframe")).toHaveCount(0);
-  await page.getByRole("button", { name: "Show street map" }).click();
-  await expect(
-    page
-      .frameLocator('iframe[title="Delivery location on Google Maps"]')
-      .getByText("Test map preview"),
-  ).toBeVisible();
-  expect(requests).toBe(1);
-  await page.getByRole("button", { name: "Hide street map" }).click();
-  await expect(page.locator("iframe")).toHaveCount(0);
+  const saved = page.waitForRequest(
+    (request) =>
+      request.method() === "PATCH" &&
+      /\/checkouts\/[^/]+$/.test(new URL(request.url()).pathname),
+  );
   await page.getByRole("button", { name: "Continue to payment" }).click();
+  expect((await saved).postDataJSON().destination).toEqual({
+    lat: -1.952,
+    lng: 30.072,
+  });
   await expect(
     page.getByRole("region", { name: "Delivery details" }),
-  ).toContainText("-1.952000, 30.072000");
+  ).toContainText("Fixture: 5.0 km");
+  expect(requests).toBe(0);
 });
 
 test("lost successful add, option edit and removal responses reconcile without repeating the change", async ({
@@ -184,7 +170,9 @@ test("editing a quoted recipient saves the new contact before payment, including
   await expect(
     page.getByRole("region", { name: "Delivery details" }),
   ).toContainText("Audit Recipient");
-  await page.getByRole("button", { name: "Change location", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Change location", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
@@ -265,8 +253,8 @@ test("non-shade products use option wording and show an explicit price range", a
     await page.getByRole("button", { name: "Use Small", exact: true }).click();
     await expect(
       page
-        .getByText("Selected option: Small", { exact: true })
-        .filter({ visible: true }),
+        .locator("#pdp-buy-box")
+        .getByText("Selected option: Small", { exact: true }),
     ).toBeVisible();
   } finally {
     await client.query(
@@ -302,7 +290,7 @@ test("all staff workspace entry pages fit phone width and pass automated accessi
   await client.connect();
   await addSimpleToCart(page, "detangling-comb");
   await checkoutToPayment(page);
-  await pay(page, "+250788123000");
+  await pay(page, "+250788553000");
   await expect(page).toHaveURL(/\/orders\/[0-9a-f-]{36}$/, { timeout: 90000 });
   const authId = crypto.randomUUID();
   try {

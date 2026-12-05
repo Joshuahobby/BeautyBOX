@@ -31,7 +31,6 @@ export default function CheckoutPage() {
         placeSearch={
           env.ROUTING_PROVIDER !== "bands" || Boolean(env.GOOGLE_PLACES_API_KEY)
         }
-        mapEmbedKey={env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY}
       />
     </div>
   );

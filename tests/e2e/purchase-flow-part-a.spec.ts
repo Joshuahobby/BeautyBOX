@@ -56,7 +56,7 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await brownieChip.click();
   await expect(brownieChip).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByText("Selected shade: Brownie").filter({ visible: true }),
+    page.locator("#pdp-buy-box").getByText("Selected shade: Brownie"),
   ).toBeVisible();
 
   const incBtn = page
@@ -99,7 +99,9 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
     .getByRole("button", { name: "Apply", exact: true })
     .filter({ visible: true })
     .click();
-  const promoInput = page.getByPlaceholder("Promo code").filter({ visible: true });
+  const promoInput = page
+    .getByPlaceholder("Promo code")
+    .filter({ visible: true });
   await expect(promoInput).toBeFocused();
   await expect(promoInput).toHaveAttribute("aria-invalid", "true");
   await promoInput.fill("WELCOME");
@@ -149,7 +151,9 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
     .filter({ visible: true })
     .click();
   await expect(
-    page.getByRole("heading", { name: "Review and pay" }).filter({ visible: true }),
+    page
+      .getByRole("heading", { name: "Review and pay" })
+      .filter({ visible: true }),
   ).toBeVisible();
 
   // Payment step: MoMo radio, no double-submit while pending
@@ -180,7 +184,9 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
       .filter({ visible: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: "WhatsApp support" }).filter({ visible: true }),
+    page
+      .getByRole("link", { name: "WhatsApp support" })
+      .filter({ visible: true }),
   ).toBeVisible();
   for (const width of [320, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });
