@@ -1,5 +1,30 @@
 # Test evidence
 
+## Delivery location picker ("Deliver to", DR-093, CC-31) — 5 December 2026
+
+- **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The change is uncommitted, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
+- **Commands run and results:**
+  - `npm run verify --engine-strict=false` → **PASS (exit 0)**, run last, after every change below:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2 matches generated additions to the pinned v1.1 baseline` (includes CC-31, `POST /delivery/check`)
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants.`
+    - `typecheck` and `lint`: 0 errors, 0 warnings
+    - `test:unit`: **38/38 files, 296/296 tests passed**, including the new `tests/unit/delivery-location.test.ts` (parsing and rounding, area rebuild, malformed values, fee kept only when deliverable, fee wording, save/read/forget, change signals within and across tabs, migration of the old area key without the landmark, blocked storage).
+  - `npm run test:integration` → **24 files passed, 2 skipped; 219 tests passed, 6 skipped.** The new `tests/integration/delivery-check.test.ts` and the updated `contract.test.ts` passed 11/11: inside coverage is deliverable and London is outside; with bands, Remera is RWF 1,500 (0-2 km) and Kimihurura RWF 2,000 (2-4 km); with the Kigali coverage, a point beyond 20 km goes to staff review; the route answers a guest with the rounded pin and creates no quote or checkout rows; no session gives 401, another origin 403, and an out-of-range or extra field 422.
+  - `npx playwright test` (full suite, default config) → **106 passed, 11 skipped.** The 11 skipped tests need their own configs and were run separately (below). This run came before the two fixes listed under "Found and fixed".
+  - `npx playwright test -c playwright.bands.config.ts` (distance-band pricing, as on staging, with no Places key) → first run **15 passed, 1 failed**; after the fix, **16/16 passed**.
+  - `npx playwright test -c playwright.quote-isolation.config.ts` (deliberately invalid synthetic sandbox signer; no provider request is possible) → **1/1 passed**.
+  - After the final change: `npx playwright test tests/e2e/header-deliver-to.spec.ts tests/e2e/marketplace-homepage.spec.ts tests/e2e/checkout-location-picker.spec.ts` → **24/24 passed**. The 8 tests in `header-deliver-to.spec.ts` cover: the pill picker (focus, search, six areas with fees, axe clean, choose, announce, reopen, Escape, reload, forget); current location sent in the request body only, saved, carried into checkout and priced by the checkout quote; place search saving Kimironko Market and refusing Musanze; declined location access; the product page and header in step; the phone sheet with focus kept inside and no horizontal scroll at 390 px; the homepage fee band; checkout starting from a saved area and following a header change (`PATCH` destination `-1.941, 30.1015`).
+- **Found and fixed:**
+  - `checkout-bands.spec.ts` "GPS success…" failed on a page-wide text match: checkout now saves the pin, so the header also reads "Current location". The test now looks in the main content and also checks that the header shows the saved pin.
+  - Visual review: screenshots at 390 px and 1280 px (picker, search results, the outside-coverage alert, areas, header after saving, homepage fee band, product page, current location) were taken with a temporary spec and kept outside the repository. On phones the header row cut "fee shown at checkout" to "fee shown at chec…"; the row now shows the fee only once it is a known amount, and a test checks this.
+  - The purchase-flow browser test rewrites comparison screenshots in `docs/design-explorations/purchase-flow/screenshots/`; those were restored after each run and are not part of this change.
+- **Not run, and why:**
+  - A real phone's location and a screen reader: browser location was emulated, and there was no device or assistive-technology pass.
+  - Google Places search: no key locally; the place search tests use the fake places provider. The bands config checks that checkout hides search without a key; the header picker uses the same rule (set in the shop layout) but has no bands-mode browser test.
+  - Browsers other than Chromium, and staging: nothing is committed or merged.
+- **Upstream:** `origin/main` moved to `cf71a97` (PR #37, staff dashboard) during this work. It shares only `docs/PROGRESS.md` and `docs/TEST-EVIDENCE.md` with this change (both add a section at the top) and uses no new decision or contract numbers, so DR-093 and CC-31 stay free. Merge it into the branch when committing.
+
 ## Simpler checkout and delivery-fee fix (DR-092) — 3 December 2026
 
 - **Source:** branch `design/purchase-flow-part-a`, on top of `9bd38c7` (`fix(a11y): replace 3-letter map-pin abbreviations with MapPin icon (WCAG 2.5.3)`). Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/app`); `docs/RELEASE-CHECKLIST.md` and untracked `check-db.mjs` left untouched.

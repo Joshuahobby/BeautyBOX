@@ -1,0 +1,313 @@
+/* Delivery location picker (DR-093): a centred card on wider screens and a bottom sheet
+   at 640 px and below. Colours follow the marketplace chrome (Layout.module.css). Every
+   control is at least 44 px tall. */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  line-height: normal;
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(36, 18, 26, 0.45);
+}
+.sheet {
+  position: relative;
+  width: min(460px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: #fcf6f1;
+  color: #24121a;
+  border-radius: 20px;
+  box-shadow: 0 18px 48px rgba(36, 18, 26, 0.24);
+  overflow: hidden;
+}
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 20px;
+  border-bottom: 1px solid #eadbd4;
+}
+.head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.close {
+  font: inherit;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: #24121a;
+  font-size: 22px;
+  cursor: pointer;
+}
+.close:hover {
+  background: #f3e8e3;
+}
+.body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.intro {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #5c4650;
+}
+.saved {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f3e8e3;
+  font-size: 14px;
+}
+.saved svg {
+  flex: none;
+}
+.gps {
+  font: inherit;
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--deep, #3d0f25);
+  color: #fcf6f1;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.gps[aria-busy="true"] {
+  cursor: progress;
+  opacity: 0.85;
+}
+.help {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #5c4650;
+}
+.notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #eadbd4;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.noticeError {
+  background: #fdecea;
+  border-color: #f2c4bf;
+  color: #7c1d18;
+}
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+.label {
+  font-size: 14px;
+  font-weight: 700;
+}
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1.5px solid #d9c6be;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #5c4650;
+}
+.searchBox:focus-within {
+  border-color: #24121a;
+}
+.searchBox input {
+  font: inherit;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #24121a;
+  font-size: 16px;
+}
+.searchBox input:focus-visible {
+  outline: none;
+}
+.places {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid #eadbd4;
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+}
+.places li + li {
+  border-top: 1px solid #f3e8e3;
+}
+.place {
+  font: inherit;
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 0;
+  background: transparent;
+  color: #24121a;
+  text-align: left;
+  cursor: pointer;
+}
+.place:hover {
+  background: #fbf3ef;
+}
+.place svg {
+  flex: none;
+  color: #5c4650;
+}
+.place > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.placeName {
+  font-size: 15px;
+  font-weight: 600;
+}
+.placeHint {
+  font-size: 13px;
+  color: #5c4650;
+}
+.areasTitle {
+  margin: 8px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.areas {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.area {
+  font: inherit;
+  width: 100%;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border: 1px solid #eadbd4;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #24121a;
+  text-align: left;
+  cursor: pointer;
+}
+.area:hover {
+  border-color: #24121a;
+}
+.areaOn {
+  border: 2px solid var(--deep, #3d0f25);
+  padding: 7px 13px;
+  background: #fbf3ef;
+}
+.areaName {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.areaName > span:first-child {
+  font-size: 16px;
+  font-weight: 700;
+}
+.areaHint {
+  font-size: 13px;
+  color: #5c4650;
+}
+.areaFee {
+  flex: none;
+  font-size: 15px;
+  font-weight: 700;
+}
+.note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #5c4650;
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.link,
+.forget {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #24121a;
+}
+.forget {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .root {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .sheet {
+    width: 100%;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+  }
+  .body {
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}

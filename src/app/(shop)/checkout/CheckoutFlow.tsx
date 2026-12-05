@@ -20,11 +20,18 @@ import {
   type DeliveryEstimate,
 } from "@/lib/delivery-estimate";
 import {
+  areaLocation,
+  readDeliveryLocation,
+  subscribeDeliveryLocation,
+  writeDeliveryLocation,
+  type SavedDeliveryLocation,
+} from "@/lib/delivery-location";
+import {
   KIGALI_ZONES,
-  writeSavedZone,
   type KigaliZone,
   type KigaliZoneId,
 } from "@/lib/kigali-zones";
+import { bandLabelForFee } from "@/modules/delivery/bands";
 import { displayRwandaPhone, toCanonicalRwandaPhone } from "@/lib/phone-input";
 import type {
   Checkout,
@@ -93,6 +100,19 @@ function matchingZoneId(point: Point | null): KigaliZoneId | null {
       Math.abs(z.point.lng - point.lng) < 1e-5,
   );
   return hit ? hit.id : null;
+}
+
+/** The location note for a pin that came from the saved delivery location (DR-093). */
+function savedLocationMessage(
+  saved: SavedDeliveryLocation,
+  fromEarlierVisit: boolean,
+): string {
+  const origin = fromEarlierVisit ? ", from your saved delivery location" : "";
+  if (saved.source === "area")
+    return `Area selected: ${saved.label}${origin}. This uses an approximate neighbourhood location. Add your building or gate landmark so our rider can find you.`;
+  const where =
+    saved.source === "current" ? "your current location" : saved.label;
+  return `Pin set to ${where}${origin}. Add a landmark so our rider can find you.`;
 }
 
 function samePoint(a: Point | null, b: Point | null): boolean {
@@ -211,6 +231,15 @@ export function CheckoutFlow({
             (zone) => zone.id === matchingZoneId(current.destination),
           )?.name ?? null,
         );
+      } else {
+        // Start from the location the shopper saved in the header, on the homepage or
+        // a product page. It is still only a pin: the server quotes it on continue.
+        const saved = readDeliveryLocation();
+        if (saved) {
+          setDestination(saved.point);
+          setPlaceLabel(saved.label);
+          setLocationMessage(savedLocationMessage(saved, true));
+        }
       }
       if (current.quote) {
         setQuote({
@@ -286,6 +315,72 @@ export function CheckoutFlow({
       });
   }, [step, methods]);
 
+  // The header's "Deliver to" picker stays on screen during checkout. A location chosen
+  // there while the shopper is still on the delivery step moves the pin, like choosing
+  // it here; the payment step's quote is never changed. Checkout's own choices are
+  // saved too, so the header matches. `applyingSavedLocation` ignores those saves.
+  const applyingSavedLocation = useRef(false);
+  const savedLocationSync = useRef<{
+    ready: boolean;
+    step: StepKey;
+    destination: Point | null;
+    apply: (saved: SavedDeliveryLocation) => void;
+  } | null>(null);
+
+  function saveLocation(location: SavedDeliveryLocation) {
+    applyingSavedLocation.current = true;
+    try {
+      writeDeliveryLocation(location);
+    } finally {
+      applyingSavedLocation.current = false;
+    }
+  }
+
+  function applySavedLocation(saved: SavedDeliveryLocation) {
+    pinIntent.current++;
+    setResolvingPlace(false);
+    setLocating(false);
+    setDestination(saved.point);
+    setPlaceLabel(saved.label);
+    setQuote(null);
+    setProblem(null);
+    clearDetailsFieldError("use-my-location");
+    setLocationMessage(savedLocationMessage(saved, false));
+  }
+
+  /** A checkout quote is the real fee: keep it on the matching saved location. */
+  function rememberQuotedFee(point: Point | null, amountRwf: number) {
+    const saved = readDeliveryLocation();
+    if (!saved || saved.source === "area" || !samePoint(saved.point, point))
+      return;
+    saveLocation({
+      ...saved,
+      status: "DELIVERABLE",
+      feeRwf: amountRwf,
+      bandLabel: bandLabelForFee(amountRwf),
+    });
+  }
+
+  useEffect(() => {
+    savedLocationSync.current = {
+      ready: checkout !== null,
+      step,
+      destination,
+      apply: applySavedLocation,
+    };
+  });
+  useEffect(
+    () =>
+      subscribeDeliveryLocation(() => {
+        const sync = savedLocationSync.current;
+        if (applyingSavedLocation.current || !sync?.ready) return;
+        if (sync.step !== "delivery") return;
+        const saved = readDeliveryLocation();
+        if (saved && !samePoint(saved.point, sync.destination)) sync.apply(saved);
+      }),
+    [],
+  );
+
   function clearDetailsFieldError(fieldId: string) {
     setDetailsIssues((prev) =>
       prev.some((i) => i.fieldId === fieldId)
@@ -311,10 +406,7 @@ export function CheckoutFlow({
     setQuote(null);
     setProblem(null);
     clearDetailsFieldError("use-my-location");
-    writeSavedZone({
-      zoneId: zone.id,
-      landmark: landmark.trim() || undefined,
-    });
+    saveLocation(areaLocation(zone));
     setLocationMessage(
       `Area selected: ${zone.name}. This uses an approximate neighbourhood location. Add your building or gate landmark so our rider can find you.`,
     );
@@ -334,6 +426,14 @@ export function CheckoutFlow({
       setQuote(null);
       setProblem(null);
       clearDetailsFieldError("use-my-location");
+      saveLocation({
+        source: "place",
+        label: resolved.label,
+        point: resolved.point,
+        status: "UNCHECKED",
+        feeRwf: null,
+        bandLabel: null,
+      });
       setLocationMessage(
         format(
           "Pin set to {place}. Add a landmark so our rider can find you.",
@@ -361,14 +461,23 @@ export function CheckoutFlow({
       (pos) => {
         if (intent !== pinIntent.current) return;
         setLocating(false);
-        setDestination({
+        const point = {
           lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
           lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
-        });
+        };
+        setDestination(point);
         setPlaceLabel(messages.checkout.currentLocation);
         setQuote(null);
         setProblem(null);
         clearDetailsFieldError("use-my-location");
+        saveLocation({
+          source: "current",
+          label: messages.checkout.currentLocation,
+          point,
+          status: "UNCHECKED",
+          feeRwf: null,
+          bandLabel: null,
+        });
         setLocationMessage(
           "Pin set to your current location. Add a landmark so our rider can find you.",
         );
@@ -470,6 +579,7 @@ export function CheckoutFlow({
         quote && quote.amountRwf !== fresh.amountRwf ? quote.amountRwf : null,
       );
       setQuote(fresh);
+      rememberQuotedFee(after.destination, fresh.amountRwf);
       goTo("payment");
     } catch (e) {
       if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
@@ -516,6 +626,7 @@ export function CheckoutFlow({
         setPreviousFee(null);
       }
       setQuote(fresh);
+      rememberQuotedFee(after.destination, fresh.amountRwf);
     } catch (e) {
       setProblem(problemFrom(e, "quote"));
     } finally {

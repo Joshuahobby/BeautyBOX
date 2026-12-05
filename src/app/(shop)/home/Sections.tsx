@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { BEST, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
 import { businessContact } from "@/content/beautybox";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
 import { bundleSetPrice } from "@/lib/bundle-price";
 import theme from "@/components/market/theme.module.css";
+import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
+import { feeText } from "@/lib/delivery-location";
+import { useDeliveryLocation } from "@/lib/use-delivery-location";
 import { useCartAdd } from "./cart";
 import { Dot, ProductTile } from "./ProductTile";
 import styles from "./home.module.css";
@@ -121,46 +124,46 @@ export function Collections({ onPick }: { onPick: (c: CollectionId) => void }) {
   );
 }
 
-/** The design's fee check. There is no public fee quote yet, so it explains that the exact
- * fee is shown at checkout once the pin is confirmed, and links to how delivery works. */
+/** The design's fee check (DR-093). It opens the shop's delivery location picker (current
+ * location, place search or a Kigali area) and then shows the saved location's fee;
+ * checkout confirms the exact fee from the pin before payment. */
 export function FeeBand() {
-  const [area, setArea] = useState<string | null>(null);
+  const location = useDeliveryLocation();
+  const { openPicker, openedBy } = useDeliveryPicker();
+  const id = useId();
   return (
     <section id="mk-fee" className={styles.sectionL} aria-label="Delivery">
       <div className={styles.feeBox}>
         <div className={styles.feeText}>
           <span className={styles.feeTitle}>See your delivery fee before you pay.</span>
-          <span>Drop your pin — we deliver from our Kigali shop to selected areas.</span>
+          <span>Use your location or pick your area. We deliver in Kigali from our shop at Silverback Mall.</span>
         </div>
-        <form
-          className={styles.feeForm}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const input = e.currentTarget.elements.namedItem("area") as HTMLInputElement | null;
-            setArea((input?.value ?? "").trim());
-          }}
-        >
-          <label htmlFor="mk-area" className={styles.srOnly}>
-            Your street or neighbourhood
-          </label>
-          <input id="mk-area" name="area" type="text" placeholder="e.g. Kimihurura, KG 7 Ave" />
-          <button type="submit" className={styles.feeBtn}>
-            Check fee
+        <div className={styles.feeForm}>
+          <button
+            type="button"
+            className={styles.feeBtn}
+            aria-haspopup="dialog"
+            aria-expanded={openedBy === id}
+            onClick={(event) => openPicker(event.currentTarget, id)}
+          >
+            {location ? "Change delivery location" : "Check my delivery fee"}
           </button>
-          <p role="status" className={styles.feeStatus}>
-            {area === null ? null : area ? (
+          <p className={styles.feeStatus}>
+            {location ? (
               <>
-                <strong>Delivery to {area}: </strong>
+                <strong>Delivering to {location.label}: </strong>
                 <span>
-                  your exact fee is set by road distance from our shop and shown at checkout, once you confirm your
-                  pin and before you pay. <Link href="/help/delivery-returns">How delivery works</Link>
+                  {location.status === "STAFF_REVIEW"
+                    ? "it is over 20 km from our shop, so our team sets the fee before you pay. "
+                    : location.feeRwf === null
+                      ? "your delivery fee is shown at checkout, before you pay. "
+                      : `${feeText(location)}. Your exact fee is confirmed at checkout, before you pay. `}
                 </span>
               </>
-            ) : (
-              <strong>Type your street or neighbourhood first.</strong>
-            )}
+            ) : null}
+            <Link href="/help/delivery-returns">How delivery works</Link>
           </p>
-        </form>
+        </div>
       </div>
     </section>
   );

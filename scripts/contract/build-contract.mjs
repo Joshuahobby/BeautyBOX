@@ -605,10 +605,53 @@ contract.paths["/order-access/lookup"] = {
   },
 };
 
+// CC-31 (DR-093): delivery location check for the shop's "Deliver to" picker.
+schemas.DeliveryCheck = {
+  type: "object",
+  additionalProperties: false,
+  required: ["status", "feeRwf", "bandLabel"],
+  properties: {
+    status: {
+      type: "string",
+      enum: ["DELIVERABLE", "STAFF_REVIEW", "OUTSIDE_COVERAGE"],
+    },
+    feeRwf: { type: ["integer", "null"], minimum: 0 },
+    bandLabel: { type: ["string", "null"] },
+  },
+};
+contract.paths["/delivery/check"] = {
+  post: {
+    operationId: "checkDeliveryLocation",
+    summary: "CC-31: does the shop deliver to this pin, and the distance-band fee",
+    description:
+      "Checks a pin against the configured coverage polygon. With distance-band pricing (DR-076) it also returns the band fee, or STAFF_REVIEW beyond 20 km; with road-distance pricing feeRwf is null and the fee is shown at checkout. No route provider call, nothing stored, and not a quote: checkout prices the confirmed pin before payment.",
+    security: [{ GuestSession: [] }],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/Point" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Coverage and fee for the pin",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/DeliveryCheck" },
+          },
+        },
+      },
+      default: staffError,
+    },
+  },
+};
+
 contract.info.version = "1.2.0";
 contract.info.description +=
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone."
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

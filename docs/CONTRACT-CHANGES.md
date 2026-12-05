@@ -122,3 +122,14 @@ Additive only:
 - Adds `POST /order-access/lookup` (`lookupOrderAccess`, public same-origin, rate-limited under `orderLinkExchange`) with strict JSON `{ reference, phone }` (`phone` in canonical `+2507XXXXXXXX` format; `reference` validated against the `BB-XXXX-XXXX` alphabet, answering 422 `VALIDATION_ERROR` on `reference` when malformed).
 - When the caller's browser already holds valid access for that matching order (the placing guest session or an unrevoked `bb_order_<orderId>` session) and `phone` matches the recipient or payer phone, answers 200 `{ status: "READY", orderId }` so `/order-access` opens `/orders/{orderId}` directly.
 - Otherwise, when a paid order matches `reference` and `phone` and has a `recipientEmail`, queues at most one fresh single-use private tracking link per 10-minute window (`ACCESS_LINK` outbox notification, DR-057/DR-059, without revoking existing sessions) and answers 200 `{ status: "LINK_SENT_IF_MATCH" }` — identical to the response for an unknown reference or mismatched phone so order existence and PII are never disclosed.
+
+## CC-31 — Delivery location check for the "Deliver to" picker (v1.2, DR-093)
+
+Additive only:
+
+- Adds `POST /delivery/check` (`checkDeliveryLocation`, GuestSession, same-origin, rate-limited under `quote` per session) with the existing strict `Point` body `{ lat, lng }`. The pin travels in the body, not the URL, so it stays out of access logs; the server rounds it to six decimals and stores nothing (no checkout, quote or log row).
+- Answers 200 `DeliveryCheck` `{ status, feeRwf, bandLabel }`:
+  - `OUTSIDE_COVERAGE` when the pin is outside the active tariff's coverage polygon (the same check as the checkout quote), or beyond the tariff's maximum distance.
+  - With distance-band pricing (`ROUTING_PROVIDER=bands`, DR-076): `DELIVERABLE` with the band fee and label (for example `1500`, `"0-2 km"`), or `STAFF_REVIEW` beyond 20 km, where staff set the fee before payment. The bands adapter is local maths, so no provider is called.
+  - With road-distance pricing (Google, or the fake test router): `DELIVERABLE` with `feeRwf` and `bandLabel` null. No route call is made; the fee is shown at checkout.
+- Not a quote: checkout still saves the confirmed pin and quotes it before payment. 401 without a guest session, 403 from another origin, 422 for a malformed or out-of-range pin.
