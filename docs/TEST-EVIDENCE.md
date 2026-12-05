@@ -1,5 +1,9 @@
 # Test evidence
 
+## PR #39 merge build ? 5 December 2026
+
+Source: merge `2f6a59e` (branch `4c96e13`, main `7620bd1`). `npm run build` passed locally. Integration and browser tests were not run for this documentation merge; the requested verification was the production build. No deployment was run.
+
 ## Clear cart merge with delivery picker ? 5 December 2026
 
 Source: merge `1eb30e6` (feature `bc4ad40`, main `dcb0e68`). `npm run build` and `npm run contract:check` passed locally. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.
@@ -28,6 +32,7 @@ Source: merge `1eb30e6` (feature `bc4ad40`, main `dcb0e68`). `npm run build` and
   - Google Places search: no key locally; the place search tests use the fake places provider. The bands config checks that checkout hides search without a key; the header picker uses the same rule (set in the shop layout) but has no bands-mode browser test.
   - Browsers other than Chromium, and staging: nothing is committed or merged.
 - **Delivery promise (DR-094), added afterwards:** the product page and the Help FAQ now show the `deliveryPromise` setting instead of a fixed "within 3 hours". `npx vitest run --project unit tests/unit/delivery-promise.test.ts` → 2/2 passed. `npx playwright test tests/e2e/orders-staff.spec.ts tests/e2e/header-deliver-to.spec.ts tests/e2e/purchase-flow-part-a.spec.ts` → **21/21 passed**; the staff-settings test now also checks that, with the promise saved, the product card starts "Delivered within 3 hours in Kigali. Sent from…" and the FAQ answer includes it, and that with it cleared neither mentions hours. The purchase-flow screenshots were restored again. `npm run verify --engine-strict=false` then passed (exit 0): **40/40 unit files, 307/307 tests**, tokens, contract, image hashes, typecheck and lint clean.
+- **After merge (PR #38, `dcb0e68`):** both hosts returned `X-Beautybox-Revision: dcb0e68` at 21:00 UTC. A Chromium script (kept outside the repository; the access code was passed in an environment variable and never written down) signed in through the access page and checked: the picker opened with the six areas and no place search (staging has no Places key); "Use my current location" (emulated at Kicukiro) was checked as deliverable at RWF 1,500 (0-2 km) and the row then read "Deliver to: Current location · RWF 1,500"; the product card followed it and showed the settings promise "Delivered within 3 hours in Kigali.", as did the Help FAQ answer; no console errors. Read too early, the product card still shows the example area until the page finishes loading.
 - **Upstream:** `origin/main` moved to `cf71a97` (PR #37, staff dashboard) during this work. It shares only `docs/PROGRESS.md` and `docs/TEST-EVIDENCE.md` with this change (both add a section at the top) and uses no new decision or contract numbers, so DR-093 and CC-31 stay free. It was merged into the branch after the change was committed (`d7e96e0`, merge `066eec8`); the only conflict was the top of this file, resolved by keeping both entries. On the merged tree, `npm run verify --engine-strict=false` passed again (exit 0): tokens, contract, image hashes, typecheck and lint clean, **39/39 unit files and 305/305 tests** (now including upstream's `staff-overview-math` tests). The integration and browser suites were not re-run after the merge: upstream changed only staff pages and their tests, and CI runs everything on the pull request.
 
 ## Staff dashboard rebuild — 5 December 2026
