@@ -1,5 +1,14 @@
 # Test evidence
 
+## Agent skill setup — 6 December 2026
+
+Source: `origin/main` at `1e2edaf`, plus documentation changes on `chore/mattpocock-skills-setup` in a separate worktree. The existing local `main` changes were not touched.
+
+- `gh repo view --json nameWithOwner,url,hasIssuesEnabled`: confirmed `Joshuahobby/BeautyBOX` and GitHub Issues enabled.
+- `gh label list --limit 100 --json name`: confirmed the five configured triage labels after adding four missing labels; `wontfix` already existed.
+- `git diff --check`: passed after the documentation changes.
+- Not run: application build, unit, integration or browser tests; this change adds agent documentation and issue labels only. No staging or production check was run.
+
 ## Shopping-flow redesign and stress review, 6 December 2026
 
 Source: `4334a60` with worktree changes on `design/shopping-flow-review`. Windows, Node 24.22.2, local PostgreSQL and simulated providers.
