@@ -452,3 +452,15 @@ Notes from the runs leading here:
 - On 2026-10-23 one run timed out in the staff fulfilment test while the machine was also building and type-checking; its trace showed the axe scan taking 86 s instead of about 1 s, with every server call answered normally. It has passed on every run on an otherwise idle machine since.
 - The server readiness probe now uses `/staff/sign-in`, which needs no shop data: a failed seed had left the test database empty, and probing the storefront (which then answers 503) blocked the setup that would seed it.
 - The photo-upload test now waits for the preview image to load instead of checking once; with hosted storage the image arrives a second or two later.
+
+## Staff overview work in progress — 5 December 2026
+
+Source: `f7d85e1d18af8c4134f97e19fcf1283ee67809fe` plus local changes. `npm run verify` passed (37 unit files, 286 tests; tokens, contract, image hashes, typecheck and lint passed). Browser and mobile interaction checks, integration tests and deployment were not run in this pass.
+
+## Staff overview mobile follow-up — 5 December 2026
+
+Source: `f7d85e1d18af8c4134f97e19fcf1283ee67809fe` plus local uncommitted changes. A separate local Next.js development server and GET-only proxy used a synthetic ADMIN identity against the local TEST database; the database was not reset. Browser preview checks covered 320 and 390 px portrait, 700 px landscape, 768 px, 1024 px and 1440 px. The mobile menu opened and closed with keyboard Enter, displayed its destinations, and closed after navigating to Orders. Its links measured at least 44 px high in the 390 px view. The paid-orders card opened the PAID-filtered queue; page-level horizontal overflow was zero at the checked widths. A temporary five-digit card count did not overlap its label at 320 px. Fixed the narrow navigation, oversized cards, and extra space above short pages. `npm run verify` passed: token, contract and image checks, typecheck, lint and 286 unit tests across 37 files.
+
+Not run: physical-device and screen-reader testing, PostgreSQL integration tests, the full browser suite, and deployment. Preview resizing is not a substitute for testing touch behavior on hardware.
+
+Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.

@@ -45,38 +45,27 @@ export default async function StaffOverviewPage() {
   return (
     <div className={styles.stack}>
       <h1 className="page-title">Overview</h1>
+      <p className={styles.overviewIntro}>A quick view of work that needs your attention.</p>
+      <h2 className={styles.sectionTitle}>Needs attention</h2>
       <div className={styles.cards}>
-        <Link href="/staff/orders?state=PAID" className={styles.card}>
-          <span className="label-text muted">Paid orders to prepare</span>
-          <span className={styles.metric}>{toPrepare}</span>
-        </Link>
-        <Link href="/staff/orders?attention=cancellation" className={styles.card}>
-          <span className="label-text muted">Cancellation requests to decide</span>
-          <span className={styles.metric}>{cancelRequests}</span>
-        </Link>
-        <Link href="/staff/orders?state=ON_HOLD" className={styles.card}>
-          <span className="label-text muted">Orders on hold</span>
-          <span className={styles.metric}>{onHold}</span>
-        </Link>
-        {finance ? (
-          <>
-            <Link href="/staff/finance" className={styles.card}>
-              <span className="label-text muted">Payments still being checked</span>
-              <span className={styles.metric}>{unresolved}</span>
-            </Link>
-            <Link href="/staff/finance" className={styles.card}>
-              <span className="label-text muted">Payment exceptions</span>
-              <span className={styles.metric}>{flagged}</span>
-            </Link>
-            <Link href="/staff/finance" className={styles.card}>
-              <span className="label-text muted">Open refund cases</span>
-              <span className={styles.metric}>{openCases}</span>
-            </Link>
-          </>
-        ) : null}
-        <div className={styles.card}>
-          <span className="label-text muted">Customer message not confirmed sent</span>
+        {[
+          { label: "Paid orders to prepare", count: toPrepare, href: "/staff/orders?state=PAID" },
+          { label: "Cancellation requests to decide", count: cancelRequests, href: "/staff/orders?attention=cancellation" },
+          { label: "Orders on hold", count: onHold, href: "/staff/orders?state=ON_HOLD" },
+          ...(finance ? [
+            { label: "Payments still being checked", count: unresolved, href: "/staff/finance" },
+            { label: "Payment exceptions", count: flagged, href: "/staff/finance" },
+            { label: "Open refund cases", count: openCases, href: "/staff/finance" },
+          ] : []),
+        ].map((item) => (
+          <Link href={item.href} key={item.label} className={`${styles.overviewCard} ${item.count > 0 ? styles.attentionCard : styles.card}`}>
+            <span className={styles.metric}>{item.count}</span>
+            <span className={styles.overviewLinkLabel}>{item.label}</span>
+          </Link>
+        ))}
+        <div className={`${styles.overviewCard} ${smsProblems > 0 ? styles.attentionCard : styles.card}`}>
           <span className={styles.metric}>{smsProblems}</span>
+          <span>Customer messages not confirmed sent</span>
         </div>
       </div>
       {blocks.length > 0 ? (
@@ -88,7 +77,7 @@ export default async function StaffOverviewPage() {
           </ul>
         </Notice>
       ) : (
-        <Notice tone="success" title="No release blocks recorded." />
+        <Notice tone="success" title="Automated checkout checks: no blocks detected." />
       )}
     </div>
   );

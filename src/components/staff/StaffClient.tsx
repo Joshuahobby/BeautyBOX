@@ -2,27 +2,50 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { staffAuthClient } from "@/lib/supabase-browser";
 import styles from "./Staff.module.css";
 
 export function StaffNav({ items }: { items: { href: string; label: string }[] }) {
   const pathname = usePathname();
+  const mobileMenu = useRef<HTMLDetailsElement>(null);
+  const isCurrent = (href: string) => href === "/staff" ? pathname === "/staff" : pathname === href || pathname.startsWith(`${href}/`);
+  const currentLabel = items.find((item) => isCurrent(item.href))?.label ?? "Staff workspace";
   return (
     <nav className={styles.nav} aria-label="Staff">
-      <ul className={styles.navList}>
-        {items.map((item) => {
-          const current = item.href === "/staff" ? pathname === "/staff" : pathname.startsWith(item.href);
-          return (
+      <details className={styles.mobileNav} ref={mobileMenu}>
+        <summary><Menu aria-hidden="true" size={18} /> Menu <span>{currentLabel}</span></summary>
+        <ul className={styles.mobileNavList}>
+          {items.map((item) => (
             <li key={item.href}>
-              <Link href={item.href} className={styles.navLink} aria-current={current ? "page" : undefined}>
+              <Link href={item.href} className={styles.navLink} aria-current={isCurrent(item.href) ? "page" : undefined} onClick={() => { if (mobileMenu.current) mobileMenu.current.open = false; }}>
                 {item.label}
               </Link>
             </li>
-          );
-        })}
-      </ul>
+          ))}
+        </ul>
+      </details>
+      <div className={styles.desktopNav}>
+      {[
+        { label: "Workspace", paths: ["/staff", "/staff/orders", "/staff/stock"] },
+        { label: "Merchandising", paths: ["/staff/catalog", "/staff/offers", "/staff/bundles"] },
+        { label: "Administration", paths: ["/staff/finance", "/staff/suppliers", "/staff/settings", "/staff/team"] },
+      ].map((group) => {
+        const entries = items.filter((item) => group.paths.includes(item.href));
+        if (!entries.length) return null;
+        return <div key={group.label} className={styles.navGroup}>
+          <span className={styles.navHeading}>{group.label}</span>
+          <ul className={styles.navList}>
+            {entries.map((item) => {
+              const current = isCurrent(item.href);
+              return <li key={item.href}><Link href={item.href} className={styles.navLink} aria-current={current ? "page" : undefined}>{item.label}</Link></li>;
+            })}
+          </ul>
+        </div>;
+      })}
+      </div>
     </nav>
   );
 }
