@@ -110,9 +110,11 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 24 November 2026
+## Where Phase 1 stands — 5 December 2026
 
-**Staff overview, 5 December 2026:** The proposed change provides compact overview cards and a mobile menu, with grouped desktop navigation. Browser checks at phone, landscape, tablet and desktop widths used a synthetic local test identity. Real-device and assistive-technology checks remain outstanding. Staging deployment is pending the pull request checks and merge.
+**Staff workspace redesign, 5 December 2026:** The proposed change updates shared staff navigation, tables and cards, fixes the catalog bulk-action layout and enlarges its selection target. A narrow-screen browser pass covered the main staff, editor, import and authentication pages. A local test preview forwards the development WebSocket; catalog controls and a synthetic order detail with its confirmation dialogs were checked. Physical-device and screen-reader checks remain outstanding. Deployment to staging is pending the pull request checks and merge.
+
+**Staff overview, 5 December 2026:** PR #34 merged as `65b2fec` after its checks passed. Staging returned `X-Beautybox-Revision: 65b2fec` on 5 December. The founder tested the overview on a phone; assistive-technology checks remain outstanding.
 
 Local receipt launch check (DR-062). Customer messages must be enabled before production checkout opens.
 
