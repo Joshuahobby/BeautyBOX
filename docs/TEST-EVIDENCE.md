@@ -1,5 +1,9 @@
 # Test evidence
 
+## PR #39 merge build ? 5 December 2026
+
+Source: merge `2f6a59e` (branch `4c96e13`, main `7620bd1`). `npm run build` passed locally. Integration and browser tests were not run for this documentation merge; the requested verification was the production build. No deployment was run.
+
 ## Clear cart merge with delivery picker ? 5 December 2026
 
 Source: merge `1eb30e6` (feature `bc4ad40`, main `dcb0e68`). `npm run build` and `npm run contract:check` passed locally. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.
