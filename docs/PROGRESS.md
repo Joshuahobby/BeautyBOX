@@ -112,6 +112,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 24 November 2026
 
+**Staff overview, 5 December 2026:** The proposed change provides compact overview cards and a mobile menu, with grouped desktop navigation. Browser checks at phone, landscape, tablet and desktop widths used a synthetic local test identity. Real-device and assistive-technology checks remain outstanding. Staging deployment is pending the pull request checks and merge.
+
 Local receipt launch check (DR-062). Customer messages must be enabled before production checkout opens.
 
 Reviewed on 23 November against GitHub `main` at `3986f28` (PR #9), after Codex's PRs #6–#9 (16–23 November) and Claude's PR #5 (6 November); updated on 24 November with the founder's decisions (DR-057, DR-058) and a read-only check of the staging database. The local checkouts on the development machine were behind `main` until this review.
