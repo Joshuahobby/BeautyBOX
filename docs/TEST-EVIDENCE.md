@@ -1,5 +1,17 @@
 # Test evidence
 
+## Staff dashboard rebuild — 5 December 2026
+
+Source: `053d0189e2ef94459f05d9a35469dd9d9e5fe2f5` plus local changes on `design/staff-dashboard-reference`. Environment: Windows, local PostgreSQL cluster (`beautybox_test`), production build on port 3100.
+
+- `npm run verify` passed: tokens, contract, image hashes, typecheck, lint, 38 unit files and 295 tests, including `tests/unit/staff-overview-math.test.ts` (Kigali day boundaries, period ranges, percent change, variant names, wait labels, 2-unit threshold).
+- `npx vitest run --project integration tests/integration/staff-overview.test.ts`: 9 passed. Covers sales from confirmed payments only (unpaid and cancelled orders left out, previous-week shift), counter order and lane changes through real order commands, no contact details in counter data, shelf order with reserved stock counted as unavailable, offer grouping, and payment queues only for finance roles.
+- Playwright, `orders-staff` + `staff-dashboard-reference` + `staff-overview-mobile`: 17 passed, 1 failed. After the final layout edits, `staff-dashboard-reference` + `staff-overview-mobile` passed 8 of 8. The specs check no horizontal scroll at 320, 390, 768, 1024 and 1440 px; that support sees no sales, average order value or shelf; that finance sees sales but not the shelf or offers; operations period and shelf-filter links with `aria-current`; and that the Paid lane opens `/staff/orders?state=PAID`. The shared fixture fails a test on any CSP violation; none occurred. Screenshots: `docs/design-explorations/staff-dashboard/screenshots/overview-{390,768,1024,1440}.png`.
+- The first run failed `receipt warning follows the saved Customer messages switch`, because the warning had moved into the collapsed checks list. Fixed by showing staff-controlled switches as visible notices; the test then passed.
+- `T15: the confirmation SMS link opens the order once` failed in every run: payment is confirmed but the simulated SMS inbox shows no messages. No changed file touches ordering or messaging; the cause is not yet confirmed.
+- One run also failed photo upload and A07, with "No staff access" mid-test. Other local worktrees share `beautybox_test` and port 3100; a rerun with no other test processes passed both. The local PostgreSQL cluster also stopped once without a shutdown entry in its log and was restarted with `npm run db:local start`.
+- Not run: the full browser and integration suites, physical-device and screen-reader testing, deployment.
+
 ## Simpler checkout and delivery-fee fix (DR-092) — 3 December 2026
 
 - **Source:** branch `design/purchase-flow-part-a`, on top of `9bd38c7` (`fix(a11y): replace 3-letter map-pin abbreviations with MapPin icon (WCAG 2.5.3)`). Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/app`); `docs/RELEASE-CHECKLIST.md` and untracked `check-db.mjs` left untouched.
