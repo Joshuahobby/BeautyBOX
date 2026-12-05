@@ -2,7 +2,7 @@
 
 ## Delivery location picker ("Deliver to", DR-093, CC-31) — 5 December 2026
 
-- **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The change is uncommitted, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
+- **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The checks ran on the change before it was committed as `f38dcba` (same content) and opened as draft PR #38, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
 - **Commands run and results:**
   - `npm run verify --engine-strict=false` → **PASS (exit 0)**, run last, after every change below:
     - `design:tokens:check`: `tokens.css is up to date`

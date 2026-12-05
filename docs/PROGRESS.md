@@ -2,7 +2,7 @@
 
 ## Delivery location picker ("Deliver to") — 5 December 2026
 
-On branch `fix/header-deliver-to` (from `origin/main` at `053d018`, **DR-093**, **CC-31**; not committed or merged yet):
+On branch `fix/header-deliver-to`, draft PR #38 (**DR-093**, **CC-31**; not merged):
 
 - **What was wrong:** the header's "Deliver to · Drop your pin" controls only linked to the homepage fee band, whose free-text "Check fee" form said the fee was "set by road distance" (out of date since DR-076). Nothing let the shopper set a location, the header never changed, and checkout saved an area but never read it back.
 - **Now:** one picker (`src/components/delivery/DeliveryPicker.tsx`) opens from the header pill and phone row, the homepage fee band and the product page. It offers "Use my current location", place search (where the server has it) and the six Kigali areas with their fees. Current-location and place pins are checked against the shop's coverage first (`POST /delivery/check`, CC-31): a place we don't deliver to is refused in the picker and never saved.
