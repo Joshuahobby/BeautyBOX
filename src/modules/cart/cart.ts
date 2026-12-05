@@ -377,6 +377,33 @@ export async function removeCartLine(
   return buildView(db(), cartId);
 }
 
+export async function clearCart(
+  session: GuestSession,
+  input: { expectedVersion: number },
+  idempotencyKey: string,
+): Promise<CartView> {
+  const cartId = await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `guest:${session.id}:cart-clear`,
+      key: idempotencyKey,
+      requestHash: requestHash("clearCart", input),
+    });
+    if (claim.kind === "REPLAY") return claim.resourceId;
+    const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
+    const deleted = await tx.cartLine.deleteMany({
+      where: { cartId: cart.id },
+    });
+    if (deleted.count > 0) await bumpCart(tx, cart.id);
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "cart",
+      resourceId: cart.id,
+      responseStatus: 200,
+    });
+    return cart.id;
+  });
+  return buildView(db(), cartId);
+}
+
 async function evaluateProbe(
   tx: Tx,
   variantId: string,

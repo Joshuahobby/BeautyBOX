@@ -24,6 +24,10 @@ export const removeCartLineInput = z.strictObject({
   expectedVersion: safeInt(1),
 });
 
+export const clearCartInput = z.strictObject({
+  expectedVersion: safeInt(1),
+});
+
 export const createCheckoutInput = z.strictObject({
   cartId: uuid,
   expectedCartVersion: safeInt(1),
