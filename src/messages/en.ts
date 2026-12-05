@@ -266,7 +266,7 @@ export const en = {
       "A payment for this cart is still being checked. Your cart can't be changed until it is resolved.",
     shade: "Shade: {shade}",
     lineTotal: "Line total",
-    clearCart: "Clear cart",
+    clearCart: "Clear all items from cart",
     clearCartLabel: "Clear all items from cart",
     clearCartConfirmTitle: "Clear all items?",
     clearCartConfirmText:
