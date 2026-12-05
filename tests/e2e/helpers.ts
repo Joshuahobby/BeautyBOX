@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import pg from "pg";
 import { expect, type Page } from "@playwright/test";
 
@@ -96,3 +97,16 @@ export async function adminHeader(): Promise<string> {
 /** A date-time-local value in Kigali time (UTC+2), offset from now. */
 export const kigaliLocal = (offsetMs: number) =>
   new Date(Date.now() + offsetMs + 2 * 3600_000).toISOString().slice(0, 16);
+
+/**
+ * Folder for a design-exploration screenshot set. Runs write to the ignored
+ * `test-results/design-screenshots/<set>` folder by default, so an ordinary browser run
+ * leaves the working tree clean. Set `UPDATE_DESIGN_SCREENSHOTS=1` to refresh the committed
+ * copies in `docs/design-explorations/<set>/screenshots`.
+ */
+export function designScreenshotDir(set: string): string {
+  const root = path.resolve(import.meta.dirname, "..", "..");
+  return process.env.UPDATE_DESIGN_SCREENSHOTS === "1"
+    ? path.join(root, "docs", "design-explorations", set, "screenshots")
+    : path.join(root, "test-results", "design-screenshots", set);
+}

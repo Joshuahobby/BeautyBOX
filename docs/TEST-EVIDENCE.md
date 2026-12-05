@@ -1,5 +1,17 @@
 # Test evidence
 
+## Design screenshots written only on request, 6 December 2026
+
+Source: `origin/main` at `1e2edaf`, with the change on `chore/design-screenshots-opt-in` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.
+
+- `npx tsc --noEmit -p .` and `npx eslint` on the three changed test files: passed with no errors.
+- `npx playwright test tests/e2e/staff-dashboard-reference.spec.ts`: 6 passed. The four overview screenshots were written to `test-results/design-screenshots/staff-dashboard/`, and `git status` showed no change to the committed screenshots.
+- `npx playwright test tests/e2e/purchase-flow-part-a.spec.ts`: 3 passed. 25 screenshots were written to `test-results/design-screenshots/purchase-flow/`, and the committed screenshots were unchanged.
+- `UPDATE_DESIGN_SCREENSHOTS=1 npx playwright test tests/e2e/staff-dashboard-reference.spec.ts --grep "comparison screenshots"`: 1 passed and rewrote the four committed overview screenshots, confirming the opt-in path. Those files were then restored; this PR does not change any screenshot.
+- Not run: `npm run verify`, the rest of the browser suite and the integration tests, because only test helpers and documentation changed.
+- After merging `origin/main` at `2a1bb47` (agent skill documentation only) into the branch on 6 December 2026: `npm run verify` passed (314 unit tests, typecheck, lint, token, contract and image checks) and `npm run build` passed. The browser tests were not rerun, because the merge brought in documentation only.
+- After merging `origin/main` at `ac17843` (launch status reconciliation, documentation only) into the branch on 6 December 2026: the only conflict was this file, resolved by keeping both entries. `npm run verify` passed (314 unit tests, typecheck, lint, token, contract and image checks) and `npm run build` passed. The browser tests were not rerun, because the merge brought in documentation only.
+
 ## Launch status reconciliation — 6 December 2026
 
 Source: `origin/main` at `2a1bb47`, with documentation changes on `docs/reconcile-launch-status`.

@@ -48,3 +48,7 @@ The Signature, Rare Boutique, Beauties Colour and Coral Discovery studies were s
 ## Marketplace homepage design (28 November 2026)
 
 [`marketplace-homepage/HANDOFF.md`](marketplace-homepage/HANDOFF.md) is the design handoff for the marketplace homepage, with full-page screenshots at 1440, 1024, 768 and 390 px and the design source. Part A is implemented (DR-065 to DR-069); Part B awaits founder decisions.
+
+## Refreshing the committed screenshots (6 December 2026)
+
+`tests/e2e/purchase-flow-part-a.spec.ts` and `tests/e2e/staff-dashboard-reference.spec.ts` capture the screenshots in `purchase-flow/screenshots/` and `staff-dashboard/screenshots/`. An ordinary browser run writes them to the ignored `test-results/design-screenshots/` folder, so it no longer changes these committed files. To refresh the committed copies on purpose, run the spec with `UPDATE_DESIGN_SCREENSHOTS=1`. In Git Bash: `UPDATE_DESIGN_SCREENSHOTS=1 npx playwright test tests/e2e/purchase-flow-part-a.spec.ts`. In PowerShell: `$env:UPDATE_DESIGN_SCREENSHOTS = "1"; npx playwright test tests/e2e/purchase-flow-part-a.spec.ts`. Commit the refreshed files with the source commit they were captured from.

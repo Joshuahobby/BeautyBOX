@@ -2,17 +2,9 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
-import { expectNoHorizontalScroll } from "./helpers";
+import { designScreenshotDir, expectNoHorizontalScroll } from "./helpers";
 
-const SCREENSHOT_DIR = path.resolve(
-  import.meta.dirname,
-  "..",
-  "..",
-  "docs",
-  "design-explorations",
-  "purchase-flow",
-  "screenshots",
-);
+const SCREENSHOT_DIR = designScreenshotDir("purchase-flow");
 
 async function expectMinHitTarget(locator: Locator, label: string) {
   const box = await locator.boundingBox();

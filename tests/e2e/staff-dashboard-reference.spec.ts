@@ -1,11 +1,11 @@
 import path from "node:path";
 import { test, expect } from "./fixtures";
-import { adminHeader, expectNoHorizontalScroll } from "./helpers";
+import { adminHeader, designScreenshotDir, expectNoHorizontalScroll } from "./helpers";
 import { staffMember } from "./readiness-support";
 
 // Staff overview: role-aware sections and a layout that fits narrow phones.
 
-const SCREENSHOT_DIR = path.join(import.meta.dirname, "..", "..", "docs", "design-explorations", "staff-dashboard", "screenshots");
+const SCREENSHOT_DIR = designScreenshotDir("staff-dashboard");
 
 test("admin overview fits every width and comparison screenshots are saved", async ({ page, context }) => {
   await context.setExtraHTTPHeaders({ "x-test-staff": await adminHeader() });
