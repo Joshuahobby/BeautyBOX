@@ -2,7 +2,7 @@
 
 ## Delivery location picker ("Deliver to") — 5 December 2026
 
-On branch `fix/header-deliver-to`, draft PR #38 (**DR-093**, **DR-094**, **CC-31**; not merged):
+PR #38 merged as `dcb0e68` on 5 December 2026 after its checks passed (**DR-093**, **DR-094**, **CC-31**). Both hosts returned `X-Beautybox-Revision: dcb0e68` at 21:00 UTC. Staging check on 5 December at 390 px, behind the access wall: the picker opened with the six areas and no place search (staging has no Places key); "Use my current location" (emulated at Kicukiro) was checked as deliverable at RWF 1,500 (0-2 km) and the row then read "Deliver to: Current location · RWF 1,500"; the product card followed it and showed the settings promise "Delivered within 3 hours in Kigali.", as did the Help FAQ answer; no console errors. A real phone's location and a screen reader are still to check.
 
 - **What was wrong:** the header's "Deliver to · Drop your pin" controls only linked to the homepage fee band, whose free-text "Check fee" form said the fee was "set by road distance" (out of date since DR-076). Nothing let the shopper set a location, the header never changed, and checkout saved an area but never read it back.
 - **Now:** one picker (`src/components/delivery/DeliveryPicker.tsx`) opens from the header pill and phone row, the homepage fee band and the product page. It offers "Use my current location", place search (where the server has it) and the six Kigali areas with their fees. Current-location and place pins are checked against the shop's coverage first (`POST /delivery/check`, CC-31): a place we don't deliver to is refused in the picker and never saved.
