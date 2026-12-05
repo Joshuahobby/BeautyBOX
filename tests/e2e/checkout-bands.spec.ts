@@ -109,8 +109,12 @@ test("GPS success uses the exact destination without showing coordinate controls
       .filter({ hasText: "Pin set to your current location" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Current location", { exact: true }),
+    page.locator("#main").getByText("Current location", { exact: true }),
   ).toBeVisible();
+  // Checkout saves the pin for the header's "Deliver to" control (DR-093).
+  await expect(
+    page.getByRole("button", { name: /^Deliver to/ }).filter({ visible: true }),
+  ).toHaveText(/Current location/);
   const saved = page.waitForRequest(
     (request) =>
       request.method() === "PATCH" &&

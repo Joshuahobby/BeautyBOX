@@ -318,6 +318,25 @@ test("customer help pages follow saved dispatch hours and delivery promise", asy
           else await expect(match).toHaveCount(0);
         }
       }
+      // The FAQ answer and the product page's delivery card use the same setting and
+      // make no speed promise without it.
+      const answer = page.getByText(/^Orders are packed and dispatched/).filter({ visible: true });
+      await page.goto("/products/makeup-bag");
+      const note = page.getByText(/Sent from our shop at Silverback Mall/).filter({ visible: true });
+      await expect(note).toBeVisible();
+      if (configured) {
+        await expect(note).toHaveText(/^Delivered within 3 hours in Kigali\. Sent from/);
+      } else {
+        await expect(note).not.toContainText(/hour/);
+      }
+      await page.goto("/help");
+      await page.getByRole("button", { name: "How long does delivery take in Kigali?" }).click();
+      await expect(answer).toBeVisible();
+      if (configured) {
+        await expect(answer).toContainText("once payment is confirmed. Delivered within 3 hours in Kigali.");
+      } else {
+        await expect(answer).not.toContainText(/hour/);
+      }
     }
   } finally {
     await save(original[0], original[1]);

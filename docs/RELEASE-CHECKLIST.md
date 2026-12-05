@@ -1,20 +1,8 @@
-# Release checklist (G0–****G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | **G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5)
+# Release checklist (G0–G5)
 
 Receipt release check (DR-062). Confirm Resend and Customer messages are enabled and reconcile a staging receipt with its paid order.
 
-**Status on 24 November 2026** (reviewed against `main` `3986f28`): G0 done; G1 partly done (pawaPay sandbox and staging done; Google live checks blocked by closed billing; SMS moved to after launch and replaced by order e-mail, not yet built, DR-057); G2 policies completed and ready for the founder's approval once the NCSA steps are confirmed (DR-058); G3, G4 and ****G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | **G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5 wait mainly on founder, operations and adviser inputs. The ordered list of what blocks launch, with owners, is in [PROGRESS.md](PROGRESS.md#where-phase-1-stands--24-november-2026).
+**Status on 24 November 2026** (reviewed against `main` `3986f28`): G0 done; G1 partly done (pawaPay sandbox and staging done; Google live checks blocked by closed billing; SMS moved to after launch and replaced by order e-mail, not yet built, DR-057); G2 policies completed and ready for the founder's approval once the NCSA steps are confirmed (DR-058); G3, G4 and G5 wait mainly on founder, operations and adviser inputs. The ordered list of what blocks launch, with owners, is in [PROGRESS.md](PROGRESS.md#where-phase-1-stands--24-november-2026).
 
 Readiness engineering is tracked in [READINESS-IMPROVEMENTS.md](READINESS-IMPROVEMENTS.md). The Africa's Talking adapter is offline-tested with `AFRICASTALKING_SEND_ENABLED=false`; account/sender approval, credit, approved copy and a real handset delivery check remain open. The six optional external tests and Google billing/coverage evidence are separate from local/CI checks. This PR does not authorize release or alter these gates.
 
@@ -51,23 +39,11 @@ Status values: ✅ done (evidence in repo) · 🟡 partly done · ⬜ open (foun
 
 ## G2 – Real personal data
 
-**Founder decision, 26 November 2026 (DR-063): G2 passed on founder attestation.** The founder confirms BeautyBOX LTD's NCSA data-controller registration, accepted authorization for overseas storage after explaining the Ireland hosting arrangement, and approval of the existing privacy notice, terms and delivery/returns text. This is a record of the founder's decision and custody of the authorization, **not independent inspection of the regulator's document**; its identifier, conditions and expiry were not provided here. The founder accepts responsibility for those facts and supersedes the earlier internal request to hold supplier catalogue work pending an uploaded copy or an adviser sign-off. Product/photo/stock review, staged publication, and G4/****G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | **G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5 release checks remain separate; no production setting, launch-list switch, access wall, public checkout or live payments are changed by this decision.
+**Founder decision, 26 November 2026 (DR-063): G2 passed on founder attestation.** The founder confirms BeautyBOX LTD's NCSA data-controller registration, accepted authorization for overseas storage after explaining the Ireland hosting arrangement, and approval of the existing privacy notice, terms and delivery/returns text. This is a record of the founder's decision and custody of the authorization, **not independent inspection of the regulator's document**; its identifier, conditions and expiry were not provided here. The founder accepts responsibility for those facts and supersedes the earlier internal request to hold supplier catalogue work pending an uploaded copy or an adviser sign-off. Product/photo/stock review, staged publication, and G4/G5 release checks remain separate; no production setting, launch-list switch, access wall, public checkout or live payments are changed by this decision.
 
 | Item                                                                                                                                                                                                          | Status | Owner                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Business identity, privacy notice, retention schedule, processor inventory | ✅ | Founder confirmed BeautyBOX LTD and approved the existing privacy notice, terms and delivery/returns (DR-063, 26 November 2026). `policiesApproved` in hosted production settings is a separate ****G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | **G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5 operation; not changed here. |
+| Business identity, privacy notice, retention schedule, processor inventory | ✅ | Founder confirmed BeautyBOX LTD and approved the existing privacy notice, terms and delivery/returns (DR-063, 26 November 2026). `policiesApproved` in hosted production settings is a separate G5 operation; not changed here. |
 | NCSA registration and authorization for overseas storage (Ireland hosting); founder accepts hosting-region review responsibility | ✅ | Founder explicitly attests registration and accepted overseas-storage authorization are held after explaining the arrangement to NCSA (DR-063, 26 November 2026). Original authorization and any adviser review were not supplied for independent inspection; no claim of independent verification. The earlier internal adviser-upload checkpoint is waived by founder decision for G2, not represented as an adviser sign-off. |
 | Launch list opened (DR-045): notice at `/launch-privacy` approved, contact address chosen, NCSA registration and authorization for storage outside Rwanda confirmed with the adviser; then `LAUNCH_LIST=open` | ⬜     | Founder and adviser. Until then the form is hidden and the endpoint refuses (409). Before any launch SMS, the SMS provider is named in the notice                                                                                                                                                                                                                                                                         |
 | Synthetic data only in every environment until this gate passes                                                                                                                                               | ✅     | Enforced by policy; demo flags                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -89,13 +65,7 @@ Status values: ✅ done (evidence in repo) · 🟡 partly done · ⬜ open (foun
 | Road-route pilot and operational tariff approval                             | 🟡     | Owner authorized starting prices: RWF 1,500 through 3 km + RWF 250/km, round up RWF 100; applied locally. Live motorcycle-route checks await Google billing; production approval and actual expense review remain separate. |
 | Rider arrangements and promised delivery window                              | ⬜     | Operations                                                                                                                                                                                                                  |
 
-## ****G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | **G5**
-| | | Clear cart (CC-31) verified: DELETE /cart is versioned, idempotent, rate-limited, same-origin and payment-pending locked. No live money, no real customers. |
-| | | G5 – Public release
+## G5 – Public release
 
 - [ ] Catalog importer dry run and stock reconciliation signed by operations.
 - [ ] Payment and refund critical scenarios passed against the pawaPay sandbox; no unresolved money discrepancy. (Locally without callbacks or request signing: passed 2026-10-24, DR-043. On staging with signed requests and signed callbacks: a payment on 2026-10-25, and a refund on 2026-11-01: order BB-J2JS-KAWB was refunded in full (RWF 5,100) from the staff order page on 2026-11-01: approved 10:20:33 UTC, sent signed at 10:21:00, pawaPay's refund callback arrived with a verified signature at 10:21:02 and only prompted the status check, which confirmed it; refund SUCCEEDED with no flag, payment REFUNDED, refund case closed.)

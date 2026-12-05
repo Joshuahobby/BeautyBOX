@@ -1,4 +1,4 @@
-# BeautyBOX: instructions for coding agents
+﻿# BeautyBOX: instructions for coding agents
 
 BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile money and Kigali delivery from one shop. The founder decides scope and release. Agents implement, verify and keep the documentation true.
 
@@ -6,7 +6,7 @@ BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile m
 
 1. Read **`docs/PROGRESS.md`, section "Where Phase 1 stands"**: the current state, what is live, what blocks launch (with owners) and **the next actions**. Treat it as the source of truth for status.
 2. Then read as needed:
-   - `docs/RELEASE-CHECKLIST.md`: the launch gates G0–G5.
+   - `docs/RELEASE-CHECKLIST.md`: the launch gates G0â€“G5.
    - `docs/DECISION-LOG.md`: decisions DR-001 onward. A founder decision recorded there overrides older baseline documents.
    - `docs/CONTRACT-CHANGES.md` and `docs/api/API-Contract-v1.2.openapi.json`: the API.
    - `docs/DEPLOYMENT.md`: staging operations.
@@ -24,7 +24,7 @@ BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile m
 - **`docs/RELEASE-CHECKLIST.md`:** update a gate's row when its status changes.
 - **A new migration:** list it in the RELEASE-CHECKLIST migration item and in the staging steps of `docs/DEPLOYMENT.md`.
 - **Wording:** plain English. Write dates as absolute dates (for example "24 November 2026"), never "today".
-- **Numbering:** the next decision is **DR-093**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-31**; CC-23 is reserved for PR #3.
+- **Numbering:** the next decision is **DR-096**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-33**; CC-23 is reserved for PR #3.
 
 ## Safety rules
 
@@ -44,7 +44,7 @@ BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile m
 - **Staging settings:**
   - Before `npm run staging:env-push -- --target production`, validate `.env.staging.local` by loading `serverEnv()` with that file. A setting that fails validation stops staging from starting.
   - Then redeploy: `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
-- **Hosted operating settings** change only through Staff → Settings, which versions and audits them. The one direct SQL change so far (staging settings version 2, DR-060) was founder-approved. Do not repeat it without approval.
+- **Hosted operating settings** change only through Staff â†’ Settings, which versions and audits them. The one direct SQL change so far (staging settings version 2, DR-060) was founder-approved. Do not repeat it without approval.
 - **Founder decisions:** never open public checkout or live payments, open the launch list, switch off the access wall, or create production resources without the founder's explicit decision (RELEASE-CHECKLIST G5).
 - **Pull requests:**
   - CI ("Build, data and browser checks") runs only on PRs into `main`.
@@ -62,8 +62,8 @@ BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile m
 
 ## This is NOT the Next.js you know
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+This version has breaking changes â€” APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+This block is written and re-added by `next dev` â€” verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->

@@ -3,7 +3,7 @@
   "info": {
     "title": "BeautyBOX Phase 1 application API",
     "version": "1.2.1",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.1: CC-31 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone."
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
   },
   "servers": [
     {
@@ -262,7 +262,7 @@
       },
       "delete": {
         "operationId": "clearCart",
-        "summary": "CC-31: remove all items from the active cart",
+        "summary": "CC-32: remove all items from the active cart",
         "description": "Deletes all cart lines atomically. Versioned and idempotent; requires current cart version. Fails if cart is in PAYMENT_PENDING or no active cart exists.",
         "security": [
           {
@@ -4370,6 +4370,50 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OrderAccessLookupResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/delivery/check": {
+      "post": {
+        "operationId": "checkDeliveryLocation",
+        "summary": "CC-31: does the shop deliver to this pin, and the distance-band fee",
+        "description": "Checks a pin against the configured coverage polygon. With distance-band pricing (DR-076) it also returns the band fee, or STAFF_REVIEW beyond 20 km; with road-distance pricing feeRwf is null and the fee is shown at checkout. No route provider call, nothing stored, and not a quote: checkout prices the confirmed pin before payment.",
+        "security": [
+          {
+            "GuestSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Point"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Coverage and fee for the pin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCheck"
                 }
               }
             }
@@ -8741,6 +8785,38 @@
           "orderId": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "DeliveryCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "feeRwf",
+          "bandLabel"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "DELIVERABLE",
+              "STAFF_REVIEW",
+              "OUTSIDE_COVERAGE"
+            ]
+          },
+          "feeRwf": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "bandLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

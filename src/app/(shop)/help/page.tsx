@@ -37,7 +37,7 @@ export default async function HelpPage() {
           </Link>
         </header>
 
-        <FaqAccordion />
+        <FaqAccordion deliveryPromise={settings?.deliveryPromise ?? null} />
 
         <section className="stack-3" aria-labelledby="topics">
           <h2 id="topics" className="section-title">

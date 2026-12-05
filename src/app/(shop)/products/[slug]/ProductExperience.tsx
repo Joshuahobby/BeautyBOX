@@ -2,18 +2,27 @@
 
 import { useEffect, useId, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, ChevronDown, ChevronRight, MapPin } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  LocateFixed,
+  MapPin,
+} from "lucide-react";
 import { ProductGallery } from "@/components/commerce/ProductGallery";
 import { ProductGrid } from "@/components/commerce/ProductCard";
 import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
+import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
 import {
-  KIGALI_ZONES,
-  readSavedZone,
-  writeSavedZone,
-  type KigaliZoneId,
-} from "@/lib/kigali-zones";
+  areaLocation,
+  feeText,
+  writeDeliveryLocation,
+} from "@/lib/delivery-location";
+import { promiseSentence } from "@/lib/delivery-promise";
+import { KIGALI_ZONES, zoneById, type KigaliZoneId } from "@/lib/kigali-zones";
+import { useDeliveryLocation } from "@/lib/use-delivery-location";
 import { prefersReducedMotion } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
@@ -28,18 +37,28 @@ import styles from "./product.module.css";
 export function ProductExperience({
   product,
   related = [],
+  deliveryPromise = null,
 }: {
   product: PublicProduct;
   related?: PublicProduct[];
+  /** Staff → Settings `deliveryPromise`; no speed promise is shown without it. */
+  deliveryPromise?: string | null;
 }) {
+  const promise = promiseSentence(deliveryPromise);
   const single = product.variants.length === 1;
   const [variantId, setVariantId] = useState<string | null>(
     single ? product.variants[0]!.id : null,
   );
-  const [selectedZoneId, setSelectedZoneId] = useState<KigaliZoneId>(() => {
-    const saved = readSavedZone();
-    return saved?.zoneId ?? "kimihurura";
-  });
+  // Shared with the header's "Deliver to" picker and checkout (DR-093). Until the
+  // shopper sets a location, Kimihurura stands in as the example area.
+  const location = useDeliveryLocation();
+  const { openPicker, openedBy } = useDeliveryPicker();
+  const pickerId = useId();
+  const selectedZoneId: KigaliZoneId | null = location
+    ? location.source === "area"
+      ? (location.areaId ?? null)
+      : null
+    : "kimihurura";
   const [zoneAnnouncement, setZoneAnnouncement] = useState("");
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
   const [stickyVisible, setStickyVisible] = useState(false);
@@ -56,8 +75,10 @@ export function ProductExperience({
   const swatchTone =
     isShade && selectedLabel ? swatchToneFor(selectedLabel) : null;
 
-  const activeZone =
-    KIGALI_ZONES.find((z) => z.id === selectedZoneId) ?? KIGALI_ZONES[0]!;
+  const exampleZone = zoneById("kimihurura") ?? KIGALI_ZONES[0]!;
+  const zoneName = location ? location.label : exampleZone.name;
+  const zoneFee = location ? feeText(location) : formatRwf(exampleZone.bandFeeRwf);
+  const zoneBand = location ? location.bandLabel : exampleZone.bandLabel;
   const activePriceRwf =
     selectedVariant?.priceRwf ??
     Math.min(...product.variants.map((v) => v.priceRwf));
@@ -74,11 +95,9 @@ export function ProductExperience({
   }, []);
 
   function pickZone(id: KigaliZoneId) {
-    setSelectedZoneId(id);
-    const current = readSavedZone();
-    writeSavedZone({ zoneId: id, landmark: current?.landmark });
-    const found = KIGALI_ZONES.find((z) => z.id === id);
+    const found = zoneById(id);
     if (found) {
+      writeDeliveryLocation(areaLocation(found));
       setZoneAnnouncement(
         `Delivery area set to ${found.name}. Straight-line band ${found.bandLabel}, ${formatRwf(found.bandFeeRwf)}.`,
       );
@@ -208,13 +227,12 @@ export function ProductExperience({
               <div className={styles.zoneHeadline}>
                 <MapPin size={18} aria-hidden="true" />
                 <h2 id={`${accBaseId}-zone-heading`}>
-                  Kigali delivery: {activeZone.name} ·{" "}
-                  {formatRwf(activeZone.bandFeeRwf)}
+                  Kigali delivery: {zoneName} · {zoneFee}
                 </h2>
               </div>
-              <span className={styles.zoneBandTag}>
-                Band {activeZone.bandLabel}
-              </span>
+              {zoneBand ? (
+                <span className={styles.zoneBandTag}>Band {zoneBand}</span>
+              ) : null}
             </div>
 
             <div
@@ -239,11 +257,21 @@ export function ProductExperience({
                 );
               })}
             </div>
+            <button
+              type="button"
+              className={styles.zoneMore}
+              aria-haspopup="dialog"
+              aria-expanded={openedBy === pickerId}
+              onClick={(event) => openPicker(event.currentTarget, pickerId)}
+            >
+              <LocateFixed size={16} aria-hidden="true" />
+              <span>Choose another location</span>
+            </button>
 
             <p className={styles.zoneNote}>
-              Delivered within 3 hours in Kigali from Silverback Mall. Exact
-              delivery fee is confirmed at checkout before you pay · No account
-              needed.
+              {promise ? `${promise} ` : ""}Sent from our shop at Silverback
+              Mall, Kicukiro. Exact delivery fee is confirmed at checkout before
+              you pay · No account needed.
             </p>
             <div className={styles.zoneLinks}>
               <Link href="/help/delivery-returns">

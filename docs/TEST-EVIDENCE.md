@@ -1,5 +1,31 @@
 # Test evidence
 
+## Delivery location picker ("Deliver to", DR-093, CC-31) — 5 December 2026
+
+- **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The checks ran on the change before it was committed as `d7e96e0` (same content) and opened as draft PR #38, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
+- **Commands run and results:**
+  - `npm run verify --engine-strict=false` → **PASS (exit 0)**, run last, after every change below:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2 matches generated additions to the pinned v1.1 baseline` (includes CC-31, `POST /delivery/check`)
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants.`
+    - `typecheck` and `lint`: 0 errors, 0 warnings
+    - `test:unit`: **38/38 files, 296/296 tests passed**, including the new `tests/unit/delivery-location.test.ts` (parsing and rounding, area rebuild, malformed values, fee kept only when deliverable, fee wording, save/read/forget, change signals within and across tabs, migration of the old area key without the landmark, blocked storage).
+  - `npm run test:integration` → **24 files passed, 2 skipped; 219 tests passed, 6 skipped.** The new `tests/integration/delivery-check.test.ts` and the updated `contract.test.ts` passed 11/11: inside coverage is deliverable and London is outside; with bands, Remera is RWF 1,500 (0-2 km) and Kimihurura RWF 2,000 (2-4 km); with the Kigali coverage, a point beyond 20 km goes to staff review; the route answers a guest with the rounded pin and creates no quote or checkout rows; no session gives 401, another origin 403, and an out-of-range or extra field 422.
+  - `npx playwright test` (full suite, default config) → **106 passed, 11 skipped.** The 11 skipped tests need their own configs and were run separately (below). This run came before the two fixes listed under "Found and fixed".
+  - `npx playwright test -c playwright.bands.config.ts` (distance-band pricing, as on staging, with no Places key) → first run **15 passed, 1 failed**; after the fix, **16/16 passed**.
+  - `npx playwright test -c playwright.quote-isolation.config.ts` (deliberately invalid synthetic sandbox signer; no provider request is possible) → **1/1 passed**.
+  - After the final change: `npx playwright test tests/e2e/header-deliver-to.spec.ts tests/e2e/marketplace-homepage.spec.ts tests/e2e/checkout-location-picker.spec.ts` → **24/24 passed**. The 8 tests in `header-deliver-to.spec.ts` cover: the pill picker (focus, search, six areas with fees, axe clean, choose, announce, reopen, Escape, reload, forget); current location sent in the request body only, saved, carried into checkout and priced by the checkout quote; place search saving Kimironko Market and refusing Musanze; declined location access; the product page and header in step; the phone sheet with focus kept inside and no horizontal scroll at 390 px; the homepage fee band; checkout starting from a saved area and following a header change (`PATCH` destination `-1.941, 30.1015`).
+- **Found and fixed:**
+  - `checkout-bands.spec.ts` "GPS success…" failed on a page-wide text match: checkout now saves the pin, so the header also reads "Current location". The test now looks in the main content and also checks that the header shows the saved pin.
+  - Visual review: screenshots at 390 px and 1280 px (picker, search results, the outside-coverage alert, areas, header after saving, homepage fee band, product page, current location) were taken with a temporary spec and kept outside the repository. On phones the header row cut "fee shown at checkout" to "fee shown at chec…"; the row now shows the fee only once it is a known amount, and a test checks this.
+  - The purchase-flow browser test rewrites comparison screenshots in `docs/design-explorations/purchase-flow/screenshots/`; those were restored after each run and are not part of this change.
+- **Not run, and why:**
+  - A real phone's location and a screen reader: browser location was emulated, and there was no device or assistive-technology pass.
+  - Google Places search: no key locally; the place search tests use the fake places provider. The bands config checks that checkout hides search without a key; the header picker uses the same rule (set in the shop layout) but has no bands-mode browser test.
+  - Browsers other than Chromium, and staging: nothing is committed or merged.
+- **Delivery promise (DR-094), added afterwards:** the product page and the Help FAQ now show the `deliveryPromise` setting instead of a fixed "within 3 hours". `npx vitest run --project unit tests/unit/delivery-promise.test.ts` → 2/2 passed. `npx playwright test tests/e2e/orders-staff.spec.ts tests/e2e/header-deliver-to.spec.ts tests/e2e/purchase-flow-part-a.spec.ts` → **21/21 passed**; the staff-settings test now also checks that, with the promise saved, the product card starts "Delivered within 3 hours in Kigali. Sent from…" and the FAQ answer includes it, and that with it cleared neither mentions hours. The purchase-flow screenshots were restored again. `npm run verify --engine-strict=false` then passed (exit 0): **40/40 unit files, 307/307 tests**, tokens, contract, image hashes, typecheck and lint clean.
+- **Upstream:** `origin/main` moved to `cf71a97` (PR #37, staff dashboard) during this work. It shares only `docs/PROGRESS.md` and `docs/TEST-EVIDENCE.md` with this change (both add a section at the top) and uses no new decision or contract numbers, so DR-093 and CC-31 stay free. It was merged into the branch after the change was committed (`d7e96e0`, merge `066eec8`); the only conflict was the top of this file, resolved by keeping both entries. On the merged tree, `npm run verify --engine-strict=false` passed again (exit 0): tokens, contract, image hashes, typecheck and lint clean, **39/39 unit files and 305/305 tests** (now including upstream's `staff-overview-math` tests). The integration and browser suites were not re-run after the merge: upstream changed only staff pages and their tests, and CI runs everything on the pull request.
+
 ## Staff dashboard rebuild — 5 December 2026
 
 Source: `053d0189e2ef94459f05d9a35469dd9d9e5fe2f5` plus local changes on `design/staff-dashboard-reference`. Environment: Windows, local PostgreSQL cluster (`beautybox_test`), production build on port 3100.
@@ -11,6 +37,7 @@ Source: `053d0189e2ef94459f05d9a35469dd9d9e5fe2f5` plus local changes on `design
 - `T15: the confirmation SMS link opens the order once` failed in every run: payment is confirmed but the simulated SMS inbox shows no messages. No changed file touches ordering or messaging; the cause is not yet confirmed.
 - One run also failed photo upload and A07, with "No staff access" mid-test. Other local worktrees share `beautybox_test` and port 3100; a rerun with no other test processes passed both. The local PostgreSQL cluster also stopped once without a shutdown entry in its log and was restarted with `npm run db:local start`.
 - Not run: the full browser and integration suites, physical-device and screen-reader testing, deployment.
+
 
 ## Simpler checkout and delivery-fee fix (DR-092) — 3 December 2026
 
@@ -477,7 +504,7 @@ Not run: physical-device and screen-reader testing, PostgreSQL integration tests
 
 Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.
 
-## Clear cart (CC-31, DR-093) — 5 December 2026
+## Clear cart (CC-32, DR-095) — 5 December 2026
 
 - **Source:** branch `feat/clear-cart`, on top of `origin/main` at `65b2fec`. Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-clear-cart`); uncommitted Conductor doc entries preserved; primary checkout (`app/`) stash backup `0a4265e` retained.
 - **Commands run and results:**
@@ -503,7 +530,7 @@ Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff
 - **Not run locally, and why:**
   - Full `npm run test:e2e` suite: PostgreSQL server binaries are not installed in this Windows environment; the complete browser suite runs in GitHub Actions CI on draft PR.
   - Staging deployment: merging to `main` deploys staging and awaits founder approval (RELEASE-CHECKLIST G5). Public checkout remains closed; the access wall stays up.
-- **Linked evidence:** PR for this feature, DECISION-LOG DR-093, CONTRACT-CHANGES CC-31, RELEASE-CHECKLIST (no gate moved; checkout stays closed).
+- **Linked evidence:** PR for this feature, DECISION-LOG DR-095, CONTRACT-CHANGES CC-32, RELEASE-CHECKLIST (no gate moved; checkout stays closed).
 
 ## Staff workspace design pass — 5 December 2026
 
@@ -521,6 +548,6 @@ Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. The test 
 
 The synthetic order and some synthetic preview identities remain in the local TEST database from interrupted preview processes; no database reset or hosted write was performed. `node --check scripts/evidence/staff-preview.mjs` and `npm run verify` passed (37 unit files, 286 tests). Not run: the new database-backed catalog browser spec, full browser and integration suites, physical-device or screen-reader tests, or deployment. The production build was checked before the last CSS-only table-width change; that change was checked in development preview.
 
-## Clear cart merge build � 5 December 2026
+## Clear cart merge build � 5 December 2026
 
 Source: merge 87ae71a (clear cart a9b88cb with origin/main cf71a97). `npm run build` passed locally on Windows. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.

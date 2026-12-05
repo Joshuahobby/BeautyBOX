@@ -533,6 +533,25 @@
   color: var(--color-primary-text);
 }
 
+/* Opens the shop's delivery location picker (current location, place search). */
+.zoneMore {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-min-hit-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .zoneNote {
   font-size: 13px;
   line-height: 1.5;
