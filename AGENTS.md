@@ -15,6 +15,20 @@ BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile m
    - `docs/integrations/`: pawaPay, Google, Africa's Talking.
 3. The original handoff package (`BeautyBOX-Handoff-v1.0`) is not in Git. The pinned contract baseline in `docs/api/baseline/` replaces it for the API (DR-053). If a copy of the package exists next to the repository, it is read-only reference.
 
+## Agent skills
+
+### Issue tracker
+
+BeautyBOX tasks and specs use GitHub Issues in `Joshuahobby/BeautyBOX`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` and `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/agents/domain.md`.
+
 ## Keep the documentation current, in the same PR as the change
 
 - **`docs/PROGRESS.md`:** update the dated "Where Phase 1 stands" section (status table, blockers, next actions) whenever the state changes.

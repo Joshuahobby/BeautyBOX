@@ -9,6 +9,16 @@ Source: `origin/main` at `1e2edaf`, with the change on `chore/design-screenshots
 - `npx playwright test tests/e2e/purchase-flow-part-a.spec.ts`: 3 passed. 25 screenshots were written to `test-results/design-screenshots/purchase-flow/`, and the committed screenshots were unchanged.
 - `UPDATE_DESIGN_SCREENSHOTS=1 npx playwright test tests/e2e/staff-dashboard-reference.spec.ts --grep "comparison screenshots"`: 1 passed and rewrote the four committed overview screenshots, confirming the opt-in path. Those files were then restored; this PR does not change any screenshot.
 - Not run: `npm run verify`, the rest of the browser suite and the integration tests, because only test helpers and documentation changed.
+- After merging `origin/main` at `2a1bb47` (agent skill documentation only) into the branch on 6 December 2026: `npm run verify` passed (314 unit tests, typecheck, lint, token, contract and image checks) and `npm run build` passed. The browser tests were not rerun, because the merge brought in documentation only.
+
+## Agent skill setup — 6 December 2026
+
+Source: `origin/main` at `1e2edaf`, plus documentation changes on `chore/mattpocock-skills-setup` in a separate worktree. The existing local `main` changes were not touched.
+
+- `gh repo view --json nameWithOwner,url,hasIssuesEnabled`: confirmed `Joshuahobby/BeautyBOX` and GitHub Issues enabled.
+- `gh label list --limit 100 --json name`: confirmed the five configured triage labels after adding four missing labels; `wontfix` already existed.
+- `git diff --check`: passed after the documentation changes.
+- Not run: application build, unit, integration or browser tests; this change adds agent documentation and issue labels only. No staging or production check was run.
 
 ## Shopping-flow redesign and stress review, 6 December 2026
 
