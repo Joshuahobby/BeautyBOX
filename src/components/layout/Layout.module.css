@@ -234,15 +234,17 @@
   color: #24121a;
   text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 .deliverTo:hover {
   color: #24121a;
+  border-color: #24121a;
 }
 .deliverText {
   display: flex;
   flex-direction: column;
   line-height: 1.15;
-  width: 110px;
+  width: 120px;
   height: 31px;
   font-weight: 700;
 }
@@ -253,6 +255,9 @@
 .deliverText > span:last-child {
   font-size: 14px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cart {
   font: inherit;
@@ -329,12 +334,21 @@
   font-size: 14px;
   text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 .deliverRow:hover {
   color: #24121a;
+  background: #fbf3ef;
 }
 .deliverRow strong {
   font-weight: 600;
+}
+.deliverLine {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .deliverHint {
   color: #5c4650;
@@ -623,6 +637,7 @@ a.featDeep:hover {
   font-size: 20px;
   color: #7a6870;
 }
+
 
 /* ---- Footer ---- */
 .footer {

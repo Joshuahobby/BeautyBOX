@@ -8,6 +8,7 @@ import {
   listProducts,
   type PublicProduct,
 } from "@/modules/catalog/catalog";
+import { currentSettings } from "@/modules/settings/settings";
 import { ProductExperience } from "./ProductExperience";
 import styles from "./product.module.css";
 
@@ -49,7 +50,10 @@ export default async function ProductPage({ params }: { params: Params }) {
   const product = await getProductBySlug((await params).slug);
   if (!product) notFound();
 
-  const related = await loadRelatedProducts(product);
+  const [related, settings] = await Promise.all([
+    loadRelatedProducts(product),
+    currentSettings().catch(() => null),
+  ]);
   const available = product.variants.some((v) => v.isAvailable);
 
   return (
@@ -90,7 +94,11 @@ export default async function ProductPage({ params }: { params: Params }) {
           {available ? "In Kigali stock" : messages.product.outOfStock}
         </span>
       </div>
-      <ProductExperience product={product} related={related} />
+      <ProductExperience
+        product={product}
+        related={related}
+        deliveryPromise={settings?.deliveryPromise ?? null}
+      />
     </div>
   );
 }

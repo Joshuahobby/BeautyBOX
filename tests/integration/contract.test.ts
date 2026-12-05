@@ -32,6 +32,7 @@ import * as lookup from "@/app/api/v1/order-access/lookup/route";
 import * as guestOperation from "@/app/api/v1/operations/[operationId]/route";
 import * as places from "@/app/api/v1/places/route";
 import * as place from "@/app/api/v1/places/[placeId]/route";
+import * as deliveryCheck from "@/app/api/v1/delivery/check/route";
 import * as jobs from "@/app/api/v1/internal/jobs/run/route";
 import * as me from "@/app/api/v1/staff/me/route";
 import * as staffOrders from "@/app/api/v1/staff/orders/route";
@@ -366,6 +367,15 @@ async function purchase() {
   await call(place.GET, "GET", `/places/${placeId}`, {
     cookies,
     params: { placeId },
+  });
+  // CC-31: a pin inside coverage (the 5 km test pin) and one far outside it.
+  await call(deliveryCheck.POST, "POST", "/delivery/check", {
+    cookies,
+    body: DEST_5KM,
+  });
+  await call(deliveryCheck.POST, "POST", "/delivery/check", {
+    cookies,
+    body: { lat: 51.5072, lng: -0.1276 },
   });
   const started = await call(
     payments.POST,

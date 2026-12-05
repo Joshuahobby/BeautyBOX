@@ -11,7 +11,7 @@ import theme from "@/components/market/theme.module.css";
 import styles from "./Layout.module.css";
 
 /** Closes an overlay when the route changes. */
-function useCloseOnNavigation(close: () => void) {
+export function useCloseOnNavigation(close: () => void) {
   const pathname = usePathname();
   const [last, setLast] = useState(pathname);
   if (pathname !== last) {

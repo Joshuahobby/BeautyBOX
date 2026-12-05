@@ -7,28 +7,13 @@ import {
   LanguageSwitch,
   StickyHeader,
 } from "./HeaderClient";
+import { DeliverTo } from "./DeliverTo";
 import { Wordmark } from "./Wordmark";
 import styles from "./Layout.module.css";
 
-const PinIcon = ({ size }: { size: number }) => (
-  <svg
-    aria-hidden="true"
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.8"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z" />
-    <circle cx="12" cy="10" r="2.5" />
-  </svg>
-);
-
 /** Shop header of the marketplace design (DR-070): campaign top bar, the sticky logo /
- * search / delivery / cart row, the phone delivery row and the category row. */
+ * search / delivery / cart row, the phone delivery row and the category row. Both
+ * "Deliver to" controls open the Kigali delivery-area picker (`DeliverTo`). */
 export function SiteHeader({
   nav,
   topLong,
@@ -91,25 +76,12 @@ export function SiteHeader({
             <button type="submit">Search</button>
           </form>
           <div className={styles.actions}>
-            <Link href="/#mk-fee" className={styles.deliverTo + " " + styles.hideSm}>
-              <PinIcon size={18} />
-              <span className={styles.deliverText}>
-                <span>Deliver to</span>
-                <span>Drop your pin</span>
-              </span>
-            </Link>
+            <DeliverTo variant="pill" />
             <CartButton />
           </div>
         </div>
       </StickyHeader>
-      <Link href="/#mk-fee" className={styles.deliverRow}>
-        <PinIcon size={18} />
-        <span>
-          Deliver to: <strong>Drop your pin</strong>{" "}
-          <span className={styles.deliverHint}>to see the fee</span>
-        </span>
-        <span aria-hidden="true">›</span>
-      </Link>
+      <DeliverTo variant="row" />
       <CategoryRow nav={nav} />
     </>
   );

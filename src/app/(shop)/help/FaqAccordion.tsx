@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { promiseSentence } from "@/lib/delivery-promise";
 import { runViewTransition } from "@/lib/view-transition";
 import styles from "./help.module.css";
 
@@ -16,6 +17,16 @@ type FaqItem = {
   ctaHref?: string;
   ctaLabel?: string;
 };
+
+// The delivery time comes only from Staff → Settings (`deliveryPromise`, DR-058);
+// without it the answer makes no speed promise.
+function deliveryTimeAnswer(promise: string | null) {
+  return (
+    "Orders are packed and dispatched from our shop at Silverback Mall, Kicukiro, once payment is confirmed." +
+    (promise ? ` ${promise}` : "") +
+    " Your order page updates from Paid and Preparing to Dispatched and Delivered."
+  );
+}
 
 const FAQS: FaqItem[] = [
   {
@@ -31,8 +42,7 @@ const FAQS: FaqItem[] = [
     id: "delivery-time",
     category: "delivery",
     question: "How long does delivery take in Kigali?",
-    answer:
-      "Orders are packed and dispatched from our shop at Silverback Mall, Kicukiro, with Kigali delivery promised within 3 hours once payment is confirmed. Your order page updates from Paid and Preparing to Dispatched and Delivered.",
+    answer: deliveryTimeAnswer(null),
   },
   {
     id: "delivery-fees",
@@ -91,7 +101,19 @@ const CATEGORIES: { id: FaqCategory; label: string }[] = [
   { id: "tracking", label: "Tracking & returns" },
 ];
 
-export function FaqAccordion() {
+export function FaqAccordion({
+  deliveryPromise = null,
+}: {
+  deliveryPromise?: string | null;
+}) {
+  const promise = promiseSentence(deliveryPromise);
+  const faqs = promise
+    ? FAQS.map((item) =>
+        item.id === "delivery-time"
+          ? { ...item, answer: deliveryTimeAnswer(promise) }
+          : item,
+      )
+    : FAQS;
   const baseId = useId();
   const [category, setCategory] = useState<FaqCategory>("all");
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({
@@ -101,14 +123,14 @@ export function FaqAccordion() {
 
   const filtered =
     category === "all"
-      ? FAQS
-      : FAQS.filter((item) => item.category === category);
+      ? faqs
+      : faqs.filter((item) => item.category === category);
 
   function selectCategory(next: FaqCategory, label: string) {
     const count =
       next === "all"
-        ? FAQS.length
-        : FAQS.filter((item) => item.category === next).length;
+        ? faqs.length
+        : faqs.filter((item) => item.category === next).length;
     runViewTransition(() => {
       setCategory(next);
     });

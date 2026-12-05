@@ -5,6 +5,7 @@ import {
 } from "@/modules/delivery/bands";
 import type { Point } from "@/lib/types";
 
+/** The earlier area-only preference; `delivery-location.ts` reads it once and replaces it. */
 export const KIGALI_ZONE_STORAGE_KEY = "bb_kigali_zone_v1";
 
 export type KigaliZoneId =
@@ -91,33 +92,6 @@ export const KIGALI_ZONES: KigaliZone[] = RAW_ZONES.map((z) => {
   };
 });
 
-export type SavedZonePreference = {
-  zoneId: KigaliZoneId;
-  landmark?: string;
-};
-
-export function readSavedZone(): SavedZonePreference | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(KIGALI_ZONE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { zoneId?: unknown; landmark?: unknown };
-    const found = KIGALI_ZONES.find((z) => z.id === parsed.zoneId);
-    if (!found) return null;
-    return {
-      zoneId: found.id,
-      landmark: typeof parsed.landmark === "string" ? parsed.landmark : undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function writeSavedZone(pref: SavedZonePreference): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(KIGALI_ZONE_STORAGE_KEY, JSON.stringify(pref));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
+export function zoneById(id: string | null | undefined): KigaliZone | null {
+  return KIGALI_ZONES.find((z) => z.id === id) ?? null;
 }
