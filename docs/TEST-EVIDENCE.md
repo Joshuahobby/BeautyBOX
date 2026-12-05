@@ -10,6 +10,16 @@ Source: `origin/main` at `1e2edaf`, with the change on `chore/design-screenshots
 - `UPDATE_DESIGN_SCREENSHOTS=1 npx playwright test tests/e2e/staff-dashboard-reference.spec.ts --grep "comparison screenshots"`: 1 passed and rewrote the four committed overview screenshots, confirming the opt-in path. Those files were then restored; this PR does not change any screenshot.
 - Not run: `npm run verify`, the rest of the browser suite and the integration tests, because only test helpers and documentation changed.
 - After merging `origin/main` at `2a1bb47` (agent skill documentation only) into the branch on 6 December 2026: `npm run verify` passed (314 unit tests, typecheck, lint, token, contract and image checks) and `npm run build` passed. The browser tests were not rerun, because the merge brought in documentation only.
+- After merging `origin/main` at `ac17843` (launch status reconciliation, documentation only) into the branch on 6 December 2026: the only conflict was this file, resolved by keeping both entries. `npm run verify` passed (314 unit tests, typecheck, lint, token, contract and image checks) and `npm run build` passed. The browser tests were not rerun, because the merge brought in documentation only.
+
+## Launch status reconciliation — 6 December 2026
+
+Source: `origin/main` at `2a1bb47`, with documentation changes on `docs/reconcile-launch-status`.
+
+- Compared the current status section with DR-063, DR-076, DR-078, the release checklist, test evidence and merged Git history.
+- The staging response on 6 December returned HTTP 200 and `X-Beautybox-Revision: 2a1bb472060cc66ea8535d33c33bac2b2161290e`; this checks the build identity only.
+- `git diff --check`: passed after the documentation edits.
+- Not run: application build, unit, integration, browser, device and screen-reader tests; this change updates documentation only. Hosted settings, provider accounts and operational sign-offs were not rechecked.
 
 ## Agent skill setup — 6 December 2026
 
