@@ -1,5 +1,9 @@
 # Test evidence
 
+## Clear cart merge with delivery picker ? 5 December 2026
+
+Source: merge `1eb30e6` (feature `bc4ad40`, main `dcb0e68`). `npm run build` and `npm run contract:check` passed locally. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.
+
 ## Delivery location picker ("Deliver to", DR-093, CC-31) — 5 December 2026
 
 - **Source:** branch `fix/header-deliver-to`, from `origin/main` at `053d018` (`Merge pull request #35 from Joshuahobby/design/staff-workspace`). The checks ran on the change before it was committed as `d7e96e0` (same content) and opened as draft PR #38, in a separate worktree (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-header-deliver-to`); the main checkout's uncommitted work was not touched. Environment: Windows, Node 24.22.2 (the project asks for Node 22; `npm ci --engine-strict=false` installed the worktree from the same lockfile), local PostgreSQL test database on port 54329, production build on port 3100, Chromium only.
