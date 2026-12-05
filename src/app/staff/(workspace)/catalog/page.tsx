@@ -53,7 +53,9 @@ export default async function StaffCatalogPage({ searchParams }: { searchParams:
               page.items.map((p) => (
                 <tr key={p.product.id}>
                   <td>
-                    <input type="checkbox" name="productIds" value={p.product.id} aria-label={`Select ${p.product.title}`} />
+                    <label className={styles.checkTarget}>
+                      <input type="checkbox" name="productIds" value={p.product.id} aria-label={`Select ${p.product.title}`} />
+                    </label>
                   </td>
                   <td>
                     <Link href={`/staff/catalog/${p.product.id}`}>{p.product.title}</Link>

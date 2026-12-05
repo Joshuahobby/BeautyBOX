@@ -164,6 +164,8 @@
   width: 44px;
   padding: 0 var(--space-2);
 }
+.checkTarget { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+.checkTarget input { width: 18px; height: 18px; }
 
 .authPage {
   min-height: 100vh;
@@ -356,10 +358,59 @@
   }
 }
 
+/* Staff workspace surfaces, shared by the operational pages. */
+.shell { background: #f7f7f9; }
+.topbar { padding-top: 16px; padding-bottom: 16px; }
+.content { max-width: 1500px; width: 100%; }
+.navLink { color: #303342; gap: 12px; border-radius: 10px; }
+.navLink svg { flex: none; }
+.navLink[aria-current="page"] { background: #fff0ec; color: #8f3326; box-shadow: none; font-weight: 700; }
+.navHeading { color: #666b79; }
+.card, .tableRegion, .mobileOrderList > li, .fieldsetPanel {
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgb(22 24 35 / 4%);
+}
+.table th { background: #fafafb; color: #555b69; }
+.table td { border-color: #efeff2; }
+.table tbody tr:last-child td { border-bottom: 0; }
+.table a { font-weight: 600; text-underline-offset: 3px; }
+.status { border-radius: 999px; padding: 3px 10px; }
+.filterInput, .selectCompact, .filterButton { border-radius: 9px; }
+.filterButton { border: 1px solid var(--color-rule); background: var(--color-surface); font-weight: 600; cursor: pointer; }
+.filterButton:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+@media (max-width: 767px) {
+  .content input:not([type="checkbox"]):not([type="radio"]),
+  .content select, .content textarea { font-size: 16px; max-width: 100%; }
+  .fieldsetPanel .row { align-items: flex-start; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .navLink:hover { background: #f7f3f2; }
+  .table tbody tr:hover { background: #fcfaf9; }
+}
+
 .mobileOrderList {
   display: none;
 }
 @media (max-width: 767px) {
+  .tableRegion::before {
+    content: "Swipe sideways to see all columns";
+    display: block;
+    position: sticky;
+    left: 0;
+    width: fit-content;
+    padding: 10px 12px;
+    color: #555b69;
+    font-size: 0.875rem;
+  }
+  .tableRegion .table {
+    min-width: 680px;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .tableRegion .table td { min-width: 90px; }
+  .tableRegion .table td:has(form) { min-width: 240px; }
+  .tableRegion .table td:has(input[name="productIds"]) { min-width: 44px; }
+  .tableRegion .table .status { white-space: nowrap; }
   .orderTable {
     display: none;
   }

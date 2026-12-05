@@ -464,3 +464,19 @@ Source: `f7d85e1d18af8c4134f97e19fcf1283ee67809fe` plus local uncommitted change
 Not run: physical-device and screen-reader testing, PostgreSQL integration tests, the full browser suite, and deployment. Preview resizing is not a substitute for testing touch behavior on hardware.
 
 Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.
+
+## Staff workspace design pass — 5 December 2026
+
+Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. `npm run verify` passed: token, contract and image checks, typecheck, lint, and 286 unit tests across 37 files. Not run: page-specific browser and mobile visual checks, integration and browser suites, and deployment. The reference screenshot was reviewed; the reference website could not be opened by the web reader.
+
+## Staff workspace mobile follow-up — 5 December 2026
+
+Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. A local development server used a GET-only test proxy and synthetic ADMIN. At 320 px the overview, orders list, catalog, new and existing product, catalog import, stock, stock import, offers, bundles, finance, suppliers, settings, staff, sign-in, password reset and MFA pages rendered without page-level horizontal overflow. A 390 px visual pass covered the catalog, stock, offers, settings, product creation, imports, bundles, finance, suppliers and team. Mobile tables now retain readable columns inside a scrollable region with a visible hint; a catalog table scroll was checked. The catalog bulk-action form now uses the intended scoped layout, and product checkboxes have a 44 px label target.
+
+`npm run verify` passed, including typecheck, lint and 286 unit tests. Not verified: catalog selection and other hydrated interactions, because the local development preview did not hydrate the form; order detail, because this test database had no synthetic order; physical-device and screen-reader testing; integration and full browser suites; and deployment. These checks do not establish that the redesign is complete.
+
+## Staff preview and order detail follow-up — 5 December 2026
+
+Source: `65b2fec76c157b87848799644ce35b7eee54e7d1` plus local changes. The test proxy had not forwarded Next.js's development WebSocket; `scripts/evidence/staff-preview.mjs` now forwards it and restricts access to GET/HEAD against a local test server. Its cleanup command was checked after stopping the server. With the repaired development preview and a separate production build, catalog bulk action selection updated its count and action, a product variant was added in the form, blank product validation focused the first field, stock filtering worked, and supplier, stock and staff access dialogs opened and closed. Offer and bundle end forms opened and were dismissed; their mobile columns were widened. An invented order in the local TEST database rendered at 320 and 390 px, with cancel and delivery-fee dialogs opening and closing; focus returned after cancellation. No actions were submitted.
+
+The synthetic order and some synthetic preview identities remain in the local TEST database from interrupted preview processes; no database reset or hosted write was performed. `node --check scripts/evidence/staff-preview.mjs` and `npm run verify` passed (37 unit files, 286 tests). Not run: the new database-backed catalog browser spec, full browser and integration suites, physical-device or screen-reader tests, or deployment. The production build was checked before the last CSS-only table-width change; that change was checked in development preview.
