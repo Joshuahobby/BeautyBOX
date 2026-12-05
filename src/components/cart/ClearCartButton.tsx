@@ -57,7 +57,6 @@ export function ClearCartButton({ disabled = false }: { disabled?: boolean }) {
         <Button
           variant="quiet"
           disabled={disabled || !cart || cart.paymentPending}
-          aria-label={messages.cart.clearCartLabel}
         >
           <Trash2 size={16} aria-hidden="true" /> {messages.cart.clearCart}
         </Button>
