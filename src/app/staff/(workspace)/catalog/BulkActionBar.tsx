@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError, newIdempotencyKey } from "@/lib/api-client";
+import styles from "@/components/staff/Staff.module.css";
 
 type BulkResult = {
   productId: string;
@@ -108,7 +109,7 @@ export function BulkActionBar({ productIds }: Props) {
     : "Publish selected products (requires all checks to pass)";
 
   return (
-    <form ref={formRef} onSubmit={handleSubmit} className="stack">
+    <form ref={formRef} onSubmit={handleSubmit} className={styles.stack}>
       {message && (
         <Notice
           tone={message.tone === "success" ? "success" : message.tone === "warning" ? "warning" : "danger"}
@@ -136,11 +137,11 @@ export function BulkActionBar({ productIds }: Props) {
           <Button variant="secondary" onClick={clearMessage}>Dismiss</Button>
         </Notice>
       )}
-      <fieldset className="fieldsetPanel" disabled={busy}>
+      <fieldset className={`${styles.fieldsetPanel} ${styles.stack}`} disabled={busy}>
         <legend className="u-w-600">Bulk action</legend>
-        <div className="row">
+        <div className={styles.row}>
           <label htmlFor="bulk-action" className="label-text u-w-140">Action</label>
-          <select id="bulk-action" className="selectField" value={action} onChange={(e) => setAction(e.target.value as "PUBLISH" | "ARCHIVE")}>
+          <select id="bulk-action" className={styles.selectField} value={action} onChange={(e) => setAction(e.target.value as "PUBLISH" | "ARCHIVE")}>
             <option value="ARCHIVE">Archive (soft-delete; keeps audit history)</option>
             <option value="PUBLISH">Publish (all checks must pass)</option>
           </select>
@@ -153,12 +154,12 @@ export function BulkActionBar({ productIds }: Props) {
           help="Recorded in the audit trail. Required for archive."
           required
         />
-        <div className="row">
+        <div className={styles.row}>
           <span className="label-text muted">
             {selectedIds.length} of {productIds.length} selected on this page
           </span>
         </div>
-        <div className="row">
+        <div className={styles.row}>
           <Button
             type="submit"
             variant={isArchive ? "secondary" : "primary"}
