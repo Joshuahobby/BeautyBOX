@@ -1,5 +1,17 @@
 # Test evidence
 
+## Staff orders queue and order screen (DR-096), 6 December 2026
+
+Source: `origin/main` at `5d4aa16`, with the change on `feat/orders-management` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.
+
+- `npm run verify --engine-strict=false`: passed (token, contract, image checks, typecheck, lint, 314 unit tests). The contract check confirms the API is unchanged.
+- `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts`: 3 passed (oldest/newest sorting with cursor paging, per-state counts with reference and date filters, the contract summary without `paidAt`, and history keeping the newest 100 of 106 events).
+- `npx vitest run --project integration` on `contract.test.ts`, `orders-refunds-access.test.ts`, `staff-overview.test.ts` and `staff.test.ts`: 39 passed.
+- `npx playwright test` on `orders-staff.spec.ts`, `detail-audit.spec.ts`, `staff-overview-mobile.spec.ts` and `readiness.spec.ts` (production build): 25 passed, 1 failed. The failure is T15 (the confirmation SMS link). The test order has an e-mail address, so its receipt goes by e-mail, and the local e-mail adapter rejected it (`REQUEST_REJECTED`), so nothing reaches the simulated SMS inbox the test reads. It failed the same way in three runs; this change does not touch checkout or customer messages. It was not run on `main` locally for comparison.
+- In the first browser run, the fulfilment test failed once on an axe `document-title` result after a dialog refresh. It passed in the next two runs and in the final run, so it is recorded as a flake, not fixed.
+- Screenshots of the list and order screen at 1440 px and 390 px were checked by eye. They were not committed.
+- Not run: the rest of the browser suite, the other integration files, the opt-in Playwright configs, real devices and screen readers. No staging check was run.
+
 ## Design screenshots written only on request, 6 December 2026
 
 Source: `origin/main` at `1e2edaf`, with the change on `chore/design-screenshots-opt-in` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.

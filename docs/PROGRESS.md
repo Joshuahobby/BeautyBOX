@@ -128,7 +128,7 @@ Phase 1 runs behind the staging access wall. Public release and live payments re
 
 | Area | Evidence and status |
 | --- | --- |
-| Shop and staff | Shopping-flow review merged in PR #40 (`1e2edaf`); the staff dashboard rebuild merged in PR #37 (`cf71a97`). Delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`). Physical-device and screen-reader checks remain open. |
+| Shop and staff | Shopping-flow review merged in PR #40 (`1e2edaf`); the staff dashboard rebuild merged in PR #37 (`cf71a97`). Delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`). Staff → Orders queue and order screen improvements (DR-096) are on branch `feat/orders-management`, not yet merged. Physical-device and screen-reader checks remain open. |
 | Delivery | DR-076 selected straight-line distance bands for the starting tariff, with staff review beyond 20 km. DR-093 adds the saved location picker; the 5 December staging check used emulated location. Verify actual settings and a real phone before release. Google road routing is a separate option requiring billing and a live pilot; it is not a prerequisite for using the approved bands. |
 | Catalogue | Operations' 30 November count, staging stock read-back and pick test are recorded; demo products were withdrawn on staging. Reconcile stock and obtain operations sign-off for G5. |
 | Data and policies | G2 passed on founder attestation under DR-063. The authorization document was not independently inspected. Hosted `policiesApproved` and other release settings remain separate G5 steps. |

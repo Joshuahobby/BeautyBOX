@@ -133,7 +133,7 @@ test("a customer cancellation request is decided by staff before handover", asyn
 test("staff fulfil an order through guarded steps; a stale screen gets a conflict, not a forced change", async ({ page, browser }) => {
   const { reference } = await buy(page, "brow-pencil");
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
-  await ops.goto("/staff/orders?state=PAID");
+  await ops.goto(`/staff/orders?state=PAID&reference=${reference}`);
   await ops.getByRole("link", { name: reference }).click();
   await expect(ops).toHaveURL(/\/staff\/orders\/[0-9a-f-]{36}$/);
   await expect(ops.getByRole("heading", { name: `Order ${reference}` })).toBeVisible();
@@ -191,7 +191,7 @@ async function sql(text: string, params: unknown[] = []) {
 test("DR-043: finance sees a refund the provider's records disagree with, checks the provider ids and closes the review", async ({ page, browser }) => {
   const { reference } = await buy(page, "gloss-clear");
   const { context, page: fin } = await staffPage(browser, "FINANCE");
-  await fin.goto("/staff/orders?state=PAID");
+  await fin.goto(`/staff/orders?state=PAID&reference=${reference}`);
   await fin.getByRole("link", { name: reference }).click();
   await expect(fin.getByRole("heading", { name: `Order ${reference}` })).toBeVisible();
 

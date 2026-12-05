@@ -60,6 +60,9 @@ export type StaffOrderView = {
   deliveryAttempts: { outcome: string; occurredAt: string; custody: string | null; reason: string | null }[];
 };
 
+/** History rows returned on the order screen (newest kept). */
+export const AUDIT_LIMIT = 100;
+
 /** Contract-valid masked phone: the last two digits only (+2507******12). */
 const maskPhone = (phone: string) => `+2507******${phone.slice(-2)}`;
 
@@ -77,25 +80,37 @@ const CONTACT_BEARING_ACTIONS = new Set([
   "ORDER_ACCESS_REISSUED",
 ]);
 
-export async function listStaffOrders(input: { state?: OrderState; reference?: string; from?: Date; to?: Date; limit?: number; cursor?: string | null; cancellationRequested?: boolean }) {
-  const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
-  const where: Prisma.OrderWhereInput = {
+export type StaffOrderFilter = { state?: OrderState; reference?: string; from?: Date; to?: Date; cancellationRequested?: boolean };
+export type StaffOrderSort = "newest" | "oldest";
+
+function orderWhere(input: StaffOrderFilter): Prisma.OrderWhereInput {
+  return {
     ...(input.state ? { state: input.state } : {}),
     ...(input.reference ? { reference: { contains: input.reference.trim().toUpperCase() } } : {}),
     ...(input.cancellationRequested ? { operations: { some: { type: "CANCELLATION_REQUEST", state: "PENDING" } } } : {}),
     ...(input.from || input.to ? { createdAt: { ...(input.from ? { gte: input.from } : {}), ...(input.to ? { lte: input.to } : {}) } } : {}),
   };
+}
+
+/**
+ * The staff order queue (A01) with the fields the Staff → Orders page needs beyond the
+ * contract summary: when payment was confirmed, so the queue can show how long paid work
+ * has waited. `sort: "oldest"` serves first-in, first-out queues.
+ */
+export async function staffOrderQueue(input: StaffOrderFilter & { sort?: StaffOrderSort; limit?: number; cursor?: string | null }) {
+  const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
+  const direction = input.sort === "oldest" ? "asc" : "desc";
   const rows = await db().order.findMany({
-    where,
-    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+    where: orderWhere(input),
+    orderBy: [{ createdAt: direction }, { id: "asc" }],
     take: limit + 1,
     ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
     include: {
-      lines: true,
-      fulfillment: true,
-      attempts: { orderBy: { createdAt: "desc" }, take: 1 },
-      operations: { where: { type: "CANCELLATION_REQUEST", state: "PENDING" }, take: 1 },
-      notifications: { where: { state: { in: ["FAILED", "UNKNOWN"] } }, take: 1 },
+      lines: { select: { snapshotRevision: true, quantity: true } },
+      fulfillment: { select: { state: true } },
+      attempts: { orderBy: { createdAt: "desc" }, take: 1, select: { verificationFlag: true } },
+      operations: { where: { type: "CANCELLATION_REQUEST", state: "PENDING" }, take: 1, select: { id: true } },
+      notifications: { where: { state: { in: ["FAILED", "UNKNOWN"] } }, take: 1, select: { id: true } },
     },
   });
   return {
@@ -110,6 +125,7 @@ export async function listStaffOrders(input: { state?: OrderState; reference?: s
       deliveryState: o.fulfillment?.state ?? null,
       holdReason: o.holdReason,
       createdAt: o.createdAt.toISOString(),
+      paidAt: o.paidAt?.toISOString() ?? null,
       isDemo: o.dataOrigin !== "VERIFIED",
       attentionFlag: o.attempts[0]?.verificationFlag ?? null,
       cancellationRequested: o.operations.length > 0,
@@ -117,6 +133,23 @@ export async function listStaffOrders(input: { state?: OrderState; reference?: s
     })),
     nextCursor: rows.length > limit ? rows[limit - 1]!.id : null,
   };
+}
+
+/** Contract listStaffOrders: the queue summary without page-only fields (CC-11). */
+export async function listStaffOrders(input: StaffOrderFilter & { limit?: number; cursor?: string | null }) {
+  const page = await staffOrderQueue({ ...input, sort: "newest" });
+  return { items: page.items.map(({ paidAt: _paidAt, ...item }) => item), nextCursor: page.nextCursor };
+}
+
+/** Orders per state, and pending cancellation requests, for the same reference and date filter. */
+export async function staffOrderCounts(input: Omit<StaffOrderFilter, "state" | "cancellationRequested">) {
+  const where = orderWhere(input);
+  const [byState, cancellationRequests] = await Promise.all([
+    db().order.groupBy({ by: ["state"], where, _count: { _all: true } }),
+    db().order.count({ where: orderWhere({ ...input, cancellationRequested: true }) }),
+  ]);
+  const states = Object.fromEntries(byState.map((g) => [g.state, g._count._all])) as Partial<Record<OrderState, number>>;
+  return { states, total: byState.reduce((n, g) => n + g._count._all, 0), cancellationRequests };
 }
 
 export async function getStaffOrder(staff: StaffIdentity, orderId: string): Promise<StaffOrderView> {
@@ -170,7 +203,8 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
   }
   const request = order.operations[0] ?? null;
   const contactVisible = can(staff.role, "orders.readContact");
-  const auditRows = await db().auditEvent.findMany({ where: { entityType: "order", entityId: orderId }, orderBy: { occurredAt: "asc" }, take: 100 });
+  // The latest events matter most on a long-running order: keep the newest 100, shown oldest first.
+  const auditRows = (await db().auditEvent.findMany({ where: { entityType: "order", entityId: orderId }, orderBy: { occurredAt: "desc" }, take: AUDIT_LIMIT })).reverse();
   const staffIds = [...new Set(auditRows.filter((r) => r.actorType === "STAFF" && r.actorId).map((r) => r.actorId!))];
   const names = new Map((await db().staffMember.findMany({ where: { id: { in: staffIds } } })).map((m) => [m.id, m.displayName]));
   return {
