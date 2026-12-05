@@ -1,5 +1,25 @@
 # Test evidence
 
+## Shopping-flow redesign and stress review, 6 December 2026
+
+Source: `4334a60` with worktree changes on `design/shopping-flow-review`. Windows, Node 24.22.2, local PostgreSQL and simulated providers.
+
+- `npm run verify` passed after the final code changes. 314 unit tests, typecheck, lint, token, contract and image checks passed.
+- `npx playwright test tests/e2e/shopping-flow-review.spec.ts tests/e2e/marketplace-homepage.spec.ts tests/e2e/purchase-flow-part-a.spec.ts`: 17 passed, including the full simulated guest purchase, homepage quick-add, reduced motion and 320 to 1920 px purchase-flow checks. The fixture route assertion expected HTTP 404 for a streamed not-found page and failed. The revised assertion checks for the not-found UI and absence of the fixture controls. The final `npx playwright test tests/e2e/shopping-flow-review.spec.ts` passed all 5 tests against a fresh build.
+- Local Playwright checked every fixture mode at 320, 390, 768 and 1440 px with zero document overflow. At 320 and 1440 px, the final worst-case fixture had zero scoped axe violations, passed shade keyboard focus and return, and fit at 200% root text size. The first axe pass found a label mismatch on the photo fallback. Removed the redundant link and rescanned.
+- In the local preview at 390 px, the checkout order-summary link moved focus to its heading and cleared the sticky header.
+- Not run: the whole browser and integration suites, true browser zoom, physical phones, manual screen readers and hosted checks. The fixture is local-development only and covers the real homepage card and checkout summary. See [SHOPPING-FLOW-REVIEW.md](SHOPPING-FLOW-REVIEW.md).
+
+## Shopping-flow review — 5 December 2026
+
+Source: `origin/main` at `4334a60`, with uncommitted changes on `design/shopping-flow-review`. Windows, Node 24.22.2 (the repository requests Node 22), isolated local PostgreSQL on port 54339 and synthetic data only.
+
+- `npm run verify`: passed; token, contract and image checks, typecheck, lint, and 314 unit tests in 41 files.
+- `npx playwright test tests/e2e/shopping-flow-review.spec.ts tests/e2e/checkout-location-picker.spec.ts`: 9 passed in Chromium, including cart-load retry, express-checkout failure recovery, example-area selection and checkout location retry.
+- `npx playwright test tests/e2e/purchase-flow-part-a.spec.ts --grep 'full guest purchase flow|express buy-now'`: 2 passed in Chromium, including the synthetic product-to-confirmation path.
+- Local Chromium preview: inspected the homepage at 1280 px, product and checkout at 390 px, used express buy-now to reach checkout, and inspected the two-column delivery choices. This is not a real-device check.
+- Not run: full suite of integration and browser tests, a systematic worst-case fixture/toggle, screen-reader, zoom, RTL, all viewport and real-phone checks. Staging was not accessed or deployed. A comprehensive visual review of every state remains outstanding.
+
 ## PR #39 merge build ? 5 December 2026
 
 Source: merge `2f6a59e` (branch `4c96e13`, main `7620bd1`). `npm run build` passed locally. Integration and browser tests were not run for this documentation merge; the requested verification was the production build. No deployment was run.

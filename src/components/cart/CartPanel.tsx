@@ -138,6 +138,18 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
           <div className={styles.empty}>
             <p>{messages.catalog.loading}</p>
           </div>
+        ) : status === "error" ? (
+          <div className={styles.empty} role="alert">
+            <p className={styles.emptyTitle}>We couldn’t load your cart</p>
+            <p>Check your connection and try again.</p>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => void refresh()}
+            >
+              Try again
+            </button>
+          </div>
         ) : !cart || cart.lines.length === 0 ? (
           <div className={styles.empty}>
             <p className={styles.emptyTitle}>Your cart is empty</p>

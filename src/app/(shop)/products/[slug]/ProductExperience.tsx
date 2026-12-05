@@ -49,8 +49,7 @@ export function ProductExperience({
   const [variantId, setVariantId] = useState<string | null>(
     single ? product.variants[0]!.id : null,
   );
-  // Shared with the header's "Deliver to" picker and checkout (DR-093). Until the
-  // shopper sets a location, Kimihurura stands in as the example area.
+  // Shared with the header's "Deliver to" picker and checkout (DR-093).
   const location = useDeliveryLocation();
   const { openPicker, openedBy } = useDeliveryPicker();
   const pickerId = useId();
@@ -58,7 +57,7 @@ export function ProductExperience({
     ? location.source === "area"
       ? (location.areaId ?? null)
       : null
-    : "kimihurura";
+    : null;
   const [zoneAnnouncement, setZoneAnnouncement] = useState("");
   const [openAccordion, setOpenAccordion] = useState<number | null>(0);
   const [stickyVisible, setStickyVisible] = useState(false);
@@ -77,7 +76,9 @@ export function ProductExperience({
 
   const exampleZone = zoneById("kimihurura") ?? KIGALI_ZONES[0]!;
   const zoneName = location ? location.label : exampleZone.name;
-  const zoneFee = location ? feeText(location) : formatRwf(exampleZone.bandFeeRwf);
+  const zoneFee = location
+    ? feeText(location)
+    : formatRwf(exampleZone.bandFeeRwf);
   const zoneBand = location ? location.bandLabel : exampleZone.bandLabel;
   const activePriceRwf =
     selectedVariant?.priceRwf ??
@@ -174,7 +175,9 @@ export function ProductExperience({
   ];
 
   return (
-    <div className={stickyVisible && available ? styles.withStickyPad : undefined}>
+    <div
+      className={stickyVisible && available ? styles.withStickyPad : undefined}
+    >
       <div className={styles.layout}>
         <ProductGallery
           product={product}
@@ -227,7 +230,8 @@ export function ProductExperience({
               <div className={styles.zoneHeadline}>
                 <MapPin size={18} aria-hidden="true" />
                 <h2 id={`${accBaseId}-zone-heading`}>
-                  Kigali delivery: {zoneName} · {zoneFee}
+                  {location ? "Kigali delivery" : "Delivery example"}:{" "}
+                  {zoneName} · {zoneFee}
                 </h2>
               </div>
               {zoneBand ? (
@@ -252,7 +256,8 @@ export function ProductExperience({
                     }
                     onClick={() => pickZone(z.id)}
                   >
-                    {z.name} · {formatRwf(z.bandFeeRwf)}
+                    <span>{z.name}</span>{" "}
+                    <span>· {formatRwf(z.bandFeeRwf)}</span>
                   </button>
                 );
               })}
@@ -347,9 +352,7 @@ export function ProductExperience({
               <h2 id={`${accBaseId}-related`} className={styles.relatedTitle}>
                 More from {product.categoryTitle}
               </h2>
-              <p className="muted">
-                Available in our Kigali shop right now.
-              </p>
+              <p className="muted">Available in our Kigali shop right now.</p>
             </div>
             <Link
               href={
@@ -369,7 +372,11 @@ export function ProductExperience({
       ) : null}
 
       {stickyVisible && available ? (
-        <div className={styles.stickyBar} role="region" aria-label="Quick purchase bar">
+        <div
+          className={styles.stickyBar}
+          role="region"
+          aria-label="Quick purchase bar"
+        >
           <div className={styles.stickyMeta}>
             <span className={styles.stickyTitle}>{product.title}</span>
             <span className={styles.stickyPrice}>
@@ -386,7 +393,9 @@ export function ProductExperience({
                 behavior: prefersReducedMotion() ? "auto" : "smooth",
                 block: "center",
               });
-              box?.querySelector<HTMLElement>("button:not([disabled])")?.focus();
+              box
+                ?.querySelector<HTMLElement>("button:not([disabled])")
+                ?.focus();
             }}
           >
             {!single && !selectedVariant ? "Select option" : "Buy options"}

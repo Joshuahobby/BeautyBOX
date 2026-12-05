@@ -116,6 +116,7 @@
   font-weight: 600;
   color: #24121a;
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 .lineTitle:hover {
   text-decoration: underline;
@@ -124,6 +125,7 @@
 .lineDetail {
   font-size: 13px;
   color: #5c4650;
+  overflow-wrap: anywhere;
 }
 .lineIssue {
   margin: 0;

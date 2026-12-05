@@ -84,7 +84,7 @@ export function CheckoutSummary({
   return (
     <aside className={styles.summary} aria-labelledby="summary-title">
       <div className={styles.summaryHead}>
-        <h2 id="summary-title" className="u-body-size u-w-700">
+        <h2 id="summary-title" tabIndex={-1} className="u-body-size u-w-700">
           {messages.checkout.summaryHeading}
         </h2>
         <span className="label-text muted tabular">
@@ -101,14 +101,13 @@ export function CheckoutSummary({
             <div className={styles.summaryItemBody}>
               <span className={styles.summaryItemName}>{l.title}</span>
               <span className={styles.summaryItemMeta}>
-                {l.attributes.shade ? `${l.attributes.shade} · ` : ""}Qty{" "}
-                {l.quantity}
+                {Object.entries(l.attributes)
+                  .map(([key, value]) => `${key}: ${value}`)
+                  .join(" · ")}
+                {Object.keys(l.attributes).length ? " · " : ""}Qty {l.quantity}
               </span>
               {l.bundleSavingRwf > 0 ? (
-                <BundleNote
-                  amount={l.bundleSavingRwf}
-                  names={l.bundleNames}
-                />
+                <BundleNote amount={l.bundleSavingRwf} names={l.bundleNames} />
               ) : null}
             </div>
             <strong className="tabular">
