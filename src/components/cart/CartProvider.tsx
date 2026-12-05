@@ -33,6 +33,7 @@ type CartContextValue = {
     variantId: string,
     replacementVariantId: string,
   ) => Promise<Cart>;
+  clearCart: (expectedVersion: number) => Promise<Cart>;
   announce: (message: string) => void;
 };
 
@@ -186,6 +187,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [mutate],
   );
 
+  const clearCart = useCallback(
+    (expectedVersion: number) =>
+      mutate(
+        (_current, key) =>
+          api<Cart>("/cart", {
+            method: "DELETE",
+            idempotencyKey: key,
+            body: { expectedVersion },
+          }),
+        (before, after) =>
+          after.version > before.version && after.lines.length === 0,
+      ),
+    [mutate],
+  );
+
   const announce = useCallback((text: string) => {
     setMessage("");
     window.setTimeout(() => setMessage(text), 50);
@@ -200,9 +216,19 @@ export function CartProvider({ children }: { children: ReactNode }) {
       setLine,
       removeLine,
       replaceLine,
+      clearCart,
       announce,
     }),
-    [cart, status, refresh, setLine, removeLine, replaceLine, announce],
+    [
+      cart,
+      status,
+      refresh,
+      setLine,
+      removeLine,
+      replaceLine,
+      clearCart,
+      announce,
+    ],
   );
 
   return (

@@ -463,4 +463,31 @@ Source: `f7d85e1d18af8c4134f97e19fcf1283ee67809fe` plus local uncommitted change
 
 Not run: physical-device and screen-reader testing, PostgreSQL integration tests, the full browser suite, and deployment. Preview resizing is not a substitute for testing touch behavior on hardware.
 
-Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.
+Staging preparation: `npm run verify` passed again after adding `tests/e2e/staff-overview-mobile.spec.ts` (37 unit files, 286 tests). The new database-backed browser test was not run locally; the pull request CI runs it against an isolated test database.## Clear cart (CC-31, DR-093) — 5 December 2026
+
+- **Source:** branch `feat/clear-cart`, on top of `origin/main` at `65b2fec`. Environment: Windows (`C:/Users/Public/Joshua Backup/BeautyBOX/wt-clear-cart`); uncommitted Conductor doc entries preserved; primary checkout (`app/`) stash backup `0a4265e` retained.
+- **Commands run and results:**
+  - `npm run verify` → **PASS (exit 0)**:
+    - `design:tokens:check`: `tokens.css is up to date`
+    - `contract:check`: `[contract] v1.2.1 matches generated additions to the pinned v1.1 baseline`
+    - `images:check`: `Responsive image hashes match all 64 sources and 192 variants`
+    - `typecheck` (`next typegen && tsc --noEmit`): 0 errors
+    - `lint` (`eslint .`): 0 errors, 0 warnings
+    - `test:unit` (`vitest run --project unit`): **38/38 test files, 293/293 unit tests passed** (adds `tests/unit/cart-clear-input.test.ts` 7 schema tests, plus existing coverage).
+  - `npm run test:integration` → **PASS (exit 0)**: **24/24 test files, 230/230 integration tests passed** (adds `tests/integration/cart-clear.test.ts` 10 atomic/race/idempotency/rate-limit tests for the new `DELETE /cart` endpoint).
+  - `npx next build` → **PASS (exit 0)**: Next.js 16.4.6 production build compiled and generated all routes including `/api/v1/cart` `DELETE`.
+  - `npx playwright test tests/e2e/clear-cart.spec.ts tests/e2e/cart-remove.spec.ts --trace off` → **9/9 passed** covering:
+    - full page clear with cancel, Escape focus management, persisted removal across reload
+    - header side cart clear with confirmation and focus return
+    - network-failure reconciliation: lost DELETE response never reports success when items remain
+    - keyboard tab order, default-to-Cancel, Escape cancels confirmation
+    - double-submit reconciliation: rapid confirmation clicks reconcile to a single server mutation
+    - stale version guard: changed cart in another window forces review before reconfirming
+    - real payment-pending lock: both remove and clear stay disabled while FAKE provider scenario `002` (never settles) is unresolved
+    - existing individual remove/quantity decrement coverage preserved
+  - **Contract added:** `DELETE /cart` (`clearCart` operationId) with versioned, idempotent, guest-scoped, same-origin semantics (`scripts/contract/build-contract.mjs` → `docs/api/API-Contract-v1.2.openapi.json` bumped to `1.2.1`).
+- **Not run locally, and why:**
+  - Full `npm run test:e2e` suite: PostgreSQL server binaries are not installed in this Windows environment; the complete browser suite runs in GitHub Actions CI on draft PR.
+  - Staging deployment: merging to `main` deploys staging and awaits founder approval (RELEASE-CHECKLIST G5). Public checkout remains closed; the access wall stays up.
+- **Linked evidence:** PR for this feature, DECISION-LOG DR-093, CONTRACT-CHANGES CC-31, RELEASE-CHECKLIST (no gate moved; checkout stays closed).
+

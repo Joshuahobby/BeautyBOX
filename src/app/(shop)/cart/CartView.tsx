@@ -12,6 +12,7 @@ import { Notice } from "@/components/ui/Notice";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
 import { useCart } from "@/components/cart/CartProvider";
+import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
 import { runViewTransition } from "@/lib/view-transition";
@@ -405,9 +406,7 @@ export function CartView() {
               }}
               aria-invalid={Boolean(promoError) || undefined}
               aria-describedby={
-                promoError
-                  ? `${promoInputId}-err`
-                  : `${promoInputId}-note`
+                promoError ? `${promoInputId}-err` : `${promoInputId}-note`
               }
               className={styles.promoInput}
             />
@@ -469,6 +468,14 @@ export function CartView() {
 
           <p className="label-text muted">{messages.cart.deliveryNote}</p>
           <p className="label-text muted">{messages.cart.recheckNote}</p>
+
+          <div className={styles.clearCartWrapper}>
+            <ClearCartButton
+              disabled={
+                cart.paymentPending || pendingLine !== null || continuing
+              }
+            />
+          </div>
 
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
 
