@@ -137,3 +137,13 @@ Additive only:
 ## CC-32 ? Clear cart (v1.2.1, DR-095)
 
 `DELETE /cart` clears all cart lines in a single versioned, idempotent operation. It uses the guest session and protects pending payments.
+
+## CC-33 — Return a product to draft (v1.2.2, DR-097)
+
+Additive only:
+
+- `POST /staff/products/{productId}/publication` accepts `state: "DRAFT"` as well as `PUBLISHED` and `ARCHIVED`. `DRAFT` takes a published product out of the shop without archiving it, and returns an archived product to draft so it can be edited again (an archived product still refuses edits with 422 `ACTION_NOT_ALLOWED`). A reason is still required and recorded in the audit event `PRODUCT_RETURNED_TO_DRAFT`. Leaving the archive restores the public copies of the product's approved photos, as publishing from the archive already did.
+- Behaviour note for every state: asking for the state the product is already in now changes nothing (no version increment, no audit event) and answers 200 with the product. Before, it wrote the same state again and a second audit event.
+- Behaviour note for `POST /staff/products/bulk-action`: a retry with the same Idempotency-Key and the same body now replays the products already changed (each answers `ok: true`) instead of reporting `IDEMPOTENCY_CONFLICT` for them. The same key with a different body is still refused per product.
+
+No response schema, other method or status code changes. The bulk action keeps `PUBLISH` and `ARCHIVE` only.

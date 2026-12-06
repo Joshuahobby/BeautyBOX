@@ -111,13 +111,33 @@ async function sellableVerifiedStock(client: Tx | ReturnType<typeof db>, variant
   return new Map(rows.map((r) => [r.variant_id, Math.max(0, Number(r.available))]));
 }
 
+const PRODUCT_INCLUDE = {
+  category: true,
+  variants: { orderBy: [{ sortOrder: "asc" }, { sku: "asc" }] },
+  media: { orderBy: { sortOrder: "asc" } },
+} satisfies Prisma.ProductInclude;
+type LoadedProduct = Prisma.ProductGetPayload<{ include: typeof PRODUCT_INCLUDE }>;
+
 async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: string): Promise<StaffProductView> {
-  const p = await client.product.findUnique({
-    where: { id: productId },
-    include: { category: true, variants: { orderBy: [{ sortOrder: "asc" }, { sku: "asc" }] }, media: { orderBy: { sortOrder: "asc" } } },
-  });
+  const p = await client.product.findUnique({ where: { id: productId }, include: PRODUCT_INCLUDE });
   if (!p) throw notFound();
   const stock = await sellableVerifiedStock(client, p.variants.map((v) => v.id));
+  return buildStaffProductView(p, stock);
+}
+
+/** Loads many products with one product query and one stock query, in the order given. */
+async function loadStaffProducts(client: Tx | ReturnType<typeof db>, productIds: string[]): Promise<StaffProductView[]> {
+  if (productIds.length === 0) return [];
+  const rows = await client.product.findMany({ where: { id: { in: productIds } }, include: PRODUCT_INCLUDE });
+  const stock = await sellableVerifiedStock(client, rows.flatMap((p) => p.variants.map((v) => v.id)));
+  const byId = new Map(rows.map((p) => [p.id, p]));
+  return productIds.flatMap((id) => {
+    const p = byId.get(id);
+    return p ? [buildStaffProductView(p, stock)] : [];
+  });
+}
+
+function buildStaffProductView(p: LoadedProduct, stock: Map<string, number>): StaffProductView {
   const errors: PublicationError[] = [];
   if (p.dataOrigin !== "VERIFIED") errors.push("SYNTHETIC_RECORD");
   if (!p.contentReviewedAt) errors.push("CONTENT_NOT_REVIEWED");
@@ -178,16 +198,58 @@ async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: s
 export const getStaffProduct = (productId: string) => loadStaffProduct(db(), productId);
 
 export async function listStaffProducts(input: { limit?: number; cursor?: string | null }) {
+  return staffCatalogQueue(input);
+}
+
+export type StaffCatalogState = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+export type StaffCatalogFilter = { q?: string; categoryId?: string };
+
+/**
+ * Products matching a search: name, brand or SKU (any variant, active or not), and a
+ * category together with its subcategories.
+ */
+function catalogWhere(filter: StaffCatalogFilter, state?: StaffCatalogState): Prisma.ProductWhereInput {
+  const q = filter.q?.trim();
+  return {
+    ...(state ? { publishState: state } : {}),
+    ...(filter.categoryId ? { category: { is: { OR: [{ id: filter.categoryId }, { parentId: filter.categoryId }] } } } : {}),
+    ...(q
+      ? {
+          OR: [
+            { title: { contains: q, mode: "insensitive" } },
+            { brand: { contains: q, mode: "insensitive" } },
+            { variants: { some: { sku: { contains: q.toUpperCase() } } } },
+          ],
+        }
+      : {}),
+  };
+}
+
+/**
+ * Staff → Catalog list: most recently changed first, filtered by state, search and
+ * category. A cursor that no longer matches the filter starts again from the first page.
+ */
+export async function staffCatalogQueue(input: StaffCatalogFilter & { state?: StaffCatalogState; limit?: number; cursor?: string | null }) {
   const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
+  const where = catalogWhere(input, input.state);
+  const cursorValid = input.cursor ? (await db().product.count({ where: { AND: [where, { id: input.cursor }] } })) === 1 : false;
   const rows = await db().product.findMany({
+    where,
     orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     take: limit + 1,
     select: { id: true },
-    ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
+    ...(cursorValid ? { cursor: { id: input.cursor! }, skip: 1 } : {}),
   });
-  const items = [];
-  for (const r of rows.slice(0, limit)) items.push(await loadStaffProduct(db(), r.id));
+  const items = await loadStaffProducts(db(), rows.slice(0, limit).map((r) => r.id));
   return { items, nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
+}
+
+/** Product counts per publication state for the same search and category. */
+export async function staffCatalogCounts(filter: StaffCatalogFilter) {
+  const groups = await db().product.groupBy({ by: ["publishState"], where: catalogWhere(filter), _count: { _all: true } });
+  const states: Record<StaffCatalogState, number> = { DRAFT: 0, PUBLISHED: 0, ARCHIVED: 0 };
+  for (const g of groups) states[g.publishState] = g._count._all;
+  return { states, total: states.DRAFT + states.PUBLISHED + states.ARCHIVED };
 }
 
 async function assertMediaUsable(tx: Tx, productId: string, media: DraftMediaInput[]) {
@@ -349,7 +411,7 @@ export async function replaceProductDraft(
     if (rows.length === 0) throw notFound();
     const product = await tx.product.findUniqueOrThrow({ where: { id: productId }, include: { variants: { select: { id: true } } } });
     if (product.version !== body.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This product changed while you were editing. Reload to see the latest version.");
-    if (product.publishState === "ARCHIVED") throw new DomainError("ACTION_NOT_ALLOWED", "Archived products cannot be edited.");
+    if (product.publishState === "ARCHIVED") throw new DomainError("ACTION_NOT_ALLOWED", "Archived products cannot be edited. Return the product to draft first.");
     if (input.slug !== product.slug && (await tx.product.findUnique({ where: { slug: input.slug } }))) {
       throw new DomainError("VALIDATION_ERROR", "This web address is already used.", { fieldErrors: [{ field: "slug", message: "Slug already exists." }] });
     }
@@ -394,12 +456,36 @@ export async function replaceProductDraft(
   return getStaffProduct(productId);
 }
 
-export async function setPublication(
+export type PublicationState = "PUBLISHED" | "DRAFT" | "ARCHIVED";
+
+const PUBLICATION_ACTION: Record<PublicationState, string> = {
+  PUBLISHED: "PRODUCT_PUBLISHED",
+  DRAFT: "PRODUCT_RETURNED_TO_DRAFT",
+  ARCHIVED: "PRODUCT_ARCHIVED",
+};
+
+/**
+ * Publishes, withdraws to draft (CC-33) or archives a product. DRAFT takes a published
+ * product out of the shop without archiving it, and brings an archived product back for
+ * editing. Asking for the state the product is already in changes nothing.
+ */
+export function setPublication(
   staff: StaffIdentity,
   productId: string,
-  body: { expectedVersion: number; state: "PUBLISHED" | "ARCHIVED"; reason: string },
+  body: { expectedVersion: number; state: PublicationState; reason: string },
   idempotencyKey: string,
   requestId: string | null,
+): Promise<StaffProductView> {
+  return applyPublication(staff, productId, body, idempotencyKey, requestId, requestHash("setPublication", body));
+}
+
+async function applyPublication(
+  staff: StaffIdentity,
+  productId: string,
+  body: { expectedVersion: number; state: PublicationState; reason: string },
+  idempotencyKey: string,
+  requestId: string | null,
+  hash: string,
 ): Promise<StaffProductView> {
   if (!body.reason.trim()) throw new DomainError("VALIDATION_ERROR", "Give a reason.", { fieldErrors: [{ field: "reason", message: "Required." }] });
   if (body.state === "PUBLISHED") {
@@ -414,12 +500,17 @@ export async function setPublication(
   let publicChanges: string[] = [];
   await transaction(async (tx) => {
     publicChanges = [];
-    const claim = await claimIdempotencyKey(tx, { scope: `staff:${staff.staffId}:publication:${productId}`, key: idempotencyKey, requestHash: requestHash("setPublication", body) });
+    const claim = await claimIdempotencyKey(tx, { scope: `staff:${staff.staffId}:publication:${productId}`, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.products WHERE id = ${productId}::uuid FOR UPDATE`;
     if (rows.length === 0) throw notFound();
     const view = await loadStaffProduct(tx, productId);
     if (view.version !== body.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This product changed. Reload to review the latest version.");
+    if (view.publishState === body.state) {
+      // Already in the requested state: nothing to change or audit.
+      await completeIdempotencyKey(tx, claim.recordId, { resourceType: "product", resourceId: productId, responseStatus: 200 });
+      return;
+    }
     if (body.state === "PUBLISHED" && view.publicationErrors.length > 0) {
       throw new DomainError("PUBLICATION_BLOCKED", "This product cannot be published yet.", {
         fieldErrors: view.publicationErrors.map((e) => ({ field: "publication", message: e })),
@@ -441,7 +532,7 @@ export async function setPublication(
       actor: { type: "STAFF", id: staff.staffId },
       entityType: "product",
       entityId: productId,
-      action: body.state === "PUBLISHED" ? "PRODUCT_PUBLISHED" : "PRODUCT_ARCHIVED",
+      action: PUBLICATION_ACTION[body.state],
       before: { publishState: view.publishState },
       after: { publishState: body.state },
       reason: body.reason.trim(),
@@ -476,7 +567,10 @@ export async function bulkSetPublication(
     }
     try {
       const view = await loadStaffProduct(db(), productId);
-      await setPublication(staff, productId, { expectedVersion: view.version, state: input.state, reason: input.reason }, idempotencyKey, requestId);
+      // The per-product hash leaves out the version read here, so a retry of the same bulk
+      // request replays the products already changed instead of reporting a key conflict.
+      const hash = requestHash("bulkSetPublication", { state: input.state, reason: input.reason });
+      await applyPublication(staff, productId, { expectedVersion: view.version, state: input.state, reason: input.reason }, idempotencyKey, requestId, hash);
       results.push({ productId, ok: true, publishState: input.state });
     } catch (error) {
       if (error instanceof DomainError) {

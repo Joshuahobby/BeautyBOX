@@ -696,3 +696,27 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
 .progress .stepCurrent { background: #3d0f25; color: #fff; }
 .progress .stepCurrent .stepMarker { background: #e2614e; color: #27232a; }
 .progress .stepHeld { background: #fff1ec; color: #8f3326; box-shadow: inset 0 0 0 1px #efcfc4; }
+
+/* Staff → Catalog: product cell with photo, publication checks, bulk bar and product editor. */
+.productCell { display: flex; align-items: center; gap: 12px; min-width: 220px; }
+.productCell .photoThumb { flex: none; }
+.photoPlaceholder { flex: none; width: 44px; height: 44px; border-radius: 6px; border: 1px dashed var(--color-rule); background: var(--color-canvas); }
+.catalogChecks { padding-left: 1.1em; color: var(--color-warning-text); font-size: 0.875rem; }
+.catalogChecks li + li { margin-top: 2px; }
+.nowrap { white-space: nowrap; }
+.bulkBar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 14px 16px; border: 1px solid #e8e7e9; border-radius: 14px; background: #fff; }
+.bulkBar .filterField:nth-of-type(2) { flex: 1 1 260px; }
+.bulkBar .filterField input { width: 100%; }
+.bulkCount { min-height: 44px; display: inline-flex; align-items: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.editorHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.editorHeader h1 { margin: 0; }
+.variantMeta { min-height: 48px; display: inline-flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.photoActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.saveBar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+@media (max-width: 600px) {
+  .bulkBar { display: grid; grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .bulkBar .filterField select, .bulkBar .filterField input { width: 100%; min-width: 0; }
+}
+/* Label above its control; the control never grows wider than the column (320 px screens). */
+.fieldStack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; min-width: 0; }
+.fieldStack > * { max-width: 100%; min-width: 0; }

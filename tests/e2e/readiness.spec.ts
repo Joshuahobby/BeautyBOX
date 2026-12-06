@@ -26,14 +26,15 @@ for (const width of [320, 360]) {
     await page
       .getByLabel("Product name", { exact: true })
       .fill(`Readiness Serum ${suffix}`);
+    // A new product's web address follows its name.
+    await expect(page.getByLabel("Web address (slug)")).toHaveValue(
+      `readiness-serum-${suffix}`,
+    );
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    await expect(page.getByLabel("Web address (slug)")).toBeFocused();
+    await expect(page.getByLabel("Brand", { exact: true })).toBeFocused();
     await expect(page.getByLabel("Product name", { exact: true })).toHaveValue(
       `Readiness Serum ${suffix}`,
     );
-    await page
-      .getByLabel("Web address (slug)")
-      .fill(`readiness-serum-${suffix}`);
     await page
       .getByLabel("Brand", { exact: true })
       .fill("Synthetic test fixture");

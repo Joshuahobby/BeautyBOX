@@ -49,7 +49,7 @@ export const replaceDraftInput = z.strictObject({
 
 export const publicationInput = z.strictObject({
   expectedVersion: safeInt(1),
-  state: z.enum(["PUBLISHED", "ARCHIVED"]),
+  state: z.enum(["PUBLISHED", "DRAFT", "ARCHIVED"]),
   reason: z.string().min(1).max(500),
 });
 

@@ -696,8 +696,19 @@ contract.paths["/delivery/check"] = {
   },
 };
 
-contract.info.version = "1.2.1";
+// CC-33 (DR-097): return a product to draft. DRAFT takes a published product out of the
+// shop without archiving it, and brings an archived product back so it can be edited.
+{
+  const publication = contract.paths["/staff/products/{productId}/publication"].post;
+  publication.summary = "Publish, withdraw to draft or archive a catalog item";
+  publication.description +=
+    " CC-33: state DRAFT takes a published product out of the shop without archiving it, and returns an archived product to draft so it can be edited again. Asking for the state the product is already in changes nothing and writes no audit event.";
+  publication.requestBody.content["application/json"].schema.properties.state.enum = ["PUBLISHED", "DRAFT", "ARCHIVED"];
+}
+
+contract.info.version = "1.2.2";
 contract.info.description +=
+  "\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft." +
   "\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation." +
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
   "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
