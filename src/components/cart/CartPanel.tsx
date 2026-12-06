@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { CartProductImage } from "@/components/cart/CartProductImage";
+import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { trapFocus } from "@/components/layout/HeaderClient";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
@@ -171,6 +172,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
               {cart.lines.map((line) => {
                 const blocked =
                   cart.paymentPending || line.issues.includes("UNAVAILABLE");
+                const limitMessage = !blocked ? stockLimitMessage(line.quantity, line.availableQuantity) : null;
                 return (
                   <li key={line.variantId} className={styles.line}>
                     <span className={styles.thumb}>
@@ -231,6 +233,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                           {formatRwf(line.lineTotalRwf)}
                         </span>
                       </div>
+                      {limitMessage ? <p className={styles.lineIssue} role="status">{limitMessage}</p> : null}
                       <button
                         type="button"
                         className={styles.remove}

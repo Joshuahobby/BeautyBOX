@@ -10,6 +10,7 @@ import { WasPrice } from "@/components/commerce/WasPrice";
 import { BundleNote } from "@/components/commerce/BundleNote";
 import { Notice } from "@/components/ui/Notice";
 import { CartProductImage } from "@/components/cart/CartProductImage";
+import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
@@ -210,6 +211,9 @@ export function CartView() {
             const variant = variantText(line.attributes);
             const unavailable = line.issues.includes("UNAVAILABLE");
             const insufficient = line.issues.includes("INSUFFICIENT_STOCK");
+            const limitMessage = !cart.paymentPending && !unavailable
+              ? stockLimitMessage(line.quantity, line.availableQuantity)
+              : null;
             return (
               <li
                 key={line.variantId}
@@ -367,6 +371,8 @@ export function CartView() {
                       </span>
                     ) : null}
                   </div>
+
+                  {limitMessage ? <p role="status" className="label-text">{limitMessage}</p> : null}
 
                   {lineError?.variantId === line.variantId ? (
                     <p role="alert" className="label-text u-danger u-w-500">
