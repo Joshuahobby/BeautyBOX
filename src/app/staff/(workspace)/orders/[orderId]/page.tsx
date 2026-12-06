@@ -5,7 +5,7 @@ import { Notice } from "@/components/ui/Notice";
 import { ActionDialog, type ActionDialogProps } from "@/components/staff/ActionDialog";
 import { EXCEPTION_LABEL, humanize, ORDER_STATE_LABEL } from "@/components/staff/labels";
 import { formatKigaliDateTime } from "@/messages";
-import { getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
+import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import { can, type Capability } from "@/modules/staff/capabilities";
@@ -150,6 +150,58 @@ function refundReviewWarning(order: StaffOrderView, receiptId: string): string |
   return flagged ? "The provider's records for a refund from this payment differ from ours. Check the payment in the provider's dashboard before refunding again." : undefined;
 }
 
+const STEPS = ["Placed", "Paid", "Preparing", "With rider", "Delivered"] as const;
+
+/** Where the order is in the delivery journey: the step in progress, or past the end when delivered. */
+function progressOf(order: StaffOrderView): { current: number; currentLabel?: string; held: boolean } | null {
+  switch (order.state) {
+    case "AWAITING_PAYMENT":
+      return { current: 1, currentLabel: "Awaiting payment", held: false };
+    case "PAID":
+      return { current: 2, currentLabel: "To prepare", held: false };
+    case "PREPARING":
+      return { current: 2, held: false };
+    case "ON_HOLD":
+      return { current: 2, currentLabel: "On hold", held: true };
+    case "DISPATCHED":
+      return { current: 3, held: false };
+    case "DELIVERED":
+      return { current: STEPS.length, held: false };
+    default:
+      return null;
+  }
+}
+
+function OrderProgress({ order }: { order: StaffOrderView }) {
+  const progress = progressOf(order);
+  if (!progress) return null;
+  return (
+    <ol className={styles.progress} aria-label="Order progress">
+      {STEPS.map((step, i) => {
+        const done = i < progress.current;
+        const current = i === progress.current;
+        const label = current && progress.currentLabel ? progress.currentLabel : step;
+        return (
+          <li
+            key={step}
+            aria-current={current ? "step" : undefined}
+            className={done ? styles.stepDone : current ? (progress.held ? styles.stepHeld : styles.stepCurrent) : undefined}
+          >
+            <span className={styles.stepMarker} aria-hidden="true">
+              {done ? "✓" : i + 1}
+            </span>
+            {label}
+            {done ? <span className="visually-hidden"> (done)</span> : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** Google Maps search for the delivery pin; opens in the staff member's own browser. */
+const mapLink = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+
 export default async function StaffOrderPage({ params }: { params: Promise<{ orderId: string }> }) {
   const { orderId } = await params;
   if (!z.uuid().safeParse(orderId).success) notFound();
@@ -169,7 +221,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   const canApprove = can(staff.role, "refunds.approve");
   const canReconcile = can(staff.role, "payments.reconcile");
   const canSeePayments = can(staff.role, "payments.read") || canRefund;
-  const paid = order.receipts.some((r) => r.disposition === "APPLIED");
+  const appliedReceipt = order.receipts.find((r) => r.disposition === "APPLIED");
+  const paid = appliedReceipt !== undefined;
+  const itemCount = order.lines.reduce((n, l) => n + l.quantity, 0);
   const distanceBand =
     order.distanceMetres !== null ? bandForDistanceKm(order.distanceMetres / 1000) : null;
 
@@ -189,6 +243,12 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           {order.isDemo ? <span className={`${styles.status} ${styles.statusWarn}`}>Demo order</span> : null}
         </div>
       </div>
+      <p className="label-text muted u-m-0">
+        Placed {formatKigaliDateTime(order.createdAt)}
+        {appliedReceipt ? ` · Paid ${formatKigaliDateTime(appliedReceipt.verifiedAt)}` : ""}
+        {` · ${itemCount} ${itemCount === 1 ? "item" : "items"} · ${formatRwf(order.totalRwf)}`}
+      </p>
+      <OrderProgress order={order} />
 
       {order.exceptions.length > 0 ? (
         <Notice tone="warning" title="Needs attention">
@@ -229,6 +289,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                 <th scope="col">SKU</th>
                 <th scope="col">Product</th>
                 <th scope="col" className={styles.num}>
+                  Unit price
+                </th>
+                <th scope="col" className={styles.num}>
                   Qty
                 </th>
                 <th scope="col" className={styles.num}>
@@ -237,8 +300,8 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
               </tr>
             </thead>
             <tbody>
-              {order.lines.map((l) => (
-                <tr key={l.sku}>
+              {order.lines.map((l, i) => (
+                <tr key={`${l.sku}-${i}`}>
                   <td>
                     <code>{l.sku}</code>
                   </td>
@@ -247,16 +310,21 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                     {Object.values(l.attributes).length > 0 ? ` · ${Object.values(l.attributes).join(", ")}` : ""}
                     {l.bundleSavingRwf > 0 ? ` · bundle saving ${formatRwf(l.bundleSavingRwf)}` : ""}
                   </td>
+                  <td className={styles.num}>{formatRwf(l.unitPriceRwf)}</td>
                   <td className={styles.num}>{l.quantity}</td>
                   <td className={styles.num}>{formatRwf(l.lineTotalRwf)}</td>
                 </tr>
               ))}
               <tr>
-                <td colSpan={3}>Delivery</td>
+                <td colSpan={4}>Products</td>
+                <td className={styles.num}>{formatRwf(order.productsRwf)}</td>
+              </tr>
+              <tr>
+                <td colSpan={4}>Delivery</td>
                 <td className={styles.num}>{formatRwf(order.deliveryRwf)}</td>
               </tr>
               <tr>
-                <td colSpan={3}>
+                <td colSpan={4}>
                   <strong>Total</strong>
                 </td>
                 <td className={styles.num}>
@@ -274,14 +342,28 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           Delivery
         </h2>
         <p>
-          <strong>{order.recipient.name}</strong> · {order.recipient.phone}
+          <strong>{order.recipient.name}</strong> ·{" "}
+          {order.contactVisible ? (
+            <a href={`tel:${order.recipient.phone}`} aria-label={`Call ${order.recipient.name} on ${order.recipient.phone}`}>
+              {order.recipient.phone}
+            </a>
+          ) : (
+            order.recipient.phone
+          )}
           {order.recipient.landmark ? ` · ${order.recipient.landmark}` : ""}
         </p>
-        {order.recipient.email ? <p>E-mail: {order.recipient.email}</p> : null}
+        {order.recipient.email ? (
+          <p>
+            E-mail: <a href={`mailto:${order.recipient.email}`}>{order.recipient.email}</a>
+          </p>
+        ) : null}
         {order.recipient.instructions ? <p>Instructions: {order.recipient.instructions}</p> : null}
         {order.contactVisible && order.destination ? (
           <p className="label-text">
-            Pin: {order.destination.lat.toFixed(6)}, {order.destination.lng.toFixed(6)}
+            Pin: {order.destination.lat.toFixed(6)}, {order.destination.lng.toFixed(6)} ·{" "}
+            <a href={mapLink(order.destination.lat, order.destination.lng)} target="_blank" rel="noopener noreferrer">
+              Open in Google Maps<span className="visually-hidden"> (opens in a new tab)</span>
+            </a>
           </p>
         ) : (
           <p className="label-text muted">Contact and pin are hidden for your role.</p>
@@ -297,8 +379,8 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         <p className="label-text">Rider: {order.riderReference ?? "not assigned"}</p>
         {order.deliveryAttempts.length > 0 ? (
           <ul className="label-text u-m-0 u-indent">
-            {order.deliveryAttempts.map((d) => (
-              <li key={d.occurredAt}>
+            {order.deliveryAttempts.map((d, i) => (
+              <li key={`${d.occurredAt}-${i}`}>
                 {formatKigaliDateTime(d.occurredAt)}: {humanize(d.outcome)}
                 {d.custody ? ` (goods with ${humanize(d.custody)})` : ""}
                 {d.reason ? ` · ${d.reason}` : ""}
@@ -313,6 +395,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           <h2 id="payments-title" className="section-title">
             Payments and refunds
           </h2>
+          {order.attempts.length === 0 ? (
+            <p className="muted">No payment attempts yet.</p>
+          ) : (
           <div className={styles.tableRegion} role="region" aria-label="Payment attempts" tabIndex={0}>
             <table className={styles.table}>
               <thead>
@@ -353,6 +438,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
               </tbody>
             </table>
           </div>
+          )}
 
           {order.receipts.length > 0 ? (
             <div className={styles.tableRegion} role="region" aria-label="Verified payments" tabIndex={0}>
@@ -602,6 +688,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         <h2 id="history-title" className="section-title">
           History
         </h2>
+        {order.audit.length >= AUDIT_LIMIT ? (
+          <p className="label-text muted">Showing the latest {AUDIT_LIMIT} events. Older events stay in the audit log.</p>
+        ) : null}
         <ol className="u-m-0 u-indent">
           {order.audit.map((a, i) => (
             <li key={`${a.occurredAt}-${i}`}>

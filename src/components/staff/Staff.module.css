@@ -139,6 +139,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Number column headers line up with their right-aligned values. */
+.table th.num {
+  text-align: right;
+}
+
 .status {
   display: inline-block;
   border-radius: var(--radius-status);
@@ -661,3 +666,33 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
   .periodSwitch { width: 100%; }
   .periodLink { flex: 1 1 0; justify-content: center; padding: 0 6px; }
 }
+
+/* Staff → Orders: status tabs with counts, the search bar, and the order progress steps. */
+.queueHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.queueHeader h1, .queueHeader p { margin: 0; }
+.statusTabs ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+.statusTabs a { min-height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid #e8e7e9; border-radius: 999px; background: #fff; color: #303342; font-size: 0.875rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.statusTabs a[aria-current="page"] { background: #3d0f25; border-color: #3d0f25; color: #fff; }
+.tabCount { min-width: 24px; padding: 1px 7px; border-radius: 999px; background: #f2f1f3; color: #565c68; font-size: 0.75rem; text-align: center; font-variant-numeric: tabular-nums; }
+.statusTabs a[aria-current="page"] .tabCount { background: rgb(255 255 255 / 18%); color: #fff; }
+.attentionLink { min-height: 40px; display: inline-flex; align-items: center; padding: 0 14px; border: 1px solid #efcfc4; border-radius: 999px; background: #fff1ec; color: #8f3326; font-size: 0.875rem; font-weight: 700; text-decoration: none; }
+.filterBar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 14px 16px; border: 1px solid #e8e7e9; border-radius: 14px; background: #fff; }
+.filterField { display: grid; gap: 4px; min-width: 0; }
+.filterActions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; min-height: 44px; }
+.statusTabs a:focus-visible, .attentionLink:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .statusTabs a:not([aria-current]):hover, .attentionLink:hover { border-color: #ca6c57; }
+}
+@media (max-width: 600px) {
+  .filterBar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; }
+  .filterField:first-of-type, .filterActions { grid-column: 1 / -1; }
+  .filterField input, .filterField select { width: 100%; min-width: 0; }
+}
+
+.progress { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px 4px; }
+.progress li { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border-radius: 999px; background: #f4f3f5; color: #565c68; font-size: 0.875rem; font-weight: 600; }
+.stepMarker { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 50%; background: #fff; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.progress .stepDone { background: #eef6f1; color: #1e6b45; }
+.progress .stepCurrent { background: #3d0f25; color: #fff; }
+.progress .stepCurrent .stepMarker { background: #e2614e; color: #27232a; }
+.progress .stepHeld { background: #fff1ec; color: #8f3326; box-shadow: inset 0 0 0 1px #efcfc4; }
