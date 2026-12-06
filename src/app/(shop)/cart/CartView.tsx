@@ -237,7 +237,7 @@ export function CartView() {
                       <p className="label-text">{variant}</p>
                       <CartVariantEditor
                         line={line}
-                        disabled={busy || cart.paymentPending || unavailable}
+                        disabled={pendingLine !== null || cart.paymentPending || unavailable}
                       />
                     </div>
                   ) : null}
@@ -296,7 +296,7 @@ export function CartView() {
                           onClick={() =>
                             void change(line, line.availableQuantity)
                           }
-                          disabled={cart.paymentPending}
+                          disabled={pendingLine !== null || cart.paymentPending}
                         >
                           {format(messages.cart.useAvailable, {
                             available: line.availableQuantity,
@@ -324,7 +324,7 @@ export function CartView() {
                           type="button"
                           aria-label={messages.product.decrease}
                           disabled={
-                            busy || cart.paymentPending || line.quantity <= 1
+                            pendingLine !== null || cart.paymentPending || line.quantity <= 1
                           }
                           onClick={() => void change(line, line.quantity - 1)}
                         >
@@ -337,7 +337,7 @@ export function CartView() {
                           type="button"
                           aria-label={messages.product.increase}
                           disabled={
-                            busy ||
+                            pendingLine !== null ||
                             cart.paymentPending ||
                             line.quantity >=
                               Math.min(99, line.availableQuantity)
@@ -352,7 +352,7 @@ export function CartView() {
                     <Button
                       variant="quiet"
                       onClick={() => void change(line, 0)}
-                      disabled={busy || cart.paymentPending}
+                      disabled={pendingLine !== null || cart.paymentPending}
                       aria-label={format(messages.cart.removeLabel, {
                         title: line.title,
                       })}
@@ -484,7 +484,7 @@ export function CartView() {
 
           <Button
             full
-            disabled={!cart.canCheckout || continuing}
+            disabled={!cart.canCheckout || continuing || pendingLine !== null}
             busy={continuing}
             onClick={() => void continueToCheckout(cart)}
           >

@@ -170,6 +170,21 @@
   font-size: 15px;
   font-weight: 700;
 }
+.remove {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: #a3241f;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .summary {
   padding: 16px 20px 20px;
   border-top: 1px solid #eadbd4;

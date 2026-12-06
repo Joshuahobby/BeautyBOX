@@ -1,5 +1,9 @@
 # Test evidence
 
+## Cart removal fix — 6 December 2026
+
+Source: `4888f4c1918406702b9d75a4b959d81fff28bf43` plus local uncommitted changes. `npm run verify` passed: 314 unit tests, typecheck, lint, token, contract and image checks. `git diff --check` passed. `npx playwright test tests/e2e/cart-remove.spec.ts --project=chromium` could not run its tests: test database connection refused at 127.0.0.1:54329. The new side-cart regression, integration tests, real-device and screen-reader checks were not run. No deployment or hosted verification was performed.
+
 ## Staff orders queue and order screen (DR-096), 6 December 2026
 
 Source: `origin/main` at `5d4aa16`, with the change on `feat/orders-management` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.

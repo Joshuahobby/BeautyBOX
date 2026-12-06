@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 6 December 2026
 
+Cart fix based on `4888f4c`, pending deployment: the side cart removes an individual product using the removal endpoint, including when decreasing its last unit, and displays a Remove action. Cart edits are disabled while another line change is saving. The local browser regression could not run without the test database. See TEST-EVIDENCE.md.
+
 Phase 1 runs behind the staging access wall. Public release and live payments require a separate founder decision. Source reviewed: GitHub `main` at `2a1bb47`; on 6 December the staging response returned that revision. This header check confirms the build, not hosted settings or a fresh end-to-end test.
 
 ### Current state

@@ -8,6 +8,20 @@ import {
 
 test.use({ viewport: { width: 360, height: 780 } });
 
+test("side cart removes one product and keeps the others", async ({ page }) => {
+  await addSimpleToCart(page, "makeup-bag");
+  await addShadeToCart(page, "lip-hue", "Brownie", 2);
+  await page.getByRole("button", { name: /^Cart / }).filter({ visible: true }).click();
+  const panel = page.getByRole("dialog", { name: /Your cart/ }).filter({ visible: true });
+  await panel.getByRole("button", { name: "Remove Makeup Bag from cart" }).click();
+  await expect(panel.getByRole("link", { name: "Makeup Bag" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Lip Hue" })).toBeVisible();
+  await panel.getByRole("button", { name: "Remove one Lip Hue" }).click();
+  await expect(panel.getByRole("group", { name: "Quantity of Lip Hue" })).toContainText("1");
+  await panel.getByRole("button", { name: "Decrease quantity of Lip Hue" }).click();
+  await expect(panel.getByText("Your cart is empty")).toBeVisible();
+});
+
 test("can remove individual items from cart", async ({ page }) => {
   await addSimpleToCart(page, "makeup-bag");
   await addShadeToCart(page, "lip-hue", "Brownie", 2);
