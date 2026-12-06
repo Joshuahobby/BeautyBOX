@@ -1,5 +1,9 @@
 # Test evidence
 
+## Side-cart Remove alignment — 6 December 2026
+
+Source: `09061b5615ef72bd5c27e96a75b64802c5bc2d7a` plus the alignment change and separate local product-page work. `npx playwright test tests/e2e/cart-remove.spec.ts --project=chromium` passed all 5 tests at 360 px with synthetic data. `git diff --check` passed. The layout was not visually checked in a browser or on a physical device; screen-reader and full-suite checks were not run. No deployment was made for this change.
+
 ## Staff catalog list, bulk actions and product screen (DR-097, CC-33), 6 December 2026
 
 Source: `origin/main` at `c112bce` (fast-forwarded to `4888f4c`, documentation only, before commit), with the change on `t3/improve-catalogue-management` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.

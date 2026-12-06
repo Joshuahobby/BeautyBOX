@@ -171,8 +171,9 @@
   font-weight: 700;
 }
 .remove {
+  align-self: flex-start;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: #a3241f;

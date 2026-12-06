@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 6 December 2026
 
+The side-cart Remove control is aligned with each item's quantity controls in a layout fix awaiting deployment.
+
 Cart fix based on `4888f4c`, pending deployment: the side cart removes an individual product using the removal endpoint, including when decreasing its last unit, and displays a Remove action. Both cart views explain when the available stock or 99-item limit has been reached. Cart edits are disabled while another line change is saving. The local browser regression could not run without the test database. See TEST-EVIDENCE.md.
 
 Phase 1 runs behind the staging access wall. Public release and live payments require a separate founder decision. Source reviewed: GitHub `main` at `2a1bb47`; on 6 December the staging response returned that revision. Staff → Catalog improvements (DR-097: status tabs, search and category filter, return to draft, CC-33) are in draft PR #46 (branch `t3/improve-catalogue-management`), not yet merged. This header check confirms the build, not hosted settings or a fresh end-to-end test.
