@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
+import {
+  PUBLICATION_CHECK_ACTION,
+  PUBLISH_STATE_LABEL,
+} from "@/components/staff/labels";
 import {
   api,
   ApiError,
@@ -16,20 +20,19 @@ import { productDraftInput } from "@/server/http/staff-schemas";
 import type { StaffProductView } from "@/modules/catalog/admin";
 import styles from "@/components/staff/Staff.module.css";
 import { uploadStaffPhoto } from "@/lib/staff-photo-upload";
+import { categoryOptions, type StaffCategory } from "./category-options";
 
-type Category = {
-  id: string;
-  slug: string;
-  title: string;
-  parentId: string | null;
-};
 type VariantRow = {
   id: string | null;
   sku: string;
   shade: string;
   size: string;
+  /** Other attributes (for example colour or length from an import), kept and editable. */
+  extra: Record<string, string>;
   priceRwf: string;
   isActive: boolean;
+  /** Counted stock at the shop; null for a variant not saved yet. */
+  available: number | null;
 };
 type MediaRow = {
   storageKey: string;
@@ -38,70 +41,178 @@ type MediaRow = {
   url: string;
   reviewState: string;
 };
+type Fields = {
+  title: string;
+  slug: string;
+  brand: string;
+  categoryId: string;
+  description: string;
+  contentReviewed: boolean;
+  imageRights: boolean;
+};
+type PublicationState = "PUBLISHED" | "DRAFT" | "ARCHIVED";
 
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const uploadPhoto = uploadStaffPhoto;
-
-const ERROR_TEXT: Record<string, string> = {
-  SYNTHETIC_RECORD:
-    "This is a demo/reference record and can never be published.",
-  CONTENT_NOT_REVIEWED:
-    "Confirm the content was reviewed against the packaging.",
-  DESCRIPTION_MISSING: "Add a verified description.",
-  IMAGE_RIGHTS_NOT_CONFIRMED:
-    "Confirm BeautyBOX has the right to use the photos.",
-  NO_APPROVED_PHOTO: "Add at least one reviewed product photo.",
-  NO_ACTIVE_VARIANT: "Keep at least one active variant.",
-  NO_VERIFIED_STOCK: "Import counted stock held at the shop before publishing.",
-  CATEGORY_UNPUBLISHED: "The category is hidden.",
+const NEW_VARIANT: VariantRow = {
+  id: null,
+  sku: "",
+  shade: "",
+  size: "",
+  extra: {},
+  priceRwf: "",
+  isActive: true,
+  available: null,
 };
+
+const PUBLICATION_SUCCESS: Record<PublicationState, string> = {
+  PUBLISHED: "Published. The product is in the shop.",
+  DRAFT: "Returned to draft. The product is not in the shop.",
+  ARCHIVED: "Archived. The product is not in the shop.",
+};
+
+/** A web address from a product name: lowercase letters, digits and single hyphens. */
+function slugify(title: string): string {
+  return title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 120)
+    .replace(/-+$/g, "");
+}
+
+const humanizeKey = (key: string) => {
+  const words = key.replace(/([A-Z])/g, " $1").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const variantRows = (p: StaffProductView): VariantRow[] =>
+  p.variants.map((v) => {
+    const { shade = "", size = "", ...extra } = v.attributes;
+    return {
+      id: v.id,
+      sku: v.sku,
+      shade,
+      size,
+      extra,
+      priceRwf: String(v.priceRwf),
+      isActive: v.isActive,
+      available: v.available,
+    };
+  });
+
+const mediaRows = (p: StaffProductView): MediaRow[] =>
+  p.media
+    .filter((m) => m.reviewState !== "REJECTED")
+    .map(({ storageKey, alt, variantId, url, reviewState }) => ({
+      storageKey,
+      alt,
+      variantId,
+      url,
+      reviewState,
+    }));
+
+const fieldsOf = (p: StaffProductView): Fields => ({
+  title: p.product.title,
+  slug: p.product.slug,
+  brand: p.product.brand,
+  categoryId: p.categoryId,
+  description: p.product.description,
+  contentReviewed: p.contentReviewed,
+  imageRights: p.imageRightsConfirmed,
+});
+
+/** The request body for a save. The same function builds the saved version for comparison. */
+function toDraft(
+  fields: Fields,
+  variants: VariantRow[],
+  media: MediaRow[],
+  isSynthetic: boolean,
+) {
+  return {
+    title: fields.title,
+    slug: fields.slug,
+    brand: fields.brand,
+    categoryId: fields.categoryId,
+    description: fields.description,
+    variants: variants.map((v) => ({
+      id: v.id,
+      sku: v.sku.trim().toUpperCase(),
+      attributes: Object.fromEntries(
+        Object.entries({ ...v.extra, shade: v.shade, size: v.size })
+          .map(([key, value]) => [key, value.trim()] as const)
+          .filter(([, value]) => value)
+          .sort(([a], [b]) => a.localeCompare(b)),
+      ),
+      priceRwf: Number(v.priceRwf),
+      isActive: v.isActive,
+    })),
+    media: media.map(({ storageKey, alt, variantId }, sortOrder) => ({
+      storageKey,
+      alt: alt.trim(),
+      variantId,
+      sortOrder,
+    })),
+    contentReviewed: fields.contentReviewed,
+    imageRightsConfirmed: fields.imageRights,
+    isSynthetic,
+  };
+}
+
+/** "variants.1.priceRwf" → "Variant 2, price". */
+function fieldLabel(path: string, variants: VariantRow[]): string {
+  const parts = path.replace(/^draft\./, "").split(".");
+  const names: Record<string, string> = {
+    title: "Product name",
+    slug: "Web address",
+    brand: "Brand",
+    categoryId: "Category",
+    description: "Description",
+    sku: "SKU",
+    priceRwf: "price",
+    attributes: "details",
+    alt: "description",
+    storageKey: "file",
+  };
+  if (parts[0] === "variants" && parts[1] !== undefined) {
+    const sku = variants[Number(parts[1])]?.sku.trim();
+    return `Variant ${Number(parts[1]) + 1}${sku ? ` (${sku.toUpperCase()})` : ""}${parts[2] ? `, ${names[parts[2]] ?? parts[2]}` : ""}`;
+  }
+  if (parts[0] === "media" && parts[1] !== undefined)
+    return `Photo ${Number(parts[1]) + 1}${parts[2] ? `, ${names[parts[2]] ?? parts[2]}` : ""}`;
+  return names[parts[0] ?? ""] ?? path;
+}
 
 /** A04 product form: draft first, explicit review flags, unique SKUs, publication checks from the server. */
 export function ProductEditor({
   categories,
   product,
 }: {
-  categories: Category[];
+  categories: StaffCategory[];
   product: StaffProductView | null;
 }) {
   const router = useRouter();
-  const [title, setTitle] = useState(product?.product.title ?? "");
-  const [slug, setSlug] = useState(product?.product.slug ?? "");
-  const [brand, setBrand] = useState(product?.product.brand ?? "");
-  const [categoryId, setCategoryId] = useState(
-    product?.categoryId ?? categories[0]?.id ?? "",
+  const [fields, setFields] = useState<Fields>(
+    product
+      ? fieldsOf(product)
+      : {
+          title: "",
+          slug: "",
+          brand: "",
+          categoryId: categories[0]?.id ?? "",
+          description: "",
+          contentReviewed: false,
+          imageRights: false,
+        },
   );
-  const [description, setDescription] = useState(
-    product?.product.description ?? "",
-  );
-  const [contentReviewed, setContentReviewed] = useState(
-    product?.contentReviewed ?? false,
-  );
-  const [imageRights, setImageRights] = useState(
-    product?.imageRightsConfirmed ?? false,
-  );
+  // A new product's web address follows its name until staff edit the address themselves.
+  const [slugEdited, setSlugEdited] = useState(product !== null);
   const [variants, setVariants] = useState<VariantRow[]>(
-    product?.variants.map((v) => ({
-      id: v.id,
-      sku: v.sku,
-      shade: v.attributes.shade ?? "",
-      size: v.attributes.size ?? "",
-      priceRwf: String(v.priceRwf),
-      isActive: v.isActive,
-    })) ?? [
-      { id: null, sku: "", shade: "", size: "", priceRwf: "", isActive: true },
-    ],
+    product ? variantRows(product) : [NEW_VARIANT],
   );
   const [media, setMedia] = useState<MediaRow[]>(
-    (product?.media ?? [])
-      .filter((m) => m.reviewState !== "REJECTED")
-      .map(({ storageKey, alt, variantId, url, reviewState }) => ({
-        storageKey,
-        alt,
-        variantId,
-        url,
-        reviewState,
-      })),
+    product ? mediaRows(product) : [],
   );
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoAlt, setPhotoAlt] = useState("");
@@ -131,76 +242,52 @@ export function ProductEditor({
   const [baseVersion, setBaseVersion] = useState(product?.version ?? 0);
   const [lastSaved, setLastSaved] = useState(product);
 
-  const draft = () => ({
-    title,
-    slug,
-    brand,
-    categoryId,
-    description,
-    variants: variants.map((v) => ({
-      id: v.id,
-      sku: v.sku.trim().toUpperCase(),
-      attributes: Object.fromEntries(
-        Object.entries({ shade: v.shade.trim(), size: v.size.trim() }).filter(
-          ([, val]) => val,
-        ),
-      ),
-      priceRwf: Number(v.priceRwf),
-      isActive: v.isActive,
-    })),
-    media: media.map(({ storageKey, alt, variantId }, sortOrder) => ({
-      storageKey,
-      alt: alt.trim(),
-      variantId,
-      sortOrder,
-    })),
-    contentReviewed,
-    imageRightsConfirmed: imageRights,
-    isSynthetic: product?.isSynthetic ?? false,
-  });
-
-  // The draft as last saved on the server, in the same shape as draft(): publishing acts
-  // on the saved version only, so it is refused while the form differs (RF-28).
-  const savedDraft = (p: StaffProductView) => ({
-    title: p.product.title,
-    slug: p.product.slug,
-    brand: p.product.brand,
-    categoryId: p.categoryId,
-    description: p.product.description,
-    variants: p.variants.map((v) => ({
-      id: v.id,
-      sku: v.sku.trim().toUpperCase(),
-      attributes: Object.fromEntries(
-        Object.entries({
-          shade: (v.attributes.shade ?? "").trim(),
-          size: (v.attributes.size ?? "").trim(),
-        }).filter(([, val]) => val),
-      ),
-      priceRwf: v.priceRwf,
-      isActive: v.isActive,
-    })),
-    media: p.media
-      .filter((m) => m.reviewState !== "REJECTED")
-      .map(({ storageKey, alt, variantId }, sortOrder) => ({
-        storageKey,
-        alt: alt.trim(),
-        variantId,
-        sortOrder,
-      })),
-    contentReviewed: p.contentReviewed,
-    imageRightsConfirmed: p.imageRightsConfirmed,
-    isSynthetic: p.isSynthetic,
-  });
+  const isSynthetic = product?.isSynthetic ?? false;
+  const draft = () => toDraft(fields, variants, media, isSynthetic);
+  // Publishing acts on the saved version only, so it is refused while the form differs (RF-28).
   const dirty = lastSaved
-    ? JSON.stringify(draft()) !== JSON.stringify(savedDraft(lastSaved))
+    ? JSON.stringify(draft()) !==
+      JSON.stringify(
+        toDraft(
+          fieldsOf(lastSaved),
+          variantRows(lastSaved),
+          mediaRows(lastSaved),
+          lastSaved.isSynthetic,
+        ),
+      )
     : true;
+  const changed = lastSaved
+    ? dirty
+    : Boolean(
+        fields.title.trim() ||
+        fields.brand.trim() ||
+        fields.description.trim() ||
+        media.length ||
+        variants.some((v) => v.sku.trim() || v.priceRwf),
+      );
+  const state = lastSaved?.publishState ?? null;
+  const archived = state === "ARCHIVED";
+  const locked = busy || uploading || uncertain || conflict || archived;
+
+  // Warn before leaving the page with unsaved changes (a reload, a closed tab or a typed address).
+  useEffect(() => {
+    if (!changed) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changed]);
+
+  const setField = <K extends keyof Fields>(key: K, value: Fields[K]) =>
+    setFields((f) => ({ ...f, [key]: value }));
 
   function focusField(path: PropertyKey[]) {
     path = path.map(String);
     const id =
       path[0] === "variants"
-        ? `v-${path[2] === "priceRwf" ? "price" : String(path[2])}-${String(path[1])}`
-        : `p-${path[0] === "categoryId" ? "category" : String(path[0])}`;
+        ? `v-${path[2] === "priceRwf" ? "price" : path[2] === "attributes" ? "sku" : String(path[2])}-${String(path[1])}`
+        : path[0] === "media"
+          ? `m-alt-${String(path[1])}`
+          : `p-${path[0] === "categoryId" ? "category" : String(path[0])}`;
     document.getElementById(id)?.focus();
   }
 
@@ -223,34 +310,12 @@ export function ProductEditor({
       if (original.isDraft) {
         // Next refresh preserves client state. Adopt assigned IDs before another
         // save, otherwise a newly added variant is submitted again as a new SKU.
-        setTitle(saved.product.title);
-        setSlug(saved.product.slug);
-        setBrand(saved.product.brand);
-        setCategoryId(saved.categoryId);
-        setDescription(saved.product.description);
-        setContentReviewed(saved.contentReviewed);
-        setImageRights(saved.imageRightsConfirmed);
-        setVariants(
-          saved.variants.map((v) => ({
-            id: v.id,
-            sku: v.sku,
-            shade: v.attributes.shade ?? "",
-            size: v.attributes.size ?? "",
-            priceRwf: String(v.priceRwf),
-            isActive: v.isActive,
-          })),
-        );
-        setMedia(
-          saved.media
-            .filter((m) => m.reviewState !== "REJECTED")
-            .map(({ storageKey, alt, variantId, url, reviewState }) => ({
-              storageKey,
-              alt,
-              variantId,
-              url,
-              reviewState,
-            })),
-        );
+        setFields(fieldsOf(saved));
+        setSlugEdited(true);
+        setVariants(variantRows(saved));
+        setMedia(mediaRows(saved));
+      } else {
+        setReason("");
       }
       if (original.create) router.replace(`/staff/catalog/${saved.product.id}`);
       router.refresh();
@@ -267,7 +332,11 @@ export function ProductEditor({
         text: e instanceof ApiError ? e.message : "Something went wrong.",
         fields:
           e instanceof ApiError
-            ? e.fieldErrors.map((f) => `${f.field}: ${f.message}`)
+            ? e.fieldErrors.map((f) =>
+                f.field === "publication"
+                  ? (PUBLICATION_CHECK_ACTION[f.message] ?? f.message)
+                  : `${fieldLabel(f.field, variants)}: ${f.message}`,
+              )
             : [],
       });
     } finally {
@@ -276,7 +345,7 @@ export function ProductEditor({
   }
 
   async function save() {
-    if (busy || conflict || uncertain) return;
+    if (busy || conflict || uncertain || archived) return;
     const payload = draft();
     const parsed = productDraftInput.safeParse(payload);
     if (!parsed.success) {
@@ -284,7 +353,7 @@ export function ProductEditor({
         tone: "danger",
         text: "Check the product details. Your entries have been kept.",
         fields: parsed.error.issues.map(
-          (i) => `${i.path.join(".")}: ${i.message}`,
+          (i) => `${fieldLabel(i.path.join("."), variants)}: ${i.message}`,
         ),
       });
       focusField(parsed.error.issues[0]?.path ?? []);
@@ -306,14 +375,26 @@ export function ProductEditor({
     await sendIntent();
   }
 
-  async function publication(state: "PUBLISHED" | "ARCHIVED") {
+  async function publication(next: PublicationState) {
     if (!product || busy || conflict || uncertain) return;
+    if (!reason.trim()) {
+      setMessage({
+        tone: "danger",
+        text: "Give a reason. It is recorded in the audit trail.",
+      });
+      document.getElementById("p-reason")?.focus();
+      return;
+    }
     intent.current = {
       key: newIdempotencyKey(),
       endpoint: `/staff/products/${product.product.id}/publication`,
       method: "POST",
-      body: { expectedVersion: baseVersion, state, reason },
-      success: state === "PUBLISHED" ? "Published." : "Archived.",
+      body: {
+        expectedVersion: baseVersion,
+        state: next,
+        reason: reason.trim(),
+      },
+      success: PUBLICATION_SUCCESS[next],
       create: false,
       isDraft: false,
     };
@@ -325,8 +406,17 @@ export function ProductEditor({
       rows.map((r, j) => (j === i ? { ...r, ...patch } : r)),
     );
 
+  const moveMedia = (i: number, by: -1 | 1) =>
+    setMedia((rows) => {
+      const j = i + by;
+      if (j < 0 || j >= rows.length) return rows;
+      const next = [...rows];
+      [next[i], next[j]] = [next[j]!, next[i]!];
+      return next;
+    });
+
   async function addPhoto() {
-    if (busy || uncertain || conflict || uploading) return;
+    if (locked) return;
     setPhotoError(null);
     if (
       !photo ||
@@ -350,7 +440,7 @@ export function ProductEditor({
     }
     setUploading(true);
     try {
-      const result = await uploadPhoto(photo, photoAlt.trim());
+      const result = await uploadStaffPhoto(photo, photoAlt.trim());
       if ("rejected" in result) {
         setPhotoError(result.rejected);
       } else {
@@ -377,28 +467,66 @@ export function ProductEditor({
     }
   }
 
+  const savedVariants = variants.filter(
+    (v): v is VariantRow & { id: string } => v.id !== null,
+  );
+  const variantName = (v: VariantRow) =>
+    [v.sku.toUpperCase(), v.shade, v.size, ...Object.values(v.extra)]
+      .filter(Boolean)
+      .join(" · ");
+  const errors = lastSaved?.publicationErrors ?? [];
+
   return (
     <div className={styles.stack}>
       <p>
         <Link href="/staff/catalog">Back to catalog</Link>
       </p>
-      <h1 className="page-title">
-        {product ? product.product.title || "Product" : "New product draft"}
-      </h1>
-      {product ? (
+      <div className={styles.editorHeader}>
+        <h1 className="page-title">
+          {product
+            ? fields.title.trim() || lastSaved?.product.title || "Product"
+            : "New product draft"}
+        </h1>
+        {state === "PUBLISHED" && lastSaved ? (
+          <a
+            href={`/products/${lastSaved.product.slug}`}
+            target="_blank"
+            rel="noopener"
+          >
+            View in the shop (opens in a new tab)
+          </a>
+        ) : null}
+      </div>
+      {lastSaved && state ? (
         <Notice
-          tone={product.publicationErrors.length ? "warning" : "success"}
-          title={`Status: ${product.publishState.toLowerCase()}`}
+          tone={archived ? "info" : errors.length ? "warning" : "success"}
+          title={
+            archived
+              ? "Archived: not in the shop."
+              : state === "PUBLISHED"
+                ? errors.length
+                  ? "In the shop, but some checks no longer pass."
+                  : "In the shop. All publication checks pass."
+                : errors.length
+                  ? `Draft: ${errors.length === 1 ? "1 step" : `${errors.length} steps`} before it can be published.`
+                  : "Draft: ready to publish."
+          }
         >
-          {product.publicationErrors.length ? (
+          {archived ? (
+            <p>
+              Return it to draft (under Publication, below) to edit or publish
+              it again. Its order history is kept.
+            </p>
+          ) : errors.length ? (
             <ul className="u-m-0 u-indent">
-              {product.publicationErrors.map((e) => (
-                <li key={e}>{ERROR_TEXT[e] ?? e}</li>
+              {errors.map((e) => (
+                <li key={e}>{PUBLICATION_CHECK_ACTION[e] ?? e}</li>
               ))}
             </ul>
-          ) : (
-            <p>All publication checks pass.</p>
-          )}
+          ) : null}
+          {lastSaved.isSynthetic && !errors.includes("SYNTHETIC_RECORD") ? (
+            <p>This is a demo/reference record and can never be published.</p>
+          ) : null}
         </Notice>
       ) : null}
       {message ? (
@@ -439,42 +567,56 @@ export function ProductEditor({
       ) : null}
       <div className={styles.formGrid}>
         <fieldset
-          disabled={busy || uploading || uncertain || conflict}
+          disabled={locked}
           className={`${styles.formGrid} ${styles.editorFields}`}
         >
           <legend className="visually-hidden">Product details</legend>
           <TextField
             id="p-title"
             label="Product name"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            value={fields.title}
+            onChange={(e) => {
+              const title = e.target.value;
+              setFields((f) => ({
+                ...f,
+                title,
+                ...(slugEdited ? {} : { slug: slugify(title) }),
+              }));
+            }}
           />
           <TextField
             id="p-slug"
             label="Web address (slug)"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value.toLowerCase())}
-            help="Lowercase letters, numbers and hyphens."
+            value={fields.slug}
+            onChange={(e) => {
+              setSlugEdited(true);
+              setField("slug", e.target.value.toLowerCase());
+            }}
+            help={
+              fields.slug
+                ? `Lowercase letters, numbers and hyphens. Shop address: /products/${fields.slug}`
+                : "Lowercase letters, numbers and hyphens."
+            }
           />
           <TextField
             id="p-brand"
             label="Brand"
-            value={brand}
-            onChange={(e) => setBrand(e.target.value)}
+            value={fields.brand}
+            onChange={(e) => setField("brand", e.target.value)}
           />
-          <div className="stack-2">
+          <div className={styles.fieldStack}>
             <label htmlFor="p-category" className="label-text u-w-500">
               Category
             </label>
             <select
               id="p-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
+              value={fields.categoryId}
+              onChange={(e) => setField("categoryId", e.target.value)}
               className={styles.selectField}
             >
-              {categories.map((c) => (
+              {categoryOptions(categories).map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.parentId ? `  ${c.title}` : c.title}
+                  {c.label}
                 </option>
               ))}
             </select>
@@ -483,8 +625,8 @@ export function ProductEditor({
             id="p-description"
             label="Verified description"
             rows={6}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            value={fields.description}
+            onChange={(e) => setField("description", e.target.value)}
             help="From the packaging or authorised manufacturer information. No medical or treatment claims."
           />
           <fieldset className={styles.fieldsetPanel}>
@@ -518,6 +660,20 @@ export function ProductEditor({
                     value={v.size}
                     onChange={(e) => update(i, { size: e.target.value })}
                   />
+                  {Object.entries(v.extra).map(([key, value]) => (
+                    <TextField
+                      key={key}
+                      id={`v-${key}-${i}`}
+                      label={humanizeKey(key)}
+                      optional
+                      value={value}
+                      onChange={(e) =>
+                        update(i, {
+                          extra: { ...v.extra, [key]: e.target.value },
+                        })
+                      }
+                    />
+                  ))}
                   <TextField
                     id={`v-price-${i}`}
                     label="Price (RWF)"
@@ -537,35 +693,53 @@ export function ProductEditor({
                     />{" "}
                     Active
                   </label>
+                  {v.available !== null ? (
+                    <span className={styles.variantMeta}>
+                      Counted stock: {v.available}
+                      {v.sku ? (
+                        <Link
+                          href={`/staff/stock?sku=${encodeURIComponent(v.sku)}`}
+                        >
+                          Stock
+                        </Link>
+                      ) : null}
+                    </span>
+                  ) : variants.length > 1 ? (
+                    <Button
+                      variant="secondary"
+                      aria-label={`Remove variant ${i + 1}`}
+                      onClick={() =>
+                        setVariants((rows) => rows.filter((_, j) => j !== i))
+                      }
+                    >
+                      Remove
+                    </Button>
+                  ) : null}
                 </fieldset>
               ))}
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  setVariants((rows) => [
-                    ...rows,
-                    {
-                      id: null,
-                      sku: "",
-                      shade: "",
-                      size: "",
-                      priceRwf: "",
-                      isActive: true,
-                    },
-                  ])
-                }
-              >
-                Add variant
-              </Button>
+              <p className="label-text muted">
+                Saved variants are never deleted, because orders refer to them.
+                Clear Active to stop selling one.
+              </p>
+              <div className={styles.row}>
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    setVariants((rows) => [...rows, { ...NEW_VARIANT }])
+                  }
+                >
+                  Add variant
+                </Button>
+              </div>
             </div>
           </fieldset>
           <fieldset className={`${styles.stack} ${styles.fieldsetPanel}`}>
             <legend className="u-w-600">Product photos</legend>
             <p className="label-text muted">
               JPEG, PNG or WebP, at least 300 × 300 pixels, up to 10 MB. Each
-              photo is checked and re-saved without its metadata. Photos become
-              public only after you confirm the review and image rights below,
-              save, and publish.
+              photo is checked and re-saved without its metadata. The first
+              photo is the main one in the shop. Photos become public only after
+              you confirm the review and image rights below, save, and publish.
             </p>
             {media.length > 0 ? (
               <ul className={`${styles.stack} u-list-bare`}>
@@ -595,6 +769,37 @@ export function ProductEditor({
                         )
                       }
                     />
+                    {savedVariants.length > 1 || m.variantId ? (
+                      <div className={styles.fieldStack}>
+                        <label
+                          htmlFor={`m-variant-${i}`}
+                          className="label-text u-w-500"
+                        >
+                          {`Photo ${i + 1} shows`}
+                        </label>
+                        <select
+                          id={`m-variant-${i}`}
+                          value={m.variantId ?? ""}
+                          onChange={(e) =>
+                            setMedia((rows) =>
+                              rows.map((r, j) =>
+                                j === i
+                                  ? { ...r, variantId: e.target.value || null }
+                                  : r,
+                              ),
+                            )
+                          }
+                          className={styles.selectField}
+                        >
+                          <option value="">The product (all variants)</option>
+                          {savedVariants.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {variantName(v)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
                     <span
                       className={`${styles.status} ${m.reviewState === "APPROVED" ? styles.statusOk : styles.statusWarn}`}
                     >
@@ -602,15 +807,40 @@ export function ProductEditor({
                         ? "Reviewed"
                         : "Awaiting review"}
                     </span>
-                    <Button
-                      variant="secondary"
-                      aria-label={`Remove photo ${i + 1}`}
-                      onClick={() =>
-                        setMedia((rows) => rows.filter((_, j) => j !== i))
-                      }
-                    >
-                      Remove
-                    </Button>
+                    {i === 0 ? (
+                      <span className={styles.status}>Main photo</span>
+                    ) : null}
+                    <span className={styles.photoActions}>
+                      {media.length > 1 ? (
+                        <>
+                          <Button
+                            variant="secondary"
+                            aria-label={`Move photo ${i + 1} earlier`}
+                            disabled={i === 0}
+                            onClick={() => moveMedia(i, -1)}
+                          >
+                            Earlier
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            aria-label={`Move photo ${i + 1} later`}
+                            disabled={i === media.length - 1}
+                            onClick={() => moveMedia(i, 1)}
+                          >
+                            Later
+                          </Button>
+                        </>
+                      ) : null}
+                      <Button
+                        variant="secondary"
+                        aria-label={`Remove photo ${i + 1}`}
+                        onClick={() =>
+                          setMedia((rows) => rows.filter((_, j) => j !== i))
+                        }
+                      >
+                        Remove
+                      </Button>
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -620,7 +850,7 @@ export function ProductEditor({
                 one reviewed photo.
               </p>
             )}
-            <div className="stack-2">
+            <div className={styles.fieldStack}>
               <label htmlFor="m-file" className="label-text u-w-500">
                 Choose a photo
               </label>
@@ -655,68 +885,94 @@ export function ProductEditor({
           <label className={styles.row}>
             <input
               type="checkbox"
-              checked={contentReviewed}
-              onChange={(e) => setContentReviewed(e.target.checked)}
+              checked={fields.contentReviewed}
+              onChange={(e) => setField("contentReviewed", e.target.checked)}
             />{" "}
             I reviewed this content against the actual packaging.
           </label>
           <label className={styles.row}>
             <input
               type="checkbox"
-              checked={imageRights}
-              onChange={(e) => setImageRights(e.target.checked)}
+              checked={fields.imageRights}
+              onChange={(e) => setField("imageRights", e.target.checked)}
             />{" "}
             BeautyBOX has the right to use these photos.
           </label>
         </fieldset>
-        <div className={styles.row}>
-          <Button
-            onClick={() => void save()}
-            busy={busy}
-            disabled={uncertain || conflict || uploading}
-          >
-            Save draft
-          </Button>
-        </div>
-        {product ? (
+        {!archived ? (
+          <div className={styles.saveBar}>
+            <Button
+              onClick={() => void save()}
+              busy={busy}
+              disabled={uncertain || conflict || uploading}
+            >
+              Save draft
+            </Button>
+            {product ? (
+              <span className="label-text muted" role="status">
+                {dirty ? "Unsaved changes" : "All changes saved"}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {product && state ? (
           <fieldset
             disabled={busy || uncertain || conflict || uploading}
             className={`${styles.formGrid} ${styles.fieldsetPanel}`}
           >
             <legend className="u-w-600">Publication</legend>
+            <p className="label-text">
+              Now: <strong>{PUBLISH_STATE_LABEL[state]}</strong>.{" "}
+              {state === "DRAFT"
+                ? "Publish when every check passes. Archive removes a product you no longer sell."
+                : state === "PUBLISHED"
+                  ? "Return to draft to take it out of the shop for a while; archive it if you no longer sell it."
+                  : "Return to draft to edit it or to publish it again."}
+            </p>
             <TextField
               id="p-reason"
               label="Reason"
               value={reason}
+              maxLength={500}
               onChange={(e) => setReason(e.target.value)}
               help="Recorded in the audit trail."
             />
-            {dirty ? (
+            {state === "DRAFT" && dirty ? (
               <p className="label-text" role="status">
                 Save your changes before publishing: publishing always uses the
                 last saved draft.
               </p>
             ) : null}
             <div className={styles.row}>
-              <Button
-                onClick={() => void publication("PUBLISHED")}
-                disabled={
-                  dirty ||
-                  !reason.trim() ||
-                  product.publicationErrors.length > 0
-                }
-                busy={busy}
-              >
-                Publish
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => void publication("ARCHIVED")}
-                disabled={!reason.trim()}
-                busy={busy}
-              >
-                Archive
-              </Button>
+              {state === "DRAFT" ? (
+                <Button
+                  onClick={() => void publication("PUBLISHED")}
+                  disabled={dirty || !reason.trim() || errors.length > 0}
+                  busy={busy}
+                >
+                  Publish
+                </Button>
+              ) : null}
+              {state !== "DRAFT" ? (
+                <Button
+                  variant={archived ? "primary" : "secondary"}
+                  onClick={() => void publication("DRAFT")}
+                  disabled={!reason.trim()}
+                  busy={busy}
+                >
+                  Return to draft
+                </Button>
+              ) : null}
+              {state !== "ARCHIVED" ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => void publication("ARCHIVED")}
+                  disabled={!reason.trim()}
+                  busy={busy}
+                >
+                  Archive
+                </Button>
+              ) : null}
             </div>
           </fieldset>
         ) : null}

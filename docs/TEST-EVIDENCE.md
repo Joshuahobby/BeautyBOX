@@ -1,5 +1,17 @@
 # Test evidence
 
+## Staff catalog list, bulk actions and product screen (DR-097, CC-33), 6 December 2026
+
+Source: `origin/main` at `c112bce` (fast-forwarded to `4888f4c`, documentation only, before commit), with the change on `t3/improve-catalogue-management` before commit. Windows, Node 24.22.2, local PostgreSQL and simulated providers, Chromium only.
+
+- `npm run verify --engine-strict=false`: passed (token, contract, image checks, typecheck, lint, 314 unit tests). The contract check confirms the regenerated v1.2.2 contract (CC-33).
+- `npx vitest run --project integration tests/integration/staff-catalog.test.ts`: 7 passed (counts per state that follow the search; name, brand, lower-case partial SKU and category search, a parent category including its subcategories; paging most recently changed first, with a stale or unknown cursor starting again; the batched list equal to the single-product view; withdraw to draft with its audit event, an archived product refusing edits until returned to draft; the same-state request changing nothing; a retried bulk request replaying without new versions or audit events, and the same key with a different body refused; bulk publish naming the blocking checks).
+- `npx vitest run --project integration` (all files): 249 passed, 6 skipped (the opt-in external-service cases).
+- `npx playwright test` on `staff-catalog-mobile.spec.ts`, `readiness.spec.ts`, `orders-staff.spec.ts` and `detail-audit.spec.ts` (production build): the full set passed except for one failure each in two runs. Both were fixed and the affected tests rerun until they passed: (1) the readiness product test found 31 px of horizontal overflow at 320 px, caused by the new label-and-select wrapper; fixed by limiting the wrapper column width. (2) The new mobile test's old `/^Select /` locator matched the new "Select all" box; fixed in the test. In one run the staff accessibility test failed because Playwright could not find its own trace file (ENOENT) when closing the browser; it passed on the rerun. One earlier run was stopped because an integration run reset the shared `beautybox_test` database while it was running; it is not counted.
+- Final reruns: `staff-catalog-mobile.spec.ts` (2 tests, including the new search, bulk archive by name and return to draft flow), the readiness product test at 320 and 360 px (the new product's web address follows its name), and the staff entry pages accessibility test: all passed.
+- Screenshots of the list and product screen at 1440 px and 390 px were checked by eye. They were not committed.
+- Not run: the rest of the browser suite, the opt-in Playwright configs, real devices and screen readers. No staging check was run, and the change is not deployed.
+
 ## Cart removal fix — 6 December 2026
 
 Source: `4888f4c1918406702b9d75a4b959d81fff28bf43` plus local uncommitted changes. `npm run verify` passed: 314 unit tests, typecheck, lint, token, contract and image checks. `git diff --check` passed. `npx playwright test tests/e2e/cart-remove.spec.ts --project=chromium` could not run its tests: test database connection refused at 127.0.0.1:54329. The new side-cart regression, integration tests, real-device and screen-reader checks were not run. No deployment or hosted verification was performed.

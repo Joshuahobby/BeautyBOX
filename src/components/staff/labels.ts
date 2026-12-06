@@ -26,3 +26,34 @@ export const EXCEPTION_LABEL: Record<string, string> = {
 };
 
 export const humanize = (value: string) => value.toLowerCase().replaceAll("_", " ");
+
+/** Product publication states as staff see them (Staff → Catalog). */
+export const PUBLISH_STATE_LABEL: Record<string, string> = {
+  DRAFT: "Draft",
+  PUBLISHED: "In the shop",
+  ARCHIVED: "Archived",
+};
+
+/** Publication checks, short form for the catalog list. */
+export const PUBLICATION_CHECK_SHORT: Record<string, string> = {
+  SYNTHETIC_RECORD: "Demo/reference record",
+  CONTENT_NOT_REVIEWED: "Content not reviewed",
+  DESCRIPTION_MISSING: "No description",
+  IMAGE_RIGHTS_NOT_CONFIRMED: "Image rights not confirmed",
+  NO_APPROVED_PHOTO: "No reviewed photo",
+  NO_ACTIVE_VARIANT: "No active variant",
+  NO_VERIFIED_STOCK: "No counted stock at the shop",
+  CATEGORY_UNPUBLISHED: "Category hidden",
+};
+
+/** Publication checks, as the next step to take, for the product screen and bulk results. */
+export const PUBLICATION_CHECK_ACTION: Record<string, string> = {
+  SYNTHETIC_RECORD: "This is a demo/reference record and can never be published.",
+  CONTENT_NOT_REVIEWED: "Confirm the content was reviewed against the packaging.",
+  DESCRIPTION_MISSING: "Add a verified description.",
+  IMAGE_RIGHTS_NOT_CONFIRMED: "Confirm BeautyBOX has the right to use the photos.",
+  NO_APPROVED_PHOTO: "Add at least one photo, then confirm the review and image rights and save.",
+  NO_ACTIVE_VARIANT: "Keep at least one active variant.",
+  NO_VERIFIED_STOCK: "Count stock held at the shop (Staff → Stock) before publishing.",
+  CATEGORY_UNPUBLISHED: "The category is hidden in the shop.",
+};
