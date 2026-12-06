@@ -8,6 +8,35 @@ import {
 
 test.use({ viewport: { width: 360, height: 780 } });
 
+test("explains when the available stock is already in the cart", async ({ page }) => {
+  await addSimpleToCart(page, "makeup-bag");
+  await page.getByRole("button", { name: /^Cart / }).filter({ visible: true }).click();
+  const panel = page.getByRole("dialog", { name: /Your cart/ }).filter({ visible: true });
+  const plus = panel.getByRole("button", { name: "Add one more Makeup Bag" });
+  for (let quantity = 2; quantity <= 4; quantity++) {
+    await plus.click();
+    await expect(panel.getByRole("group", { name: "Quantity of Makeup Bag" })).toContainText(String(quantity));
+  }
+  await expect(plus).toBeDisabled();
+  await expect(panel.getByText("Only 4 are available right now. All are in your cart.")).toBeVisible();
+  await page.goto("/cart");
+  await expect(page.getByText("Only 4 are available right now. All are in your cart.").filter({ visible: true })).toBeVisible();
+});
+
+test("side cart removes one product and keeps the others", async ({ page }) => {
+  await addSimpleToCart(page, "makeup-bag");
+  await addShadeToCart(page, "lip-hue", "Brownie", 2);
+  await page.getByRole("button", { name: /^Cart / }).filter({ visible: true }).click();
+  const panel = page.getByRole("dialog", { name: /Your cart/ }).filter({ visible: true });
+  await panel.getByRole("button", { name: "Remove Makeup Bag from cart" }).click();
+  await expect(panel.getByRole("link", { name: "Makeup Bag" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "Lip Hue" })).toBeVisible();
+  await panel.getByRole("button", { name: "Remove one Lip Hue" }).click();
+  await expect(panel.getByRole("group", { name: "Quantity of Lip Hue" })).toContainText("1");
+  await panel.getByRole("button", { name: "Decrease quantity of Lip Hue" }).click();
+  await expect(panel.getByText("Your cart is empty")).toBeVisible();
+});
+
 test("can remove individual items from cart", async ({ page }) => {
   await addSimpleToCart(page, "makeup-bag");
   await addShadeToCart(page, "lip-hue", "Brownie", 2);
