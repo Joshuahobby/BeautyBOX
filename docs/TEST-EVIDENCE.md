@@ -11,6 +11,7 @@ Source: `origin/main` at `5d4aa16`, with the change on `feat/orders-management` 
 - In the first browser run, the fulfilment test failed once on an axe `document-title` result after a dialog refresh. It passed in the next two runs and in the final run, so it is recorded as a flake, not fixed.
 - Screenshots of the list and order screen at 1440 px and 390 px were checked by eye. They were not committed.
 - Not run: the rest of the browser suite, the other integration files, the opt-in Playwright configs, real devices and screen readers. No staging check was run.
+- PR #44: CI ("Build, data and browser checks") passed on head `738a9aa`, including the full browser suite. Merged as `c112bce` on 6 December 2026; the staging response then returned HTTP 200 and `X-Beautybox-Revision: c112bce11c43ca92a9922650834a51a51cd84804`. This confirms the build identity only; the new screens were not exercised on staging.
 
 ## Design screenshots written only on request, 6 December 2026
 
