@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { CartProductImage } from "@/components/cart/CartProductImage";
+import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { trapFocus } from "@/components/layout/HeaderClient";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
@@ -40,7 +41,7 @@ function detailOf(line: CartLine) {
  * (unavailable lines, stock, special delivery, a pending payment) sends the shopper to the
  * full /cart page, which keeps every recovery path. Promo codes are not available yet. */
 export function CartPanel({ onClose }: { onClose: () => void }) {
-  const { cart, status, setLine, refresh } = useCart();
+  const { cart, status, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -78,7 +79,10 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
     setBusyLine(line.variantId);
     setError(null);
     try {
-      await setLine(line.variantId, quantity);
+      const next = quantity === 0
+        ? await removeLine(line.variantId)
+        : await setLine(line.variantId, quantity);
+      announce(`Subtotal: ${formatRwf(next.subtotalRwf)}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.errors.generic);
     } finally {
@@ -166,9 +170,9 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
           <>
             <ul className={styles.lines} aria-label="Your cart">
               {cart.lines.map((line) => {
-                const busy = busyLine === line.variantId;
                 const blocked =
                   cart.paymentPending || line.issues.includes("UNAVAILABLE");
+                const limitMessage = !blocked ? stockLimitMessage(line.quantity, line.availableQuantity) : null;
                 return (
                   <li key={line.variantId} className={styles.line}>
                     <span className={styles.thumb}>
@@ -200,10 +204,10 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                             type="button"
                             aria-label={
                               line.quantity <= 1
-                                ? `Remove ${line.title} from cart`
+                                ? `Decrease quantity of ${line.title}`
                                 : `Remove one ${line.title}`
                             }
-                            disabled={busy || blocked}
+                            disabled={busyLine !== null || blocked}
                             onClick={() => void change(line, line.quantity - 1)}
                           >
                             −
@@ -215,7 +219,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                             type="button"
                             aria-label={`Add one more ${line.title}`}
                             disabled={
-                              busy ||
+                              busyLine !== null ||
                               blocked ||
                               line.quantity >=
                                 Math.min(99, line.availableQuantity)
@@ -229,6 +233,16 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                           {formatRwf(line.lineTotalRwf)}
                         </span>
                       </div>
+                      {limitMessage ? <p className={styles.lineIssue} role="status">{limitMessage}</p> : null}
+                      <button
+                        type="button"
+                        className={styles.remove}
+                        aria-label={`Remove ${line.title} from cart`}
+                        disabled={busyLine !== null || cart.paymentPending}
+                        onClick={() => void change(line, 0)}
+                      >
+                        Remove
+                      </button>
                     </div>
                   </li>
                 );
@@ -302,7 +316,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                   type="button"
                   className={styles.primary}
                   aria-busy={continuing || undefined}
-                  disabled={continuing}
+                  disabled={continuing || busyLine !== null}
                   onClick={() => void checkout(cart)}
                 >
                   Go to checkout
