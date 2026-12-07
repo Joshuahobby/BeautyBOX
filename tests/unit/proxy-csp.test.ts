@@ -54,4 +54,12 @@ describe("content security policy from the proxy", () => {
     set({ MEDIA_STORAGE: "local" });
     expect((await csp("/"))["img-src"]).toBe("'self' blob: data:");
   });
+
+  it("marks non-canonical hosts (such as staging) as noindex while keeping the canonical origin indexable", async () => {
+    set({ APP_ORIGIN: "https://beautyboxmarket.com", MEDIA_STORAGE: "local" });
+    const main = await proxy(new NextRequest("https://beautyboxmarket.com/shop", { headers: { host: "beautyboxmarket.com" } }));
+    expect(main.headers.get("x-robots-tag")).toBeNull();
+    const staging = await proxy(new NextRequest("https://staging.beautyboxmarket.com/shop", { headers: { host: "staging.beautyboxmarket.com" } }));
+    expect(staging.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
 });

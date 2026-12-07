@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { DEPARTMENTS } from "@/content/marketplace";
+import { DEPARTMENTS, type Department } from "@/content/marketplace";
 import { beautybox, businessContact } from "@/content/beautybox";
 import { currentKigaliYear, messages } from "@/messages";
 import { Wordmark } from "./Wordmark";
@@ -24,7 +24,13 @@ const Icon = ({ children }: { children: React.ReactNode }) => (
 /** Footer of the marketplace design (DR-070). The design's bracketed contact placeholders
  * are filled from the founder-supplied contact details (src/content/beautybox.ts); the
  * design's social links wait for real account addresses. */
-export function SiteFooter() {
+export function SiteFooter({
+  departments = DEPARTMENTS,
+  hasLocal = false,
+}: {
+  departments?: readonly Department[];
+  hasLocal?: boolean;
+} = {}) {
   return (
     <footer className={styles.footer}>
       <div className={styles.footIn}>
@@ -77,12 +83,12 @@ export function SiteFooter() {
           </div>
           <nav aria-label="Shop" className={styles.footNav + " " + styles.footShop}>
             <h2 className={styles.footH}>Shop</h2>
-            {DEPARTMENTS.map((d) => (
+            {departments.map((d) => (
               <Link key={d.id} href={"/shop?category=" + d.categorySlug}>
                 {d.label}
               </Link>
             ))}
-            <Link href="/?view=local#mk-shelf">Made in Rwanda</Link>
+            {hasLocal ? <Link href="/?view=local#mk-shelf">Made in Rwanda</Link> : null}
           </nav>
           <nav aria-label="Help" className={styles.footNav}>
             <h2 className={styles.footH}>Help</h2>

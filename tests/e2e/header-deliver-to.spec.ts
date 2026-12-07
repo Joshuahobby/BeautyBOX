@@ -198,6 +198,10 @@ test("the product page and the header share one saved location", async ({
   const zoneGuide = page.getByRole("group", {
     name: "Kigali delivery area guide",
   });
+  await page
+    .getByText("See example area fees", { exact: true })
+    .filter({ visible: true })
+    .click();
   await expect(zoneGuide).toBeVisible();
 
   await deliverTo(page).click();
@@ -214,7 +218,10 @@ test("the product page and the header share one saved location", async ({
   await expect(deliverTo(page)).toHaveText(/Deliver to\s*Kicukiro/);
 
   // The product page opens the same picker for current location and search.
-  await page.getByRole("button", { name: "Choose another location" }).click();
+  await page
+    .getByRole("button", { name: "Change delivery location" })
+    .filter({ visible: true })
+    .click();
   await expect(picker(page)).toBeVisible();
   await expect(area(page, "Kicukiro")).toHaveAttribute("aria-pressed", "true");
 });

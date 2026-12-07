@@ -4,6 +4,7 @@ import { publicMediaBase } from "@/modules/catalog/media";
 import {
   accessCookieValue,
   gateDecision,
+  normalizeHost,
   SITE_ACCESS_COOKIE,
   type GateDecision,
 } from "@/server/site-gate";
@@ -167,6 +168,16 @@ export async function proxy(request: NextRequest) {
   }
 
   response.headers.set("Content-Security-Policy", csp);
+  const reqHost = normalizeHost(request.headers.get("host") ?? request.nextUrl.host);
+  let appHost = "";
+  try {
+    appHost = process.env.APP_ORIGIN ? normalizeHost(new URL(process.env.APP_ORIGIN).hostname) : "";
+  } catch {
+    appHost = "";
+  }
+  if (reqHost && appHost && reqHost !== appHost) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
   return response;
 }
 

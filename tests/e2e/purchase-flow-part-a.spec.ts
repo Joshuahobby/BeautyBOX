@@ -57,6 +57,10 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await expectMinHitTarget(incBtn, "Product quantity increase");
   await incBtn.click();
 
+  await page
+    .getByText("See example area fees", { exact: true })
+    .filter({ visible: true })
+    .click();
   const zoneEstimatorChip = page
     .getByRole("button", { name: /^Kimihurura · RWF/ })
     .filter({ visible: true });
@@ -269,7 +273,7 @@ test("express buy-now adds the chosen item and opens /checkout directly", async 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/products/pure-zen-cleanser");
   const expressBtn = page
-    .getByRole("button", { name: /^Buy now with MoMo \/ Airtel/ })
+    .getByRole("button", { name: "Buy Now", exact: true })
     .filter({ visible: true });
   await expectMinHitTarget(expressBtn, "Express buy-now button");
   await expressBtn.click();

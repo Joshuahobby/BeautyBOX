@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
   LocateFixed,
@@ -29,6 +30,7 @@ import type { PublicProduct } from "@/modules/catalog/catalog";
 import { formatRwf } from "@/modules/shared/money";
 import {
   ProductPurchase,
+  ProductPrice,
   swatchToneFor,
   variantLabel,
 } from "./ProductPurchase";
@@ -59,7 +61,7 @@ export function ProductExperience({
       : null
     : null;
   const [zoneAnnouncement, setZoneAnnouncement] = useState("");
-  const [openAccordion, setOpenAccordion] = useState<number | null>(0);
+  const [openAccordion, setOpenAccordion] = useState<number | null>(null);
   const [stickyVisible, setStickyVisible] = useState(false);
   const accBaseId = useId();
 
@@ -74,15 +76,15 @@ export function ProductExperience({
   const swatchTone =
     isShade && selectedLabel ? swatchToneFor(selectedLabel) : null;
 
-  const exampleZone = zoneById("kimihurura") ?? KIGALI_ZONES[0]!;
-  const zoneName = location ? location.label : exampleZone.name;
-  const zoneFee = location
-    ? feeText(location)
-    : formatRwf(exampleZone.bandFeeRwf);
-  const zoneBand = location ? location.bandLabel : exampleZone.bandLabel;
+  const zoneBand = location?.bandLabel;
   const activePriceRwf =
     selectedVariant?.priceRwf ??
     Math.min(...product.variants.map((v) => v.priceRwf));
+  const relatedTitle = related.every(
+    (item) => item.categorySlug === product.categorySlug,
+  )
+    ? `More from ${product.categoryTitle}`
+    : "More to explore";
 
   useEffect(() => {
     const onScroll = () => {
@@ -179,27 +181,30 @@ export function ProductExperience({
       className={stickyVisible && available ? styles.withStickyPad : undefined}
     >
       <div className={styles.layout}>
-        <ProductGallery
-          product={product}
-          variantId={variantId}
-          selectedLabel={selectedLabel}
-          swatchTone={swatchTone}
-        />
+        <div className={styles.headerMeta}>
+          <Link
+            href={"/shop?brand=" + encodeURIComponent(product.brand)}
+            className={styles.brandLink}
+          >
+            {product.brand} · {product.categoryTitle}
+          </Link>
+          <h1 className={styles.title}>{product.title}</h1>
+          {product.packSize ? (
+            <p className={styles.subtitle}>{product.packSize}</p>
+          ) : null}
+          <ProductPrice product={product} variantId={variantId} />
+        </div>
+
+        <div className={styles.galleryColumn}>
+          <ProductGallery
+            product={product}
+            variantId={variantId}
+            selectedLabel={selectedLabel}
+            swatchTone={swatchTone}
+          />
+        </div>
 
         <div className={styles.productInfo}>
-          <div className={styles.headerMeta}>
-            <Link
-              href={"/shop?brand=" + encodeURIComponent(product.brand)}
-              className={styles.brandLink}
-            >
-              {product.brand} · {product.categoryTitle}
-            </Link>
-            <h1 className={styles.title}>{product.title}</h1>
-            {product.packSize ? (
-              <p className={styles.subtitle}>{product.packSize}</p>
-            ) : null}
-          </div>
-
           {available ? (
             <ProductPurchase
               product={product}
@@ -223,116 +228,129 @@ export function ProductExperience({
           )}
 
           <section
-            aria-labelledby={`${accBaseId}-zone-heading`}
-            className={styles.zoneCard}
+            className={styles.deliverySection}
+            aria-label="Delivery information"
           >
-            <div className={styles.zoneCardHead}>
-              <div className={styles.zoneHeadline}>
-                <MapPin size={18} aria-hidden="true" />
-                <h2 id={`${accBaseId}-zone-heading`}>
-                  {location ? "Kigali delivery" : "Delivery example"}:{" "}
-                  {zoneName} · {zoneFee}
-                </h2>
-              </div>
-              {zoneBand ? (
-                <span className={styles.zoneBandTag}>Band {zoneBand}</span>
-              ) : null}
-            </div>
-
-            <div
-              className={styles.zoneChips}
-              role="group"
-              aria-label="Kigali delivery area guide"
+            <section
+              aria-labelledby={`${accBaseId}-zone-heading`}
+              className={styles.zoneCard}
             >
-              {KIGALI_ZONES.map((z) => {
-                const on = z.id === selectedZoneId;
+              <div className={styles.zoneCardHead}>
+                <div className={styles.zoneHeadline}>
+                  <MapPin size={18} aria-hidden="true" />
+                  <h2 id={`${accBaseId}-zone-heading`}>
+                    {location
+                      ? `Kigali delivery: ${location.label} · ${feeText(location)}`
+                      : "Delivery in Kigali"}
+                  </h2>
+                </div>
+                {zoneBand ? (
+                  <span className={styles.zoneBandTag}>Band {zoneBand}</span>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                className={styles.zoneMore}
+                aria-haspopup="dialog"
+                aria-expanded={openedBy === pickerId}
+                onClick={(event) => openPicker(event.currentTarget, pickerId)}
+              >
+                <LocateFixed size={16} aria-hidden="true" />
+                <span>
+                  {location
+                    ? "Change delivery location"
+                    : "Choose your location"}
+                </span>
+              </button>
+
+              <details className={styles.zoneAreas}>
+                <summary>See example area fees</summary>
+                <div
+                  className={styles.zoneChips}
+                  role="group"
+                  aria-label="Kigali delivery area guide"
+                >
+                  {KIGALI_ZONES.map((z) => {
+                    const on = z.id === selectedZoneId;
+                    return (
+                      <button
+                        key={z.id}
+                        type="button"
+                        aria-pressed={on}
+                        className={
+                          styles.zoneChip +
+                          (on ? " " + styles.zoneChipActive : "")
+                        }
+                        onClick={() => pickZone(z.id)}
+                      >
+                        {on ? <Check size={16} aria-hidden="true" /> : null}
+                        <span>{z.name}</span>{" "}
+                        <span>· {formatRwf(z.bandFeeRwf)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+              <p className={styles.zoneNote}>
+                {promise ? `${promise} ` : ""}Sent from our shop at Silverback
+                Mall, Kicukiro. Delivery fee confirmed at checkout.
+              </p>
+              <p className="visually-hidden" role="status" aria-live="polite">
+                {zoneAnnouncement}
+              </p>
+            </section>
+          </section>
+
+          <section
+            id="product-details"
+            className={styles.detailsSection}
+            aria-labelledby={`${accBaseId}-details-heading`}
+          >
+            <h2 id={`${accBaseId}-details-heading`} className="visually-hidden">
+              Product details
+            </h2>
+            <div className={styles.accordionGroup}>
+              {accordions.map((item, idx) => {
+                const isOpen = openAccordion === idx;
+                const panelId = `${accBaseId}-panel-${idx}`;
+                const btnId = `${accBaseId}-btn-${idx}`;
                 return (
-                  <button
-                    key={z.id}
-                    type="button"
-                    aria-pressed={on}
-                    className={
-                      styles.zoneChip + (on ? " " + styles.zoneChipActive : "")
-                    }
-                    onClick={() => pickZone(z.id)}
-                  >
-                    <span>{z.name}</span>{" "}
-                    <span>· {formatRwf(z.bandFeeRwf)}</span>
-                  </button>
+                  <div key={item.title} className={styles.accordionItem}>
+                    <h3 className={styles.accordionHeading}>
+                      <button
+                        id={btnId}
+                        type="button"
+                        className={styles.accordionTrigger}
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        onClick={() => toggleAccordion(idx)}
+                      >
+                        <span>{item.title}</span>
+                        <ChevronDown
+                          size={18}
+                          aria-hidden="true"
+                          className={
+                            styles.accordionIcon +
+                            (isOpen ? " " + styles.accordionIconOpen : "")
+                          }
+                        />
+                      </button>
+                    </h3>
+                    <div
+                      id={panelId}
+                      role="region"
+                      aria-labelledby={btnId}
+                      hidden={!isOpen}
+                      className={styles.accordionBody}
+                    >
+                      {item.content}
+                    </div>
+                  </div>
                 );
               })}
             </div>
-            <button
-              type="button"
-              className={styles.zoneMore}
-              aria-haspopup="dialog"
-              aria-expanded={openedBy === pickerId}
-              onClick={(event) => openPicker(event.currentTarget, pickerId)}
-            >
-              <LocateFixed size={16} aria-hidden="true" />
-              <span>Choose another location</span>
-            </button>
-
-            <p className={styles.zoneNote}>
-              {promise ? `${promise} ` : ""}Sent from our shop at Silverback
-              Mall, Kicukiro. Exact delivery fee is confirmed at checkout before
-              you pay · No account needed.
-            </p>
-            <div className={styles.zoneLinks}>
-              <Link href="/help/delivery-returns">
-                <span>Delivery zones &amp; returns</span>
-                <ChevronRight size={15} aria-hidden="true" />
-              </Link>
-              <Link href="/help">
-                <span>Questions &amp; support</span>
-                <ChevronRight size={15} aria-hidden="true" />
-              </Link>
-            </div>
-            <p className="visually-hidden" role="status" aria-live="polite">
-              {zoneAnnouncement}
-            </p>
           </section>
-
-          <div className={styles.accordionGroup}>
-            {accordions.map((item, idx) => {
-              const isOpen = openAccordion === idx;
-              const panelId = `${accBaseId}-panel-${idx}`;
-              const btnId = `${accBaseId}-btn-${idx}`;
-              return (
-                <div key={item.title} className={styles.accordionItem}>
-                  <h3 className={styles.accordionHeading}>
-                    <button
-                      id={btnId}
-                      type="button"
-                      className={styles.accordionTrigger}
-                      aria-expanded={isOpen}
-                      aria-controls={panelId}
-                      onClick={() => toggleAccordion(idx)}
-                    >
-                      <span>{item.title}</span>
-                      <ChevronDown
-                        size={18}
-                        aria-hidden="true"
-                        className={
-                          styles.accordionIcon +
-                          (isOpen ? " " + styles.accordionIconOpen : "")
-                        }
-                      />
-                    </button>
-                  </h3>
-                  <div
-                    id={panelId}
-                    role="region"
-                    aria-labelledby={btnId}
-                    hidden={!isOpen}
-                    className={styles.accordionBody}
-                  >
-                    {item.content}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
 
           {product.isDemo ? (
             <p className={styles.demoNote} role="note">
@@ -350,9 +368,8 @@ export function ProductExperience({
           <div className={styles.relatedHead}>
             <div>
               <h2 id={`${accBaseId}-related`} className={styles.relatedTitle}>
-                More from {product.categoryTitle}
+                {relatedTitle}
               </h2>
-              <p className="muted">Available in our Kigali shop right now.</p>
             </div>
             <Link
               href={
@@ -364,10 +381,7 @@ export function ProductExperience({
               <ArrowUpRight size={16} aria-hidden="true" />
             </Link>
           </div>
-          <ProductGrid
-            products={related}
-            label={"More from " + product.categoryTitle}
-          />
+          <ProductGrid products={related} label={relatedTitle} />
         </section>
       ) : null}
 
@@ -380,6 +394,10 @@ export function ProductExperience({
           <div className={styles.stickyMeta}>
             <span className={styles.stickyTitle}>{product.title}</span>
             <span className={styles.stickyPrice}>
+              {!selectedVariant &&
+              new Set(product.variants.map((v) => v.priceRwf)).size > 1
+                ? "From "
+                : null}
               <Money amount={activePriceRwf} />
               {selectedLabel ? ` · ${selectedLabel}` : ""}
             </span>
@@ -393,9 +411,13 @@ export function ProductExperience({
                 behavior: prefersReducedMotion() ? "auto" : "smooth",
                 block: "center",
               });
-              box
-                ?.querySelector<HTMLElement>("button:not([disabled])")
-                ?.focus();
+              const target =
+                box?.querySelector<HTMLElement>(
+                  !single && !selectedVariant
+                    ? "[data-purchase-choice]:not([disabled])"
+                    : "[data-purchase-add]:not([disabled])",
+                ) ?? box?.querySelector<HTMLElement>("input:not([disabled])");
+              target?.focus({ preventScroll: true });
             }}
           >
             {!single && !selectedVariant ? "Select option" : "Buy options"}

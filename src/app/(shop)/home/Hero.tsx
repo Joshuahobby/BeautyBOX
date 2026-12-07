@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { BUNDLES, FEST, POW, SLIDES, type Tint } from "@/content/marketplace";
+import { activeDepartments, BOXES, BUNDLES, FEST, POW, SLIDES, type Tint } from "@/content/marketplace";
 import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
 import { useCartAdd } from "./cart";
@@ -30,9 +30,14 @@ const subscribeMotion = (onChange: () => void) => {
 /** Hero slider (campaign slide first, then the design's three slides) and the two promo
  * tiles: product of the week, and gift boxes in season or the best-value bundle. */
 export function Hero({ items, state }: { items: MarketItem[]; state: CampaignState }) {
+  const activeSlugs = new Set(activeDepartments(items).map((d) => d.categorySlug));
+  const visibleSlides = SLIDES.filter((s) => {
+    const match = /[?&]category=([^&]+)/.exec(s.href);
+    return !match || activeSlugs.has(match[1]!);
+  });
   const slides: HeroSlide[] = [
     ...(state.slide ? [{ ...state.slide, href: "#mk-deals", bg: "campaign" as const }] : []),
-    ...SLIDES.map((s) => ({ ...s })),
+    ...visibleSlides.map((s) => ({ ...s })),
   ];
   const reduce = useSyncExternalStore(
     subscribeMotion,
@@ -180,7 +185,7 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
 
 function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
   const { add, qty, busy } = useCartAdd();
-  const pow = items.find((i) => i.id === POW);
+  const pow = items.find((i) => i.id === POW) ?? items[0];
   if (!pow) return null;
   const pct = offerPct(state, pow);
   const v = firstVariant(pow);
@@ -220,6 +225,8 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
 function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
   const { add, busy } = useCartAdd();
   const [added, setAdded] = useState(false);
+  const byId = (id: string) => items.find((i) => i.id === id);
+  const hasBoxes = BOXES.some((b) => b.ids.every((id) => Boolean(byId(id))));
   if (state.inSeason) {
     return (
       <div className={styles.promo + " " + styles.giftPromo + " " + styles.hideSm}>
@@ -229,9 +236,11 @@ function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignStat
             {state.id === "new-year" ? "New Year gifts" : "Christmas gifts"}
           </span>
           <Link href="#mk-gifts" className={styles.promoT}>
-            Gift boxes
+            {hasBoxes ? "Gift boxes" : "Build a gift box"}
           </Link>
-          <span className={styles.giftSub}>From RWF 20,000, or build your own BeautyBOX.</span>
+          <span className={styles.giftSub}>
+            {hasBoxes ? "From RWF 20,000, or build your own BeautyBOX." : "Pick a budget and build your own BeautyBOX."}
+          </span>
           <Link href="#mk-gifts" className={styles.goldBtn}>
             Shop gifts
           </Link>
@@ -239,7 +248,6 @@ function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignStat
       </div>
     );
   }
-  const byId = (id: string) => items.find((i) => i.id === id);
   const best = BUNDLES.map((b) => {
     const list = b.ids.map(byId).filter((x): x is MarketItem => Boolean(x));
     const sum = list.reduce((a, p) => a + p.price, 0);

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { BEST, COLLECTIONS, DAYS, DEPARTMENTS, POW, SHELF_TABS, type CollectionId } from "@/content/marketplace";
+import { activeDepartments, BEST, COLLECTIONS, DAYS, POW, SHELF_TABS, type CollectionId } from "@/content/marketplace";
 import { countdown, offerPct, offerPrice, type CampaignState, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
 import { ProductTile } from "./ProductTile";
@@ -20,7 +20,8 @@ export type ShelfState = {
 export const SHELF_START: ShelfState = { tab: "all", fUnder: false, fLocal: false, coll: null, sort: "featured", showAll: false };
 
 /** Shop by category: round tiles linking to each department's shop page. */
-export function Categories() {
+export function Categories({ items }: { items: MarketItem[] }) {
+  const depts = activeDepartments(items);
   return (
     <section className={styles.section} aria-labelledby="mk-cats-t">
       <div className={styles.head}>
@@ -32,7 +33,7 @@ export function Categories() {
         </Link>
       </div>
       <div className={styles.cats}>
-        {DEPARTMENTS.map((d) => (
+        {depts.map((d) => (
           <Link key={d.id} href={"/shop?category=" + d.categorySlug}>
             <span className={styles.catCircle + " " + theme[d.tint]}>
               <img src={d.img} alt="" width={160} height={160} />
@@ -177,9 +178,13 @@ export function Shelf({
   }
   const shown = shelf.showAll ? list : list.slice(0, 12);
   const countText = list.length + (list.length === 1 ? " product" : " products");
+  const depts = activeDepartments(items);
+  const deptIds = new Set<string>(depts.map((d) => d.id));
+  const tabs = SHELF_TABS.filter((t) => t.id === "all" || t.id === "new" || t.id === "best" || deptIds.has(t.id));
+  const hasLocal = items.some((p) => p.local);
   const filters: { key: "fUnder" | "fLocal"; label: string }[] = [
     { key: "fUnder", label: "Under RWF 10,000" },
-    { key: "fLocal", label: "Made in Rwanda" },
+    ...(hasLocal ? [{ key: "fLocal" as const, label: "Made in Rwanda" }] : []),
   ];
 
   return (
@@ -190,7 +195,7 @@ export function Shelf({
             On the shelf now
           </h2>
           <div role="tablist" aria-label="Product groups" className={styles.tabs}>
-            {SHELF_TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -266,7 +271,7 @@ export function Shelf({
             <p>Nothing matches these filters</p>
             <p>Try another group, or browse a category:</p>
             <div className={styles.filters}>
-              {DEPARTMENTS.map((d) => (
+              {depts.map((d) => (
                 <button
                   key={d.id}
                   type="button"

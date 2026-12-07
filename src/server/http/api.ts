@@ -164,10 +164,16 @@ export async function readJson<T extends z.ZodType>(
  * callbacks and the authenticated worker endpoint do not use this check.
  */
 export function assertSameOrigin(request: NextRequest): void {
-  const expected = new URL(serverEnv().APP_ORIGIN).origin;
+  const appUrl = new URL(serverEnv().APP_ORIGIN);
+  const expected = appUrl.origin;
+  // Allow the companion staging subdomain on the same deployment when it stays active without redirect (DR-098).
+  const stagingOrigin =
+    appUrl.protocol === "https:" && !appUrl.hostname.startsWith("staging.")
+      ? `https://staging.${appUrl.hostname}`
+      : null;
   const origin = request.headers.get("origin");
   if (origin) {
-    if (origin !== expected)
+    if (origin !== expected && origin !== stagingOrigin)
       throw new DomainError("FORBIDDEN", "Request origin is not allowed.");
     return;
   }

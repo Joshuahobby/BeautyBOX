@@ -432,10 +432,11 @@
   cursor: not-allowed;
 }
 
-.expressAmount {
-  font-size: 14px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+.expressRow {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
 }
 
 .whatsappButton {
@@ -749,5 +750,210 @@
   }
   .quantity input {
     width: 38px;
+  }
+}
+
+/* Let the product and typography lead; use rules only where they group information. */
+.layout {
+  gap: 24px;
+}
+
+.productInfo {
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.headerMeta {
+  gap: 8px;
+}
+
+.brandLink {
+  min-height: 32px;
+  color: var(--color-primary);
+  letter-spacing: 0.04em;
+}
+
+.title {
+  max-width: 24ch;
+  font-size: clamp(30px, 3.6vw, 44px);
+  overflow-wrap: anywhere;
+}
+
+.priceBlock {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 4px 0 18px;
+}
+
+.priceSummary {
+  margin-top: 10px;
+}
+
+.price {
+  font-size: 30px;
+}
+
+.quantityBox {
+  border-color: var(--color-text);
+  border-radius: var(--radius-control);
+  min-height: 46px;
+}
+
+.quantity button,
+.quantity input {
+  min-height: 44px;
+}
+
+.addCtaWrap > button {
+  min-height: 46px;
+  padding-inline: 12px;
+}
+
+.addCtaWrap > *,
+.expressButton {
+  border-radius: var(--radius-control);
+}
+
+.expressButton {
+  border-color: var(--color-text);
+  min-height: 46px;
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.whatsappButton {
+  flex: 0 0 46px;
+  width: 46px;
+  min-height: 46px;
+  padding: 0;
+  border: 1px solid var(--color-input-border);
+  background: var(--color-surface);
+  color: var(--color-primary);
+}
+
+.zoneCard {
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  padding: 14px;
+  min-width: 0;
+}
+
+.deliverySection {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.zoneCard {
+  gap: 4px;
+}
+
+.deliverySection .zoneChipActive {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.zoneAreas summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.zoneAreas summary::after {
+  content: "+";
+  margin-left: auto;
+  font-size: 20px;
+  text-decoration: none;
+}
+
+.zoneAreas[open] summary::after {
+  content: "−";
+}
+
+.zoneAreas .zoneChips {
+  padding: 4px 0 12px;
+}
+
+.zoneMore {
+  align-self: flex-start;
+}
+
+.detailsSection {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  scroll-margin-top: 24px;
+}
+
+.detailsIntro h2 {
+  font-family: var(--font-editorial), Georgia, serif;
+  font-size: clamp(28px, 3vw, 38px);
+  line-height: 1.15;
+}
+
+.detailsIntro p {
+  margin-top: 8px;
+  color: var(--color-muted);
+}
+
+.accordionBody {
+  max-width: 70ch;
+}
+
+.accordionTrigger {
+  min-height: 46px;
+}
+
+.relatedSection {
+  margin-top: clamp(28px, 4vw, 48px);
+  padding-top: clamp(20px, 3vw, 36px);
+}
+
+@media (min-width: 901px) {
+  .layout {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+    grid-template-areas: "gallery heading" "gallery buying";
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(40px, 5vw, 76px);
+    row-gap: 20px;
+  }
+
+  .headerMeta {
+    grid-area: heading;
+  }
+  .galleryColumn {
+    grid-area: gallery;
+    min-width: 0;
+  }
+  .productInfo {
+    grid-area: buying;
+    align-self: start;
+  }
+}
+
+@media (max-width: 480px) {
+  .buyRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .qtyLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }

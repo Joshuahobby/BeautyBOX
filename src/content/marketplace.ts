@@ -89,6 +89,14 @@ export const DEPARTMENTS: Department[] = [
   { id: "tools", label: "Tools & Accessories", short: "Tools", categorySlug: "tools-accessories", img: img("p-comb"), tint: "peach" },
 ];
 
+/** Departments that currently have at least one visible product (all departments when items is empty). */
+export function activeDepartments(items: readonly { dept: DeptId | null }[]): Department[] {
+  if (items.length === 0) return DEPARTMENTS;
+  const present = new Set(items.map((i) => i.dept).filter((d): d is DeptId => d !== null));
+  const filtered = DEPARTMENTS.filter((d) => present.has(d.id));
+  return filtered.length > 0 ? filtered : DEPARTMENTS;
+}
+
 export const SHELF_TABS: { id: string; label: string }[] = [
   { id: "all", label: "All" },
   { id: "new", label: "New in" },
@@ -140,8 +148,8 @@ export type CollectionId = keyof typeof COLLECTIONS;
 
 /** Design FAQ questions; bracketed placeholders replaced with the shop's own policy text. */
 export const FAQS: { q: string; a: string }[] = [
-  { q: "How is the delivery fee worked out?", a: "By road distance from our Kigali shop to the pin you confirm. You see the exact fee and your total before you pay." },
-  { q: "Which areas do you deliver to?", a: "Selected areas of Kigali for now. You can browse from anywhere — checkout opens once we deliver to you." },
+  { q: "How is the delivery fee worked out?", a: "By straight-line distance band from our shop at Silverback Mall, Kicukiro to the pin you confirm (RWF 1,500 to 4,500 up to 20 km; our team sets the fee beyond 20 km). You see the exact fee and your total before you pay." },
+  { q: "Which areas do you deliver to?", a: "Across the City of Kigali, sent from our shop at Silverback Mall, Kicukiro. Use the Deliver to picker at the top of the page to check your area and fee." },
   { q: "How do I pay?", a: "With MTN Mobile Money or Airtel Money — approve the prompt on your phone. Cards are not available yet." },
   { q: "Do I need an account?", a: "No. Check out with your name and phone number. We give you a private link to follow your order." },
   { q: "Can I return something?", a: "For a change-of-mind return, contact us within seven calendar days of delivery. The item must be unused and unopened, in its original packaging. Opened cosmetics and other hygiene-sensitive products can’t be returned for a change of mind." },

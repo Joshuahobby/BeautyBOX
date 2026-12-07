@@ -2,7 +2,7 @@
 
 Receipt release check (DR-062). Confirm Resend and Customer messages are enabled and reconcile a staging receipt with its paid order.
 
-**Status on 6 December 2026:** G2 passed on founder attestation (DR-063); G3, G4 and G5 have open items below. The approved starting delivery tariff uses distance bands (DR-076). Google road routing is a separate option. See [PROGRESS.md](PROGRESS.md#where-phase-1-stands--6-december-2026) for current owners and next actions. Historical rows retain the dates of their evidence.
+**Status on 7 December 2026:** G2 passed on founder attestation (DR-063); on 7 December 2026 the founder switched off the pre-launch access wall on `beautyboxmarket.com` (DR-098: `SITE_GATE=off`, `HOLDING_HOSTS` removed, `APP_ORIGIN=https://beautyboxmarket.com`, `www` → 308 redirect); G3, G4 and G5 still have open items below before paid public orders open. The approved starting delivery tariff uses distance bands (DR-076). Google road routing is a separate option. See [PROGRESS.md](PROGRESS.md#where-phase-1-stands--7-december-2026) for current owners and next actions. Historical rows retain the dates of their evidence.
 
 Readiness engineering is tracked in [READINESS-IMPROVEMENTS.md](READINESS-IMPROVEMENTS.md). The Africa's Talking adapter is offline-tested with `AFRICASTALKING_SEND_ENABLED=false`; account/sender approval, credit, approved copy and a real handset delivery check remain open. The six optional external tests and Google billing/coverage evidence are separate from local/CI checks. This PR does not authorize release or alter these gates.
 

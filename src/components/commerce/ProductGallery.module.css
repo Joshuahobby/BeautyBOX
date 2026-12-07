@@ -198,3 +198,32 @@
     border-radius: 999px;
   }
 }
+
+/* Keep the photograph prominent and the alternate views together beneath it. */
+.stageRow {
+  flex-direction: column;
+}
+
+.frame {
+  order: -1;
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+}
+
+.thumbnails {
+  width: 100%;
+  flex-direction: row;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.thumbnails button {
+  flex: 0 0 72px;
+}
+
+@media (max-width: 900px) {
+  .thumbnails {
+    display: none;
+  }
+}
