@@ -1,5 +1,9 @@
 # Test evidence
 
+## Checkout mobile steps - 8 December 2026
+
+Source: `527a3f6` plus checkout changes. `npm run verify` passed (321 unit tests, typecheck, lint, contract, tokens and image checks). `npx playwright test tests/e2e/checkout-location-picker.spec.ts --project=chromium` passed 7 tests. A related Chromium regression run passed 47 and skipped 11 cases requiring separate configurations; `npx playwright test tests/e2e/checkout-bands.spec.ts --config=playwright.bands.config.ts` passed 10. The invalid-signer configuration was not run. Targeted typecheck and ESLint passed after the disclosure-focus change. Physical-phone and manual screen-reader tests were not run because no device was available. No hosted settings or real payment were changed.
+
 ## Buy Now set-aside carts (DR-099, CC-34) — 7 December 2026
 
 Source: `efcb9a618f694100fa10a344cdf378cc5514f755` (`main`) plus `DR-099` / `CC-34` changes prepared on branch `launch/pdp-buy-now-trust`.

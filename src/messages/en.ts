@@ -279,6 +279,7 @@ export const en = {
   },
   checkout: {
     steps: {
+      details: "Details",
       delivery: "Delivery",
       payment: "Payment",
       label: "Checkout progress",

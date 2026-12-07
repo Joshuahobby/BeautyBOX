@@ -227,7 +227,7 @@ test("the cart panel shows the cart, closes with Escape and goes to checkout", a
   await panel.getByRole("button", { name: "Go to checkout" }).click();
   await expect(page).toHaveURL(/\/checkout$/);
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
 });
 

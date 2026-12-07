@@ -121,7 +121,7 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await expect(page).toHaveURL(/\/checkout$/);
 
   await page
-    .getByRole("button", { name: "Continue to payment" })
+    .getByRole("button", { name: "Continue to delivery" })
     .filter({ visible: true })
     .click();
   const nameInput = page.getByLabel("Recipient name").filter({ visible: true });
@@ -131,7 +131,15 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await nameInput.fill("Keza Uwase");
   await expect(nameInput).not.toHaveAttribute("aria-invalid", "true");
   await page.getByLabel("Delivery phone").fill("0788 555 222");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("keza@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
 
   // Delivery zone picker: 44px zone chip list -> fee shown before payment
   const zoneChip = page
@@ -140,6 +148,10 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await expectMinHitTarget(zoneChip, "Delivery zone chip");
   await zoneChip.click();
   await expect(zoneChip).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByText("Add landmark or delivery instructions (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel(/Landmark/).fill("KG 28 Ave, Gate 4");
 
   await page
@@ -280,7 +292,7 @@ test("express buy-now adds the chosen item and opens /checkout directly", async 
   await expect(page).toHaveURL(/\/checkout$/);
   await expect(
     page
-      .getByRole("heading", { name: "Where should we deliver?" })
+      .getByRole("heading", { name: "Your details" })
       .filter({ visible: true }),
   ).toBeVisible();
 });
@@ -356,7 +368,15 @@ test("no horizontal scroll from 320 to 1920 px, reduced motion respected, axe AA
     .click();
   await page.getByLabel("Recipient name").fill("Aline Mukamana");
   await page.getByLabel("Delivery phone").fill("0788 555 333");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("aline@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
 
   for (const width of [320, 390, 768, 1024, 1440, 1920]) {
     await page.setViewportSize({ width, height: 900 });

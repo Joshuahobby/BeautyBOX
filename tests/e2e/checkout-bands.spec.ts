@@ -16,7 +16,15 @@ test.beforeEach(async ({ page }, info) => {
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Bands Test Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
 });
 
 async function confirmDelivery(page: Page) {
@@ -165,6 +173,10 @@ test("no destination gives accessible feedback; delivery stays responsive", asyn
     page.getByRole("heading", { name: "Review and pay" }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: /^Kicukiro ·/ }).click();
+  await page
+    .getByText("Add landmark or delivery instructions (optional)")
+    .filter({ visible: true })
+    .click();
   await page
     .getByLabel("Landmark", { exact: false })
     .fill("Blue gate near the pharmacy");

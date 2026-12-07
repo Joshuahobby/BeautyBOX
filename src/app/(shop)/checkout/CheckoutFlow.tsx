@@ -88,8 +88,11 @@ function problemFrom(error: unknown, phase: "quote" | "pay"): Problem {
 function focusFirstInvalid(issues: FieldIssue[], fallback: HTMLElement | null) {
   window.requestAnimationFrame(() => {
     const first = issues[0] ? document.getElementById(issues[0].fieldId) : null;
-    if (first) first.focus();
-    else fallback?.focus();
+    if (first) {
+      const disclosure = first.closest("details");
+      if (disclosure) disclosure.open = true;
+      first.focus();
+    } else fallback?.focus();
   });
 }
 
@@ -131,7 +134,9 @@ type CheckoutRecipientDraft = {
 
 function readCheckoutDraft(checkoutId: string): CheckoutRecipientDraft | null {
   try {
-    const raw = window.sessionStorage.getItem(`bb_checkout_draft_v1:${checkoutId}`);
+    const raw = window.sessionStorage.getItem(
+      `bb_checkout_draft_v1:${checkoutId}`,
+    );
     if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
     return parsed && typeof parsed === "object"
@@ -168,7 +173,7 @@ export function CheckoutFlow({
   const { cart, refresh: refreshCart } = useCart();
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [step, setStep] = useState<StepKey>("delivery");
+  const [step, setStep] = useState<StepKey>("details");
   const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -210,9 +215,11 @@ export function CheckoutFlow({
 
   const goTo = useCallback((next: StepKey, onReady?: () => void) => {
     const announcement =
-      next === "delivery"
-        ? `Step 1 of 2: ${messages.checkout.locationHeading}`
-        : `Step 2 of 2: ${messages.checkout.reviewHeading}`;
+      next === "details"
+        ? "Step 1 of 3: Your details"
+        : next === "delivery"
+          ? `Step 2 of 3: ${messages.checkout.locationHeading}`
+          : `Step 3 of 3: ${messages.checkout.reviewHeading}`;
     runViewTransition(
       () => {
         setStep(next);
@@ -295,7 +302,7 @@ export function CheckoutFlow({
         });
         setStep("payment");
       } else {
-        setStep("delivery");
+        setStep("details");
       }
       if (current.lastAttempt?.state === "FAILED" && !current.quote) {
         setNotice(messages.payment.failedRecheck);
@@ -430,7 +437,7 @@ export function CheckoutFlow({
       subscribeDeliveryLocation(() => {
         const sync = savedLocationSync.current;
         if (applyingSavedLocation.current || !sync?.ready) return;
-        if (sync.step !== "delivery") return;
+        if (sync.step === "payment") return;
         const saved = readDeliveryLocation();
         if (saved && !samePoint(saved.point, sync.destination))
           sync.apply(saved);
@@ -552,6 +559,32 @@ export function CheckoutFlow({
     );
   }
 
+  function continueToLocation(event: React.FormEvent) {
+    event.preventDefault();
+    const issues: FieldIssue[] = [];
+    if (!name.trim())
+      issues.push({
+        fieldId: "recipient-name",
+        message: messages.checkout.nameRequired,
+      });
+    if (!toCanonicalRwandaPhone(phone))
+      issues.push({
+        fieldId: "recipient-phone",
+        message: messages.checkout.phoneInvalid,
+      });
+    if (email.trim() && !EMAIL_PATTERN.test(email.trim()))
+      issues.push({
+        fieldId: "recipient-email",
+        message: messages.checkout.emailInvalid,
+      });
+    setDetailsIssues(issues);
+    if (issues.length) {
+      focusFirstInvalid(issues, summaryRef.current);
+      return;
+    }
+    goTo("delivery");
+  }
+
   async function continueToPayment(event?: React.FormEvent) {
     event?.preventDefault();
     if (!checkout || quoting || resolvingPlace) return;
@@ -658,7 +691,7 @@ export function CheckoutFlow({
           message: f.message,
         }));
         setDetailsIssues(mapped);
-        focusFirstInvalid(mapped, summaryRef.current);
+        goTo("details", () => focusFirstInvalid(mapped, summaryRef.current));
       } else {
         setProblem(problemFrom(e, "quote"));
       }
@@ -849,17 +882,20 @@ export function CheckoutFlow({
         ) : null}
         {notice ? <Notice tone="warning" title={notice} role="status" /> : null}
 
-        {step === "delivery" ? (
-          <form className={styles.form} onSubmit={continueToPayment} noValidate>
+        {step === "details" ? (
+          <form
+            className={styles.form}
+            onSubmit={continueToLocation}
+            noValidate
+          >
             <div className={styles.sheetCard}>
               <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
-                {messages.checkout.locationHeading}
+                Your details
               </h1>
+              <p className="muted">
+                Who should we contact about this delivery?
+              </p>
               <ErrorSummary ref={summaryRef} issues={detailsIssues} />
-
-              <h2 className={styles.sectionHeading}>
-                {messages.checkout.detailsHeading}
-              </h2>
               <TextField
                 id="recipient-name"
                 label={messages.checkout.recipientName}
@@ -893,30 +929,46 @@ export function CheckoutFlow({
                     ?.message
                 }
               />
-              <TextField
-                id="recipient-email"
-                label={messages.checkout.recipientEmail}
-                type="email"
-                inputMode="email"
-                autoComplete="email"
-                optional
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  clearDetailsFieldError("recipient-email");
-                }}
-                maxLength={254}
-                help={messages.checkout.recipientEmailHelp}
-                error={
-                  detailsIssues.find((i) => i.fieldId === "recipient-email")
-                    ?.message
-                }
-              />
+              <details
+                className={styles.optionalDetails}
+                open={!!email || undefined}
+              >
+                <summary>Add email for order updates (optional)</summary>
+                <TextField
+                  id="recipient-email"
+                  label={messages.checkout.recipientEmail}
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  optional
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearDetailsFieldError("recipient-email");
+                  }}
+                  maxLength={254}
+                  help={messages.checkout.recipientEmailHelp}
+                  error={
+                    detailsIssues.find((i) => i.fieldId === "recipient-email")
+                      ?.message
+                  }
+                />
+              </details>
               <p className="label-text muted">{messages.checkout.noAccount}</p>
+              <Button type="submit" full>
+                Continue to delivery
+              </Button>
+            </div>
+          </form>
+        ) : null}
 
-              <h2 className={styles.sectionHeading}>
-                {messages.checkout.locationSection}
-              </h2>
+        {step === "delivery" ? (
+          <form className={styles.form} onSubmit={continueToPayment} noValidate>
+            <div className={styles.sheetCard}>
+              <h1 ref={headingRef} tabIndex={-1} className={styles.stepTitle}>
+                {messages.checkout.locationHeading}
+              </h1>
+              <ErrorSummary ref={summaryRef} issues={detailsIssues} />
               <div className={styles.panel}>
                 <Button
                   id="use-my-location"
@@ -1021,23 +1073,31 @@ export function CheckoutFlow({
                 />
               ) : null}
 
-              <TextField
-                id="landmark"
-                label={messages.checkout.landmark}
-                optional
-                placeholder={messages.checkout.landmarkPlaceholder}
-                value={landmark}
-                onChange={(e) => setLandmark(e.target.value)}
-                maxLength={240}
-              />
-              <TextAreaField
-                id="instructions"
-                label={messages.checkout.instructions}
-                optional
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
-                maxLength={500}
-              />
+              <details
+                className={styles.optionalDetails}
+                open={!!(landmark || instructions) || undefined}
+              >
+                <summary>
+                  Add landmark or delivery instructions (optional)
+                </summary>
+                <TextField
+                  id="landmark"
+                  label={messages.checkout.landmark}
+                  optional
+                  placeholder={messages.checkout.landmarkPlaceholder}
+                  value={landmark}
+                  onChange={(e) => setLandmark(e.target.value)}
+                  maxLength={240}
+                />
+                <TextAreaField
+                  id="instructions"
+                  label={messages.checkout.instructions}
+                  optional
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  maxLength={500}
+                />
+              </details>
               {quoteExpired ? (
                 <Notice tone="warning" title={messages.checkout.quoteExpired} />
               ) : null}
@@ -1056,6 +1116,9 @@ export function CheckoutFlow({
                 }
               >
                 {messages.checkout.continueToPayment}
+              </Button>
+              <Button variant="quiet" onClick={() => goTo("details")}>
+                Back to details
               </Button>
             </div>
           </form>
