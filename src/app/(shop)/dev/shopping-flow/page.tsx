@@ -82,6 +82,7 @@ function reviewCart(items: MarketItem[], mode: string): Cart {
     canCheckout: false,
     paymentPending: false,
     checkoutId: null,
+    savedForLater: null,
   };
 }
 

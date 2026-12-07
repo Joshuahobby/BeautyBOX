@@ -46,6 +46,8 @@ export type CartView = {
   canCheckout: boolean;
   paymentPending: boolean;
   checkoutId: string | null;
+  /** DR-099: items Buy Now set aside for this session, or null when there are none. */
+  savedForLater: { lineCount: number; itemCount: number } | null;
 };
 
 async function scopeFor(tx: Tx | ReturnType<typeof db>) {
@@ -86,6 +88,13 @@ async function buildView(
     orderBy: { createdAt: "desc" },
   });
   const paymentPending = checkout?.state === "PAYMENT_PENDING";
+  const saved = await client.cartLine.aggregate({
+    where: {
+      cart: { guestSessionId: cart.guestSessionId, state: "PARKED" },
+    },
+    _count: { _all: true },
+    _sum: { quantity: true },
+  });
   return {
     id: cart.id,
     version: cart.version,
@@ -95,6 +104,13 @@ async function buildView(
     canCheckout: basket.canCheckout && !paymentPending,
     paymentPending,
     checkoutId: checkout?.id ?? null,
+    savedForLater:
+      saved._count._all > 0
+        ? {
+            lineCount: saved._count._all,
+            itemCount: saved._sum.quantity ?? 0,
+          }
+        : null,
     lines: basket.lines.map((l) => ({
       variantId: l.variantId,
       productSlug: l.productSlug,
@@ -165,15 +181,11 @@ async function bumpCart(tx: Tx, cartId: string) {
   await invalidateEditableCheckout(tx, cartId);
 }
 
-export async function setCartLine(
-  session: GuestSession,
-  input: { variantId: string; quantity: number; expectedVersion: number },
-  idempotencyKey: string,
-): Promise<CartView> {
+function assertLineQuantity(quantity: number) {
   if (
-    !Number.isSafeInteger(input.quantity) ||
-    input.quantity < 1 ||
-    input.quantity > MAX_LINE_QUANTITY
+    !Number.isSafeInteger(quantity) ||
+    quantity < 1 ||
+    quantity > MAX_LINE_QUANTITY
   ) {
     throw new DomainError(
       "VALIDATION_ERROR",
@@ -185,6 +197,14 @@ export async function setCartLine(
       },
     );
   }
+}
+
+export async function setCartLine(
+  session: GuestSession,
+  input: { variantId: string; quantity: number; expectedVersion: number },
+  idempotencyKey: string,
+): Promise<CartView> {
+  assertLineQuantity(input.quantity);
   const cartId = await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
       scope: `guest:${session.id}:cart-line`,
@@ -194,62 +214,7 @@ export async function setCartLine(
     if (claim.kind === "REPLAY") return claim.resourceId;
 
     const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
-    const scope = await scopeFor(tx);
-    const variant = await tx.variant.findUnique({
-      where: { id: input.variantId },
-      include: { product: true },
-    });
-    if (!variant)
-      throw new DomainError("VALIDATION_ERROR", "This item is unavailable.", {
-        httpStatus: 422,
-      });
-
-    const existing = await tx.cartLine.findUnique({
-      where: { cartId_variantId: { cartId: cart.id, variantId: variant.id } },
-    });
-    // Evaluate availability through the same rules as the basket.
-    const probe = await evaluateProbe(tx, variant.id, scope);
-    if (!probe.visible) {
-      throw new DomainError(
-        "STOCK_CHANGED",
-        "This item is no longer available.",
-        {
-          fieldErrors: [
-            {
-              field: "variantId",
-              message: "This item is no longer available.",
-            },
-          ],
-        },
-      );
-    }
-    const reducing = existing !== null && input.quantity < existing.quantity;
-    if (!reducing && input.quantity > probe.available) {
-      const message =
-        probe.available === 0
-          ? "This item is out of stock."
-          : `The available quantity changed. Only ${probe.available} can be added right now.`;
-      throw new DomainError("STOCK_CHANGED", message, {
-        fieldErrors: [{ field: "quantity", message }],
-      });
-    }
-
-    // The shopper has seen the current price (offer applied, DR-073).
-    const seenPriceRwf = BigInt(await currentUnitPrice(tx, variant));
-    await tx.cartLine.upsert({
-      where: { cartId_variantId: { cartId: cart.id, variantId: variant.id } },
-      create: {
-        cartId: cart.id,
-        variantId: variant.id,
-        quantity: input.quantity,
-        seenPriceRwf,
-      },
-      update: {
-        quantity: input.quantity,
-        seenPriceRwf,
-        updatedAt: now(),
-      },
-    });
+    await writeValidatedLine(tx, cart.id, input.variantId, input.quantity);
     await bumpCart(tx, cart.id);
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "cart",
@@ -402,6 +367,225 @@ export async function clearCart(
     return cart.id;
   });
   return buildView(db(), cartId);
+}
+
+/**
+ * Lines are merged into the target cart: an existing line for the same option keeps
+ * the larger total (capped at 99) and the price the shopper last saw on it, so a price
+ * that moved while the line was set aside is still shown as a change.
+ */
+async function mergeLines(
+  tx: Tx,
+  fromCartId: string,
+  toCartId: string,
+  skipVariantId: string | null,
+) {
+  const lines = await tx.cartLine.findMany({ where: { cartId: fromCartId } });
+  let moved = 0;
+  for (const line of lines) {
+    if (line.variantId === skipVariantId) continue;
+    const existing = await tx.cartLine.findUnique({
+      where: {
+        cartId_variantId: { cartId: toCartId, variantId: line.variantId },
+      },
+    });
+    if (existing) {
+      await tx.cartLine.update({
+        where: {
+          cartId_variantId: { cartId: toCartId, variantId: line.variantId },
+        },
+        data: {
+          quantity: Math.min(
+            MAX_LINE_QUANTITY,
+            existing.quantity + line.quantity,
+          ),
+          updatedAt: now(),
+        },
+      });
+    } else {
+      await tx.cartLine.create({
+        data: {
+          cartId: toCartId,
+          variantId: line.variantId,
+          quantity: line.quantity,
+          seenPriceRwf: line.seenPriceRwf,
+          addedAt: line.addedAt,
+        },
+      });
+    }
+    moved += 1;
+  }
+  await tx.cartLine.deleteMany({ where: { cartId: fromCartId } });
+  return moved;
+}
+
+/** The session's set-aside cart, locked; created on first use (DR-099). */
+async function lockParkedCart(
+  tx: Tx,
+  sessionId: string,
+  expiresAt: Date,
+  create: boolean,
+) {
+  // Same lock order as payment conversion: checkout -> cart -> guest session.
+  await tx.$queryRaw`SELECT id FROM commerce.guest_sessions WHERE id = ${sessionId}::uuid FOR UPDATE`;
+  const parked = await tx.cart.findFirst({
+    where: { guestSessionId: sessionId, state: "PARKED" },
+  });
+  if (parked || !create) return parked;
+  return tx.cart.create({
+    data: { guestSessionId: sessionId, state: "PARKED", expiresAt },
+  });
+}
+
+/**
+ * DR-099: Buy Now checks out only the chosen option. Every other line in the active cart
+ * is set aside for this session; the chosen option is set to the requested quantity. The
+ * set-aside lines come back after the order is paid or when the shopper moves them back.
+ * Versioned and idempotent; nothing changes on failure.
+ */
+export async function buyNowCart(
+  session: GuestSession,
+  input: { variantId: string; quantity: number; expectedVersion: number },
+  idempotencyKey: string,
+): Promise<CartView> {
+  assertLineQuantity(input.quantity);
+  const cartId = await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `guest:${session.id}:cart-buy-now`,
+      key: idempotencyKey,
+      requestHash: requestHash("buyNowCart", input),
+    });
+    if (claim.kind === "REPLAY") return claim.resourceId;
+    const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
+    const others = await tx.cartLine.count({
+      where: { cartId: cart.id, variantId: { not: input.variantId } },
+    });
+    if (others > 0) {
+      const active = await tx.cart.findUniqueOrThrow({
+        where: { id: cart.id },
+      });
+      const parked = await lockParkedCart(
+        tx,
+        session.id,
+        active.expiresAt,
+        true,
+      );
+      await mergeLines(tx, cart.id, parked!.id, input.variantId);
+    }
+    await writeValidatedLine(tx, cart.id, input.variantId, input.quantity);
+    await bumpCart(tx, cart.id);
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "cart",
+      resourceId: cart.id,
+      responseStatus: 200,
+    });
+    return cart.id;
+  });
+  return buildView(db(), cartId);
+}
+
+/**
+ * DR-099: move the lines Buy Now set aside back into the active cart. Versioned and
+ * idempotent; a no-op when nothing is set aside.
+ */
+export async function restoreSavedLines(
+  session: GuestSession,
+  input: { expectedVersion: number },
+  idempotencyKey: string,
+): Promise<CartView> {
+  const cartId = await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `guest:${session.id}:cart-restore`,
+      key: idempotencyKey,
+      requestHash: requestHash("restoreSavedLines", input),
+    });
+    if (claim.kind === "REPLAY") return claim.resourceId;
+    const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
+    const parked = await lockParkedCart(tx, session.id, new Date(0), false);
+    if (parked) {
+      const moved = await mergeLines(tx, parked.id, cart.id, null);
+      await tx.cart.update({
+        where: { id: parked.id },
+        data: { state: "EXPIRED" },
+      });
+      if (moved > 0) await bumpCart(tx, cart.id);
+    }
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "cart",
+      resourceId: cart.id,
+      responseStatus: 200,
+    });
+    return cart.id;
+  });
+  return buildView(db(), cartId);
+}
+
+/**
+ * Set one line to an exact quantity after the same visibility, stock and price checks the
+ * shop applies everywhere. Reducing an existing line is always allowed.
+ */
+async function writeValidatedLine(
+  tx: Tx,
+  cartId: string,
+  variantId: string,
+  quantity: number,
+) {
+  const scope = await scopeFor(tx);
+  const variant = await tx.variant.findUnique({
+    where: { id: variantId },
+    include: { product: true },
+  });
+  if (!variant)
+    throw new DomainError("VALIDATION_ERROR", "This item is unavailable.", {
+      httpStatus: 422,
+    });
+
+  const existing = await tx.cartLine.findUnique({
+    where: { cartId_variantId: { cartId: cartId, variantId: variant.id } },
+  });
+  // Evaluate availability through the same rules as the basket.
+  const probe = await evaluateProbe(tx, variant.id, scope);
+  if (!probe.visible) {
+    throw new DomainError(
+      "STOCK_CHANGED",
+      "This item is no longer available.",
+      {
+        fieldErrors: [
+          {
+            field: "variantId",
+            message: "This item is no longer available.",
+          },
+        ],
+      },
+    );
+  }
+  const reducing = existing !== null && quantity < existing.quantity;
+  if (!reducing && quantity > probe.available) {
+    const message =
+      probe.available === 0
+        ? "This item is out of stock."
+        : `The available quantity changed. Only ${probe.available} can be added right now.`;
+    throw new DomainError("STOCK_CHANGED", message, {
+      fieldErrors: [{ field: "quantity", message }],
+    });
+  }
+
+  // The shopper has seen the current price (offer applied, DR-073).
+  const seenPriceRwf = BigInt(await currentUnitPrice(tx, variant));
+  await tx.cartLine.upsert({
+    where: { cartId_variantId: { cartId: cartId, variantId: variant.id } },
+    create: {
+      cartId: cartId,
+      variantId: variant.id,
+      quantity: quantity,
+      seenPriceRwf,
+    },
+    update: {
+      quantity: quantity,
+      seenPriceRwf,
+      updatedAt: now(),
+    },
+  });
 }
 
 async function evaluateProbe(

@@ -147,3 +147,11 @@ Additive only:
 - Behaviour note for `POST /staff/products/bulk-action`: a retry with the same Idempotency-Key and the same body now replays the products already changed (each answers `ok: true`) instead of reporting `IDEMPOTENCY_CONFLICT` for them. The same key with a different body is still refused per product.
 
 No response schema, other method or status code changes. The bulk action keeps `PUBLISH` and `ARCHIVE` only.
+
+## CC-34 — Buy Now set-aside cart lines (v1.2.3, DR-099)
+
+Additive only:
+
+- `Cart.savedForLater` (`{ lineCount, itemCount }` or `null`, required on `Cart` responses) summarizes lines Buy Now set aside in the session's `PARKED` cart.
+- `POST /cart/buy-now` (`buyNowCart`, `GuestSession`, `Idempotency-Key` required) with strict JSON `{ variantId, quantity, expectedVersion }`: moves any other active cart lines into the session's `PARKED` cart, validates visibility, stock and offer price for `variantId` at `quantity` (1–99), and returns the updated `Cart` holding only the chosen option.
+- `POST /cart/saved/restore` (`restoreSavedCartLines`, `GuestSession`, `Idempotency-Key` required) with strict JSON `{ expectedVersion }`: merges lines from the session's `PARKED` cart back into the active cart (quantities capped at 99 per option, keeping each set-aside line's `seenPriceRwf`), expires the `PARKED` cart, and returns the updated `Cart`. A no-op when nothing is set aside.

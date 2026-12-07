@@ -172,7 +172,7 @@ test("buy now preserves a successful addition when checkout fails", async ({
     .click();
   await expect(
     page
-      .getByText(/Your item was added, but checkout couldn’t open/)
+      .getByText(/Your item is ready in your cart, but checkout couldn’t open/)
       .filter({ visible: true }),
   ).toBeVisible();
   await page

@@ -25,6 +25,15 @@ These PRs added no schema migration and changed no hosted settings or data. Stag
 
 To check which build a host serves: `curl -sI https://staging.beautyboxmarket.com/ | grep -i x-beautybox-revision`.
 
+## Buy Now set-aside carts on the hosted database (DR-099)
+
+The Buy Now parked-cart change adds two additive migrations (`20261207000000_cart_parked_state` adding `'PARKED'` to `commerce.CartState`, and `20261207000100_cart_one_parked_per_session` adding the partial unique index `carts_one_parked_per_session` `WHERE state = 'PARKED'`). Apply them to the hosted database before merging `launch/pdp-buy-now-trust` to `main`:
+
+1. Run `npx prisma migrate deploy` with `STAGING_OWNER_DATABASE_URL` (`sslmode=require`) from `.env.staging.local` as `MIGRATION_DATABASE_URL` (because DR-098 set `APP_ENV=production` and `commerce.deployment_profile = PRODUCTION`, do not use `staging-bootstrap.ts` which checks for `APP_ENV=staging` and writes `'STAGING'`).
+2. Confirm `_prisma_migrations` records both `20261207000000_cart_parked_state` and `20261207000100_cart_one_parked_per_session`, `CartState` includes `'PARKED'`, `carts_one_parked_per_session` exists, and `commerce.deployment_profile` remains `PRODUCTION` (`demo_data_allowed = false`).
+
+Rollback: both migrations are additive; earlier builds only query `ACTIVE` carts, so rolling back the app build is safe while keeping the schema changes.
+
 ## Bundles on staging (DR-075)
 
 The bundles change adds migration `20261201000000_bundles` (two new tables and an order-line column), and the new code reads them on every cart and checkout request. Do these steps **in this order**, from a checkout of the bundles branch, because merging to `main` deploys:

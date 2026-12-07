@@ -34,6 +34,10 @@ type CartContextValue = {
     replacementVariantId: string,
   ) => Promise<Cart>;
   clearCart: (expectedVersion: number) => Promise<Cart>;
+  /** DR-099: keep only this option in the cart; the other items are set aside. */
+  buyNow: (variantId: string, quantity: number) => Promise<Cart>;
+  /** DR-099: move the items Buy Now set aside back into the cart. */
+  restoreSaved: () => Promise<Cart>;
   announce: (message: string) => void;
 };
 
@@ -202,6 +206,37 @@ export function CartProvider({ children }: { children: ReactNode }) {
     [mutate],
   );
 
+  const buyNow = useCallback(
+    (variantId: string, quantity: number) =>
+      mutate(
+        (current, key) =>
+          api<Cart>("/cart/buy-now", {
+            method: "POST",
+            idempotencyKey: key,
+            body: { variantId, quantity, expectedVersion: current.version },
+          }),
+        (_before, after) =>
+          after.lines.length === 1 &&
+          after.lines[0]!.variantId === variantId &&
+          after.lines[0]!.quantity === quantity,
+      ),
+    [mutate],
+  );
+
+  const restoreSaved = useCallback(
+    () =>
+      mutate(
+        (current, key) =>
+          api<Cart>("/cart/saved/restore", {
+            method: "POST",
+            idempotencyKey: key,
+            body: { expectedVersion: current.version },
+          }),
+        (_before, after) => after.savedForLater === null,
+      ),
+    [mutate],
+  );
+
   const announce = useCallback((text: string) => {
     setMessage("");
     window.setTimeout(() => setMessage(text), 50);
@@ -217,6 +252,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       removeLine,
       replaceLine,
       clearCart,
+      buyNow,
+      restoreSaved,
       announce,
     }),
     [
@@ -227,6 +264,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       removeLine,
       replaceLine,
       clearCart,
+      buyNow,
+      restoreSaved,
       announce,
     ],
   );

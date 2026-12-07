@@ -96,6 +96,8 @@ enum CartState {
   ACTIVE
   CONVERTED
   EXPIRED
+  /// DR-099: lines set aside by Buy Now; at most one per session, restored after payment or on request.
+  PARKED
 
   @@schema("commerce")
 }

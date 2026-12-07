@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
+import { SavedForLater } from "@/components/cart/SavedForLater";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { trapFocus } from "@/components/layout/HeaderClient";
@@ -166,9 +167,13 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
             >
               Start shopping
             </Link>
+            <SavedForLater />
           </div>
         ) : (
           <>
+            <div className={styles.saved}>
+              <SavedForLater />
+            </div>
             <ul className={styles.lines} aria-label="Your cart">
               {cart.lines.map((line) => {
                 const blocked =

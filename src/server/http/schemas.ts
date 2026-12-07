@@ -28,6 +28,17 @@ export const clearCartInput = z.strictObject({
   expectedVersion: safeInt(1),
 });
 
+/** DR-099 (CC-34): Buy Now checks out only this option; other lines are set aside. */
+export const buyNowCartInput = z.strictObject({
+  variantId: uuid,
+  quantity: z.number().int().min(1).max(99),
+  expectedVersion: safeInt(1),
+});
+
+export const restoreSavedInput = z.strictObject({
+  expectedVersion: safeInt(1),
+});
+
 export const createCheckoutInput = z.strictObject({
   cartId: uuid,
   expectedCartVersion: safeInt(1),
