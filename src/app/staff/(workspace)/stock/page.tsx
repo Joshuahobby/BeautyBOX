@@ -5,6 +5,7 @@ import { AdjustStockButton } from "./StockClient";
 import { Notice } from "@/components/ui/Notice";
 import { staffPageAccess } from "@/server/staff-page";
 import { can } from "@/modules/staff/capabilities";
+import { db } from "@/server/db";
 import styles from "@/components/staff/Staff.module.css";
 
 export const dynamic = "force-dynamic";
@@ -24,11 +25,19 @@ export default async function StaffStockPage({
     return <Notice tone="warning" title="Your role does not include stock." />;
   const sp = await searchParams;
   const sku = sp.sku?.slice(0, 64) || undefined;
+  const search = sp.q?.trim().slice(0, 80) || undefined;
   const page = await listStockLots({
     cursor: sp.cursor ?? null,
     sku,
+    search,
     limit: 25,
   });
+  const variants = await db().variant.findMany({
+    where: { id: { in: page.items.map((item) => item.variantId) } },
+    select: { id: true, productId: true },
+  });
+  const productIds = new Map(variants.map((variant) => [variant.id, variant.productId]));
+  const canAdjust = can(access.staff.role, "stock.adjust");
   return (
     <div className={styles.stack}>
       <div className={`${styles.row} u-between`}>
@@ -41,12 +50,12 @@ export default async function StaffStockPage({
       </div>
       <form className={styles.row} action="/staff/stock" role="search">
         <label htmlFor="stock-sku" className="label-text">
-          SKU contains
+          Product name or SKU
         </label>
         <input
           id="stock-sku"
-          name="sku"
-          defaultValue={sku}
+          name="q"
+          defaultValue={search ?? sku}
           className={styles.filterInput}
         />
         <button type="submit" className={styles.filterButton}>
@@ -102,7 +111,13 @@ export default async function StaffStockPage({
                       </span>
                     ) : null}
                   </td>
-                  <td>{lot.productTitle}</td>
+                  <td>
+                    {productIds.has(lot.variantId) ? (
+                      <Link href={`/staff/catalog/${productIds.get(lot.variantId)}`}>
+                        {lot.productTitle}
+                      </Link>
+                    ) : lot.productTitle}
+                  </td>
                   <td>{lot.batchReference}</td>
                   <td>
                     {lot.ownership === "OWNED" ? "BeautyBOX" : "Consigned"}
@@ -115,7 +130,7 @@ export default async function StaffStockPage({
                   </td>
                   <td>{lot.expiryDate ?? "—"}</td>
                   <td>
-                    <AdjustStockButton lot={lot} />
+                    {canAdjust ? <AdjustStockButton lot={lot} /> : null}
                   </td>
                 </tr>
               ))
@@ -126,7 +141,7 @@ export default async function StaffStockPage({
       {page.nextCursor ? (
         <p>
           <Link
-            href={`/staff/stock?${new URLSearchParams({ ...(sku ? { sku } : {}), cursor: page.nextCursor })}`}
+            href={`/staff/stock?${new URLSearchParams({ ...(sku ? { sku } : {}), ...(!sku && search ? { q: search } : {}), cursor: page.nextCursor })}`}
           >
             Next page
           </Link>

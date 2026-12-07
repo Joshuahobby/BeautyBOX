@@ -360,6 +360,7 @@ export async function createProductDraft(staff: StaffIdentity, input: ProductDra
     publicChanges = [];
     const claim = await claimIdempotencyKey(tx, { scope: `staff:${staff.staffId}:product-create`, key: idempotencyKey, requestHash: requestHash("createProductDraft", input) });
     if (claim.kind === "REPLAY") return claim.resourceId;
+    await tx.$queryRaw`SELECT id FROM commerce.categories WHERE id = ${input.categoryId}::uuid FOR UPDATE`;
     const category = await tx.category.findUnique({ where: { id: input.categoryId } });
     if (!category) throw new DomainError("VALIDATION_ERROR", "Choose a category.", { fieldErrors: [{ field: "categoryId", message: "Unknown category." }] });
     if (await tx.product.findUnique({ where: { slug: input.slug } })) {
@@ -415,6 +416,7 @@ export async function replaceProductDraft(
     if (input.slug !== product.slug && (await tx.product.findUnique({ where: { slug: input.slug } }))) {
       throw new DomainError("VALIDATION_ERROR", "This web address is already used.", { fieldErrors: [{ field: "slug", message: "Slug already exists." }] });
     }
+    await tx.$queryRaw`SELECT id FROM commerce.categories WHERE id = ${input.categoryId}::uuid FOR UPDATE`;
     if (!(await tx.category.findUnique({ where: { id: input.categoryId } }))) {
       throw new DomainError("VALIDATION_ERROR", "Choose a category.", { fieldErrors: [{ field: "categoryId", message: "Unknown category." }] });
     }
