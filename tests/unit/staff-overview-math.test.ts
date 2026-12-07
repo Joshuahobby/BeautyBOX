@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   LOW_STOCK_UNITS,
+  SHELF_PAR_UNITS,
   bucketIndex,
   formatAge,
   kigaliDayStart,
+  kpiTrend,
   parsePeriod,
   percentChange,
   periodRange,
@@ -82,5 +84,16 @@ describe("staff overview figures", () => {
 
   it("treats 2 units or fewer as low during the staged release", () => {
     expect(LOW_STOCK_UNITS).toBe(2);
+    expect(SHELF_PAR_UNITS).toBe(5);
+  });
+
+  it("formats zero-activity comparison periods factually without -100% panic", () => {
+    expect(kpiTrend(0, 0, "vs previous 7 days")).toEqual({ kind: "none", text: "No earlier figures" });
+    expect(kpiTrend(0, 45000, "vs previous 7 days", "RWF 45,000")).toEqual({
+      kind: "zero",
+      text: "None (RWF 45,000 vs previous 7 days)",
+    });
+    expect(kpiTrend(12, 10, "vs yesterday")).toEqual({ kind: "up", text: "+20% vs yesterday" });
+    expect(kpiTrend(8, 10, "vs yesterday")).toEqual({ kind: "down", text: "−20% vs yesterday" });
   });
 });

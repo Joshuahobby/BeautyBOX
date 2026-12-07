@@ -1,5 +1,31 @@
 # Test evidence
 
+## Adversarial UX test verification & storefront fixes — 7 December 2026
+
+Source: `0a4a297d1c6fbbd1849d93c2978df8306d6175b6` (`launch/pdp-buy-now-trust`, including pre-existing uncommitted cart/buy-now and staff overview WIP).
+
+- **Live storefront verification (`https://beautyboxmarket.com`, `X-Beautybox-Revision: 0a4a297d1c6fbbd1849d93c2978df8306d6175b6`, 7 December 2026):**
+  - `node ../BeautyBOX-OS/reviews/2026-12-07-live-site-adversarial/count90b.mjs` (pages 1–7 of `/shop`, 390 px Chromium): `0` `-90%` badges remaining after the founder ended the `"Welcome 2027"` offer.
+  - `node ../BeautyBOX-OS/reviews/2026-12-07-live-site-adversarial/verify-90-ended.mjs` (360 × 740 mobile Chromium, `14:01:47 UTC`): homepage `#mk-deals` contains `0` `-90%` badges (`6` `-20%` items); `/products/adidas-power-booster-3in1-shower-gel-400ml` and `/cart` display and total `RWF 8,500` (not `RWF 900`, zero `"Welcome 2027"` or `"90% off"` text); synthetic cart cleared via UI afterwards, no payment initiated.
+- **Read-only hosted database check (`.env.staging.local`):**
+  - `commerce.offers`: all `7` `"Welcome 2027"` (`90%`) offers have `ended_at` set (`2026-12-07T13:38:18.892Z`).
+  - `commerce.settings_versions` version `8` (`2026-12-03T12:39:08.132Z`): `checkout_enabled = true`, `live_payments_enabled = true`, `policies_approved = true`, `notifications_enabled = true`, `data_origin = "VERIFIED"`, `delivery_promise = "Delivered within 3 hours in Kigali"`, active tariff and dispatch location `APPROVED`/`VERIFIED`, `APP_ENV=production`, `PAWAPAY_MODE=production`, `ROUTING_PROVIDER=bands`, `EMAIL_PROVIDER=resend` (`0` publication blocks).
+- **Local repository verification after storefront UX fixes (`R1`, `R2` copy, `R3`, `R4`, `Y1`–`Y7`, `G1`–`G3`):**
+  - `npx prisma generate` (refreshed generated client for pre-existing `PARKED` enum WIP) followed by `npm run verify`: passed (exit `0` — `design:tokens:check`, `contract:check`, `images:check`, `next typegen` + `tsc --noEmit` `0` errors, `eslint .` `0` errors/`0` warnings, `43/43` unit test files, `321/321` unit tests including `3/3` in `tests/unit/adversarial-ux-fixes.test.ts`).
+- **Not run, and why:** `npm run test:integration`, `npm run test:e2e`, and `next build` (not run locally in this step; local changes on `launch/pdp-buy-now-trust` are not yet merged or deployed to `https://beautyboxmarket.com`), physical-device checks, and manual screen-reader checks.
+
+## Staff overview dashboard critique & fixes — 7 December 2026
+
+Source: `0a4a297` (`origin/main`) on isolated branch `fix/staff-dashboard-critique` (`wt-staff-dashboard-critique`), Windows, Node `24.22.2` (`--engine-strict=false` for `npm ci`), local `.local/postgres` (`127.0.0.1:54329`, stopped after tests).
+
+- `impeccable detect --json` on the modified staff TSX files (`src/app/staff/(workspace)/page.tsx`, `src/components/staff/StaffShell.tsx`, `src/components/staff/StaffClient.tsx`, `src/components/staff/ActionDialog.tsx`, `src/app/staff/(workspace)/settings/SettingsEditor.tsx`): passed (`exit 0`, `[]`).
+- `npm run verify` (after `npm run db:generate`): passed (`design:tokens:check`, `contract:check`, `images:check`, `next typegen && tsc --noEmit` `0` errors, `eslint .` `0` errors/warnings, and `npm run test:unit` `42/42` test files / `318/318` unit tests including `tests/unit/staff-overview-math.test.ts` `10/10`).
+- `npx vitest run --project integration tests/integration/staff-overview.test.ts`: passed (`9/9` tests, including overdue paid orders and `promotionOverview`).
+- `npx playwright test tests/e2e/staff-dashboard-reference.spec.ts tests/e2e/staff-overview-mobile.spec.ts --project=chromium`: passed (`8/8` tests across `320`, `390`, `768`, `1024`, and `1440` px for `ADMIN`, `SUPPORT`, `FINANCE`, and `OPERATIONS`, including the production `next build` + `next start --port 3100` server step).
+- `npx playwright test tests/e2e/orders-staff.spec.ts --project=chromium` (after restoring exact `CUSTOMER_MESSAGES_DISABLED` warning copy): passed (`10/10` tests, including the Customer messages switch warning across `/staff` and `/staff/settings`).
+- Inspected rendered Chromium screenshots (`overview-1440.png` and `overview-390.png`): `0` px horizontal overflow, warm BeautyBOX tokens applied, full readable shelf labels with per-bottle ledges, fixed `Checkout checks` amber bar, and single-column `390` px KPIs.
+- Not run: the remaining integration and e2e test files outside the staff overview scope, physical-device checks, manual screen-reader checks, and staging deployment.
+
 ## Access wall disabled on `beautyboxmarket.com` (DR-098) — 7 December 2026
 
 Source deployed on Vercel project `beautybox` (`prj_BkUrkPW58Ch09BXfnXdjHEN1f9M2`): `main` at `b298f5008bc5f2b4e3c52268ecc68d7aa9fd8127` (local uncommitted side-cart and product-page edits in this checkout were not deployed, because `vercel redeploy` redeploys the existing `main` build with the updated environment variables).

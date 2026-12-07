@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useRef, useState } from "react";
-import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Settings, Users } from "lucide-react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Settings, Users, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { staffAuthClient } from "@/lib/supabase-browser";
+import { announceStaff } from "./StaffAnnouncer";
 import styles from "./Staff.module.css";
 
 const NAV_ICONS = {
@@ -23,12 +24,34 @@ function NavIcon({ href }: { href: string }) {
 export function StaffNav({ items }: { items: { href: string; label: string }[] }) {
   const pathname = usePathname();
   const mobileMenu = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
   const isCurrent = (href: string) => href === "/staff" ? pathname === "/staff" : pathname === href || pathname.startsWith(`${href}/`);
   const currentLabel = items.find((item) => isCurrent(item.href))?.label ?? "Staff workspace";
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && mobileMenu.current?.open) {
+        mobileMenu.current.open = false;
+        summaryRef.current?.focus();
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (mobileMenu.current?.open && event.target instanceof Node && !mobileMenu.current.contains(event.target)) {
+        mobileMenu.current.open = false;
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, []);
+
   return (
     <nav className={styles.nav} aria-label="Staff">
       <details className={styles.mobileNav} ref={mobileMenu}>
-        <summary><Menu aria-hidden="true" size={18} /> Menu <span>{currentLabel}</span></summary>
+        <summary ref={summaryRef}><Menu aria-hidden="true" size={18} /> Menu <span>{currentLabel}</span></summary>
         <ul className={styles.mobileNavList}>
           {items.map((item) => (
             <li key={item.href}>
@@ -60,6 +83,31 @@ export function StaffNav({ items }: { items: { href: string; label: string }[] }
       })}
       </div>
     </nav>
+  );
+}
+
+export function RefreshOverviewButton({ updatedLabel }: { updatedLabel: string }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <div className={styles.refreshGroup}>
+      <span className={styles.updatedTime}>Updated {updatedLabel}</span>
+      <button
+        type="button"
+        className={styles.refreshButton}
+        disabled={pending}
+        aria-busy={pending || undefined}
+        onClick={() => {
+          startTransition(() => {
+            router.refresh();
+            announceStaff("Overview figures refreshed.");
+          });
+        }}
+      >
+        <RefreshCw size={15} aria-hidden="true" className={pending ? styles.spin : undefined} />
+        {pending ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
   );
 }
 
