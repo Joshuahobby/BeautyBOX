@@ -120,9 +120,9 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 6 December 2026
+## Where Phase 1 stands — 7 December 2026
 
-The side-cart Remove control is aligned with each item's quantity controls in a layout fix awaiting deployment.
+The side-cart line layout places the line total beside the product title and the Remove action beside the quantity stepper on the same row (branch `fix/side-cart-remove-placement` on `b298f50`).
 
 Cart fix based on `4888f4c`, pending deployment: the side cart removes an individual product using the removal endpoint, including when decreasing its last unit, and displays a Remove action. Both cart views explain when the available stock or 99-item limit has been reached. Cart edits are disabled while another line change is saving. The local browser regression could not run without the test database. See TEST-EVIDENCE.md.
 

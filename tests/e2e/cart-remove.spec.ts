@@ -3,6 +3,7 @@ import {
   addSimpleToCart,
   addShadeToCart,
   checkoutToPayment,
+  expectNoHorizontalScroll,
   pay,
 } from "./helpers";
 
@@ -28,7 +29,30 @@ test("side cart removes one product and keeps the others", async ({ page }) => {
   await addShadeToCart(page, "lip-hue", "Brownie", 2);
   await page.getByRole("button", { name: /^Cart / }).filter({ visible: true }).click();
   const panel = page.getByRole("dialog", { name: /Your cart/ }).filter({ visible: true });
-  await panel.getByRole("button", { name: "Remove Makeup Bag from cart" }).click();
+  const qtyBox = await panel
+    .getByRole("group", { name: "Quantity of Makeup Bag" })
+    .filter({ visible: true })
+    .boundingBox();
+  const removeBtn = panel
+    .getByRole("button", { name: "Remove Makeup Bag from cart" })
+    .filter({ visible: true });
+  const removeBox = await removeBtn.boundingBox();
+  const panelBox = await panel.boundingBox();
+  expect(qtyBox).not.toBeNull();
+  expect(removeBox).not.toBeNull();
+  expect(panelBox).not.toBeNull();
+  expect(removeBox!.height).toBeGreaterThanOrEqual(44);
+  expect(
+    Math.abs(
+      removeBox!.y + removeBox!.height / 2 - (qtyBox!.y + qtyBox!.height / 2),
+    ),
+  ).toBeLessThanOrEqual(6);
+  expect(removeBox!.x).toBeGreaterThanOrEqual(qtyBox!.x + qtyBox!.width);
+  expect(removeBox!.x + removeBox!.width).toBeLessThanOrEqual(
+    panelBox!.x + panelBox!.width,
+  );
+  await expectNoHorizontalScroll(page);
+  await removeBtn.click();
   await expect(panel.getByRole("link", { name: "Makeup Bag" })).toHaveCount(0);
   await expect(panel.getByRole("link", { name: "Lip Hue" })).toBeVisible();
   await panel.getByRole("button", { name: "Remove one Lip Hue" }).click();
@@ -119,4 +143,45 @@ test("remove and clear stay disabled while a fake-provider payment is unresolved
       exact: true,
     }),
   ).toBeDisabled();
+});
+
+test("side cart Remove stays beside quantity stepper at 320 px", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  await addSimpleToCart(page, "makeup-bag");
+  await addShadeToCart(page, "lip-hue", "Brownie", 2);
+  await page
+    .getByRole("button", { name: /^Cart / })
+    .filter({ visible: true })
+    .click();
+  const panel = page
+    .getByRole("dialog", { name: /Your cart/ })
+    .filter({ visible: true });
+  await expect(panel).toBeVisible();
+  const panelBox = await panel.boundingBox();
+  expect(panelBox).not.toBeNull();
+  for (const title of ["Makeup Bag", "Lip Hue"]) {
+    const qtyBox = await panel
+      .getByRole("group", { name: `Quantity of ${title}` })
+      .filter({ visible: true })
+      .boundingBox();
+    const removeBox = await panel
+      .getByRole("button", { name: `Remove ${title} from cart` })
+      .filter({ visible: true })
+      .boundingBox();
+    expect(qtyBox).not.toBeNull();
+    expect(removeBox).not.toBeNull();
+    expect(removeBox!.height).toBeGreaterThanOrEqual(44);
+    expect(
+      Math.abs(
+        removeBox!.y + removeBox!.height / 2 - (qtyBox!.y + qtyBox!.height / 2),
+      ),
+    ).toBeLessThanOrEqual(6);
+    expect(removeBox!.x).toBeGreaterThanOrEqual(qtyBox!.x + qtyBox!.width);
+    expect(removeBox!.x + removeBox!.width).toBeLessThanOrEqual(
+      panelBox!.x + panelBox!.width,
+    );
+  }
+  await expectNoHorizontalScroll(page);
 });

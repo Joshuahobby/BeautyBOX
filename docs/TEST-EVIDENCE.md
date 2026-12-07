@@ -1,5 +1,9 @@
 # Test evidence
 
+## Side-cart Remove placement — 7 December 2026
+
+Source: `b298f5008bc5f2b4e3c52268ecc68d7aa9fd8127` plus the side-cart layout change (local checks were run on the combined working tree with separate uncommitted product-page work before isolating this branch; CI runs on the isolated PR). `npm run verify --engine-strict=false` passed (design tokens, contract v1.2, 64/192 responsive-image hashes, `next typegen` and `tsc --noEmit`, ESLint with 0 errors or warnings, and all 314 unit tests across 41 files). `npx playwright test tests/e2e/cart-remove.spec.ts tests/e2e/clear-cart.spec.ts --project=chromium` passed all 12 Chromium tests against a local `.next-e2e` production build and local PostgreSQL with synthetic data, including 360 px and 320 px layout checks confirming the `Remove` button sits beside the quantity stepper on the same row with at least 44 px height and 0 px horizontal overflow. Local Chromium screenshots with synthetic data (`Lip Hue` shade `Brownie` quantity 2 and `Makeup Bag` quantity 1) were inspected at 360×780, 390×844 and 1440×900 (all 0 px horizontal overflow). `git diff --check` passed. Not run locally: physical-device checks, manual screen-reader checks, real catalogue photography, the full integration and full browser suites, and staging checks.
+
 ## Side-cart Remove alignment — 6 December 2026
 
 Source: `09061b5615ef72bd5c27e96a75b64802c5bc2d7a` plus the alignment change and separate local product-page work. `npx playwright test tests/e2e/cart-remove.spec.ts --project=chromium` passed all 5 tests at 360 px with synthetic data. `git diff --check` passed. The layout was not visually checked in a browser or on a physical device; screen-reader and full-suite checks were not run. No deployment was made for this change.

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Trash2 } from "lucide-react";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { CartProductImage } from "@/components/cart/CartProductImage";
@@ -179,13 +180,18 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                       <CartProductImage line={line} />
                     </span>
                     <div className={styles.lineBody}>
-                      <Link
-                        href={`/products/${line.productSlug}`}
-                        onClick={onClose}
-                        className={styles.lineTitle}
-                      >
-                        {line.title}
-                      </Link>
+                      <div className={styles.lineHead}>
+                        <Link
+                          href={`/products/${line.productSlug}`}
+                          onClick={onClose}
+                          className={styles.lineTitle}
+                        >
+                          {line.title}
+                        </Link>
+                        <span className={styles.lineTotal + " tabular"}>
+                          {formatRwf(line.lineTotalRwf)}
+                        </span>
+                      </div>
                       <span className={styles.lineDetail}>
                         {detailOf(line)}
                       </span>
@@ -229,20 +235,18 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                             +
                           </button>
                         </div>
-                        <span className={styles.lineTotal + " tabular"}>
-                          {formatRwf(line.lineTotalRwf)}
-                        </span>
+                        <button
+                          type="button"
+                          className={styles.remove}
+                          aria-label={`Remove ${line.title} from cart`}
+                          disabled={busyLine !== null || cart.paymentPending}
+                          onClick={() => void change(line, 0)}
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                          <span>Remove</span>
+                        </button>
                       </div>
                       {limitMessage ? <p className={styles.lineIssue} role="status">{limitMessage}</p> : null}
-                      <button
-                        type="button"
-                        className={styles.remove}
-                        aria-label={`Remove ${line.title} from cart`}
-                        disabled={busyLine !== null || cart.paymentPending}
-                        onClick={() => void change(line, 0)}
-                      >
-                        Remove
-                      </button>
                     </div>
                   </li>
                 );
