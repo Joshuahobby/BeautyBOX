@@ -41,6 +41,9 @@ export function Gifts({
 }) {
   const byId = (id: string) => items.find((i) => i.id === id);
   const listOf = (ids: string[]) => ids.map(byId).filter((x): x is MarketItem => Boolean(x));
+  const hasBoxes = BOXES.some((b) => listOf(b.ids).length === b.ids.length);
+  const hasGuides = GUIDES.some((g) => listOf(g.ids).length > 0);
+  if (!items.length) return null;
   return (
     <section id="mk-gifts" className={styles.section} aria-labelledby="mk-gifts-t">
       <div className={styles.giftBand}>
@@ -52,14 +55,16 @@ export function Gifts({
             {state.inSeason ? "The Season to Glow" : "Gifts they’ll actually use"}
           </h2>
           <p className={styles.giftLead}>
-            {state.inSeason
-              ? "Give beauty. Gift confidence. Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."
-              : "Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."}
+            {hasBoxes
+              ? state.inSeason
+                ? "Give beauty. Gift confidence. Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."
+                : "Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."
+              : "Pick a budget and fill your own BeautyBOX with up to 6 products from our shelf."}
           </p>
           <nav aria-label="Gift shop" className={styles.giftNav}>
-            <a href="#mk-boxes">Gift boxes</a>
+            {hasBoxes ? <a href="#mk-boxes">Gift boxes</a> : null}
             <a href="#mk-build">Build your own</a>
-            <a href="#mk-guides">Gift guides</a>
+            {hasGuides ? <a href="#mk-guides">Gift guides</a> : <a href="#mk-bundles">Bundle &amp; save</a>}
           </nav>
         </div>
         <img
@@ -71,9 +76,9 @@ export function Gifts({
           loading="lazy"
         />
       </div>
-      <Boxes listOf={listOf} state={state} />
+      {hasBoxes ? <Boxes listOf={listOf} state={state} /> : null}
       <Builder items={items} state={state} listOf={listOf} budget={budget} setBudget={setBudget} exampleTick={exampleTick} />
-      <Guides items={items} state={state} listOf={listOf} guide={guide} setGuide={setGuide} />
+      {hasGuides ? <Guides items={items} state={state} listOf={listOf} guide={guide} setGuide={setGuide} /> : null}
     </section>
   );
 }
@@ -149,13 +154,30 @@ function Builder({
   const [build, setBuild] = useState<string[]>([]);
   const [done, setDone] = useState(false);
   const [allPicks, setAllPicks] = useState(false);
+  const seededPicks = listOf(BUILD_IDS);
+  const picks = seededPicks.length > 0 ? seededPicks : items.slice(0, 20);
+  const exampleFor = (targetBudget: number): string[] => {
+    const preset = listOf(EXAMPLES[targetBudget] ?? []);
+    if (preset.length > 0) return preset.map((p) => p.id);
+    const chosen: string[] = [];
+    let spent = 0;
+    for (const p of picks) {
+      if (chosen.length >= 4) break;
+      const price = offerPrice(state, p);
+      if (spent + price <= targetBudget) {
+        chosen.push(p.id);
+        spent += price;
+      }
+    }
+    return chosen;
+  };
   // "What RWF 50,000 gets you" from the Gifts menu fills the box with the example.
   useEffect(() => {
     if (!exampleTick) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled) return;
-      setBuild(listOf(EXAMPLES[budget] ?? []).map((p) => p.id));
+      setBuild(exampleFor(budget));
       setDone(false);
     });
     return () => {
@@ -163,7 +185,6 @@ function Builder({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exampleTick]);
-  const picks = listOf(BUILD_IDS);
   const inBox = listOf(build);
   const total = inBox.reduce((a, p) => a + offerPrice(state, p), 0);
   const full = build.length >= BUILD_MAX;
@@ -315,7 +336,7 @@ function Builder({
             <button
               type="button"
               onClick={() => {
-                setBuild(listOf(EXAMPLES[budget] ?? []).map((p) => p.id));
+                setBuild(exampleFor(budget));
                 setDone(false);
               }}
             >

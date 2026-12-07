@@ -34,6 +34,69 @@ export function swatchToneFor(label: string): string {
   return "nude";
 }
 
+export function ProductPrice({
+  product,
+  variantId,
+}: {
+  product: PublicProduct;
+  variantId: string | null;
+}) {
+  const variant = product.variants.find((v) => v.id === variantId) ?? null;
+  const activePriceRwf =
+    variant?.priceRwf ?? Math.min(...product.variants.map((v) => v.priceRwf));
+  const regularPriceRwf =
+    variant?.regularPriceRwf ??
+    (variant
+      ? null
+      : product.offer
+        ? Math.min(
+            ...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf),
+          )
+        : null);
+  const savingsRwf =
+    regularPriceRwf && regularPriceRwf > activePriceRwf
+      ? regularPriceRwf - activePriceRwf
+      : 0;
+  return (
+    <div className={styles.priceSummary}>
+      <div className={styles.priceBlock}>
+        <div className={styles.priceMain}>
+          {product.offer ? (
+            <OfferTag percent={product.offer.percentOff} />
+          ) : null}
+          {!variant &&
+          new Set(product.variants.map((v) => v.priceRwf)).size > 1 ? (
+            <span className="label-text">From </span>
+          ) : null}
+          <span className={styles.price}>
+            <Money amount={activePriceRwf} />
+          </span>
+          {regularPriceRwf ? <WasPrice amount={regularPriceRwf} /> : null}
+          {savingsRwf > 0 ? (
+            <span className={styles.saveBadge}>
+              Save {formatRwf(savingsRwf)}
+            </span>
+          ) : null}
+        </div>
+        <span className={styles.momoMeta}>MTN MoMo · Airtel Money</span>
+      </div>
+      {product.offer ? (
+        <p className="label-text">
+          {product.offer.campaign}: {product.offer.percentOff}% off until{" "}
+          {new Intl.DateTimeFormat("en-GB", {
+            timeZone: "Africa/Kigali",
+            day: "numeric",
+            month: "long",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(new Date(product.offer.endsAt))}
+          .
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Variant + quantity + add + express buy-now + WhatsApp share (U03/U03V, DR-087, DR-088).
  * Add and Buy Now stay disabled with an explanation until a valid option is chosen;
@@ -83,20 +146,6 @@ export function ProductPurchase({
 
   const activePriceRwf =
     variant?.priceRwf ?? Math.min(...product.variants.map((v) => v.priceRwf));
-  const regularPriceRwf =
-    variant?.regularPriceRwf ??
-    (variant
-      ? null
-      : product.offer
-        ? Math.min(
-            ...product.variants.map((v) => v.regularPriceRwf ?? v.priceRwf),
-          )
-        : null);
-  const savingsRwf =
-    regularPriceRwf && regularPriceRwf > activePriceRwf
-      ? regularPriceRwf - activePriceRwf
-      : 0;
-
   function selectVariant(id: string) {
     const chosen = product.variants.find((v) => v.id === id);
     runViewTransition(() => {
@@ -224,42 +273,6 @@ export function ProductPurchase({
 
   return (
     <div id="pdp-buy-box" className={styles.purchaseStack}>
-      <div className={styles.priceBlock}>
-        <div className={styles.priceMain}>
-          {product.offer ? (
-            <OfferTag percent={product.offer.percentOff} />
-          ) : null}
-          {!variant &&
-          new Set(product.variants.map((v) => v.priceRwf)).size > 1 ? (
-            <span className="label-text">From </span>
-          ) : null}
-          <span className={styles.price}>
-            <Money amount={activePriceRwf} />
-          </span>
-          {regularPriceRwf ? <WasPrice amount={regularPriceRwf} /> : null}
-          {savingsRwf > 0 ? (
-            <span className={styles.saveBadge}>
-              Save {formatRwf(savingsRwf)}
-            </span>
-          ) : null}
-        </div>
-        <span className={styles.momoMeta}>MTN MoMo · Airtel Money</span>
-      </div>
-
-      {product.offer ? (
-        <p className="label-text">
-          {product.offer.campaign}: {product.offer.percentOff}% off until{" "}
-          {new Intl.DateTimeFormat("en-GB", {
-            timeZone: "Africa/Kigali",
-            day: "numeric",
-            month: "long",
-            hour: "2-digit",
-            minute: "2-digit",
-          }).format(new Date(product.offer.endsAt))}
-          .
-        </p>
-      ) : null}
-
       {!single ? (
         <div className={styles.optionSection}>
           <div className={styles.optionHeader}>
@@ -350,6 +363,7 @@ export function ProductPurchase({
           <button
             ref={trigger}
             type="button"
+            data-purchase-choice
             className={styles.chooseButton}
             aria-haspopup="dialog"
             aria-expanded={choosing}
@@ -432,6 +446,7 @@ export function ProductPurchase({
           <div className={styles.addCtaWrap}>
             <Button
               full
+              data-purchase-add
               onClick={() => void add()}
               busy={busy}
               busyLabel={messages.product.adding}
@@ -461,68 +476,64 @@ export function ProductPurchase({
           </p>
         ) : null}
 
-        {expressRecovery ? (
-          <ButtonLink href="/cart" full>
-            Review cart and continue
-          </ButtonLink>
-        ) : (
+        <div className={styles.expressRow}>
+          {expressRecovery ? (
+            <ButtonLink href="/cart" full>
+              Review cart and continue
+            </ButtonLink>
+          ) : (
+            <button
+              type="button"
+              className={styles.expressButton}
+              disabled={missingChoice || !quantityValid || busy || expressBusy}
+              aria-busy={expressBusy || undefined}
+              aria-describedby={missingChoice ? `${groupId}-why` : undefined}
+              onClick={() => void buyNowExpress()}
+            >
+              {expressBusy ? (
+                <>
+                  <Loader2
+                    size={18}
+                    className={styles.spinner}
+                    aria-hidden="true"
+                  />
+                  <span>Opening checkout…</span>
+                </>
+              ) : (
+                <span>Buy Now</span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            className={styles.expressButton}
-            disabled={missingChoice || !quantityValid || busy || expressBusy}
-            aria-busy={expressBusy || undefined}
-            aria-describedby={missingChoice ? `${groupId}-why` : undefined}
-            onClick={() => void buyNowExpress()}
+            className={styles.whatsappButton}
+            aria-label="Share on WhatsApp"
+            title="Share on WhatsApp"
+            onClick={shareOnWhatsApp}
           >
-            {expressBusy ? (
-              <>
-                <Loader2
-                  size={18}
-                  className={styles.spinner}
-                  aria-hidden="true"
-                />
-                <span>Opening checkout…</span>
-              </>
-            ) : (
-              <>
-                <span>Buy now with MoMo / Airtel</span>
-                {quantityValid ? (
-                  <span className={styles.expressAmount}>
-                    · {formatRwf(activePriceRwf * quantity)}
-                  </span>
-                ) : null}
-              </>
-            )}
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+              <path d="M8.8 8.5c.2-.3.5-.4.8-.4h.5l1 2-1 .8c.5 1.1 1.3 1.9 2.4 2.4l.8-1 2 1v.5c0 .3-.1.6-.4.8-.5.4-1.2.5-1.8.3-2.5-.8-4.4-2.7-5.2-5.2-.2-.5-.1-1.2.3-1.7Z" />
+            </svg>
           </button>
-        )}
+        </div>
 
         {cart && cart.lines.length > 0 && !expressRecovery ? (
           <p className="label-text muted">
-            Buy now includes the items already in your cart. Delivery is added
-            at checkout.
+            Buy now includes your cart. Delivery is added at checkout.
           </p>
         ) : null}
-
-        <button
-          type="button"
-          className={styles.whatsappButton}
-          onClick={shareOnWhatsApp}
-        >
-          <svg
-            aria-hidden="true"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-          </svg>
-          <span>Share on WhatsApp</span>
-        </button>
       </div>
 
       {error ? <Notice tone="danger" title={error} role="alert" /> : null}

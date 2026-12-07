@@ -29,19 +29,22 @@ async function loadRelatedProducts(
   const inCategory = await listProducts({
     category: product.categorySlug,
     availableOnly: true,
-    limit: 5,
+    limit: 9,
   });
   const items = inCategory.items.filter((item) => item.id !== product.id);
-  if (items.length >= 4) return items.slice(0, 4);
+  if (items.length >= 8) return items.slice(0, 8);
 
-  const fallback = await listProducts({ availableOnly: true, limit: 8 });
+  const fallback = await listProducts({ availableOnly: true, limit: 17 });
   for (const candidate of fallback.items) {
-    if (candidate.id !== product.id && !items.some((x) => x.id === candidate.id)) {
+    if (
+      candidate.id !== product.id &&
+      !items.some((x) => x.id === candidate.id)
+    ) {
       items.push(candidate);
-      if (items.length >= 4) break;
+      if (items.length >= 8) break;
     }
   }
-  return items.slice(0, 4);
+  return items.slice(0, 8);
 }
 
 // U03 / U03V / U04. Drafts and archived products 404 (CAT-01). No reviews, urgency or

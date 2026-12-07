@@ -3,11 +3,11 @@
 // Department links go to the real shop pages; homepage-only views ("New in", "Made in
 // Rwanda", collections, offers, gifts) link to the homepage section that shows them.
 import {
+  activeDepartments,
   BOXES,
   CAMPAIGNS,
   CAMP_ORDER,
   COLLECTIONS,
-  DEPARTMENTS,
   FEST,
   GUIDES,
   POW,
@@ -108,40 +108,53 @@ export function buildNav(items: MarketItem[], state: CampaignState): MarketNav {
     },
   });
 
+  const depts = activeDepartments(items);
+  const hasLocal = items.some((i) => i.local);
+  const hasMen = items.some((i) => (COLLECTIONS.men.ids as readonly string[]).includes(i.id));
+  const hasPro = items.some((i) => (COLLECTIONS.pro.ids as readonly string[]).includes(i.id));
+  const hasBraids = items.some((i) => i.id === "braidhair");
+  const validBoxes = BOXES.filter((b) => b.ids.every((id) => Boolean(byId(id))));
+  const validGuides = GUIDES.filter((g) => g.ids.some((id) => Boolean(byId(id))));
+
   // Gifts
-  entries.push({
-    id: "gifts",
-    label: "Gifts",
-    href: "/#mk-gifts",
-    cols: {
-      h1: "Gift boxes",
-      h2: "Gift guides",
-      h3: "By budget",
-      col1: [
-        ...BOXES.map((b) => ({ label: b.name, href: "/#mk-boxes", note: b.ids.length + " products" })),
-        { label: "Build your own BeautyBOX", href: "/#mk-build", strong: true },
-      ],
-      col2: GUIDES.filter((g) => g.id !== "u30" && g.id !== "luxe").map((g) => ({
-        label: g.label,
-        href: `/?guide=${g.id}#mk-guides`,
-      })),
-      col3: [
-        { label: "Under RWF 10,000", href: "/?guide=luxe#mk-guides" },
-        { label: "Under RWF 30,000", href: "/?guide=u30#mk-guides" },
-        { label: "What RWF 50,000 gets you", href: "/?build=50000#mk-build" },
-        { label: "Gifts for him", href: "/?guide=him#mk-guides" },
-      ],
-      feat: {
-        href: "/#mk-gifts",
-        img: FEST.gift,
-        bg: "deep",
-        kicker: state.inSeason ? "Christmas gifts" : "Gifts",
-        name: state.inSeason ? "The Season to Glow" : "Gift boxes",
-        priceText: "Boxes from RWF 20,000",
-        cta: "Shop gifts",
+  if (items.length > 0) {
+    entries.push({
+      id: "gifts",
+      label: "Gifts",
+      href: "/#mk-gifts",
+      cols: {
+        h1: validBoxes.length > 0 ? "Gift boxes" : "Custom box",
+        h2: validGuides.length > 0 ? "Gift guides" : "Bundles",
+        h3: "By budget",
+        col1: [
+          ...validBoxes.map((b) => ({ label: b.name, href: "/#mk-boxes", note: b.ids.length + " products" })),
+          { label: "Build your own BeautyBOX", href: "/#mk-build", strong: true },
+        ],
+        col2:
+          validGuides.length > 0
+            ? validGuides.filter((g) => g.id !== "u30" && g.id !== "luxe").map((g) => ({
+                label: g.label,
+                href: `/?guide=${g.id}#mk-guides`,
+              }))
+            : [{ label: "Bundle & save", href: "/#mk-bundles" }],
+        col3: [
+          ...(validGuides.some((g) => g.id === "luxe") ? [{ label: "Under RWF 10,000", href: "/?guide=luxe#mk-guides" }] : [{ label: "Under RWF 10,000", href: UNDER }]),
+          ...(validGuides.some((g) => g.id === "u30") ? [{ label: "Under RWF 30,000", href: "/?guide=u30#mk-guides" }] : [{ label: "What RWF 30,000 gets you", href: "/?build=30000#mk-build" }]),
+          { label: "What RWF 50,000 gets you", href: "/?build=50000#mk-build" },
+          ...(validGuides.some((g) => g.id === "him") ? [{ label: "Gifts for him", href: "/?guide=him#mk-guides" }] : [{ label: "What RWF 75,000 gets you", href: "/?build=75000#mk-build" }]),
+        ],
+        feat: {
+          href: "/#mk-gifts",
+          img: FEST.gift,
+          bg: "deep",
+          kicker: state.inSeason ? "Christmas gifts" : "Gifts",
+          name: state.inSeason ? "The Season to Glow" : validBoxes.length > 0 ? "Gift boxes" : "Build your own",
+          priceText: validBoxes.length > 0 ? "Boxes from RWF 20,000" : "Pick your budget",
+          cta: "Shop gifts",
+        },
       },
-    },
-  });
+    });
+  }
 
   // Shop all
   entries.push({
@@ -151,23 +164,23 @@ export function buildNav(items: MarketItem[], state: CampaignState): MarketNav {
     bold: true,
     hideMid: true,
     all: {
-      cats: DEPARTMENTS.map((d) => ({ label: d.label, img: d.img, tint: d.tint, href: shopAll(d.categorySlug) })),
+      cats: depts.map((d) => ({ label: d.label, img: d.img, tint: d.tint, href: shopAll(d.categorySlug) })),
       picks: [
         { label: "New in", href: view("new") },
         { label: "Under RWF 10,000", href: UNDER },
-        { label: "Made in Rwanda", href: view("local") },
-        { label: COLLECTIONS.men.label, href: view("men") },
-        { label: COLLECTIONS.pro.label, href: view("pro") },
+        ...(hasLocal ? [{ label: "Made in Rwanda", href: view("local") }] : []),
+        ...(hasMen ? [{ label: COLLECTIONS.men.label, href: view("men") }] : []),
+        ...(hasPro ? [{ label: COLLECTIONS.pro.label, href: view("pro") }] : []),
         { label: "Bestsellers", href: view("best") },
-        { label: "Gift boxes", href: "/#mk-boxes" },
+        ...(validBoxes.length > 0 ? [{ label: "Gift boxes", href: "/#mk-boxes" }] : [{ label: "Build your own BeautyBOX", href: "/#mk-build" }]),
         { label: "Bundle & save", href: "/#mk-bundles" },
-        { label: "Braiding hair colours", href: "/#mk-braids" },
+        ...(hasBraids ? [{ label: "Braiding hair colours", href: "/#mk-braids" }] : []),
       ],
     },
   });
 
   // Departments
-  for (const d of DEPARTMENTS) {
+  for (const d of depts) {
     const deptItems = items.filter((i) => i.dept === d.id);
     const base = shopAll(d.categorySlug);
     const types: NavRow[] = [];
@@ -215,7 +228,9 @@ export function buildNav(items: MarketItem[], state: CampaignState): MarketNav {
     });
   }
 
-  entries.push({ id: "local", label: "Made in Rwanda", href: view("local"), red: true });
+  if (hasLocal) {
+    entries.push({ id: "local", label: "Made in Rwanda", href: view("local"), red: true });
+  }
 
   return { entries, campaignTheme: state.theme };
 }

@@ -3,6 +3,7 @@ import { DeliveryPickerProvider } from "@/components/delivery/DeliveryPicker";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import theme from "@/components/market/theme.module.css";
+import { activeDepartments } from "@/content/marketplace";
 import { campaignState } from "@/lib/marketplace";
 import { buildNav, type MarketNav } from "@/lib/market-nav";
 import { messages } from "@/messages";
@@ -21,6 +22,8 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   const state = campaignState(requestNow());
   const items = await loadMarket().catch(() => []);
   const nav: MarketNav = buildNav(items, state);
+  const footerDepts = activeDepartments(items);
+  const hasLocal = items.some((i) => i.local);
   // Same rule as checkout: place search needs road routing or a Places key.
   const placeSearch =
     env.ROUTING_PROVIDER !== "bands" || Boolean(env.GOOGLE_PLACES_API_KEY);
@@ -37,7 +40,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
           <main id="main" tabIndex={-1}>
             {children}
           </main>
-          <SiteFooter />
+          <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
         </DeliveryPickerProvider>
       </CartProvider>
     </div>

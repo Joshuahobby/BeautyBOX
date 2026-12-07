@@ -1,5 +1,18 @@
 # Staging deployment on beautyboxmarket.com (DR-044)
 
+## Access wall disabled and launch cleanups on `beautyboxmarket.com` — 7 December 2026 (DR-098)
+
+On 7 December 2026, on the founder's instruction, the pre-launch wall was switched off on Vercel project `beautybox` (`prj_BkUrkPW58Ch09BXfnXdjHEN1f9M2`):
+
+- `APP_ORIGIN=https://beautyboxmarket.com`, `SITE_GATE=off`, and `HOLDING_HOSTS` + `SITE_ACCESS_CODE_HASH` removed in `.env.staging.local` and on Vercel `production`.
+- Duplicate Vercel project `app` (`prj_8fgCIM5uoLjR0kPeP86QXu5bvdcG`) deleted so only `beautybox` remains under the `beauty-box` team.
+- `www.beautyboxmarket.com` configured with a `308` permanent redirect to `https://beautyboxmarket.com`; `staging.beautyboxmarket.com` kept active without redirect per founder decision (code cleanups keep `staging.beautyboxmarket.com` non-indexed via `robots.ts` + `X-Robots-Tag` and accepted by `assertSameOrigin`).
+- Supabase Cron `beautybox-jobs-run` updated to call `https://beautyboxmarket.com/api/v1/internal/jobs/run` every minute (confirmed succeeding).
+- Hosted database `commerce.deployment_profile` set to `PRODUCTION` (`demo_data_allowed = false`), `20` remaining active demo stock lots deactivated, `8` pre-launch sandbox test orders closed out from active work queues (`3` cancelled, `5` delivered as sandbox closeouts with suppressed notifications, `1` shelf unit of `BB-HMC-0003-B3D0FFCAAFC1` restored to `3` available), verified with `0` alerts and `0` reconciliation issues.
+- External dashboard checks verified & remaining founder web-console settings:
+  - Verified read-only: Supabase Auth (`disable_signup = true`, `anonymous_users = false`, 1 active `ADMIN` with 1 verified MFA factor), Supabase Storage (`private-media` private 10 MB, `product-photos` public 5 MB WebP, `0` public policies), and `POST https://beautyboxmarket.com/api/v1/callbacks/pawapay` reachable (unsigned probe rejected `401`).
+  - Founder web-console settings to confirm: pawaPay deposit/refund callback URLs (`https://beautyboxmarket.com/api/v1/callbacks/pawapay`), Supabase Auth Redirect URLs (`https://beautyboxmarket.com/staff/reset-password`), and Vercel Hobby → Pro upgrade before commercial sales (G5).
+
 ## What is deployed — 29 November 2026
 
 PRs #18, #19, #20, #21 and #23 were merged on 29 November. After PR #21's merge (`8cf0e36`, real offers, DR-073 and DR-074) both `beautyboxmarket.com` and `staging.beautyboxmarket.com` answered with `X-Beautybox-Revision: 8cf0e36…` (checked at 16:42 UTC). PR #23 (bundles, DR-075, CC-28) was merged as `b7f7762`; both hosts now answer `X-Beautybox-Revision: b7f7762…` (verified via header check). The wall held: staging showed "Launching soon" without the access code, `/shop` on the main domain went back to the wall, the API answered 401, and `/staff/offers` went to staff sign-in. The founder confirmed on 29 November that the deployment is live on the staging site. Migration `20261130000000_offers`, the demo offers and the 57 real season offers were applied before the merge (see "Real offers on staging" below).

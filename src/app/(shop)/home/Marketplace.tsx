@@ -72,7 +72,7 @@ export function Marketplace({ items, bundles, nowMs }: { items: MarketItem[]; bu
   return (
     <div className={styles.root}>
       <Hero items={items} state={state} />
-      <Categories />
+      <Categories items={items} />
       <Deals items={items} state={state} nowMs={now} />
       <Shelf items={items} state={state} shelf={shelf} setShelf={setShelf} />
       <Gifts
@@ -85,7 +85,7 @@ export function Marketplace({ items, bundles, nowMs }: { items: MarketItem[]; bu
         exampleTick={exampleTick}
       />
       <Bundles items={items} bundles={bundles} state={state} />
-      <Collections onPick={(c: CollectionId) => view({ coll: c, showAll: true })} />
+      <Collections items={items} onPick={(c: CollectionId) => view({ coll: c, showAll: true })} />
       <FeeBand />
       <BudgetRail items={items} state={state} onSeeAll={() => view({ fUnder: true, sort: "low", showAll: true })} />
       <Braids items={items} />

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ReceiptText, ShoppingBag, Smartphone, Truck } from "lucide-react";
 import { format, messages } from "@/messages";
 import { serverEnv } from "@/server/env";
@@ -17,13 +18,14 @@ export const metadata: Metadata = { title: messages.launch.metaTitle, robots: { 
 const POINT_ICONS = { delivery: Truck, guest: ShoppingBag, momo: Smartphone, total: ReceiptText } as const;
 
 // "Launching soon" (DR-044): what visitors without the access code see, at whatever address
-// they asked for, and all the main domain shows before launch. The access link goes to the
-// shop's own address, where the code is checked.
+// they asked for, and all the main domain shows before launch. Once the production wall is off
+// (DR-098), direct bookmarks to /launching-soon go straight to the shop.
 export default async function LaunchingSoonPage() {
   const env = serverEnv();
   const requestHeaders = await headers();
   const host = normalizeHost(requestHeaders.get("host") ?? "");
   const holding = env.HOLDING_HOSTS?.split(",").some((h) => normalizeHost(h) === host) ?? false;
+  if (!holding && env.APP_ENV === "production" && env.SITE_GATE === "off") redirect("/");
   const requested = safeNextPath(requestHeaders.get("x-bb-requested-path"));
   const accessHref = holding ? `${env.APP_ORIGIN}/access` : requested === "/" ? "/access" : `/access?next=${encodeURIComponent(requested)}`;
   const contact = env.LAUNCH_LIST_CONTACT_EMAIL ?? null;

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
-import { BEST, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
+import { BEST, COLLECTIONS, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
 import { businessContact } from "@/content/beautybox";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
 import { bundleSetPrice } from "@/lib/bundle-price";
@@ -98,27 +98,34 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
   );
 }
 
-export function Collections({ onPick }: { onPick: (c: CollectionId) => void }) {
+export function Collections({ items, onPick }: { items: MarketItem[]; onPick: (c: CollectionId) => void }) {
+  const hasMen = items.some((i) => (COLLECTIONS.men.ids as readonly string[]).includes(i.id));
+  const hasPro = items.some((i) => (COLLECTIONS.pro.ids as readonly string[]).includes(i.id));
+  if (!hasMen && !hasPro) return null;
   return (
     <section className={styles.sectionL + " " + styles.collSection} aria-labelledby="mk-coll-t">
       <h2 id="mk-coll-t" className={styles.h2}>
         Collections
       </h2>
       <div className={styles.coll}>
-        <a href="#mk-shelf" className={styles.collTile + " " + styles.collMen} onClick={() => onPick("men")}>
-          <img src="/images/marketplace/p-beard.webp" alt="Beard oil" width={300} height={200} loading="lazy" />
-          <span className={styles.collText}>
-            <span className={styles.collTitle}>Men’s Grooming</span>
-            <span className={styles.collDesc}>Beard, skin and hair care →</span>
-          </span>
-        </a>
-        <a href="#mk-shelf" className={styles.collTile + " " + styles.collPro} onClick={() => onPick("pro")}>
-          <img src="/images/marketplace/p-comb.webp" alt="Detangling comb" width={300} height={200} loading="lazy" />
-          <span className={styles.collText}>
-            <span className={styles.collTitle}>Professional Essentials</span>
-            <span className={styles.collDesc}>Supplies for stylists and nail techs →</span>
-          </span>
-        </a>
+        {hasMen ? (
+          <a href="#mk-shelf" className={styles.collTile + " " + styles.collMen} onClick={() => onPick("men")}>
+            <img src="/images/marketplace/p-beard.webp" alt="Beard oil" width={300} height={200} loading="lazy" />
+            <span className={styles.collText}>
+              <span className={styles.collTitle}>Men’s Grooming</span>
+              <span className={styles.collDesc}>Beard, skin and hair care →</span>
+            </span>
+          </a>
+        ) : null}
+        {hasPro ? (
+          <a href="#mk-shelf" className={styles.collTile + " " + styles.collPro} onClick={() => onPick("pro")}>
+            <img src="/images/marketplace/p-comb.webp" alt="Detangling comb" width={300} height={200} loading="lazy" />
+            <span className={styles.collText}>
+              <span className={styles.collTitle}>Professional Essentials</span>
+              <span className={styles.collDesc}>Supplies for stylists and nail techs →</span>
+            </span>
+          </a>
+        ) : null}
       </div>
     </section>
   );
@@ -209,6 +216,7 @@ export function Braids({ items }: { items: MarketItem[] }) {
   const [length, setLength] = useState(1);
   const [added, setAdded] = useState(false);
   const hair = items.find((i) => i.id === "braidhair");
+  if (!hair) return null;
   const colour = HAIR_SHADES[shade]!;
   const len = HAIR_LENGTHS[length]!;
   const variant = hair?.variants.find((v) => v.colour === colour.name && v.length === len);
