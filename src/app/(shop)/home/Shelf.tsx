@@ -36,7 +36,7 @@ export function Categories({ items }: { items: MarketItem[] }) {
         {depts.map((d) => (
           <Link key={d.id} href={"/shop?category=" + d.categorySlug}>
             <span className={styles.catCircle + " " + theme[d.tint]}>
-              <img src={d.img} alt="" width={160} height={160} />
+              <img src={d.img} alt="" width={160} height={160} loading="lazy" decoding="async" />
             </span>
             <span className={styles.catLabel}>{d.label}</span>
           </Link>
@@ -262,7 +262,7 @@ export function Shelf({
           >
             {shown.map((p, i) => (
               <li key={p.id}>
-                <ProductTile item={p} state={state} eager={i < 6} />
+                <ProductTile item={p} state={state} eager={i < 4} />
               </li>
             ))}
           </ul>

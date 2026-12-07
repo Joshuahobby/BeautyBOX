@@ -108,6 +108,48 @@ function escapeLike(text: string) {
   return text.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
+const SEARCH_SYNONYMS: Record<string, readonly string[]> = {
+  amavuta: ["oil", "lotion", "cream", "butter", "body"],
+  huile: ["oil", "lotion", "cream", "butter", "body"],
+  isabune: ["soap", "wash", "shower", "cleanser"],
+  savon: ["soap", "wash", "shower", "cleanser"],
+  iminwa: ["lip", "lipstick"],
+  levres: ["lip", "lipstick"],
+  "lèvres": ["lip", "lipstick"],
+  "rouge a levres": ["lip", "lipstick"],
+  "rouge à lèvres": ["lip", "lipstick"],
+  isura: ["face", "skin", "facial", "cleanser", "serum"],
+  visage: ["face", "skin", "facial", "cleanser", "serum"],
+  amaso: ["eye", "liner", "mascara", "brow", "makeup"],
+  yeux: ["eye", "liner", "mascara", "brow", "makeup"],
+  maquillage: ["eye", "liner", "mascara", "brow", "makeup"],
+  imisatsi: ["hair", "braid", "shampoo", "conditioner"],
+  cheveux: ["hair", "braid", "shampoo", "conditioner"],
+  impumuro: ["fragrance", "perfume", "deodorant", "antiperspirant", "roll on"],
+  parfum: ["fragrance", "perfume", "deodorant", "antiperspirant", "roll on"],
+  deodorant: ["fragrance", "perfume", "deodorant", "antiperspirant", "roll on"],
+  "déodorant": ["fragrance", "perfume", "deodorant", "antiperspirant", "roll on"],
+  brosse: ["brush", "sponge", "tool"],
+  pinceau: ["brush", "sponge", "tool"],
+};
+
+export function searchTermsForQuery(rawQuery: string): string[] {
+  const q = rawQuery.trim().toLowerCase().slice(0, 100);
+  if (!q) return [];
+  const terms = new Set<string>([q]);
+  const direct = SEARCH_SYNONYMS[q];
+  if (direct) {
+    for (const s of direct) terms.add(s);
+  }
+  for (const word of q.split(/\s+/)) {
+    const mapped = SEARCH_SYNONYMS[word];
+    if (mapped) {
+      for (const s of mapped) terms.add(s);
+    }
+  }
+  return [...terms];
+}
+
 export async function listProducts(query: ProductQuery): Promise<{
   items: PublicProduct[];
   nextCursor: string | null;
@@ -118,6 +160,7 @@ export async function listProducts(query: ProductQuery): Promise<{
   const offset = decodeCursor(query.cursor);
   const q = query.q?.trim().toLowerCase().slice(0, 100) ?? "";
   const like = `%${escapeLike(q)}%`;
+  const terms = searchTermsForQuery(q);
 
   const where: Prisma.Sql[] = [visibleProductCondition("p")];
   if (query.standardDeliveryOnly) {
@@ -128,9 +171,13 @@ export async function listProducts(query: ProductQuery): Promise<{
          AND unsupported.parcel_class <> 'STANDARD'
     )`);
   }
-  if (q) {
-    where.push(Prisma.sql`(lower(p.title) LIKE ${like} OR lower(p.brand) LIKE ${like} OR lower(c.title) LIKE ${like}
-      OR lower(coalesce(pc.title, '')) LIKE ${like})`);
+  if (terms.length > 0) {
+    const clauses = terms.map((term) => {
+      const pattern = `%${escapeLike(term)}%`;
+      return Prisma.sql`(lower(p.title) LIKE ${pattern} OR lower(p.brand) LIKE ${pattern} OR lower(c.title) LIKE ${pattern}
+      OR lower(coalesce(pc.title, '')) LIKE ${pattern})`;
+    });
+    where.push(Prisma.sql`(${Prisma.join(clauses, " OR ")})`);
   }
   if (query.category) {
     where.push(
@@ -268,11 +315,19 @@ async function loadProducts(
       categoryTitle: p.category.title,
       description: p.description,
       packSize: p.packSize,
-      optionLabel: p.optionLabel,
+      optionLabel:
+        p.optionLabel ??
+        (p.variants.some((v) =>
+          Object.keys((v.attributes as Record<string, string>) ?? {}).some(
+            (k) => k.toLowerCase() === "shade",
+          ),
+        )
+          ? "Shade"
+          : null),
       isDemo: p.dataOrigin !== "VERIFIED",
       images: p.media
         .filter((m) => !m.variantId)
-        .map((m) => ({ url: mediaUrl(m.storageKey), alt: m.alt })),
+        .map((m) => ({ url: mediaUrl(m.storageKey), alt: m.alt.trim() || p.title })),
       offer: (() => {
         const o = offers.get(p.id);
         return o ? { percentOff: o.percentOff, campaign: o.campaign, endsAt: o.endsAt.toISOString() } : null;

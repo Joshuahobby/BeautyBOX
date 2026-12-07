@@ -450,6 +450,9 @@ export function Help() {
                   Open the private order link from your order message to see its live status. For security we don’t show
                   orders by number here.
                 </span>
+                <Link href={"/order-access?order=" + encodeURIComponent(result.order)}>
+                  Open order tracking
+                </Link>
                 <Link href="/help">Get help with an order</Link>
               </div>
             ) : null}

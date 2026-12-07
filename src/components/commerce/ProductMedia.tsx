@@ -26,7 +26,7 @@ export function ProductMedia({
       <div className={`${styles.media} ${large ? styles.mediaLarge : ""}`}>
         <img
           src={url}
-          alt={alt ?? title}
+          alt={alt?.trim() || title}
           className={styles.mediaImg}
           width={800}
           height={800}

@@ -4,7 +4,6 @@ import {
   CartButton,
   CategoriesMenu,
   CategoryRow,
-  LanguageSwitch,
   StickyHeader,
 } from "./HeaderClient";
 import { DeliverTo } from "./DeliverTo";
@@ -30,11 +29,10 @@ export function SiteHeader({
           <span className={styles.hideXs}>{topLong}</span>
           <span className={styles.showXs}>{topShort}</span>
           <nav aria-label="Utility" className={styles.utility}>
-            <Link href="/#mk-help">Track order</Link>
+            <Link href="/order-access">Track order</Link>
             <Link href="/#mk-faq" className={styles.hideXs}>
               Help
             </Link>
-            <LanguageSwitch />
           </nav>
         </div>
       </div>
@@ -71,7 +69,7 @@ export function SiteHeader({
               name="q"
               type="search"
               enterKeyHint="search"
-              placeholder="Search products and brands"
+              placeholder="Search products"
             />
             <button type="submit">Search</button>
           </form>

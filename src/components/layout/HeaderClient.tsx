@@ -51,15 +51,28 @@ export function trapFocus(
 
 /** The sticky header, with the design's shadow once the page has scrolled. */
 export function StickyHeader({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const unstuck =
+    pathname?.startsWith("/checkout") || pathname?.startsWith("/payment");
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
+    if (unstuck) return;
     const onScroll = () => setStuck(window.scrollY > 20);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, []);
+  }, [unstuck]);
   return (
-    <header className={styles.header + (stuck ? " " + styles.stuck : "")}>
+    <header
+      className={
+        styles.header +
+        (unstuck
+          ? " " + styles.headerUnstuck
+          : stuck
+            ? " " + styles.stuck
+            : "")
+      }
+    >
       {children}
     </header>
   );

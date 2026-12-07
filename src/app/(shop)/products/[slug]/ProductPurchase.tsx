@@ -13,7 +13,7 @@ import { api, ApiError } from "@/lib/api-client";
 import type { Checkout } from "@/lib/types";
 import { runViewTransition } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
-import type { PublicProduct } from "@/modules/catalog/catalog";
+import type { PublicProduct, PublicVariant } from "@/modules/catalog/catalog";
 import { formatRwf } from "@/modules/shared/money";
 import styles from "./product.module.css";
 
@@ -23,14 +23,36 @@ export function variantLabel(attributes: Record<string, string>): string {
   return Object.values(attributes).join(" / ") || "Standard";
 }
 
+export function isShadeProduct(product: {
+  optionLabel: PublicProduct["optionLabel"];
+  variants: readonly Pick<PublicVariant, "attributes">[];
+}): boolean {
+  if (product.optionLabel?.toLowerCase() === "shade") return true;
+  if (product.optionLabel) return false;
+  return product.variants.some((v) =>
+    Object.keys(v.attributes).some((k) => k.toLowerCase() === "shade"),
+  );
+}
+
 export function swatchToneFor(label: string): string {
   const lower = label.toLowerCase();
-  if (/berry|plum|burgundy|wine|royal|99j/.test(lower)) return "berry";
-  if (/coral|peach|salmon/.test(lower)) return "coral";
-  if (/rose|rosy|pink/.test(lower)) return "rose";
-  if (/honey|gold|blonde|613|27/.test(lower)) return "honey";
-  if (/espresso|black|jet|dark|1b/.test(lower)) return "espresso";
-  if (/mocha|brown|brownie|caramel|taupe|auburn/.test(lower)) return "mocha";
+  if (
+    /berry|cherry|vamp|plum|burgundy|wine|royal|ruby|crimson|vermillion|amethyst|mauve|99j/.test(
+      lower,
+    )
+  )
+    return "berry";
+  if (/coral|peach|salmon|apricot|rust/.test(lower)) return "coral";
+  if (/rose|rosy|pink|peony|strawberry|cherish|angel|sweet/.test(lower))
+    return "rose";
+  if (/honey|gold|blonde|banana|warm|amber|613|27/.test(lower)) return "honey";
+  if (/espresso|black|jet|noir|onyx|dark|1b/.test(lower)) return "espresso";
+  if (
+    /mocha|brown|brownie|coco|cocoa|chocolate|truffle|toffee|marron|caramel|taupe|auburn|deep tan|sculpt/.test(
+      lower,
+    )
+  )
+    return "mocha";
   return "nude";
 }
 
@@ -131,7 +153,7 @@ export function ProductPurchase({
   const groupId = useId();
   const [choosing, setChoosing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const isShade = product.optionLabel?.toLowerCase() === "shade";
+  const isShade = isShadeProduct(product);
 
   const variant = useMemo(
     () => product.variants.find((v) => v.id === variantId) ?? null,

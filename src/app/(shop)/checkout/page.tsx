@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { serverEnv } from "@/server/env";
 import { FAKE_SCENARIOS } from "@/adapters/payments/fake";
+import { assertSaleFlowOpen, operatingContext } from "@/modules/settings/settings";
+import { DomainError } from "@/modules/shared/errors";
 import { CheckoutFlow } from "./CheckoutFlow";
 
 export const metadata: Metadata = {
@@ -9,8 +11,19 @@ export const metadata: Metadata = {
 };
 export const dynamic = "force-dynamic";
 
-export default function CheckoutPage() {
+async function getSaleFlowClosedReason(): Promise<string | null> {
+  try {
+    const ctx = await operatingContext();
+    assertSaleFlowOpen(ctx);
+    return null;
+  } catch (e) {
+    return e instanceof DomainError ? e.message : null;
+  }
+}
+
+export default async function CheckoutPage() {
   const env = serverEnv();
+  const saleFlowClosedReason = await getSaleFlowClosedReason();
   // Simulator hints only exist where the fake payment provider is configured (never production).
   const demoScenarios =
     env.PAYMENT_PROVIDER === "fake"
@@ -31,6 +44,7 @@ export default function CheckoutPage() {
         placeSearch={
           env.ROUTING_PROVIDER !== "bands" || Boolean(env.GOOGLE_PLACES_API_KEY)
         }
+        saleFlowClosedReason={saleFlowClosedReason}
       />
     </div>
   );

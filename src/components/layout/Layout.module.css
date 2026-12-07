@@ -103,6 +103,9 @@
   border-bottom: 1px solid #eedfd8;
   transition: box-shadow 0.2s;
 }
+.headerUnstuck {
+  position: static;
+}
 .stuck {
   box-shadow: 0 6px 18px rgba(36, 18, 26, 0.1);
 }
@@ -177,8 +180,8 @@
   background: #ffffff;
   border: 1.5px solid #24121a;
   border-radius: 999px;
-  padding: 0 5px 0 18px;
-  min-height: 46px;
+  padding: 0 2px 0 18px;
+  min-height: 48px;
 }
 .search:focus-within {
   outline: 3px solid #e2614e;
@@ -208,7 +211,7 @@
   font: inherit;
   font-size: 15px;
   font-weight: 600;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 20px;
   border: 0;
   border-radius: 999px;
@@ -850,10 +853,11 @@ a.featDeep:hover {
   .search {
     order: 3;
     flex: 1 1 100%;
-    min-height: 44px;
+    min-height: 48px;
+    padding: 0 2px 0 14px;
   }
   .search button {
-    min-height: 34px;
+    min-height: 44px;
     padding: 0 14px;
   }
   .actions {
