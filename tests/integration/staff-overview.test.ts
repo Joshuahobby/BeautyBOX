@@ -4,7 +4,7 @@ import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { createOffers } from "@/modules/catalog/offers";
-import { attentionCounts, counterLanes, promotions, salesOverview, shelfLevels } from "@/modules/staff/overview";
+import { attentionCounts, counterLanes, promotionOverview, promotions, salesOverview, shelfLevels } from "@/modules/staff/overview";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { PHONES, addToCart, advanceSeconds, drainJobs, key, newCustomer, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
@@ -153,14 +153,20 @@ describe("offers and queues", () => {
       ["Offer", "Weekend glow", "20% off · 2 products", true],
       ["Offer", "Next week", "10% off · 1 product", false],
     ]);
+    const summary = await promotionOverview(now(), 1);
+    expect(summary.total).toBe(2);
+    expect(summary.items).toHaveLength(1);
   });
 
-  it("counts payment queues only for roles with finance access", async () => {
+  it("counts overdue paid orders and payment queues only for permitted roles", async () => {
+    await paidOrder(shop.cleanser.id);
+    advanceSeconds(31 * 60);
+    expect(await attentionCounts(false, now())).toMatchObject({ paidOverdue: 1, paidOverdueDemo: 1, unresolved: 0 });
     const customer = await newCustomer();
     await addToCart(customer, shop.cleanser.id, 1);
     await pay(customer, await readyCheckout(customer), { phone: PHONES.neverSettles });
     await drainJobs();
-    expect((await attentionCounts(true)).unresolved).toBe(1);
-    expect(await attentionCounts(false)).toMatchObject({ unresolved: 0, flagged: 0, openCases: 0 });
+    expect((await attentionCounts(true, now())).unresolved).toBe(1);
+    expect(await attentionCounts(false, now())).toMatchObject({ unresolved: 0, flagged: 0, openCases: 0 });
   });
 });

@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/server/db";
+import { now } from "@/modules/shared/clock";
 import { toRwf } from "@/modules/shared/money";
 import {
   LOW_STOCK_UNITS,
@@ -108,6 +109,7 @@ export async function salesOverview(period: Period, at: Date) {
 export type CounterTicket = {
   id: string;
   reference: string;
+  version: number;
   totalRwf: number;
   itemCount: number;
   items: string;
@@ -122,6 +124,7 @@ export type CounterTicket = {
 const TICKET_SELECT = {
   id: true,
   reference: true,
+  version: true,
   totalRwf: true,
   paidAt: true,
   createdAt: true,
@@ -137,11 +140,28 @@ export async function counterLanes(at: Date, perLane = 3) {
   const dayStart = kigaliDayStart(at);
   const deliveredToday = { state: "DELIVERED" as const, fulfillment: { is: { deliveredAt: { gte: dayStart } } } };
   const take = Math.min(Math.max(perLane, 1), 10);
-  const [paidCount, preparingCount, dispatchedCount, deliveredCount, paid, preparing, dispatched, delivered] = await Promise.all([
+  const [
+    paidCount,
+    preparingCount,
+    dispatchedCount,
+    deliveredCount,
+    paidDemoCount,
+    preparingDemoCount,
+    dispatchedDemoCount,
+    deliveredDemoCount,
+    paid,
+    preparing,
+    dispatched,
+    delivered,
+  ] = await Promise.all([
     db().order.count({ where: { state: "PAID" } }),
     db().order.count({ where: { state: "PREPARING" } }),
     db().order.count({ where: { state: "DISPATCHED" } }),
     db().order.count({ where: deliveredToday }),
+    db().order.count({ where: { state: "PAID", dataOrigin: { not: "VERIFIED" } } }),
+    db().order.count({ where: { state: "PREPARING", dataOrigin: { not: "VERIFIED" } } }),
+    db().order.count({ where: { state: "DISPATCHED", dataOrigin: { not: "VERIFIED" } } }),
+    db().order.count({ where: { ...deliveredToday, dataOrigin: { not: "VERIFIED" } } }),
     db().order.findMany({ where: { state: "PAID" }, orderBy: [{ paidAt: "asc" }, { id: "asc" }], take, select: TICKET_SELECT }),
     db().order.findMany({ where: { state: "PREPARING" }, orderBy: [{ paidAt: "asc" }, { id: "asc" }], take, select: TICKET_SELECT }),
     db().order.findMany({ where: { state: "DISPATCHED" }, orderBy: [{ paidAt: "asc" }, { id: "asc" }], take, select: TICKET_SELECT }),
@@ -154,6 +174,7 @@ export async function counterLanes(at: Date, perLane = 3) {
     return {
       id: o.id,
       reference: o.reference,
+      version: o.version,
       totalRwf: toRwf(o.totalRwf),
       itemCount: lines.reduce((n, l) => n + l.quantity, 0),
       items: names.length > 2 ? `${names.slice(0, 2).join(" · ")} · +${names.length - 2} more` : names.join(" · "),
@@ -165,10 +186,10 @@ export async function counterLanes(at: Date, perLane = 3) {
     };
   };
   return [
-    { key: "PAID" as const, count: paidCount, tickets: paid.map(ticket) },
-    { key: "PREPARING" as const, count: preparingCount, tickets: preparing.map(ticket) },
-    { key: "DISPATCHED" as const, count: dispatchedCount, tickets: dispatched.map(ticket) },
-    { key: "DELIVERED" as const, count: deliveredCount, tickets: delivered.map(ticket) },
+    { key: "PAID" as const, count: paidCount, demoCount: paidDemoCount, tickets: paid.map(ticket) },
+    { key: "PREPARING" as const, count: preparingCount, demoCount: preparingDemoCount, tickets: preparing.map(ticket) },
+    { key: "DISPATCHED" as const, count: dispatchedCount, demoCount: dispatchedDemoCount, tickets: dispatched.map(ticket) },
+    { key: "DELIVERED" as const, count: deliveredCount, demoCount: deliveredDemoCount, tickets: delivered.map(ticket) },
   ];
 }
 
@@ -199,10 +220,13 @@ export async function shelfLevels(options: { limit?: number; lowOnly?: boolean }
   return { items: shown.slice(0, options.limit ?? 12), total: all.length, lowCount: all.filter((i) => i.low).length, shownTotal: shown.length };
 }
 
-export type PromotionItem = { kind: "Offer" | "Bundle"; name: string; detail: string; live: boolean; startsAt: Date; endsAt: Date | null };
+export type PromotionItem = { kind: "Offer" | "Bundle"; name: string; detail: string; maxPercentOff: number; live: boolean; startsAt: Date; endsAt: Date | null };
 
-/** Offers and bundles that are live now or start within the next 7 days. */
-export async function promotions(at: Date, limit = 5): Promise<PromotionItem[]> {
+/**
+ * Offers and bundles that are live now or start within the next 7 days, together with
+ * the un-sliced total so the overview can disclose truncation and prioritize expiring promos.
+ */
+export async function promotionOverview(at: Date, limit = 5): Promise<{ items: PromotionItem[]; total: number }> {
   const horizon = new Date(at.getTime() + 7 * 24 * 3_600_000);
   const [offers, bundles] = await Promise.all([
     db().offer.findMany({
@@ -232,6 +256,7 @@ export async function promotions(at: Date, limit = 5): Promise<PromotionItem[]> 
       kind: "Offer" as const,
       name: c.name,
       detail: `${percent(c.min, c.max)} · ${c.products} ${c.products === 1 ? "product" : "products"}`,
+      maxPercentOff: c.max,
       live: c.startsAt <= at,
       startsAt: c.startsAt,
       endsAt: c.endsAt,
@@ -240,17 +265,31 @@ export async function promotions(at: Date, limit = 5): Promise<PromotionItem[]> 
       kind: "Bundle" as const,
       name: b.name,
       detail: `${b.percentOff}% off together · ${b._count.items} ${b._count.items === 1 ? "product" : "products"}`,
+      maxPercentOff: b.percentOff,
       live: b.startsAt <= at,
       startsAt: b.startsAt,
       endsAt: b.endsAt,
     })),
   ];
-  return items.sort((a, b) => Number(b.live) - Number(a.live) || a.startsAt.getTime() - b.startsAt.getTime()).slice(0, limit);
+  const sorted = items.sort((a, b) => {
+    if (a.live !== b.live) return Number(b.live) - Number(a.live);
+    // Soonest-ending or scheduled-end promos surface ahead of open-ended bundles.
+    if (a.endsAt && b.endsAt) return a.endsAt.getTime() - b.endsAt.getTime() || a.startsAt.getTime() - b.startsAt.getTime() || a.name.localeCompare(b.name);
+    if (a.endsAt || b.endsAt) return a.endsAt ? -1 : 1;
+    return a.startsAt.getTime() - b.startsAt.getTime() || a.name.localeCompare(b.name);
+  });
+  return { items: sorted.slice(0, limit), total: sorted.length };
 }
 
-/** Queues that need a decision. Payment queues are counted only for finance roles. */
-export async function attentionCounts(finance: boolean) {
-  const [cancelRequests, onHold, smsProblems, unresolved, flagged, openCases] = await Promise.all([
+/** Offers and bundles that are live now or start within the next 7 days. */
+export async function promotions(at: Date, limit = 5): Promise<PromotionItem[]> {
+  return (await promotionOverview(at, limit)).items;
+}
+
+/** Queues that need a decision, including overdue paid orders. Payment queues are counted only for finance roles. */
+export async function attentionCounts(finance: boolean, at: Date = now()) {
+  const [paidOrders, cancelRequests, onHold, smsProblems, unresolved, flagged, openCases] = await Promise.all([
+    db().order.findMany({ where: { state: "PAID" }, select: { paidAt: true, createdAt: true, dataOrigin: true } }),
     db().operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } }),
     db().order.count({ where: { state: "ON_HOLD" } }),
     db().notification.count({ where: { state: { in: ["FAILED", "UNKNOWN"] } } }),
@@ -258,5 +297,8 @@ export async function attentionCounts(finance: boolean) {
     finance ? db().paymentAttempt.count({ where: { verificationFlag: { not: null } } }) : 0,
     finance ? db().refundCase.count({ where: { state: "OPEN" } }) : 0,
   ]);
-  return { cancelRequests, onHold, smsProblems, unresolved, flagged, openCases };
+  const overdue = paidOrders.filter((o) => minutesBetween(o.paidAt ?? o.createdAt, at) >= WAITING_FLAG_MINUTES);
+  const paidOverdue = overdue.length;
+  const paidOverdueDemo = overdue.filter((o) => o.dataOrigin !== "VERIFIED").length;
+  return { paidOverdue, paidOverdueDemo, cancelRequests, onHold, smsProblems, unresolved, flagged, openCases };
 }

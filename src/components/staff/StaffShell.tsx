@@ -24,8 +24,11 @@ export function StaffShell({ staff, capabilities, children }: { staff: StaffIden
   const items = NAV.filter((n) => capabilities.includes(n.capability) || (n.href === "/staff" && capabilities.length > 0));
   return (
     <div className={styles.shell}>
+      <a href="#main" className="skip-link">
+        Skip to workspace content
+      </a>
       <header className={styles.topbar}>
-        <Link href="/staff" aria-label="BeautyBOX staff workspace">
+        <Link href="/staff" className={styles.topbarBrand} aria-label="BeautyBOX staff workspace">
           <img src={brandIcon.src} alt="" width={32} height={32} decoding="async" fetchPriority="high" />
         </Link>
         <strong>Staff workspace</strong>

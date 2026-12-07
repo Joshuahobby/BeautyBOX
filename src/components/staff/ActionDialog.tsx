@@ -38,6 +38,7 @@ export type ActionDialogProps = {
   triggerLabel: string;
   triggerVariant?: "primary" | "secondary" | "quiet" | "accent";
   triggerAriaLabel?: string;
+  triggerClassName?: string;
   title: string;
   summary: string[];
   warning?: string;
@@ -264,6 +265,7 @@ export function ActionDialog(props: ActionDialogProps) {
         <Button
           variant={props.triggerVariant ?? "secondary"}
           aria-label={props.triggerAriaLabel}
+          className={props.triggerClassName}
         >
           {props.triggerLabel}
         </Button>

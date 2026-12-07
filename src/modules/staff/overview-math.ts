@@ -9,6 +9,8 @@ export const PREVIOUS_LABEL: Record<Period, string> = { today: "yesterday", "7d"
 
 /** Low stock during the staged release (3 units per shade): 2 or fewer available. */
 export const LOW_STOCK_UNITS = 2;
+/** Target par used to fill bottle indicators on the shelf during staged release. */
+export const SHELF_PAR_UNITS = 5;
 /** A paid order waiting longer than this is flagged on the counter. */
 export const WAITING_FLAG_MINUTES = 30;
 
@@ -48,6 +50,28 @@ export function periodRange(period: Period, at: Date): PeriodRange {
 export function percentChange(current: number, previous: number): number | null {
   if (previous <= 0) return null;
   return Math.round(((current - previous) / previous) * 100);
+}
+
+export type KpiTrend =
+  | { kind: "none"; text: string }
+  | { kind: "zero"; text: string }
+  | { kind: "up" | "down"; text: string };
+
+/**
+ * Human-readable comparison for KPI cards. When current is 0 against an earlier period,
+ * avoids alarmist "-100%" pills and states the quiet period factually.
+ */
+export function kpiTrend(current: number, previous: number, vsLabel: string, previousFormatted?: string): KpiTrend {
+  const pct = percentChange(current, previous);
+  if (pct === null) return { kind: "none", text: "No earlier figures" };
+  if (current === 0) {
+    const prior = previousFormatted ?? String(previous);
+    return { kind: "zero", text: `None (${prior} ${vsLabel})` };
+  }
+  return {
+    kind: pct >= 0 ? "up" : "down",
+    text: `${pct >= 0 ? "+" : "−"}${Math.abs(pct)}% ${vsLabel}`,
+  };
 }
 
 export function bucketIndex(range: PeriodRange, at: Date): number {

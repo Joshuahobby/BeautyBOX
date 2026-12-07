@@ -124,7 +124,7 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
 
   return (
     <form className={styles.formGrid} onSubmit={save} noValidate aria-label="Settings">
-      <fieldset className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+      <fieldset id="settings-dispatch" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
         <legend className="u-w-600">Dispatch point</legend>
         <TextField id="s-origin-label" label="Name" value={f.originLabel} onChange={(e) => set("originLabel", e.target.value)} error={errors.originLabel} />
         <div className={styles.row}>
@@ -135,7 +135,7 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
         {check("originApproved", "The pin and hours were verified on site (B03/B04).")}
       </fieldset>
 
-      <fieldset className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+      <fieldset id="settings-tariff" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
         <legend className="u-w-600">Delivery tariff and area</legend>
         <div className={styles.row}>
           <TextField id="s-base" label="Base fee (RWF)" inputMode="numeric" value={f.baseRwf} onChange={(e) => set("baseRwf", e.target.value)} error={errors.baseRwf ?? errors["tariff"]} />
@@ -156,7 +156,7 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
         />
       </fieldset>
 
-      <fieldset className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+      <fieldset id="settings-parcels" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
         <legend className="u-w-600">Parcels and quotes</legend>
         <div className={styles.row}>
           <TextField id="s-items" label="Most items per delivery" inputMode="numeric" value={f.maxItems} onChange={(e) => set("maxItems", e.target.value)} error={errors.maxItems} />
@@ -165,7 +165,7 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
         </div>
       </fieldset>
 
-      <fieldset className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+      <fieldset id="settings-policies" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
         <legend className="u-w-600">Customer support and policies</legend>
         <div className={styles.row}>
           <TextField id="s-phone" label="Support phone" optional value={f.supportPhone} onChange={(e) => set("supportPhone", e.target.value)} error={errors.supportPhone} help="+2507XXXXXXXX" />
@@ -175,7 +175,7 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
         {check("policiesApproved", "Delivery, returns, terms and privacy texts are approved and published (B09).")}
       </fieldset>
 
-      <fieldset className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+      <fieldset id="settings-selling" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
         <legend className="u-w-600">Selling</legend>
         {check("checkoutEnabled", "Checkout open (untick to pause new payments)")}
         {check("livePaymentsEnabled", "Live payments (production only after every release gate passes)")}
