@@ -135,7 +135,13 @@ export function ProductPurchase({
   onVariantChange?: (id: string) => void;
 }) {
   const router = useRouter();
-  const { cart, setLine, refresh: refreshCart, announce } = useCart();
+  const {
+    cart,
+    setLine,
+    buyNow,
+    refresh: refreshCart,
+    announce,
+  } = useCart();
   const single = product.variants.length === 1;
   const [internalVariantId, setInternalVariantId] = useState<string | null>(
     single ? product.variants[0]!.id : null,
@@ -224,21 +230,17 @@ export function ProductPurchase({
     }
   }
 
+  // DR-099: Buy Now checks out only this option at the chosen quantity. The server sets
+  // the cart's other items aside and returns them after payment or on request.
   async function buyNowExpress() {
     if (!variant || !quantityValid || submittingRef.current) return;
-    if (inCart + quantity > MAX_QUANTITY) {
-      setError(
-        `You can have up to ${MAX_QUANTITY} of this item in your cart (${inCart} already added).`,
-      );
-      return;
-    }
     submittingRef.current = true;
     setExpressBusy(true);
     setAdded(false);
     setError(null);
     let itemAdded = false;
     try {
-      const updated = await setLine(variant.id, inCart + quantity);
+      const updated = await buyNow(variant.id, quantity);
       itemAdded = true;
       const needsCartReview =
         updated.paymentPending ||
@@ -262,7 +264,7 @@ export function ProductPurchase({
       if (itemAdded) {
         setExpressRecovery(true);
         setError(
-          "Your item was added, but checkout couldn’t open. Review your cart to continue.",
+          "Your item is ready in your cart, but checkout couldn’t open. Review your cart to continue.",
         );
       } else {
         setError(
@@ -551,9 +553,11 @@ export function ProductPurchase({
           </button>
         </div>
 
-        {cart && cart.lines.length > 0 && !expressRecovery ? (
+        {cart && cart.lines.some((l) => l.variantId !== variantId) &&
+        !expressRecovery ? (
           <p className="label-text muted">
-            Buy now includes your cart. Delivery is added at checkout.
+            Buy Now checks out this item only. Your other cart items are kept
+            for later.
           </p>
         ) : null}
       </div>

@@ -1,5 +1,19 @@
 # Test evidence
 
+## Buy Now set-aside carts (DR-099, CC-34) — 7 December 2026
+
+Source: `efcb9a618f694100fa10a344cdf378cc5514f755` (`main`) plus `DR-099` / `CC-34` changes prepared on branch `launch/pdp-buy-now-trust`.
+
+- **Local repository verification:**
+  - `npm run verify`: passed (exit `0` — `design:tokens:check`, `contract:check` matching OpenAPI v1.2.3 to pinned v1.1 baseline, `images:check` 64 sources / 192 variants, `next typegen && tsc --noEmit` `0` errors, `eslint .` `0` errors/`0` warnings, `43/43` unit test files, `321/321` unit tests).
+  - Updated `tests/integration/contract.test.ts` with conformance coverage for `POST /cart/buy-now` and `POST /cart/saved/restore` and updated `tests/e2e/shopping-flow-review.spec.ts` for the `DR-099` Buy Now recovery text.
+- **Hosted database migration deployment & verification (`.env.staging.local`, `aws-0-eu-west-1.pooler.supabase.com:5432`):**
+  - `npx prisma migrate deploy` (with `STAGING_OWNER_DATABASE_URL` and `sslmode=require`): applied `20261207000000_cart_parked_state` (`2026-12-07T19:15:41.123Z`) and `20261207000100_cart_one_parked_per_session` (`2026-12-07T19:15:42.274Z`).
+  - Read-only verification after migration: `commerce.CartState` enum values `["ACTIVE", "CONVERTED", "EXPIRED", "PARKED"]`, partial unique index `carts_one_parked_per_session` present (`true`), and `commerce.deployment_profile` unchanged (`environment: "PRODUCTION"`, `demo_data_allowed: false`).
+- **Live storefront check after PR #61 (`https://beautyboxmarket.com`, `X-Beautybox-Revision: efcb9a618f694100fa10a344cdf378cc5514f755`, `19:08:26 UTC`):**
+  - Read-only 360 × 740 mobile Chromium check confirmed `Track order` links to `/order-access`, `EN`/`FR` buttons hidden (`0`), search placeholder `"Search products"`, Search button height `44` px, `/products/her-majesty-chroma-beauty-lipstick` showing `5` shade swatches without `"Shared product image"` and with `alt="Chroma Beauty Lipstick"`, and `/shop?q=amavuta` returning `32` products.
+- **Not run, and why:** `npm run test:integration`, `npm run test:e2e`, and `next build` locally (local PostgreSQL cluster was not started in this step; full integration/e2e/build checks run in GitHub Actions CI on the pull request), physical-device checks, and manual screen-reader checks.
+
 ## Adversarial UX test verification & storefront fixes — 7 December 2026
 
 Source: `0a4a297d1c6fbbd1849d93c2978df8306d6175b6` (`launch/pdp-buy-now-trust`, including pre-existing uncommitted cart/buy-now and staff overview WIP).

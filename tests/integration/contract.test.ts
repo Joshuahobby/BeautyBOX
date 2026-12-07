@@ -16,8 +16,10 @@ import * as products from "@/app/api/v1/catalog/products/route";
 import * as productBySlug from "@/app/api/v1/catalog/products/[slug]/route";
 import * as sessionRoute from "@/app/api/v1/session/route";
 import * as cart from "@/app/api/v1/cart/route";
+import * as cartBuyNow from "@/app/api/v1/cart/buy-now/route";
 import * as cartLines from "@/app/api/v1/cart/lines/route";
 import * as cartLine from "@/app/api/v1/cart/lines/[variantId]/route";
+import * as cartSavedRestore from "@/app/api/v1/cart/saved/restore/route";
 import * as checkouts from "@/app/api/v1/checkouts/route";
 import * as checkout from "@/app/api/v1/checkouts/[checkoutId]/route";
 import * as quotes from "@/app/api/v1/checkouts/[checkoutId]/quotes/route";
@@ -1154,6 +1156,50 @@ describe("API contract conformance (v1.1)", () => {
     });
     expect(cleared.body.lines).toEqual([]);
     expect(cleared.body.subtotalRwf).toBe(0);
+    expectConformance();
+  });
+
+  it("buy-now and restore-saved responses conform for set-aside and restore", async () => {
+    const session = await call(sessionRoute.POST, "POST", "/session");
+    const token = (session.res as unknown as { cookies: { get(n: string): { value: string } | undefined } }).cookies.get(GUEST_COOKIE)!.value;
+    const cookies = { [GUEST_COOKIE]: token };
+    const empty = await call(cart.GET, "GET", "/cart", { cookies });
+    const withCleanser = await call(cartLines.POST, "POST", "/cart/lines", {
+      cookies,
+      body: { variantId: shop.cleanser.id, quantity: 1, expectedVersion: empty.body.version },
+    });
+    await call(cartBuyNow.POST, "POST", "/cart/buy-now", {
+      cookies,
+      status: 422,
+      body: { variantId: shop.lipBrownie.id, quantity: 1, expectedVersion: withCleanser.body.version, unknown: true },
+    });
+    await call(cartBuyNow.POST, "POST", "/cart/buy-now", {
+      cookies,
+      status: 409,
+      body: { variantId: shop.lipBrownie.id, quantity: 1, expectedVersion: empty.body.version },
+    });
+    const boughtNow = await call(cartBuyNow.POST, "POST", "/cart/buy-now", {
+      cookies,
+      body: { variantId: shop.lipBrownie.id, quantity: 1, expectedVersion: withCleanser.body.version },
+    });
+    expect(boughtNow.body.lines).toHaveLength(1);
+    expect(boughtNow.body.savedForLater).toEqual({ lineCount: 1, itemCount: 1 });
+    await call(cartSavedRestore.POST, "POST", "/cart/saved/restore", {
+      cookies,
+      status: 422,
+      body: { expectedVersion: boughtNow.body.version, unknown: true },
+    });
+    await call(cartSavedRestore.POST, "POST", "/cart/saved/restore", {
+      cookies,
+      status: 409,
+      body: { expectedVersion: withCleanser.body.version },
+    });
+    const restored = await call(cartSavedRestore.POST, "POST", "/cart/saved/restore", {
+      cookies,
+      body: { expectedVersion: boughtNow.body.version },
+    });
+    expect(restored.body.lines).toHaveLength(2);
+    expect(restored.body.savedForLater).toBeNull();
     expectConformance();
   });
 

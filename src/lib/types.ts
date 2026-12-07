@@ -33,6 +33,8 @@ export type Cart = {
   canCheckout: boolean;
   paymentPending: boolean;
   checkoutId: string | null;
+  /** DR-099: items Buy Now set aside, or null. */
+  savedForLater: { lineCount: number; itemCount: number } | null;
 };
 
 export type Recipient = { name: string; phone: string; email?: string; landmark?: string; instructions?: string };

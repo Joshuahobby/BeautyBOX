@@ -14,6 +14,7 @@ import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
+import { SavedForLater } from "@/components/cart/SavedForLater";
 import { api, ApiError } from "@/lib/api-client";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
 import { runViewTransition } from "@/lib/view-transition";
@@ -153,6 +154,7 @@ export function CartView({
           Everything on the shelf is in our Kigali shop, ready to pack.
         </p>
         <ButtonLink href="/shop">{messages.cart.shopProducts}</ButtonLink>
+        <SavedForLater />
       </div>
     );
   }
@@ -204,6 +206,8 @@ export function CartView({
           <p>{messages.cart.paymentPending}</p>
         </Notice>
       ) : null}
+
+      <SavedForLater />
 
       {cart.canCheckout && !cart.paymentPending && itemCount > 1 ? (
         <a href="#cart-summary" className={styles.summaryJump}>Review total and check out</a>

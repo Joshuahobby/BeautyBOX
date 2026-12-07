@@ -706,8 +706,95 @@ contract.paths["/delivery/check"] = {
   publication.requestBody.content["application/json"].schema.properties.state.enum = ["PUBLISHED", "DRAFT", "ARCHIVED"];
 }
 
-contract.info.version = "1.2.2";
+// CC-34 (DR-099): Buy Now checks out only the chosen option. The cart's other lines are set
+// aside for the same session and come back after payment or on request. Cart responses
+// carry a summary of what is set aside.
+schemas.Cart.properties.savedForLater = {
+  description:
+    "CC-34 addition: lines Buy Now set aside for this session (DR-099), or null when there are none.",
+  anyOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["lineCount", "itemCount"],
+      properties: {
+        lineCount: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+        itemCount: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      },
+    },
+    { type: "null" },
+  ],
+};
+schemas.Cart.required.push("savedForLater");
+{
+  const cartResponse = (description) => ({
+    200: {
+      description,
+      content: { "application/json": { schema: { $ref: "#/components/schemas/Cart" } } },
+    },
+    default: {
+      description: "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+      content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+    },
+  });
+  const versionOnly = { type: "integer", minimum: 1, maximum: 9007199254740991 };
+  contract.paths["/cart/buy-now"] = {
+    post: {
+      operationId: "buyNowCart",
+      summary: "CC-34: keep only this option in the cart for Buy Now",
+      description:
+        "Sets every other line in the active cart aside for this session and sets the chosen option to the requested quantity, after the usual availability and price checks. Set-aside lines return to the session's cart after the order is paid, or through POST /cart/saved/restore. Versioned and idempotent; fails without changes if the cart has a payment pending, the version is stale or the option is unavailable.",
+      security: [{ GuestSession: [] }],
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              required: ["variantId", "quantity", "expectedVersion"],
+              properties: {
+                variantId: { type: "string", format: "uuid" },
+                quantity: { type: "integer", minimum: 1, maximum: 99 },
+                expectedVersion: versionOnly,
+              },
+            },
+          },
+        },
+      },
+      responses: cartResponse("The cart holding only the chosen option"),
+    },
+  };
+  contract.paths["/cart/saved/restore"] = {
+    post: {
+      operationId: "restoreSavedCartLines",
+      summary: "CC-34: move set-aside lines back into the cart",
+      description:
+        "Merges the lines Buy Now set aside into the active cart (quantities add up to 99 per option; a price that changed meanwhile is shown as a change). A no-op when nothing is set aside. Versioned and idempotent; fails without changes if the cart has a payment pending or the version is stale.",
+      security: [{ GuestSession: [] }],
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              required: ["expectedVersion"],
+              properties: { expectedVersion: versionOnly },
+            },
+          },
+        },
+      },
+      responses: cartResponse("The cart with the set-aside lines moved back"),
+    },
+  };
+}
+
+contract.info.version = "1.2.3";
 contract.info.description +=
+  "\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses." +
   "\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft." +
   "\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation." +
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +

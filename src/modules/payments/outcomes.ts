@@ -278,13 +278,22 @@ async function releaseIfActive(tx: Tx, attemptId: string, orderId: string, reaso
   }
 }
 
-/** The paid cart is converted and the same guest session immediately gets a new empty cart. */
+/**
+ * The paid cart is converted and the same guest session immediately gets a cart back: the
+ * lines Buy Now set aside (DR-099) when there are any, otherwise a new empty cart.
+ */
 async function convertCartAndOpenFresh(tx: Tx, cartId: string) {
   const cart = await tx.cart.findUniqueOrThrow({ where: { id: cartId }, include: { guestSession: true } });
   await tx.$queryRaw`SELECT id FROM commerce.guest_sessions WHERE id = ${cart.guestSessionId}::uuid FOR UPDATE`;
   if (cart.state === "ACTIVE") await tx.cart.update({ where: { id: cartId }, data: { state: "CONVERTED" } });
   const active = await tx.cart.findFirst({ where: { guestSessionId: cart.guestSessionId, state: "ACTIVE" } });
-  if (!active) await tx.cart.create({ data: { guestSessionId: cart.guestSessionId, expiresAt: cart.guestSession.expiresAt } });
+  if (active) return;
+  const parked = await tx.cart.findFirst({ where: { guestSessionId: cart.guestSessionId, state: "PARKED" } });
+  if (parked) {
+    await tx.cart.update({ where: { id: parked.id }, data: { state: "ACTIVE", version: { increment: 1 } } });
+    return;
+  }
+  await tx.cart.create({ data: { guestSessionId: cart.guestSessionId, expiresAt: cart.guestSession.expiresAt } });
 }
 
 async function closeCheckout(tx: Tx, checkoutId: string, state: string) {
