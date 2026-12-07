@@ -82,9 +82,12 @@ test("mobile price precedes the image and quick purchase returns focus to the ri
       .getByRole("button", { name: "Choose your shade" })
       .filter({ visible: true }),
   ).toBeFocused();
+  // Earlier specs buy seeded shades from the shared e2e database, so pick
+  // whichever shade is still in stock instead of a fixed one.
   await page
-    .getByRole("button", { name: "Select shade Brownie" })
+    .locator('main button[aria-label^="Select shade"]:not([disabled])')
     .filter({ visible: true })
+    .first()
     .click();
   await page
     .getByRole("heading", { name: "More to explore" })
