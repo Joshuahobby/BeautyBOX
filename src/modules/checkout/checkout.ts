@@ -19,7 +19,8 @@ import type { GuestSession } from "@/modules/session/guest-session";
 export type RecipientInput = {
   name: string;
   phone: string;
-  email: string;
+  // DR-100: optional. Without one, no receipt or private link can be sent.
+  email?: string;
   landmark?: string;
   instructions?: string;
 };
@@ -272,7 +273,7 @@ const recipientEmailSchema = z.email().max(254);
 export function validateRecipient(input: RecipientInput): {
   name: string;
   phone: string;
-  email: string;
+  email: string | null;
   landmark: string | null;
   instructions: string | null;
 } {
@@ -289,13 +290,18 @@ export function validateRecipient(input: RecipientInput): {
       field: "recipient.phone",
       message: "Enter a phone number we can use for delivery.",
     });
-  // DR-059: required, because e-mail carries the order confirmation and private link.
-  const email = input.email.trim().toLowerCase();
-  if (!recipientEmailSchema.safeParse(email).success)
-    fieldErrors.push({
-      field: "recipient.email",
-      message: "Enter an e-mail address where we can send your order link.",
-    });
+  // DR-100 (supersedes DR-059(1)): e-mail is optional. A present value must still be a
+  // valid address; a blank or missing one becomes null, so no message can be sent.
+  const rawEmail = input.email?.trim().toLowerCase() ?? "";
+  let email: string | null = null;
+  if (rawEmail) {
+    if (!recipientEmailSchema.safeParse(rawEmail).success)
+      fieldErrors.push({
+        field: "recipient.email",
+        message: "Enter a valid e-mail address, or leave this blank.",
+      });
+    else email = rawEmail;
+  }
   const landmark = input.landmark?.trim() || null;
   const instructions = input.instructions?.trim() || null;
   if (landmark && landmark.length > 240)
@@ -317,6 +323,31 @@ export function validateRecipient(input: RecipientInput): {
     );
   }
   return { name, phone: phone.e164, email, landmark, instructions };
+}
+
+/**
+ * DR-100: an order snapshot needs the recipient's name, delivery phone and confirmed
+ * pin. The e-mail address is optional; without one no confirmation or private link can
+ * be sent, and the order stays reachable only from the placing browser (or a link the
+ * shopper copies from the order page while its session is live).
+ */
+export function assertSnapshotRecipientReady(checkout: {
+  recipientName: string | null;
+  recipientPhone: string | null;
+  destinationLat: unknown;
+  destinationLng: unknown;
+}): void {
+  if (
+    !checkout.recipientName ||
+    !checkout.recipientPhone ||
+    checkout.destinationLat === null ||
+    checkout.destinationLng === null
+  ) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Recipient name, delivery phone and delivery pin are required.",
+    );
+  }
 }
 
 export function validateDestination(point: PointInput): PointInput {
@@ -386,7 +417,7 @@ export async function updateCheckout(
     const unchanged =
       checkout.recipientName === recipient.name &&
       checkout.recipientPhone === recipient.phone &&
-      checkout.recipientEmail === recipient.email &&
+      (checkout.recipientEmail ?? null) === recipient.email &&
       (checkout.landmark ?? null) === recipient.landmark &&
       (checkout.instructions ?? null) === recipient.instructions &&
       checkout.destinationLat !== null &&

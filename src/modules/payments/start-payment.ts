@@ -9,7 +9,7 @@ import { maskPhone, normalizeRwandaMobile } from "@/modules/shared/phone";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { assertBasketPurchasable, evaluateBasket } from "@/modules/cart/basket";
 import { assertSaleFlowOpen, kigaliToday, operatingContext } from "@/modules/settings/settings";
-import { lockOwnCheckout } from "@/modules/checkout/checkout";
+import { assertSnapshotRecipientReady, lockOwnCheckout } from "@/modules/checkout/checkout";
 import { lockAndPlanTakes, reserveTakes } from "@/modules/inventory/stock";
 import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit } from "@/modules/audit/audit";
@@ -213,19 +213,19 @@ async function upsertOrderSnapshot(
   },
 ) {
   const { checkout, quote, ctx, basket } = input;
-  if (!checkout.recipientName || !checkout.recipientPhone || !checkout.recipientEmail || checkout.destinationLat === null || checkout.destinationLng === null) {
-    throw new DomainError("VALIDATION_ERROR", "Recipient, e-mail address and delivery pin are required.");
-  }
+  assertSnapshotRecipientReady(checkout);
   const existingRows = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM commerce.orders WHERE checkout_id = ${checkout.id}::uuid FOR UPDATE`;
+  // After assertSnapshotRecipientReady, recipientName, recipientPhone, destinationLat, destinationLng are guaranteed non-null.
+  // recipientEmail may be null (DR-100: optional).
   const snapshot = {
-    recipientName: checkout.recipientName,
-    recipientPhone: checkout.recipientPhone,
+    recipientName: checkout.recipientName!,
+    recipientPhone: checkout.recipientPhone!,
     recipientEmail: checkout.recipientEmail,
     landmark: checkout.landmark,
     instructions: checkout.instructions,
-    destinationLat: checkout.destinationLat,
-    destinationLng: checkout.destinationLng,
+    destinationLat: checkout.destinationLat!,
+    destinationLng: checkout.destinationLng!,
     originLocationId: ctx.location.id,
     originVersion: ctx.location.version,
     originLabel: ctx.location.label,

@@ -187,11 +187,12 @@ export default async function OrderPage({
                   reference: order.reference,
                 })}
           </h1>
-          <p className="tabular muted">
+          <p className={styles.referenceLine + " tabular"}>
             {format(messages.payment.orderReference, {
               reference: order.reference,
             })}
           </p>
+          <p className={styles.referenceHelp}>{messages.order.referenceSave}</p>
           {confirmed ? (
             <p className={styles.thankYou}>
               Thank you, <strong>{order.recipient.name}</strong>. We are
@@ -291,6 +292,14 @@ export default async function OrderPage({
               role="status"
             />
           )}
+
+          {order.recipient.email === undefined &&
+          (confirmed || order.state === "PREPARING" || order.state === "DISPATCHED" || order.state === "DELIVERED") ? (
+            <Notice tone="info" title={messages.order.noEmailTitle}>
+              <p>{messages.order.noEmailBody}</p>
+              <p>{messages.order.noEmailFallback}</p>
+            </Notice>
+          ) : null}
 
           {order.cancellationRequest?.state === "PENDING" ? (
             <Notice title={messages.order.cancelPending} role="status" />

@@ -41,6 +41,20 @@
   margin-top: 2px;
 }
 
+.referenceLine {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-top: 4px;
+}
+
+.referenceHelp {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-muted);
+  max-width: 52ch;
+}
+
 .statusBadge {
   align-self: flex-start;
   display: inline-flex;

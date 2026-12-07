@@ -54,7 +54,8 @@ import {
 import { DeliveryZonePicker } from "./LocationControls";
 import styles from "./checkout.module.css";
 
-// A quick browser check; the server validates the address properly (DR-059).
+// A quick browser check; the server validates the address properly (DR-059). The field
+// is optional (DR-100), so this only runs when the shopper typed something.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Problem =
@@ -566,7 +567,7 @@ export function CheckoutFlow({
         fieldId: "recipient-phone",
         message: messages.checkout.phoneInvalid,
       });
-    if (!EMAIL_PATTERN.test(email.trim()))
+    if (email.trim() && !EMAIL_PATTERN.test(email.trim()))
       issues.push({
         fieldId: "recipient-email",
         message: messages.checkout.emailInvalid,
@@ -609,7 +610,9 @@ export function CheckoutFlow({
           recipient: {
             name: name.trim(),
             phone: canonical,
-            email: email.trim().toLowerCase(),
+            // DR-100: leave the key out when blank, so the server stores no address and
+            // the contract's optional field stays absent rather than empty.
+            ...(email.trim() ? { email: email.trim().toLowerCase() } : {}),
             ...(landmark.trim() ? { landmark: landmark.trim() } : {}),
             ...(instructions.trim()
               ? { instructions: instructions.trim() }
@@ -896,6 +899,7 @@ export function CheckoutFlow({
                 type="email"
                 inputMode="email"
                 autoComplete="email"
+                optional
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
