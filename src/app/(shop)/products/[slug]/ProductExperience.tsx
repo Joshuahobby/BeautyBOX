@@ -29,6 +29,7 @@ import { format, messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
 import { formatRwf } from "@/modules/shared/money";
 import {
+  isShadeProduct,
   ProductPurchase,
   ProductPrice,
   swatchToneFor,
@@ -68,7 +69,7 @@ export function ProductExperience({
   const available = product.variants.some((v) => v.isAvailable);
   const selectedVariant =
     product.variants.find((v) => v.id === variantId) ?? null;
-  const isShade = product.optionLabel?.toLowerCase() === "shade";
+  const isShade = isShadeProduct(product);
   const selectedLabel =
     !single && selectedVariant
       ? variantLabel(selectedVariant.attributes)

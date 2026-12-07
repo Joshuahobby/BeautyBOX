@@ -118,14 +118,11 @@ export function ProductGallery({
         </div>
       </div>
 
-      {selected ? (
+      {selected && (variant?.imageUrl || fallback?.illustrative) ? (
         <p className={styles.caption}>
           {variant?.imageUrl
             ? "Image for your selected option"
-            : "Shared product image"}
-          {fallback?.illustrative && !variant?.imageUrl
-            ? " · Illustrative photography"
-            : ""}
+            : "Illustrative photography"}
         </p>
       ) : null}
     </div>

@@ -39,7 +39,12 @@ export function VariantDialog({
   const sending = useRef(false);
   const groupId = useId();
   const variant = product.variants.find((v) => v.id === draft);
-  const shade = product.optionLabel?.toLowerCase() === "shade";
+  const shade =
+    product.optionLabel?.toLowerCase() === "shade" ||
+    (!product.optionLabel &&
+      product.variants.some((v) =>
+        Object.keys(v.attributes).some((k) => k.toLowerCase() === "shade"),
+      ));
   const image = productImage(product);
   const photo = variant?.imageUrl ?? image?.url;
   async function confirmChoice() {
@@ -120,7 +125,6 @@ export function VariantDialog({
                     height={110}
                     {...responsiveImage(photo, "100px")}
                   />
-                  {!variant?.imageUrl ? <p>Shared product image</p> : null}
                 </div>
               ) : null}
               <div>

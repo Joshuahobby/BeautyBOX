@@ -120,16 +120,48 @@ function samePoint(a: Point | null, b: Point | null): boolean {
   return Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lng - b.lng) < 1e-7;
 }
 
+type CheckoutRecipientDraft = {
+  name?: string;
+  phone?: string;
+  email?: string;
+  landmark?: string;
+  instructions?: string;
+};
+
+function readCheckoutDraft(checkoutId: string): CheckoutRecipientDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(`bb_checkout_draft_v1:${checkoutId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as CheckoutRecipientDraft)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCheckoutDraft(checkoutId: string, draft: CheckoutRecipientDraft) {
+  try {
+    window.sessionStorage.setItem(
+      `bb_checkout_draft_v1:${checkoutId}`,
+      JSON.stringify(draft),
+    );
+  } catch {}
+}
+
 export function CheckoutFlow({
   demoScenarios,
   googlePlaces = false,
   bandsPricing = false,
   placeSearch = true,
+  saleFlowClosedReason = null,
 }: {
   demoScenarios: { suffix: string; label: string }[] | null;
   googlePlaces?: boolean;
   bandsPricing?: boolean;
   placeSearch?: boolean;
+  saleFlowClosedReason?: string | null;
 }) {
   const router = useRouter();
   const { cart, refresh: refreshCart } = useCart();
@@ -223,6 +255,18 @@ export function CheckoutFlow({
         setPayerPhone((p) => p || displayRwandaPhone(current.recipient!.phone));
         setLandmark(current.recipient.landmark ?? "");
         setInstructions(current.recipient.instructions ?? "");
+      } else {
+        const draft = readCheckoutDraft(current.id);
+        if (draft) {
+          if (draft.name) setName(draft.name);
+          if (draft.phone) {
+            setPhone(draft.phone);
+            setPayerPhone((p) => p || draft.phone || "");
+          }
+          if (draft.email) setEmail(draft.email);
+          if (draft.landmark) setLandmark(draft.landmark);
+          if (draft.instructions) setInstructions(draft.instructions);
+        }
       }
       if (current.destination) {
         setDestination(current.destination);
@@ -267,6 +311,17 @@ export function CheckoutFlow({
       active = false;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (!checkout) return;
+    writeCheckoutDraft(checkout.id, {
+      name,
+      phone,
+      email,
+      landmark,
+      instructions,
+    });
+  }, [checkout, name, phone, email, landmark, instructions]);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 15_000);
@@ -772,6 +827,9 @@ export function CheckoutFlow({
           {stepAnnouncement}
         </p>
         <StepProgress current={step} />
+        {saleFlowClosedReason ? (
+          <Notice tone="warning" title={saleFlowClosedReason} role="status" />
+        ) : null}
         {cart ? (
           <a className={styles.mobileSummaryLink} href="#summary-title">
             <span>

@@ -192,7 +192,7 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
   const q = v ? qty(v.id) : 0;
   return (
     <div className={styles.promo + " " + theme[pow.tint]}>
-      {pow.img ? <img className={styles.promoImg} src={pow.img} alt="" width={300} height={400} /> : null}
+      {pow.img ? <img className={styles.promoImg} src={pow.img} alt="" width={300} height={400} loading="lazy" decoding="async" /> : null}
       {pct ? <span className={styles.saleTag + " " + styles.saleTR}>{"−" + pct + "%"}</span> : null}
       <div className={styles.promoTxt}>
         <span className={styles.promoKicker}>Product of the week</span>
@@ -230,7 +230,7 @@ function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignStat
   if (state.inSeason) {
     return (
       <div className={styles.promo + " " + styles.giftPromo + " " + styles.hideSm}>
-        <img className={styles.promoImg} src={FEST.mini} alt="" width={300} height={400} />
+        <img className={styles.promoImg} src={FEST.mini} alt="" width={300} height={400} loading="lazy" decoding="async" />
         <div className={styles.promoTxt}>
           <span className={styles.promoKicker}>
             {state.id === "new-year" ? "New Year gifts" : "Christmas gifts"}
@@ -261,7 +261,7 @@ function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignStat
     <div className={styles.promo + " " + theme[best.b.tint] + " " + styles.hideSm}>
       <span className={styles.promoThumbs} aria-hidden="true">
         {best.list.map((p) =>
-          p.img ? <img key={p.id} src={p.img} alt="" className={theme[p.tint]} width={100} height={200} /> : null,
+          p.img ? <img key={p.id} src={p.img} alt="" className={theme[p.tint]} width={100} height={200} loading="lazy" decoding="async" /> : null,
         )}
       </span>
       <span className={styles.saveTag}>Save {rwf(best.sum - best.price)}</span>

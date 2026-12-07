@@ -32,7 +32,11 @@ function variantText(attributes: Record<string, string>) {
 }
 
 /** U05 / U05C / DR-087. The server cart is the truth; the UI never truncates a quantity itself. */
-export function CartView() {
+export function CartView({
+  saleFlowClosedReason = null,
+}: {
+  saleFlowClosedReason?: string | null;
+} = {}) {
   const { cart, status, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
   const promoInputId = useId();
@@ -203,6 +207,9 @@ export function CartView() {
 
       {cart.canCheckout && !cart.paymentPending && itemCount > 1 ? (
         <a href="#cart-summary" className={styles.summaryJump}>Review total and check out</a>
+      ) : null}
+      {saleFlowClosedReason ? (
+        <Notice tone="warning" title={saleFlowClosedReason} role="status" />
       ) : null}
       <div className={styles.layout}>
         <ul className={styles.lines} aria-label={messages.cart.heading}>

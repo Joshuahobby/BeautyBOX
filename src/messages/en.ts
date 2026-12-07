@@ -16,7 +16,7 @@ export const en = {
       "Demo product. Not confirmed BeautyBOX stock, price or photography.",
     draftPolicy:
       "Draft for review. This policy is not approved for publication.",
-    photoPending: "Product photo pending review",
+    photoPending: "Photo coming soon",
   },
   nav: {
     shopAll: "Shop all",
@@ -292,7 +292,7 @@ export const en = {
     recipientPhoneHelp: "Used to coordinate your delivery.",
     recipientEmail: "E-mail address",
     recipientEmailHelp:
-      "We e-mail your order confirmation and a private link to follow your order.",
+      "We e-mail your order confirmation and private tracking link here (you can also use a family member's e-mail).",
     emailInvalid: "Enter an e-mail address where we can send your order link.",
     noAccount:
       "No account needed. Your paying number can be different from your delivery number.",

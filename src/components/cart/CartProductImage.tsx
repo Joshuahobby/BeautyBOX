@@ -8,22 +8,33 @@ import type { CartLine } from "@/lib/types";
 import { ProductMedia } from "@/components/commerce/ProductMedia";
 import styles from "./CartExtras.module.css";
 
+const productCache = new Map<string, PublicProduct>();
+
 export function CartProductImage({ line }: { line: CartLine }) {
-  const [product, setProduct] = useState<PublicProduct | null>(null);
+  const [fetched, setFetched] = useState<{
+    slug: string;
+    product: PublicProduct;
+  } | null>(null);
   const unavailable = line.issues.includes("UNAVAILABLE");
   useEffect(() => {
-    if (unavailable) return;
+    if (unavailable || productCache.has(line.productSlug)) return;
     const controller = new AbortController();
     void api<PublicProduct>(
       "/catalog/products/" + encodeURIComponent(line.productSlug),
       { signal: controller.signal },
     )
       .then((p) => {
-        if (!controller.signal.aborted) setProduct(p);
+        productCache.set(line.productSlug, p);
+        if (!controller.signal.aborted) {
+          setFetched({ slug: line.productSlug, product: p });
+        }
       })
       .catch(() => {});
     return () => controller.abort();
   }, [line.productSlug, unavailable]);
+  const product =
+    productCache.get(line.productSlug) ??
+    (fetched?.slug === line.productSlug ? fetched.product : null);
   const shared = product ? productImage(product) : null;
   const variant = product?.variants.find((v) => v.id === line.variantId);
   return (
@@ -33,11 +44,7 @@ export function CartProductImage({ line }: { line: CartLine }) {
         alt={shared?.alt}
         title={line.title}
       />
-      {shared && !variant?.imageUrl ? (
-        <p>
-          Shared product image{shared.illustrative ? " · Illustration" : ""}
-        </p>
-      ) : null}
+      {shared?.illustrative && !variant?.imageUrl ? <p>Illustration</p> : null}
     </div>
   );
 }

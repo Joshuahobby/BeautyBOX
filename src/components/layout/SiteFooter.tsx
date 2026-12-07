@@ -92,7 +92,7 @@ export function SiteFooter({
           </nav>
           <nav aria-label="Help" className={styles.footNav}>
             <h2 className={styles.footH}>Help</h2>
-            <Link href="/#mk-help">Track an order</Link>
+            <Link href="/order-access">Track an order</Link>
             <Link href="/help/delivery-returns">Delivery &amp; fees</Link>
             <Link href="/?faq=returns#mk-faq">Returns</Link>
             <Link href="/help">Contact us</Link>
