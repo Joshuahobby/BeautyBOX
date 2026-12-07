@@ -352,10 +352,14 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           )}
           {order.recipient.landmark ? ` · ${order.recipient.landmark}` : ""}
         </p>
-        {order.recipient.email ? (
-          <p>
-            E-mail: <a href={`mailto:${order.recipient.email}`}>{order.recipient.email}</a>
-          </p>
+        {order.contactVisible ? (
+          order.recipient.email ? (
+            <p>
+              E-mail: <a href={`mailto:${order.recipient.email}`}>{order.recipient.email}</a>
+            </p>
+          ) : (
+            <p className="label-text muted">No e-mail address — nothing can be e-mailed for this order.</p>
+          )
         ) : null}
         {order.recipient.instructions ? <p>Instructions: {order.recipient.instructions}</p> : null}
         {order.contactVisible && order.destination ? (
@@ -658,6 +662,16 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
               <li key={`${n.event}-${n.createdAt}`}>
                 {humanize(n.event)}: {humanize(n.state)}
                 {n.lastErrorCode && n.state !== "ACCEPTED" ? ` (${humanize(n.lastErrorCode)})` : ""}
+                {n.state === "SUPPRESSED" && n.lastErrorCode === "SMS_NOT_ENABLED" ? (
+                  <span className="label-text muted">
+                    {" "}
+                    — not sent:{" "}
+                    {order.contactVisible && !order.recipient.email
+                      ? "the order has no e-mail address, and SMS is switched off"
+                      : "SMS is switched off"}
+                    .
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>

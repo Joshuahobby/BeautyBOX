@@ -154,7 +154,7 @@ export function OrderAccess({ initialOrder = "" }: { initialOrder?: string }) {
       }
 
       setAnnouncement(
-        `If order ${normalizedRef} matches that phone number, a fresh private tracking link has been sent to the order e-mail address.`,
+        `If order ${normalizedRef} matches that phone number and an e-mail address is on file, a fresh private tracking link was sent to it.`,
       );
       runViewTransition(() => {
         setState({ kind: "linkSent", reference: normalizedRef });
@@ -243,8 +243,13 @@ export function OrderAccess({ initialOrder = "" }: { initialOrder?: string }) {
         <h1 className={styles.title}>Check your e-mail</h1>
         <p className={styles.desc}>
           If order <strong className="tabular">{state.reference}</strong>{" "}
-          matches that phone number, we sent a fresh one-time tracking link to
-          the e-mail address on the order.
+          matches that phone number and an e-mail address is on file, we sent a
+          fresh one-time tracking link to it.
+        </p>
+        <p className={styles.desc}>
+          No e-mail address on the order? Open it in the browser you ordered
+          from. On another device, contact us with the order number and the
+          phone number you ordered with.
         </p>
         <p className="label-text muted">
           For your privacy, order details open only from your placing browser or
@@ -279,8 +284,9 @@ export function OrderAccess({ initialOrder = "" }: { initialOrder?: string }) {
       <h1 className={styles.title}>Where’s my order?</h1>
       <p className={styles.desc}>
         Enter your order number and the phone number on your order. On this
-        browser your live timeline opens immediately; on a new device we e-mail
-        you a fresh private tracking link.
+        browser your live timeline opens immediately; on a new device, if an
+        e-mail address is on file, we send a fresh private tracking link. Without
+        an address, contact us and our team will help.
       </p>
 
       <form className={styles.form} onSubmit={submitLookup} noValidate>
@@ -297,7 +303,7 @@ export function OrderAccess({ initialOrder = "" }: { initialOrder?: string }) {
             if (lookupAlert) setLookupAlert(null);
           }}
           error={refError}
-          help="Shown on your confirmation screen and receipt e-mail."
+          help="Shown on your confirmation screen. If you gave an e-mail address, it is also in the confirmation e-mail."
         />
 
         <TextField
@@ -334,8 +340,9 @@ export function OrderAccess({ initialOrder = "" }: { initialOrder?: string }) {
 
       <div className={styles.helpFooter}>
         <span className="label-text muted">
-          Already have a private link in your e-mail? Open it directly to view
-          live tracking.
+          Already have a private link in an e-mail from us? Open it directly to
+          view live tracking. Without an e-mail address, open the order in the
+          browser you ordered from or contact us.
         </span>
         <ButtonLink href="/help" variant="quiet">
           {messages.checkout.contactSupport}

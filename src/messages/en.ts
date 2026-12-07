@@ -292,8 +292,8 @@ export const en = {
     recipientPhoneHelp: "Used to coordinate your delivery.",
     recipientEmail: "E-mail address",
     recipientEmailHelp:
-      "We e-mail your order confirmation and private tracking link here (you can also use a family member's e-mail).",
-    emailInvalid: "Enter an e-mail address where we can send your order link.",
+      "If you give one, we send your order confirmation and a private tracking link. Without it, keep your order number and open your order in this browser; our team can also help by phone.",
+    emailInvalid: "Enter a valid e-mail address, or leave this blank.",
     noAccount:
       "No account needed. Your paying number can be different from your delivery number.",
     nameRequired: "Enter the recipient's name.",
@@ -419,6 +419,13 @@ export const en = {
   order: {
     confirmedHeading: "Your order is confirmed",
     orderHeading: "Order {reference}",
+    referenceSave:
+      "Save this order number. With the phone number you ordered with, it reopens this order on another device.",
+    noEmailTitle: "No e-mail address on this order",
+    noEmailBody:
+      "You did not give an e-mail address, so we cannot send an order confirmation or a private tracking link.",
+    noEmailFallback:
+      "Keep your order number and the phone number you ordered with. This browser keeps access to the order; to open it on another device, use “Open this order on another device” below while this page is open and copy the link. If you lose access, contact us by phone and we will help.",
     paymentConfirmed: "Payment confirmed",
     paymentReceivedAmount:
       "{amount} received. We will prepare your order for delivery.",

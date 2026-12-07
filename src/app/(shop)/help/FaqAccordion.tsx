@@ -58,7 +58,7 @@ const FAQS: FaqItem[] = [
     category: "tracking",
     question: "How do I track my order?",
     answer:
-      "After payment is verified, your order page opens right away and a private tracking link is sent to your e-mail address. You can also open Track order with your BB-XXXX-XXXX order number and phone number to view live status on this browser or get a fresh private link by e-mail.",
+      "After payment is verified, your order page opens right away. If you gave an e-mail address at checkout, a private tracking link is also sent there. You can open Track order with your BB-XXXX-XXXX order number and phone number to view live status on this browser, or get a fresh private link by e-mail if an address is on file. Without an e-mail address, keep your order number and use the browser you ordered from, or contact us and our team will help.",
     ctaHref: "/order-access",
     ctaLabel: "Track an order",
   },

@@ -119,7 +119,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       {
         heading: "Information used to handle your order",
         paragraphs: [
-          "BeautyBOX uses the information you provide to operate the shop and handle your purchases: recipient name, delivery phone and e-mail address, delivery pin and instructions, products and options, order and payment references, paying phone where needed, and support or return information you choose to provide.",
+          "BeautyBOX uses the information you provide to operate the shop and handle your purchases: recipient name, delivery phone, e-mail address if you choose to give one, delivery pin and instructions, products and options, order and payment references, paying phone where needed, and support or return information you choose to provide.",
           "A guest session connects your browser with its cart, checkout and private order access. The site uses essential session cookies for these functions only; it does not use advertising or tracking cookies. This checkout does not require a customer account. BeautyBOX never collects your mobile-money PIN.",
         ],
       },
@@ -142,7 +142,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         heading: "Who receives it",
         paragraphs: [
           "Necessary information is handled by authorized BeautyBOX staff and by providers acting for us under their data-processing terms: pawaPay and your mobile-money network (MTN or Airtel) for payment, Vercel for website hosting, Supabase for the database and photo storage, Resend for order e-mails, Google for place search and routing when enabled, and our delivery rider for fulfilment. The rider receives only what is needed to deliver, not your payment or support history.",
-          "We e-mail your order confirmation, delivery and refund updates and private order links to the address you give at checkout, through Resend. We do not use your e-mail address for marketing. Order updates are also shown on your private order page. We do not send SMS yet; this notice will name the SMS provider before any SMS is sent.",
+          "If you give an e-mail address at checkout, we e-mail your order confirmation, delivery and refund updates and private order links to it, through Resend. An e-mail address is optional: without one there is no e-mailed confirmation or private link, and you reopen the order from the browser where you placed it or with our help by phone. We do not use your e-mail address for marketing. Order updates are also shown on your private order page. We do not send SMS yet; this notice will name the SMS provider before any SMS is sent.",
           "We disclose information to public authorities only where the law requires it.",
         ],
       },

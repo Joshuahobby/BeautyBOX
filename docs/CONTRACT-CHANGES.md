@@ -155,3 +155,12 @@ Additive only:
 - `Cart.savedForLater` (`{ lineCount, itemCount }` or `null`, required on `Cart` responses) summarizes lines Buy Now set aside in the session's `PARKED` cart.
 - `POST /cart/buy-now` (`buyNowCart`, `GuestSession`, `Idempotency-Key` required) with strict JSON `{ variantId, quantity, expectedVersion }`: moves any other active cart lines into the session's `PARKED` cart, validates visibility, stock and offer price for `variantId` at `quantity` (1–99), and returns the updated `Cart` holding only the chosen option.
 - `POST /cart/saved/restore` (`restoreSavedCartLines`, `GuestSession`, `Idempotency-Key` required) with strict JSON `{ expectedVersion }`: merges lines from the session's `PARKED` cart back into the active cart (quantities capped at 99 per option, keeping each set-aside line's `seenPriceRwf`), expires the `PARKED` cart, and returns the updated `Cart`. A no-op when nothing is set aside.
+
+## CC-35 — Checkout e-mail is optional (v1.2.4, DR-100)
+
+Additive and backwards compatible: a client that still sends an e-mail address validates exactly as before.
+
+- `RecipientInput` no longer lists `email` as required, so `PATCH /checkouts/{checkoutId}` accepts a recipient with no e-mail address. An address that is sent must still be a valid e-mail address (the server trims and lower-cases it) or the request fails with 422 `VALIDATION_ERROR` on `recipient.email`.
+- `Recipient.email` stays optional in every response, as CC-22 introduced. No new method, path, status code or response field.
+- Behaviour: an order with no e-mail address receives no order-confirmation e-mail and no private tracking link by e-mail. Its buyer keeps access in the browser that placed it (or copies a one-time link from the order page), and staff can reach the buyer only by phone. SMS remains off until after launch (DR-057), so no message is sent for these orders.
+- Supersedes CC-22's statement that `email` is required when a checkout is updated; DR-100 supersedes DR-059(1).
