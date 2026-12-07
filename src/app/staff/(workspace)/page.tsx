@@ -32,7 +32,7 @@ type BlockMeta = { text: string; group: "settings" | "platform"; href?: string }
 
 const BLOCK_META: Record<string, BlockMeta> = {
   CHECKOUT_DISABLED: { text: "Checkout is paused.", group: "settings", href: "/staff/settings#settings-selling" },
-  CUSTOMER_MESSAGES_DISABLED: { text: "Order receipts are paused.", group: "settings", href: "/staff/settings#settings-selling" },
+  CUSTOMER_MESSAGES_DISABLED: { text: "Order receipts are paused. Turn on Customer messages in Staff settings.", group: "settings", href: "/staff/settings#settings-selling" },
   TARIFF_NOT_APPROVED: { text: "Delivery tariff is not approved (demo values).", group: "settings", href: "/staff/settings#settings-tariff" },
   ORIGIN_NOT_APPROVED: { text: "Dispatch pin is not approved (synthetic pin).", group: "settings", href: "/staff/settings#settings-dispatch" },
   ORIGIN_INACTIVE: { text: "Dispatch location is inactive.", group: "settings", href: "/staff/settings#settings-dispatch" },

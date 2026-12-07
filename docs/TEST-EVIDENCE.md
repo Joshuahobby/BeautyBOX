@@ -22,6 +22,7 @@ Source: `0a4a297` (`origin/main`) on isolated branch `fix/staff-dashboard-critiq
 - `npm run verify` (after `npm run db:generate`): passed (`design:tokens:check`, `contract:check`, `images:check`, `next typegen && tsc --noEmit` `0` errors, `eslint .` `0` errors/warnings, and `npm run test:unit` `42/42` test files / `318/318` unit tests including `tests/unit/staff-overview-math.test.ts` `10/10`).
 - `npx vitest run --project integration tests/integration/staff-overview.test.ts`: passed (`9/9` tests, including overdue paid orders and `promotionOverview`).
 - `npx playwright test tests/e2e/staff-dashboard-reference.spec.ts tests/e2e/staff-overview-mobile.spec.ts --project=chromium`: passed (`8/8` tests across `320`, `390`, `768`, `1024`, and `1440` px for `ADMIN`, `SUPPORT`, `FINANCE`, and `OPERATIONS`, including the production `next build` + `next start --port 3100` server step).
+- `npx playwright test tests/e2e/orders-staff.spec.ts --project=chromium` (after restoring exact `CUSTOMER_MESSAGES_DISABLED` warning copy): passed (`10/10` tests, including the Customer messages switch warning across `/staff` and `/staff/settings`).
 - Inspected rendered Chromium screenshots (`overview-1440.png` and `overview-390.png`): `0` px horizontal overflow, warm BeautyBOX tokens applied, full readable shelf labels with per-bottle ledges, fixed `Checkout checks` amber bar, and single-column `390` px KPIs.
 - Not run: the remaining integration and e2e test files outside the staff overview scope, physical-device checks, manual screen-reader checks, and staging deployment.
 
