@@ -1,5 +1,9 @@
 # Test evidence
 
+## Product and category management — 8 December 2026
+
+Source: `eeeeda7` plus the uncommitted changes on `feat/staff-category-management`. On the release checkout with Node 22.23.1, `npm run verify` passed (321 unit tests, typecheck, lint, token, contract and image checks), `npx vitest run --project integration tests/integration/staff-categories.test.ts` passed 3 tests, and the production-build Playwright run for category management, stock search and the confirmation SMS test passed all 4 tests, including a 390 px automated axe scan. Earlier, on base `527a3f6` with the same checkout and product-management changes, the full integration suite passed 253 with 6 external-account tests skipped. The full browser suite passed 135, skipped 11 and failed 1: the SMS test provided an email address, so the notification was sent by the email test adapter. The test now explicitly checks out without email and passed in both checkouts. The full browser and integration suites were not repeated after the test-only fix; CI runs them on the PR. Physical-device and manual screen-reader checks were not run. No hosted data, provider or deployment was changed in these checks.
+
 ## Checkout mobile steps - 8 December 2026
 
 Source: `527a3f6` plus checkout changes. `npm run verify` passed (321 unit tests, typecheck, lint, contract, tokens and image checks). `npx playwright test tests/e2e/checkout-location-picker.spec.ts --project=chromium` passed 7 tests. A related Chromium regression run passed 47 and skipped 11 cases requiring separate configurations; `npx playwright test tests/e2e/checkout-bands.spec.ts --config=playwright.bands.config.ts` passed 10. The invalid-signer configuration was not run. Targeted typecheck and ESLint passed after the disclosure-focus change. Physical-phone and manual screen-reader tests were not run because no device was available. No hosted settings or real payment were changed.

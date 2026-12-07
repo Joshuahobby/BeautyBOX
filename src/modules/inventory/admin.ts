@@ -77,11 +77,17 @@ export async function listStockLots(input: {
   limit?: number;
   cursor?: string | null;
   sku?: string;
+  search?: string;
 }) {
   const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
   const rows = await db().inventoryLot.findMany({
     where: input.sku
       ? { variant: { sku: { contains: input.sku.toUpperCase() } } }
+      : input.search
+      ? { OR: [
+          { variant: { sku: { contains: input.search, mode: "insensitive" } } },
+          { variant: { product: { title: { contains: input.search, mode: "insensitive" } } } },
+        ] }
       : undefined,
     include: LOT_INCLUDE,
     orderBy: [{ variant: { sku: "asc" } }, { id: "asc" }],

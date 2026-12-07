@@ -31,7 +31,7 @@ export async function addSimpleToCart(page: Page, slug: string) {
   await expect(page.getByText("Added to cart", { exact: true })).toBeVisible();
 }
 
-export async function checkoutToPayment(page: Page, place = "Kimironko") {
+export async function checkoutToPayment(page: Page, place = "Kimironko", options: { email?: boolean } = {}) {
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
@@ -39,11 +39,13 @@ export async function checkoutToPayment(page: Page, place = "Kimironko") {
   ).toBeVisible();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page
-    .getByText("Add email for order updates (optional)")
-    .filter({ visible: true })
-    .click();
-  await page.getByLabel("E-mail address").fill("buyer@example.com");
+  if (options.email !== false) {
+    await page
+      .getByText("Add email for order updates (optional)")
+      .filter({ visible: true })
+      .click();
+    await page.getByLabel("E-mail address").fill("buyer@example.com");
+  }
   await page
     .getByRole("button", { name: "Continue to delivery" })
     .filter({ visible: true })

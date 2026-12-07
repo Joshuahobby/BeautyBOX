@@ -51,9 +51,9 @@ async function staffPage(browser: Browser, role: "OPERATIONS" | "SUPPORT" | "FIN
   return { context, page: await context.newPage() };
 }
 
-async function buy(page: Page, slug: string): Promise<{ url: string; reference: string }> {
+async function buy(page: Page, slug: string, options: { email?: boolean } = {}): Promise<{ url: string; reference: string }> {
   await addSimpleToCart(page, slug);
-  await checkoutToPayment(page);
+  await checkoutToPayment(page, "Kimironko", options);
   await pay(page, "+250788123000");
   await expect(page).toHaveURL(/\/orders\/[0-9a-f-]{36}$/, { timeout: 90_000 });
   await expect(page.getByRole("heading", { name: "Your order is confirmed" })).toBeVisible();
@@ -63,7 +63,7 @@ async function buy(page: Page, slug: string): Promise<{ url: string; reference: 
 }
 
 test("T15: the confirmation SMS link opens the order once, on another device", async ({ page, browser, request }) => {
-  const { url, reference } = await buy(page, "detangling-comb");
+  const { url, reference } = await buy(page, "detangling-comb", { email: false });
   await runJobs(request);
 
   // A second device opens the simulated SMS inbox and follows the private link.

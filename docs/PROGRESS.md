@@ -120,9 +120,11 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 7 December 2026
+## Where Phase 1 stands — 8 December 2026
 
-Checkout changes prepared on `design/checkout-mobile-steps` from `527a3f6`: contact details, delivery and payment appear as three steps, with optional fields disclosed on request. Phone and manual screen-reader checks remain open; see TEST-EVIDENCE.md.
+Product management on `feat/staff-category-management`, based on `eeeeda7`, adds category creation, editing, visibility and parent management (DR-100), plus product-name stock search and links to product editing. Hiding categories keeps their records and requires products and visible subcategories to be moved or hidden first. Deployment is pending the PR checks. See TEST-EVIDENCE.md.
+
+Checkout changes merged in PR #64 (`eeeeda7`): contact details, delivery and payment appear as three steps, with optional fields disclosed on request. Phone and manual screen-reader checks remain open; see TEST-EVIDENCE.md.
 
 The side-cart line layout merged in PR #49 (`4533f47`), post-DR-098 storefront cleanup merged in PR #50 (`eae2d08`), the mobile quick-purchase shade fix merged in PR #51 (`0a4a297`), the staff overview dashboard critique and fixes merged in PR #60 (`142c3f3`), and the storefront adversarial UX fixes merged in PR #61 (`efcb9a6`) on 7 December 2026. Live `https://beautyboxmarket.com` answers `X-Beautybox-Revision: efcb9a618f694100fa10a344cdf378cc5514f755` (verified 7 December 2026).
 

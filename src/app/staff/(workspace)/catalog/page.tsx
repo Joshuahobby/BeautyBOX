@@ -153,6 +153,9 @@ export default async function StaffCatalogPage({
         </div>
         {canWrite ? (
           <div className={styles.row}>
+            <ButtonLink href="/staff/catalog/categories" variant="secondary">
+              Manage categories
+            </ButtonLink>
             <ButtonLink href="/staff/catalog/import" variant="secondary">
               Import products
             </ButtonLink>
