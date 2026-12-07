@@ -86,12 +86,12 @@ for (const width of WIDTHS) {
     await axe(page);
     await page.getByRole("button", { name: "Continue to checkout" }).click();
     await expect(
-      page.getByRole("heading", { name: "Where should we deliver?" }),
+      page.getByRole("heading", { name: "Your details" }),
     ).toBeVisible();
     await expectNoHorizontalScroll(page);
     await axe(page);
     // Invalid submit: error summary announces/links to the fields and focus moves to the first invalid field (DR-087).
-    await page.getByRole("button", { name: "Continue to payment" }).click();
+    await page.getByRole("button", { name: "Continue to delivery" }).click();
     await expect(
       page
         .getByRole("alert")
@@ -101,7 +101,15 @@ for (const width of WIDTHS) {
     await axe(page);
     await page.getByLabel("Recipient name").fill("Demo Recipient");
     await page.getByLabel("Delivery phone").fill("0788 555 111");
+    await page
+      .getByText("Add email for order updates (optional)")
+      .filter({ visible: true })
+      .click();
     await page.getByLabel("E-mail address").fill("buyer@example.com");
+    await page
+      .getByRole("button", { name: "Continue to delivery" })
+      .filter({ visible: true })
+      .click();
     await page.getByLabel(/Search for a place/).fill("Kicukiro");
     await page.getByRole("button", { name: /Kicukiro Centre/ }).click();
     await expect(
@@ -135,7 +143,7 @@ test("checkout reflows at 320 CSS px without horizontal scrolling", async ({
   await expectNoHorizontalScroll(page);
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
@@ -230,17 +238,15 @@ const HAVE_FUTURE_DATA = 3;
 const NETWORK_LOADING = 2;
 
 const filmState = (page: Page) =>
-  page
-    .locator("figure video")
-    .evaluate((v: HTMLVideoElement) => ({
-      playing: !v.paused,
-      muted: v.muted,
-      time: v.currentTime,
-      loaded: v.readyState,
-      network: v.networkState,
-      src: v.currentSrc,
-      poster: v.poster,
-    }));
+  page.locator("figure video").evaluate((v: HTMLVideoElement) => ({
+    playing: !v.paused,
+    muted: v.muted,
+    time: v.currentTime,
+    loaded: v.readyState,
+    network: v.networkState,
+    src: v.currentSrc,
+    poster: v.poster,
+  }));
 
 /**
  * The playback position once the film really plays (data loaded, "playing" fired): it starts on
@@ -248,19 +254,17 @@ const filmState = (page: Page) =>
  * the requested start position.
  */
 const firstPlayedSecond = (page: Page) =>
-  page
-    .locator("figure video")
-    .evaluate(
-      (v: HTMLVideoElement, ready) =>
-        !v.paused && v.readyState >= ready
-          ? v.currentTime
-          : new Promise<number>((done) =>
-              v.addEventListener("playing", () => done(v.currentTime), {
-                once: true,
-              }),
-            ),
-      HAVE_FUTURE_DATA,
-    );
+  page.locator("figure video").evaluate(
+    (v: HTMLVideoElement, ready) =>
+      !v.paused && v.readyState >= ready
+        ? v.currentTime
+        : new Promise<number>((done) =>
+            v.addEventListener("playing", () => done(v.currentTime), {
+              once: true,
+            }),
+          ),
+    HAVE_FUTURE_DATA,
+  );
 
 test("the launch film plays muted from a hashed static file and pauses on request", async ({
   page,

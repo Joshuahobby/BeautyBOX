@@ -90,7 +90,7 @@ test("a verified failure releases the way to a fresh review, never an automatic 
     ),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
 });
 
@@ -100,10 +100,14 @@ test("variant choice is required and unavailable shades cannot be chosen", async
   await page.goto("/products/lip-hue");
   // Visible elements only: streaming can briefly render a hidden duplicate (AGENTS.md).
   await expect(
-    page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true }),
+    page
+      .getByRole("button", { name: "Add to cart", exact: true })
+      .filter({ visible: true }),
   ).toBeDisabled();
   await expect(
-    page.getByText("Choose a shade before adding this item.").filter({ visible: true }),
+    page
+      .getByText("Choose a shade before adding this item.")
+      .filter({ visible: true }),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "Choose your shade", exact: true })
@@ -159,7 +163,15 @@ test("an unsupported destination blocks payment with a clear recovery path", asy
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await page.getByLabel(/Search for a place/).fill("Musanze");
   await page.getByRole("button", { name: /Musanze/ }).click();
   await page.getByRole("button", { name: "Continue to payment" }).click();

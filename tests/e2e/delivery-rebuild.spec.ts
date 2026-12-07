@@ -7,14 +7,25 @@ async function startDelivery(page: import("@playwright/test").Page) {
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   const heading = page.getByRole("heading", {
-    name: "Where should we deliver?",
+    name: "Your details",
   });
   await expect(heading).toBeVisible();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   const [titleBox, headerBox] = await Promise.all([
-    heading.boundingBox(),
+    page
+      .getByRole("heading", { name: "Where should we deliver?" })
+      .filter({ visible: true })
+      .boundingBox(),
     page.locator("header").boundingBox(),
   ]);
   expect(titleBox!.y).toBeGreaterThanOrEqual(

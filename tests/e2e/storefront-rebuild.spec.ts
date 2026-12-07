@@ -242,6 +242,6 @@ test("a special-delivery basket explains the block and recovers when the item is
   ).toBeEnabled();
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
 });

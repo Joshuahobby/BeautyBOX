@@ -113,6 +113,17 @@ test("current location is checked, saved and carried into checkout with its fee"
   // Checkout starts from the saved pin, not an empty location.
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
+  await page.getByLabel("Recipient name").fill("Test Recipient");
+  await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
+  await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
@@ -123,9 +134,6 @@ test("current location is checked, saved and carried into checkout with its fee"
       )
       .filter({ visible: true }),
   ).toBeVisible();
-  await page.getByLabel("Recipient name").fill("Test Recipient");
-  await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page.getByLabel("E-mail address").fill("buyer@example.com");
   const saved = page.waitForRequest(
     (request) =>
       request.method() === "PATCH" &&
@@ -281,6 +289,17 @@ test("checkout starts from a saved area and follows a header change", async ({
 
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
+  await page.getByLabel("Recipient name").fill("Test Recipient");
+  await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
+  await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
@@ -302,9 +321,6 @@ test("checkout starts from a saved area and follows a header change", async ({
   ).toHaveAttribute("aria-pressed", "true");
   await expect(deliverTo(page)).toHaveText(/Deliver to\s*Nyarutarama/);
 
-  await page.getByLabel("Recipient name").fill("Test Recipient");
-  await page.getByLabel("Delivery phone").fill("0788 555 111");
-  await page.getByLabel("E-mail address").fill("buyer@example.com");
   const saved = page.waitForRequest(
     (request) =>
       request.method() === "PATCH" &&

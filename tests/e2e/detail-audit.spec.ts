@@ -10,7 +10,15 @@ async function delivery(page: Page) {
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Audit Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
 }
 
 test.use({ viewport: { width: 390, height: 844 } });
@@ -41,6 +49,10 @@ test("GPS denial plus unavailable search still permits delivery by area", async 
     ),
   ).toBeVisible();
   await page.getByRole("button", { name: /^Kicukiro ·/ }).click();
+  await page
+    .getByText("Add landmark or delivery instructions (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("Landmark", { exact: false }).fill("Audit blue gate");
   await page
     .getByLabel("Delivery instructions", { exact: false })
@@ -176,8 +188,16 @@ test("editing a quoted recipient saves the new contact before payment, including
   await expect(
     page.getByRole("heading", { name: "Where should we deliver?" }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Back to details" })
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("Recipient name").fill("Updated Audit Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 222");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await page.getByRole("button", { name: "Continue to payment" }).click();
   await expect(
     page.getByRole("heading", { name: "Review and pay" }),

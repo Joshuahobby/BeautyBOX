@@ -35,11 +35,19 @@ export async function checkoutToPayment(page: Page, place = "Kimironko") {
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
   await page.getByLabel("Recipient name").fill("Demo Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await page.getByLabel(/Search for a place/).fill(place);
   await page
     .getByRole("button", { name: new RegExp(place) })
@@ -76,11 +84,17 @@ export async function adminHeader(): Promise<string> {
   const env: Record<string, string> = {};
   for (const line of fs.readFileSync(".env.test", "utf8").split(/\r?\n/)) {
     const at = line.indexOf("=");
-    if (at > 0 && !line.startsWith("#")) env[line.slice(0, at)] = line.slice(at + 1);
+    if (at > 0 && !line.startsWith("#"))
+      env[line.slice(0, at)] = line.slice(at + 1);
   }
-  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test"))
+  if (
+    env.APP_ENV !== "test" ||
+    !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test")
+  )
     throw new Error("TEST target only");
-  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
+  const client = new pg.Client({
+    connectionString: env.MIGRATION_DATABASE_URL,
+  });
   await client.connect();
   const authId = crypto.randomUUID();
   try {

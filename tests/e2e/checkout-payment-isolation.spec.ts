@@ -18,7 +18,15 @@ test("a broken payment signer cannot break delivery quotes or enable payment", a
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await page.getByLabel("Recipient name").fill("Signer Isolation Test");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
   await page.getByRole("button", { name: /^Kicukiro ·/ }).click();
   const quoted = page.waitForResponse(
     (response) =>

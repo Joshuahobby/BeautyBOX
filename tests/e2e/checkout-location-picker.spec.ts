@@ -7,14 +7,22 @@ async function delivery(page: Page) {
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).click();
   await expect(
-    page.getByRole("heading", { name: "Where should we deliver?" }),
+    page.getByRole("heading", { name: "Your details" }),
   ).toBeVisible();
 }
 
 async function details(page: Page) {
   await page.getByLabel("Recipient name").fill("Test Recipient");
   await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByText("Add email for order updates (optional)")
+    .filter({ visible: true })
+    .click();
   await page.getByLabel("E-mail address").fill("buyer@example.com");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
 }
 
 for (const width of [390, 1440]) {
@@ -27,6 +35,7 @@ for (const width of [390, 1440]) {
       if (request.url().includes("/maps/embed/")) embedRequests++;
     });
     await delivery(page);
+    await details(page);
     await expect(
       page.getByText("Enter a location manually", { exact: true }),
     ).toHaveCount(0);
@@ -42,7 +51,10 @@ for (const width of [390, 1440]) {
     ).toHaveCount(0);
     await expect(page.locator("iframe")).toHaveCount(0);
     await expect(page.getByText(/-1\.97450.*30\.10420/)).toHaveCount(0);
-    await details(page);
+    await page
+      .getByText("Add landmark or delivery instructions (optional)")
+      .filter({ visible: true })
+      .click();
     await page.getByLabel("Landmark", { exact: false }).fill("Test blue gate");
     const saved = page.waitForRequest(
       (request) =>
@@ -90,9 +102,21 @@ for (const previouslyQuoted of [false, true]) {
           .getByRole("button", { name: "Change location", exact: true })
           .click();
         await page
+          .getByText("Add landmark or delivery instructions (optional)")
+          .filter({ visible: true })
+          .click();
+        await page
           .getByLabel("Landmark", { exact: false })
           .fill("Updated blue gate");
+        await page
+          .getByRole("button", { name: "Back to details" })
+          .filter({ visible: true })
+          .click();
         await page.getByLabel("Recipient name").fill("Updated Test Recipient");
+        await page
+          .getByRole("button", { name: "Continue to delivery" })
+          .filter({ visible: true })
+          .click();
       }
       let injected = false;
       let quoteSucceeded = false;
@@ -156,3 +180,50 @@ for (const previouslyQuoted of [false, true]) {
     });
   }
 }
+
+test("mobile checkout keeps details when moving between steps without email", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await delivery(page);
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
+  await expect(
+    page.getByLabel("Recipient name").filter({ visible: true }),
+  ).toBeFocused();
+  await page.getByLabel("Recipient name").fill("Test Recipient");
+  await page.getByLabel("Delivery phone").fill("0788 555 111");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("button", { name: /^Kicukiro/ })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Back to details" })
+    .filter({ visible: true })
+    .click();
+  await expect(
+    page.getByLabel("Recipient name").filter({ visible: true }),
+  ).toHaveValue("Test Recipient");
+  await page
+    .getByRole("button", { name: "Continue to delivery" })
+    .filter({ visible: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: /^Kicukiro/ }).filter({ visible: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page
+    .getByRole("button", { name: "Continue to payment" })
+    .filter({ visible: true })
+    .click();
+  await expect(
+    page
+      .getByRole("heading", { name: "Review and pay" })
+      .filter({ visible: true }),
+  ).toBeVisible();
+});
