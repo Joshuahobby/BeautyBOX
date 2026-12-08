@@ -4737,7 +4737,7 @@
           "ADMIN",
           "OPERATIONS"
         ],
-        "description": "Versioned, audited and idempotent. Edits the name, percentage and schedule of the existing product set. Refuses ended bundles, stale versions, archived or repeated products, mixed real/demo products and expired windows. Paid orders keep their saved prices."
+        "description": "Versioned, audited and idempotent. Edits the name, percentage and schedule of the existing product set. Refuses ended bundles, stale versions, archived products, mixed real/demo membership and expired windows. Paid orders keep their saved prices."
       }
     }
   },
