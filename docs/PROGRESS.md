@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
+Staff → Offers (DR-101, CC-36) is ready for review on `t3/improve-offers-management-ui`, based on `88f7e95`. Staff can find, edit and end offers, compare the regular and discounted RWF prices, and review steep discounts before saving. The page supports campaign search, ended-offer history and bulk ending on phones and desktops. See TEST-EVIDENCE.md for verification.
+
 Product management on `feat/staff-category-management`, based on `eeeeda7`, adds category creation, editing, visibility and parent management (DR-100), plus product-name stock search and links to product editing. Hiding categories keeps their records and requires products and visible subcategories to be moved or hidden first. Deployment is pending the PR checks. See TEST-EVIDENCE.md.
 
 Checkout changes merged in PR #64 (`eeeeda7`): contact details, delivery and payment appear as three steps, with optional fields disclosed on request. Phone and manual screen-reader checks remain open; see TEST-EVIDENCE.md.
@@ -142,7 +144,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 | Area | Evidence and status |
 | --- | --- |
-| Shop and staff | Storefront open on `https://beautyboxmarket.com` at revision `efcb9a618f694100fa10a344cdf378cc5514f755` (PR #50 `eae2d08`, PR #51 `0a4a297`, PR #60 `142c3f3`, PR #61 `efcb9a6`) without the access wall since 7 December 2026 (DR-098). Shopping-flow review merged in PR #40 (`1e2edaf`); staff dashboard rebuild merged in PR #37 (`cf71a97`) and refined in PR #60 (`142c3f3`); delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`); Staff → Orders queue (DR-096) merged in PR #44 (`c112bce`); Staff → Catalog improvements (DR-097, CC-33) merged in PR #46 (`09061b5`). Physical-device and screen-reader checks remain open. |
+| Shop and staff | Storefront open on `https://beautyboxmarket.com` at revision `efcb9a618f694100fa10a344cdf378cc5514f755` (PR #50 `eae2d08`, PR #51 `0a4a297`, PR #60 `142c3f3`, PR #61 `efcb9a6`) without the access wall since 7 December 2026 (DR-098). Shopping-flow review merged in PR #40 (`1e2edaf`); staff dashboard rebuild merged in PR #37 (`cf71a97`) and refined in PR #60 (`142c3f3`); delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`); Staff → Orders queue (DR-096) merged in PR #44 (`c112bce`); Staff → Catalog improvements (DR-097, CC-33) merged in PR #46 (`09061b5`); Staff → Offers overhaul (DR-101, CC-36) ready locally on `t3/improve-offers-management-ui`. Physical-device and screen-reader checks remain open. |
 | Delivery | DR-076 selected straight-line distance bands for the starting tariff, with staff review beyond 20 km. DR-093 adds the saved location picker; on 7 December `POST /api/v1/delivery/check` on `https://beautyboxmarket.com` returned `DELIVERABLE` (`0-2 km`, `RWF 1,500`). Verify actual settings and a real phone before full release. Google road routing is a separate option requiring billing and a live pilot; it is not a prerequisite for using the approved bands. |
 | Catalogue | Operations' 30 November count, staging stock read-back and pick test are recorded; demo products were withdrawn on staging. Reconcile stock and obtain operations sign-off for G5. |
 | Data and policies | G2 passed on founder attestation under DR-063. The authorization document was not independently inspected. Hosted `policiesApproved` and other release settings remain separate G5 steps. |

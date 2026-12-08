@@ -164,3 +164,10 @@ Additive and backwards compatible: a client that still sends an e-mail address v
 - `Recipient.email` stays optional in every response, as CC-22 introduced. No new method, path, status code or response field.
 - Behaviour: an order with no e-mail address receives no order-confirmation e-mail and no private tracking link by e-mail. Its buyer keeps access in the browser that placed it (or copies a one-time link from the order page), and staff can reach the buyer only by phone. SMS remains off until after launch (DR-057), so no message is sent for these orders.
 - Supersedes CC-22's statement that `email` is required when a checkout is updated; DR-100 supersedes DR-059(1).
+
+## CC-36 — Edit offers and bulk-end offers in Staff (v1.2.5, DR-101)
+
+Additive only (`ADMIN` and `OPERATIONS`, `Idempotency-Key` and same-origin required):
+
+- `PATCH /staff/offers/{offerId}` (`updateOffer`, body `UpdateOfferInput`: `expectedVersion`, `campaign` 1–80 chars, `percentOff` 1–90, `startsAt` and `endsAt` with UTC offset, `reason` 1–500 chars) updates a scheduled or live offer and answers `200 StaffOffer` with an `OFFER_UPDATED` audit event. Refuses ended offers with `409 ACTION_NOT_ALLOWED`, stale versions with `409 VERSION_CONFLICT`, and archived products or overlapping active windows with `422 VALIDATION_ERROR`; unchanged fields replay cleanly without incrementing `version`.
+- `POST /staff/offers/bulk-end` (`bulkEndOffers`, body `BulkEndOffersInput`: `offerIds` 1–100 UUIDs, `reason` 1–500 chars) ends each offer independently and answers `200 BulkEndOffersResult` (`{ results: [{ offerId, ok, status?, code?, message? }] }`), writing an `OFFER_ENDED` audit event per ended offer and replaying cleanly on idempotency retry.

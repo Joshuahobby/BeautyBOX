@@ -524,7 +524,10 @@ export default async function StaffOverviewPage({ searchParams }: { searchParams
                   <ul className={styles.rowList}>
                     {promos.items.map((p) => (
                       <li key={`${p.kind}-${p.name}-${p.startsAt.toISOString()}`}>
-                        <Link href={p.kind === "Bundle" ? "/staff/bundles" : "/staff/offers"} className={styles.promoLink}>
+                        <Link
+                          href={p.kind === "Bundle" ? "/staff/bundles" : `/staff/offers?campaign=${encodeURIComponent(p.name)}`}
+                          className={styles.promoLink}
+                        >
                           <span className={styles.promoText}>
                             <strong>{p.name}</strong>
                             <span>

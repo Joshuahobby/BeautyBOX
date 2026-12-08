@@ -3,8 +3,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { getProductBySlug, listProducts } from "@/modules/catalog/catalog";
-import { createOffers, endOffer, listStaffOffers, liveOffers } from "@/modules/catalog/offers";
+import {
+  bulkEndOffers,
+  createOffers,
+  endOffer,
+  listStaffOffers,
+  liveOffers,
+  offerableProductsForStaff,
+  staffOfferQueue,
+  updateOffer,
+} from "@/modules/catalog/offers";
 import { getCartView } from "@/modules/cart/cart";
+import { createProduct } from "@/modules/dev/fixtures";
 import { ensureDesignCatalog, ensureDesignOffers } from "@/modules/dev/design-catalog";
 import { ensureSyntheticCatalog } from "@/modules/dev/synthetic-catalog";
 import { offerUnitPrice } from "@/lib/offer-price";
@@ -135,6 +145,215 @@ describe("staff offers", () => {
     await offerOn("test-cleanser", 30, 3600, 7200);
     const audits = await db().auditEvent.count({ where: { entityType: "offer" } });
     expect(audits).toBe(3);
+  });
+
+  it("edits a scheduled or live offer with audit trail, conflict checks, and price updates", async () => {
+    const [offer] = await offerOn("test-cleanser", 20, -3600, 86400);
+    const session = await newCustomer();
+    await addToCart(session, shop.cleanser.id, 1);
+    expect((await getCartView(session)).lines[0]!.unitPriceRwf).toBe(12000);
+
+    // Edit percentage and campaign; updates cart price and records audit event.
+    const updated = await updateOffer(
+      staff,
+      offer!.id,
+      {
+        expectedVersion: offer!.version,
+        campaign: "Refreshed campaign",
+        percentOff: 10,
+        startsAt: offer!.startsAt,
+        endsAt: iso(172800),
+        reason: "Margin adjustment",
+      },
+      key(),
+      null,
+    );
+    expect(updated.version).toBe(2);
+    expect(updated.campaign).toBe("Refreshed campaign");
+    expect(updated.percentOff).toBe(10);
+    expect((await getProductBySlug("test-cleanser"))!.variants[0]!.priceRwf).toBe(13500);
+    const lineAfterEdit = (await getCartView(session)).lines[0]!;
+    expect(lineAfterEdit.unitPriceRwf).toBe(13500);
+    expect(lineAfterEdit.previousUnitPriceRwf).toBe(12000);
+    expect(lineAfterEdit.issues).toContain("PRICE_CHANGED");
+
+    // Identical values are a version-preserving no-op.
+    const noop = await updateOffer(
+      staff,
+      offer!.id,
+      {
+        expectedVersion: updated.version,
+        campaign: updated.campaign,
+        percentOff: updated.percentOff,
+        startsAt: updated.startsAt,
+        endsAt: updated.endsAt,
+        reason: "No change",
+      },
+      key(),
+      null,
+    );
+    expect(noop.version).toBe(2);
+
+    // Stale version fails with VERSION_CONFLICT.
+    await expectDomainError(
+      updateOffer(
+        staff,
+        offer!.id,
+        {
+          expectedVersion: 1,
+          campaign: "Stale",
+          percentOff: 15,
+          startsAt: updated.startsAt,
+          endsAt: updated.endsAt,
+          reason: "Stale edit",
+        },
+        key(),
+        null,
+      ),
+      "VERSION_CONFLICT",
+    );
+
+    // Overlapping another offer on the same product fails.
+    await offerOn("test-cleanser", 15, 200000, 300000);
+    await expectDomainError(
+      updateOffer(
+        staff,
+        offer!.id,
+        {
+          expectedVersion: updated.version,
+          campaign: "Overlap",
+          percentOff: 15,
+          startsAt: updated.startsAt,
+          endsAt: iso(250000),
+          reason: "Overlap check",
+        },
+        key(),
+        null,
+      ),
+      "VALIDATION_ERROR",
+    );
+
+    // Ended offers cannot be edited.
+    const ended = await endOffer(staff, offer!.id, { expectedVersion: updated.version, reason: "Done" }, key(), null);
+    await expectDomainError(
+      updateOffer(
+        staff,
+        offer!.id,
+        {
+          expectedVersion: ended.version,
+          campaign: "Too late",
+          percentOff: 15,
+          startsAt: updated.startsAt,
+          endsAt: updated.endsAt,
+          reason: "After end",
+        },
+        key(),
+        null,
+      ),
+      "ACTION_NOT_ALLOWED",
+    );
+
+    const audits = await db().auditEvent.findMany({ where: { entityType: "offer", entityId: offer!.id, action: "OFFER_UPDATED" } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.reason).toBe("Margin adjustment");
+  });
+
+  it("bulk-ends offers cleanly, replays idempotently, and frees windows immediately after early end", async () => {
+    const [live] = await offerOn("test-cleanser", 20, -3600, 86400);
+    const [scheduled] = await offerOn("test-lip", 15, 3600, 86400);
+    const [alreadyEnded] = await offerOn("last-unit-serum", 10, -3600, 86400);
+    await endOffer(staff, alreadyEnded!.id, { expectedVersion: alreadyEnded!.version, reason: "Already over" }, key(), null);
+
+    // Ending a scheduled offer early or ending a live offer early lets a replacement live offer start immediately.
+    const replacementId = await productIdOf("last-unit-serum");
+    await createOffers(
+      staff,
+      { productIds: [replacementId], campaign: "Immediate replacement", percentOff: 12, startsAt: iso(-1800), endsAt: iso(43200) },
+      key(),
+      null,
+    );
+
+    const bulkKey = key();
+    const res = await bulkEndOffers(staff, { offerIds: [live!.id, scheduled!.id, alreadyEnded!.id], reason: "End campaign" }, bulkKey, null);
+    expect(res).toEqual([
+      { offerId: live!.id, ok: true, status: "ENDED" },
+      { offerId: scheduled!.id, ok: true, status: "ENDED" },
+      expect.objectContaining({ offerId: alreadyEnded!.id, ok: false, code: "ACTION_NOT_ALLOWED" }),
+    ]);
+
+    // Retrying with the exact same key and reason replays the ended offers as ok.
+    const replay = await bulkEndOffers(staff, { offerIds: [live!.id, scheduled!.id], reason: "End campaign" }, bulkKey, null);
+    expect(replay).toEqual([
+      { offerId: live!.id, ok: true, status: "ENDED" },
+      { offerId: scheduled!.id, ok: true, status: "ENDED" },
+    ]);
+  });
+
+  it("projects staffOfferQueue KPIs, tabs, SKU/campaign search, RWF rounding, and margin/shelf checks", async () => {
+    await createProduct({
+      sellerId: shop.seller.id,
+      locationId: shop.location.id,
+      categorySlug: "skincare",
+      slug: "real-stocked-cream",
+      title: "Real Stocked Cream",
+      brand: "Her Majesty",
+      description: "Verified real product",
+      dataOrigin: "VERIFIED",
+      variants: [{ sku: "REAL-STOCK-1", priceRwf: 10000, lots: [{ quantity: 7 }] }],
+    });
+    await createProduct({
+      sellerId: shop.seller.id,
+      locationId: shop.location.id,
+      categorySlug: "skincare",
+      slug: "real-empty-cream",
+      title: "Real Empty Cream",
+      brand: "Her Majesty",
+      description: "Verified real product out of stock",
+      dataOrigin: "VERIFIED",
+      variants: [{ sku: "REAL-EMPTY-1", priceRwf: 10000, lots: [] }],
+    });
+
+    await offerOn("test-cleanser", 60, -3600, 43200); // Live, ending within 24h, steep discount >= 50%
+    await offerOn("test-lip", 25, 3600, 86400); // Scheduled, >20% margin cap
+    await offerOn("draft-item", 10, -3600, 86400); // Live, product is a draft
+    await offerOn("real-empty-cream", 15, -3600, 86400); // Live, verified product out of stock
+    const [ended] = await offerOn("last-unit-serum", 20, -3600, 86400);
+    await endOffer(staff, ended!.id, { expectedVersion: ended!.version, reason: "Wrap up" }, key(), null);
+
+    const current = await staffOfferQueue();
+    expect(current.kpis.liveCount).toBe(3);
+    expect(current.kpis.endingWithin24hCount).toBe(3);
+    expect(current.kpis.scheduledCount).toBe(1);
+    expect(current.kpis.globalAttentionCount).toBe(4);
+    expect(current.counts).toMatchObject({ current: 4, LIVE: 3, SCHEDULED: 1, ENDED: 1, total: 5, attention: 4 });
+
+    const cleanserRow = current.items.find((i) => i.productSlug === "test-cleanser")!;
+    expect(cleanserRow.regularMinRwf).toBe(15000);
+    expect(cleanserRow.offerMinRwf).toBe(6000);
+    expect(cleanserRow.reviewFlags.map((f) => f.code)).toContain("STEEP_DISCOUNT");
+
+    const emptyRow = current.items.find((i) => i.productSlug === "real-empty-cream")!;
+    expect(emptyRow.reviewFlags.map((f) => f.code)).toContain("OUT_OF_STOCK");
+
+    const bySku = await staffOfferQueue({ q: "t-lip-royal", status: "ALL" });
+    expect(bySku.items).toHaveLength(1);
+    expect(bySku.items[0]!.reviewFlags.map((f) => f.code)).toContain("ABOVE_MARGIN_CAP");
+
+    const endedTab = await staffOfferQueue({ status: "ENDED" });
+    expect(endedTab.items).toHaveLength(1);
+    expect(endedTab.items[0]!.endedEarly).toBe(true);
+
+    const flagged = await staffOfferQueue({ attention: true });
+    expect(flagged.items).toHaveLength(4);
+
+    const offerable = await offerableProductsForStaff();
+    const realStockedOfferable = offerable.find((p) => p.title === "Real Stocked Cream")!;
+    expect(realStockedOfferable.skus).toContain("REAL-STOCK-1");
+    expect(realStockedOfferable.availableStock).toBe(7);
+    const cleanserOfferable = offerable.find((p) => p.title === "Test Cleanser")!;
+    expect(cleanserOfferable.skus).toContain("T-CLEANSER");
+    expect(cleanserOfferable.isDemo).toBe(true);
+    expect(cleanserOfferable.activeOffers).toHaveLength(1);
   });
 
   it("refuses archived products and windows already over", async () => {
