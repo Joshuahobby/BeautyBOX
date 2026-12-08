@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeautyBOX Phase 1 application API",
-    "version": "1.2.5",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
+    "version": "1.2.6",
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
   },
   "servers": [
     {
@@ -7332,6 +7332,11 @@
                 "type": "null"
               }
             ]
+          },
+          "expectedVariantId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional expected option ID. The receipt is rejected if the SKU no longer belongs to this option."
           }
         },
         "required": [
@@ -8602,11 +8607,10 @@
         },
         "required": [
           "name",
-          "phone",
-          "email"
+          "phone"
         ],
         "additionalProperties": false,
-        "description": "CC-22: the recipient as sent when a checkout is updated; email is required."
+        "description": "CC-35: the recipient as sent when a checkout is updated; email is optional."
       },
       "FieldError": {
         "type": "object",
