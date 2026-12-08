@@ -2,6 +2,12 @@
 
 ## Staff → Offers management and UI redesign (DR-101, CC-36) — 8 December 2026
 
+Follow-up on 8 December 2026. Rebased onto `88f7e95` and fixed recovery after a lost bulk-end response in `e6d75ea`. The 320 px browser test sends the request to the local server, drops the successful response, and checks that staff can retry with the same request key, offers and audit reason.
+
+- `npm run verify` passed, including 325 unit tests.
+- `npm run test:integration` passed 256 tests. The six opt-in pawaPay sandbox and Supabase Storage tests were skipped because the local run used simulated providers.
+- `npx playwright test tests/e2e/offers.spec.ts tests/e2e/detail-audit.spec.ts --project=chromium` passed all nine tests against the local production build. Other browser suites were left to CI. Physical-device and manual screen-reader checks remain open.
+
 Source: `eeeeda7` (`origin/main`) on branch `t3/improve-offers-management-ui` (Windows, Node `v24.22.2` with `npm ci --engine-strict=false`, project-local PostgreSQL cluster on `127.0.0.1:54330` via `LOCAL_PG_PORT=54330` because port `54329` was held by the primary repository checkout, stopped cleanly after runs).
 
 - `npm run contract:build` and `npm run contract:check`: passed (`v1.2` / OpenAPI `1.2.5` matches pinned `v1.1` baseline with `CC-36`).
