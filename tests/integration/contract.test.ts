@@ -58,7 +58,9 @@ import * as staffProduct from "@/app/api/v1/staff/products/[productId]/route";
 import * as publication from "@/app/api/v1/staff/products/[productId]/publication/route";
 import * as bulkAction from "@/app/api/v1/staff/products/bulk-action/route";
 import * as staffOffers from "@/app/api/v1/staff/offers/route";
+import * as staffOfferPatch from "@/app/api/v1/staff/offers/[offerId]/route";
 import * as staffOfferEnd from "@/app/api/v1/staff/offers/[offerId]/end/route";
+import * as staffOfferBulkEnd from "@/app/api/v1/staff/offers/bulk-end/route";
 import * as staffBundles from "@/app/api/v1/staff/bundles/route";
 import * as staffBundleEnd from "@/app/api/v1/staff/bundles/[bundleId]/end/route";
 import * as members from "@/app/api/v1/staff/members/route";
@@ -931,10 +933,57 @@ describe("API contract conformance (v1.1)", () => {
     expect((onOffer.body.offer as Json).percentOff).toBe(20);
     expect((onOffer.body.variants as Json[])[0]!.regularPriceRwf).toBe(9000);
     await call(staffOffers.GET, "GET", "/staff/offers", { staff: admin });
+    const offerUpdated = await call(staffOfferPatch.PATCH, "PATCH", `/staff/offers/${offer.id}`, {
+      staff: admin,
+      params: { offerId: String(offer.id) },
+      body: {
+        expectedVersion: offer.version,
+        campaign: "Contract campaign updated",
+        percentOff: 15,
+        startsAt: offer.startsAt,
+        endsAt: new Date(Date.now() + 172_800_000).toISOString(),
+        reason: "Contract update",
+      },
+    });
+    expect(offerUpdated.body.percentOff).toBe(15);
+    await call(staffOfferPatch.PATCH, "PATCH", `/staff/offers/${offer.id}`, {
+      staff: await staffHeader("SUPPORT"),
+      status: 403,
+      params: { offerId: String(offer.id) },
+      body: {
+        expectedVersion: offerUpdated.body.version,
+        campaign: "No role",
+        percentOff: 10,
+        startsAt: offer.startsAt,
+        endsAt: new Date(Date.now() + 172_800_000).toISOString(),
+        reason: "No role",
+      },
+    });
     await call(staffOfferEnd.POST, "POST", `/staff/offers/${offer.id}/end`, {
       staff: admin,
       params: { offerId: String(offer.id) },
-      body: { expectedVersion: offer.version, reason: "Contract check" },
+      body: { expectedVersion: offerUpdated.body.version, reason: "Contract check" },
+    });
+    const bulkCreated = await call(staffOffers.POST, "POST", "/staff/offers", {
+      staff: admin,
+      status: 201,
+      body: {
+        productIds: [productId],
+        campaign: "Contract bulk end",
+        percentOff: 10,
+        startsAt: new Date(Date.now() + 60_000).toISOString(),
+        endsAt: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+    });
+    const bulkOffer = (bulkCreated.body.items as Json[])[0]!;
+    await call(staffOfferBulkEnd.POST, "POST", "/staff/offers/bulk-end", {
+      staff: admin,
+      body: { offerIds: [bulkOffer.id], reason: "Contract bulk end" },
+    });
+    await call(staffOfferBulkEnd.POST, "POST", "/staff/offers/bulk-end", {
+      staff: await staffHeader("SUPPORT"),
+      status: 403,
+      body: { offerIds: [bulkOffer.id], reason: "No role" },
     });
     await call(staffOffers.POST, "POST", "/staff/offers", {
       staff: await staffHeader("SUPPORT"),

@@ -280,6 +280,54 @@ schemas.EndOfferInput = {
     reason: { type: "string", minLength: 1, maxLength: 500 },
   },
 };
+// CC-36 (DR-101): edit a scheduled or live offer, and end many offers at once.
+schemas.UpdateOfferInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["expectedVersion", "campaign", "percentOff", "startsAt", "endsAt", "reason"],
+  properties: {
+    expectedVersion: { type: "integer", minimum: 1, maximum: 2147483647 },
+    campaign: { type: "string", minLength: 1, maxLength: 80 },
+    percentOff: { type: "integer", minimum: 1, maximum: 90 },
+    startsAt: { type: "string", format: "date-time" },
+    endsAt: { type: "string", format: "date-time" },
+    reason: { type: "string", minLength: 1, maxLength: 500 },
+  },
+};
+schemas.BulkEndOffersInput = {
+  type: "object",
+  additionalProperties: false,
+  required: ["offerIds", "reason"],
+  properties: {
+    offerIds: {
+      type: "array",
+      items: { type: "string", format: "uuid" },
+      minItems: 1,
+      maxItems: 100,
+    },
+    reason: { type: "string", minLength: 1, maxLength: 500 },
+  },
+};
+schemas.BulkEndOfferItemResult = {
+  type: "object",
+  additionalProperties: false,
+  required: ["offerId", "ok"],
+  properties: {
+    offerId: { type: "string", format: "uuid" },
+    ok: { type: "boolean" },
+    status: { type: "string", enum: ["ENDED"] },
+    code: { type: "string" },
+    message: { type: "string" },
+  },
+};
+schemas.BulkEndOffersResult = {
+  type: "object",
+  additionalProperties: false,
+  required: ["results"],
+  properties: {
+    results: { type: "array", items: { $ref: "#/components/schemas/BulkEndOfferItemResult" } },
+  },
+};
 const staffError = {
   description:
     "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
@@ -370,6 +418,74 @@ contract.paths["/staff/offers/{offerId}/end"] = {
         content: {
           "application/json": {
             schema: { $ref: "#/components/schemas/StaffOffer" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
+contract.paths["/staff/offers/{offerId}"] = {
+  patch: {
+    operationId: "updateOffer",
+    summary: "CC-36: edit a scheduled or live offer",
+    description:
+      "Updates the campaign, percentage off, or start/end window of a scheduled or live offer, recording an audit event with a reason.",
+    security: [{ StaffSession: [] }],
+    parameters: [
+      { $ref: "#/components/parameters/IdempotencyKey" },
+      {
+        name: "offerId",
+        in: "path",
+        required: true,
+        schema: { type: "string", format: "uuid" },
+      },
+    ],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/UpdateOfferInput" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "The updated offer",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/StaffOffer" },
+          },
+        },
+      },
+      default: staffError,
+    },
+    "x-required-roles": ["ADMIN", "OPERATIONS"],
+  },
+};
+contract.paths["/staff/offers/bulk-end"] = {
+  post: {
+    operationId: "bulkEndOffers",
+    summary: "CC-36: end multiple scheduled or live offers with one reason",
+    description:
+      "Processes each offer id independently and returns per-offer results. Retrying with the same Idempotency-Key and reason replays already-ended offers cleanly.",
+    security: [{ StaffSession: [] }],
+    parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: { $ref: "#/components/schemas/BulkEndOffersInput" },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Per-offer results",
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/BulkEndOffersResult" },
           },
         },
       },
@@ -792,8 +908,9 @@ schemas.Cart.required.push("savedForLater");
   };
 }
 
-contract.info.version = "1.2.3";
+contract.info.version = "1.2.5";
 contract.info.description +=
+  "\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101)." +
   "\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses." +
   "\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft." +
   "\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation." +
