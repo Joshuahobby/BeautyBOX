@@ -1,5 +1,14 @@
 # Test evidence
 
+## Bundles deployment verification — 8 December 2026
+
+PR #68 merged at `51ad5fbf87b23f435b78aa5a4df052c028564b72`. GitHub reported successful Build, data and browser checks and Vercel checks for its head `9057926`. The production deployment `dpl_73ge2FQtp6BYSw7DAKp66BHt63Fd` was Ready with both shop domains assigned, verified through `vercel inspect` under the beauty-box scope.
+
+- Ordinary GET requests to `/staff/sign-in` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` returned 200 and `X-Beautybox-Revision: 51ad5fbf87b23f435b78aa5a4df052c028564b72`. The first requests during promotion returned the previous `85c1659` revision. Subsequent requests confirmed the merged revision on both hosts.
+- Unauthenticated, same-origin PATCH requests to `/api/v1/staff/bundles/00000000-0000-4000-8000-000000000000` returned 401 on both hosts. This checks route availability and authentication enforcement. It does not exercise a saved bundle edit.
+- Signed-in hosted bundle creation, editing and ending, a physical phone, manual screen-reader checks and provider transactions were not run during this deployment check. It used public pages and unauthenticated route probes. Local functional evidence appears below.
+- This follow-up changes documentation. `git diff --check` passed. Application tests were not repeated for the documentation changes.
+
 ## Staff bundle management — 8 December 2026
 
 Source `2411723` on `feat/bundles-management`, rebased onto `origin/main` at `85c1659` after PR #67 merged. The contract description and documentation received final wording corrections after that source commit. All data and provider behavior in these checks were local and synthetic, using the TEST PostgreSQL database on port 54330.
