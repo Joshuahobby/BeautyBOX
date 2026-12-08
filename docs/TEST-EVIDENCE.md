@@ -1,5 +1,15 @@
 # Test evidence
 
+## Staff bundle management — 8 December 2026
+
+Source `2411723` on `feat/bundles-management`, rebased onto `origin/main` at `85c1659` after PR #67 merged. The contract description and documentation received final wording corrections after that source commit. All data and provider behavior in these checks were local and synthetic, using the TEST PostgreSQL database on port 54330.
+
+- `npm run verify` passed, including contract and image checks, type checking, lint and 327 unit tests. Two new tests compare the bundle preview with checkout rounding and a better product offer, including the offer expiry boundary.
+- `npx vitest run --project integration tests/integration/bundles.test.ts tests/integration/contract.test.ts tests/integration/offers.test.ts tests/integration/product-stock.test.ts` passed all 31 tests. Coverage includes bundle edits, audit and version checks, concurrent edit/end requests, expired-window replay, invalid membership, CC-38 response conformance, role restrictions and shared stock eligibility. The new product-stock contract from CC-37 remains covered after the rebase.
+- `npx playwright test tests/e2e/bundles.spec.ts tests/e2e/detail-audit.spec.ts --project=chromium` passed all nine tests against the rebased source and a fresh local production build. The bundle tests cover create with a lost response, cart/checkout/payment, editing, end with a lost response, ended history, a 320 px layout, rescheduling and an automated axe scan. The shared audit also checks staff entry pages at 360 px. Desktop and phone captures were inspected locally.
+- The Impeccable detector reported no findings. `git diff --check` passed. No hosted database or provider writes were performed.
+- Full integration and browser suites were left to PR CI because this local pass targets Bundles and its shared inventory/contract dependencies. Opt-in external-provider tests, a physical phone and manual screen-reader checks were not run. Local synthetic payment results provide no live-payment evidence.
+
 ## Product-page stock management — 8 December 2026
 
 Source: `56fe04e` (`origin/main`) plus the uncommitted product editor and stock changes on `design/product-stock-current`, using Node 22.23.1 and a local synthetic test database.

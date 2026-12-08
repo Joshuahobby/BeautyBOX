@@ -915,8 +915,24 @@ schemas.Cart.required.push("savedForLater");
   };
 }
 
-contract.info.version = "1.2.6";
+
+// CC-38: versioned bundle editing with the existing bundle response.
+schemas.UpdateBundleInput = structuredClone(schemas.BundleInput);
+delete schemas.UpdateBundleInput.properties.productIds;
+schemas.UpdateBundleInput.required = schemas.UpdateBundleInput.required.filter((key) => key !== "productIds");
+schemas.UpdateBundleInput.required.push("expectedVersion", "reason");
+schemas.UpdateBundleInput.properties.expectedVersion = { type: "integer", minimum: 1, maximum: 2147483647 };
+schemas.UpdateBundleInput.properties.reason = { type: "string", minLength: 1, maxLength: 500 };
+const updateBundleOperation = structuredClone(contract.paths["/staff/bundles/{bundleId}/end"].post);
+updateBundleOperation.operationId = "updateBundle";
+updateBundleOperation.summary = "CC-38: edit a scheduled or live bundle";
+updateBundleOperation.description = "Versioned, audited and idempotent. Edits the name, percentage and schedule of the existing product set. Refuses ended bundles, stale versions, archived products, mixed real/demo membership and expired windows. Paid orders keep their saved prices.";
+updateBundleOperation.requestBody.content["application/json"].schema = { $ref: "#/components/schemas/UpdateBundleInput" };
+updateBundleOperation.responses["200"].description = "The updated bundle";
+contract.paths["/staff/bundles/{bundleId}"] = { patch: updateBundleOperation };
+contract.info.version = "1.2.7";
 contract.info.description +=
+  "\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103)." +
   "\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID." +
   "\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101)." +
   "\n\nv1.2.4: CC-35 makes checkout e-mail optional." +

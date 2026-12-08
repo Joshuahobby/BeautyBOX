@@ -9,6 +9,7 @@ import { toRwf } from "@/modules/shared/money";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
+import { sellableLotCondition } from "@/modules/inventory/eligibility";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { staffMediaUrl } from "./media";
 
@@ -592,16 +593,14 @@ export type StaffOfferQueueResult = {
   campaigns: OfferCampaignSummary[];
 };
 
-async function sellableVerifiedStock(variantIds: string[]): Promise<Map<string, number>> {
+async function sellableStock(variantIds: string[]): Promise<Map<string, number>> {
   if (variantIds.length === 0) return new Map();
   const settings = await currentSettings(db());
   const rows = await db().$queryRaw<{ variant_id: string; available: bigint }[]>`
     SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
       FROM commerce.inventory_lots l
      WHERE l.variant_id IN (${Prisma.join(variantIds.map((id) => Prisma.sql`${id}::uuid`))})
-       AND l.is_active AND l.review_state = 'VERIFIED' AND l.data_origin = 'VERIFIED'
-       AND l.location_id = ${settings.activeLocationId}::uuid
-       AND (l.expiry_date IS NULL OR l.expiry_date > ${kigaliToday(now())}::date)
+       AND ${sellableLotCondition("l", { locationId: settings.activeLocationId, todayKigali: kigaliToday(now()) })}
      GROUP BY l.variant_id`;
   return new Map(rows.map((r) => [r.variant_id, Math.max(0, Number(r.available))]));
 }
@@ -671,7 +670,7 @@ export async function staffOfferQueue(
   });
 
   const variantIds = [...new Set(rows.flatMap((r) => r.product.variants.map((v) => v.id)))];
-  const stock = await sellableVerifiedStock(variantIds);
+  const stock = await sellableStock(variantIds);
 
   const enriched: (StaffOfferQueueItem & { skus: string[] })[] = rows.map((o) => {
     const status = statusOf(o, at);
@@ -928,7 +927,7 @@ export async function offerableProductsForStaff(): Promise<StaffOfferableProduct
   });
 
   const variantIds = [...new Set(rows.flatMap((r) => r.variants.map((v) => v.id)))];
-  const stock = await sellableVerifiedStock(variantIds);
+  const stock = await sellableStock(variantIds);
 
   return rows.map((p) => {
     const prices = p.variants.map((v) => toRwf(v.priceRwf));

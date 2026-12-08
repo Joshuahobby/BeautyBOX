@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
-import { now } from "@/modules/shared/clock";
-import { applyBundlePlan, createBundle, endBundle, planBundles } from "@/modules/catalog/bundles";
+import { now, setClockForTests } from "@/modules/shared/clock";
+import { applyBundlePlan, createBundle, endBundle, planBundles, updateBundle } from "@/modules/catalog/bundles";
 import { createOffers } from "@/modules/catalog/offers";
 import { getCartView } from "@/modules/cart/cart";
 import { ensureDesignBundles, ensureDesignCatalog } from "@/modules/dev/design-catalog";
@@ -136,5 +136,183 @@ describe("bundle seeds and plans", () => {
     expect(await applyBundlePlan(staff, lines)).toEqual({ created: 1 });
     expect((await planBundles(plan))[0]!.status).toBe("EXISTS");
     expect(await applyBundlePlan(staff, await planBundles(plan))).toEqual({ created: 0 });
+  });
+});
+
+describe("bundle management", () => {
+  it("edits price and schedule atomically, preserves the set and replays without another audit", async () => {
+    const bundle = await cleanserAndLip();
+    const productIds = bundle.products.map((p) => p.id);
+    const input = {
+      name: "Edited set",
+      percentOff: 15,
+      startsAt: iso(-60),
+      endsAt: null,
+      expectedVersion: bundle.version,
+      reason: "Change the selection",
+    };
+    const requestKey = key();
+    const updated = await updateBundle(
+      staff,
+      bundle.id,
+      input,
+      requestKey,
+      null,
+    );
+    expect(updated).toMatchObject({
+      name: "Edited set",
+      percentOff: 15,
+      version: 2,
+      endsAt: null,
+    });
+    expect(updated.products.map((p) => p.id)).toEqual(productIds);
+    expect(
+      await updateBundle(staff, bundle.id, input, requestKey, null),
+    ).toEqual(updated);
+    const unchanged = await updateBundle(
+      staff,
+      bundle.id,
+      { ...input, expectedVersion: updated.version },
+      key(),
+      null,
+    );
+    expect(unchanged.version).toBe(updated.version);
+    expect(
+      await db().auditEvent.count({
+        where: { entityId: bundle.id, action: "BUNDLE_UPDATED" },
+      }),
+    ).toBe(1);
+    const session = await newCustomer();
+    await addToCart(session, shop.cleanser.id, 1);
+    await addToCart(session, shop.lipBrownie.id, 1);
+    // The existing pair uses the revised percentage and RWF 100 rounding.
+    expect((await getCartView(session)).subtotalRwf).toBe(23000);
+    await expectDomainError(
+      updateBundle(staff, bundle.id, input, key(), null),
+      "VERSION_CONFLICT",
+    );
+  });
+
+  it("rejects invalid selections without partially updating a bundle", async () => {
+    const bundle = await cleanserAndLip();
+    const productIds = bundle.products.map((p) => p.id);
+    const input = {
+      name: "Changed",
+      percentOff: 20,
+      startsAt: iso(-60),
+      endsAt: null,
+      expectedVersion: bundle.version,
+      reason: "Review",
+    };
+    await expectDomainError(
+      createBundle(
+        staff,
+        { ...input, productIds: [productIds[0]!, productIds[0]!] },
+        key(),
+        null,
+      ),
+      "VALIDATION_ERROR",
+    );
+    await db().product.update({
+      where: { id: productIds[0] },
+      data: { publishState: "ARCHIVED" },
+    });
+    await expectDomainError(
+      updateBundle(staff, bundle.id, input, key(), null),
+      "VALIDATION_ERROR",
+    );
+    await db().product.update({
+      where: { id: productIds[0] },
+      data: { publishState: "PUBLISHED", dataOrigin: "VERIFIED" },
+    });
+    await expectDomainError(
+      updateBundle(staff, bundle.id, input, key(), null),
+      "VALIDATION_ERROR",
+    );
+    expect(
+      await db().bundle.findUniqueOrThrow({ where: { id: bundle.id } }),
+    ).toMatchObject({ name: "Test Set", version: 1, percentOff: 10 });
+    expect(
+      await db().auditEvent.count({ where: { action: "BUNDLE_UPDATED" } }),
+    ).toBe(0);
+  });
+
+  it("allows one winner when editing and ending the same version concurrently", async () => {
+    const bundle = await cleanserAndLip();
+    const outcomes = await Promise.allSettled([
+      updateBundle(
+        staff,
+        bundle.id,
+        {
+          name: "Concurrent edit",
+          percentOff: 15,
+          startsAt: bundle.startsAt,
+          endsAt: null,
+          expectedVersion: bundle.version,
+          reason: "Edit",
+        },
+        key(),
+        null,
+      ),
+      endBundle(
+        staff,
+        bundle.id,
+        { expectedVersion: bundle.version, reason: "End" },
+        key(),
+        null,
+      ),
+    ]);
+    expect(outcomes.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const failed = outcomes.find(
+      (r) => r.status === "rejected",
+    ) as PromiseRejectedResult;
+    expect(failed.reason.code).toBe("VERSION_CONFLICT");
+    expect(
+      (await db().bundle.findUniqueOrThrow({ where: { id: bundle.id } }))
+        .version,
+    ).toBe(2);
+  });
+
+  it("recovers successful create and edit requests even after their window expires", async () => {
+    const input = {
+      name: "Short set",
+      percentOff: 10,
+      productIds: [await idOf("test-cleanser"), await idOf("test-lip")],
+      startsAt: iso(-60),
+      endsAt: iso(30),
+    };
+    const createKey = key();
+    const bundle = await createBundle(staff, input, createKey, null);
+    const { productIds: _ids, ...details } = input;
+    const update = {
+      ...details,
+      name: "Short edited set",
+      expectedVersion: bundle.version,
+      reason: "Edit",
+    };
+    const updateKey = key();
+    await updateBundle(staff, bundle.id, update, updateKey, null);
+    const later = new Date(now().getTime() + 60_000);
+    const restore = setClockForTests(() => later);
+    try {
+      expect((await createBundle(staff, input, createKey, null)).id).toBe(
+        bundle.id,
+      );
+      expect(
+        (await updateBundle(staff, bundle.id, update, updateKey, null)).status,
+      ).toBe("ENDED");
+      await expectDomainError(
+        updateBundle(
+          staff,
+          bundle.id,
+          { ...update, expectedVersion: 2, endsAt: null },
+          key(),
+          null,
+        ),
+        "ACTION_NOT_ALLOWED",
+      );
+    } finally {
+      restore();
+    }
   });
 });
