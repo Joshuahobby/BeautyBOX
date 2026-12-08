@@ -133,7 +133,26 @@ test("steep discount guardrail, 320px mobile offer cards, and bulk end work clea
   const bulkForm = page.getByRole("form", { name: "End selected offers" });
   await expect(bulkForm.getByText("2 of 2 selected on this page")).toBeVisible();
   await bulkForm.getByLabel("Reason (recorded in the audit trail)").fill("Cleanup mobile bulk test");
+  const requests: { key: string | undefined; body: string | null }[] = [];
+  await page.route("**/api/v1/staff/offers/bulk-end", async (route) => {
+    const request = route.request();
+    requests.push({ key: request.headers()["idempotency-key"], body: request.postData() });
+    if (requests.length === 1) {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort("failed");
+    } else {
+      await route.continue();
+    }
+  });
   await bulkForm.getByRole("button", { name: "End selected" }).click();
+  const retry = bulkForm.getByRole("button", { name: "Check outcome" });
+  await expect(retry).toBeEnabled();
+  await expect(bulkForm.getByRole("textbox")).toBeDisabled();
+  await expect(cards.getByRole("checkbox", { name: "Select Citrus Shower Gel" })).toBeDisabled();
+  await retry.click();
   await expect(page.getByRole("status").filter({ hasText: "2 offers ended." }).filter({ visible: true }).first()).toBeVisible();
   await expect(cards.getByText("No offers match your filter.")).toBeVisible();
+  expect(requests[0]?.key).toBeTruthy();
+  expect(requests).toEqual([requests[0], requests[0]]);
 });

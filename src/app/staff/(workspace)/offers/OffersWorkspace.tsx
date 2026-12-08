@@ -170,7 +170,7 @@ export function OffersWorkspace({
       const err = e instanceof ApiError ? e : null;
       setBulkMessage({
         tone: definitive ? "danger" : "warning",
-        text: err?.message ?? "We could not confirm whether the offers ended. Check the table and try again.",
+        text: err?.message ?? "We could not confirm whether the offers ended. Choose “Check outcome” to retry with the same offers and reason.",
       });
     } finally {
       setBulkBusy(false);
@@ -190,7 +190,7 @@ export function OffersWorkspace({
 
   return (
     <div className={styles.stack}>
-      {canEdit && (endableOffers.length > 0 || bulkMessage || activeCampaignSummary) ? (
+      {canEdit && (endableOffers.length > 0 || bulkUncertain || bulkMessage || activeCampaignSummary) ? (
         <div className={styles.stack}>
           {activeCampaignSummary ? (
             <div className={styles.campaignBanner}>
@@ -234,9 +234,9 @@ export function OffersWorkspace({
             </Notice>
           ) : null}
 
-          {endableOffers.length > 0 ? (
+          {endableOffers.length > 0 || bulkUncertain ? (
             <form onSubmit={submitBulkEnd} aria-label="End selected offers">
-              <fieldset className={styles.bulkBar} disabled={bulkBusy || bulkUncertain}>
+              <fieldset className={styles.bulkBar} disabled={bulkBusy}>
                 <legend className="visually-hidden">End selected offers</legend>
                 <span className={styles.bulkCount} aria-live="polite">
                   {visibleSelectedIds.length} of {endableOffers.length} selected on this page
@@ -248,6 +248,7 @@ export function OffersWorkspace({
                   <input
                     id="bulk-offer-reason"
                     value={bulkReason}
+                    disabled={bulkUncertain}
                     maxLength={500}
                     onChange={(e) => setBulkReason(e.target.value)}
                     className={styles.filterInput}
@@ -280,6 +281,7 @@ export function OffersWorkspace({
                     <label className={styles.checkTarget}>
                       <input
                         type="checkbox"
+                        disabled={bulkBusy || bulkUncertain}
                         checked={selectedSet.has(o.id)}
                         aria-label={`Select ${o.productTitle}`}
                         onChange={(e) => toggleOne(o.id, e.target.checked)}
@@ -419,6 +421,7 @@ export function OffersWorkspace({
                   {endableOffers.length > 0 ? (
                     <label className={styles.checkTarget}>
                       <input
+                        disabled={bulkBusy || bulkUncertain}
                         ref={selectAllRef}
                         type="checkbox"
                         aria-label="Select all offers on this page"
@@ -456,6 +459,7 @@ export function OffersWorkspace({
                           <label className={styles.checkTarget}>
                             <input
                               type="checkbox"
+                              disabled={bulkBusy || bulkUncertain}
                               checked={selectedSet.has(o.id)}
                               aria-label={`Select ${o.productTitle}`}
                               onChange={(e) => toggleOne(o.id, e.target.checked)}
