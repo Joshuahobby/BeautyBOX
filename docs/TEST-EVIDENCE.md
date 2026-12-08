@@ -1,5 +1,20 @@
 # Test evidence
 
+## Signed-in hosted bundle operations — 8 December 2026
+
+Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com` at deployed and GitHub source revision `b804221927eabb4a656d7d30bb85ff9268ed25fc` (PR #69). Normal staff forms initiated each write. The request/response was observed, then a fresh authenticated list request and the rendered page confirmed the saved result.
+
+| Operation | Hosted result | Saved and rendered result |
+| --- | --- | --- |
+| Create | POST `/api/v1/staff/bundles` returned 201 | Bundle `552f9fe9-b7d3-472d-ba05-634040f25559`, version 1, SCHEDULED for 1–2 January 2030 at 10:00 Kigali time. Pure Zen Cleanser and E5 Eternal Glow Cream Moisturizer, 10% off, regular set RWF 31,930 and estimated set RWF 28,700. |
+| Edit and reschedule | PATCH `/api/v1/staff/bundles/552f9fe9-b7d3-472d-ba05-634040f25559` returned 200 | Version 2, renamed to Hosted verification 8 December 2026 (completed), 15% off and 3–4 January 2030 at 10:00 Kigali time. The page and API showed the saved schedule, and the estimate became RWF 27,100. An edit reason was supplied. |
+| End | POST `/api/v1/staff/bundles/552f9fe9-b7d3-472d-ba05-634040f25559/end` returned 200 | Version 3, ENDED at `2026-12-08T11:01:55.775Z`. The confirmation dialog received keyboard focus and accepted the cleanup reason. |
+| History and search | Ended tab and name filter loaded successfully | After a full page load, the filter showed exactly one matching ended record with Run again and the saved products. Edit and End now controls were absent for that ended record. |
+
+The verification set was future-scheduled throughout and ended before its scheduled start. It remains as an ended audit-history record. A final authenticated list read matched all eight pre-existing bundle records to the baseline, with four live bundles and zero scheduled bundles. The browser console reported no errors during the checked flow, and the desktop page had no horizontal overflow. The three write responses carried revision `b804221927eabb4a656d7d30bb85ff9268ed25fc`.
+
+This closes the signed-in hosted create/edit/end verification gap recorded below. Direct audit-table inspection, a live activation, customer checkout/payment, a physical phone and manual screen-reader checks were not part of this hosted pass. The scheduled set kept the verification bounded to staff management. Earlier local checkout and browser evidence remains separate. This follow-up changes documentation, checked with `git diff --check`; application tests were not repeated for these documentation edits.
+
 ## Bundles deployment verification — 8 December 2026
 
 PR #68 merged at `51ad5fbf87b23f435b78aa5a4df052c028564b72`. GitHub reported successful Build, data and browser checks and Vercel checks for its head `9057926`. The production deployment `dpl_73ge2FQtp6BYSw7DAKp66BHt63Fd` was Ready with both shop domains assigned, verified through `vercel inspect` under the beauty-box scope.
