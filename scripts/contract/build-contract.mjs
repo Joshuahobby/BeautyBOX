@@ -50,8 +50,14 @@ replacement.requestBody = {
 };
 contract.paths["/cart/lines/{variantId}"].patch = replacement;
 // CC-22 (DR-059): the recipient's e-mail address. Optional where a recipient is returned
-// (checkouts and orders made before it have none); required when a checkout is updated.
+// (checkouts and orders made before it have none); CC-35 makes it optional on updates.
 const schemas = contract.components.schemas;
+// CC-37: bind a stock receipt to the option selected on the product page.
+schemas.InventoryImportRow.properties.expectedVariantId = {
+  type: "string",
+  format: "uuid",
+  description: "Optional expected option ID. The receipt is rejected if the SKU no longer belongs to this option.",
+};
 schemas.Recipient.properties.email = {
   type: "string",
   format: "email",
@@ -60,9 +66,10 @@ schemas.Recipient.properties.email = {
     "CC-22: where the order confirmation and private order link are e-mailed. Absent on checkouts and orders made before it was collected.",
 };
 schemas.RecipientInput = structuredClone(schemas.Recipient);
-schemas.RecipientInput.required = [...schemas.Recipient.required, "email"];
+// CC-35 made e-mail optional in checkout; keep the generated contract in sync.
+schemas.RecipientInput.required = [...schemas.Recipient.required];
 schemas.RecipientInput.description =
-  "CC-22: the recipient as sent when a checkout is updated; email is required.";
+  "CC-35: the recipient as sent when a checkout is updated; email is optional.";
 schemas.CheckoutPatch.properties.recipient = {
   $ref: "#/components/schemas/RecipientInput",
 };
@@ -908,14 +915,16 @@ schemas.Cart.required.push("savedForLater");
   };
 }
 
-contract.info.version = "1.2.5";
+contract.info.version = "1.2.6";
 contract.info.description +=
+  "\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID." +
   "\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101)." +
+  "\n\nv1.2.4: CC-35 makes checkout e-mail optional." +
   "\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses." +
   "\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft." +
   "\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation." +
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
-  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present, and required when a checkout is updated. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
+  "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

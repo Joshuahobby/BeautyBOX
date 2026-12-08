@@ -69,6 +69,7 @@ export const stockAdjustmentInput = z.strictObject({
 
 export const importRow = z.strictObject({
   sku: z.string().min(1).max(64),
+  expectedVariantId: z.uuid().optional(),
   quantityOnHand: safeInt(0),
   ownership: z.enum(["OWNED", "CONSIGNED"]),
   supplierId: z.uuid().nullable(),

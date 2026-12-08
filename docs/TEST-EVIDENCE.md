@@ -1,5 +1,14 @@
 # Test evidence
 
+## Product-page stock management — 8 December 2026
+
+Source: `56fe04e` (`origin/main`) plus the uncommitted product editor and stock changes on `design/product-stock-current`, using Node 22.23.1 and a local synthetic test database.
+
+- `npm run verify` passed, including type checking, lint, contract and image checks, and 325 unit tests.
+- `npm run test:integration` passed 259 tests; six external-provider tests were skipped because their opt-in configurations were not enabled.
+- `npx playwright test tests/e2e/product-stock.spec.ts tests/e2e/staff-product-editor.spec.ts tests/e2e/staff-catalog-mobile.spec.ts --config=.local/editor-playwright.config.ts` passed all five Chromium tests against a local production build. These covered stock receipts and adjustments, retry after lost responses, consigned stock, publication readiness, accessibility scanning, and editor layouts at 390 and 1440 pixels.
+- The full browser suite, physical-device and manual screen-reader checks were not run. No hosted data or deployment was changed.
+
 ## Staff → Offers management and UI redesign (DR-101, CC-36) — 8 December 2026
 
 Follow-up on 8 December 2026. Rebased onto `88f7e95` and fixed recovery after a lost bulk-end response in `e6d75ea`. The 320 px browser test sends the request to the local server, drops the successful response, and checks that staff can retry with the same request key, offers and audit reason.

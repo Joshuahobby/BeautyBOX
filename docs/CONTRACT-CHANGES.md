@@ -158,6 +158,8 @@ Additive only:
 
 ## CC-35 — Checkout e-mail is optional (v1.2.4, DR-100)
 
+The DR-100 reference in this historical entry conflicts with the later DR-100 category-management row in the decision log; the numbering needs reconciliation. The generated contract now reflects the optional e-mail behavior already described here.
+
 Additive and backwards compatible: a client that still sends an e-mail address validates exactly as before.
 
 - `RecipientInput` no longer lists `email` as required, so `PATCH /checkouts/{checkoutId}` accepts a recipient with no e-mail address. An address that is sent must still be a valid e-mail address (the server trims and lower-cases it) or the request fails with 422 `VALIDATION_ERROR` on `recipient.email`.
@@ -171,3 +173,7 @@ Additive only (`ADMIN` and `OPERATIONS`, `Idempotency-Key` and same-origin requi
 
 - `PATCH /staff/offers/{offerId}` (`updateOffer`, body `UpdateOfferInput`: `expectedVersion`, `campaign` 1–80 chars, `percentOff` 1–90, `startsAt` and `endsAt` with UTC offset, `reason` 1–500 chars) updates a scheduled or live offer and answers `200 StaffOffer` with an `OFFER_UPDATED` audit event. Refuses ended offers with `409 ACTION_NOT_ALLOWED`, stale versions with `409 VERSION_CONFLICT`, and archived products or overlapping active windows with `422 VALIDATION_ERROR`; unchanged fields replay cleanly without incrementing `version`.
 - `POST /staff/offers/bulk-end` (`bulkEndOffers`, body `BulkEndOffersInput`: `offerIds` 1–100 UUIDs, `reason` 1–500 chars) ends each offer independently and answers `200 BulkEndOffersResult` (`{ results: [{ offerId, ok, status?, code?, message? }] }`), writing an `OFFER_ENDED` audit event per ended offer and replaying cleanly on idempotency retry.
+
+## CC-37 — Bind stock receipts to the selected option (v1.2.6, DR-102)
+
+`InventoryImportRow` accepts an optional `expectedVariantId` UUID. When provided, preview and application reject the row if its SKU no longer belongs to that option; application locks the expected option while validating and recording the receipt. Existing CSV and API callers may omit the field and retain their current behavior. No new endpoint or response field is added. The product editor sends the option ID to protect against concurrent SKU changes.

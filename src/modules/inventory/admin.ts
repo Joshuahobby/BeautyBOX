@@ -100,6 +100,18 @@ export async function listStockLots(input: {
   };
 }
 
+/** All lots belonging to one product, used by its staff editor. */
+export type ProductStockLot = StockLotView & { isActive: boolean };
+
+export async function listProductStockLots(productId: string): Promise<ProductStockLot[]> {
+  const rows = await db().inventoryLot.findMany({
+    where: { variant: { productId } },
+    include: LOT_INCLUDE,
+    orderBy: [{ variant: { sku: "asc" } }, { batchReference: "asc" }, { id: "asc" }],
+  });
+  return rows.map((row) => ({ ...lotView(row), isActive: row.isActive }));
+}
+
 export async function adjustStock(
   staff: StaffIdentity,
   input: {
@@ -220,6 +232,7 @@ export async function adjustStock(
 
 export type ImportRow = {
   sku: string;
+  expectedVariantId?: string;
   quantityOnHand: number;
   ownership: "OWNED" | "CONSIGNED";
   supplierId: string | null;
@@ -265,6 +278,8 @@ async function validateRows(
         message: "Unknown SKU. Create and review the product first.",
       });
     else {
+      if (row.expectedVariantId && row.expectedVariantId !== variant.id)
+        errors.push({ row: n, field: "sku", message: "This SKU no longer belongs to the selected option. Reload the product before receiving stock." });
       if (variant.product.dataOrigin !== "VERIFIED")
         errors.push({
           row: n,
@@ -496,6 +511,12 @@ export async function applyStockImport(
         "The import data changed. Create a new preview.",
       );
     const rows = preview.rows as unknown as ImportRow[];
+    // A product-page receipt is bound to a specific option even if a SKU is
+    // renamed concurrently. Lock the option until the receipt commits.
+    const expectedIds = [...new Set(rows.flatMap((row) => row.expectedVariantId ? [row.expectedVariantId] : []))].sort();
+    for (const id of expectedIds) {
+      await tx.$queryRaw`SELECT id FROM commerce.variants WHERE id = ${id}::uuid FOR UPDATE`;
+    }
     // Re-validate against current state inside the transaction (SKUs, lots, suppliers).
     const { errors } = await validateRows(tx, rows);
     if (errors.length > 0)

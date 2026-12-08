@@ -122,9 +122,11 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
-Staff → Offers (DR-101, CC-36) is ready for review on `t3/improve-offers-management-ui`, based on `88f7e95`. Staff can find, edit and end offers, compare the regular and discounted RWF prices, and review steep discounts before saving. The page supports campaign search, ended-offer history and bulk ending on phones and desktops. See TEST-EVIDENCE.md for verification.
+The product editor and product-page stock workflow are local on `design/product-stock-current`, based on `56fe04e`. Staff can review, receive and adjust counted stock per saved option (DR-102, CC-37), using the existing preview, audit and reservation safeguards. A product's content must be reviewed before receiving stock. This work has not been deployed; see TEST-EVIDENCE.md.
 
-Product management on `feat/staff-category-management`, based on `eeeeda7`, adds category creation, editing, visibility and parent management (DR-100), plus product-name stock search and links to product editing. Hiding categories keeps their records and requires products and visible subcategories to be moved or hidden first. Deployment is pending the PR checks. See TEST-EVIDENCE.md.
+Staff → Offers (DR-101, CC-36) merged in PR #66 (`56fe04e`). Staff can find, edit and end offers, compare the regular and discounted RWF prices, and review steep discounts before saving. The page supports campaign search, ended-offer history and bulk ending on phones and desktops. Deployment of that revision has not been checked in this work. See TEST-EVIDENCE.md for verification.
+
+Product management merged in PR #65 (`88f7e95`), adding category creation, editing, visibility and parent management (DR-100), plus product-name stock search and links to product editing. Hiding categories keeps their records and requires products and visible subcategories to be moved or hidden first. Both shop domains returned revision `88f7e95` on 8 December 2026. See TEST-EVIDENCE.md.
 
 Checkout changes merged in PR #64 (`eeeeda7`): contact details, delivery and payment appear as three steps, with optional fields disclosed on request. Phone and manual screen-reader checks remain open; see TEST-EVIDENCE.md.
 
