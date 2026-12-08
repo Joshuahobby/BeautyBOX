@@ -1,5 +1,9 @@
 # Test evidence
 
+## Product editor category selection — 8 December 2026
+
+Source: `51ad5fb` plus local product editor changes. `npm run verify` passed (327 unit tests and type, lint, token, image and contract checks). A local production-build Chromium run passed four tests covering product stock operations, 390 px and 1440 px editor layouts, automated accessibility checks, and saving, reopening and changing a subcategory. After responsive styling fixes, the three editor tests passed again. The full browser and integration suites, physical-device and manual screen-reader checks were not run. No hosted data or deployment was changed.
+
 ## Signed-in hosted bundle operations — 8 December 2026
 
 Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com` at deployed and GitHub source revision `b804221927eabb4a656d7d30bb85ff9268ed25fc` (PR #69). Normal staff forms initiated each write. The request/response was observed, then a fresh authenticated list request and the rendered page confirmed the saved result.
