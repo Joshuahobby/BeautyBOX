@@ -353,6 +353,7 @@ describe("staff offers", () => {
     const cleanserOfferable = offerable.find((p) => p.title === "Test Cleanser")!;
     expect(cleanserOfferable.skus).toContain("T-CLEANSER");
     expect(cleanserOfferable.isDemo).toBe(true);
+    expect(cleanserOfferable.availableStock).toBe(10);
     expect(cleanserOfferable.activeOffers).toHaveLength(1);
   });
 

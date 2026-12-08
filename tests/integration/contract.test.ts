@@ -62,6 +62,7 @@ import * as staffOfferPatch from "@/app/api/v1/staff/offers/[offerId]/route";
 import * as staffOfferEnd from "@/app/api/v1/staff/offers/[offerId]/end/route";
 import * as staffOfferBulkEnd from "@/app/api/v1/staff/offers/bulk-end/route";
 import * as staffBundles from "@/app/api/v1/staff/bundles/route";
+import * as staffBundleUpdate from "@/app/api/v1/staff/bundles/[bundleId]/route";
 import * as staffBundleEnd from "@/app/api/v1/staff/bundles/[bundleId]/end/route";
 import * as members from "@/app/api/v1/staff/members/route";
 import * as member from "@/app/api/v1/staff/members/[memberId]/route";
@@ -1011,10 +1012,23 @@ describe("API contract conformance (v1.1)", () => {
       },
     });
     await call(staffBundles.GET, "GET", "/staff/bundles", { staff: admin });
+    const bundleUpdate = {
+      name: "Updated contract bundle", percentOff: 15,
+      startsAt: bundle.body.startsAt, endsAt: null, expectedVersion: bundle.body.version, reason: "Update check",
+    };
+    const updatedBundle = await call(staffBundleUpdate.PATCH, "PATCH", `/staff/bundles/${bundle.body.id}`, {
+      staff: admin, params: { bundleId: String(bundle.body.id) }, body: bundleUpdate,
+    });
+    await call(staffBundleUpdate.PATCH, "PATCH", `/staff/bundles/${bundle.body.id}`, {
+      staff: await staffHeader("SUPPORT"), status: 403, params: { bundleId: String(bundle.body.id) }, body: bundleUpdate,
+    });
+    await call(staffBundleUpdate.PATCH, "PATCH", `/staff/bundles/${bundle.body.id}`, {
+      staff: admin, status: 409, params: { bundleId: String(bundle.body.id) }, body: bundleUpdate,
+    });
     await call(staffBundleEnd.POST, "POST", `/staff/bundles/${bundle.body.id}/end`, {
       staff: admin,
       params: { bundleId: String(bundle.body.id) },
-      body: { expectedVersion: bundle.body.version, reason: "Contract check" },
+      body: { expectedVersion: updatedBundle.body.version, reason: "Contract check" },
     });
     await call(staffBundles.POST, "POST", "/staff/bundles", {
       staff: await staffHeader("SUPPORT"),

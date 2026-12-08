@@ -5,7 +5,11 @@ import { z } from "@/lib/validation";
 import { db, transaction, type Db, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
+import {
+  claimIdempotencyKey,
+  completeIdempotencyKey,
+  requestHash,
+} from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { BundleRule } from "@/lib/bundle-price";
@@ -15,7 +19,11 @@ import { offerUnitPrice } from "@/lib/offer-price";
 // applies them through src/lib/bundle-price.ts, so the cart, checkout, quote, payment and order
 // line all agree; each unit pays the better of its offer price and its bundle price.
 
-export type LiveBundle = BundleRule & { startsAt: Date; endsAt: Date | null; isDemo: boolean };
+export type LiveBundle = BundleRule & {
+  startsAt: Date;
+  endsAt: Date | null;
+  isDemo: boolean;
+};
 
 const liveWhere = (at: Date): Prisma.BundleWhereInput => ({
   startsAt: { lte: at },
@@ -26,12 +34,18 @@ const liveWhere = (at: Date): Prisma.BundleWhereInput => ({
 });
 
 /** Live bundles that include any of the given products (all live bundles when none are given). */
-export async function liveBundles(client: Db | Tx, productIds: string[] | null, at: Date = now()): Promise<LiveBundle[]> {
+export async function liveBundles(
+  client: Db | Tx,
+  productIds: string[] | null,
+  at: Date = now(),
+): Promise<LiveBundle[]> {
   if (productIds && productIds.length === 0) return [];
   const rows = await client.bundle.findMany({
     where: {
       ...liveWhere(at),
-      ...(productIds ? { items: { some: { productId: { in: [...new Set(productIds)] } } } } : {}),
+      ...(productIds
+        ? { items: { some: { productId: { in: [...new Set(productIds)] } } } }
+        : {}),
     },
     include: { items: { orderBy: { position: "asc" } } },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
@@ -71,23 +85,35 @@ export const bundleInput = z.strictObject({
 });
 export type BundleInput = z.infer<typeof bundleInput>;
 
+export const updateBundleInput = bundleInput.omit({ productIds: true }).extend({
+  expectedVersion: z.number().int().min(1).max(2_147_483_647),
+  reason: z.string().trim().min(1).max(500),
+});
+export type UpdateBundleInput = z.infer<typeof updateBundleInput>;
+
 export const endBundleInput = z.strictObject({
   expectedVersion: z.number().int().min(1).max(2_147_483_647),
   reason: z.string().trim().min(1).max(500),
 });
 
-function statusOf(b: { startsAt: Date; endsAt: Date | null; endedAt: Date | null }, at: Date): StaffBundleView["status"] {
+function statusOf(
+  b: { startsAt: Date; endsAt: Date | null; endedAt: Date | null },
+  at: Date,
+): StaffBundleView["status"] {
   if (b.endedAt && b.endedAt <= at) return "ENDED";
   if (b.endsAt && b.endsAt <= at) return "ENDED";
   if (b.startsAt > at) return "SCHEDULED";
   return "LIVE";
 }
 
-export async function listStaffBundles(opts: { include?: "current" | "all" } = {}): Promise<StaffBundleView[]> {
+export async function listStaffBundles(
+  opts: { include?: "current" | "all"; id?: string } = {},
+): Promise<StaffBundleView[]> {
   const at = now();
   const rows = await db().bundle.findMany({
-    where:
-      opts.include === "all"
+    where: opts.id
+      ? { id: opts.id }
+      : opts.include === "all"
         ? {}
         : {
             AND: [
@@ -96,10 +122,14 @@ export async function listStaffBundles(opts: { include?: "current" | "all" } = {
             ],
           },
     include: {
-      items: { orderBy: { position: "asc" }, include: { product: { select: { id: true, title: true, brand: true } } } },
+      items: {
+        orderBy: { position: "asc" },
+        include: {
+          product: { select: { id: true, title: true, brand: true } },
+        },
+      },
     },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
-    take: 500,
   });
   return rows.map((b) => ({
     id: b.id,
@@ -115,6 +145,76 @@ export async function listStaffBundles(opts: { include?: "current" | "all" } = {
   }));
 }
 
+async function getStaffBundle(id: string): Promise<StaffBundleView> {
+  const [bundle] = await listStaffBundles({ id });
+  if (!bundle) throw notFound();
+  return bundle;
+}
+
+function validateWindow(input: Pick<BundleInput, "startsAt" | "endsAt">) {
+  if (input.endsAt && new Date(input.endsAt) <= new Date(input.startsAt)) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "The bundle must end after it starts.",
+      {
+        fieldErrors: [
+          { field: "endsAt", message: "Choose an end after the start." },
+        ],
+      },
+    );
+  }
+  if (input.endsAt && new Date(input.endsAt) <= now()) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "The bundle would already be over.",
+      {
+        fieldErrors: [
+          { field: "endsAt", message: "Choose an end in the future." },
+        ],
+      },
+    );
+  }
+}
+
+async function lockBundleProducts(tx: Tx, ids: string[]) {
+  if (new Set(ids).size !== ids.length) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Each product can be in a bundle once.",
+      {
+        fieldErrors: [
+          { field: "productIds", message: "Choose different products." },
+        ],
+      },
+    );
+  }
+  const sorted = [...ids].sort();
+  const products = await tx.$queryRaw<
+    { id: string; title: string; publish_state: string; data_origin: string }[]
+  >`
+    SELECT id, title, publish_state, data_origin FROM commerce.products
+     WHERE id IN (${Prisma.join(sorted.map((id) => Prisma.sql`${id}::uuid`))})
+     ORDER BY id FOR UPDATE`;
+  if (products.length !== ids.length) throw notFound();
+  const errors = products
+    .filter((p) => p.publish_state === "ARCHIVED")
+    .map((p) => ({ field: "productIds", message: `${p.title} is archived.` }));
+  const real = products.filter((p) => p.data_origin === "VERIFIED").length;
+  if (real !== 0 && real !== products.length) {
+    errors.push({
+      field: "productIds",
+      message: "A bundle cannot mix real products and demo products.",
+    });
+  }
+  if (errors.length)
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Some products cannot be in this bundle.",
+      { fieldErrors: errors },
+    );
+  return real ? ("VERIFIED" as const) : ("SYNTHETIC_DEMO" as const);
+}
+
 /** Creates a bundle of 2–6 different products, none archived. Real (VERIFIED) and demo
  * products cannot be mixed: the bundle takes the products' origin. */
 export async function createBundle(
@@ -125,22 +225,7 @@ export async function createBundle(
 ): Promise<StaffBundleView> {
   const startsAt = new Date(input.startsAt);
   const endsAt = input.endsAt ? new Date(input.endsAt) : null;
-  const ids = [...new Set(input.productIds)];
-  if (ids.length !== input.productIds.length) {
-    throw new DomainError("VALIDATION_ERROR", "Each product can be in a bundle once.", {
-      fieldErrors: [{ field: "productIds", message: "Choose different products." }],
-    });
-  }
-  if (endsAt && !(endsAt > startsAt)) {
-    throw new DomainError("VALIDATION_ERROR", "The bundle must end after it starts.", {
-      fieldErrors: [{ field: "endsAt", message: "Choose an end after the start." }],
-    });
-  }
-  if (endsAt && endsAt <= now()) {
-    throw new DomainError("VALIDATION_ERROR", "The bundle would already be over.", {
-      fieldErrors: [{ field: "endsAt", message: "Choose an end in the future." }],
-    });
-  }
+  const ids = input.productIds;
   let bundleId: string | null = null;
   await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
@@ -152,20 +237,8 @@ export async function createBundle(
       bundleId = claim.resourceId;
       return;
     }
-    const sorted = [...ids].sort();
-    const products = await tx.$queryRaw<{ id: string; title: string; publish_state: string; data_origin: string }[]>`
-      SELECT id, title, publish_state, data_origin FROM commerce.products
-       WHERE id IN (${Prisma.join(sorted.map((id) => Prisma.sql`${id}::uuid`))})
-       ORDER BY id FOR UPDATE`;
-    if (products.length !== ids.length) throw notFound();
-    const errors = products
-      .filter((p) => p.publish_state === "ARCHIVED")
-      .map((p) => ({ field: "productIds", message: `${p.title} is archived.` }));
-    const real = products.filter((p) => p.data_origin === "VERIFIED").length;
-    if (real !== 0 && real !== products.length) {
-      errors.push({ field: "productIds", message: "A bundle cannot mix real products and demo products." });
-    }
-    if (errors.length) throw new DomainError("VALIDATION_ERROR", "Some products cannot be in this bundle.", { fieldErrors: errors });
+    validateWindow(input);
+    const dataOrigin = await lockBundleProducts(tx, ids);
     const bundle = await tx.bundle.create({
       data: {
         name: input.name.trim(),
@@ -173,8 +246,10 @@ export async function createBundle(
         startsAt,
         endsAt,
         createdBy: staff.staffId,
-        dataOrigin: real ? "VERIFIED" : "SYNTHETIC_DEMO",
-        items: { create: ids.map((productId, position) => ({ productId, position })) },
+        dataOrigin,
+        items: {
+          create: ids.map((productId, position) => ({ productId, position })),
+        },
       },
     });
     bundleId = bundle.id;
@@ -192,11 +267,14 @@ export async function createBundle(
       },
       requestId,
     });
-    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "bundle", resourceId: bundle.id, responseStatus: 201 });
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "bundle",
+      resourceId: bundle.id,
+      responseStatus: 201,
+    });
   });
-  const found = bundleId ? (await listStaffBundles({ include: "all" })).find((b) => b.id === bundleId) : undefined;
-  if (!found) throw notFound();
-  return found;
+  if (!bundleId) throw notFound();
+  return getStaffBundle(bundleId);
 }
 
 /** Ends a scheduled or live bundle now. Orders already paid keep the saving they had. */
@@ -214,15 +292,29 @@ export async function endBundle(
       requestHash: requestHash("endBundle", body),
     });
     if (claim.kind === "REPLAY") return;
-    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.bundles WHERE id = ${bundleId}::uuid FOR UPDATE`;
+    const rows = await tx.$queryRaw<
+      { id: string }[]
+    >`SELECT id FROM commerce.bundles WHERE id = ${bundleId}::uuid FOR UPDATE`;
     if (rows.length === 0) throw notFound();
-    const bundle = await tx.bundle.findUniqueOrThrow({ where: { id: bundleId } });
+    const bundle = await tx.bundle.findUniqueOrThrow({
+      where: { id: bundleId },
+    });
     if (bundle.version !== body.expectedVersion) {
-      throw new DomainError("VERSION_CONFLICT", "This bundle changed. Reload to see the latest version.");
+      throw new DomainError(
+        "VERSION_CONFLICT",
+        "This bundle changed. Reload to see the latest version.",
+      );
     }
     const at = now();
-    if (statusOf(bundle, at) === "ENDED") throw new DomainError("ACTION_NOT_ALLOWED", "This bundle has already ended.");
-    await tx.bundle.update({ where: { id: bundleId }, data: { endedAt: at, version: { increment: 1 } } });
+    if (statusOf(bundle, at) === "ENDED")
+      throw new DomainError(
+        "ACTION_NOT_ALLOWED",
+        "This bundle has already ended.",
+      );
+    await tx.bundle.update({
+      where: { id: bundleId },
+      data: { endedAt: at, version: { increment: 1 } },
+    });
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId },
       entityType: "bundle",
@@ -233,11 +325,101 @@ export async function endBundle(
       reason: body.reason,
       requestId,
     });
-    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "bundle", resourceId: bundleId, responseStatus: 200 });
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "bundle",
+      resourceId: bundleId,
+      responseStatus: 200,
+    });
   });
-  const found = (await listStaffBundles({ include: "all" })).find((b) => b.id === bundleId);
-  if (!found) throw notFound();
-  return found;
+  return getStaffBundle(bundleId);
+}
+
+/** Versioned edits use the same product validation and lock ordering as creation. */
+export async function updateBundle(
+  staff: StaffIdentity,
+  bundleId: string,
+  input: UpdateBundleInput,
+  idempotencyKey: string,
+  requestId: string | null,
+): Promise<StaffBundleView> {
+  await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:bundle-update:${bundleId}`,
+      key: idempotencyKey,
+      requestHash: requestHash("updateBundle", input),
+    });
+    if (claim.kind === "REPLAY") return;
+    validateWindow(input);
+    const existing = await tx.bundle.findUnique({
+      where: { id: bundleId },
+      include: { items: { orderBy: { position: "asc" } } },
+    });
+    if (!existing) throw notFound();
+    const productIds = existing.items.map((i) => i.productId);
+    const dataOrigin = await lockBundleProducts(tx, productIds);
+    const rows = await tx.$queryRaw<
+      { id: string }[]
+    >`SELECT id FROM commerce.bundles WHERE id = ${bundleId}::uuid FOR UPDATE`;
+    if (!rows.length) throw notFound();
+    const bundle = await tx.bundle.findUniqueOrThrow({
+      where: { id: bundleId },
+      include: { items: { orderBy: { position: "asc" } } },
+    });
+    if (bundle.version !== input.expectedVersion) {
+      throw new DomainError(
+        "VERSION_CONFLICT",
+        "This bundle changed. Reload to see the latest version.",
+      );
+    }
+    if (statusOf(bundle, now()) === "ENDED")
+      throw new DomainError(
+        "ACTION_NOT_ALLOWED",
+        "This bundle has already ended. Create a new bundle to run it again.",
+      );
+    const before = {
+      name: bundle.name,
+      percentOff: bundle.percentOff,
+      productIds: bundle.items.map((i) => i.productId),
+      startsAt: bundle.startsAt.toISOString(),
+      endsAt: bundle.endsAt?.toISOString() ?? null,
+    };
+    const after = {
+      name: input.name.trim(),
+      percentOff: input.percentOff,
+      productIds,
+      startsAt: new Date(input.startsAt).toISOString(),
+      endsAt: input.endsAt ? new Date(input.endsAt).toISOString() : null,
+    };
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      await tx.bundle.update({
+        where: { id: bundleId },
+        data: {
+          name: after.name,
+          percentOff: after.percentOff,
+          startsAt: new Date(after.startsAt),
+          endsAt: after.endsAt ? new Date(after.endsAt) : null,
+          dataOrigin,
+          version: { increment: 1 },
+        },
+      });
+      await audit(tx, {
+        actor: { type: "STAFF", id: staff.staffId },
+        entityType: "bundle",
+        entityId: bundleId,
+        action: "BUNDLE_UPDATED",
+        before,
+        after,
+        reason: input.reason,
+        requestId,
+      });
+    }
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "bundle",
+      resourceId: bundleId,
+      responseStatus: 200,
+    });
+  });
+  return getStaffBundle(bundleId);
 }
 
 // ---- Planned real bundles (scripts/ops/real-bundles.ts) ---------------------------------

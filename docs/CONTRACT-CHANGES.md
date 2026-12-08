@@ -177,3 +177,10 @@ Additive only (`ADMIN` and `OPERATIONS`, `Idempotency-Key` and same-origin requi
 ## CC-37 — Bind stock receipts to the selected option (v1.2.6, DR-102)
 
 `InventoryImportRow` accepts an optional `expectedVariantId` UUID. When provided, preview and application reject the row if its SKU no longer belongs to that option; application locks the expected option while validating and recording the receipt. Existing CSV and API callers may omit the field and retain their current behavior. No new endpoint or response field is added. The product editor sends the option ID to protect against concurrent SKU changes.
+
+
+## CC-38 — Edit bundles in Staff (v1.2.7, DR-103)
+
+Adds PATCH /staff/bundles/{bundleId} for ADMIN and OPERATIONS. Same-origin checks and an Idempotency-Key are required. UpdateBundleInput contains name, percentOff, startsAt, nullable endsAt, expectedVersion and an audit reason. The response is the existing StaffBundle schema.
+
+The operation edits a scheduled or live bundle's name, percentage and schedule, retains its saved products and writes BUNDLE_UPDATED. Stale versions return VERSION_CONFLICT. Ended bundles return ACTION_NOT_ALLOWED. Invalid windows, archived products or mixed real/demo membership return VALIDATION_ERROR. A no-op keeps the version and audit trail unchanged. Successful create/edit retries replay even after the bundle's scheduled end.
