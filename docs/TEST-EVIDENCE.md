@@ -2,6 +2,8 @@
 
 ## Product editor category selection — 8 December 2026
 
+Final review on source `7184d9d`, based on `origin/main` at `0edaafa`: `npm run verify` passed (327 unit tests plus type, lint, token, image and contract checks). `npx playwright test tests/e2e/staff-product-editor.spec.ts tests/e2e/product-stock.spec.ts --config=.local/editor-playwright.config.ts` passed all four tests against a fresh local production build and the synthetic TEST database. This repeats the category save/reopen/reset, 390 px and 1440 px layout/accessibility, and stock receive/adjust checks after the legacy category ancestry fix. No migration is required. The full integration/browser suites await PR CI; physical-phone, manual screen-reader and signed-in hosted checks were not run.
+
 Source: `51ad5fb` plus local product editor changes. `npm run verify` passed (327 unit tests and type, lint, token, image and contract checks). A local production-build Chromium run passed four tests covering product stock operations, 390 px and 1440 px editor layouts, automated accessibility checks, and saving, reopening and changing a subcategory. After responsive styling fixes, the three editor tests passed again. The full browser and integration suites, physical-device and manual screen-reader checks were not run. No hosted data or deployment was changed.
 
 ## Signed-in hosted bundle operations — 8 December 2026
