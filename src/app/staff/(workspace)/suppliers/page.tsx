@@ -8,6 +8,7 @@ import { formatRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
+import page from "./suppliers.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -21,16 +22,30 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
   const role = state.staff.role;
   if (!can(role, "suppliers.read")) return <Notice tone="warning" title="Your role does not include supplier records." />;
   const sp = await searchParams;
+  const cursor = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
+  const suppliersCursor = cursor(sp.suppliersCursor);
+  const obligationsCursor = cursor(sp.obligationsCursor);
   const view = sp.view === "settled" ? "SETTLED" : "OPEN";
-  const suppliers = await listSuppliers({ limit: 50 });
+  const href = (changes: { view?: "OPEN" | "SETTLED"; suppliersCursor?: string | null; obligationsCursor?: string | null }, anchor = "") => {
+    const nextView = changes.view ?? view;
+    const nextSuppliers = changes.suppliersCursor === undefined ? suppliersCursor : changes.suppliersCursor;
+    const nextObligations = changes.obligationsCursor === undefined ? obligationsCursor : changes.obligationsCursor;
+    const params = new URLSearchParams();
+    if (nextView === "SETTLED") params.set("view", "settled");
+    if (nextSuppliers) params.set("suppliersCursor", nextSuppliers);
+    if (nextObligations) params.set("obligationsCursor", nextObligations);
+    const query = params.toString();
+    return "/staff/suppliers" + (query ? "?" + query : "") + anchor;
+  };
+  const suppliers = await listSuppliers({ limit: 50, cursor: suppliersCursor });
   const canWrite = can(role, "suppliers.write");
   const canSettle = can(role, "suppliers.settle");
-  const obligations = canSettle ? await listObligations({ limit: 50, state: view }) : null;
+  const obligations = canSettle ? await listObligations({ limit: 50, state: view, cursor: obligationsCursor }) : null;
 
   return (
-    <div className={styles.stack}>
-      <div className={`${styles.row} u-between`}>
-        <h1 className="page-title">Suppliers</h1>
+    <div className={page.workspace}>
+      <div className={page.header}>
+        <div><h1 className="page-title">Suppliers</h1><p className={page.intro}>Manage supplier records and keep track of consignment settlements.</p></div>
         {canWrite ? (
           <ActionDialog
             triggerLabel="Add supplier"
@@ -46,7 +61,9 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
           />
         ) : null}
       </div>
-      <div className={styles.tableRegion} role="region" aria-label="Suppliers" tabIndex={0}>
+      <section className={page.section} aria-labelledby="supplier-list-title">
+        <div className={page.sectionHeading}><div><h2 id="supplier-list-title">Supplier directory</h2><p>Agreement details and status for your suppliers.</p></div><span className={page.count}>{suppliers.items.length}{suppliers.nextCursor || suppliersCursor ? " shown" : suppliers.items.length === 1 ? " supplier" : " suppliers"}</span></div>
+      <div className={`${styles.tableRegion} ${page.tableRegion}`} role="region" aria-label="Suppliers" tabIndex={0}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -63,7 +80,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
           <tbody>
             {suppliers.items.length === 0 ? (
               <tr>
-                <td colSpan={canWrite ? 4 : 3}>No suppliers yet.</td>
+                <td colSpan={canWrite ? 4 : 3} className={page.empty}><strong>{suppliersCursor ? "No suppliers on this page" : "No suppliers yet"}</strong><span>{suppliersCursor ? "Return to the first suppliers to continue." : canWrite ? "Add a supplier to keep their agreement details here." : "Supplier records will appear here."}</span></td>
               </tr>
             ) : (
               suppliers.items.map((s) => (
@@ -103,23 +120,25 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
         </table>
       </div>
 
+      <div className={page.pagination}>
+        {suppliersCursor ? <Link href={href({ suppliersCursor: null })}>First suppliers</Link> : null}
+        {suppliers.nextCursor ? <Link href={href({ suppliersCursor: suppliers.nextCursor })}>Next suppliers</Link> : null}
+      </div>
+      </section>
+
       {obligations ? (
-        <section className={styles.stack} aria-labelledby="obligations-title">
-          <h2 id="obligations-title" className="section-title">
-            Amounts owed to suppliers
-          </h2>
-          <p className="muted">
-            Created when a consigned unit is sold. Record a settlement only after paying the supplier outside BeautyBOX, and only once the goods were handed to the rider.
-          </p>
-          <nav aria-label="Obligation status" className={styles.row}>
-            <Link href="/staff/suppliers" aria-current={view === "OPEN" ? "page" : undefined}>
+        <section className={page.section} aria-labelledby="obligations-title">
+          <div className={page.sectionHeading}><div><h2 id="obligations-title">Amounts owed to suppliers</h2><p>Amounts owed for consigned items, and a record of payments made.</p></div></div>
+          <div className={page.guidance}><strong>Before recording a settlement</strong><p>Pay the supplier outside BeautyBOX first. Goods must also have been handed to the rider. Recording a settlement does not send money.</p></div>
+          <nav aria-label="Obligation status" className={page.tabs}>
+            <Link href={href({ view: "OPEN", obligationsCursor: null })} aria-current={view === "OPEN" ? "page" : undefined}>
               Open
             </Link>
-            <Link href="/staff/suppliers?view=settled" aria-current={view === "SETTLED" ? "page" : undefined}>
+            <Link href={href({ view: "SETTLED", obligationsCursor: null })} aria-current={view === "SETTLED" ? "page" : undefined}>
               Settled
             </Link>
           </nav>
-          <div className={styles.tableRegion} role="region" aria-label="Supplier obligations" tabIndex={0}>
+          <div className={`${styles.tableRegion} ${page.tableRegion}`} role="region" aria-label="Supplier obligations" tabIndex={0}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -138,7 +157,7 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
               <tbody>
                 {obligations.items.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>Nothing here.</td>
+                    <td colSpan={6} className={page.empty}><strong>{obligationsCursor ? "No obligations on this page" : view === "OPEN" ? "No open obligations" : "No settled obligations"}</strong><span>{obligationsCursor ? "Return to the first obligations to continue." : view === "OPEN" ? "Amounts owed for consigned items will appear here." : "Recorded supplier settlements will appear here."}</span></td>
                   </tr>
                 ) : (
                   obligations.items.map((o) => (
@@ -180,6 +199,10 @@ export default async function SuppliersPage({ searchParams }: { searchParams: Pr
                 )}
               </tbody>
             </table>
+          </div>
+          <div className={page.pagination}>
+            {obligationsCursor ? <Link href={href({ obligationsCursor: null }, "#obligations-title")}>First obligations</Link> : null}
+            {obligations.nextCursor ? <Link href={href({ obligationsCursor: obligations.nextCursor }, "#obligations-title")}>Next obligations</Link> : null}
           </div>
         </section>
       ) : null}

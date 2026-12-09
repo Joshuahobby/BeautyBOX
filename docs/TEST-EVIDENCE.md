@@ -804,3 +804,18 @@ The synthetic order and some synthetic preview identities remain in the local TE
 ## Clear cart merge build � 5 December 2026
 
 Source: merge 87ae71a (clear cart a9b88cb with origin/main cf71a97). `npm run build` passed locally on Windows. Integration and browser tests were not run for this merge; the requested verification was the production build. No deployment was run.
+
+
+## Supplier management refresh - 8 December 2026
+
+Source baseline: `0edaafa`; local changes on `design/suppliers-rebuild`. Generated the Prisma client with `npm run db:generate`. `npm run verify` passed before the final page edits (45 unit files, 327 tests); after those edits, `npm run typecheck` and targeted ESLint passed. The token, contract and image checks also passed. Hosted, database-backed, browser, physical-device and screen-reader checks were not run; no deployment or real settlement was attempted.
+
+
+## Supplier management review - 9 December 2026
+
+Source baseline `0edaafa`; local uncommitted changes on `design/suppliers-rebuild`. `npm run verify` passed (45 unit files, 327 tests) before the final empty-state copy adjustment. After that adjustment, typecheck, targeted ESLint, the production build and two targeted Chromium tests passed: supplier creation/role visibility and supplier pagination/view preservation, including a malformed cursor. The pagination test initially failed due to a test navigation race and passed after waiting for the URL. `npx vitest run --project integration tests/integration/suppliers-settings.test.ts` passed all 6 tests against an isolated local PostgreSQL TEST database with fake providers. Checks ran on Node 24, outside the repository's stated Node 22 range. No hosted deployment, real payment, physical-device or manual screen-reader test was performed; obligation pagination beyond 50 and a rendered visual review remain unverified.
+
+
+## Supplier management verification - 9 December 2026
+
+Source baseline `0edaafa`, with uncommitted changes on `design/suppliers-rebuild`. On Node 22.24.0, `npm run verify` passed (45 unit files, 327 tests); `npx vitest run --project integration tests/integration/suppliers-settings.test.ts` passed 6 tests. `npx playwright test tests/e2e/orders-staff.spec.ts -g "supplier obligations paginate|supplier page layout and accessibility"` passed both tests against a local TEST database and fake providers, including the production build, 55 synthetic open obligations, preservation of the supplier cursor, automated axe checks and page overflow checks at 1440 and 390 px. Captured both layouts and visually inspected them: tables scroll horizontally on the phone with a swipe prompt. No hosted deployment, live payment, physical-phone or manual screen-reader check was performed. The full integration and browser suites and PR CI were not run in this verification.

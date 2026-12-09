@@ -1,0 +1,25 @@
+﻿.workspace { display: grid; gap: 32px; padding-bottom: 48px; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.header h1 { margin: 0; }
+.intro { color: #65535c; margin: 8px 0 0; max-width: 65ch; }
+.section { display: grid; gap: 16px; }
+.sectionHeading { display: flex; justify-content: space-between; align-items: end; gap: 16px; }
+.sectionHeading h2 { font-size: 1.3rem; line-height: 1.25; margin: 0; }
+.sectionHeading p { color: #65535c; margin: 6px 0 0; }
+.count { color: #65535c; font-size: .875rem; white-space: nowrap; }
+.tableRegion { background: #fff; }
+.tableRegion th { white-space: nowrap; }
+.tableRegion td { vertical-align: middle; }
+.empty { padding: 32px 16px !important; }
+.empty strong, .empty span { display: block; }
+.empty span { color: #65535c; margin-top: 5px; }
+.guidance { background: #f7eee8; border: 1px solid #e7d6ce; border-radius: 12px; padding: 16px 18px; color: #493340; }
+.guidance p { margin: 5px 0 0; max-width: 75ch; }
+.tabs { display: flex; gap: 24px; border-bottom: 1px solid #decfc9; }
+.tabs a { color: #65535c; padding: 10px 2px; text-decoration: none; border-bottom: 3px solid transparent; }
+.tabs a[aria-current] { color: #431329; border-bottom-color: #a63830; font-weight: 700; }
+.tabs a:focus-visible, .pagination a:focus-visible { outline: 3px solid #a63830; outline-offset: 3px; }
+.pagination { display: flex; justify-content: flex-end; gap: 20px; }
+.pagination:empty { display: none; }
+.pagination a { color: #762b32; font-weight: 600; text-underline-offset: 3px; }
+@media (max-width: 600px) { .workspace { gap: 28px; } .header { flex-wrap: wrap; } .sectionHeading { align-items: start; } }
