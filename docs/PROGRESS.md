@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
+The product editor category and subcategory selection and product preview have been updated locally on `design/catalog-category-editor`, based on `origin/main` at `0edaafa`. The existing category assignment and stock workflows are retained. These changes are not yet deployed; see TEST-EVIDENCE.md.
+
 The product editor and product-page stock workflow merged in PR #67 (`85c1659`). Staff can review, receive and adjust counted stock per saved option (DR-102, CC-37), using the existing preview, audit and reservation safeguards. A product's content must be reviewed before receiving stock. Deployment of the product-stock revision has not been checked in this work. See TEST-EVIDENCE.md.
 
 Staff → Bundles merged in PR #68 at `51ad5fb` (DR-103, CC-38). Both shop hosts returned `X-Beautybox-Revision: 51ad5fbf87b23f435b78aa5a4df052c028564b72` on 8 December 2026. The workspace adds searchable status views and ended history, price and stock previews, versioned editing of the name/discount/schedule, reusable product selections, and modal ending with reliable retries. Saved product sets remain available for audit. See TEST-EVIDENCE.md for verification.

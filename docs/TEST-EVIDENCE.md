@@ -1,5 +1,18 @@
 # Test evidence
 
+## Product photo test update — 9 December 2026
+
+PR #71 CI on `568e74c` reported 143 browser tests passed, 11 skipped and one failure: the photo-upload test counted both the uploaded thumbnail and the new product-preview image. The assertion now scopes the thumbnail to the visible Product photos group, and separately verifies that the visible product preview uses the same source and loads successfully. Invalid-image rejection remains checked.
+
+`npx eslint tests/e2e/orders-staff.spec.ts` and `git diff --check` passed. The focused Playwright command (`npx playwright test tests/e2e/orders-staff.spec.ts --grep "staff upload a product photo" --config=.local/editor-playwright.config.ts`) built the application, but local global setup could not connect to PostgreSQL: initially connection refused, then authentication failed for the local test owner after starting the cluster. No browser assertion ran locally in this follow-up; the pushed correction awaits CI verification. No hosted data or deployment changed.
+
+
+## Product editor category selection — 8 December 2026
+
+Final review on source `7184d9d`, based on `origin/main` at `0edaafa`: `npm run verify` passed (327 unit tests plus type, lint, token, image and contract checks). `npx playwright test tests/e2e/staff-product-editor.spec.ts tests/e2e/product-stock.spec.ts --config=.local/editor-playwright.config.ts` passed all four tests against a fresh local production build and the synthetic TEST database. This repeats the category save/reopen/reset, 390 px and 1440 px layout/accessibility, and stock receive/adjust checks after the legacy category ancestry fix. No migration is required. The full integration/browser suites await PR CI; physical-phone, manual screen-reader and signed-in hosted checks were not run.
+
+Source: `51ad5fb` plus local product editor changes. `npm run verify` passed (327 unit tests and type, lint, token, image and contract checks). A local production-build Chromium run passed four tests covering product stock operations, 390 px and 1440 px editor layouts, automated accessibility checks, and saving, reopening and changing a subcategory. After responsive styling fixes, the three editor tests passed again. The full browser and integration suites, physical-device and manual screen-reader checks were not run. No hosted data or deployment was changed.
+
 ## Signed-in hosted bundle operations — 8 December 2026
 
 Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com` at deployed and GitHub source revision `b804221927eabb4a656d7d30bb85ff9268ed25fc` (PR #69). Normal staff forms initiated each write. The request/response was observed, then a fresh authenticated list request and the rendered page confirmed the saved result.
