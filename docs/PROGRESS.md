@@ -122,7 +122,9 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
-The product editor category and subcategory selection and product preview have been updated locally on `design/catalog-category-editor`, based on `origin/main` at `0edaafa`. The existing category assignment and stock workflows are retained. These changes are not yet deployed; see TEST-EVIDENCE.md.
+Local supplier-management work on `design/suppliers-rebuild` (based on `0edaafa`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. This is not deployed. See TEST-EVIDENCE for verification and limits.
+
+The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. Deployment of this revision has not been verified here; see TEST-EVIDENCE.md.
 
 The product editor and product-page stock workflow merged in PR #67 (`85c1659`). Staff can review, receive and adjust counted stock per saved option (DR-102, CC-37), using the existing preview, audit and reservation safeguards. A product's content must be reviewed before receiving stock. Deployment of the product-stock revision has not been checked in this work. See TEST-EVIDENCE.md.
 

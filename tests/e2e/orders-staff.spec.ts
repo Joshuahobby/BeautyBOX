@@ -412,3 +412,76 @@ test("an administrator adds a supplier; operations sees the list without settlem
   await expect(ops.page.getByRole("heading", { name: "Amounts owed to suppliers" })).toHaveCount(0);
   await ops.context.close();
 });
+
+test("supplier directory pagination keeps its position when changing settlement view", async ({ browser }) => {
+  const prefix = "Pagination " + randomUUID().slice(0, 8);
+  await sql("INSERT INTO commerce.suppliers (name, agreement_reference, data_origin) SELECT $1 || ' ' || lpad(n::text, 3, '0'), 'TEST', 'SYNTHETIC_DEMO' FROM generate_series(1, 55) n", [prefix]);
+  const { context, page } = await staffPage(browser, "ADMIN");
+  try {
+    await page.goto("/staff/suppliers?suppliersCursor=invalid");
+    await expect(page.getByRole("heading", { name: "Supplier directory" }).filter({ visible: true })).toBeVisible();
+    await page.getByRole("link", { name: "Next suppliers" }).filter({ visible: true }).click();
+    await expect(page).toHaveURL(/suppliersCursor=[0-9a-f-]{36}/i);
+    const cursor = new URL(page.url()).searchParams.get("suppliersCursor");
+    expect(cursor).toBeTruthy();
+    await page.getByRole("link", { name: "Settled", exact: true }).filter({ visible: true }).click();
+    await expect(page).toHaveURL(/view=settled/);
+    expect(new URL(page.url()).searchParams.get("suppliersCursor")).toBe(cursor);
+    await expect(page.getByRole("link", { name: "First suppliers" }).filter({ visible: true })).toBeVisible();
+    await page.getByRole("link", { name: "First suppliers" }).filter({ visible: true }).click();
+    await expect(page).toHaveURL(/view=settled$/);
+    expect(new URL(page.url()).searchParams.get("suppliersCursor")).toBeNull();
+    expect(new URL(page.url()).searchParams.get("view")).toBe("settled");
+  } finally {
+    await context.close();
+    await sql("DELETE FROM commerce.suppliers WHERE name LIKE $1", [prefix + "%"]);
+  }
+});
+
+test("supplier obligations paginate and preserve the supplier position", async ({ browser, page }) => {
+  const { reference } = await buy(page, "detangling-comb");
+  const prefix = "Obligation pagination " + randomUUID().slice(0, 8);
+  await sql("INSERT INTO commerce.suppliers (name, agreement_reference, data_origin) SELECT $1 || ' ' || lpad(n::text, 3, '0'), 'TEST', 'SYNTHETIC_DEMO' FROM generate_series(1, 55) n", [prefix]);
+  const inserted = await sql(`WITH source AS (SELECT a.order_line_id, a.lot_id FROM commerce.allocations a JOIN commerce.order_lines l ON l.id = a.order_line_id JOIN commerce.orders o ON o.id = l.order_id WHERE o.reference = $1 LIMIT 1), added AS (INSERT INTO commerce.allocations (order_line_id, lot_id, quantity, state) SELECT source.order_line_id, source.lot_id, 1, 'COMMITTED' FROM source CROSS JOIN generate_series(1, 55) RETURNING id) INSERT INTO commerce.supplier_obligations (allocation_id, supplier_id, basis, amount_rwf, settlement_state) SELECT added.id, (SELECT id FROM commerce.suppliers WHERE name LIKE $2 LIMIT 1), 'AGREEMENT_COST', 9000, 'OPEN' FROM added RETURNING allocation_id`, [reference, prefix + "%"]);
+  expect(inserted.rowCount).toBe(55);
+  const staff = await staffPage(browser, "ADMIN");
+  try {
+    await staff.page.goto("/staff/suppliers");
+    await staff.page.getByRole("link", { name: "Next suppliers" }).filter({ visible: true }).click();
+    await expect(staff.page).toHaveURL(/suppliersCursor=[0-9a-f-]{36}/i);
+    const supplierCursor = new URL(staff.page.url()).searchParams.get("suppliersCursor");
+    const obligations = staff.page.getByRole("region", { name: "Supplier obligations" }).filter({ visible: true });
+    await expect(obligations.getByRole("row")).toHaveCount(51);
+    await staff.page.getByRole("link", { name: "Next obligations" }).filter({ visible: true }).click();
+    await expect(staff.page).toHaveURL(/obligationsCursor=[0-9a-f-]{36}/i);
+    expect(new URL(staff.page.url()).searchParams.get("suppliersCursor")).toBe(supplierCursor);
+    await expect(obligations.getByRole("row")).toHaveCount(6);
+    await staff.page.getByRole("link", { name: "First obligations" }).filter({ visible: true }).click();
+    await expect(obligations.getByRole("row")).toHaveCount(51);
+    expect(new URL(staff.page.url()).searchParams.get("suppliersCursor")).toBe(supplierCursor);
+  } finally {
+    await staff.context.close();
+    await sql("DELETE FROM commerce.supplier_obligations WHERE allocation_id = ANY($1::uuid[])", [inserted.rows.map((r: { allocation_id: string }) => r.allocation_id)]);
+    await sql("DELETE FROM commerce.allocations WHERE id = ANY($1::uuid[])", [inserted.rows.map((r: { allocation_id: string }) => r.allocation_id)]);
+    await sql("DELETE FROM commerce.suppliers WHERE name LIKE $1", [prefix + "%"]);
+  }
+});
+
+test("supplier page layout and accessibility at desktop and phone widths", async ({ browser }, testInfo) => {
+  const { context, page } = await staffPage(browser, "ADMIN");
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/staff/suppliers");
+      await expect(page.getByRole("heading", { name: "Supplier directory" }).filter({ visible: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Amounts owed to suppliers" }).filter({ visible: true })).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(scan.violations).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath(`suppliers-${width}.png`), fullPage: true });
+    }
+  } finally {
+    await context.close();
+  }
+});
