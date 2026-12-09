@@ -258,10 +258,13 @@ test("staff upload a product photo; it is checked and shown as awaiting review",
   await ops.getByRole("button", { name: "Upload photo" }).click();
   await expect(ops.getByLabel("Photo 1 description")).toHaveValue("Front of the jar");
   await expect(ops.getByText("Awaiting review")).toBeVisible();
-  const thumb = ops.locator('img[src*="/media/products/"]');
+  const thumb = ops.getByRole("group", { name: "Product photos", exact: true }).filter({ visible: true }).locator('img[src*="/media/products/"]').filter({ visible: true });
   await expect(thumb).toHaveCount(1);
   // The preview loads asynchronously (from the private bucket when storage is hosted).
   await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), { timeout: 20_000 }).toBe(true);
+  const productPreview = ops.locator('[aria-label="Product preview"]').filter({ visible: true }).getByRole("img", { name: "Front of the jar", exact: true });
+  await expect(productPreview).toHaveAttribute("src", (await thumb.getAttribute("src"))!);
+  await expect.poll(() => productPreview.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   // A fake image is refused by the server after decoding.
   await ops.getByLabel("Describe the photo").fill("Not really a photo");
   await ops.getByLabel("Choose a photo").setInputFiles({ name: "fake.png", mimeType: "image/png", buffer: Buffer.from("not an image at all") });

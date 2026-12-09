@@ -24,7 +24,7 @@ import { ProductStock } from "./ProductStock";
 import styles from "@/components/staff/Staff.module.css";
 import editor from "./ProductEditor.module.css";
 import { uploadStaffPhoto } from "@/lib/staff-photo-upload";
-import { categoryOptions, type StaffCategory } from "./category-options";
+import type { StaffCategory } from "./category-options";
 
 type VariantRow = {
   id: string | null;
@@ -274,6 +274,7 @@ export function ProductEditor({
         fields.title.trim() ||
         fields.brand.trim() ||
         fields.description.trim() ||
+        fields.categoryId !== (categories[0]?.id ?? "") ||
         media.length ||
         variants.some((v) => v.sku.trim() || v.priceRwf),
       );
@@ -286,6 +287,25 @@ export function ProductEditor({
     conflict ||
     archived ||
     stockPending !== null;
+  const selectedCategory = categories.find((category) => category.id === fields.categoryId);
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const ancestry = (category: StaffCategory) => {
+    const path = [category];
+    const seen = new Set([category.id]);
+    let parent = category.parentId ? categoryById.get(category.parentId) : undefined;
+    while (parent && !seen.has(parent.id)) {
+      path.unshift(parent);
+      seen.add(parent.id);
+      parent = parent.parentId ? categoryById.get(parent.parentId) : undefined;
+    }
+    return path;
+  };
+  const selectedPath = selectedCategory ? ancestry(selectedCategory) : [];
+  const rootId = selectedPath[0]?.id ?? "";
+  const roots = categories.filter((category) => ancestry(category).length === 1);
+  const children = categories.filter((category) => category.id !== rootId && ancestry(category)[0]?.id === rootId);
+  const categoryLabel = (category: StaffCategory) =>
+    `${category.title}${category.isPublished ? "" : " (hidden in shop)"}`;
 
   // Warn before leaving the page with unsaved changes (a reload, a closed tab or a typed address).
   useEffect(() => {
@@ -643,6 +663,45 @@ export function ProductEditor({
       <div className={editor.workbench}>
         <aside className={editor.sidebar} aria-label="Product overview">
           <div className={editor.sidebarInner}>
+            <fieldset className={editor.categoryCard} disabled={locked}>
+              <legend className="visually-hidden">Product category</legend>
+              <div className={editor.cardHeading}>
+                <div>
+                  <h2>Product category</h2>
+                  <p>Help shoppers find this product.</p>
+                </div>
+                <Link href="/staff/catalog/categories" target="_blank">Manage<span className="visually-hidden"> categories (opens in a new tab)</span></Link>
+              </div>
+              <div className={styles.fieldStack}>
+                <label htmlFor="p-category" className="label-text u-w-500">Category</label>
+                <select id="p-category" value={rootId} onChange={(e) => setField("categoryId", e.target.value)} className={styles.selectField}>
+                  {!rootId && <option value="">Choose a category</option>}
+                  {roots.map((category) => <option key={category.id} value={category.id}>{categoryLabel(category)}</option>)}
+                </select>
+              </div>
+              <div className={styles.fieldStack}>
+                <label htmlFor="p-subcategory" className="label-text u-w-500">Subcategory <span className={editor.optional}>(optional)</span></label>
+                <select id="p-subcategory" value={selectedPath.length > 1 ? fields.categoryId : ""} onChange={(e) => setField("categoryId", e.target.value || rootId)} className={styles.selectField} disabled={!children.length}>
+                  <option value="">{children.length ? "No subcategory" : "No subcategories available"}</option>
+                  {children.map((category) => <option key={category.id} value={category.id}>{ancestry(category).slice(1).map(categoryLabel).join(" › ")}</option>)}
+                </select>
+              </div>
+              <p className={editor.categoryHelp}>The product is listed in the selected {selectedPath.length > 1 ? "subcategory" : "category"}.</p>
+            </fieldset>
+            <div className={editor.previewCard} aria-label="Product preview">
+              <div className={editor.previewHeading}>
+                <h2>Product preview</h2>
+                <span>Draft view</span>
+              </div>
+              <div className={editor.previewImage}>
+                {media[0] ? <img src={media[0].url} alt={media[0].alt} /> : <div><ImagePlus size={25} aria-hidden="true" /><span>Your main photo will appear here</span></div>}
+              </div>
+              <div className={editor.previewDetails}>
+                <span>{fields.brand.trim() || "Brand"}</span>
+                <strong>{fields.title.trim() || "Product name"}</strong>
+                <small>{selectedCategory ? categoryLabel(selectedCategory) : "Choose a category"}</small>
+              </div>
+            </div>
             <h2>Product overview</h2>
             <p>Jump to a section as you work.</p>
             <nav aria-label="Product sections" className={editor.sectionNav}>
@@ -724,23 +783,6 @@ export function ProductEditor({
                   value={fields.brand}
                   onChange={(e) => setField("brand", e.target.value)}
                 />
-                <div className={styles.fieldStack}>
-                  <label htmlFor="p-category" className="label-text u-w-500">
-                    Category
-                  </label>
-                  <select
-                    id="p-category"
-                    value={fields.categoryId}
-                    onChange={(e) => setField("categoryId", e.target.value)}
-                    className={styles.selectField}
-                  >
-                    {categoryOptions(categories).map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
                 <div className={editor.fullWidth}>
                   <TextAreaField
                     id="p-description"
