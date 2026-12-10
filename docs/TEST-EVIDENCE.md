@@ -1,5 +1,11 @@
 # Test evidence
 
+## cross-spawn audit fix — 10 December 2026
+
+Source: `origin/main` at `3ee4fbf` plus this change on `fix/cross-spawn-audit`. `npm audit` reported one critical advisory for `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), all three affecting Windows command spawning. The package reaches the project only through development tools: `eslint`, and `prisma` through `@prisma/dev` → `foreground-child`. `npm audit fix` updated the lockfile only: `cross-spawn` 7.0.6 → 7.1.2, within the range both parents allow, and `minimatch` under `@typescript-eslint/typescript-estree` 11.0.9 → 11.0.12. `package.json` is unchanged.
+
+On Node 22.24.0, after `npm ci`, `npm audit` and `npm audit --omit=dev` report 0 vulnerabilities, and `npm run verify` passed (design tokens, contract, image hashes, typecheck, lint, 48 unit files, 354 tests). Not run locally: integration and browser suites (CI runs them on the PR).
+
 ## Hosted settings and orders at opening (DR-105) — 10 December 2026
 
 Read-only checks on 10 December 2026, made when the founder declared the shop officially open. Nothing was changed. Both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` returned `X-Beautybox-Revision: 09db5211ccfe2fc942bca8b23589025a2beb7a69` (PR #78). The signed-in ADMIN session was used to read the following:
