@@ -2,13 +2,15 @@
 
 Receipt release check (DR-062). Confirm Resend and Customer messages are enabled and reconcile a staging receipt with its paid order.
 
+**Status on 10 December 2026:** the founder declared the shop officially open for public sales (DR-105). Read-only checks on 10 December 2026 found hosted settings version 8 with checkout, live payments, customer messages and policy approval on, no publication blocks, and both shop hosts serving `09db521`. Items below that are not marked ✅ are now post-launch obligations; opening the shop is not evidence for them. See [PROGRESS.md](PROGRESS.md#where-phase-1-stands--10-december-2026).
+
 **Status on 7 December 2026:** G2 passed on founder attestation (DR-063); on 7 December 2026 the founder switched off the pre-launch access wall on `beautyboxmarket.com` (DR-098: `SITE_GATE=off`, `HOLDING_HOSTS` removed, `APP_ORIGIN=https://beautyboxmarket.com`, `www` → 308 redirect); G3, G4 and G5 still have open items below before paid public orders open. The approved starting delivery tariff uses distance bands (DR-076). Google road routing is a separate option. See [PROGRESS.md](PROGRESS.md#where-phase-1-stands--7-december-2026) for current owners and next actions. Historical rows retain the dates of their evidence.
 
 Readiness engineering is tracked in [READINESS-IMPROVEMENTS.md](READINESS-IMPROVEMENTS.md). The Africa's Talking adapter is offline-tested with `AFRICASTALKING_SEND_ENABLED=false`; account/sender approval, credit, approved copy and a real handset delivery check remain open. The six optional external tests and Google billing/coverage evidence are separate from local/CI checks. This PR does not authorize release or alter these gates.
 
 Current audit and optional-item status: [DETAIL-AUDIT.md](DETAIL-AUDIT.md) and [SCOPE-COVERAGE.md](SCOPE-COVERAGE.md). Historical provider/staging entries below retain their original dates; they are not fresh checks from this environment.
 
-Public paid checkout stays **closed** until every item below has recorded evidence and the founder explicitly authorizes the launch. The application enforces this itself: in production, `publicationBlocks()` refuses quotes and payment starts while any block is open, and the configuration validator refuses fake adapters, a visible demo catalog and missing secrets.
+Public paid checkout has been **open** since 10 December 2026 on the founder's decision (DR-105). The remaining items below are post-launch obligations and keep their owners. Checkout can be paused at any time from Staff → Settings. The application enforces this itself: in production, `publicationBlocks()` refuses quotes and payment starts while any block is open, and the configuration validator refuses fake adapters, a visible demo catalog and missing secrets.
 
 Status values: ✅ done (evidence in repo) · 🟡 partly done · ⬜ open (founder or business input needed) · 🔒 blocked behind an earlier gate · ➖ moved out of the launch scope by a founder decision.
 
@@ -72,13 +74,13 @@ Status values: ✅ done (evidence in repo) · 🟡 partly done · ⬜ open (foun
 - [ ] Delivery pilot and quote acceptance approved.
 - [ ] Staff role, MFA and access tests passed; public/private cache checks passed.
 - [ ] Real-device accessibility and responsive review; original logo (B11 wordmark check) and real product imagery verified.
-- [ ] Privacy, policy, receipt/tax and language approvals recorded (`policiesApproved`); support contact set.
+- [ ] Privacy, policy, receipt/tax and language approvals recorded (`policiesApproved`); support contact set. (Partly done: hosted `policiesApproved` is on and the support phone and e-mail are set, read on 10 December 2026. Receipt/tax and language approvals are not recorded.)
 - [ ] Backup, media restore and rollback rehearsed on the hosted platform (local drill: `npm run ops:drill`, passing); checkout pause exercised from `/staff/settings`.
 - [ ] Migration compatibility: for every migration since the last deployed build, the rollback plan names the last compatible build. Any rename, drop or type change ships expand/contract across two releases (DR-037). Migrations 20261022 and 20261023 are not rollback-compatible with earlier builds (acceptable only because no earlier build was ever deployed); 20261024000000 (a job type), 20261024100000 (a nullable refund column), 20261025000000 (the launch-list table), 20261025100000 (nullable link columns and indexes) and 20261030000000 (a nullable upload column, a partial index, and a fixed `search_path` on the trigger functions) are additive. 20261130000000_offers (DR-073) adds the `commerce.offers` table and its index; it changes no existing table, so earlier builds keep working after it is applied (they ignore offers and charge regular prices). 20261201000000_bundles (DR-075) adds the `bundles` and `bundle_items` tables and a `bundle_saving_rwf` column (default 0) on order lines, and widens the order-line total check to `unit price × quantity − saving`; an earlier build never writes a saving, so its lines still pass the check. `20261207000000_cart_parked_state` (adds `'PARKED'` to `commerce.CartState`) and `20261207000100_cart_one_parked_per_session` (partial unique index `carts_one_parked_per_session` `WHERE state = 'PARKED'`) are additive and rollback-compatible with earlier builds (older builds never read or write `'PARKED'` carts). `20261208000000_order_archive` (nullable `orders.archived_at`) is additive and compatible with the previous build; apply it to staging before this work merges.
 - [ ] Monitoring (`/api/v1/internal/ops-summary`, alert on non-empty `alerts`), escalation owner and the daily reconciliation sweep (`/api/v1/internal/reconciliation`, zero issues) assigned and exercised.
 - [ ] Controlled live transaction and refund evidence reviewed by finance and the founder.
 - [ ] Production environment separate from staging (DR-044): Vercel Pro, `APP_ENV=production` with the approved payment and routing settings, SMS disabled per DR-057, its own database and secrets; `SITE_GATE=off` and no `HOLDING_HOSTS` on the production domain; staging moved off `beautyboxmarket.com`; `robots.txt` open only then.
-- [ ] Founder explicitly authorizes public release.
+- [x] Founder explicitly authorizes public release. (DR-105, 10 December 2026: the shop is officially open.)
 
 ## Supabase dev project actions for the founder
 

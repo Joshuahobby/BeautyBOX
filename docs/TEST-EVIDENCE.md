@@ -1,5 +1,16 @@
 # Test evidence
 
+## Hosted settings and orders at opening (DR-105) — 10 December 2026
+
+Read-only checks on 10 December 2026, made when the founder declared the shop officially open. Nothing was changed. Both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` returned `X-Beautybox-Revision: 09db5211ccfe2fc942bca8b23589025a2beb7a69` (PR #78). The signed-in ADMIN session was used to read the following:
+
+| Check | Hosted result |
+| --- | --- |
+| Settings (`GET /api/v1/staff/settings`) | Version 8. `checkoutEnabled`, `livePaymentsEnabled`, `notificationsEnabled` and `policiesApproved` all true; `publicationBlocks` empty; delivery promise "Delivered within 3 hours in Kigali"; support phone and e-mail set. |
+| Orders queue | Nine orders: five pre-launch sandbox orders already closed out, three cancelled, one awaiting payment since 2026-12-07T18:51:58Z. No completed real sale. |
+
+Not checked: no payment was started and no live provider call was made, no real-device or screen-reader review was done, and no backup, restore or monitoring check was done. These remain open in the release checklist as post-launch obligations. This documentation change was checked with `git diff --check`; application tests were not run.
+
 ## Order e-mail link wording (OD-005, DR-085) — 10 December 2026
 
 Source: `origin/main` at `1759694` plus this change on `fix/od-005-email-wording`. Brings the e-mail templates in line with the OD-005 change list approved under DR-085 (commit `fdafc95`): the private-link note states the 7-day validity once, with the forwarding warning; only the new-link (ACCESS_LINK) e-mail asks "Didn't request this?", naming the configured support phone, else e-mail, else "Contact BeautyBOX support". Previously the note stated 7 days twice, every link e-mail including the order confirmation carried the "didn't request this" line, and with no support contact configured it pointed to "details below" that the e-mail omits. The on-hold and delivery-problem e-mails had the same gap; they now say "Please contact us using the details below." only when a support phone or e-mail is configured (and the help block is shown), and "Please contact BeautyBOX support." otherwise.
