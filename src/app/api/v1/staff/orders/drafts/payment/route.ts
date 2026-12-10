@@ -1,0 +1,21 @@
+import type { NextRequest } from "next/server";
+import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
+import { staffFrom } from "@/server/http/staff";
+import { staffDraftPayInput } from "@/server/http/staff-schemas";
+import { rateLimit } from "@/server/http/rate-limit";
+import { afterResponse } from "@/server/http/after";
+import { runDueJobs } from "@/modules/jobs/worker";
+import { requestStaffDraftPayment } from "@/modules/orders/staff-draft";
+import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
+export const dynamic = "force-dynamic";
+export const POST = withApi(async (request: NextRequest, _params, ctx) => {
+  assertSameOrigin(request);
+  const staff = await staffFrom(request, "orders.payment", ctx.requestId);
+  const key = validateIdempotencyKey(idempotencyKeyFrom(request));
+  const { draftKey, checkoutId, customerConfirmed: _customerConfirmed, ...body } = await readJson(request, staffDraftPayInput);
+  await rateLimit("paymentSession", `staff:${staff.staffId}`);
+  await rateLimit("paymentAddress", clientAddress(request));
+  const result = await requestStaffDraftPayment(staff, draftKey, checkoutId, body, key, ctx.requestId);
+  if (!result.replayed) afterResponse(() => runDueJobs({ batchSize: 5, maxRuntimeMs: 10_000 }));
+  return jsonResponse({ attemptId: result.attemptId, replayed: result.replayed }, { status: 202, requestId: ctx.requestId });
+});

@@ -49,6 +49,40 @@ replacement.requestBody = {
   },
 };
 contract.paths["/cart/lines/{variantId}"].patch = replacement;
+// CC-39: staff may correct recipient details with a versioned guarded command.
+contract.components.schemas.OrderCommand.oneOf.push({ type: "object", additionalProperties: false, required: ["action", "expectedVersion", "reason", "name", "phone", "email", "landmark", "instructions"], properties: { action: { type: "string", enum: ["EDIT_RECIPIENT"] }, expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 }, reason: { type: "string", minLength: 1, maxLength: 500 }, name: { type: "string", minLength: 1, maxLength: 120 }, phone: { type: "string", minLength: 1, maxLength: 30 }, email: { type: "string", maxLength: 254 }, landmark: { type: "string", maxLength: 240 }, instructions: { type: "string", maxLength: 500 } } });
+// CC-40: archived orders remain retained and can be restored.
+for (const action of ["DELETE_ORDER", "RESTORE_ORDER"]) contract.components.schemas.OrderCommand.oneOf.push({ type: "object", additionalProperties: false, required: ["action", "expectedVersion", "reason"], properties: { action: { type: "string", enum: [action] }, expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 }, reason: { type: "string", minLength: 1, maxLength: 500 } } });
+contract.components.schemas.StaffOrder.properties.archivedAt = { type: ["string", "null"], format: "date-time", description: "Time removed from the staff queue, or null." };
+// CC-41: staff may request an authorised mobile-money prompt for an existing checkout.
+const staffPayment = structuredClone(contract.paths["/staff/orders/{orderId}/commands"].post);
+staffPayment.operationId = "requestStaffOrderPayment";
+staffPayment.summary = "Request a customer-approved mobile-money prompt";
+staffPayment.description = "Staff confirms the customer requested the prompt. Payment remains unconfirmed until verified. Requires an idempotency key and current order version, checkout revision, quote and accepted total.";
+staffPayment.requestBody.content["application/json"].schema = { type: "object", additionalProperties: false, required: ["expectedVersion", "customerConfirmed", "expectedRevision", "quoteId", "acceptedTotalRwf", "method", "payerPhone"], properties: { expectedVersion: { type: "integer", minimum: 1 }, customerConfirmed: { type: "boolean", enum: [true] }, expectedRevision: { type: "integer", minimum: 1 }, quoteId: { type: "string", format: "uuid" }, acceptedTotalRwf: { type: "integer", minimum: 0 }, method: { type: "string", enum: ["MTN_MOMO_RWA", "AIRTEL_RWA"] }, payerPhone: { type: "string" } } };
+delete staffPayment.responses["200"];
+staffPayment.responses["202"] = { description: "Prompt queued; payment is not yet confirmed.", content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["attemptId", "replayed"], properties: { attemptId: { type: "string", format: "uuid" }, replayed: { type: "boolean" } } } } } };
+contract.paths["/staff/orders/{orderId}/payment"] = { post: staffPayment };
+// CC-42: prepare a staff checkout, then request the customer's prompt after review.
+const draftPrepare = structuredClone(staffPayment);
+draftPrepare.operationId = "prepareStaffOrder";
+draftPrepare.summary = "Prepare a staff order for review without requesting payment";
+draftPrepare.parameters = [{ $ref: "#/components/parameters/IdempotencyKey" }];
+draftPrepare.requestBody.content["application/json"].schema = { type: "object", additionalProperties: false, required: ["lines", "recipient", "destination", "destinationConfirmed"], properties: { lines: { type: "array", minItems: 1, maxItems: 20, items: { type: "object", additionalProperties: false, required: ["variantId", "quantity"], properties: { variantId: { type: "string", format: "uuid" }, quantity: { type: "integer", minimum: 1, maximum: 99 } } } }, recipient: { type: "object", additionalProperties: false, required: ["name", "phone"], properties: { name: { type: "string", minLength: 1, maxLength: 120 }, phone: { type: "string", pattern: "^\\+2507[0-9]{8}$" }, email: { type: "string", maxLength: 320 }, landmark: { type: "string", maxLength: 240 }, instructions: { type: "string", maxLength: 500 } } }, destination: { type: "object", additionalProperties: false, required: ["lat", "lng"], properties: { lat: { type: "number", minimum: -90, maximum: 90 }, lng: { type: "number", minimum: -180, maximum: 180 } } }, destinationConfirmed: { type: "string", enum: ["CUSTOMER_CONFIRMED"] } } };
+delete draftPrepare.responses["202"];
+draftPrepare.responses["201"] = { description: "Draft ready for review; no payment requested.", content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["checkoutId", "revision", "quoteId", "totalRwf"], properties: { checkoutId: { type: "string", format: "uuid" }, revision: { type: "integer" }, quoteId: { type: "string", format: "uuid" }, totalRwf: { type: "integer" } } } } } };
+contract.paths["/staff/orders/drafts"] = { post: draftPrepare };
+const draftPayment = structuredClone(staffPayment);
+draftPayment.operationId = "requestStaffDraftPayment";
+draftPayment.summary = "Request customer-approved payment for the creating staff member's draft";
+draftPayment.parameters = [{ $ref: "#/components/parameters/IdempotencyKey" }];
+const draftPaymentSchema = draftPayment.requestBody.content["application/json"].schema;
+delete draftPaymentSchema.properties.expectedVersion;
+draftPaymentSchema.required = draftPaymentSchema.required.filter((field) => field !== "expectedVersion");
+draftPaymentSchema.required.push("draftKey", "checkoutId");
+draftPaymentSchema.properties.draftKey = { type: "string", minLength: 16, maxLength: 128 };
+draftPaymentSchema.properties.checkoutId = { type: "string", format: "uuid" };
+contract.paths["/staff/orders/drafts/payment"] = { post: draftPayment };
 // CC-22 (DR-059): the recipient's e-mail address. Optional where a recipient is returned
 // (checkouts and orders made before it have none); CC-35 makes it optional on updates.
 const schemas = contract.components.schemas;
@@ -930,8 +964,9 @@ updateBundleOperation.description = "Versioned, audited and idempotent. Edits th
 updateBundleOperation.requestBody.content["application/json"].schema = { $ref: "#/components/schemas/UpdateBundleInput" };
 updateBundleOperation.responses["200"].description = "The updated bundle";
 contract.paths["/staff/bundles/{bundleId}"] = { patch: updateBundleOperation };
-contract.info.version = "1.2.7";
+contract.info.version = "1.2.8";
 contract.info.description +=
+  "\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104)." +
   "\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103)." +
   "\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID." +
   "\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101)." +

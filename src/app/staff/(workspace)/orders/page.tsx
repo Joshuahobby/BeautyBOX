@@ -8,6 +8,7 @@ import {
 } from "@/modules/orders/staff-views";
 import { formatKigaliDateTime } from "@/messages";
 import { now } from "@/modules/shared/clock";
+import { receiptBudget } from "@/modules/refunds/refunds";
 import { formatRwf } from "@/modules/shared/money";
 import {
   WAITING_FLAG_MINUTES,
@@ -21,6 +22,11 @@ import {
 import { Notice } from "@/components/ui/Notice";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
+import orders from "./orders.module.css";
+import { BulkOrders } from "./BulkOrders";
+import { NewStaffOrder } from "./NewStaffOrder";
+import { db } from "@/server/db";
+import { can } from "@/modules/staff/capabilities";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +82,7 @@ export default async function StaffOrdersPage({
   if (access.kind === "FORBIDDEN")
     return <Notice tone="warning" title="Your role does not include orders." />;
   const sp = await searchParams;
+  const archived = sp.archived === "1";
   const cancellationOnly = sp.attention === "cancellation";
   const state =
     !cancellationOnly && STATES.includes(sp.state as OrderStateFilter)
@@ -93,6 +100,7 @@ export default async function StaffOrdersPage({
   const cursor = z.uuid().safeParse(sp.cursor).success ? sp.cursor! : null;
 
   const range = {
+    archived,
     reference,
     from: fromDay,
     // Through the end of the chosen Kigali day.
@@ -109,10 +117,113 @@ export default async function StaffOrdersPage({
     }),
     staffOrderCounts(range),
   ]);
+  const options = can(access.staff.role, "orders.payment")
+    ? await db().variant.findMany({
+        where: { isActive: true, product: { publishState: "PUBLISHED" } },
+        include: { product: { select: { title: true } } },
+        orderBy: { sku: "asc" },
+      })
+    : [];
   const at = now();
+  const paymentOrders =
+    can(access.staff.role, "orders.payment") && !archived
+      ? await db().order.findMany({
+          where: {
+            id: {
+              in: page.items
+                .filter((item) => item.state === "AWAITING_PAYMENT")
+                .map((item) => item.id),
+            },
+          },
+          include: {
+            checkout: true,
+            guestSession: true,
+            attempts: {
+              where: { state: { in: ["CREATED", "PENDING"] } },
+              select: { id: true },
+            },
+            receipts: { select: { id: true }, take: 1 },
+          },
+        })
+      : [];
+  const quoteIds = paymentOrders.flatMap((o) =>
+    o.checkout.currentQuoteId ? [o.checkout.currentQuoteId] : [],
+  );
+  const quotes = await db().deliveryQuote.findMany({
+    where: { id: { in: quoteIds }, state: "VALID", validUntil: { gt: at } },
+  });
+  const paymentDetails = new Map(
+    paymentOrders.flatMap((o) => {
+      const quote = quotes.find((q) => q.id === o.checkout.currentQuoteId);
+      return quote &&
+        quote.checkoutRevision === o.checkout.revision &&
+        o.guestSession.expiresAt > at &&
+        !o.attempts.length &&
+        !o.receipts.length
+        ? [
+            [
+              o.id,
+              { expectedRevision: o.checkout.revision, quoteId: quote.id },
+            ] as const,
+          ]
+        : [];
+    }),
+  );
+  const refundReceipts =
+    can(access.staff.role, "refunds.request") && !archived
+      ? await db().paymentReceipt.findMany({
+          where: { orderId: { in: page.items.map((item) => item.id) } },
+          select: { id: true, orderId: true, verifiedAt: true },
+          orderBy: { verifiedAt: "desc" },
+        })
+      : [];
+  const refundDetails = await Promise.all(
+    refundReceipts.map(async (receipt) => {
+      const budget = await receiptBudget(db(), receipt.id);
+      return {
+        ...receipt,
+        remaining: budget.remaining,
+        collected: budget.collected,
+      };
+    }),
+  );
+  const financeRefunds =
+    (can(access.staff.role, "refunds.approve") ||
+      can(access.staff.role, "payments.reconcile")) &&
+    !archived
+      ? await db().refund.findMany({
+          where: {
+            refundCase: { orderId: { in: page.items.map((item) => item.id) } },
+          },
+          select: {
+            id: true,
+            version: true,
+            amountRwf: true,
+            receiptId: true,
+            state: true,
+            verificationFlag: true,
+            reason: true,
+            refundCase: { select: { orderId: true } },
+          },
+        })
+      : [];
+  const financeAttempts =
+    can(access.staff.role, "payments.reconcile") && !archived
+      ? await db().paymentAttempt.findMany({
+          where: { orderId: { in: page.items.map((item) => item.id) } },
+          select: {
+            id: true,
+            orderId: true,
+            state: true,
+            verificationFlag: true,
+            createdAt: true,
+          },
+        })
+      : [];
 
   // Search terms carry across tabs; the sort returns to each tab's default.
   const search = {
+    ...(archived ? { archived: "1" } : {}),
     ...(reference ? { reference } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
@@ -122,6 +233,7 @@ export default async function StaffOrdersPage({
     return query ? `/staff/orders?${query}` : "/staff/orders";
   };
   const current = {
+    ...(archived ? { archived: "1" } : {}),
     ...(state ? { state } : {}),
     ...(cancellationOnly ? { attention: "cancellation" } : {}),
     ...(sort !== defaultSort ? { sort } : {}),
@@ -168,15 +280,28 @@ export default async function StaffOrdersPage({
   };
 
   return (
-    <div className={styles.stack}>
+    <div className={`${styles.stack} ${orders.page}`}>
       <div className={styles.queueHeader}>
-        <h1 className="page-title">{title}</h1>
+        <div>
+          <h1 className="page-title">{title}</h1>
+          <p className={orders.intro}>
+            Track orders from payment through delivery.
+          </p>
+        </div>
         <p className="label-text muted" aria-live="polite">
           {`${matching} ${matching === 1 ? "order" : "orders"}${filtered ? " match your search" : ""} · ${sort === "oldest" ? "oldest first" : "newest first"}`}
         </p>
       </div>
 
-      <nav aria-label="Order status" className={styles.statusTabs}>
+      <p>
+        <Link href={archived ? "/staff/orders" : "/staff/orders?archived=1"}>
+          {archived ? "Back to orders" : "View removed orders"}
+        </Link>
+      </p>
+      <nav
+        aria-label="Order status"
+        className={`${styles.statusTabs} ${orders.tabs}`}
+      >
         <ul>
           {tabs.map((t) => (
             <li key={t.key}>
@@ -207,11 +332,12 @@ export default async function StaffOrdersPage({
       ) : null}
 
       <form
-        className={styles.filterBar}
+        className={`${styles.filterBar} ${orders.filters}`}
         action="/staff/orders"
         role="search"
         aria-label="Search orders"
       >
+        {archived ? <input type="hidden" name="archived" value="1" /> : null}
         {state ? <input type="hidden" name="state" value={state} /> : null}
         {cancellationOnly ? (
           <input type="hidden" name="attention" value="cancellation" />
@@ -278,7 +404,96 @@ export default async function StaffOrdersPage({
         </div>
       </form>
 
-      <ul className={styles.mobileOrderList} aria-label="Order cards">
+      {!archived && options.length ? (
+        <NewStaffOrder
+          options={options.map((v) => ({
+            id: v.id,
+            label: `${v.product.title} ? ${v.sku}`,
+          }))}
+        />
+      ) : null}
+      <BulkOrders
+        key={archived ? "removed" : "active"}
+        archived={archived}
+        items={page.items.map(({ id, reference, version, totalRwf }) => ({
+          id,
+          reference,
+          version,
+          payment: paymentDetails.has(id)
+            ? { ...paymentDetails.get(id)!, totalRwf }
+            : null,
+          receipts: refundDetails
+            .filter(
+              (receipt) => receipt.orderId === id && receipt.remaining > 0,
+            )
+            .map((receipt) => ({
+              id: receipt.id,
+              remaining: receipt.remaining,
+              verifiedAt: receipt.verifiedAt.toISOString(),
+            })),
+          financeRefunds: financeRefunds
+            .filter((r) => r.refundCase.orderId === id)
+            .map((r) => ({
+              id: r.id,
+              version: r.version,
+              amount: Number(r.amountRwf),
+              state: r.state,
+              flag: r.verificationFlag,
+              reason: r.reason,
+              collected:
+                refundDetails.find((receipt) => receipt.id === r.receiptId)
+                  ?.collected ?? null,
+              remaining:
+                refundDetails.find((receipt) => receipt.id === r.receiptId)
+                  ?.remaining ?? null,
+              waiting: financeRefunds.filter(
+                (other) =>
+                  other.receiptId === r.receiptId &&
+                  other.state === "REQUESTED",
+              ).length,
+              paymentFlagged: financeRefunds.some(
+                (other) =>
+                  other.receiptId === r.receiptId &&
+                  ["NEEDS_REVIEW", "MISMATCH"].includes(
+                    other.verificationFlag ?? "",
+                  ),
+              ),
+            })),
+          financeAttempts: financeAttempts
+            .filter((a) => a.orderId === id)
+            .map((a) => ({
+              id: a.id,
+              state: a.state,
+              flag: a.verificationFlag,
+              createdAt: a.createdAt.toISOString(),
+            })),
+        }))}
+        permissions={{
+          fulfillment: can(access.staff.role, "fulfillment.write"),
+          cancel: can(access.staff.role, "orders.cancel"),
+          delivery: can(access.staff.role, "delivery.override"),
+          delete: can(access.staff.role, "orders.delete"),
+          payment: can(access.staff.role, "orders.payment"),
+          access: can(access.staff.role, "access.reissue"),
+          refund: can(access.staff.role, "refunds.request"),
+          approve: can(access.staff.role, "refunds.approve"),
+          reconcile: can(access.staff.role, "payments.reconcile"),
+        }}
+      />
+
+      <div className={orders.listHeading}>
+        <div>
+          <h2>{archived ? "Removed orders" : "Order queue"}</h2>
+          <p>Open a reference to view and manage an order.</p>
+        </div>
+        <span>
+          {matching} {matching === 1 ? "order" : "orders"}
+        </span>
+      </div>
+      <ul
+        className={`${styles.mobileOrderList} ${orders.mobileList}`}
+        aria-label="Order cards"
+      >
         {page.items.length === 0 ? (
           <li>{emptyText(filtered, cursor !== null)}</li>
         ) : (
@@ -295,7 +510,13 @@ export default async function StaffOrdersPage({
                 </p>
                 <dl>
                   <dt>Order</dt>
-                  <dd>{STATE_LABEL[o.state] ?? o.state}</dd>
+                  <dd>
+                    <span
+                      className={`${orders.state} ${orders[o.state] ?? ""}`}
+                    >
+                      {STATE_LABEL[o.state] ?? o.state}
+                    </span>
+                  </dd>
                   <dt>Payment</dt>
                   <dd>{humanize(o.paymentState)}</dd>
                   <dt>Delivery</dt>
@@ -336,7 +557,7 @@ export default async function StaffOrdersPage({
         )}
       </ul>
       <div
-        className={styles.tableRegion + " " + styles.orderTable}
+        className={`${styles.tableRegion} ${styles.orderTable} ${orders.tableRegion}`}
         role="region"
         aria-label="Orders"
         tabIndex={0}
@@ -372,11 +593,17 @@ export default async function StaffOrdersPage({
                   <tr key={o.id}>
                     <td>
                       <Link href={`/staff/orders/${o.id}`}>
-                        <code>{o.reference}</code>
+                        <span className={orders.reference}>{o.reference}</span>
                       </Link>
                     </td>
                     <td>{formatKigaliDateTime(o.createdAt)}</td>
-                    <td>{STATE_LABEL[o.state] ?? o.state}</td>
+                    <td>
+                      <span
+                        className={`${orders.state} ${orders[o.state] ?? ""}`}
+                      >
+                        {STATE_LABEL[o.state] ?? o.state}
+                      </span>
+                    </td>
                     <td>{humanize(o.paymentState)}</td>
                     <td>{o.deliveryState ? humanize(o.deliveryState) : "—"}</td>
                     <td className="tabular">
@@ -429,7 +656,9 @@ export default async function StaffOrdersPage({
 
 function emptyText(filtered: boolean, laterPage: boolean) {
   if (laterPage) return "No more orders on this page.";
-  return filtered ? "No orders match your search." : "No orders match.";
+  return filtered
+    ? "No orders match your search. Try changing or clearing your filters."
+    : "No orders in this queue yet.";
 }
 
 function orderFlags(o: QueueItem) {

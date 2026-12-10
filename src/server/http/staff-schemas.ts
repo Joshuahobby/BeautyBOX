@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { payRequestInput, recipientSchema, pointSchema } from "./schemas";
 
 // Strict runtime schemas for staff requests (docs/api: ProductDraftInput, inventory and
 // membership commands). Domain rules (unique SKU, stock bounds) are enforced again in modules.
@@ -110,6 +111,11 @@ const reason = z.string().trim().min(1).max(500);
 const isoTime = z.iso.datetime({ offset: true });
 
 export const orderCommandInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("DELETE_ORDER"), expectedVersion: version, reason }),
+  z.strictObject({ action: z.literal("RESTORE_ORDER"), expectedVersion: version, reason }),
+  z.strictObject({
+    action: z.literal("EDIT_RECIPIENT"), expectedVersion: version, reason, name: z.string().min(1).max(120), phone: z.string().min(1).max(30), email: z.string().max(254), landmark: z.string().max(240), instructions: z.string().max(500),
+  }),
   z.strictObject({
     action: z.literal("START_PREPARATION"),
     expectedVersion: version,
@@ -310,3 +316,9 @@ export const settingsUpdateInput = z.strictObject({
   settings: settingsInput,
   reason: z.string().max(500),
 });
+
+/** Staff must affirm the customer requested the prompt. */
+export const staffPayRequestInput = payRequestInput.extend({ expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER), customerConfirmed: z.literal(true) });
+
+export const staffDraftInput = z.strictObject({ lines: z.array(z.strictObject({ variantId: z.uuid(), quantity: z.number().int().min(1).max(99) })).min(1).max(20), recipient: recipientSchema, destination: pointSchema, destinationConfirmed: z.literal("CUSTOMER_CONFIRMED") });
+export const staffDraftPayInput = payRequestInput.extend({ draftKey: z.string().min(16).max(128), checkoutId: z.uuid(), customerConfirmed: z.literal(true) });

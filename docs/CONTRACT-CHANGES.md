@@ -184,3 +184,19 @@ Additive only (`ADMIN` and `OPERATIONS`, `Idempotency-Key` and same-origin requi
 Adds PATCH /staff/bundles/{bundleId} for ADMIN and OPERATIONS. Same-origin checks and an Idempotency-Key are required. UpdateBundleInput contains name, percentOff, startsAt, nullable endsAt, expectedVersion and an audit reason. The response is the existing StaffBundle schema.
 
 The operation edits a scheduled or live bundle's name, percentage and schedule, retains its saved products and writes BUNDLE_UPDATED. Stale versions return VERSION_CONFLICT. Ended bundles return ACTION_NOT_ALLOWED. Invalid windows, archived products or mixed real/demo membership return VALIDATION_ERROR. A no-op keeps the version and audit trail unchanged. Successful create/edit retries replay even after the bundle's scheduled end.
+
+## CC-39 — Staff recipient corrections (v1.2.8)
+
+`POST /staff/orders/{orderId}/commands` accepts `EDIT_RECIPIENT` with an expected order version, reason, name, phone, e-mail, landmark and instructions. The command requires fulfilment write access, refuses unresolved payments or orders already handed over or cancelled, validates contact information, records a redacted audit event and invalidates an editable checkout?s quote. It does not change the delivery pin or fee. This entry is local and must be reconciled with the latest main contract before merge.
+
+## CC-40 — Remove and restore staff orders (v1.2.8)
+
+`POST /staff/orders/{orderId}/commands` accepts `DELETE_ORDER` and `RESTORE_ORDER`, each requiring an expected version and reason. ADMIN can remove only delivered or cancelled orders with no unresolved payment, open refund case or pending customer operation. Removal hides the record from the ordinary staff queue; it preserves the order, payment and audit history and can be reversed. `StaffOrder.archivedAt` identifies removed records. No customer or financial records are hard-deleted. The generator was reconciled with `origin/main` at `0edaafa`; other upstream source changes still need reconciliation before merge.
+
+## CC-41 — Staff-requested mobile money prompt (v1.2.8, DR-104)
+
+`POST /staff/orders/{orderId}/payment` accepts the current order version, checkout revision, quote, reviewed total, payment method and payer number, plus `customerConfirmed: true`. ADMIN and OPERATIONS may request a prompt; the existing payment transaction rechecks checkout, stock, quote, total and order version and retains idempotency. The response identifies a queued attempt; it does not claim payment success. Staff-created order composition remains unfinished. The generator was reconciled with `origin/main` at `0edaafa`; other upstream source changes still need reconciliation before merge.
+
+## CC-42 — Staff order preparation and payment (v1.2.8, DR-104)
+
+`POST /staff/orders/drafts` prepares an independently owned checkout with server-validated product options, recipient, confirmed delivery pin and quote; it does not request payment. `POST /staff/orders/drafts/payment` requires the creating staff member, the draft key, reviewed quote and total, a payment key and affirmative customer confirmation. It queues a mobile-money attempt through the existing payment transaction; success means queued, not paid. The draft key is scoped to its creator. This implementation is local and must be reconciled with latest main before merge.

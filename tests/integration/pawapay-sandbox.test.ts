@@ -8,7 +8,9 @@ import { PAWAPAY_BASE_URLS, PawapayPaymentAdapter } from "@/adapters/payments/pa
 import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
 import { getCustomerOrderView } from "@/modules/orders/customer-views";
 import { isDomainError } from "@/modules/shared/errors";
-import { addToCart, advanceSeconds, drainJobs, newCustomer, pay, readyCheckout, resetDatabase, seedShop, type Shop } from "./harness";
+import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
+import { requestStaffPayment } from "@/modules/payments/staff-request";
+import { addToCart, advanceSeconds, drainJobs, key, newCustomer, pay, readyCheckout, resetDatabase, seedShop, type Shop } from "./harness";
 
 // DR-042/DR-043: the whole purchase and refund path (real database, real domain code, real
 // adapter) against the REAL pawaPay sandbox, with pawaPay's Rwanda test numbers. Opt-in,
@@ -175,6 +177,52 @@ describe.skipIf(!enabled)("purchases and refunds against the real pawaPay sandbo
       expect(done).toMatchObject({ state: "SUCCEEDED", verificationFlag: "NEEDS_REVIEW" });
       expect(await adapter.getRefund(done.providerRefundId!)).toMatchObject({ kind: "SUCCEEDED", amountRwf: 1000 });
       expect(await adapter.getRefund(outside.refundId)).toMatchObject({ kind: "SUCCEEDED", amountRwf: 500 });
+    },
+    SLOW,
+  );
+
+  async function operationsStaff() {
+    const authUserId = randomUUID();
+    const member = await db().staffMember.create({ data: { authUserId, email: `ops-${authUserId.slice(0, 6)}@example.test`, displayName: "Test OPERATIONS", role: "OPERATIONS" } });
+    return { staffId: member.id, authUserId, role: member.role, displayName: member.displayName, email: member.email, roleVersion: member.roleVersion };
+  }
+
+  async function settled(attemptId: string) {
+    await until(async () => ["SUCCEEDED", "FAILED"].includes((await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } })).state));
+    return db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+  }
+
+  it(
+    "DR-104: a staff-prepared order is paid only after the customer's sandbox prompt succeeds",
+    async () => {
+      const ops = await operationsStaff();
+      const draftKey = key();
+      const draft = await prepareStaffCheckout(ops, { lines: [{ variantId: shop.cleanser.id, quantity: 1 }], recipient: { name: "Sandbox Recipient", phone: "+250788555111" }, destination: { lat: -1.945, lng: 30.065 }, destinationConfirmed: "CUSTOMER_CONFIRMED" }, draftKey, null);
+      const { attemptId } = await requestStaffDraftPayment(ops, draftKey, draft.checkoutId, { expectedRevision: draft.revision, quoteId: draft.quoteId, acceptedTotalRwf: draft.totalRwf, method: "MTN_MOMO_RWA", payerPhone: "+250783456789" }, key(), null);
+      const pending = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+      expect((await db().order.findUniqueOrThrow({ where: { id: pending.orderId } })).state).toBe("AWAITING_PAYMENT");
+      const attempt = await settled(attemptId);
+      expect(attempt.state).toBe("SUCCEEDED");
+      expect(await adapter.getDeposit(attempt.providerDepositId!)).toMatchObject({ kind: "SUCCEEDED", amountRwf: draft.totalRwf });
+      expect((await db().order.findUniqueOrThrow({ where: { id: attempt.orderId } })).state).toBe("PAID");
+      expect(await db().auditEvent.count({ where: { entityId: attempt.orderId, action: "PAYMENT_STARTED", actorType: "STAFF", actorId: ops.staffId } })).toBe(1);
+    },
+    SLOW,
+  );
+
+  it(
+    "DR-104: after a declined sandbox payment, staff can prompt the same order again and it is paid on success",
+    async () => {
+      const ops = await operationsStaff();
+      const declined = await checkoutAndPay("+250783456039", "MTN_MOMO_RWA");
+      expect(declined.attempt.state).toBe("FAILED");
+      const order = await db().order.findUniqueOrThrow({ where: { id: declined.order.id } });
+      const ready = await readyCheckout(declined.customer);
+      const { attemptId } = await requestStaffPayment(ops, order.id, order.version, { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone: "+250783456789" }, key(), null);
+      const attempt = await settled(attemptId);
+      expect(attempt.state).toBe("SUCCEEDED");
+      expect(attempt.orderId).toBe(order.id);
+      expect((await db().order.findUniqueOrThrow({ where: { id: order.id } })).state).toBe("PAID");
     },
     SLOW,
   );

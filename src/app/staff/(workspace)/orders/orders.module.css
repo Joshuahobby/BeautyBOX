@@ -1,0 +1,186 @@
+.page {
+  gap: 20px;
+}
+.intro {
+  margin: 5px 0 0;
+  color: #67535e;
+  font-size: 0.9375rem;
+}
+.tabs {
+  padding-bottom: 2px;
+}
+.tabs ul {
+  gap: 8px;
+}
+.filters {
+  background: #fff;
+  border-color: #eaded9;
+  padding: 16px;
+}
+.listHeading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 8px 16px;
+  margin: 8px 0 -8px;
+}
+.listHeading h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+.listHeading p {
+  margin: 4px 0 0;
+  color: #67535e;
+  font-size: 0.875rem;
+}
+.listHeading > span {
+  color: #67535e;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.tableRegion {
+  border-color: #eaded9;
+}
+.tableRegion th {
+  white-space: nowrap;
+}
+.tableRegion tbody tr:hover {
+  background: #fff9f6;
+}
+.reference {
+  color: #5b2039;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #f4eeeb;
+  color: #59434d;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.PAID,
+.PREPARING,
+.DISPATCHED {
+  background: #e9f3ed;
+  color: #245c40;
+}
+.ON_HOLD,
+.AWAITING_PAYMENT {
+  background: #fff3d9;
+  color: #765000;
+}
+.CANCELLED {
+  background: #f8eaea;
+  color: #833e3e;
+}
+.DELIVERED {
+  background: #edf1ed;
+  color: #405a49;
+}
+@media (max-width: 767px) {
+  .page {
+    gap: 16px;
+  }
+  .tabs ul {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 2px 2px 8px;
+  }
+  .tabs a {
+    min-height: 44px;
+  }
+  .listHeading {
+    margin-top: 4px;
+  }
+  .mobileList > li {
+    gap: 8px;
+  }
+}
+.bulkPanel {
+  padding: 16px;
+  border: 1px solid #eaded9;
+  border-radius: 14px;
+  background: #fff;
+}
+.bulkPanel summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.bulkPanel p {
+  color: #67535e;
+}
+.bulkPanel fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  align-items: end;
+}
+.bulkPanel fieldset > label {
+  display: grid;
+  gap: 4px;
+}
+.bulkPanel input:not([type="checkbox"]),
+.bulkPanel select,
+.bulkPanel button {
+  min-height: 44px;
+  padding: 8px;
+}
+.bulkPanel input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+}
+.bulkChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  flex-basis: 100%;
+}
+.bulkChoices label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+}
+.manualForm fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.manualForm fieldset > label {
+  display: grid;
+  gap: 4px;
+}
+.manualForm input:not([type="checkbox"]),
+.manualForm select,
+.manualForm button {
+  min-height: 44px;
+  padding: 8px;
+}
+.manualForm ul {
+  flex-basis: 100%;
+}
+.bulkRecipients {
+  flex-basis: 100%;
+  display: grid;
+  gap: 12px;
+}
+.bulkRecipients fieldset {
+  border: 1px solid #eaded9;
+  border-radius: 12px;
+  padding: 12px;
+}

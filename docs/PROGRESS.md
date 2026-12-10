@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
+Staff Orders management ships in PR #73, merged on founder approval on 10 December 2026 without pawaPay sandbox proof. Staff can prepare an order for a customer and request a mobile-money prompt that the customer approves on their own phone (DR-104, CC-41, CC-42). Staff can also correct recipient details (CC-39), remove and restore closed orders (CC-40), and run order, payment and refund actions in bulk; each order gets its own checks and result. Migration `20261208000000_order_archive` was applied to the hosted database before the merge and verified (profile still PRODUCTION). Local verify, integration and every browser config pass. Still open: pawaPay sandbox checks (blocked: the local sandbox token is rejected and the signing key is incomplete) and device and staging review. See TEST-EVIDENCE.md.
+
 Supplier management refresh merged in PR #72 (`998e066`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. Both shop hosts served `998e066` on 9 December 2026. Signed-in hosted checks on 10 December 2026 created, edited and deactivated one verification supplier, which remains as an inactive record; no settlement was recorded. See TEST-EVIDENCE for verification and limits.
 
 The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. Deployment of this revision has not been verified here; see TEST-EVIDENCE.md.

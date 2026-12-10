@@ -15,6 +15,7 @@ export type StaffOrderView = {
   id: string;
   reference: string;
   version: number;
+  archivedAt: string | null;
   state: OrderState;
   paymentState: string;
   lines: { title: string; sku: string; attributes: Record<string, string>; quantity: number; unitPriceRwf: number; bundleSavingRwf: number; lineTotalRwf: number }[];
@@ -80,11 +81,12 @@ const CONTACT_BEARING_ACTIONS = new Set([
   "ORDER_ACCESS_REISSUED",
 ]);
 
-export type StaffOrderFilter = { state?: OrderState; reference?: string; from?: Date; to?: Date; cancellationRequested?: boolean };
+export type StaffOrderFilter = { archived?: boolean; state?: OrderState; reference?: string; from?: Date; to?: Date; cancellationRequested?: boolean };
 export type StaffOrderSort = "newest" | "oldest";
 
 function orderWhere(input: StaffOrderFilter): Prisma.OrderWhereInput {
   return {
+    archivedAt: input.archived ? { not: null } : null,
     ...(input.state ? { state: input.state } : {}),
     ...(input.reference ? { reference: { contains: input.reference.trim().toUpperCase() } } : {}),
     ...(input.cancellationRequested ? { operations: { some: { type: "CANCELLATION_REQUEST", state: "PENDING" } } } : {}),
@@ -211,6 +213,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
     id: order.id,
     reference: order.reference,
     version: order.version,
+    archivedAt: order.archivedAt?.toISOString() ?? null,
     state: order.state,
     paymentState: order.paymentState,
     lines: lines.map((l) => ({
