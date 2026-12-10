@@ -998,3 +998,23 @@ Local loopback PostgreSQL and simulated providers only:
   - At 320px the page has no horizontal scroll and axe finds no WCAG 2.2 AA violations, both with the correction form open and with an order not included. A desktop axe check also passes. Screenshots are saved as test output. The axe check found two contrast problems in the first version (accent-coloured text buttons, and rows dimmed with opacity), and both were fixed before this run.
 
 Not run: devices, hosted checks, pawaPay sandbox.
+
+## Bulk order actions: one table per action — 10 December 2026
+
+Source: `refactor/bulk-action-config` from `origin/main` at `ce157b7`. This is the follow-up promised in the previous entry. Staff see no change in the panel, its wording or the requests it sends.
+
+- `src/modules/orders/bulk-requests.ts` holds one entry per bulk action. Each entry lists the shared fields it shows, the per-order form it uses, its success message, its confirmation warning and the request it builds (endpoint and body) for one order. `bulkFormError` checks the form in the same order as before: reason, each order's entries, then rider, time and fee. This replaces the nested conditionals in `submit()` and the success message that used to be inferred from the endpoint path.
+- The panel keeps one form state instead of eleven `useState` hooks. The per-action fields moved to `BulkFields.tsx`. `BulkOrders.tsx` went from 1,164 lines to about 380.
+- Finance and refund record checks now reuse `paymentChoices` and `refundChoices`, the same functions that decide eligibility.
+- New `tests/unit/bulk-requests.test.ts` (14 tests):
+  - Every action on the screen has an entry in the table.
+  - The exact endpoint and body for each order command, the payment prompt, link reissue, refund request, refund decision, provider check and refund review resolution.
+  - Every validation message, including future times, fee limits, refund amounts above the receipt balance, unreviewed finance records, and recipient corrections that are not loaded or change nothing.
+
+Local loopback PostgreSQL and simulated providers only:
+
+- `npm run verify --engine-strict=false` passed (contract unchanged, 354 unit tests).
+- `npx vitest run --project integration` passed 30 files with 2 skipped (274 tests passed, 8 skipped).
+- `npx playwright test` passed 165 with 11 skipped (15.4 min), including every bulk test unchanged. The bands config passed 17 and the quote-isolation config passed 1.
+
+Not run: devices, hosted checks, pawaPay sandbox.
