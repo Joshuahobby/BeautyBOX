@@ -971,3 +971,30 @@ Local loopback PostgreSQL and simulated providers only:
 - `npx playwright test` passed 164 with 11 skipped (14.0 min), including the new browser test: a declined staff prompt, then "Get a new quote", then "Request payment" offered again, with one audit row and still one order.
 
 Not changed: the recipient-correction audit still records only `{ recipientUpdated: true }`, so previous contact values stay out of the audit trail; a customer without e-mail still cannot open a staff-created order themselves (a founder decision under DR-104). Not run: pawaPay sandbox (credentials blocked), devices, hosted checks.
+
+## Bulk order actions: selection in the list, eligibility and pre-filled corrections — 10 December 2026
+
+Source: `design/bulk-orders-table` from `origin/main` at `55fb9d3`. These changes follow a review of the Bulk actions panel on `/staff/orders`:
+
+1. **Recipient corrections no longer wipe details.** The bulk correction form started blank, and the server overwrites every recipient field, so saving a corrected name also cleared the e-mail, landmark and instructions. Each selected order now loads its current details from `GET /staff/orders/{orderId}` (existing endpoint, `orders.readContact` only) when the action is chosen, so the queue itself still lists no contact details (CC-11). Saving is refused while details are loading or failed to load, if the order changed after the page loaded, and when nothing was changed.
+2. **Selection happens in the list.** Each table row and mobile card has a checkbox, and the table has a select-all box. Choosing an action marks orders it cannot apply to as "Not included", with the reason as the checkbox's description. The panel lists these orders with links and leaves them out of the batch, so nothing is sent for them. The eligibility rules are in `src/modules/orders/bulk-actions.ts` and follow the order page's command guards. They are only a hint: the server still checks every order.
+3. Results show a tally (done, rejected, unconfirmed, not included). Each reference links to its order, and when some orders are rejected the panel says how to follow up.
+4. Actions are grouped in workflow order (Fulfilment; Customer and payment; Refunds and finance; Close). No action is selected by default.
+5. "Start another action" also clears the reason, rider, time, confirmation, custody and fee.
+6. Errors appear directly above the Apply button. The browser's built-in form checks are off, so every message uses the same alert.
+7. The no-quote message links to the order, where staff can get a new quote.
+
+Also fixed: the bulk panel colours now use design tokens, and the product-option separator in Create order shows "·" instead of "?". Not done (follow-up): moving the per-action fields into a configuration table.
+
+Local loopback PostgreSQL and simulated providers only:
+
+- `npm run verify --engine-strict=false` passed: contract unchanged, 340 unit tests, including the new `tests/unit/bulk-actions.test.ts` (action groups, role filtering and eligibility by state and record).
+- `npx vitest run --project integration` passed 30 files with 2 skipped (274 tests passed, 8 skipped).
+- `npx playwright test` first run: 163 passed, 1 failed, 11 skipped. The failure was `staff-overview-mobile` at 320px. The panel is no longer collapsed, and its action list made the orders page 6px too wide. After the fix, `tests/e2e/orders-staff.spec.ts` and `staff-overview-mobile.spec.ts` passed 33 of 33. The bands config passed 17 and the quote-isolation config passed 1.
+- New or changed browser tests:
+  - An order the action cannot apply to is shown as not included, and Apply refuses an empty batch.
+  - An order cancelled in another tab after the page loaded is rejected by the server, while the other order succeeds. The tally and order links are shown, and "Start another action" clears the fields.
+  - The recipient correction is pre-filled. An unchanged save is refused. Changing the name keeps the e-mail and phone, read back from the database.
+  - At 320px the page has no horizontal scroll and axe finds no WCAG 2.2 AA violations, both with the correction form open and with an order not included. A desktop axe check also passes. Screenshots are saved as test output. The axe check found two contrast problems in the first version (accent-coloured text buttons, and rows dimmed with opacity), and both were fixed before this run.
+
+Not run: devices, hosted checks, pawaPay sandbox.

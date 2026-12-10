@@ -25,6 +25,12 @@ import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
 import orders from "./orders.module.css";
 import { BulkOrders } from "./BulkOrders";
+import {
+  BulkSelectionProvider,
+  SelectAllOrders,
+  SelectOrder,
+} from "./BulkSelection";
+import { allowedBulkActions } from "@/modules/orders/bulk-actions";
 import { NewStaffOrder } from "./NewStaffOrder";
 import { db } from "@/server/db";
 import { can } from "@/modules/staff/capabilities";
@@ -133,11 +139,23 @@ export default async function StaffOrdersPage({
           await Promise.all(
             page.items
               .filter((item) => item.state === "AWAITING_PAYMENT")
-              .map(async (item) => [item.id, await staffPaymentReadiness(item.id)] as const),
+              .map(
+                async (item) =>
+                  [item.id, await staffPaymentReadiness(item.id)] as const,
+              ),
           )
         ).flatMap(([id, r]) =>
           r.kind === "READY"
-            ? [[id, { expectedRevision: r.expectedRevision, quoteId: r.quoteId, totalRwf: r.totalRwf }] as const]
+            ? [
+                [
+                  id,
+                  {
+                    expectedRevision: r.expectedRevision,
+                    quoteId: r.quoteId,
+                    totalRwf: r.totalRwf,
+                  },
+                ] as const,
+              ]
             : [],
         )
       : [],
@@ -242,6 +260,21 @@ export default async function StaffOrdersPage({
     : state
       ? `Orders: ${STATE_LABEL[state]}`
       : "Orders";
+
+  const bulkPermissions = {
+    fulfillment: can(access.staff.role, "fulfillment.write"),
+    cancel: can(access.staff.role, "orders.cancel"),
+    delivery: can(access.staff.role, "delivery.override"),
+    delete: can(access.staff.role, "orders.delete"),
+    payment: can(access.staff.role, "orders.payment"),
+    access: can(access.staff.role, "access.reissue"),
+    refund: can(access.staff.role, "refunds.request"),
+    approve: can(access.staff.role, "refunds.approve"),
+    reconcile: can(access.staff.role, "payments.reconcile"),
+  };
+  const bulk =
+    page.items.length > 0 &&
+    allowedBulkActions(bulkPermissions, archived).length > 0;
 
   const waiting = (o: QueueItem) => {
     if (!WAITING_STATES.has(o.state) || !o.paidAt) return null;
@@ -381,236 +414,255 @@ export default async function StaffOrdersPage({
         <NewStaffOrder
           options={options.map((v) => ({
             id: v.id,
-            label: `${v.product.title} ? ${v.sku}`,
+            label: `${v.product.title} · ${v.sku}`,
           }))}
         />
       ) : null}
-      <BulkOrders
+      <BulkSelectionProvider
         key={archived ? "removed" : "active"}
         archived={archived}
-        items={page.items.map(({ id, reference, version }) => ({
-          id,
-          reference,
-          version,
-          payment: paymentDetails.get(id) ?? null,
-          receipts: refundDetails
-            .filter(
-              (receipt) => receipt.orderId === id && receipt.remaining > 0,
-            )
-            .map((receipt) => ({
-              id: receipt.id,
-              remaining: receipt.remaining,
-              verifiedAt: receipt.verifiedAt.toISOString(),
-            })),
-          financeRefunds: financeRefunds
-            .filter((r) => r.refundCase.orderId === id)
-            .map((r) => ({
-              id: r.id,
-              version: r.version,
-              amount: Number(r.amountRwf),
-              state: r.state,
-              flag: r.verificationFlag,
-              reason: r.reason,
-              collected:
-                refundDetails.find((receipt) => receipt.id === r.receiptId)
-                  ?.collected ?? null,
-              remaining:
-                refundDetails.find((receipt) => receipt.id === r.receiptId)
-                  ?.remaining ?? null,
-              waiting: financeRefunds.filter(
-                (other) =>
-                  other.receiptId === r.receiptId &&
-                  other.state === "REQUESTED",
-              ).length,
-              paymentFlagged: financeRefunds.some(
-                (other) =>
-                  other.receiptId === r.receiptId &&
-                  ["NEEDS_REVIEW", "MISMATCH"].includes(
-                    other.verificationFlag ?? "",
-                  ),
-              ),
-            })),
-          financeAttempts: financeAttempts
-            .filter((a) => a.orderId === id)
-            .map((a) => ({
-              id: a.id,
-              state: a.state,
-              flag: a.verificationFlag,
-              createdAt: a.createdAt.toISOString(),
-            })),
-        }))}
-        permissions={{
-          fulfillment: can(access.staff.role, "fulfillment.write"),
-          cancel: can(access.staff.role, "orders.cancel"),
-          delivery: can(access.staff.role, "delivery.override"),
-          delete: can(access.staff.role, "orders.delete"),
-          payment: can(access.staff.role, "orders.payment"),
-          access: can(access.staff.role, "access.reissue"),
-          refund: can(access.staff.role, "refunds.request"),
-          approve: can(access.staff.role, "refunds.approve"),
-          reconcile: can(access.staff.role, "payments.reconcile"),
-        }}
-      />
-
-      <div className={orders.listHeading}>
-        <div>
-          <h2>{archived ? "Removed orders" : "Order queue"}</h2>
-          <p>Open a reference to view and manage an order.</p>
-        </div>
-        <span>
-          {matching} {matching === 1 ? "order" : "orders"}
-        </span>
-      </div>
-      <ul
-        className={`${styles.mobileOrderList} ${orders.mobileList}`}
-        aria-label="Order cards"
-      >
-        {page.items.length === 0 ? (
-          <li>{emptyText(filtered, cursor !== null)}</li>
-        ) : (
-          page.items.map((o) => {
-            const flags = orderFlags(o);
-            const wait = waiting(o);
-            return (
-              <li key={o.id}>
-                <Link href={`/staff/orders/${o.id}`}>
-                  <strong>{o.reference}</strong>
-                </Link>
-                <p className="label-text muted">
-                  {formatKigaliDateTime(o.createdAt)}
-                </p>
-                <dl>
-                  <dt>Order</dt>
-                  <dd>
-                    <span
-                      className={`${orders.state} ${orders[o.state] ?? ""}`}
-                    >
-                      {STATE_LABEL[o.state] ?? o.state}
-                    </span>
-                  </dd>
-                  <dt>Payment</dt>
-                  <dd>{humanize(o.paymentState)}</dd>
-                  <dt>Delivery</dt>
-                  <dd>{o.deliveryState ? humanize(o.deliveryState) : "—"}</dd>
-                  {wait ? (
-                    <>
-                      <dt>Paid</dt>
-                      <dd>{wait.label} ago</dd>
-                    </>
-                  ) : null}
-                  <dt>Items</dt>
-                  <dd>{o.itemCount}</dd>
-                  <dt>Total</dt>
-                  <dd>
-                    <strong>{formatRwf(o.totalRwf)}</strong>
-                  </dd>
-                </dl>
-                {flags.length || wait?.late ? (
-                  <p className={styles.row}>
-                    {wait?.late ? (
-                      <span className={`${styles.status} ${styles.statusWarn}`}>
-                        Waiting {wait.label}
-                      </span>
-                    ) : null}
-                    {flags.map((f) => (
-                      <span
-                        key={f}
-                        className={`${styles.status} ${styles.statusWarn}`}
-                      >
-                        {f}
-                      </span>
-                    ))}
-                  </p>
-                ) : null}
-              </li>
-            );
-          })
+        permissions={bulkPermissions}
+        items={page.items.map(
+          ({ id, reference, version, state, deliveryState }) => ({
+            id,
+            reference,
+            version,
+            state,
+            deliveryState,
+            payment: paymentDetails.get(id) ?? null,
+            receipts: refundDetails
+              .filter(
+                (receipt) => receipt.orderId === id && receipt.remaining > 0,
+              )
+              .map((receipt) => ({
+                id: receipt.id,
+                remaining: receipt.remaining,
+                verifiedAt: receipt.verifiedAt.toISOString(),
+              })),
+            financeRefunds: financeRefunds
+              .filter((r) => r.refundCase.orderId === id)
+              .map((r) => ({
+                id: r.id,
+                version: r.version,
+                amount: Number(r.amountRwf),
+                state: r.state,
+                flag: r.verificationFlag,
+                reason: r.reason,
+                collected:
+                  refundDetails.find((receipt) => receipt.id === r.receiptId)
+                    ?.collected ?? null,
+                remaining:
+                  refundDetails.find((receipt) => receipt.id === r.receiptId)
+                    ?.remaining ?? null,
+                waiting: financeRefunds.filter(
+                  (other) =>
+                    other.receiptId === r.receiptId &&
+                    other.state === "REQUESTED",
+                ).length,
+                paymentFlagged: financeRefunds.some(
+                  (other) =>
+                    other.receiptId === r.receiptId &&
+                    ["NEEDS_REVIEW", "MISMATCH"].includes(
+                      other.verificationFlag ?? "",
+                    ),
+                ),
+              })),
+            financeAttempts: financeAttempts
+              .filter((a) => a.orderId === id)
+              .map((a) => ({
+                id: a.id,
+                state: a.state,
+                flag: a.verificationFlag,
+                createdAt: a.createdAt.toISOString(),
+              })),
+          }),
         )}
-      </ul>
-      <div
-        className={`${styles.tableRegion} ${styles.orderTable} ${orders.tableRegion}`}
-        role="region"
-        aria-label="Orders"
-        tabIndex={0}
       >
-        <table className={styles.table}>
-          <thead>
-            <tr>
-              <th scope="col">Reference</th>
-              <th scope="col">Placed</th>
-              <th scope="col">Order</th>
-              <th scope="col">Payment</th>
-              <th scope="col">Delivery</th>
-              <th scope="col">Since payment</th>
-              <th scope="col" className={styles.num}>
-                Items
-              </th>
-              <th scope="col" className={styles.num}>
-                Total
-              </th>
-              <th scope="col">Attention</th>
-            </tr>
-          </thead>
-          <tbody>
-            {page.items.length === 0 ? (
-              <tr>
-                <td colSpan={9}>{emptyText(filtered, cursor !== null)}</td>
-              </tr>
-            ) : (
-              page.items.map((o) => {
-                const flags = orderFlags(o);
-                const wait = waiting(o);
-                return (
-                  <tr key={o.id}>
-                    <td>
-                      <Link href={`/staff/orders/${o.id}`}>
-                        <span className={orders.reference}>{o.reference}</span>
-                      </Link>
-                    </td>
-                    <td>{formatKigaliDateTime(o.createdAt)}</td>
-                    <td>
+        {bulk ? <BulkOrders /> : null}
+
+        <div className={orders.listHeading}>
+          <div>
+            <h2>{archived ? "Removed orders" : "Order queue"}</h2>
+            <p>Open a reference to view and manage an order.</p>
+          </div>
+          <span>
+            {matching} {matching === 1 ? "order" : "orders"}
+          </span>
+        </div>
+        <ul
+          className={`${styles.mobileOrderList} ${orders.mobileList}`}
+          aria-label="Order cards"
+        >
+          {page.items.length === 0 ? (
+            <li>{emptyText(filtered, cursor !== null)}</li>
+          ) : (
+            page.items.map((o) => {
+              const flags = orderFlags(o);
+              const wait = waiting(o);
+              return (
+                <li key={o.id}>
+                  <div className={orders.cardTitle}>
+                    {bulk ? (
+                      <SelectOrder id={o.id} reference={o.reference} />
+                    ) : null}
+                    <Link href={`/staff/orders/${o.id}`}>
+                      <strong>{o.reference}</strong>
+                    </Link>
+                  </div>
+                  <p className="label-text muted">
+                    {formatKigaliDateTime(o.createdAt)}
+                  </p>
+                  <dl>
+                    <dt>Order</dt>
+                    <dd>
                       <span
                         className={`${orders.state} ${orders[o.state] ?? ""}`}
                       >
                         {STATE_LABEL[o.state] ?? o.state}
                       </span>
-                    </td>
-                    <td>{humanize(o.paymentState)}</td>
-                    <td>{o.deliveryState ? humanize(o.deliveryState) : "—"}</td>
-                    <td className="tabular">
-                      {wait ? (
-                        wait.late ? (
-                          <span
-                            className={`${styles.status} ${styles.statusWarn}`}
-                          >
-                            {wait.label}
-                          </span>
-                        ) : (
-                          wait.label
-                        )
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className={styles.num}>{o.itemCount}</td>
-                    <td className={styles.num}>{formatRwf(o.totalRwf)}</td>
-                    <td>
+                    </dd>
+                    <dt>Payment</dt>
+                    <dd>{humanize(o.paymentState)}</dd>
+                    <dt>Delivery</dt>
+                    <dd>{o.deliveryState ? humanize(o.deliveryState) : "—"}</dd>
+                    {wait ? (
+                      <>
+                        <dt>Paid</dt>
+                        <dd>{wait.label} ago</dd>
+                      </>
+                    ) : null}
+                    <dt>Items</dt>
+                    <dd>{o.itemCount}</dd>
+                    <dt>Total</dt>
+                    <dd>
+                      <strong>{formatRwf(o.totalRwf)}</strong>
+                    </dd>
+                  </dl>
+                  {flags.length || wait?.late ? (
+                    <p className={styles.row}>
+                      {wait?.late ? (
+                        <span
+                          className={`${styles.status} ${styles.statusWarn}`}
+                        >
+                          Waiting {wait.label}
+                        </span>
+                      ) : null}
                       {flags.map((f) => (
                         <span
                           key={f}
-                          className={`${styles.status} ${styles.statusWarn} u-mr-4px`}
+                          className={`${styles.status} ${styles.statusWarn}`}
                         >
                           {f}
                         </span>
                       ))}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })
+          )}
+        </ul>
+        <div
+          className={`${styles.tableRegion} ${styles.orderTable} ${orders.tableRegion}`}
+          role="region"
+          aria-label="Orders"
+          tabIndex={0}
+        >
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                {bulk ? (
+                  <th scope="col" className={orders.selectCell}>
+                    <SelectAllOrders />
+                  </th>
+                ) : null}
+                <th scope="col">Reference</th>
+                <th scope="col">Placed</th>
+                <th scope="col">Order</th>
+                <th scope="col">Payment</th>
+                <th scope="col">Delivery</th>
+                <th scope="col">Since payment</th>
+                <th scope="col" className={styles.num}>
+                  Items
+                </th>
+                <th scope="col" className={styles.num}>
+                  Total
+                </th>
+                <th scope="col">Attention</th>
+              </tr>
+            </thead>
+            <tbody>
+              {page.items.length === 0 ? (
+                <tr>
+                  <td colSpan={bulk ? 10 : 9}>
+                    {emptyText(filtered, cursor !== null)}
+                  </td>
+                </tr>
+              ) : (
+                page.items.map((o) => {
+                  const flags = orderFlags(o);
+                  const wait = waiting(o);
+                  return (
+                    <tr key={o.id}>
+                      {bulk ? (
+                        <td className={orders.selectCell}>
+                          <SelectOrder id={o.id} reference={o.reference} />
+                        </td>
+                      ) : null}
+                      <td>
+                        <Link href={`/staff/orders/${o.id}`}>
+                          <span className={orders.reference}>
+                            {o.reference}
+                          </span>
+                        </Link>
+                      </td>
+                      <td>{formatKigaliDateTime(o.createdAt)}</td>
+                      <td>
+                        <span
+                          className={`${orders.state} ${orders[o.state] ?? ""}`}
+                        >
+                          {STATE_LABEL[o.state] ?? o.state}
+                        </span>
+                      </td>
+                      <td>{humanize(o.paymentState)}</td>
+                      <td>
+                        {o.deliveryState ? humanize(o.deliveryState) : "—"}
+                      </td>
+                      <td className="tabular">
+                        {wait ? (
+                          wait.late ? (
+                            <span
+                              className={`${styles.status} ${styles.statusWarn}`}
+                            >
+                              {wait.label}
+                            </span>
+                          ) : (
+                            wait.label
+                          )
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className={styles.num}>{o.itemCount}</td>
+                      <td className={styles.num}>{formatRwf(o.totalRwf)}</td>
+                      <td>
+                        {flags.map((f) => (
+                          <span
+                            key={f}
+                            className={`${styles.status} ${styles.statusWarn} u-mr-4px`}
+                          >
+                            {f}
+                          </span>
+                        ))}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </BulkSelectionProvider>
       {page.nextCursor || cursor ? (
         <nav aria-label="Order pages" className={styles.row}>
           {cursor ? <Link href={href(current)}>First page</Link> : null}
