@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import pg from "pg";
 import { expect, type Page } from "@playwright/test";
 
@@ -69,6 +70,17 @@ export async function pay(page: Page, payerPhone: string) {
   await page.getByLabel("Paying phone").fill(payerPhone);
   await page.getByRole("button", { name: /^Pay RWF/ }).click();
   await expect(page).toHaveURL(/\/payment\//);
+}
+
+/**
+ * WCAG 2.2 AA scan that first waits for the document title. Right after a staff action the
+ * page refreshes, and the title can be briefly missing, so an immediate scan reported a
+ * false "document-title" violation (flaky CI on 10 December 2026).
+ */
+export async function axeViolations(page: Page) {
+  await expect(page).toHaveTitle(/\S/);
+  const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  return scan.violations;
 }
 
 /** Fails the test if the page scrolls horizontally (FSD 12: no horizontal checkout scroll at 360 px). */

@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "./fixtures";
 import pg from "pg";
 import sharp from "sharp";
-import { addSimpleToCart, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
+import { addSimpleToCart, axeViolations, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
 
 // I09-I11 in a real browser against the production build: private order links from the
 // simulated SMS inbox (T15), a customer cancellation request decided by staff, and staff
@@ -95,8 +94,7 @@ test("T15: the confirmation SMS link opens the order once, on another device", a
   await expect(other.getByRole("heading", { name: "This order link can't be used" })).toBeVisible();
   await expect(other.getByRole("link", { name: "Contact support" })).toBeVisible();
   expect(other.url()).not.toContain("token=");
-  const scan = await new AxeBuilder({ page: other }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(scan.violations).toEqual([]);
+  expect(await axeViolations(other)).toEqual([]);
   await third.close();
 
   // The buyer can also create a one-time link for another device.
@@ -170,8 +168,7 @@ test("staff fulfil an order through guarded steps; a stale screen gets a conflic
   await step("Assign rider", "Assign rider", "Assign rider", async (d) => d.getByLabel("Rider reference").fill("RIDER-E2E"));
   await expect(ops.getByText("Rider: RIDER-E2E")).toBeVisible();
   await expect(ops.getByRole("button", { name: "Change rider", exact: true })).toBeVisible();
-  const scan = await new AxeBuilder({ page: ops }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(scan.violations).toEqual([]);
+  expect(await axeViolations(ops)).toEqual([]);
   await step("Record handover", "Record handover to the rider", "Confirm handover");
   await expect(ops.getByText("With rider", { exact: true }).first()).toBeVisible();
   await expect(ops.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
@@ -230,8 +227,7 @@ test("DR-043: finance sees a refund the provider's records disagree with, checks
   await expect(again).toContainText("differ from ours");
   await again.press("Escape");
   await expect(again).toHaveCount(0);
-  const scan = await new AxeBuilder({ page: fin }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(scan.violations).toEqual([]);
+  expect(await axeViolations(fin)).toEqual([]);
 
   await fin.goto("/staff/finance");
   await expect(fin.getByRole("heading", { name: "Refunds where the provider's records differ (1)" })).toBeVisible();
@@ -379,8 +375,7 @@ test("A07: an administrator saves a new settings version; finance can only read 
   await expect(admin.getByRole("heading", { name: "Settings" })).toBeVisible();
   const version = Number(/Version (\d+)/.exec((await admin.getByText(/^Version \d+\./).textContent()) ?? "")?.[1]);
   await expect(admin.getByText(/Preview: 3 km: RWF 1,500/)).toBeVisible();
-  const scan = await new AxeBuilder({ page: admin }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect(scan.violations).toEqual([]);
+  expect(await axeViolations(admin)).toEqual([]);
   await admin.getByLabel("Quote valid for (seconds)").fill("600");
   await admin.getByRole("button", { name: "Save new version" }).click();
   await expect(admin.getByText("Give a reason for the change.")).toBeVisible();
@@ -482,8 +477,7 @@ test("supplier page layout and accessibility at desktop and phone widths", async
       await expect(page.getByRole("heading", { name: "Amounts owed to suppliers" }).filter({ visible: true })).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
-      const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-      expect(scan.violations).toEqual([]);
+      expect(await axeViolations(page)).toEqual([]);
       await page.screenshot({ path: testInfo.outputPath(`suppliers-${width}.png`), fullPage: true });
     }
   } finally {
@@ -659,17 +653,17 @@ test("bulk actions fit a 320px phone and pass accessibility checks", async ({ pa
   await ops.getByLabel("Action", { exact: true }).selectOption("EDIT_RECIPIENT");
   await expect(ops.getByLabel(`Recipient name for ${reference}`)).toHaveValue("Demo Recipient");
   await expectNoHorizontalScroll(ops);
-  const axe = () => new AxeBuilder({ page: ops }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
-  expect((await axe()).violations).toEqual([]);
+  const axe = () => axeViolations(ops);
+  expect(await axe()).toEqual([]);
   // An order the action cannot apply to is marked and listed, and the page still fits.
   await ops.getByLabel("Action", { exact: true }).selectOption("CONFIRM_DELIVERY");
   await expect(ops.getByText("1 selected order can’t take this action and will not be included:")).toBeVisible();
   await expectNoHorizontalScroll(ops);
-  expect((await axe()).violations).toEqual([]);
+  expect(await axe()).toEqual([]);
   await ops.screenshot({ path: testInfo.outputPath("bulk-320.png"), fullPage: true });
   await ops.setViewportSize({ width: 1440, height: 900 });
   await expect(ops.getByRole("row").filter({ hasText: reference }).getByText("Not included")).toBeVisible();
-  expect((await axe()).violations).toEqual([]);
+  expect(await axe()).toEqual([]);
   await ops.screenshot({ path: testInfo.outputPath("bulk-1440.png") });
   await context.close();
 });
