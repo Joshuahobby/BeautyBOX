@@ -1,5 +1,9 @@
 # Test evidence
 
+## Neza pilot decisions and design (DR-106 and DR-107) - 11 December 2026
+
+Source commit `f5e8f7f` plus local documentation edits. After `git fetch origin`, `git rev-parse HEAD origin/main` returned the same revision for both. The decision log, next decision number and progress entry were checked with `git diff --check` and a cross-reference check. A design review checked catalog claims, bilingual policy revisions, provider evaluation timing and cost controls. Local document links and decision numbering were verified. Application, model, device and hosted tests were skipped because this change records design only.
+
 ## cross-spawn audit fix — 10 December 2026
 
 Source: `origin/main` at `3ee4fbf` plus this change on `fix/cross-spawn-audit`. `npm audit` reported one critical advisory for `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), all three affecting Windows command spawning. The package reaches the project only through development tools: `eslint`, and `prisma` through `@prisma/dev` → `foreground-child`. `npm audit fix` updated the lockfile only: `cross-spawn` 7.0.6 → 7.1.2, within the range both parents allow, and `minimatch` under `@typescript-eslint/typescript-estree` 11.0.9 → 11.0.12. `package.json` is unchanged.
