@@ -5,7 +5,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "./fixtures";
 import pg from "pg";
 import sharp from "sharp";
-import { addSimpleToCart, checkoutToPayment, pay } from "./helpers";
+import { addSimpleToCart, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
 
 // I09-I11 in a real browser against the production build: private order links from the
 // simulated SMS inbox (T15), a customer cancellation request decided by staff, and staff
@@ -49,6 +49,11 @@ async function staffPage(browser: Browser, role: "OPERATIONS" | "SUPPORT" | "FIN
   // Reduced motion: accessibility scans must see settled colours, not a mid-transition frame.
   const context = await browser.newContext({ baseURL: env.APP_ORIGIN, reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": await staffMember(role, name) }, viewport: { width: 1440, height: 900 } });
   return { context, page: await context.newPage() };
+}
+
+/** Ticks an order in the queue (table on wide screens, cards on narrow ones). */
+async function selectOrder(page: Page, reference: string) {
+  await page.getByRole("checkbox", { name: `Select ${reference}`, exact: true }).filter({ visible: true }).check();
 }
 
 async function buy(page: Page, slug: string, options: { email?: boolean } = {}): Promise<{ url: string; reference: string }> {
@@ -490,21 +495,22 @@ test("bulk preparation uses guarded order commands and shows each result", async
   const { reference } = await buy(page, "detangling-comb");
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
   await ops.goto("/staff/orders?state=PAID");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("CONFIRM_DELIVERY");
+  // A paid order cannot be confirmed delivered: it is set aside before anything is sent.
+  await expect(ops.getByText("1 selected order can’t take this action and will not be included:")).toBeVisible();
+  await expect(ops.getByRole("listitem").filter({ hasText: `${reference}: Only dispatched orders.` })).toBeVisible();
+  await expect(ops.getByRole("checkbox", { name: `Select ${reference}`, exact: true }).filter({ visible: true })).toHaveAccessibleDescription("Only dispatched orders.");
   await ops.getByLabel("Reason", { exact: true }).fill("Checking delivery");
   await ops.getByLabel("When it happened", { exact: true }).fill("2026-01-01T10:00");
-  ops.once("dialog", (dialog) => dialog.accept());
-  await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
-  await expect(ops.getByText(/Only a dispatched order can be marked delivered/)).toBeVisible();
-  await ops.getByRole("button", { name: "Start another action" }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await ops.getByRole("button", { name: "Apply to 0 of 1 selected" }).click();
+  await expect(ops.getByRole("alert").filter({ hasText: "None of the selected orders can take this action." })).toBeVisible();
   await ops.getByLabel("Action", { exact: true }).selectOption("START_PREPARATION");
   await ops.getByLabel("Reason", { exact: true }).fill("Preparing selected order");
   ops.once("dialog", (dialog) => dialog.accept());
   await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
   await expect(ops.getByText(`${reference}: Done`)).toBeVisible();
+  await expect(ops.getByText("1 done", { exact: true })).toBeVisible();
   await ops.goto("/staff/orders?state=PREPARING");
   await expect(ops.getByRole("row").filter({ hasText: reference })).toBeVisible();
   await context.close();
@@ -517,22 +523,34 @@ test("bulk processing reports successful and rejected orders separately", async 
   await secondPage.close();
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
   await ops.goto("/staff/orders");
-  await ops.getByRole("row").filter({ hasText: second.reference }).getByRole("link", { name: second.reference }).click();
-  await ops.getByRole("button", { name: "Cancel order" }).click();
-  const dialog = ops.getByRole("dialog", { name: "Cancel this order" });
-  await dialog.getByLabel("Reason").fill("Cancelled for bulk test");
-  await dialog.getByRole("button", { name: "Cancel order", exact: true }).click();
-  await expect(ops.getByText("Cancelled", { exact: true }).first()).toBeVisible();
-  await ops.goto("/staff/orders");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(first.reference, { exact: true }).check();
-  await ops.getByLabel(second.reference, { exact: true }).check();
+  await selectOrder(ops, first.reference);
+  await selectOrder(ops, second.reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("START_PREPARATION");
   await ops.getByLabel("Reason", { exact: true }).fill("Prepare selected");
+  // Another member of staff cancels the second order after this page loaded.
+  const other = await context.newPage();
+  await other.goto("/staff/orders");
+  await other.getByRole("row").filter({ hasText: second.reference }).getByRole("link", { name: second.reference }).click();
+  await other.getByRole("button", { name: "Cancel order" }).click();
+  const dialog = other.getByRole("dialog", { name: "Cancel this order" });
+  await dialog.getByLabel("Reason").fill("Cancelled for bulk test");
+  await dialog.getByRole("button", { name: "Cancel order", exact: true }).click();
+  await expect(other.getByText("Cancelled", { exact: true }).first()).toBeVisible();
+  await other.close();
   ops.once("dialog", (confirmation) => confirmation.accept());
   await ops.getByRole("button", { name: "Apply to 2 selected" }).click();
   await expect(ops.getByText(`${first.reference}: Done`)).toBeVisible();
-  await expect(ops.getByText(new RegExp(`${second.reference}:.*Only a paid order`))).toBeVisible();
+  await expect(ops.getByText(new RegExp(`${second.reference}:.*changed since you opened it`))).toBeVisible();
+  await expect(ops.getByText("1 done · 1 rejected", { exact: true })).toBeVisible();
+  await expect(ops.getByText(/Rejected orders were not changed/)).toBeVisible();
+  const results = ops.getByRole("heading", { name: "Results" }).locator("..");
+  await expect(results.getByRole("link", { name: second.reference })).toHaveAttribute("href", /\/staff\/orders\/[0-9a-f-]{36}$/);
+  // Starting again clears the batch, the action and every field it used.
+  await ops.getByRole("button", { name: "Start another action" }).click();
+  await expect(ops.getByLabel("Action", { exact: true })).toHaveValue("");
+  await expect(ops.getByText("Choose an action, then select orders in the list. Each order is checked separately.")).toBeVisible();
+  await ops.getByLabel("Action", { exact: true }).selectOption("HOLD");
+  await expect(ops.getByLabel("Reason", { exact: true })).toHaveValue("");
   await context.close();
 });
 
@@ -606,22 +624,53 @@ test("staff prepares an order and requests a simulated customer payment", async 
   await context.close();
 });
 
-test("bulk recipient edits require per-order details", async ({ page, browser }) => {
+test("bulk recipient corrections start from the current details and keep the rest", async ({ page, browser }) => {
   const { reference } = await buy(page, "edge-control-gel");
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
   await ops.goto("/staff/orders?state=PAID");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("EDIT_RECIPIENT");
   await ops.getByLabel("Reason", { exact: true }).fill("Customer requested correction");
-  await ops.getByLabel(`Recipient name for ${reference}`).fill("Corrected Demo Name");
-  await ops.getByLabel(`Delivery phone for ${reference}`).fill("+250788555112");
+  const name = ops.getByLabel(`Recipient name for ${reference}`);
+  await expect(name).toHaveValue("Demo Recipient");
+  await expect(ops.getByLabel(`E-mail for ${reference}`)).toHaveValue("buyer@example.com");
+  // Saving with nothing changed is refused rather than recorded.
+  await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
+  await expect(ops.getByRole("alert").filter({ hasText: `Nothing was changed for ${reference}` })).toBeVisible();
+  await name.fill("Corrected Demo Name");
   ops.once("dialog", (dialog) => dialog.accept());
   await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
   await expect(ops.getByText(`${reference}: Done`)).toBeVisible();
+  const saved = await sql(`SELECT recipient_name, recipient_phone, recipient_email FROM commerce.orders WHERE reference = $1`, [reference]);
+  expect(saved.rows[0]).toMatchObject({ recipient_name: "Corrected Demo Name", recipient_email: "buyer@example.com" });
+  expect(saved.rows[0]?.recipient_phone).toMatch(/788555111$/);
   await ops.goto("/staff/orders?state=PAID");
   await ops.getByRole("row").filter({ hasText: reference }).getByRole("link", { name: reference }).click();
   await expect(ops.getByText("Corrected Demo Name").filter({ visible: true })).toBeVisible();
+  await context.close();
+});
+
+test("bulk actions fit a 320px phone and pass accessibility checks", async ({ page, browser }, testInfo) => {
+  const { reference } = await buy(page, "citrus-shower-gel");
+  const { context, page: ops } = await staffPage(browser, "OPERATIONS");
+  await ops.setViewportSize({ width: 320, height: 844 });
+  await ops.goto("/staff/orders?state=PAID");
+  await selectOrder(ops, reference);
+  await ops.getByLabel("Action", { exact: true }).selectOption("EDIT_RECIPIENT");
+  await expect(ops.getByLabel(`Recipient name for ${reference}`)).toHaveValue("Demo Recipient");
+  await expectNoHorizontalScroll(ops);
+  const axe = () => new AxeBuilder({ page: ops }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect((await axe()).violations).toEqual([]);
+  // An order the action cannot apply to is marked and listed, and the page still fits.
+  await ops.getByLabel("Action", { exact: true }).selectOption("CONFIRM_DELIVERY");
+  await expect(ops.getByText("1 selected order can’t take this action and will not be included:")).toBeVisible();
+  await expectNoHorizontalScroll(ops);
+  expect((await axe()).violations).toEqual([]);
+  await ops.screenshot({ path: testInfo.outputPath("bulk-320.png"), fullPage: true });
+  await ops.setViewportSize({ width: 1440, height: 900 });
+  await expect(ops.getByRole("row").filter({ hasText: reference }).getByText("Not included")).toBeVisible();
+  expect((await axe()).violations).toEqual([]);
+  await ops.screenshot({ path: testInfo.outputPath("bulk-1440.png") });
   await context.close();
 });
 
@@ -640,8 +689,7 @@ test("bulk payment requires customer confirmation and requests one simulated pro
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
   await ops.goto("/staff/orders?state=AWAITING_PAYMENT");
   const reference = (await ops.getByRole("row").filter({ hasText: "Awaiting payment" }).first().getByRole("link").first().innerText()).trim();
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("REQUEST_PAYMENT");
   await ops.getByLabel(`Payment number for ${reference}`).fill("+250788123000");
   await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
@@ -657,8 +705,7 @@ test("bulk link reissue records a verification case for each selected order", as
   const { reference } = await buy(page, "lip-balm-trio");
   const { context, page: ops } = await staffPage(browser, "SUPPORT");
   await ops.goto("/staff/orders");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("REISSUE_ACCESS");
   await ops.getByLabel("Reason", { exact: true }).fill("Customer verified");
   await ops.getByLabel(`Verification case reference for ${reference}`).fill("CASE-DEMO-1");
@@ -672,8 +719,7 @@ test("bulk refund requests select a receipt and remain pending approval", async 
   const { reference } = await buy(page, "brow-pencil");
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
   await ops.goto("/staff/orders");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
   await ops.getByLabel("Action", { exact: true }).selectOption("REQUEST_REFUND");
   await ops.getByLabel("Reason", { exact: true }).fill("Customer requested a refund");
   const receipt = ops.getByLabel(`Verified payment for ${reference}`);
@@ -693,8 +739,7 @@ test("bulk refund approval requires per-record review and queues the refund", as
   const { reference } = await buy(page, "liquid-eyeliner");
   const { context, page: admin } = await staffPage(browser, "ADMIN");
   await admin.goto("/staff/orders");
-  await admin.getByText("Bulk actions", { exact: true }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("REQUEST_REFUND");
   await admin.getByLabel("Reason", { exact: true }).fill("Customer request");
   const receipt = admin.getByLabel(`Verified payment for ${reference}`);
@@ -704,7 +749,7 @@ test("bulk refund approval requires per-record review and queues the refund", as
   await admin.getByRole("button", { name: "Apply to 1 selected" }).click();
   await expect(admin.getByText(`${reference}: Refund requested; awaiting approval`)).toBeVisible();
   await admin.getByRole("button", { name: "Start another action" }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("APPROVE_REFUND");
   const record = admin.getByLabel(`Financial record for ${reference}`);
   await record.selectOption((await record.locator("option").nth(1).getAttribute("value"))!);
@@ -728,8 +773,8 @@ test("bulk uncertain outcomes warn before navigation and retry with the same key
     else await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
   await ops.goto("/staff/orders?state=PAID");
-  await ops.getByText("Bulk actions", { exact: true }).click();
-  await ops.getByLabel(reference, { exact: true }).check();
+  await selectOrder(ops, reference);
+  await ops.getByLabel("Action", { exact: true }).selectOption("START_PREPARATION");
   await ops.getByLabel("Reason", { exact: true }).fill("Prepare order");
   ops.once("dialog", (dialog) => dialog.accept());
   await ops.getByRole("button", { name: "Apply to 1 selected" }).click();
@@ -749,8 +794,7 @@ test("bulk refund rejection records an individual reason", async ({ page, browse
   const { reference } = await buy(page, "lip-balm-trio");
   const { context, page: admin } = await staffPage(browser, "ADMIN");
   await admin.goto("/staff/orders");
-  await admin.getByText("Bulk actions", { exact: true }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("REQUEST_REFUND");
   await admin.getByLabel("Reason", { exact: true }).fill("Customer request");
   const receipt = admin.getByLabel(`Verified payment for ${reference}`);
@@ -760,7 +804,7 @@ test("bulk refund rejection records an individual reason", async ({ page, browse
   await admin.getByRole("button", { name: "Apply to 1 selected" }).click();
   await expect(admin.getByText(`${reference}: Refund requested; awaiting approval`)).toBeVisible();
   await admin.getByRole("button", { name: "Start another action" }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("REJECT_REFUND");
   const record = admin.getByLabel(`Financial record for ${reference}`);
   await record.selectOption((await record.locator("option").nth(1).getAttribute("value"))!);
@@ -779,8 +823,7 @@ test("bulk refund review resolves only the selected verified records", async ({ 
   const { context, page: admin } = await staffPage(browser, "ADMIN");
   async function startBulk(action: string) {
     await admin.goto("/staff/orders?state=PAID");
-    await admin.getByText("Bulk actions", { exact: true }).click();
-    await admin.getByLabel(reference, { exact: true }).check();
+    await selectOrder(admin, reference);
     await admin.getByLabel("Action", { exact: true }).selectOption(action);
   }
   async function createReview(label: string) {
@@ -836,8 +879,7 @@ test("bulk payment checks queue a lookup of the existing attempt", async ({ page
   const { context, page: finance } = await staffPage(browser, "FINANCE");
   await finance.goto("/staff/orders?state=AWAITING_PAYMENT");
   const reference = (await finance.getByRole("row").filter({ hasText: "Awaiting payment" }).first().getByRole("link").first().innerText()).trim();
-  await finance.getByText("Bulk actions", { exact: true }).click();
-  await finance.getByLabel(reference, { exact: true }).check();
+  await selectOrder(finance, reference);
   await finance.getByLabel("Action", { exact: true }).selectOption("CHECK_PAYMENT");
   const record = finance.getByLabel(`Financial record for ${reference}`);
   await record.selectOption((await record.locator("option").nth(1).getAttribute("value"))!);
@@ -855,8 +897,7 @@ test("bulk refund checks queue a lookup of the existing refund", async ({ page, 
   const { reference } = await buy(page, "liquid-eyeliner");
   const { context, page: admin } = await staffPage(browser, "ADMIN");
   await admin.goto("/staff/orders");
-  await admin.getByText("Bulk actions", { exact: true }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("REQUEST_REFUND");
   await admin.getByLabel("Reason", { exact: true }).fill("Synthetic refund check");
   const receipt = admin.getByLabel(`Verified payment for ${reference}`);
@@ -866,7 +907,7 @@ test("bulk refund checks queue a lookup of the existing refund", async ({ page, 
   await admin.getByRole("button", { name: "Apply to 1 selected" }).click();
   await expect(admin.getByText(`${reference}: Refund requested; awaiting approval`)).toBeVisible();
   await admin.getByRole("button", { name: "Start another action" }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("APPROVE_REFUND");
   let record = admin.getByLabel(`Financial record for ${reference}`);
   await record.selectOption((await record.locator("option").nth(1).getAttribute("value"))!);
@@ -878,8 +919,7 @@ test("bulk refund checks queue a lookup of the existing refund", async ({ page, 
   const changed = await sql(`UPDATE commerce.refunds r SET state = 'PENDING', version = r.version + 1 FROM commerce.refund_cases c, commerce.orders o WHERE r.case_id = c.id AND c.order_id = o.id AND o.reference = $1 AND r.reason = $2 RETURNING r.id`, [reference, "Synthetic refund check"]);
   expect(changed.rowCount).toBe(1);
   await admin.goto("/staff/orders");
-  await admin.getByText("Bulk actions", { exact: true }).click();
-  await admin.getByLabel(reference, { exact: true }).check();
+  await selectOrder(admin, reference);
   await admin.getByLabel("Action", { exact: true }).selectOption("CHECK_REFUND");
   record = admin.getByLabel(`Financial record for ${reference}`);
   await record.selectOption((await record.locator("option").nth(1).getAttribute("value"))!);
@@ -901,8 +941,7 @@ test("bulk refund decisions keep each order and amount separate", async ({ page,
   const refs = [first.reference, second.reference];
   const { context, page: admin } = await staffPage(browser, "ADMIN");
   await admin.goto("/staff/orders");
-  await admin.getByText("Bulk actions", { exact: true }).click();
-  for (const ref of refs) await admin.getByLabel(ref, { exact: true }).check();
+  for (const ref of refs) await selectOrder(admin, ref);
   await admin.getByLabel("Action", { exact: true }).selectOption("REQUEST_REFUND");
   await admin.getByLabel("Reason", { exact: true }).fill("Separate customer requests");
   for (const [index, ref] of refs.entries()) {
@@ -914,7 +953,7 @@ test("bulk refund decisions keep each order and amount separate", async ({ page,
   await admin.getByRole("button", { name: "Apply to 2 selected" }).click();
   for (const ref of refs) await expect(admin.getByText(`${ref}: Refund requested; awaiting approval`)).toBeVisible();
   await admin.getByRole("button", { name: "Start another action" }).click();
-  for (const ref of refs) await admin.getByLabel(ref, { exact: true }).check();
+  for (const ref of refs) await selectOrder(admin, ref);
   await admin.getByLabel("Action", { exact: true }).selectOption("APPROVE_REFUND");
   for (const ref of refs) {
     const record = admin.getByLabel(`Financial record for ${ref}`);
