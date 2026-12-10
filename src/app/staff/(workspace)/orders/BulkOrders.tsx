@@ -144,7 +144,7 @@ const actions: {
   { value: "CANCEL", label: "Cancel orders", capability: "cancel" },
   {
     value: "DELETE_ORDER",
-    label: "Delete closed orders",
+    label: "Remove closed orders",
     capability: "delete",
   },
   {

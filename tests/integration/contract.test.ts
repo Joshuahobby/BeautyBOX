@@ -42,6 +42,7 @@ import * as staffOrder from "@/app/api/v1/staff/orders/[orderId]/route";
 import * as commands from "@/app/api/v1/staff/orders/[orderId]/commands/route";
 import * as accessLinks from "@/app/api/v1/staff/orders/[orderId]/access-links/route";
 import * as staffOrderPayment from "@/app/api/v1/staff/orders/[orderId]/payment/route";
+import * as staffOrderQuote from "@/app/api/v1/staff/orders/[orderId]/quote/route";
 import * as staffDrafts from "@/app/api/v1/staff/orders/drafts/route";
 import * as staffDraftPayment from "@/app/api/v1/staff/orders/drafts/payment/route";
 import * as receipts from "@/app/api/v1/staff/receipts/route";
@@ -1328,12 +1329,24 @@ describe("API contract conformance (v1.1)", () => {
     await settleAndDrain(6);
     const failed = await db().paymentAttempt.findUniqueOrThrow({ where: { id: first.attemptId } });
     const existing = await db().order.findUniqueOrThrow({ where: { id: failed.orderId } });
-    const ready = await readyCheckout(customer);
+    // The failure cleared the quote; staff re-quote it (CC-43) instead of a customer browser.
+    const quotePath = `/staff/orders/${existing.id}/quote`;
+    await call(staffOrderQuote.POST, "POST", quotePath, {
+      status: 403,
+      staff: support,
+      params: { orderId: existing.id },
+      body: { expectedVersion: existing.version },
+    });
+    const requoted = await call(staffOrderQuote.POST, "POST", quotePath, {
+      staff: ops,
+      params: { orderId: existing.id },
+      body: { expectedVersion: existing.version },
+    });
     const retryBody = {
       expectedVersion: existing.version,
-      expectedRevision: ready.checkout.revision,
-      quoteId: ready.quote.id,
-      acceptedTotalRwf: ready.total,
+      expectedRevision: requoted.body.expectedRevision,
+      quoteId: requoted.body.quoteId,
+      acceptedTotalRwf: requoted.body.totalRwf,
       method: "MTN_MOMO_RWA",
       payerPhone: "+250788123000",
       customerConfirmed: true,

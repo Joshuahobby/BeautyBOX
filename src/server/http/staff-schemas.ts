@@ -322,3 +322,6 @@ export const staffPayRequestInput = payRequestInput.extend({ expectedVersion: z.
 
 export const staffDraftInput = z.strictObject({ lines: z.array(z.strictObject({ variantId: z.uuid(), quantity: z.number().int().min(1).max(99) })).min(1).max(20), recipient: recipientSchema, destination: pointSchema, destinationConfirmed: z.literal("CUSTOMER_CONFIRMED") });
 export const staffDraftPayInput = payRequestInput.extend({ draftKey: z.string().min(16).max(128), checkoutId: z.uuid(), customerConfirmed: z.literal(true) });
+
+/** Re-quote an unpaid order's saved pin and basket before another staff prompt. */
+export const staffRequoteInput = z.strictObject({ expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });

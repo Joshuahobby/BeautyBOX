@@ -1,3 +1,4 @@
+import { staffPaymentReadiness } from "@/modules/payments/staff-request";
 import Link from "next/link";
 import { z } from "zod";
 import type { OrderState } from "@/generated/prisma/client";
@@ -125,49 +126,21 @@ export default async function StaffOrdersPage({
       })
     : [];
   const at = now();
-  const paymentOrders =
-    can(access.staff.role, "orders.payment") && !archived
-      ? await db().order.findMany({
-          where: {
-            id: {
-              in: page.items
-                .filter((item) => item.state === "AWAITING_PAYMENT")
-                .map((item) => item.id),
-            },
-          },
-          include: {
-            checkout: true,
-            guestSession: true,
-            attempts: {
-              where: { state: { in: ["CREATED", "PENDING"] } },
-              select: { id: true },
-            },
-            receipts: { select: { id: true }, take: 1 },
-          },
-        })
-      : [];
-  const quoteIds = paymentOrders.flatMap((o) =>
-    o.checkout.currentQuoteId ? [o.checkout.currentQuoteId] : [],
-  );
-  const quotes = await db().deliveryQuote.findMany({
-    where: { id: { in: quoteIds }, state: "VALID", validUntil: { gt: at } },
-  });
+  // Same readiness the order page uses: the total is the current cart plus the current quote.
   const paymentDetails = new Map(
-    paymentOrders.flatMap((o) => {
-      const quote = quotes.find((q) => q.id === o.checkout.currentQuoteId);
-      return quote &&
-        quote.checkoutRevision === o.checkout.revision &&
-        o.guestSession.expiresAt > at &&
-        !o.attempts.length &&
-        !o.receipts.length
-        ? [
-            [
-              o.id,
-              { expectedRevision: o.checkout.revision, quoteId: quote.id },
-            ] as const,
-          ]
-        : [];
-    }),
+    can(access.staff.role, "orders.payment") && !archived
+      ? (
+          await Promise.all(
+            page.items
+              .filter((item) => item.state === "AWAITING_PAYMENT")
+              .map(async (item) => [item.id, await staffPaymentReadiness(item.id)] as const),
+          )
+        ).flatMap(([id, r]) =>
+          r.kind === "READY"
+            ? [[id, { expectedRevision: r.expectedRevision, quoteId: r.quoteId, totalRwf: r.totalRwf }] as const]
+            : [],
+        )
+      : [],
   );
   const refundReceipts =
     can(access.staff.role, "refunds.request") && !archived
@@ -415,13 +388,11 @@ export default async function StaffOrdersPage({
       <BulkOrders
         key={archived ? "removed" : "active"}
         archived={archived}
-        items={page.items.map(({ id, reference, version, totalRwf }) => ({
+        items={page.items.map(({ id, reference, version }) => ({
           id,
           reference,
           version,
-          payment: paymentDetails.has(id)
-            ? { ...paymentDetails.get(id)!, totalRwf }
-            : null,
+          payment: paymentDetails.get(id) ?? null,
           receipts: refundDetails
             .filter(
               (receipt) => receipt.orderId === id && receipt.remaining > 0,

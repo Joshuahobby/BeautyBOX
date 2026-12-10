@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/server/db";
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
-import { requestStaffPayment } from "@/modules/payments/staff-request";
+import { requestStaffPayment, requoteStaffOrder, staffPaymentReadiness } from "@/modules/payments/staff-request";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { AUDIT_LIMIT, getStaffOrder, listStaffOrders, staffOrderCounts, staffOrderQueue } from "@/modules/orders/staff-views";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -14,7 +14,7 @@ import { addToCart, advanceSeconds, drainJobs, key, newCustomer, pay, readyCheck
 let shop: Shop;
 let ops: StaffIdentity;
 
-async function staff(role: "OPERATIONS" | "ADMIN"): Promise<StaffIdentity> {
+async function staff(role: "OPERATIONS" | "ADMIN" | "FINANCE"): Promise<StaffIdentity> {
   const authUserId = randomUUID();
   const m = await db().staffMember.create({ data: { authUserId, email: `queue-${authUserId.slice(0, 6)}@example.test`, displayName: "Queue Ops", role } });
   return { staffId: m.id, authUserId, role: m.role, displayName: m.displayName, email: m.email, roleVersion: m.roleVersion };
@@ -117,6 +117,13 @@ describe("staff recipient corrections", () => {
     expect(JSON.stringify(audit.afterSummary)).not.toContain(values.phone);
     await expect(applyOrderCommand({ ...ops, role: "FINANCE" }, order.id, { ...values, expectedVersion: changed.version }, key(), null)).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+  it("RF-23: roles without contact access see a correction's reason redacted", async () => {
+    const order = await paidOrder(shop.cleanser.id);
+    await applyOrderCommand(ops, order.id, { ...values, reason: "Customer called: new number +250788555112, gate 7", expectedVersion: order.version }, key(), null);
+    const finance = await staff("FINANCE");
+    expect(JSON.stringify((await getStaffOrder(finance, order.id)).audit)).not.toMatch(/250788555112|gate 7/);
+    expect(JSON.stringify((await getStaffOrder(ops, order.id)).audit)).toMatch(/gate 7/);
+  });
   it("invalidates the previous quote after an unpaid order correction", async () => {
     const customer = await newCustomer();
     await addToCart(customer, shop.cleanser.id, 1);
@@ -206,6 +213,39 @@ describe("staff payment prompt", () => {
   });
 });
 
+
+describe("staff re-quote after a failed prompt", () => {
+  const input = { recipient: { name: "Demo Recipient", phone: "+250788555111" }, destination: { lat: -1.945, lng: 30.065 }, destinationConfirmed: "CUSTOMER_CONFIRMED" as const };
+  it("a staff-created order whose prompt failed is re-quoted, prompted again and paid", async () => {
+    const draftKey = key();
+    const draft = await prepareStaffCheckout(ops, { ...input, lines: [{ variantId: shop.cleanser.id, quantity: 1 }] }, draftKey, null);
+    const first = await requestStaffDraftPayment(ops, draftKey, draft.checkoutId, { expectedRevision: draft.revision, quoteId: draft.quoteId, acceptedTotalRwf: draft.totalRwf, method: "MTN_MOMO_RWA", payerPhone: "+250788123001" }, key(), null);
+    const orderId = (await db().paymentAttempt.findUniqueOrThrow({ where: { id: first.attemptId } })).orderId;
+    // While the prompt is unresolved, nothing can be re-quoted.
+    const pendingOrder = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    await expect(requoteStaffOrder(ops, orderId, pendingOrder.version, key(), null)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    await drainJobs(); await settleAndDrain(6);
+    expect((await db().paymentAttempt.findUniqueOrThrow({ where: { id: first.attemptId } })).state).toBe("FAILED");
+    // The verified failure clears the quote: without a re-quote this order could never be paid.
+    expect(await staffPaymentReadiness(orderId)).toEqual({ kind: "NEEDS_QUOTE" });
+    const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    await expect(requoteStaffOrder({ ...ops, role: "FINANCE" }, orderId, order.version, key(), null)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(requoteStaffOrder(ops, orderId, order.version + 1, key(), null)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    const requoteKey = key();
+    const quoted = await requoteStaffOrder(ops, orderId, order.version, requoteKey, null);
+    const replay = await requoteStaffOrder(ops, orderId, order.version, requoteKey, null);
+    expect(replay.quoteId).toBe(quoted.quoteId);
+    expect(quoted.totalRwf).toBe(draft.totalRwf);
+    expect(await staffPaymentReadiness(orderId)).toMatchObject({ kind: "READY", quoteId: quoted.quoteId, totalRwf: quoted.totalRwf });
+    expect(await db().auditEvent.count({ where: { entityId: orderId, action: "ORDER_REQUOTED", actorType: "STAFF", actorId: ops.staffId } })).toBe(1);
+    const second = await requestStaffPayment(ops, orderId, order.version, { expectedRevision: quoted.expectedRevision, quoteId: quoted.quoteId, acceptedTotalRwf: quoted.totalRwf, method: "MTN_MOMO_RWA", payerPhone: "+250788123000" }, key(), null);
+    await drainJobs(); await settleAndDrain(6);
+    expect((await db().paymentAttempt.findUniqueOrThrow({ where: { id: second.attemptId } })).orderId).toBe(orderId);
+    expect((await db().order.findUniqueOrThrow({ where: { id: orderId } })).state).toBe("PAID");
+    expect(await db().order.count()).toBe(1);
+    await expect(requoteStaffOrder(ops, orderId, (await db().order.findUniqueOrThrow({ where: { id: orderId } })).version, key(), null)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+  });
+});
 
 describe("staff checkout preparation", () => {
   it("requests one simulated payment for the staff member's own prepared draft", async () => {

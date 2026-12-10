@@ -63,6 +63,15 @@ staffPayment.requestBody.content["application/json"].schema = { type: "object", 
 delete staffPayment.responses["200"];
 staffPayment.responses["202"] = { description: "Prompt queued; payment is not yet confirmed.", content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["attemptId", "replayed"], properties: { attemptId: { type: "string", format: "uuid" }, replayed: { type: "boolean" } } } } } };
 contract.paths["/staff/orders/{orderId}/payment"] = { post: staffPayment };
+// CC-43: re-quote an unpaid order so staff can prompt again after a failed or missed prompt.
+const staffRequote = structuredClone(staffPayment);
+staffRequote.operationId = "requoteStaffOrder";
+staffRequote.summary = "Recalculate delivery for an unpaid order before another staff payment prompt";
+staffRequote.description = "Recalculates delivery for the order's saved pin and basket. Contacts nobody and requests no money. Requires orders.payment, an idempotency key and the current order version; refused while a payment is unresolved or after payment. The response carries the reviewed figures for POST /staff/orders/{orderId}/payment.";
+staffRequote.requestBody.content["application/json"].schema = { type: "object", additionalProperties: false, required: ["expectedVersion"], properties: { expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 } } };
+delete staffRequote.responses["202"];
+staffRequote.responses["200"] = { description: "New quote ready; no payment requested.", content: { "application/json": { schema: { type: "object", additionalProperties: false, required: ["kind", "expectedRevision", "quoteId", "totalRwf", "deliveryRwf", "validUntil"], properties: { kind: { type: "string", enum: ["READY"] }, expectedRevision: { type: "integer", minimum: 1 }, quoteId: { type: "string", format: "uuid" }, totalRwf: { type: "integer", minimum: 0 }, deliveryRwf: { type: "integer", minimum: 0 }, validUntil: { type: "string", format: "date-time" } } } } } };
+contract.paths["/staff/orders/{orderId}/quote"] = { post: staffRequote };
 // CC-42: prepare a staff checkout, then request the customer's prompt after review.
 const draftPrepare = structuredClone(staffPayment);
 draftPrepare.operationId = "prepareStaffOrder";
@@ -964,8 +973,9 @@ updateBundleOperation.description = "Versioned, audited and idempotent. Edits th
 updateBundleOperation.requestBody.content["application/json"].schema = { $ref: "#/components/schemas/UpdateBundleInput" };
 updateBundleOperation.responses["200"].description = "The updated bundle";
 contract.paths["/staff/bundles/{bundleId}"] = { patch: updateBundleOperation };
-contract.info.version = "1.2.8";
+contract.info.version = "1.2.9";
 contract.info.description +=
+  "\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104)." +
   "\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104)." +
   "\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103)." +
   "\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID." +
