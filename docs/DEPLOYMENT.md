@@ -211,6 +211,6 @@ npm run launch-list -- count
 - **Undo a bad deployment**: Vercel → Deployments → the previous one → **Instant Rollback**.
 - **Take the site down**: Vercel → Settings → Domains → remove the domains (or pause the project).
 
-## Staff order archive migration
+## Staff order archive migration (applied 10 December 2026)
 
-Migration `20261208000000_order_archive` adds nullable `commerce.orders.archived_at`. Before merging this work, apply the migration to staging from a checkout containing only the migrations intended for that deployment, following the staging bootstrap instructions. Do not run bootstrap from a branch containing unrelated unmerged migrations. Older builds ignore the nullable column; leave it in place on rollback. This migration has only been applied to the local development and test databases.
+Migration `20261208000000_order_archive` adds nullable `commerce.orders.archived_at`. Before merging this work, apply the migration to staging from a checkout containing only the migrations intended for that deployment, following the staging bootstrap instructions. Do not run bootstrap from a branch containing unrelated unmerged migrations. Older builds ignore the nullable column; leave it in place on rollback. Applied to the hosted database on 10 December 2026 with `npx prisma migrate deploy` (owner connection), before PR #73 merged; see TEST-EVIDENCE.

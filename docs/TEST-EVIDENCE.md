@@ -1,5 +1,23 @@
 # Test evidence
 
+## Signed-in hosted supplier management — 10 December 2026
+
+Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com`, deployed revision `998e0664c7b4a52f20445aeadbee8a6ec378312e` (PR #72), reported by both the page and the staff API responses. Normal staff forms initiated each write, with the founder's go-ahead for one permanent test record.
+
+| Check | Hosted result |
+| --- | --- |
+| Directory and settlement views | Two existing suppliers (Her Majesty Cosmetics, SAMORY BEAUTY), both active at version 1. Open and Settled obligation views both rendered their empty states; the staff API returned no open or settled obligations. |
+| Malformed and unknown cursors | `obligationsCursor=not-a-uuid` and an SQL-like `suppliersCursor` were ignored and the normal page rendered. Well-formed unknown cursors showed "No suppliers/obligations on this page" with First links that kept the other section's cursor. |
+| Add dialog | Modal with focus on Supplier name; a blank submission showed "Required." on both fields and focused the first; Cancel returned focus to Add supplier. |
+| Create | POST `/api/v1/staff/suppliers` returned 201. Supplier `2550bbc7-9214-4deb-9a20-45532563e66b`, "Hosted verification 10 December 2026", agreement "Test record - not a real supplier". The directory showed 3 suppliers and announced "Add a supplier: done." |
+| Edit without a reason | Refused with "Required." on Reason and focus moved to it; the record stayed at version 1. |
+| Edit and deactivate | Renamed to "Hosted verification 10 December 2026 (completed)", status Inactive, with a reason. The staff API returned version 2 and `isActive: false`; after a full page load the directory still showed it as Inactive. The two real suppliers stayed at version 1. |
+| Edit dialog keyboard | Escape closed the dialog and returned focus to the row's Edit button. |
+| Layout | No page-level horizontal overflow at 1280 px or 390 px; at 390 px both tables scroll within their regions with the "Swipe sideways to see all columns" prompt. No console errors during the checked flow. |
+| Unauthenticated access | `/staff/suppliers` redirected (307) to `/staff/sign-in`; both staff supplier APIs returned 401. |
+
+Suppliers cannot be deleted, so the verification record remains permanently as an inactive supplier with its audit history. No settlement was recorded: there were no hosted obligations, and recording a settlement marks a real obligation as paid. Settlement recording, obligation pagination and finance-role visibility on the hosted site, a physical phone and manual screen-reader checks were not part of this pass. This documentation change was checked with `git diff --check`; application tests were not repeated.
+
 ## Product photo test update — 9 December 2026
 
 PR #71 CI on `568e74c` reported 143 browser tests passed, 11 skipped and one failure: the photo-upload test counted both the uploaded thumbnail and the new product-preview image. The assertion now scopes the thumbnail to the visible Product photos group, and separately verifies that the visible product preview uses the same source and loads successfully. Invalid-image rejection remains checked.
@@ -922,3 +940,13 @@ Not run: pawaPay sandbox, physical-device and screen-reader checks, and staging.
 ## Staff payment prompts against the pawaPay sandbox — blocked, 10 December 2026
 
 Two opt-in cases were added to `tests/integration/pawapay-sandbox.test.ts` (skipped unless `RUN_PAWAPAY_SANDBOX_TESTS=1`): a staff-prepared order paid after a successful sandbox prompt, and a staff prompt for the same order after a declined sandbox payment. They typecheck and lint, but **they have not passed against pawaPay**. `RUN_PAWAPAY_SANDBOX_TESTS=1 npx vitest run --project integration tests/integration/pawapay-sandbox.test.ts` first stopped with `error:1E08010C:DECODER routines::unsupported`: `PAWAPAY_SIGNING_PRIVATE_KEY` in `.env.local` holds only the PEM header line plus one fragment, not a complete key. With signing removed from a temporary worktree copy of the file, all six sandbox tests (four existing and two new) failed with `PROVIDER_UNAVAILABLE`. A read-only `GET /v2/active-conf` returned `401 AUTHENTICATION_ERROR` ("The API token in the request is invalid"). The founder needs to issue a new sandbox API token and a complete signing key (`scripts/ops/pawapay-signing-key.ts`, then register the public key with the sandbox account) before this can be re-run. No deposit was created, and no money moved.
+
+## Hosted order-archive migration — 10 December 2026
+
+On founder instruction (10 December 2026: migrate and merge without sandbox proof), from `feat/staff-orders-crud-bulk` (only this branch's migration pending), with the owner connection from `.env.staging.local` (never printed):
+
+- `npx prisma migrate status` reported one unapplied migration, `20261208000000_order_archive`; the other 14 were already applied.
+- `npx prisma migrate deploy` applied `ALTER TABLE "commerce"."orders" ADD COLUMN "archived_at" TIMESTAMPTZ(3);`.
+- Read-only checks afterwards: `_prisma_migrations` records the migration as finished and not rolled back. `commerce.orders.archived_at` is a nullable `timestamp with time zone`. `commerce.deployment_profile` is still `PRODUCTION` with `demo_data_allowed = false`. The runtime role has SELECT and UPDATE on the column. 0 orders are archived.
+
+No row was written, and no payment or message was sent.
