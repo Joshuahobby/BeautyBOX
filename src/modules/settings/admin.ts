@@ -16,6 +16,7 @@ import {
   coverageRulesSchema,
   type CoverageRules,
 } from "@/modules/delivery/coverage";
+import { nezaProfile, selectableProfiles } from "@/modules/neza/budget";
 import {
   operatingContext,
   publicationBlocks,
@@ -62,7 +63,16 @@ export type SettingsView = {
   // Additions (CC-16): the approvals that clear ORIGIN_NOT_APPROVED / POLICIES_NOT_APPROVED.
   originApproved: boolean;
   policiesApproved: boolean;
+  // CC-44 (DR-108): the Neza pilot. Disabled by default; the profile binds processor,
+  // model, tariff and notice revision; the allowance is per UTC month in micros of the
+  // billing currency. Hosted dispatch needs all of them and a matching currency.
+  nezaEnabled: boolean;
+  nezaProfile: string | null;
+  nezaCurrency: string | null;
+  nezaAllowanceMicros: number | null;
 };
+
+type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros";
 
 export type SettingsInput = Omit<
   SettingsView,
@@ -71,7 +81,8 @@ export type SettingsInput = Omit<
   | "tariff"
   | "coverageGeoJson"
   | "notificationsEnabled"
-> & {
+  | NezaField
+> & Partial<Pick<SettingsView, NezaField>> & {
   version?: number;
   /** CC-24: left out, the current value is kept. */
   notificationsEnabled?: boolean;
@@ -201,7 +212,58 @@ export function settingsView(ctx: OperatingContext): SettingsView {
       ctx.location.approvalState === "APPROVED" &&
       ctx.location.dataOrigin === "VERIFIED",
     policiesApproved: ctx.settings.policiesApproved,
+    nezaEnabled: ctx.settings.nezaEnabled,
+    nezaProfile: ctx.settings.nezaProfile,
+    nezaCurrency: ctx.settings.nezaCurrency,
+    nezaAllowanceMicros:
+      ctx.settings.nezaAllowanceMicros === null ? null : Number(ctx.settings.nezaAllowanceMicros),
   };
+}
+
+/** CC-44: an omitted Neza field keeps its current value; explicit values replace it. */
+function nextNeza(s: SettingsInput, before: SettingsView) {
+  return {
+    nezaEnabled: s.nezaEnabled ?? before.nezaEnabled,
+    nezaProfile: s.nezaProfile === undefined ? before.nezaProfile : s.nezaProfile,
+    nezaCurrency: s.nezaCurrency === undefined ? before.nezaCurrency : s.nezaCurrency,
+    nezaAllowanceMicros:
+      s.nezaAllowanceMicros === undefined ? before.nezaAllowanceMicros : s.nezaAllowanceMicros,
+  };
+}
+
+function nezaErrors(
+  next: ReturnType<typeof nextNeza>,
+  before: SettingsView,
+  production: boolean,
+): { field: string; message: string }[] {
+  const errors: { field: string; message: string }[] = [];
+  const profile = nezaProfile(next.nezaProfile);
+  if (next.nezaProfile !== null && next.nezaProfile !== before.nezaProfile) {
+    const allowed = production ? [] : selectableProfiles(serverEnv().APP_ENV);
+    if (!profile || !allowed.includes(profile.id))
+      errors.push({
+        field: "settings.nezaProfile",
+        message: "Choose an approved Neza profile for this environment.",
+      });
+  }
+  if (next.nezaCurrency !== null && !/^[A-Z]{3}$/.test(next.nezaCurrency))
+    errors.push({ field: "settings.nezaCurrency", message: "Use a three-letter currency code." });
+  if (
+    next.nezaAllowanceMicros !== null &&
+    (!Number.isSafeInteger(next.nezaAllowanceMicros) || next.nezaAllowanceMicros < 0)
+  )
+    errors.push({
+      field: "settings.nezaAllowanceMicros",
+      message: "Enter the monthly allowance as a whole, non-negative amount.",
+    });
+  const changed =
+    next.nezaProfile !== before.nezaProfile || next.nezaCurrency !== before.nezaCurrency;
+  if (changed && profile && next.nezaCurrency !== null && next.nezaCurrency !== profile.currency)
+    errors.push({
+      field: "settings.nezaCurrency",
+      message: `This profile is billed in ${profile.currency}.`,
+    });
+  return errors;
 }
 
 export async function getSettings(staff: StaffIdentity): Promise<SettingsView> {
@@ -314,6 +376,12 @@ export async function updateSettings(
     // Production safety: switching payments or checkout on is refused while any other
     // release block would remain (the gates are evidence, not toggles).
     const production = await isProductionProfile(tx);
+    const neza = nextNeza(s, before);
+    const nezaFieldErrors = nezaErrors(neza, before, production);
+    if (nezaFieldErrors.length)
+      throw new DomainError("VALIDATION_ERROR", "Check the highlighted settings.", {
+        fieldErrors: nezaFieldErrors,
+      });
 
     // 1. Tariff + coverage: immutable rows, new version on any change.
     let tariffId = ctx.tariff.id;
@@ -408,6 +476,11 @@ export async function updateSettings(
         deliveryPromise: s.deliveryPromise?.trim() || null,
         supportContact,
         policiesApproved: s.policiesApproved,
+        nezaEnabled: neza.nezaEnabled,
+        nezaProfile: neza.nezaProfile,
+        nezaCurrency: neza.nezaCurrency,
+        nezaAllowanceMicros:
+          neza.nezaAllowanceMicros === null ? null : BigInt(neza.nezaAllowanceMicros),
         dataOrigin: "VERIFIED",
         reason,
         createdByStaffId: staff.staffId,

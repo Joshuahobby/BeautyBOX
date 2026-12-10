@@ -8,6 +8,9 @@ import { DomainError } from "@/modules/shared/errors";
 // adding Redis (handoff Architecture). Identifiers are stored only as keyed hashes.
 
 export const LIMITS = {
+  nezaTyped: { limit: 10, windowSeconds: 600 },
+  nezaGuided: { limit: 60, windowSeconds: 600 },
+  nezaEvents: { limit: 120, windowSeconds: 600 },
   session: { limit: 30, windowSeconds: 600 },
   cart: { limit: 120, windowSeconds: 600 },
   quote: { limit: 30, windowSeconds: 600 },

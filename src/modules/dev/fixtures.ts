@@ -63,6 +63,13 @@ export async function seedBaseConfiguration(
     reservationTtlSeconds?: number;
     quoteTtlSeconds?: number;
     notificationsEnabled?: boolean;
+    /** Neza pilot (DR-108): off, with no profile or allowance, unless a test asks. */
+    neza?: {
+      enabled: boolean;
+      profile: string | null;
+      currency: string | null;
+      allowanceMicros: number | null;
+    };
     staging?: boolean;
     kigaliDelivery?: boolean;
   } = {},
@@ -118,6 +125,11 @@ export async function seedBaseConfiguration(
         livePaymentsEnabled: false,
         // Local/test: the fake SMS adapter only writes to the simulated inbox.
         notificationsEnabled: opts.notificationsEnabled ?? true,
+        nezaEnabled: opts.neza?.enabled ?? false,
+        nezaProfile: opts.neza?.profile ?? null,
+        nezaCurrency: opts.neza?.currency ?? null,
+        nezaAllowanceMicros:
+          opts.neza?.allowanceMicros == null ? null : BigInt(opts.neza.allowanceMicros),
         quoteTtlSeconds: opts.quoteTtlSeconds ?? 900,
         reservationTtlSeconds: opts.reservationTtlSeconds ?? 900,
         paymentMethodAllowlist: ["MTN_MOMO_RWA", "AIRTEL_RWA"],

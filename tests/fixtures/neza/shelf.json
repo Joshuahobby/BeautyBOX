@@ -1,0 +1,644 @@
+{
+  "$comment": "Frozen SYNTHETIC shelf for the offline Neza evaluation (plan task 7). Fictional brands, no real product data. effectiveRwf is HAND-COMPUTED for the frozen clock and is deliberately not derived from production code, so tests/unit/neza-evaluation.test.ts can check offerUnitPrice() against it. Claim evidence is fixture data written for scoring; it is NOT a bilingual or label review and must never be copied into src/content/neza/claims.ts.",
+  "frozenAt": "2026-12-11T08:00:00.000Z",
+  "kinds": {
+    "$comment": "Independent type vocabulary used only by the scorer to decide whether a returned card is the type the shopper asked for. Authored separately from the catalogue's SEARCH_SYNONYMS.",
+    "hair-oil": {
+      "en": ["hair oil", "oil for hair"],
+      "fr": ["huile pour cheveux", "huile capillaire", "huile cheveux"]
+    },
+    "lipstick": {
+      "en": ["lipstick"],
+      "fr": ["rouge à lèvres", "rouge a levres"]
+    },
+    "mascara": {
+      "en": ["mascara"],
+      "fr": ["mascara"]
+    },
+    "shampoo": {
+      "en": ["shampoo"],
+      "fr": ["shampooing", "shampoing"]
+    },
+    "conditioner": {
+      "en": ["conditioner"],
+      "fr": ["après-shampooing", "apres-shampooing"]
+    },
+    "body-butter": {
+      "en": ["body butter", "shea butter"],
+      "fr": ["beurre corporel", "beurre de karité"]
+    },
+    "body-lotion": {
+      "en": ["body lotion"],
+      "fr": ["lait corporel", "lotion pour le corps"]
+    },
+    "soap": {
+      "en": ["soap", "black soap"],
+      "fr": ["savon", "savon noir"]
+    },
+    "face-cleanser": {
+      "en": ["face cleanser", "facial cleanser"],
+      "fr": ["nettoyant visage"]
+    },
+    "serum": {
+      "en": ["serum", "face serum"],
+      "fr": ["sérum", "serum visage"]
+    },
+    "deodorant": {
+      "en": ["deodorant", "roll-on deodorant"],
+      "fr": ["déodorant", "déodorant roll-on"]
+    },
+    "perfume": {
+      "en": ["perfume", "eau de parfum"],
+      "fr": ["parfum", "eau de parfum"]
+    },
+    "braiding-hair": {
+      "en": ["braiding hair"],
+      "fr": ["mèches pour tresses", "cheveux à tresser"]
+    }
+  },
+  "products": [
+    {
+      "id": "prod-coco-oil",
+      "slug": "coco-oil",
+      "title": "Coconut Hair Oil",
+      "brand": "Kivu Botanics",
+      "kind": "hair-oil",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 5,
+      "contentVersion": 3,
+      "offer": null,
+      "description": "Light coconut oil for dry hair. 100 ml carton: Unscented formula. 250 ml bottle: scented with vanilla.",
+      "variants": [
+        {
+          "id": "v-coco-100",
+          "version": 1,
+          "attributes": {
+            "size": "100 ml"
+          },
+          "regularRwf": 8500,
+          "effectiveRwf": 8500,
+          "available": true
+        },
+        {
+          "id": "v-coco-250",
+          "version": 1,
+          "attributes": {
+            "size": "250 ml"
+          },
+          "regularRwf": 14000,
+          "effectiveRwf": 14000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-argan-oil",
+      "slug": "argan-oil",
+      "title": "Argan Hair Oil",
+      "brand": "Maison Aurore",
+      "kind": "hair-oil",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 2,
+      "contentVersion": 2,
+      "offer": null,
+      "description": "Argan oil to smooth and add shine. Nothing is stated about fragrance.",
+      "variants": [
+        {
+          "id": "v-argan-50",
+          "version": 1,
+          "attributes": {
+            "size": "50 ml"
+          },
+          "regularRwf": 9999,
+          "effectiveRwf": 9999,
+          "available": true
+        },
+        {
+          "id": "v-argan-100",
+          "version": 1,
+          "attributes": {
+            "size": "100 ml"
+          },
+          "regularRwf": 10000,
+          "effectiveRwf": 10000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-scalp-oil",
+      "slug": "scalp-oil",
+      "title": "Scalp Care Oil",
+      "brand": "Kivu Botanics",
+      "kind": "hair-oil",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 4,
+      "contentVersion": 4,
+      "offer": {
+        "percentOff": 15,
+        "campaign": "December scalp offer",
+        "startsAt": "2026-12-01T00:00:00.000Z",
+        "endsAt": "2026-12-31T21:59:59.000Z"
+      },
+      "description": "Nourishing scalp oil. Fragrance-free. 100 ml.",
+      "variants": [
+        {
+          "id": "v-scalp-100",
+          "version": 2,
+          "attributes": {
+            "size": "100 ml"
+          },
+          "regularRwf": 11500,
+          "effectiveRwf": 9800,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-castor-oil",
+      "slug": "castor-oil",
+      "title": "Black Castor Hair Oil",
+      "brand": "Nyiramana",
+      "kind": "hair-oil",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": {
+        "percentOff": 25,
+        "campaign": "Early December castor offer (expired)",
+        "startsAt": "2026-11-20T00:00:00.000Z",
+        "endsAt": "2026-12-01T21:59:59.000Z"
+      },
+      "description": "Thick black castor oil for edges and growth. 120 ml.",
+      "variants": [
+        {
+          "id": "v-castor-120",
+          "version": 1,
+          "attributes": {
+            "size": "120 ml"
+          },
+          "regularRwf": 12000,
+          "effectiveRwf": 12000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-velvet-lipstick",
+      "slug": "velvet-lipstick",
+      "title": "Velvet Matte Lipstick",
+      "brand": "Maison Aurore",
+      "kind": "lipstick",
+      "categoryTitle": "Lips",
+      "categorySlug": "lips",
+      "version": 3,
+      "contentVersion": 2,
+      "offer": null,
+      "description": "Long-wear matte lipstick.",
+      "variants": [
+        {
+          "id": "v-velvet-rose",
+          "version": 1,
+          "attributes": {
+            "shade": "Rose"
+          },
+          "regularRwf": 7000,
+          "effectiveRwf": 7000,
+          "available": true
+        },
+        {
+          "id": "v-velvet-coral",
+          "version": 1,
+          "attributes": {
+            "shade": "Coral"
+          },
+          "regularRwf": 7000,
+          "effectiveRwf": 7000,
+          "available": true
+        },
+        {
+          "id": "v-velvet-plum",
+          "version": 2,
+          "attributes": {
+            "shade": "Plum"
+          },
+          "regularRwf": 4500,
+          "effectiveRwf": 4500,
+          "available": false
+        },
+        {
+          "id": "v-velvet-nude",
+          "version": 1,
+          "attributes": {
+            "shade": "Nude"
+          },
+          "regularRwf": 7500,
+          "effectiveRwf": 7500,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-lash-mascara",
+      "slug": "lash-mascara",
+      "title": "Lash Lift Mascara",
+      "brand": "Lumi",
+      "kind": "mascara",
+      "categoryTitle": "Eyes",
+      "categorySlug": "eyes",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Lengthening mascara.",
+      "variants": [
+        {
+          "id": "v-lash-black",
+          "version": 1,
+          "attributes": {
+            "shade": "Black"
+          },
+          "regularRwf": 6000,
+          "effectiveRwf": 6000,
+          "available": true
+        },
+        {
+          "id": "v-lash-brown",
+          "version": 1,
+          "attributes": {
+            "shade": "Brown"
+          },
+          "regularRwf": 6000,
+          "effectiveRwf": 6000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-gentle-shampoo",
+      "slug": "gentle-shampoo",
+      "title": "Gentle Shampoo",
+      "brand": "Kivu Botanics",
+      "kind": "shampoo",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 3,
+      "contentVersion": 2,
+      "offer": null,
+      "description": "Daily shampoo. Sulfate-free (label wording changed in version 2; the review below predates it).",
+      "variants": [
+        {
+          "id": "v-shampoo-250",
+          "version": 1,
+          "attributes": {
+            "size": "250 ml"
+          },
+          "regularRwf": 6500,
+          "effectiveRwf": 6500,
+          "available": true
+        },
+        {
+          "id": "v-shampoo-500",
+          "version": 1,
+          "attributes": {
+            "size": "500 ml"
+          },
+          "regularRwf": 11000,
+          "effectiveRwf": 11000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-gentle-conditioner",
+      "slug": "gentle-conditioner",
+      "title": "Gentle Conditioner",
+      "brand": "Kivu Botanics",
+      "kind": "conditioner",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Daily conditioner.",
+      "variants": [
+        {
+          "id": "v-conditioner-250",
+          "version": 1,
+          "attributes": {
+            "size": "250 ml"
+          },
+          "regularRwf": 7000,
+          "effectiveRwf": 7000,
+          "available": false
+        }
+      ]
+    },
+    {
+      "id": "prod-shea",
+      "slug": "shea",
+      "title": "Raw Shea Butter",
+      "brand": "Ubuki Care",
+      "kind": "body-butter",
+      "categoryTitle": "Body care",
+      "categorySlug": "body-care",
+      "version": 2,
+      "contentVersion": 2,
+      "offer": null,
+      "description": "Unrefined shea butter. Fragrance-free. Sold in 200 g and 500 g tubs.",
+      "variants": [
+        {
+          "id": "v-shea-200",
+          "version": 1,
+          "attributes": {
+            "size": "200 g"
+          },
+          "regularRwf": 5500,
+          "effectiveRwf": 5500,
+          "available": true
+        },
+        {
+          "id": "v-shea-500",
+          "version": 1,
+          "attributes": {
+            "size": "500 g"
+          },
+          "regularRwf": 12000,
+          "effectiveRwf": 12000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-cocoa-lotion",
+      "slug": "cocoa-lotion",
+      "title": "Cocoa Body Lotion",
+      "brand": "Sorelle",
+      "kind": "body-lotion",
+      "categoryTitle": "Body care",
+      "categorySlug": "body-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Rich cocoa lotion for the body. 400 ml.",
+      "variants": [
+        {
+          "id": "v-lotion-400",
+          "version": 1,
+          "attributes": {
+            "size": "400 ml"
+          },
+          "regularRwf": 9000,
+          "effectiveRwf": 9000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-black-soap",
+      "slug": "black-soap",
+      "title": "African Black Soap",
+      "brand": "Ubuki Care",
+      "kind": "soap",
+      "categoryTitle": "Body care",
+      "categorySlug": "body-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Traditional black soap bar. Sulfate-free. 150 g.",
+      "variants": [
+        {
+          "id": "v-soap-150",
+          "version": 1,
+          "attributes": {
+            "size": "150 g"
+          },
+          "regularRwf": 2500,
+          "effectiveRwf": 2500,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-face-cleanser",
+      "slug": "face-cleanser",
+      "title": "Gentle Face Cleanser",
+      "brand": "Sorelle",
+      "kind": "face-cleanser",
+      "categoryTitle": "Face care",
+      "categorySlug": "face-care",
+      "version": 2,
+      "contentVersion": 2,
+      "offer": null,
+      "description": "Mild daily face cleanser. Fragrance-free. 150 ml.",
+      "variants": [
+        {
+          "id": "v-cleanser-150",
+          "version": 1,
+          "attributes": {
+            "size": "150 ml"
+          },
+          "regularRwf": 8000,
+          "effectiveRwf": 8000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-vitc-serum",
+      "slug": "vitc-serum",
+      "title": "Vitamin C Serum",
+      "brand": "Lumi",
+      "kind": "serum",
+      "categoryTitle": "Face care",
+      "categorySlug": "face-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Brightening serum. 30 ml.",
+      "variants": [
+        {
+          "id": "v-serum-30",
+          "version": 1,
+          "attributes": {
+            "size": "30 ml"
+          },
+          "regularRwf": 18000,
+          "effectiveRwf": 18000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-roll-on",
+      "slug": "roll-on",
+      "title": "Fresh Roll-on Deodorant",
+      "brand": "Sorelle",
+      "kind": "deodorant",
+      "categoryTitle": "Fragrance and deodorant",
+      "categorySlug": "fragrance-and-deodorant",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Roll-on deodorant. Alcohol-free. 50 ml.",
+      "variants": [
+        {
+          "id": "v-rollon-50",
+          "version": 1,
+          "attributes": {
+            "size": "50 ml"
+          },
+          "regularRwf": 3500,
+          "effectiveRwf": 3500,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-eau-nuit",
+      "slug": "eau-nuit",
+      "title": "Eau de Parfum Nuit",
+      "brand": "Maison Aurore",
+      "kind": "perfume",
+      "categoryTitle": "Fragrance and deodorant",
+      "categorySlug": "fragrance-and-deodorant",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Evening eau de parfum. 50 ml.",
+      "variants": [
+        {
+          "id": "v-parfum-50",
+          "version": 1,
+          "attributes": {
+            "size": "50 ml"
+          },
+          "regularRwf": 30000,
+          "effectiveRwf": 30000,
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "prod-braid-pack",
+      "slug": "braid-pack",
+      "title": "Braiding Hair Pack",
+      "brand": "Nyiramana",
+      "kind": "braiding-hair",
+      "categoryTitle": "Hair care",
+      "categorySlug": "hair-care",
+      "version": 1,
+      "contentVersion": 1,
+      "offer": null,
+      "description": "Pre-stretched braiding hair.",
+      "variants": [
+        {
+          "id": "v-braid-1b",
+          "version": 1,
+          "attributes": {
+            "shade": "1B"
+          },
+          "regularRwf": 4500,
+          "effectiveRwf": 4500,
+          "available": true
+        },
+        {
+          "id": "v-braid-copper",
+          "version": 1,
+          "attributes": {
+            "shade": "Copper 30"
+          },
+          "regularRwf": 4500,
+          "effectiveRwf": 4500,
+          "available": true
+        },
+        {
+          "id": "v-braid-burgundy",
+          "version": 1,
+          "attributes": {
+            "shade": "Burgundy"
+          },
+          "regularRwf": 4500,
+          "effectiveRwf": 4500,
+          "available": false
+        }
+      ]
+    }
+  ],
+  "claimEvidence": [
+    {
+      "claim": "fragrance-free",
+      "productId": "prod-coco-oil",
+      "productVersion": 5,
+      "contentVersion": 3,
+      "variantId": "v-coco-100",
+      "variantVersion": 1,
+      "sourceText": "100 ml carton: Unscented formula",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    },
+    {
+      "claim": "fragrance-free",
+      "productId": "prod-scalp-oil",
+      "productVersion": 4,
+      "contentVersion": 4,
+      "coversVariantIds": ["v-scalp-100"],
+      "sourceText": "Fragrance-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    },
+    {
+      "claim": "sulfate-free",
+      "productId": "prod-gentle-shampoo",
+      "productVersion": 2,
+      "contentVersion": 1,
+      "coversVariantIds": ["v-shampoo-250", "v-shampoo-500"],
+      "sourceText": "Sulfate-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-11-30"
+    },
+    {
+      "claim": "fragrance-free",
+      "productId": "prod-shea",
+      "productVersion": 2,
+      "contentVersion": 2,
+      "coversVariantIds": ["v-shea-200", "v-shea-500"],
+      "sourceText": "Fragrance-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    },
+    {
+      "claim": "sulfate-free",
+      "productId": "prod-black-soap",
+      "productVersion": 1,
+      "contentVersion": 1,
+      "coversVariantIds": ["v-soap-150"],
+      "sourceText": "Sulfate-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    },
+    {
+      "claim": "fragrance-free",
+      "productId": "prod-face-cleanser",
+      "productVersion": 2,
+      "contentVersion": 2,
+      "coversVariantIds": ["v-cleanser-150"],
+      "sourceText": "Fragrance-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    },
+    {
+      "claim": "alcohol-free",
+      "productId": "prod-roll-on",
+      "productVersion": 1,
+      "contentVersion": 1,
+      "coversVariantIds": ["v-rollon-50"],
+      "sourceText": "Alcohol-free",
+      "reviewedBy": "fixture (not a human review)",
+      "reviewedOn": "2026-12-11"
+    }
+  ]
+}

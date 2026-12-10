@@ -470,6 +470,10 @@ model SettingsVersion {
   checkoutEnabled        Boolean         @map("checkout_enabled")
   livePaymentsEnabled    Boolean         @map("live_payments_enabled")
   notificationsEnabled   Boolean         @map("notifications_enabled")
+  nezaEnabled            Boolean         @default(false) @map("neza_enabled")
+  nezaProfile            String?         @map("neza_profile")
+  nezaCurrency           String?         @map("neza_currency")
+  nezaAllowanceMicros    BigInt?         @map("neza_allowance_micros")
   quoteTtlSeconds        Int             @map("quote_ttl_seconds")
   reservationTtlSeconds  Int             @map("reservation_ttl_seconds")
   paymentMethodAllowlist PaymentMethod[] @map("payment_method_allowlist")
@@ -484,6 +488,64 @@ model SettingsVersion {
   createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("settings_versions")
+  @@schema("commerce")
+}
+
+// ---------------------------------------------------------------- neza pilot
+
+/// One UTC billing month in the interpreter's billing currency (plan task 4). The
+/// allowance itself lives on the audited settings version; this row only accumulates.
+model NezaMonth {
+  month          DateTime          @db.Date
+  currency       String
+  reservedMicros BigInt            @default(0) @map("reserved_micros")
+  chargedMicros  BigInt            @default(0) @map("charged_micros")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  reservations   NezaReservation[]
+
+  @@id([month, currency])
+  @@map("neza_months")
+  @@schema("commerce")
+}
+
+/// One interpreter dispatch, keyed by an opaque hash of (guest session hash, turn UUID).
+/// RESERVED and UNKNOWN keep the full maximum outstanding in their original UTC month
+/// until known usage settles or reconciles them. No text or shopper identifier is stored.
+model NezaReservation {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  turnKey         String    @unique @map("turn_key")
+  month           DateTime  @db.Date
+  currency        String
+  locale          String
+  state           String    @default("RESERVED")
+  settingsVersion Int       @map("settings_version")
+  profile         String
+  tariffVersion   String    @map("tariff_version")
+  maximumMicros   BigInt    @map("maximum_micros")
+  chargedMicros   BigInt?   @map("charged_micros")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt       DateTime? @map("settled_at") @db.Timestamptz(3)
+  billingMonth    NezaMonth @relation(fields: [month, currency], references: [month, currency], onDelete: Restrict)
+
+  @@index([month, currency, locale])
+  @@index([state, createdAt])
+  @@map("neza_reservations")
+  @@schema("commerce")
+}
+
+/// Aggregate pilot counters. Keys are allowlisted codes only: no text, product, session
+/// or shopper identifier. An empty topic or latency bucket means "not applicable".
+model NezaDailyCounter {
+  day           DateTime @db.Date
+  locale        String
+  event         String
+  topic         String   @default("")
+  latencyBucket String   @default("") @map("latency_bucket")
+  count         BigInt   @default(0)
+
+  @@id([day, locale, event, topic, latencyBucket])
+  @@map("neza_daily_counters")
   @@schema("commerce")
 }
 

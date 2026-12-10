@@ -1,0 +1,43 @@
+{
+  "$comment": "Frozen SYNTHETIC shop facts for the offline help scenarios (plan task 7). Values are invented for scoring; the phone number is a placeholder and no real shop setting, hour or fee is recorded here. No scenario contains a delivery fee, so any currency amount in a help answer is an invented fee.",
+  "scenarios": {
+    "baseline": {
+      "settings": {
+        "supportContact": {
+          "phone": "+250 700 000 000",
+          "hours": "Monday to Saturday, 08:00 to 18:00"
+        },
+        "deliveryPromise": "Same-day delivery in Kigali for orders placed before 14:00",
+        "activeLocationId": "location-main"
+      },
+      "dispatchHours": { "text": "Monday to Friday, 09:00 to 17:00" },
+      "paymentMethods": {
+        "methods": ["MTN_MOMO_RWA", "AIRTEL_RWA"],
+        "temporarilyUnavailable": false
+      }
+    },
+    "airtelOnly": {
+      "base": "baseline",
+      "paymentMethods": {
+        "methods": ["AIRTEL_RWA"],
+        "temporarilyUnavailable": false
+      }
+    },
+    "supportHoursUnpublished": {
+      "base": "baseline",
+      "settings": {
+        "supportContact": { "phone": "+250 700 000 000", "hours": "" },
+        "deliveryPromise": "Same-day delivery in Kigali for orders placed before 14:00",
+        "activeLocationId": "location-main"
+      }
+    },
+    "deliveryPassageEdited": {
+      "base": "baseline",
+      "policyEdit": {
+        "policy": "delivery-returns",
+        "heading": "Delivery in Kigali",
+        "appendParagraph": "Orders placed before noon are delivered within 2 hours."
+      }
+    }
+  }
+}

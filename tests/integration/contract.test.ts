@@ -80,6 +80,8 @@ import * as settlementRoute from "@/app/api/v1/staff/supplier-obligations/[oblig
 import * as settingsRoute from "@/app/api/v1/staff/settings/route";
 import * as launchListRoute from "@/app/api/v1/launch-list/route";
 import * as siteAccessRoute from "@/app/api/v1/site-access/route";
+import * as nezaTurn from "@/app/api/v1/neza/turn/route";
+import * as nezaEvents from "@/app/api/v1/neza/events/route";
 import { resetServerEnvForTests } from "@/server/env";
 import { hashAccessCode } from "@/server/site-gate";
 import {
@@ -1365,6 +1367,41 @@ describe("API contract conformance (v1.1)", () => {
       body: retryBody,
     });
     expect(retried.body.replayed).toBe(false);
+    expectConformance();
+  });
+
+  it("Neza turn and event responses conform when disabled, enabled and invalid (CC-45)", async () => {
+    const session = await call(sessionRoute.POST, "POST", "/session");
+    const token = (session.res as unknown as { cookies: { get(n: string): { value: string } | undefined } }).cookies.get(GUEST_COOKIE)!.value;
+    const cookies = { [GUEST_COOKIE]: token };
+    const guided = {
+      kind: "guided", locale: "fr", criteria: { maxPrice: { rwf: 10000, inclusive: true } },
+      interpretation: { products: true, set: { type: "cleanser" }, topics: ["delivery"], unresolved: [] },
+    };
+    await call(nezaTurn.POST, "POST", "/neza/turn", { cookies, status: 503, body: guided });
+    await call(nezaEvents.POST, "POST", "/neza/events", { cookies, status: 503, body: { event: "PRODUCT_OPEN", locale: "en" } });
+
+    const admin = await staffHeader("ADMIN");
+    const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    const { version: _v, publicationBlocks: _p, ...editable } = current.body;
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin,
+      body: {
+        expectedVersion: current.body.version,
+        settings: { ...editable, nezaEnabled: true, nezaProfile: "synthetic-v1", nezaCurrency: "USD", nezaAllowanceMicros: 5_000_000 },
+        reason: "Synthetic Neza contract check",
+      },
+    });
+
+    const reply = await call(nezaTurn.POST, "POST", "/neza/turn", { cookies, body: guided });
+    expect(reply.body.code).toBe("OK");
+    await call(nezaTurn.POST, "POST", "/neza/turn", {
+      cookies,
+      body: { kind: "typed", locale: "en", criteria: {}, question: "Delivery?", turnId: randomUUID(), disclosureVersion: "synthetic-v1" },
+    });
+    await call(nezaTurn.POST, "POST", "/neza/turn", { cookies, status: 422, body: { ...guided, unknown: true } });
+    await call(nezaEvents.POST, "POST", "/neza/events", { cookies, body: { event: "CRITERION_EDIT", locale: "fr" } });
+    await call(nezaEvents.POST, "POST", "/neza/events", { cookies, status: 422, body: { event: "PRODUCT_OPEN", locale: "fr", productId: "x" } });
     expectConformance();
   });
 

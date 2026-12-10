@@ -129,10 +129,12 @@ export function ProductPurchase({
   product,
   variantId: controlledVariantId,
   onVariantChange,
+  requireOptionChoice = false,
 }: {
   product: PublicProduct;
   variantId?: string | null;
   onVariantChange?: (id: string) => void;
+  requireOptionChoice?: boolean;
 }) {
   const router = useRouter();
   const {
@@ -142,7 +144,7 @@ export function ProductPurchase({
     refresh: refreshCart,
     announce,
   } = useCart();
-  const single = product.variants.length === 1;
+  const single = product.variants.length === 1 && !requireOptionChoice;
   const [internalVariantId, setInternalVariantId] = useState<string | null>(
     single ? product.variants[0]!.id : null,
   );

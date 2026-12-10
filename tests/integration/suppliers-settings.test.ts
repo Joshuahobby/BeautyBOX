@@ -12,6 +12,8 @@ import * as supplier from "@/app/api/v1/staff/suppliers/[supplierId]/route";
 import * as obligations from "@/app/api/v1/staff/supplier-obligations/route";
 import * as settlement from "@/app/api/v1/staff/supplier-obligations/[obligationId]/settlement/route";
 import * as settings from "@/app/api/v1/staff/settings/route";
+import { switchCheckout } from "@/modules/settings/checkout-switch";
+import { configureKigali } from "@/modules/delivery/configure-kigali";
 import { DEST_5KM, addToCart, drainJobs, expectDomainError, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Supplier attribution and manual settlement evidence (I09/I10) and versioned settings
@@ -257,5 +259,123 @@ describe("settings (A07)", () => {
       await ownerQuery(`UPDATE commerce.deployment_profile SET environment = 'TEST', demo_data_allowed = true`);
     }
     expect((await db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } })).livePaymentsEnabled).toBe(false);
+  });
+});
+
+describe("Neza pilot settings (CC-44, DR-108)", () => {
+  const editable = (view: Record<string, unknown>) => {
+    const { version: _v, publicationBlocks: _p, ...rest } = view;
+    return rest as Record<string, unknown>;
+  };
+  /** What an older staff client sends: every field it knew before CC-44. */
+  const legacy = (view: Record<string, unknown>) => {
+    const { nezaEnabled: _e, nezaProfile: _p, nezaCurrency: _c, nezaAllowanceMicros: _a, ...rest } = editable(view);
+    return rest;
+  };
+  const latest = () => db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } });
+  const NEZA_ON = { nezaEnabled: true, nezaProfile: "synthetic-v1", nezaCurrency: "USD", nezaAllowanceMicros: 5_000_000 };
+
+  async function save(as: string, body: Record<string, unknown>, reason = "Neza pilot rehearsal") {
+    const current = await call(settings.GET, "GET", "/staff/settings", { as });
+    return call(settings.PUT, "PUT", "/staff/settings", {
+      as, body: { expectedVersion: current.body.version, settings: body, reason },
+    });
+  }
+
+  it("reads as disabled on settings written before the migration and on the seeded defaults", async () => {
+    const admin = await staff("ADMIN");
+    const seeded = await call(settings.GET, "GET", "/staff/settings", { as: admin.header });
+    expect(seeded.body).toMatchObject({ nezaEnabled: false, nezaProfile: null, nezaCurrency: null, nezaAllowanceMicros: null });
+    // A row inserted without the new columns, as an older build would write it.
+    await ownerQuery(`INSERT INTO commerce.settings_versions
+      (version, checkout_enabled, live_payments_enabled, notifications_enabled, quote_ttl_seconds, reservation_ttl_seconds,
+       payment_method_allowlist, active_tariff_id, active_location_id, policies_approved, data_origin, reason)
+      SELECT version + 1, checkout_enabled, live_payments_enabled, notifications_enabled, quote_ttl_seconds, reservation_ttl_seconds,
+       payment_method_allowlist, active_tariff_id, active_location_id, policies_approved, data_origin, 'older build'
+      FROM commerce.settings_versions ORDER BY version DESC LIMIT 1`);
+    expect(await latest()).toMatchObject({ nezaEnabled: false, nezaProfile: null, nezaCurrency: null, nezaAllowanceMicros: null });
+    const view = await call(settings.GET, "GET", "/staff/settings", { as: admin.header });
+    expect(view.body).toMatchObject({ nezaEnabled: false, nezaProfile: null, nezaAllowanceMicros: null });
+  });
+
+  it("saves explicit values, keeps them when an older client leaves them out, and applies explicit off and zero", async () => {
+    const admin = await staff("ADMIN");
+    const finance = await staff("FINANCE");
+    const base = (await call(settings.GET, "GET", "/staff/settings", { as: admin.header })).body;
+    expect((await save(finance.header, { ...editable(base), ...NEZA_ON })).status).toBe(403);
+    expect((await latest()).nezaEnabled).toBe(false);
+
+    const on = await save(admin.header, { ...editable(base), ...NEZA_ON });
+    expect(on.status).toBe(200);
+    expect(on.body).toMatchObject(NEZA_ON);
+    expect(await latest()).toMatchObject({ ...NEZA_ON, nezaAllowanceMicros: 5_000_000n });
+    const audit = await db().auditEvent.findFirstOrThrow({ where: { action: "SETTINGS_UPDATED" }, orderBy: { occurredAt: "desc" } });
+    expect(audit.beforeSummary).toMatchObject({ nezaEnabled: false, nezaProfile: null });
+    expect(audit.afterSummary).toMatchObject(NEZA_ON);
+
+    // An unrelated change from a client that predates CC-44 keeps every Neza value.
+    const older = await save(admin.header, { ...legacy(on.body), deliveryPromise: "Same day" });
+    expect(older.status).toBe(200);
+    expect(older.body).toMatchObject({ ...NEZA_ON, deliveryPromise: "Same day" });
+
+    const zero = await save(admin.header, { ...editable(older.body), nezaAllowanceMicros: 0 });
+    expect(zero.status).toBe(200);
+    expect(zero.body).toMatchObject({ nezaEnabled: true, nezaAllowanceMicros: 0 });
+    const off = await save(admin.header, { ...editable(zero.body), nezaEnabled: false, nezaProfile: null, nezaCurrency: null, nezaAllowanceMicros: null });
+    expect(off.status).toBe(200);
+    expect(off.body).toMatchObject({ nezaEnabled: false, nezaProfile: null, nezaCurrency: null, nezaAllowanceMicros: null });
+
+    // Optimistic concurrency still applies.
+    const stale = await call(settings.PUT, "PUT", "/staff/settings", { as: admin.header, body: {
+      expectedVersion: base.version, settings: { ...editable(off.body), ...NEZA_ON }, reason: "late" } });
+    expect(stale.status).toBe(409);
+  });
+
+  it("accepts only approved profiles for the environment and their billing currency", async () => {
+    const admin = await staff("ADMIN");
+    const base = editable((await call(settings.GET, "GET", "/staff/settings", { as: admin.header })).body);
+    for (const bad of [
+      { nezaProfile: "gpt-unapproved" },
+      { nezaProfile: "synthetic-v1", nezaCurrency: "RWF" },
+      { nezaCurrency: "usd" },
+      { nezaAllowanceMicros: -1 },
+      { nezaAllowanceMicros: 1.5 },
+      { nezaSecret: "x" },
+    ]) {
+      const res = await save(admin.header, { ...base, ...bad });
+      expect(res.status, JSON.stringify(bad)).toBe(422);
+    }
+    expect((await latest()).version).toBe(1);
+
+    // The synthetic profile is never selectable in a production deployment profile.
+    await ownerQuery(`UPDATE commerce.deployment_profile SET environment = 'PRODUCTION', demo_data_allowed = false`);
+    try {
+      const res = await save(admin.header, { ...base, ...NEZA_ON });
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain("settings.nezaProfile");
+    } finally {
+      await ownerQuery(`UPDATE commerce.deployment_profile SET environment = 'TEST', demo_data_allowed = true`);
+    }
+  });
+
+  it("leaves checkout and its release gates unchanged, and both copy paths keep the Neza values", async () => {
+    const admin = await staff("ADMIN");
+    // Any staff save marks the settings VERIFIED, so compare against a save without Neza changes.
+    const initial = (await call(settings.GET, "GET", "/staff/settings", { as: admin.header })).body;
+    const control = await save(admin.header, editable(initial), "Control save");
+    expect(control.status).toBe(200);
+    const before = control.body;
+    const on = await save(admin.header, { ...editable(before), ...NEZA_ON });
+    expect(on.status).toBe(200);
+    expect(on.body.checkoutEnabled).toBe(before.checkoutEnabled);
+    expect(on.body.publicationBlocks).toEqual(before.publicationBlocks);
+
+    // Incident checkout switch (scripts/ops/checkout-switch.ts).
+    const paused = await switchCheckout(db(), false, "provider outage drill");
+    expect(paused).toMatchObject({ checkoutEnabled: false, ...NEZA_ON, nezaAllowanceMicros: 5_000_000n });
+    // Local Kigali delivery configurator.
+    const kigali = await configureKigali({ apply: true, expectedVersion: paused!.version });
+    expect(kigali.applied).toBe(true);
+    expect(await latest()).toMatchObject({ checkoutEnabled: false, ...NEZA_ON, nezaAllowanceMicros: 5_000_000n });
   });
 });
