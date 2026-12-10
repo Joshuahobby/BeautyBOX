@@ -11,6 +11,8 @@ import { formatRwf } from "@/modules/shared/money";
 import { can, type Capability } from "@/modules/staff/capabilities";
 import { bandForDistanceKm } from "@/modules/delivery/bands";
 import { staffPageAccess } from "@/server/staff-page";
+import { db } from "@/server/db";
+import { now } from "@/modules/shared/clock";
 import styles from "@/components/staff/Staff.module.css";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +25,21 @@ function commandsFor(order: StaffOrderView): Cmd[] {
   const when = { name: "occurredAt", label: "When it happened", kind: "datetime" as const };
   const out: Cmd[] = [];
   const summary = (line: string) => [`Order ${order.reference} · ${formatRwf(order.totalRwf)}`, line];
+  if (order.archivedAt) {
+    return [{ action: "RESTORE_ORDER", capability: "orders.delete", triggerLabel: "Restore order", title: "Restore order to the queue", summary: summary("The record and its history remain unchanged."), fields: [reason()], confirmLabel: "Restore order" }];
+  }
+  if (order.state === "CANCELLED" || order.state === "DELIVERED") {
+    out.push({ action: "DELETE_ORDER", capability: "orders.delete", triggerLabel: "Delete order", title: "Remove order from the queue", summary: summary("The order is removed from the staff queue, but its payment, customer and audit history are retained. You can restore it from Removed orders."), fields: [reason()], confirmLabel: "Remove order" });
+  }
+  if (order.contactVisible && ["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD"].includes(order.state)) {
+    out.push({ action: "EDIT_RECIPIENT", capability: "fulfillment.write", triggerLabel: "Edit recipient", title: "Edit recipient details", summary: summary("Changing recipient details does not change the delivery pin or fee. An editable checkout will need a fresh delivery quote."), fields: [
+      { name: "name", label: "Recipient name", defaultValue: order.recipient.name },
+      { name: "phone", label: "Delivery phone", defaultValue: order.recipient.phone },
+      { name: "email", label: "E-mail address", defaultValue: order.recipient.email ?? "", optional: true },
+      { name: "landmark", label: "Landmark", defaultValue: order.recipient.landmark ?? "", optional: true },
+      { name: "instructions", label: "Delivery instructions", defaultValue: order.recipient.instructions ?? "", optional: true }, reason(),
+    ], confirmLabel: "Save recipient" });
+  }
   if (order.state === "PAID" || order.state === "ON_HOLD") {
     out.push({
       action: "START_PREPARATION",
@@ -217,6 +234,10 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
     throw error;
   }
   const commands = commandsFor(order).filter((c) => can(staff.role, c.capability));
+  const payableOrder = can(staff.role, "orders.payment") && order.state === "AWAITING_PAYMENT" && !order.archivedAt && order.attempts.every((a) => a.state !== "CREATED" && a.state !== "PENDING") && order.receipts.length === 0
+    ? await db().order.findUnique({ where: { id: order.id }, include: { checkout: true, guestSession: true } }) : null;
+  const currentQuote = payableOrder?.checkout.currentQuoteId ? await db().deliveryQuote.findUnique({ where: { id: payableOrder.checkout.currentQuoteId } }) : null;
+  const paymentReady = payableOrder && currentQuote && currentQuote.state === "VALID" && currentQuote.validUntil > now() && payableOrder.guestSession.expiresAt > now() && currentQuote.checkoutRevision === payableOrder.checkout.revision ? { expectedRevision: payableOrder.checkout.revision, quoteId: currentQuote.id, acceptedTotalRwf: order.totalRwf } : null;
   const canRefund = can(staff.role, "refunds.request");
   const canApprove = can(staff.role, "refunds.approve");
   const canReconcile = can(staff.role, "payments.reconcile");
@@ -265,12 +286,13 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         </Notice>
       ) : null}
 
-      {commands.length > 0 ? (
+      {commands.length > 0 || paymentReady ? (
         <section className={styles.stack} aria-labelledby="actions-title">
           <h2 id="actions-title" className="section-title">
             Next steps
           </h2>
           <div className={styles.row}>
+            {paymentReady ? <ActionDialog triggerLabel="Request payment" title="Request a mobile money payment" summary={[`Order ${order.reference} · ${formatRwf(order.totalRwf)}`, "The customer must request and approve the prompt on their phone. Payment stays pending until verified."]} warning="Confirm the number and amount with the customer. Never ask for their PIN." endpoint={`/staff/orders/${order.id}/payment`} staticBody={{ ...paymentReady, expectedVersion: order.version }} fields={[{ name: "method", label: "Mobile money network", kind: "select", options: [{ value: "MTN_MOMO_RWA", label: "MTN MoMo" }, { value: "AIRTEL_RWA", label: "Airtel Money" }] }, { name: "payerPhone", label: "Mobile money number", defaultValue: order.recipient.phone }, { name: "customerConfirmed", label: "Customer requested this prompt", kind: "select", asBoolean: true, options: [{ value: "false", label: "No" }, { value: "true", label: "Yes" }] }]} confirmLabel="Request payment" successMessage="Payment requested. Wait for verification." /> : null}
             {commands.map(({ action, capability: _capability, ...dialog }) => (
               <ActionDialog key={action} {...dialog} endpoint={`/staff/orders/${order.id}/commands`} staticBody={{ action, expectedVersion: order.version }} />
             ))}

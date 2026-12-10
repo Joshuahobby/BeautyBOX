@@ -122,6 +122,8 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
+Staff Orders management is on `feat/staff-orders-crud-bulk`, based on `998e066`, awaiting review; it is not merged or deployed. Staff can prepare an order for a customer and request a mobile-money prompt that the customer approves on their own phone (DR-104, CC-41, CC-42). Staff can also correct recipient details (CC-39), remove and restore closed orders (CC-40), and run order, payment and refund actions in bulk; each order gets its own checks and result. Migration `20261208000000_order_archive` must be applied to staging before merge. Local verify, integration and every browser config pass. Still open: pawaPay sandbox checks and device and staging review. See TEST-EVIDENCE.md.
+
 Local supplier-management work on `design/suppliers-rebuild` (based on `0edaafa`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. This is not deployed. See TEST-EVIDENCE for verification and limits.
 
 The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. Deployment of this revision has not been verified here; see TEST-EVIDENCE.md.

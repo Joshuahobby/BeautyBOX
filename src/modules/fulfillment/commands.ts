@@ -10,6 +10,7 @@ import { lockReservationForAttempt, releaseReservation } from "@/modules/invento
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
+import { validateRecipient } from "@/modules/checkout/checkout";
 import { resolveOperations } from "@/modules/operations/operations";
 import type { StaffIdentity } from "@/modules/staff/identity";
 
@@ -26,6 +27,8 @@ export type OrderCommand =
   | { action: "RECORD_FAILED_ATTEMPT"; expectedVersion: number; reason: string; occurredAt: string; custody: "RIDER" | "BEAUTYBOX" | "RECIPIENT" }
   | { action: "CANCEL"; expectedVersion: number; reason: string }
   | { action: "HOLD"; expectedVersion: number; reason: string }
+  | { action: "DELETE_ORDER" | "RESTORE_ORDER"; expectedVersion: number; reason: string }
+  | { action: "EDIT_RECIPIENT"; expectedVersion: number; reason: string; name: string; phone: string; email: string; landmark: string; instructions: string }
   | { action: "OVERRIDE_DELIVERY_FEE"; expectedVersion: number; reason: string; deliveryRwf: number };
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
@@ -78,8 +81,8 @@ async function assertDispatchable(tx: Tx, order: Order) {
   }
 }
 
-export const capabilityFor = (action: OrderCommand["action"]): "orders.cancel" | "fulfillment.write" | "delivery.override" =>
-  action === "CANCEL" ? "orders.cancel" : action === "OVERRIDE_DELIVERY_FEE" ? "delivery.override" : "fulfillment.write";
+export const capabilityFor = (action: OrderCommand["action"]): "orders.cancel" | "orders.delete" | "fulfillment.write" | "delivery.override" =>
+  action === "DELETE_ORDER" || action === "RESTORE_ORDER" ? "orders.delete" : action === "CANCEL" ? "orders.cancel" : action === "OVERRIDE_DELIVERY_FEE" ? "delivery.override" : "fulfillment.write";
 
 export async function applyOrderCommand(
   staff: StaffIdentity,
@@ -100,11 +103,45 @@ export async function applyOrderCommand(
     if (order.version !== command.expectedVersion) {
       throw new DomainError("VERSION_CONFLICT", "This order changed since you opened it. Reload to see its current state.");
     }
+    if (order.archivedAt && command.action !== "RESTORE_ORDER") throw notAllowed("Restore this order before making changes.");
     const at = now();
     const before = { state: order.state, paymentState: order.paymentState };
     let after: Record<string, unknown> = {};
 
     switch (command.action) {
+      case "DELETE_ORDER": {
+        if (!["DELIVERED", "CANCELLED"].includes(order.state)) throw notAllowed("Only delivered or cancelled orders can be removed from the queue.");
+        const [attempts, cases, operations, refunds] = await Promise.all([
+          tx.paymentAttempt.count({ where: { orderId: order.id, OR: [{ state: { in: ["CREATED", "PENDING"] } }, { verificationFlag: { not: null } }] } }),
+          tx.refundCase.count({ where: { orderId: order.id, state: "OPEN" } }),
+          tx.operation.count({ where: { orderId: order.id, state: "PENDING" } }),
+          tx.refund.count({ where: { refundCase: { orderId: order.id }, OR: [{ state: { in: ["REQUESTED", "APPROVED", "QUEUED", "SUBMITTED", "PENDING"] } }, { verificationFlag: { not: null } }] } }),
+        ]);
+        if (attempts || cases || operations || refunds) throw notAllowed("Resolve outstanding payment, refund or customer requests before removing this order.");
+        await tx.order.update({ where: { id: order.id }, data: { archivedAt: at, version: { increment: 1 } } });
+        after = { archived: true };
+        break;
+      }
+      case "RESTORE_ORDER": {
+        if (!order.archivedAt) throw notAllowed("This order is not removed from the queue.");
+        await tx.order.update({ where: { id: order.id }, data: { archivedAt: null, version: { increment: 1 } } });
+        after = { archived: false };
+        break;
+      }
+      case "EDIT_RECIPIENT": {
+        if (!["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD"].includes(order.state)) throw notAllowed("Recipient details cannot be changed after handover or cancellation.");
+        const pending = await tx.paymentAttempt.count({ where: { orderId: order.id, state: { in: ["CREATED", "PENDING"] } } });
+        if (pending) throw notAllowed("A payment is still being checked. Wait for its result before changing recipient details.");
+        const recipient = validateRecipient(command);
+        const checkout = await tx.checkout.findUniqueOrThrow({ where: { id: order.checkoutId } });
+        if (checkout.state === "EDITING" || checkout.state === "REVIEWED") {
+          await tx.deliveryQuote.updateMany({ where: { checkoutId: checkout.id, state: "VALID" }, data: { state: "SUPERSEDED" } });
+          await tx.checkout.update({ where: { id: checkout.id }, data: { recipientName: recipient.name, recipientPhone: recipient.phone, recipientEmail: recipient.email, landmark: recipient.landmark, instructions: recipient.instructions, currentQuoteId: null, state: "EDITING", revision: { increment: 1 } } });
+        }
+        await tx.order.update({ where: { id: order.id }, data: { recipientName: recipient.name, recipientPhone: recipient.phone, recipientEmail: recipient.email, landmark: recipient.landmark, instructions: recipient.instructions, version: { increment: 1 } } });
+        after = { recipientUpdated: true };
+        break;
+      }
       case "START_PREPARATION": {
         // Also resumes an order from hold once payment is verified and stock is fully
         // allocated again; a stock or payment hold stays blocked by assertDispatchable.

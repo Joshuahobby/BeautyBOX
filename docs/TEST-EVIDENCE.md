@@ -832,3 +832,89 @@ Source baseline `0edaafa`; local uncommitted changes on `design/suppliers-rebuil
 ## Supplier management verification - 9 December 2026
 
 Source baseline `0edaafa`, with uncommitted changes on `design/suppliers-rebuild`. On Node 22.24.0, `npm run verify` passed (45 unit files, 327 tests); `npx vitest run --project integration tests/integration/suppliers-settings.test.ts` passed 6 tests. `npx playwright test tests/e2e/orders-staff.spec.ts -g "supplier obligations paginate|supplier page layout and accessibility"` passed both tests against a local TEST database and fake providers, including the production build, 55 synthetic open obligations, preservation of the supplier cursor, automated axe checks and page overflow checks at 1440 and 390 px. Captured both layouts and visually inspected them: tables scroll horizontally on the phone with a swipe prompt. No hosted deployment, live payment, physical-phone or manual screen-reader check was performed. The full integration and browser suites and PR CI were not run in this verification.
+
+## Staff orders presentation — 8 December 2026
+
+Source: local changes on `527a3f6`; the orders page matched `origin/main` at `0edaafa` before these edits. Scoped ESLint (`npx eslint` on the orders page) and `npm run typecheck` passed. Impeccable source detector returned no findings. Browser, physical-device and screen-reader review were not run; the authenticated, database-backed page was not available for a representative local render. No hosted data, payment or deployment was touched.
+
+## Staff order bulk work in progress — 8 December 2026
+
+Source: uncommitted work based on `527a3f6`; order queue baseline checked against `origin/main` at `0edaafa`. `npx eslint` on the order page, bulk component and fixture script passed; `npm run typecheck` passed. `scripts/seed-demo-orders.ts` created eight synthetic unpaid or cancelled orders in the loopback `beautybox_dev` database, guarded by the local deployment profile. No external payment or message was sent. The first focused browser test timed out at the Action selector; after fixing its accessible label, `npx playwright test tests/e2e/orders-staff.spec.ts -g "bulk preparation uses guarded"` passed (1 test), confirming a simulated paid order can move to preparation through the bulk control. After extending the same test, a second run also passed with an invalid delivery transition rejected before the order was moved to preparation. A mixed-result test failed twice in purchase setup: once because a cart scrim intercepted checkout, and once while integration tests were also resetting the same test database. It is being rerun with separate browser sessions and without a concurrent database test. Manual creation, deletion, complete bulk coverage, physical-device and screen-reader verification remain outstanding.
+
+## Staff recipient correction — 8 December 2026
+
+Source: uncommitted changes on `527a3f6`; upstream at inspection was `0edaafa`. `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts -t "staff recipient corrections"` passed 3 tests: paid-order correction with version and permission checks and redacted audit, rejection while payment is unresolved, and invalidation of the quote for an unpaid editable checkout. Contract regeneration and `npm run contract:check` passed. Browser interaction, complete CRUD and wider regression checks remain outstanding. The integration database is test-only; no live payment or message was sent.
+
+## Staff order removal — 8 December 2026
+
+Source: uncommitted work on `527a3f6`, upstream `0edaafa`. Migration `20261208000000_order_archive` was applied to loopback development and test databases. The first attempt failed before applying because the SQL file had a byte-order mark; the file was corrected, each failed migration was marked rolled back, and both local migrations then applied. `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts -t "staff order removal"` passed 2 tests covering role and version checks, retention, queue visibility, restore, audit and refusal for active orders or open refunds. The mixed-result and recipient-edit browser cases passed together after earlier fixture setup failures. The first browser removal/restore test navigated away before the save and failed; after fixing the wait, `npx playwright test tests/e2e/orders-staff.spec.ts -g "administrator can remove and restore"` passed (1 test). Staging migration, broader checks, manual creation and full bulk coverage remain outstanding; no hosted database or payment was touched.
+
+## Staff orders continuation — 9 December 2026
+
+Source: uncommitted changes on `527a3f6`, upstream `0edaafa`. Scoped ESLint and `npm run typecheck` passed. The first `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts` failed because local PostgreSQL was stopped (ECONNREFUSED); after starting the local cluster, all 8 tests passed. Removal now also checks individual refund states and review flags. Manual order creation, full bulk coverage and wider verification remain unfinished; nothing was deployed.
+
+## Staff orders verification — 9 December 2026
+
+Source: uncommitted work on `527a3f6`; fetched upstream `0edaafa`. `npm run verify` passed: token, contract, image, type and lint checks, plus 321 unit tests in 43 files. Staff-created order checkout links are not implemented; `docs/STAFF-ORDER-HANDOFF-DRAFT.md` records the founder-selected handoff and remaining work. Hosted deployment and real-device checks were not run.
+
+## Staff payment request — 9 December 2026
+
+Source: uncommitted work on `527a3f6`, upstream `0edaafa`. `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts -t "staff payment prompt"` passed one database-backed test using simulated payments: role and stale version rejection, same-key replay, no second unresolved attempt, staff audit attribution and paid status only after simulated verification. Typecheck, scoped lint and contract check passed. The staff payment API and interface, customer-consent guard, creation flow and browser experience have not yet been verified end to end. No real payment, SMS, hosted configuration or deployment was made.
+
+The existing-order staff payment action and API were added locally on 9 December 2026. `npx vitest run --project unit tests/unit/staff-payment-input.test.ts` passed, checking affirmative customer confirmation. The staff-payment integration test passed again after binding the staff identity and order version into the idempotency hash and checking that a new key cannot issue a second unresolved prompt. `npm run typecheck`, scoped ESLint and `npm run contract:check` passed. The API route, staff action and end-to-end prompt have not been browser-tested; manual order creation remains unfinished. No real payment was initiated.
+
+## Staff order preparation — 9 December 2026
+
+Source: uncommitted work on `527a3f6`; fetched upstream `0edaafa`. `npx vitest run --project integration tests/integration/staff-orders-queue.test.ts -t "staff checkout preparation"` passed 2 database-backed tests using simulated providers: safe draft replay, changed-payload rejection, no payment during preparation, staff-owned draft access, idempotent prompt and verified-only paid status. Typecheck, scoped ESLint and contract check passed. `npx playwright test tests/e2e/orders-staff.spec.ts -g "staff prepares an order and requests"` passed (1 test) using fake providers; it reviewed a server-derived total and requested a simulated customer prompt. Complete bulk coverage, wider regression and real-device checks remain outstanding. No real payment or hosted change was made.
+
+On 9 December 2026, `npx vitest run --project unit tests/unit/staff-payment-input.test.ts` passed 2 tests covering affirmative consent for existing and staff-created order prompts. `npm run verify` passed: design tokens, contract, image hashes, typecheck, lint and 323 unit tests in 44 files. Real pawaPay, hosted changes and physical-device tests were not run.
+
+## API contract reconciliation — 9 December 2026
+
+The contract generator was reconciled against `origin/main` at `0edaafa`, preserving CC-35 through CC-38 and adding the local order changes CC-39 through CC-42. `node scripts/contract/build-contract.mjs` and `npm run contract:check` passed. This does not reconcile the rest of the older working checkout with upstream or establish deployment parity.
+
+## Bulk recipient corrections — 9 December 2026
+
+Source: local changes on `527a3f6`; fetched `origin/main` at `32cdbfe`. `npx playwright test tests/e2e/orders-staff.spec.ts -g "bulk recipient edits require"` passed (1 test), using simulated payments and separate recipient details per order. Scoped lint and typecheck passed. Other bulk financial actions, reconciliation of the full working checkout with upstream, physical-device and screen-reader verification remain open. No real payment or hosted change was made.
+
+## Bulk payment prompts — 9 December 2026
+
+Source: local changes based on `527a3f6`; upstream `32cdbfe`. Earlier targeted browser runs failed at build (a stray source fragment), checkout location selection, and an alert locator that also matched a hidden route announcer. After fixing those issues, `npx playwright test tests/e2e/orders-staff.spec.ts -g "bulk payment requires customer confirmation"` passed one simulated-provider test. It checked consent and a queued prompt for one eligible order. Multi-order and failure/retry combinations, real devices, and real pawaPay were not tested. No hosted data or payment was touched.
+
+## Bulk order actions — 9 December 2026
+
+Source: uncommitted work on `527a3f6`; upstream `32cdbfe`. Targeted browser tests passed for per-order recipient correction, one consented simulated payment prompt, one fake-provider private-link reissue, and one refund request remaining in requested state. The refund browser test first failed because it expected capitalized status text; it passed after correcting the assertion. These results do not establish real message or payment delivery, full bulk financial coverage, or physical-device and screen-reader behavior. A subsequent targeted browser regression passed 3 tests for bulk preparation, customer-confirmed payment and refund request. After that run, an unconfirmed-outcome navigation warning was added; that warning has scoped lint and typecheck coverage but has not been browser-tested. No hosted data or provider was touched.
+
+## Bulk financial actions — 9 December 2026
+
+Source: uncommitted work on `527a3f6`; upstream `32cdbfe`. `npx playwright test tests/e2e/orders-staff.spec.ts -g "bulk refund approval requires"` passed one fake-provider test: a refund request required per-record review before approval and the interface reported a recorded decision rather than a completed refund. `npx playwright test tests/e2e/orders-staff.spec.ts -g "bulk uncertain outcomes warn"` passed one test with a mocked 503 and mocked successful retry, checking navigation warning and reuse of the same idempotency key; it is not evidence of real provider behavior. `npm run verify` passed typecheck, lint, contract, assets and 323 unit tests. Rejection, reconciliation and review-resolution bulk UI cases, multi-order financial batches, full upstream source reconciliation, physical-device and screen-reader review remain unverified. No live payment or message was sent.
+
+## Bulk finance follow-up — 9 December 2026
+
+Source: uncommitted work based on `527a3f6`, latest fetched upstream `998e066`. Targeted Chromium tests passed for bulk refund rejection, both refund review outcomes and a payment-status lookup. The review test directly set synthetic test-database refund states to simulate a provider discrepancy; it is not evidence of a real provider response. `npm run verify` passed 323 unit tests, lint, typecheck, contract and asset checks. A refund-status lookup browser test is running. Multiple-order financial batches, actual provider behavior, upstream source reconciliation and physical-device / screen-reader checks remain open. No hosted data or live payment was touched.
+
+## Staff orders regression run — 10 December 2026
+
+Source: uncommitted work on `design/checkout-mobile-steps` at `527a3f6`; `origin/main` fetched at `998e066`. Local loopback PostgreSQL and simulated providers only; no real payment, message or deployment.
+
+- `npm run verify` passed: tokens, contract, 64/192 image hashes, typecheck, lint, 44 unit files and 323 unit tests.
+- The first `npm run test:integration` attempt failed in `resetDatabase` because local `beautybox_test` had no tables. `node scripts/db/prepare-database.mjs .env.test beautybox_test TEST` rebuilt it with every migration, including `20261208000000_order_archive`.
+- After the rebuild, 28 integration files passed and 2 were skipped (260 tests passed, 6 skipped). The only failure was `contract.test.ts › covers every implemented operation`.
+- Added a contract-conformance case for `POST /staff/orders/drafts`, `POST /staff/orders/drafts/payment` and `POST /staff/orders/{orderId}/payment`. It covers SUPPORT refused (403), an unknown draft key (404), a stale order version (409), and accepted simulated prompts (201/202). `contract.test.ts` then passed 8 of 9.
+- The remaining contract gap is `PATCH /staff/offers/{offerId}`, `POST /staff/offers/bulk-end` and `PATCH /staff/bundles/{bundleId}`. They were carried into the contract generator from upstream, but their routes are not in this `527a3f6` checkout. Upstream's contract test covers them; this closes only after the work is rebased on `origin/main`.
+- `npx playwright test tests/e2e/orders-staff.spec.ts --project=chromium` passed all 26 tests (6.0 min) against a fresh `.next-e2e` production build on port 3100.
+- Scoped ESLint and `tsc --noEmit` passed after these edits.
+- Repaired encoding damage from earlier PowerShell writes: 156 mis-encoded lines in the `design/checkout-mobile-steps` working copy of this file (155 of them upstream text, for example `—` shown as `â€”`) were restored byte-for-byte, so the diff against `527a3f6` is additions only. Byte-order marks were removed from 10 new order files, and three files were returned to LF line endings.
+
+Not run: the full browser suite, the bands and quote-isolation configs, physical-device and screen-reader checks, sandbox pawaPay, and staging.
+
+## Staff orders branch verification — 10 December 2026
+
+Source: `feat/staff-orders-crud-bulk` based on `origin/main` at `998e066`. Only the staff Orders work was carried over from the mixed `design/checkout-mobile-steps` working copy; the checkout, category and stock work stays there. Local loopback PostgreSQL, simulated providers and synthetic data only; no real payment, message or deployment.
+
+- `node scripts/contract/build-contract.mjs` wrote contract v1.2.8 (CC-39 to CC-42). `npm run verify --engine-strict=false` passed: tokens, contract, 64/192 image hashes, typecheck, lint, 46 unit files and 329 unit tests.
+- `npx vitest run --project integration` passed 30 files with 2 skipped (272 tests passed, 6 skipped). This includes `contract.test.ts › covers every implemented operation`, which now passes because the offers and bundles routes exist on this base.
+- `npx playwright test` (default config): the first run had 161 passed, 2 failed and 11 skipped. Both failures were new bulk-refund tests that found `detangling-comb` (15 seeded units) out of stock once the whole suite had run. The new Orders tests now buy other simple synthetic products, and the staff composer test uses `Makeup Sponge Pair`. The rerun passed 163 with 11 skipped (12.7 min).
+- `npx playwright test -c playwright.bands.config.ts` passed 17 tests; `npx playwright test -c playwright.quote-isolation.config.ts` passed 1 test.
+
+Not run: pawaPay sandbox, physical-device and screen-reader checks, and staging. Migration `20261208000000_order_archive` has been applied only to the local development and test databases.

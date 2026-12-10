@@ -41,6 +41,9 @@ import * as staffOrders from "@/app/api/v1/staff/orders/route";
 import * as staffOrder from "@/app/api/v1/staff/orders/[orderId]/route";
 import * as commands from "@/app/api/v1/staff/orders/[orderId]/commands/route";
 import * as accessLinks from "@/app/api/v1/staff/orders/[orderId]/access-links/route";
+import * as staffOrderPayment from "@/app/api/v1/staff/orders/[orderId]/payment/route";
+import * as staffDrafts from "@/app/api/v1/staff/orders/drafts/route";
+import * as staffDraftPayment from "@/app/api/v1/staff/orders/drafts/payment/route";
 import * as receipts from "@/app/api/v1/staff/receipts/route";
 import * as exceptions from "@/app/api/v1/staff/payment-exceptions/route";
 import * as paymentReconcile from "@/app/api/v1/staff/payments/[attemptId]/reconcile/route";
@@ -84,7 +87,11 @@ import {
 } from "@/modules/fulfillment/commands";
 import {
   DEST_5KM,
+  addToCart,
   drainJobs,
+  newCustomer,
+  pay,
+  readyCheckout,
   resetDatabase,
   seedShop,
   settleAndDrain,
@@ -198,6 +205,8 @@ type Opts = {
   raw?: Buffer;
   contentType?: string;
   bearer?: string;
+  /** Reuse a known key when a later request refers to it (staff draft → payment). */
+  idempotencyKey?: string;
 };
 
 async function call(
@@ -215,7 +224,7 @@ async function call(
       .join("; ");
   if (method !== "GET") {
     headers["content-type"] = opts.contentType ?? "application/json";
-    headers["idempotency-key"] = `test-${randomUUID()}`;
+    headers["idempotency-key"] = opts.idempotencyKey ?? `test-${randomUUID()}`;
   }
   const body = opts.raw
     ? new Uint8Array(opts.raw)
@@ -1263,6 +1272,86 @@ describe("API contract conformance (v1.1)", () => {
     });
     expect(restored.body.lines).toHaveLength(2);
     expect(restored.body.savedForLater).toBeNull();
+    expectConformance();
+  });
+
+  it("staff-assisted orders: prepare a draft, prompt for it, and prompt an existing order", async () => {
+    const ops = await staffHeader("OPERATIONS");
+    const support = await staffHeader("SUPPORT");
+    const draftBody = {
+      lines: [{ variantId: shop.cleanser.id, quantity: 1 }],
+      recipient: { name: "Contract Recipient", phone: "+250788555111" },
+      destination: DEST_5KM,
+      destinationConfirmed: "CUSTOMER_CONFIRMED",
+    };
+    await call(staffDrafts.POST, "POST", "/staff/orders/drafts", {
+      status: 403,
+      staff: support,
+      body: draftBody,
+    });
+    const draftKey = `test-${randomUUID()}`;
+    const draft = await call(staffDrafts.POST, "POST", "/staff/orders/drafts", {
+      status: 201,
+      staff: ops,
+      body: draftBody,
+      idempotencyKey: draftKey,
+    });
+    const promptBody = {
+      draftKey,
+      checkoutId: draft.body.checkoutId,
+      expectedRevision: draft.body.revision,
+      quoteId: draft.body.quoteId,
+      acceptedTotalRwf: draft.body.totalRwf,
+      method: "MTN_MOMO_RWA",
+      payerPhone: "+250788123000",
+      customerConfirmed: true,
+    };
+    // A draft key this staff member never used resolves nothing.
+    await call(staffDraftPayment.POST, "POST", "/staff/orders/drafts/payment", {
+      status: 404,
+      staff: ops,
+      body: { ...promptBody, draftKey: `test-${randomUUID()}` },
+    });
+    const prompt = await call(staffDraftPayment.POST, "POST", "/staff/orders/drafts/payment", {
+      status: 202,
+      staff: ops,
+      body: promptBody,
+    });
+    expect(prompt.body.replayed).toBe(false);
+    expect(await db().order.count()).toBe(1);
+
+    // An existing order whose first payment failed can be prompted again by staff.
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    const first = await pay(customer, await readyCheckout(customer), { phone: "+250788123001" });
+    await drainJobs();
+    await settleAndDrain(6);
+    const failed = await db().paymentAttempt.findUniqueOrThrow({ where: { id: first.attemptId } });
+    const existing = await db().order.findUniqueOrThrow({ where: { id: failed.orderId } });
+    const ready = await readyCheckout(customer);
+    const retryBody = {
+      expectedVersion: existing.version,
+      expectedRevision: ready.checkout.revision,
+      quoteId: ready.quote.id,
+      acceptedTotalRwf: ready.total,
+      method: "MTN_MOMO_RWA",
+      payerPhone: "+250788123000",
+      customerConfirmed: true,
+    };
+    const orderPath = `/staff/orders/${existing.id}/payment`;
+    await call(staffOrderPayment.POST, "POST", orderPath, {
+      status: 409,
+      staff: ops,
+      params: { orderId: existing.id },
+      body: { ...retryBody, expectedVersion: existing.version + 1 },
+    });
+    const retried = await call(staffOrderPayment.POST, "POST", orderPath, {
+      status: 202,
+      staff: ops,
+      params: { orderId: existing.id },
+      body: retryBody,
+    });
+    expect(retried.body.replayed).toBe(false);
     expectConformance();
   });
 

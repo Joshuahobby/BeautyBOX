@@ -12,7 +12,7 @@ import { assertSaleFlowOpen, kigaliToday, operatingContext } from "@/modules/set
 import { assertSnapshotRecipientReady, lockOwnCheckout } from "@/modules/checkout/checkout";
 import { lockAndPlanTakes, reserveTakes } from "@/modules/inventory/stock";
 import { enqueueJob } from "@/modules/jobs/outbox";
-import { audit } from "@/modules/audit/audit";
+import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
@@ -45,6 +45,7 @@ export async function startPayment(
   body: PayRequest,
   idempotencyKey: string,
   requestId: string | null,
+  staffIntent?: { actor: Actor; orderId: string; expectedVersion: number } | { actor: Actor; newOrder: true },
 ): Promise<{ attemptId: string; replayed: boolean }> {
   const payer = normalizeRwandaMobile(body.payerPhone);
   if (!payer.ok) {
@@ -62,7 +63,7 @@ export async function startPayment(
     const claim = await claimIdempotencyKey(tx, {
       scope: `guest:${session.id}:start-payment:${checkoutId}`,
       key: idempotencyKey,
-      requestHash: requestHash("startPayment", { checkoutId, ...body, payerPhone: payer.e164 }),
+      requestHash: requestHash("startPayment", { checkoutId, ...body, payerPhone: payer.e164, ...(staffIntent ? { staffId: staffIntent.actor.id, ...("newOrder" in staffIntent ? { newOrder: true } : { orderId: staffIntent.orderId, orderVersion: staffIntent.expectedVersion }) } : {}) }),
     });
     if (claim.kind === "REPLAY") return { attemptId: claim.resourceId, replayed: true };
 
@@ -87,6 +88,17 @@ export async function startPayment(
     }
     if (checkout.revision !== body.expectedRevision) {
       throw new DomainError("VERSION_CONFLICT", "Your checkout changed in another window. We've reloaded the latest details.");
+    }
+
+    if (staffIntent) {
+      const rows = await tx.$queryRaw<{ id: string; version: number; archived_at: Date | null }[]>`SELECT id, version, archived_at FROM commerce.orders WHERE checkout_id = ${checkout.id}::uuid FOR UPDATE`;
+      const existing = rows[0];
+      if ("newOrder" in staffIntent) {
+        if (existing) throw new DomainError("ACTION_NOT_ALLOWED", "This draft already has an order. Open that order to request another payment.");
+      } else {
+        if (!existing || existing.id !== staffIntent.orderId || existing.archived_at) throw new DomainError("ACTION_NOT_ALLOWED", "This order is unavailable for payment.");
+        if (existing.version !== staffIntent.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This order changed. Reload before requesting payment.");
+      }
     }
 
     // 2. Quote: the current, unexpired quote for this exact revision, origin and tariff.
@@ -168,7 +180,7 @@ export async function startPayment(
     if (!takes) {
       throw new DomainError("STOCK_CHANGED", "The available quantity changed. Review your basket to continue.");
     }
-    const actor = { type: "CUSTOMER" as const, id: null };
+    const actor: Actor = staffIntent?.actor ?? { type: "CUSTOMER", id: null };
     await reserveTakes(tx, { takes, reservationId: reservation.id, orderId: order.id, actor });
 
     // 8. Durable intents: initiate the deposit, keep checking it, expire the reservation.
