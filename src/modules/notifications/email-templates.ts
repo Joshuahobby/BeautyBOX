@@ -32,6 +32,10 @@ type Rendered = {
   showOrder?: boolean;
 };
 
+/** The help block below the message appears only when a support phone or e-mail is configured. */
+const contactUs = (v: EmailTemplateInput) =>
+  v.supportPhone || v.supportEmail ? "Please contact us using the details below." : "Please contact BeautyBOX support.";
+
 const LINK_NOTE =
   "This private link opens your order once and works for 7 days. Please do not forward it: anyone with the link can see your order.";
 
@@ -57,7 +61,7 @@ export const EMAIL_TEMPLATES: Record<
       subject: `About your BeautyBOX order ${v.reference}`,
       paragraphs: [
         `Hello ${v.recipientName},`,
-        `We need to speak with you about order ${v.reference} before we can continue. Your payment is safe. Please contact us using the details below.`,
+        `We need to speak with you about order ${v.reference} before we can continue. Your payment is safe. ${contactUs(v)}`,
       ],
     }),
   },
@@ -78,7 +82,7 @@ export const EMAIL_TEMPLATES: Record<
       subject: `Delivery of your BeautyBOX order ${v.reference}`,
       paragraphs: [
         `Hello ${v.recipientName},`,
-        `We need to arrange the delivery of order ${v.reference} with you. Please contact us using the details below. We will not charge anything extra without agreeing it with you first.`,
+        `We need to arrange the delivery of order ${v.reference} with you. ${contactUs(v)} We will not charge anything extra without agreeing it with you first.`,
       ],
     }),
   },

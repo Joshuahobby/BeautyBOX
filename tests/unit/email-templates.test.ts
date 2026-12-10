@@ -102,4 +102,18 @@ describe("order e-mail wording (DR-059)", () => {
     expect(noContact.text).not.toContain("details below");
     expect(noContact.text).not.toContain("Need help?");
   });
+
+  it.each(["ORDER_ON_HOLD", "DELIVERY_PROBLEM"])("%s points to the details below only when they are shown", (event) => {
+    const withContact = renderEmail(event, { ...base, link: null })!;
+    expect(withContact.text).toContain("Please contact us using the details below.");
+    expect(withContact.text).toContain("Need help?");
+
+    const emailOnly = renderEmail(event, { ...base, link: null, supportPhone: null })!;
+    expect(emailOnly.text).toContain("Please contact us using the details below.");
+
+    const noContact = renderEmail(event, { ...base, link: null, supportPhone: null, supportEmail: null })!;
+    expect(noContact.text).toContain("Please contact BeautyBOX support.");
+    expect(noContact.text).not.toContain("details below");
+    expect(noContact.text).not.toContain("Need help?");
+  });
 });
