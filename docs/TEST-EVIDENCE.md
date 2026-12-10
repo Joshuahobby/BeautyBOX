@@ -1,5 +1,23 @@
 # Test evidence
 
+## Signed-in hosted supplier management — 10 December 2026
+
+Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com`, deployed revision `998e0664c7b4a52f20445aeadbee8a6ec378312e` (PR #72), reported by both the page and the staff API responses. Normal staff forms initiated each write, with the founder's go-ahead for one permanent test record.
+
+| Check | Hosted result |
+| --- | --- |
+| Directory and settlement views | Two existing suppliers (Her Majesty Cosmetics, SAMORY BEAUTY), both active at version 1. Open and Settled obligation views both rendered their empty states; the staff API returned no open or settled obligations. |
+| Malformed and unknown cursors | `obligationsCursor=not-a-uuid` and an SQL-like `suppliersCursor` were ignored and the normal page rendered. Well-formed unknown cursors showed "No suppliers/obligations on this page" with First links that kept the other section's cursor. |
+| Add dialog | Modal with focus on Supplier name; a blank submission showed "Required." on both fields and focused the first; Cancel returned focus to Add supplier. |
+| Create | POST `/api/v1/staff/suppliers` returned 201. Supplier `2550bbc7-9214-4deb-9a20-45532563e66b`, "Hosted verification 10 December 2026", agreement "Test record - not a real supplier". The directory showed 3 suppliers and announced "Add a supplier: done." |
+| Edit without a reason | Refused with "Required." on Reason and focus moved to it; the record stayed at version 1. |
+| Edit and deactivate | Renamed to "Hosted verification 10 December 2026 (completed)", status Inactive, with a reason. The staff API returned version 2 and `isActive: false`; after a full page load the directory still showed it as Inactive. The two real suppliers stayed at version 1. |
+| Edit dialog keyboard | Escape closed the dialog and returned focus to the row's Edit button. |
+| Layout | No page-level horizontal overflow at 1280 px or 390 px; at 390 px both tables scroll within their regions with the "Swipe sideways to see all columns" prompt. No console errors during the checked flow. |
+| Unauthenticated access | `/staff/suppliers` redirected (307) to `/staff/sign-in`; both staff supplier APIs returned 401. |
+
+Suppliers cannot be deleted, so the verification record remains permanently as an inactive supplier with its audit history. No settlement was recorded: there were no hosted obligations, and recording a settlement marks a real obligation as paid. Settlement recording, obligation pagination and finance-role visibility on the hosted site, a physical phone and manual screen-reader checks were not part of this pass. This documentation change was checked with `git diff --check`; application tests were not repeated.
+
 ## Product photo test update — 9 December 2026
 
 PR #71 CI on `568e74c` reported 143 browser tests passed, 11 skipped and one failure: the photo-upload test counted both the uploaded thumbnail and the new product-preview image. The assertion now scopes the thumbnail to the visible Product photos group, and separately verifies that the visible product preview uses the same source and loads successfully. Invalid-image rejection remains checked.

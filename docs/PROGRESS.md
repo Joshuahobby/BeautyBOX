@@ -122,7 +122,7 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 8 December 2026
 
-Local supplier-management work on `design/suppliers-rebuild` (based on `0edaafa`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. This is not deployed. See TEST-EVIDENCE for verification and limits.
+Supplier management refresh merged in PR #72 (`998e066`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. Both shop hosts served `998e066` on 9 December 2026. Signed-in hosted checks on 10 December 2026 created, edited and deactivated one verification supplier, which remains as an inactive record; no settlement was recorded. See TEST-EVIDENCE for verification and limits.
 
 The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. Deployment of this revision has not been verified here; see TEST-EVIDENCE.md.
 
