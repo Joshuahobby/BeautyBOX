@@ -122,7 +122,7 @@ The founder superseded the earlier 20-unit ceiling: 20 per product was a conserv
 
 ## Where Phase 1 stands — 11 December 2026
 
-**Neza is in design (DR-106 and DR-107).** The founder chose guided choices and a hosted AI interpreter for product finding and public shop questions in English and French. The [pilot design](superpowers/specs/2026-12-11-neza-pilot-design.md) awaits founder review.
+**Neza design approved (DR-108).** The founder approved the [pilot design](superpowers/specs/2026-12-11-neza-pilot-design.md) for guided and hosted English/French product finding and shop help. The [implementation plan](superpowers/plans/2026-12-11-neza-pilot.md) is ready for founder review.
 
 **The shop is officially open (DR-105, 10 December 2026).** The founder declared BeautyBOX open for public sales. Read-only checks on 10 December 2026 found hosted settings version 8 with checkout, live payments, customer messages and policy approval switched on and no publication blocks. Both `beautyboxmarket.com` and `staging.beautyboxmarket.com` served revision `09db521`. Since 8 December, PR #75 (re-quote after a failed prompt, CC-43), PR #76 (order e-mail link wording, OD-005), PR #77 (bulk actions chosen from the order list) and PR #78 (one table describing each bulk action) have merged. The orders queue held nine orders: five pre-launch sandbox orders already closed out, three cancelled and one awaiting payment since 7 December 2026 at 18:51 UTC. No completed real sale is recorded yet. Release checklist items that are not proven are now post-launch obligations; see the next actions below.
 
@@ -161,7 +161,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 | Area | Evidence and status |
 | --- | --- |
 | Shop and staff | Shop officially open for public sales since 10 December 2026 (DR-105). Storefront on `https://beautyboxmarket.com` at revision `09db521` (verified on both shop hosts on 10 December 2026); Staff → Orders updates merged in PRs #73, #75, #77 and #78. Earlier storefront fixes: PR #50 (`eae2d08`), PR #51 (`0a4a297`), PR #60 (`142c3f3`) and PR #61 (`efcb9a6`). No access wall since 7 December 2026 (DR-098). Shopping-flow review merged in PR #40 (`1e2edaf`); staff dashboard rebuild merged in PR #37 (`cf71a97`) and refined in PR #60 (`142c3f3`); delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`); Staff → Orders queue (DR-096) merged in PR #44 (`c112bce`); Staff → Catalog improvements (DR-097, CC-33) merged in PR #46 (`09061b5`); Staff → Offers overhaul (DR-101, CC-36) merged in PR #66 (`56fe04e`). Staff → Bundles improvements merged in PR #68 (`51ad5fb`, DR-103, CC-38). Physical-device and screen-reader checks remain open. |
-| Neza pilot | Design only. The provider, budget and customer pilot remain open. |
+| Neza pilot | Design approved and implementation planned. Provider, budget and customer release remain open. |
 | Delivery | DR-076 selected straight-line distance bands for the starting tariff, with staff review beyond 20 km. DR-093 adds the saved location picker; on 7 December `POST /api/v1/delivery/check` on `https://beautyboxmarket.com` returned `DELIVERABLE` (`0-2 km`, `RWF 1,500`). Verify actual settings and a real phone before full release. Google road routing is a separate option requiring billing and a live pilot; it is not a prerequisite for using the approved bands. |
 | Catalogue | Operations' 30 November count, staging stock read-back and pick test are recorded; demo products were withdrawn on staging. Reconcile stock and obtain operations sign-off for G5. |
 | Data and policies | G2 passed on founder attestation under DR-063. The authorization document was not independently inspected. Hosted `policiesApproved` is on (read 10 December 2026); receipt/tax and language approvals are not recorded. |
@@ -170,7 +170,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 ### Next actions and post-launch obligations
 
-**Neza pilot:** founder reviews the design before engineering prepares the implementation plan.
+**Neza pilot:** founder reviews the implementation plan. Engineering can then start offline implementation with synthetic fixtures.
 
 The shop is open (DR-105). The items below are no longer conditions for opening, but each still needs recorded evidence.
 

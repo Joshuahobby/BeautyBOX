@@ -1,12 +1,12 @@
 # Neza shopping assistant pilot
 
-11 December 2026 · Design for founder review · BeautyBOX source `f5e8f7f`
+11 December 2026 · Design approved by the founder (DR-108) · BeautyBOX source `f5e8f7f`
 
 ## Purpose and decisions
 
 Help a shopper find a suitable item on the Kigali shelf or understand how the shop works, in English or French. Success means the shopper can open a matching product, find the applicable policy or reach Help when BeautyBOX lacks the answer. Neza identifies herself as BeautyBOX’s automated shopping assistant and uses *vous* in French.
 
-The founder chose the name, languages and scope in DR-106 and the hosted interpreter in DR-107. The remaining design choices below are proposals. The provider, commercial terms, spending limit and public launch require separate decisions.
+The founder chose the name, languages and scope in DR-106 and the hosted interpreter in DR-107. The founder approved the pilot design in DR-108. The provider, commercial terms, spending limit and public launch require separate decisions.
 
 ## Approaches considered
 

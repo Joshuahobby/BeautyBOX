@@ -1,5 +1,9 @@
 # Test evidence
 
+## Neza implementation plan (DR-108) - 11 December 2026
+
+Source commit `4bda0a6` on `design/neza-pilot`, based on `origin/main` at `f5e8f7f`. After `git fetch origin`, `git rev-list --left-right --count HEAD...origin/main` returned one design commit ahead and zero behind. Plan review covered the current catalog and option page, Help hours, versioned settings writers, provider error logging and concurrency boundaries. Local checks validated document links, decision numbering and npm script names. `git diff --cached --check` passed. Application, model, device and hosted tests were skipped because this change is an implementation plan.
+
 ## Neza pilot decisions and design (DR-106 and DR-107) - 11 December 2026
 
 Source commit `f5e8f7f` plus local documentation edits. After `git fetch origin`, `git rev-parse HEAD origin/main` returned the same revision for both. The decision log, next decision number and progress entry were checked with `git diff --check` and a cross-reference check. A design review checked catalog claims, bilingual policy revisions, provider evaluation timing and cost controls. Local document links and decision numbering were verified. Application, model, device and hosted tests were skipped because this change records design only.
