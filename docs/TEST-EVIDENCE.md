@@ -950,3 +950,18 @@ On founder instruction (10 December 2026: migrate and merge without sandbox proo
 - Read-only checks afterwards: `_prisma_migrations` records the migration as finished and not rolled back. `commerce.orders.archived_at` is a nullable `timestamp with time zone`. `commerce.deployment_profile` is still `PRODUCTION` with `demo_data_allowed = false`. The runtime role has SELECT and UPDATE on the column. 0 orders are archived.
 
 No row was written, and no payment or message was sent.
+
+## Staff re-quote and correction-reason redaction — 10 December 2026
+
+Source: `fix/staff-order-requote` from `origin/main` at `1759694` (PR #73). Two review findings from another session were checked against that code before fixing:
+
+1. A verified payment failure sets the checkout to `EDITING` with no quote (`src/modules/payments/outcomes.ts`), and a staff-created order's guest token is discarded. Staff therefore had no way to get a new quote, and a retry from the draft is refused once an order exists. Fixed with `POST /staff/orders/{orderId}/quote` (CC-43). The order page and bulk list now share `staffPaymentReadiness`, which totals the current cart plus the current quote, the same figure `startPayment` charges.
+2. `ORDER_EDIT_RECIPIENT` (and `ORDER_DELETE_ORDER`, `ORDER_RESTORE_ORDER`) were missing from the RF-23 redaction set, so Finance could read those reasons. Confirmed by running the new test against the old `staff-views.ts`, where it failed; it passes with the fix.
+
+Local loopback PostgreSQL and simulated providers only:
+
+- `npm run verify --engine-strict=false` passed (contract v1.2.9, 329 unit tests).
+- `npx vitest run --project integration` passed 30 files with 2 skipped (274 tests passed, 8 skipped). This includes "a staff-created order whose prompt failed is re-quoted, prompted again and paid": refused while the prompt is pending, FINANCE refused, a stale version refused, a replay returns the same quote, one `ORDER_REQUOTED` audit, then a new prompt, PAID, and still one order. It also includes the RF-23 correction-reason test, and contract conformance for the new endpoint (403 SUPPORT, 200 re-quote, then a 202 prompt using the returned figures).
+- `npx playwright test` passed 164 with 11 skipped (14.0 min), including the new browser test: a declined staff prompt, then "Get a new quote", then "Request payment" offered again, with one audit row and still one order.
+
+Not changed: the recipient-correction audit still records only `{ recipientUpdated: true }`, so previous contact values stay out of the audit trail; a customer without e-mail still cannot open a staff-created order themselves (a founder decision under DR-104). Not run: pawaPay sandbox (credentials blocked), devices, hosted checks.

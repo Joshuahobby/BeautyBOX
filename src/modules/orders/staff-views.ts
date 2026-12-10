@@ -79,6 +79,10 @@ const CONTACT_BEARING_ACTIONS = new Set([
   "ORDER_START_PREPARATION",
   "CANCELLATION_REQUESTED",
   "ORDER_ACCESS_REISSUED",
+  // A recipient correction's reason often repeats the new phone or address.
+  "ORDER_EDIT_RECIPIENT",
+  "ORDER_DELETE_ORDER",
+  "ORDER_RESTORE_ORDER",
 ]);
 
 export type StaffOrderFilter = { archived?: boolean; state?: OrderState; reference?: string; from?: Date; to?: Date; cancellationRequested?: boolean };

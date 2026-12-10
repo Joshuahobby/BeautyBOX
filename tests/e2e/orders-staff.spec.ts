@@ -564,7 +564,7 @@ test("administrator can remove and restore a closed order", async ({ page, brows
   const cancel = admin.getByRole("dialog", { name: "Cancel this order" });
   await cancel.getByLabel("Reason").fill("Customer request");
   await cancel.getByRole("button", { name: "Cancel order", exact: true }).click();
-  await admin.getByRole("button", { name: "Delete order" }).click();
+  await admin.getByRole("button", { name: "Remove order", exact: true }).click();
   const remove = admin.getByRole("dialog", { name: "Remove order from the queue" });
   await remove.getByLabel("Reason").fill("Remove completed case");
   await remove.getByRole("button", { name: "Remove order", exact: true }).click();
@@ -577,7 +577,7 @@ test("administrator can remove and restore a closed order", async ({ page, brows
   await restore.getByLabel("Reason").fill("Need to review again");
   await restore.getByRole("button", { name: "Restore order", exact: true }).click();
   await expect(restore).not.toBeVisible();
-  await expect(admin.getByRole("button", { name: "Delete order" })).toBeVisible();
+  await expect(admin.getByRole("button", { name: "Remove order", exact: true })).toBeVisible();
   await admin.goto("/staff/orders");
   await expect(admin.getByRole("row").filter({ hasText: reference })).toBeVisible();
   await context.close();
@@ -931,4 +931,49 @@ test("bulk refund decisions keep each order and amount separate", async ({ page,
   expect(result.rows.find((r) => r.reference === refs[1])?.amount_rwf).toBe("500");
   expect(result.rows.every((r) => ["APPROVED", "QUEUED", "SUBMITTED", "PENDING", "SUCCEEDED"].includes(r.state))).toBe(true);
   await context.close();
+});
+
+test("a staff-created order whose prompt failed can be re-quoted and prompted again", async ({ browser, request }) => {
+  const name = `Requote ${randomUUID().slice(0, 8)}`;
+  const { context, page: ops } = await staffPage(browser, "OPERATIONS");
+  try {
+    await ops.goto("/staff/orders");
+    await ops.getByText("Create order", { exact: true }).click();
+    const productOption = ops.getByLabel("Product option").locator("option").filter({ hasText: "Cream Blush" }).first();
+    await ops.getByLabel("Product option").selectOption((await productOption.getAttribute("value"))!);
+    await ops.getByRole("button", { name: "Add product" }).click();
+    await ops.getByLabel("Recipient name").fill(name);
+    await ops.getByLabel("Delivery phone (+2507…)").fill("+250788555111");
+    await ops.getByLabel("Delivery latitude").fill("-1.945");
+    await ops.getByLabel("Delivery longitude").fill("30.065");
+    await ops.getByLabel("Customer confirmed this delivery pin").check();
+    await ops.getByRole("button", { name: "Review total" }).click();
+    await expect(ops.getByText(/Total: RWF/)).toBeVisible();
+    // The simulated provider declines this number.
+    await ops.getByLabel("Mobile money number").fill("+250788123001");
+    await ops.getByLabel("The customer requested this prompt and confirmed the amount").check();
+    await ops.getByRole("button", { name: "Request payment", exact: true }).click();
+    await expect(ops.getByRole("heading", { name: "Payment requested" })).toBeVisible();
+    const { rows } = await sql("SELECT id FROM commerce.orders WHERE recipient_name = $1", [name]);
+    expect(rows).toHaveLength(1);
+    const orderId = String(rows[0].id);
+
+    // After the verified failure the quote is gone: staff get a new one instead of a dead end.
+    const requote = ops.getByRole("button", { name: "Get a new quote" });
+    await expect.poll(async () => {
+      await runJobs(request);
+      await ops.goto(`/staff/orders/${orderId}`);
+      return requote.isVisible();
+    }, { timeout: 90_000 }).toBe(true);
+    await expect(ops.getByRole("button", { name: "Request payment" })).toHaveCount(0);
+    await requote.click();
+    await ops.getByRole("button", { name: "Get new quote" }).click();
+    await expect(ops.getByRole("button", { name: "Request payment" })).toBeVisible({ timeout: 30_000 });
+    await expect(requote).toHaveCount(0);
+    const { rows: audit } = await sql("SELECT count(*)::int AS n FROM commerce.audit_events WHERE entity_id = $1 AND action = 'ORDER_REQUOTED'", [orderId]);
+    expect(audit[0].n).toBe(1);
+    expect((await sql("SELECT count(*)::int AS n FROM commerce.orders WHERE recipient_name = $1", [name])).rows[0].n).toBe(1);
+  } finally {
+    await context.close();
+  }
 });
