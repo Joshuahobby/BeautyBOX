@@ -16,39 +16,10 @@ import {
   type BulkActionDef,
   type BulkPermissions,
 } from "@/modules/orders/bulk-actions";
+import type { BulkItem } from "@/modules/orders/bulk-requests";
 import styles from "./orders.module.css";
 
-export type BulkItem = {
-  id: string;
-  reference: string;
-  version: number;
-  state: string;
-  deliveryState: string | null;
-  payment: {
-    expectedRevision: number;
-    quoteId: string;
-    totalRwf: number;
-  } | null;
-  receipts: { id: string; remaining: number; verifiedAt: string }[];
-  financeRefunds: {
-    id: string;
-    version: number;
-    amount: number;
-    state: string;
-    flag: string | null;
-    reason: string;
-    collected: number | null;
-    remaining: number | null;
-    waiting: number;
-    paymentFlagged: boolean;
-  }[];
-  financeAttempts: {
-    id: string;
-    state: string;
-    flag: string | null;
-    createdAt: string;
-  }[];
-};
+export type { BulkItem };
 
 type Selection = {
   items: BulkItem[];
