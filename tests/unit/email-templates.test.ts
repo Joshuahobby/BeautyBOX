@@ -79,4 +79,27 @@ describe("order e-mail wording (DR-059)", () => {
     })!;
     expect(m.text).not.toContain("Need help?");
   });
+
+  it("states the link's validity once, with the forwarding warning (OD-005, DR-085)", () => {
+    const m = renderEmail("ORDER_CONFIRMED", base)!;
+    expect(m.text.match(/for 7 days/g)).toHaveLength(1);
+    expect(m.text).not.toContain("After you open it");
+    expect(m.text).toContain("Please do not forward it: anyone with the link can see your order.");
+    expect(m.text).not.toContain("didn't request");
+    expect(m.html).not.toContain("After you open it");
+  });
+
+  it("asks only a new-link recipient whether they requested it, naming a contact that exists", () => {
+    const withPhone = renderEmail("ACCESS_LINK", base)!;
+    expect(withPhone.text).toContain(`Didn't request this? Phone: ${base.supportPhone}.`);
+    expect(withPhone.html).toContain("Didn&#39;t request this?");
+
+    const emailOnly = renderEmail("ACCESS_LINK", { ...base, supportPhone: null })!;
+    expect(emailOnly.text).toContain(`Didn't request this? E-mail: ${base.supportEmail}.`);
+
+    const noContact = renderEmail("ACCESS_LINK", { ...base, supportPhone: null, supportEmail: null })!;
+    expect(noContact.text).toContain("Didn't request this? Contact BeautyBOX support.");
+    expect(noContact.text).not.toContain("details below");
+    expect(noContact.text).not.toContain("Need help?");
+  });
 });

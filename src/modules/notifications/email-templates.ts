@@ -33,7 +33,7 @@ type Rendered = {
 };
 
 const LINK_NOTE =
-  "This private link opens your order once and works for 7 days. After you open it, this browser keeps access to the order for 7 days. Please do not forward it: anyone with the link can see your order. If you didn't request this, contact support using the details below.";
+  "This private link opens your order once and works for 7 days. Please do not forward it: anyone with the link can see your order.";
 
 export const EMAIL_TEMPLATES: Record<
   string,
@@ -94,15 +94,24 @@ export const EMAIL_TEMPLATES: Record<
   },
   ACCESS_LINK: {
     needsLink: true,
-    render: (v) => ({
-      subject: `Your new link for BeautyBOX order ${v.reference}`,
-      paragraphs: [
-        `Hello ${v.recipientName},`,
-        `As requested, here is a new private link for order ${v.reference}. Earlier links no longer work.`,
-        `If you didn't request this, contact support using the details below.`,
-      ],
-      linkLabel: "Open your order",
-    }),
+    render: (v) => {
+      // Name the contact in the sentence itself: the help block below is omitted when
+      // no support contact is configured, so "the details below" could point at nothing.
+      const unrequested = v.supportPhone
+        ? `Didn't request this? Phone: ${v.supportPhone}.`
+        : v.supportEmail
+          ? `Didn't request this? E-mail: ${v.supportEmail}.`
+          : "Didn't request this? Contact BeautyBOX support.";
+      return {
+        subject: `Your new link for BeautyBOX order ${v.reference}`,
+        paragraphs: [
+          `Hello ${v.recipientName},`,
+          `As requested, here is a new private link for order ${v.reference}. Earlier links no longer work.`,
+          unrequested,
+        ],
+        linkLabel: "Open your order",
+      };
+    },
   },
 };
 
