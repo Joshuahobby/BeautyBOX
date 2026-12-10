@@ -1,5 +1,11 @@
 # Test evidence
 
+## Order e-mail link wording (OD-005, DR-085) — 10 December 2026
+
+Source: `origin/main` at `1759694` plus this change on `fix/od-005-email-wording`. Brings the e-mail templates in line with the OD-005 change list approved under DR-085 (commit `fdafc95`): the private-link note states the 7-day validity once, with the forwarding warning; only the new-link (ACCESS_LINK) e-mail asks "Didn't request this?", naming the configured support phone, else e-mail, else "Contact BeautyBOX support". Previously the note stated 7 days twice, every link e-mail including the order confirmation carried the "didn't request this" line, and with no support contact configured it pointed to "details below" that the e-mail omits. The on-hold and delivery-problem e-mails had the same gap; they now say "Please contact us using the details below." only when a support phone or e-mail is configured (and the help block is shown), and "Please contact BeautyBOX support." otherwise.
+
+On Node 22.24.0, `npx vitest run --project unit tests/unit/email-templates.test.ts` passed 10 tests; the four new tests failed against the previous template code and pass with the change. `npm run verify` passed (design tokens, contract, image hashes, typecheck, lint, 46 unit files, 333 tests). Not run: integration and browser suites (no database or page behaviour changed; CI runs them on the PR) and no real e-mail was sent (rendering only; real e-mail goes only from staging to founder-controlled addresses).
+
 ## Signed-in hosted supplier management — 10 December 2026
 
 Verified through the authenticated ADMIN browser session on `https://beautyboxmarket.com`, deployed revision `998e0664c7b4a52f20445aeadbee8a6ec378312e` (PR #72), reported by both the page and the staff API responses. Normal staff forms initiated each write, with the founder's go-ahead for one permanent test record.
