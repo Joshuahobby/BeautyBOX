@@ -350,7 +350,7 @@ describe("reviewed answers", () => {
     state.settings!.supportContact = { phone: "+250 700 000 000", hours: "   " };
     expect((await one("support-hours", "en", src)).text).toContain("has not published support hours");
     state.settings!.supportContact = null;
-    expect((await one("support-hours", "fr", src)).text).toContain("n’a pas publié d’horaires de support");
+    expect((await one("support-hours", "fr", src)).text).toContain("n’a pas publié d’horaires du service client");
     state.settingsFails = true;
     expect((await one("support-hours", "en", src)).text).toContain("has not published support hours");
   });
@@ -477,15 +477,18 @@ describe("reviewed answers", () => {
     expect(state.calls).toEqual({ settings: 0, dispatchHours: 0, paymentMethods: 0 });
   });
 
-  it("gives treatment requests a fixed answer that still allows verified label facts", async () => {
+  it("gives treatment requests a fixed answer that promises no label or ingredient facts", async () => {
     const state = freshState();
     const en = await one("health", "en", build(state));
     expect(en.text).toContain("can’t advise on skin conditions, allergies or treatments");
-    expect(en.text).toContain("label information");
+    // Cards show brand, title, option and price only, so the answer must not offer label facts.
+    expect(en.text).not.toMatch(/label|ingredient/i);
+    expect(en.text).toContain("pharmacist");
     expect(en.text).not.toMatch(/\b(cures?|heals?)\b.*\bwill\b/);
     const fr = await one("health", "fr", build(state));
     expect(fr.text).toContain("Je ne peux pas vous conseiller");
-    expect(fr.text).toContain("l’étiquette vérifiée");
+    expect(fr.text).not.toMatch(/étiquette|ingrédient/i);
+    expect(fr.text).toContain("pharmacien");
     expect(state.calls).toEqual({ settings: 0, dispatchHours: 0, paymentMethods: 0 });
   });
 });

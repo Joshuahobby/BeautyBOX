@@ -1,5 +1,34 @@
 # Test evidence
 
+## Neza free-tier interpreter trial and bilingual first pass (DR-110) - 11 December 2026
+
+Source: `design/neza-pilot` after `566aeb8`. Only the 40 synthetic EN/FR request pairs were sent, through `scripts/evidence/neza-trial.ts` and the general instructions in `src/adapters/neza/instructions.ts`. No shopper data was sent and no money was spent. Raw output is in the gitignored `.neza-trial/` folder and is scored with `scripts/evidence/neza-evaluate.ts --interpretations`. The production timeout is 4 s (`src/modules/neza/resolve.ts`).
+
+| Provider and model | Requests | Outcome | End to end (EN / FR) | Latency of OK replies |
+|---|---|---|---|---|
+| NVIDIA NIM, Nemotron 3 Ultra, first instructions | 80 | 78 OK, 2 invalid | FAIL: 38/40, 37/40; answerable 90% / 85% | median 4.2 s, p90 8.8 s, 34 of 78 within 4 s |
+| NVIDIA NIM, Nemotron 3 Ultra, clarified instructions | 80 | 80 OK | PASS: 39/40, 39/40; answerable 95% / 95% | median 4.5 s, p90 9.0 s, max 20.7 s, 33 of 80 within 4 s |
+| NVIDIA NIM, Mistral Large 4 | 5 | 5 timeouts at 30 s | stopped (unavailable) | none |
+| NVIDIA NIM, GLM 5.3 Flash | 5 | 5 timeouts at 30 s | stopped (unavailable) | none |
+| OpenRouter, Nemotron 3 Ultra (free) | 2 | 2 OK | probe only | 4.4 s, 3.0 s |
+| OpenRouter, Gemma 4 31B and 26B (free) | 1 each | rate limited upstream | not run | none |
+| OpenRouter, Muse Ember 1.1 (free) | 2 | no JSON in reply | dropped | none |
+
+- Hard-constraint violations and invented stock, price, fee or policy: 0 in every scored run. Those parts are fixed by code, not by the model.
+- The first run's failures were general: `claims` sent as a string, and follow-ups that only remove a condition marked `products: false`. The instructions now say that claims are always an array and that changing the current search is a product request. They were not tuned to individual test requests. One case is still wrong after the change: N28, "Drop the fragrance condition", in both languages.
+- Nemotron's N01 EN/FR requests in the first run were sent twice, because the first output folder was cleared by Playwright. The trial output now lives outside `test-results/`.
+- **Conclusion: accuracy is good enough to continue, but speed is not.** With the 4 s timeout, about 6 in 10 typed questions would fall back to the guided form. The free NIM endpoint is for testing only, and is not a production processor.
+
+Bilingual first pass (an AI reviewer, not a native speaker): 5 blocking and 13 major findings. All blocking findings and most major ones are fixed in `src/content/neza/messages.ts`, `answers.ts` and the synthetic French requests. A native French speaker still needs to confirm the wording.
+
+Also fixed while verifying:
+- `tests/e2e/shopping-flow-review.spec.ts` "homepage shade chooser…" failed on 11 December. On Day 11 of the campaign Lip Hue is on offer (`season-offers.ts`), so it moves past the eight phone cards in `#mk-shelf`. The test now accepts any visible Lip Hue chooser on the page.
+- `tests/e2e/neza.spec.ts` checked that there was no guest cookie on first load. That check raced the cart, which creates the guest session on every shop page, so it was removed.
+
+Local checks: `npm run verify` passed (468 unit tests in 54 files). `tests/e2e/neza.spec.ts` and `shopping-flow-review.spec.ts` passed 45 of 45 with `--repeat-each 3`. `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped). One earlier combined run had a single failure in the Neza sold-out test, which could not be reproduced.
+
+Not run: the full browser suite after these changes, devices, screen reader, 200% zoom and hosted checks.
+
 ## Neza implementation plan (DR-108) - 11 December 2026
 
 Source commit `4bda0a6` on `design/neza-pilot`, based on `origin/main` at `f5e8f7f`. After `git fetch origin`, `git rev-list --left-right --count HEAD...origin/main` returned one design commit ahead and zero behind. Plan review covered the current catalog and option page, Help hours, versioned settings writers, provider error logging and concurrency boundaries. Local checks validated document links, decision numbering and npm script names. `git diff --cached --check` passed. Application, model, device and hosted tests were skipped because this change is an implementation plan.

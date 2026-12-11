@@ -107,7 +107,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Delivery and returns policy",
         },
         fr: {
-          text: "Nous livrons depuis notre boutique de Kigali, dans la zone de service proposée au moment du paiement. Les frais de livraison dépendent de la distance jusqu’à votre destination confirmée ; je ne peux donc pas vous indiquer de tarif pour un quartier ou une zone. Utilisez « Deliver to » (« Livrer à »), en haut de la boutique, pour vérifier votre destination. Les frais et le total complet sont toujours affichés avant le paiement.",
+          text: "Nous livrons depuis notre boutique de Kigali, dans la zone de service proposée au moment du paiement. Les frais de livraison dépendent de la distance jusqu’à votre destination confirmée ; je ne peux donc pas vous indiquer de tarif pour un quartier ou une zone. Utilisez « Deliver to » (« Livrer à »), en haut de la boutique, pour vérifier votre destination. Les frais et le montant total sont toujours affichés avant le paiement.",
           linkLabel: `Politique de livraison et de retour${EN_ONLY}`,
         },
       },
@@ -117,7 +117,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Delivery and returns policy",
         },
         fr: {
-          text: "Nous livrons depuis notre boutique de Kigali, dans la zone de service proposée au moment du paiement. Les frais de livraison dépendent de la distance jusqu’à votre destination confirmée ; je ne peux donc pas vous indiquer de tarif pour un quartier ou une zone. Utilisez « Deliver to » (« Livrer à »), en haut de la boutique, pour vérifier votre destination. Les frais et le total complet sont toujours affichés avant le paiement. Délai de livraison indiqué par la boutique : {promise}",
+          text: "Nous livrons depuis notre boutique de Kigali, dans la zone de service proposée au moment du paiement. Les frais de livraison dépendent de la distance jusqu’à votre destination confirmée ; je ne peux donc pas vous indiquer de tarif pour un quartier ou une zone. Utilisez « Deliver to » (« Livrer à »), en haut de la boutique, pour vérifier votre destination. Les frais et le montant total sont toujours affichés avant le paiement. Délai de livraison indiqué par la boutique : {promise}",
           linkLabel: `Politique de livraison et de retour${EN_ONLY}`,
         },
       },
@@ -140,7 +140,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Payments and refunds guide",
         },
         fr: {
-          text: "Vous pouvez payer par mobile money : {methods}. Approuvez la demande sur votre propre téléphone. Ne communiquez jamais le code PIN de votre portefeuille à BeautyBOX ni à personne d’autre. Le paiement affiche toujours les moyens disponibles à ce moment-là.",
+          text: "Vous pouvez payer par mobile money : {methods}. Validez la demande sur votre propre téléphone. Ne communiquez jamais votre code PIN mobile money à BeautyBOX ni à personne d’autre. La page de paiement affiche toujours les moyens disponibles à ce moment-là.",
           linkLabel: `Guide des paiements et remboursements${EN_ONLY}`,
         },
       },
@@ -150,7 +150,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Payments and refunds guide",
         },
         fr: {
-          text: "Je ne peux pas confirmer pour le moment quels moyens de paiement mobile money sont disponibles. Le paiement affiche les moyens disponibles à ce moment-là. Ne communiquez jamais le code PIN de votre portefeuille à personne.",
+          text: "Je ne peux pas confirmer pour le moment quels moyens de paiement mobile money sont disponibles. La page de paiement affiche les moyens disponibles à ce moment-là. Ne communiquez jamais votre code PIN mobile money à personne.",
           linkLabel: `Guide des paiements et remboursements${EN_ONLY}`,
         },
       },
@@ -172,11 +172,11 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
     variants: {
       base: {
         en: {
-          text: "For a change-of-mind return, contact BeautyBOX within seven calendar days of delivery. The item must be unused, unopened and in its original packaging. Opened cosmetics and other hygiene-sensitive products are not eligible. For a damaged, incorrect or defective item, keep the item and its packaging and contact support as soon as you notice, with photos if useful. Do not send anything back before you receive return instructions. The Help page lists how to contact support.",
+          text: "For a change-of-mind return, contact BeautyBOX within seven calendar days of delivery. The item must be unused, unopened and in its original packaging, with seals and labels intact. Opened cosmetics and other hygiene-sensitive products cannot be returned for a change of mind. We will explain the return arrangement and any return-delivery cost before you decide whether to go ahead. For a damaged, incorrect or defective item, keep the item and its packaging and contact support as soon as you notice the problem, with photos if useful. Do not send anything back before you receive return instructions. The Help page lists how to contact support.",
           linkLabel: "Delivery and returns policy",
         },
         fr: {
-          text: "Pour un retour par simple changement d’avis, contactez BeautyBOX dans les sept jours calendaires suivant la livraison. L’article doit être inutilisé, non ouvert et dans son emballage d’origine. Les cosmétiques ouverts et les autres produits sensibles du point de vue de l’hygiène ne sont pas admis. Pour un article endommagé, incorrect ou défectueux, conservez l’article et son emballage et contactez le support dès que vous le constatez, avec des photos si possible. N’envoyez rien avant d’avoir reçu les instructions de retour. La page d’aide indique comment joindre le support.",
+          text: "Pour un retour par simple changement d’avis, contactez BeautyBOX dans les sept jours calendaires suivant la livraison. L’article doit être inutilisé, non ouvert et dans son emballage d’origine, avec ses scellés et ses étiquettes intacts. Les cosmétiques ouverts et les autres produits sensibles sur le plan de l’hygiène ne peuvent pas être retournés pour un changement d’avis. Nous vous expliquerons les modalités du retour et les éventuels frais de retour avant que vous décidiez de poursuivre ou non. Pour un article endommagé, incorrect ou défectueux, conservez l’article et son emballage et contactez le service client dès que vous constatez le problème, avec des photos si cela est utile. Ne renvoyez rien avant d’avoir reçu les instructions de retour. La page d’aide indique comment joindre le service client.",
           linkLabel: `Politique de livraison et de retour${EN_ONLY}`,
         },
       },
@@ -194,7 +194,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Open Help",
         },
         fr: {
-          text: "Horaires du support BeautyBOX : {hours}. Ce ne sont ni les horaires d’ouverture de la boutique ni ses horaires d’expédition. Les coordonnées figurent sur la page d’aide.",
+          text: "Horaires du service client de BeautyBOX : {hours}. Ce ne sont ni les horaires d’ouverture de la boutique ni ses horaires d’expédition. Les coordonnées figurent sur la page d’aide.",
           linkLabel: `Ouvrir l’aide${EN_ONLY}`,
         },
       },
@@ -204,7 +204,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Open Help",
         },
         fr: {
-          text: "BeautyBOX n’a pas publié d’horaires de support pour le moment. La page d’aide indique les coordonnées du support lorsqu’elles sont disponibles.",
+          text: "BeautyBOX n’a pas publié d’horaires du service client pour le moment. La page d’aide indique les coordonnées du service client lorsqu’elles sont disponibles.",
           linkLabel: `Ouvrir l’aide${EN_ONLY}`,
         },
       },
@@ -222,7 +222,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Delivery help",
         },
         fr: {
-          text: "Horaires d’expédition : {hours}. Ce sont les heures auxquelles les commandes quittent la boutique. Ce ne sont ni les horaires d’ouverture de la boutique ni ceux du support, et ce n’est pas un délai de livraison.",
+          text: "Horaires d’expédition : {hours}. Ce sont les heures auxquelles les commandes quittent la boutique. Ce ne sont ni les horaires d’ouverture de la boutique ni ceux du service client, et ils n’indiquent pas de délai de livraison.",
           linkLabel: `Aide à la livraison${EN_ONLY}`,
         },
       },
@@ -232,7 +232,7 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
           linkLabel: "Delivery help",
         },
         fr: {
-          text: "BeautyBOX n’a pas publié d’horaires d’expédition pour le moment. La page d’aide indique les conseils de livraison et les coordonnées du support.",
+          text: "BeautyBOX n’a pas publié d’horaires d’expédition pour le moment. La page d’aide indique les conseils de livraison et les coordonnées du service client.",
           linkLabel: `Aide à la livraison${EN_ONLY}`,
         },
       },
@@ -246,11 +246,11 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
     variants: {
       base: {
         en: {
-          text: "BeautyBOX has not published opening hours for the shop, so I can’t say when it is open. Support hours and dispatch hours are different things; ask me for either by name. The Help page has the shop’s address and contact details.",
+          text: "BeautyBOX has not published opening hours for the shop, so I can’t say when it is open. Support hours and dispatch hours are different; you can ask me about either. The Help page has the shop’s address and contact details.",
           linkLabel: "Open Help",
         },
         fr: {
-          text: "BeautyBOX n’a pas publié d’horaires d’ouverture pour la boutique ; je ne peux donc pas dire quand elle est ouverte. Les horaires du support et les horaires d’expédition sont différents : demandez-moi l’un ou l’autre par son nom. La page d’aide indique l’adresse de la boutique et les coordonnées.",
+          text: "BeautyBOX n’a pas publié d’horaires d’ouverture pour la boutique ; je ne peux donc pas dire quand elle est ouverte. Les horaires du service client et les horaires d’expédition sont différents : vous pouvez me demander les uns ou les autres. La page d’aide indique l’adresse de la boutique et ses coordonnées.",
           linkLabel: `Ouvrir l’aide${EN_ONLY}`,
         },
       },
@@ -264,12 +264,12 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
     variants: {
       base: {
         en: {
-          text: "For anything about a specific order, open your private order page, or use order access to reach it again, or contact support through the Help page. I never ask for an order reference or personal details, so please don’t type them here.",
-          linkLabel: "Open order access",
+          text: "For anything about a specific order, open your private order page, use Track your order to find it again, or contact support through the Help page. I never ask for an order reference or personal details, so please don’t type them here.",
+          linkLabel: "Track your order",
         },
         fr: {
-          text: "Pour toute question sur une commande précise, ouvrez votre page de commande privée, utilisez l’accès à la commande pour la retrouver, ou contactez le support depuis la page d’aide. Je ne demande jamais de référence de commande ni de données personnelles : merci de ne pas les saisir ici.",
-          linkLabel: `Accès à la commande${EN_ONLY}`,
+          text: "Pour toute question sur une commande précise, ouvrez votre page de commande privée, utilisez « Track your order » (Suivre votre commande) pour la retrouver, ou contactez le service client depuis la page d’aide. Je ne demande jamais de référence de commande ni de données personnelles : merci de ne pas les saisir ici.",
+          linkLabel: `Suivre votre commande${EN_ONLY}`,
         },
       },
     },
@@ -282,11 +282,11 @@ export const ANSWER_PAIRS: readonly AnswerPair[] = [
     variants: {
       base: {
         en: {
-          text: "I can’t advise on skin conditions, allergies or treatments, and I can’t say that a product treats or cures anything. For that, please speak to a pharmacist or another health professional. I can still show what a product’s own reviewed label information states, such as listed ingredients, when it is available.",
+          text: "I can’t advise on skin conditions, allergies or treatments, and I can’t say that a product treats or cures anything. For that, please speak to a pharmacist or another health professional.",
           linkLabel: "Open Help",
         },
         fr: {
-          text: "Je ne peux pas vous conseiller sur une affection de la peau, une allergie ou un traitement, ni affirmer qu’un produit soigne ou guérit quoi que ce soit. Pour cela, adressez-vous à un pharmacien ou à un autre professionnel de santé. Je peux en revanche vous montrer ce que l’étiquette vérifiée d’un produit indique, par exemple la liste des ingrédients, lorsqu’elle est disponible.",
+          text: "Je ne peux pas vous conseiller sur une affection de la peau, une allergie ou un traitement, ni affirmer qu’un produit soigne ou guérit quoi que ce soit. Pour cela, adressez-vous à un pharmacien ou à un autre professionnel de santé.",
           linkLabel: `Ouvrir l’aide${EN_ONLY}`,
         },
       },
@@ -305,15 +305,15 @@ export const FALLBACK = {
     delivery: { en: "delivery", fr: "la livraison" },
     payment: { en: "payment", fr: "le paiement" },
     returns: { en: "returns", fr: "les retours" },
-    "support-hours": { en: "support hours", fr: "les horaires du support" },
+    "support-hours": { en: "support hours", fr: "les horaires du service client" },
     "dispatch-hours": { en: "dispatch hours", fr: "les horaires d’expédition" },
     "opening-hours": { en: "opening hours", fr: "les horaires d’ouverture" },
     order: { en: "an order", fr: "une commande" },
-    health: { en: "treatments and health advice", fr: "les soins et conseils de santé" },
+    health: { en: "treatments and health advice", fr: "les traitements et les conseils de santé" },
   } satisfies Record<Topic, Record<Locale, string>>,
   text: {
-    en: "I can’t give a reviewed answer about {topic} right now. The current source is linked below, in English. The Help page lists how to contact BeautyBOX support.",
-    fr: "Je ne peux pas vous donner de réponse vérifiée sur {topic} pour le moment. La source à jour est indiquée ci-dessous, en anglais. La page d’aide indique comment joindre le support de BeautyBOX.",
+    en: "I can’t give a reviewed answer about {topic} right now. The link below opens the current page, in English. The Help page lists how to contact BeautyBOX support.",
+    fr: "Je ne peux pas vous donner de réponse vérifiée sur {topic} pour le moment. Le lien ci-dessous ouvre la page à jour, en anglais. La page d’aide indique comment joindre le service client de BeautyBOX.",
   } satisfies Record<Locale, string>,
   sourceLabel: {
     en: "Read the source (English)",

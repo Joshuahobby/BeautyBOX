@@ -19,6 +19,7 @@ import {
   type NezaLocale,
   type NezaMessages,
 } from "@/content/neza/messages";
+import { NEZA_CLAIM_LABELS, NEZA_EXCLUSION_CLAIMS } from "@/content/neza/claims";
 import { toView, type ResultView } from "./view";
 import styles from "./NezaPanel.module.css";
 
@@ -67,6 +68,13 @@ function sendEvent(
   }
 }
 
+/** Reviewed label for a known claim code, else the term as the shopper's search gave it. */
+function claimLabel(code: string, locale: NezaLocale): string {
+  return Object.hasOwn(NEZA_CLAIM_LABELS, code)
+    ? NEZA_CLAIM_LABELS[code as keyof typeof NEZA_CLAIM_LABELS][locale]
+    : code;
+}
+
 function chips(criteria: Criteria, m: NezaMessages, locale: NezaLocale) {
   const out: { key: CriterionKey; label: string }[] = [];
   for (const k of TEXT_FIELDS) {
@@ -91,14 +99,18 @@ function chips(criteria: Criteria, m: NezaMessages, locale: NezaLocale) {
     out.push({
       key: "claims",
       label: criteria.claims
-        .map((claim) => fill(m.chip.claim, { claim }))
+        .map((claim) => fill(m.chip.claim, { claim: claimLabel(claim, locale) }))
         .join(", "),
     });
   if (criteria.exclusions?.length)
     out.push({
       key: "exclusions",
       label: criteria.exclusions
-        .map((claim) => fill(m.chip.without, { claim }))
+        .map((term) =>
+          Object.hasOwn(NEZA_EXCLUSION_CLAIMS, term)
+            ? claimLabel(NEZA_EXCLUSION_CLAIMS[term as keyof typeof NEZA_EXCLUSION_CLAIMS], locale)
+            : fill(m.chip.without, { claim: term }),
+        )
         .join(", "),
     });
   return out;
@@ -169,13 +181,16 @@ export function NezaPanel({
         if (view.code === "NOTICE_CHANGED") router.refresh();
         const n = view.cards.length;
         // One announcement per completed turn: the result count, else the outcome.
+        // A shelf that could not be read, or evidence still missing, is never "no matches".
         setAnnounce(
           view.status !== null
-            ? n === 0
-              ? t.count.zero
-              : n === 1
-                ? t.count.one
-                : fill(t.count.other, { count: n })
+            ? view.status !== "MATCHES"
+              ? t.status[view.status]
+              : n === 0
+                ? t.count.zero
+                : n === 1
+                  ? t.count.one
+                  : fill(t.count.other, { count: n })
             : view.code !== "OK"
               ? t.codes[view.code]
               : view.answers.length
@@ -696,7 +711,7 @@ function ResultBlock({
                   })}
                 </p>
               ) : null}
-              <p lang={a.sourceLocale ?? undefined}>{a.text}</p>
+              <p>{a.text}</p>
               {a.link ? <Link href={a.link.href}>{a.link.label}</Link> : null}
             </article>
           ))}

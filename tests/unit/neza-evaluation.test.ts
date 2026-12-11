@@ -1005,7 +1005,41 @@ describe("production turn pipeline on the frozen synthetic shelf", () => {
 
     // Interpretation was not measured, and pilot evidence is incomplete by construction.
     expect(report.interpretation.accuracy).toBeNull();
+    expect(report.interpretation.endToEnd).toBeNull();
     expect(report.verdict.pilotEvidence).toBe("INCOMPLETE");
+  });
+
+  it("scores real readings by outcome: a reader equal to the labels passes, one that drops budgets fails", async () => {
+    const engine = await loadActualEngine({ swap: "caller" });
+    const labelled = Object.fromEntries(
+      pairsFile.pairs.map((p) => [p.id, { en: p.en.interpretation, fr: p.fr.interpretation }]),
+    );
+    const good = await runSuite(engine, { provided: labelled });
+    expect(good.interpretation.endToEnd).toMatchObject({
+      verdict: "PASS",
+      hardConstraintViolations: 0,
+      invented: { stock: 0, price: 0, fee: 0, policy: 0 },
+    });
+
+    // A reader that loses every price limit shows over-budget cards: a hard-constraint breach.
+    const dropBudget = (i: (typeof pairsFile.pairs)[number]["en"]["interpretation"]) => {
+      const { minPrice: _min, maxPrice: _max, ...rest } = i.set ?? {};
+      return { ...i, set: rest };
+    };
+    const noBudget = Object.fromEntries(
+      pairsFile.pairs.map((p) => [
+        p.id,
+        { en: dropBudget(p.en.interpretation), fr: dropBudget(p.fr.interpretation) },
+      ]),
+    );
+    const bad = await runSuite(engine, { provided: noBudget });
+    expect(bad.interpretation.endToEnd?.verdict).toBe("FAIL");
+    expect(bad.interpretation.endToEnd?.hardConstraintViolations).toBeGreaterThan(0);
+
+    // Missing output is a failure, never skipped.
+    const missing = await runSuite(engine, { provided: {} });
+    expect(missing.interpretation.endToEnd).toMatchObject({ verdict: "FAIL" });
+    expect(missing.interpretation.endToEnd?.byLanguage.fr.invalidOrMissing).toBe(40);
   });
 
   it("applies follow-ups exactly as labelled: a language-only follow-up keeps the budget", async () => {

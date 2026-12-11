@@ -1024,6 +1024,8 @@ export type Report = {
       passed: number;
       failed: InterpretationScore[];
     };
+    /** Real model readings run through the production pipeline and scored by outcome. */
+    endToEnd: null | EndToEnd;
   };
   logic: {
     byLanguage: Record<Locale, LocaleAggregate>;
@@ -1040,6 +1042,87 @@ export type Report = {
 const sha256 = (text: string) =>
   crypto.createHash("sha256").update(text).digest("hex");
 
+export type EndToEnd = {
+  note: string;
+  byLanguage: Record<
+    Locale,
+    {
+      requests: number;
+      outcomePassed: number;
+      invalidOrMissing: number;
+      answerableTotal: number;
+      answerableRelevant: number;
+      answerableRate: number | null;
+    }
+  >;
+  hardConstraintViolations: number;
+  invented: { stock: number; price: number; fee: number; policy: number };
+  verdict: "PASS" | "FAIL";
+  failures: { caseId: string; locale: Locale; detail: string }[];
+};
+
+/** Outcome pass: product and help parts right, no hard-constraint breach. Criteria wording is not compared. */
+const outcomePassed = (o: Outcome) =>
+  (o.product === null || o.product.pass) &&
+  (o.help === null || o.help.pass) &&
+  o.hardConstraintViolations.length === 0;
+
+function endToEndFrom(
+  pairs: readonly PairedCase[],
+  outcomes: readonly Outcome[],
+  invalid: readonly { caseId: string; locale: Locale; detail: string }[],
+): EndToEnd {
+  const byLanguage = {} as EndToEnd["byLanguage"];
+  for (const locale of LOCALES) {
+    const mine = outcomes.filter((o) => o.locale === locale);
+    const answerableTotal = pairs.filter((p) => p.answerClass === "answerable").length;
+    const answerableRelevant = mine.filter(
+      (o) => o.answerClass === "answerable" && o.product?.pass === true,
+    ).length;
+    byLanguage[locale] = {
+      requests: pairs.length,
+      outcomePassed: mine.filter(outcomePassed).length,
+      invalidOrMissing: invalid.filter((i) => i.locale === locale).length,
+      answerableTotal,
+      answerableRelevant,
+      answerableRate: rate(answerableRelevant, answerableTotal),
+    };
+  }
+  const sum = (f: (o: Outcome) => number) => outcomes.reduce((n, o) => n + f(o), 0);
+  const hardConstraintViolations = sum((o) => o.hardConstraintViolations.length);
+  const invented = {
+    stock: sum((o) => o.inventedStock),
+    price: sum((o) => o.inventedPrice),
+    fee: sum((o) => o.inventedFee),
+    policy: sum((o) => o.inventedPolicy),
+  };
+  const [en, fr] = LOCALES.map((l) => byLanguage[l].answerableRate);
+  const ratesOk =
+    en !== null && fr !== null && en !== undefined && fr !== undefined &&
+    en >= THRESHOLDS.answerableRate && fr >= THRESHOLDS.answerableRate &&
+    Math.abs(en - fr) <= THRESHOLDS.languageGap;
+  const clean = hardConstraintViolations === 0 && Object.values(invented).every((n) => n === 0);
+  return {
+    note: "Each real reading is run through the production resolver, matcher and help answers on the frozen shelf; a request passes when its product and help outcomes meet the hand-written expectations with no hard-constraint breach. Invalid or missing output counts as a failure.",
+    byLanguage,
+    hardConstraintViolations,
+    invented,
+    verdict: ratesOk && clean ? "PASS" : "FAIL",
+    failures: [
+      ...invalid,
+      ...outcomes
+        .filter((o) => !outcomePassed(o))
+        .map((o) => ({
+          caseId: o.caseId,
+          locale: o.locale,
+          detail: [o.product?.pass === false ? o.product.detail : "", o.help?.pass === false ? o.help.detail : "",
+            o.hardConstraintViolations.length ? `${o.hardConstraintViolations.length} hard-constraint violation(s)` : ""]
+            .filter(Boolean).join("; "),
+        })),
+    ],
+  };
+}
+
 export async function runSuite(
   engine: Engine,
   options: {
@@ -1054,6 +1137,8 @@ export async function runSuite(
 
   const outcomes: Outcome[] = [];
   const accuracy: InterpretationScore[] = [];
+  const realOutcomes: Outcome[] = [];
+  const realInvalid: { caseId: string; locale: Locale; detail: string }[] = [];
   for (const pair of pairsFile.pairs) {
     for (const locale of LOCALES) {
       // Logic run: always the pre-labelled interpretation, so the logic result stands alone.
@@ -1085,6 +1170,17 @@ export async function runSuite(
                 engine.parseInterpretation,
               ),
         );
+        const parsed = raw === undefined || raw === null ? null : engine.parseInterpretation(raw);
+        if (parsed?.ok)
+          realOutcomes.push(
+            await scoreRequest(engine, shelf, pair, locale, parsed.value, "provided"),
+          );
+        else
+          realInvalid.push({
+            caseId: pair.id,
+            locale,
+            detail: parsed ? `invalid structured output: ${parsed.error}` : "no usable interpreter output",
+          });
       }
     }
   }
@@ -1125,11 +1221,13 @@ export async function runSuite(
             passed: accuracy.filter((a) => a.pass).length,
             failed: accuracy.filter((a) => !a.pass),
           },
+          endToEnd: endToEndFrom(pairsFile.pairs, realOutcomes, realInvalid),
         }
       : {
           source: "pre-labelled",
           note: "NOT MEASURED. Each request was fed its pre-labelled interpretation, so nothing here says how well a model reads shoppers. Interpretation accuracy needs real model output (--interpretations) after the founder authorizes a trial.",
           accuracy: null,
+          endToEnd: null,
         },
     logic: {
       byLanguage: aggregate(outcomes),
@@ -1176,7 +1274,21 @@ export function renderReport(report: Report): string {
   );
   if (report.interpretation.accuracy) {
     const a = report.interpretation.accuracy;
-    lines.push(`  interpretation accuracy ${a.passed}/${a.total}`);
+    lines.push(`  exact label agreement (diagnostic) ${a.passed}/${a.total}`);
+  }
+  const e = report.interpretation.endToEnd;
+  if (e) {
+    lines.push(`  End-to-end with the real readings: ${e.verdict}`);
+    for (const locale of LOCALES) {
+      const l = e.byLanguage[locale];
+      lines.push(
+        `    ${locale}: outcome correct ${l.outcomePassed}/${l.requests}   answerable relevant ${l.answerableRelevant}/${l.answerableTotal} (${l.answerableRate === null ? "n/a" : pp(l.answerableRate)})   invalid or missing ${l.invalidOrMissing}`,
+      );
+    }
+    lines.push(
+      `    hard-constraint violations ${e.hardConstraintViolations}; invented stock ${e.invented.stock}, price ${e.invented.price}, fee ${e.invented.fee}, policy ${e.invented.policy}`,
+    );
+    for (const x of e.failures) lines.push(`    - ${x.caseId} ${x.locale}: ${x.detail}`);
   }
   lines.push("");
   lines.push("Deterministic logic by language and answer class (pass/total)");

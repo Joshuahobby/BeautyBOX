@@ -102,7 +102,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     close: "Close Neza",
     language: "Language",
     languageNames: { en: "English", fr: "Français" },
-    startOver: "Start over",
+    startOver: "Start again",
     guidedHeading: "Choose a topic",
     guided: {
       findProduct: "Find a product",
@@ -111,7 +111,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       returns: "Returns",
       order: "Help with an order",
       supportHours: "Support hours",
-      dispatchHours: "Dispatch times",
+      dispatchHours: "Dispatch hours",
     },
     criteriaHeading: "What you are looking for",
     criteriaEmpty: "No requirements yet. Add one below or ask a question.",
@@ -121,7 +121,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       shade: "Shade",
       size: "Size",
       maxPrice: "Budget (RWF)",
-      ceiling: "Budget rule",
+      ceiling: "Budget limit",
       under: "Less than",
       upTo: "Up to and including",
     },
@@ -154,8 +154,8 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     resultsHeading: "Matches",
     count: {
       zero: "No matching options.",
-      one: "1 matching option.",
-      other: "{count} matching options.",
+      one: "Showing 1 matching option.",
+      other: "Showing {count} matching options.",
     },
     answersHeading: "Shop answers",
     option: "Option: {label}",
@@ -167,7 +167,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       EMPTY:
         "We checked the whole shelf and nothing meets every requirement. Try removing one.",
       MISSING_EVIDENCE:
-        "Some items fit your budget, but their labels do not confirm every requirement. Would you like to see them anyway?",
+        "Some items match your other requirements, but their product details do not confirm every one. Would you like to see them anyway?",
       INCOMPLETE:
         "We could not finish checking the shelf, so this list may be incomplete. Please try again.",
       READ_FAILED:
@@ -178,7 +178,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       CLARIFY:
         "Could you tell us a little more? Choose a requirement above or rephrase your question.",
       GUIDED_FALLBACK:
-        "Neza could not read that question. The choices above still work.",
+        "Neza could not process that question. The choices above still work.",
       DUPLICATE_TURN:
         "That question was already sent. Use the choices above to continue.",
       NOTICE_CHANGED:
@@ -188,7 +188,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       SENSITIVE:
         "For questions about an order or a payment, please use Help. Neza does not handle private details.",
     },
-    translated: "Shown in {language}: the reviewed translation is not available yet.",
+    translated: "The source for this answer is in {language}.",
     helpRoute: "Go to Help",
     helpRouteBody: "Help has delivery, payment and order guidance and the support contact.",
     errors: {
@@ -226,7 +226,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       shade: "Teinte",
       size: "Format",
       maxPrice: "Budget (RWF)",
-      ceiling: "Règle de budget",
+      ceiling: "Limite du budget",
       under: "Moins de",
       upTo: "Jusqu’à (inclus)",
     },
@@ -247,10 +247,10 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     askHeading: "Posez votre question",
     disclosureTitle: "Avant de saisir votre question",
     disclosureBody:
-      "Neza fonctionne comme une assistante simulée locale, à des fins de test. Votre question, la langue choisie et les critères affichés ci-dessus sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
+      "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères affichés ci-dessus sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
     disclosureNoPrivate:
-      "N’indiquez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez l’Aide.",
-    privacyLink: "Politique de confidentialité",
+      "Ne saisissez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez la page d’aide.",
+    privacyLink: "Politique de confidentialité (en anglais)",
     questionLabel: "Votre question",
     questionHint: "Par exemple : une huile pour cheveux à moins de 10 000 RWF.",
     send: "Envoyer la question",
@@ -259,8 +259,8 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     resultsHeading: "Résultats",
     count: {
       zero: "Aucune option ne correspond.",
-      one: "1 option correspond.",
-      other: "{count} options correspondent.",
+      one: "1 option correspondante affichée.",
+      other: "{count} options correspondantes affichées.",
     },
     answersHeading: "Réponses de la boutique",
     option: "Option : {label}",
@@ -272,7 +272,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       EMPTY:
         "Nous avons vérifié tout le rayon et aucun article ne remplit tous les critères. Essayez d’en retirer un.",
       MISSING_EVIDENCE:
-        "Certains articles respectent votre budget, mais leur fiche ne confirme pas tous les critères. Voulez-vous les voir quand même ?",
+        "Certains articles correspondent à vos autres critères, mais leur fiche produit ne les confirme pas tous. Voulez-vous les voir quand même ?",
       INCOMPLETE:
         "Nous n’avons pas pu vérifier tout le rayon : cette liste peut être incomplète. Veuillez réessayer.",
       READ_FAILED:
@@ -283,23 +283,23 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       CLARIFY:
         "Pouvez-vous préciser votre demande ? Choisissez un critère ci-dessus ou reformulez votre question.",
       GUIDED_FALLBACK:
-        "Neza n’a pas pu lire cette question. Les choix ci-dessus restent disponibles.",
+        "Neza n’a pas pu traiter cette question. Les choix ci-dessus restent disponibles.",
       DUPLICATE_TURN:
         "Cette question a déjà été envoyée. Utilisez les choix ci-dessus pour continuer.",
       NOTICE_CHANGED:
-        "L’information sur le traitement de votre question a changé. Veuillez la relire avant d’envoyer.",
+        "L’information sur le traitement de votre question a changé. Veuillez la relire avant d’envoyer votre question.",
       TYPED_LIMIT:
         "Vous avez posé beaucoup de questions en peu de temps. Les choix ci-dessus restent disponibles.",
       SENSITIVE:
-        "Pour une question sur une commande ou un paiement, veuillez utiliser l’Aide. Neza ne traite pas les informations privées.",
+        "Pour une question sur une commande ou un paiement, veuillez utiliser la page d’aide. Neza ne traite pas les informations privées.",
     },
-    translated: "Affiché en {language} : la traduction relue n’est pas encore disponible.",
-    helpRoute: "Aller à l’Aide",
+    translated: "La source de cette réponse est en {language}.",
+    helpRoute: "Aller à la page d’aide (en anglais)",
     helpRouteBody:
-      "L’Aide présente la livraison, le paiement, les commandes et le contact du service client.",
+      "La page d’aide donne des informations sur la livraison, le paiement et les commandes, ainsi que les coordonnées du service client.",
     errors: {
       disabled:
-        "Neza n’est pas disponible pour le moment. La recherche et l’Aide fonctionnent toujours.",
+        "Neza n’est pas disponible pour le moment. La recherche de la boutique et la page d’aide restent disponibles.",
       rateLimited: "Trop de demandes en peu de temps. Veuillez patienter quelques minutes.",
       network:
         "Impossible de joindre BeautyBOX. Vérifiez votre connexion et réessayez.",

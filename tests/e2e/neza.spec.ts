@@ -115,7 +115,8 @@ test.describe.serial("Neza shopping assistant", () => {
     test("a first visit on a phone finds the exact shade, keeps it across close and reopen, and opens it", async ({ page, context }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/shop");
-      expect((await context.cookies()).some((c) => c.name === "bb_guest")).toBe(false);
+      // No "no guest cookie yet" check here: the cart creates the guest session on every shop
+      // page once it hydrates, so that check only raced the cart.
 
       const dialog = await openPanel(page);
       // Neza identifies itself and the processor before any free text can be sent.
@@ -124,7 +125,7 @@ test.describe.serial("Neza shopping assistant", () => {
       await expectNoHorizontalScroll(page);
 
       await searchRosy(page);
-      await expect(dialog.getByText("1 matching option.", { exact: true })).toHaveCount(1);
+      await expect(dialog.getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
       const card = dialog.getByRole("listitem").filter({ hasText: "Option: Rosy" });
       await expect(card).toBeVisible();
       await expect(card.getByText("RWF 12,000")).toBeVisible();
@@ -185,7 +186,7 @@ test.describe.serial("Neza shopping assistant", () => {
       await dialog.getByRole("radio", { name: "Français" }).check();
       await expect(dialog.getByRole("button", { name: "Fermer Neza" })).toBeVisible();
       await searchRosy(page, "fr");
-      await expect(dialog.getByText("1 option correspond.", { exact: true })).toHaveCount(1);
+      await expect(dialog.getByText("1 option correspondante affichée.", { exact: true })).toHaveCount(1);
       await expect(dialog.getByText("Teinte : Rosy", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Moins de 15 000 RWF", { exact: true })).toBeVisible();
 
@@ -200,13 +201,13 @@ test.describe.serial("Neza shopping assistant", () => {
       });
       await dialog.getByRole("button", { name: "Retours" }).click();
       await dialog.getByRole("radio", { name: "English" }).check();
-      await expect(dialog.getByText("1 matching option.", { exact: true })).toHaveCount(1);
+      await expect(dialog.getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
       release();
       await page.waitForTimeout(500);
       await expect(dialog.getByText("Shade: Rosy", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Less than RWF 15,000", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Réponses de la boutique")).toHaveCount(0);
-      await expect(dialog.getByText("1 option correspond.", { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText("1 option correspondante affichée.", { exact: true })).toHaveCount(0);
       await page.unroute("**/api/v1/neza/turn");
 
       // Removing a criterion is an explicit edit: counted, and focus stays in the panel.
@@ -215,7 +216,7 @@ test.describe.serial("Neza shopping assistant", () => {
       expect((await edited).postDataJSON()).toEqual({ event: "CRITERION_EDIT", locale: "en" });
       await expect(dialog.getByText("Shade: Rosy", { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole("heading", { name: "What you are looking for" })).toBeFocused();
-      await dialog.getByRole("button", { name: "Start over" }).click();
+      await dialog.getByRole("button", { name: "Start again" }).click();
       await expect(dialog.getByText("No requirements yet. Add one below or ask a question.")).toBeVisible();
     });
 

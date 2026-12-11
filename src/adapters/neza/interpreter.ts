@@ -2,7 +2,11 @@ import type { Criteria, Interpretation, Locale, Topic } from "@/modules/neza/tur
 
 export type ScreenedTurn = { locale: Locale; question: string; criteria: Criteria };
 export type Usage = { inputUnits: number; outputUnits: number };
-export type InterpreterReply = { interpretation: Interpretation; usage: Usage };
+/**
+ * Candidate edits as returned (validated by the resolver, never trusted here) and the
+ * provider's reported usage, or null when unknown so the ledger keeps the full reservation.
+ */
+export type InterpreterReply = { interpretation: unknown; usage: Usage | null };
 export type Interpreter = (input: ScreenedTurn, signal: AbortSignal) => Promise<InterpreterReply>;
 
 // Fixed synthetic examples exercise the server boundary without sending shopper text anywhere.
