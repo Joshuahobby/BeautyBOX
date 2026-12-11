@@ -82,7 +82,9 @@ Also fixed while verifying:
 
 Local checks: `npm run verify` passed (468 unit tests in 54 files). `tests/e2e/neza.spec.ts` and `shopping-flow-review.spec.ts` passed 45 of 45 with `--repeat-each 3`. `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped). One earlier combined run had a single failure in the Neza sold-out test, which could not be reproduced.
 
-Not run: the full browser suite after these changes, devices, screen reader, 200% zoom and hosted checks.
+After merging `origin/main` at `257cabf`: `npm run verify` passed again, and the full `npx playwright test` passed 173 with 11 skipped and none failed.
+
+Not run: devices, screen reader, 200% zoom and hosted checks.
 
 ## Neza implementation plan (DR-108) - 11 December 2026
 
