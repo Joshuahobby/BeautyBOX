@@ -132,7 +132,6 @@
   min-height: 516px;
   overflow: hidden;
   touch-action: pan-y;
-  transition: background-color 0.6s ease;
   color: #24121a;
 }
 .heroCamp {
@@ -147,32 +146,6 @@
   flex-direction: column;
   justify-content: center;
   gap: 20px;
-}
-.inA {
-  animation: inA 0.5s ease both;
-}
-.inB {
-  animation: inB 0.5s ease both;
-}
-@keyframes inA {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes inB {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 .h1 {
   margin: 0;
@@ -2489,14 +2462,50 @@ a.cardBtn:hover {
     white-space: nowrap;
   }
 }
+/* Motion (animation upgrade, 11 December 2026). Every effect is off under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero {
+    /* DR-066: 0.6 s cross-fade between slides. */
+    transition: background-color 0.6s ease;
+  }
+  .dot > span {
+    transition:
+      width 240ms var(--motion-ease-out),
+      background-color 240ms var(--motion-ease-out);
+  }
+  /* Only the headline and body re-enter on a slide change; the link stays mounted so
+     keyboard focus is never lost. */
+  .enter {
+    animation: heroEnter 420ms var(--motion-ease-out) both;
+  }
+  .heroBody.enter {
+    animation-delay: 60ms;
+  }
+  :is(.heroCta, .promoBtn, .goldBtn, .cardBtn) {
+    transition: transform var(--motion-duration) var(--motion-ease-out);
+  }
+  :is(.heroCta, .promoBtn, .goldBtn, .cardBtn):active:not(:disabled, [aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
+}
+@keyframes heroEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.catCircle, .cardMedia) img {
+    transition: transform 320ms var(--motion-ease-out);
+  }
+  .cats > a:hover .catCircle img,
+  .card:hover .cardMedia img {
+    transform: scale(1.04);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .hero,
   .layer {
     transition: none;
-  }
-  .inA,
-  .inB {
-    animation: none;
   }
 }
 .showMore.xsOnly {

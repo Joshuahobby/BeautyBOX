@@ -191,3 +191,13 @@
   font-weight: 600;
   color: var(--color-success-text);
 }
+
+/* Product photo zoom on hover (animation upgrade, 11 December 2026). */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .mediaImg {
+    transition: transform 320ms var(--motion-ease-out);
+  }
+  .cardLink:hover .mediaImg {
+    transform: scale(1.04);
+  }
+}
