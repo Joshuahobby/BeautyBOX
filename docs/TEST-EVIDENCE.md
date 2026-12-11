@@ -1,5 +1,30 @@
 # Test evidence
 
+## Storefront motion upgrade — 11 December 2026
+
+Source: `origin/main` at `f5e8f7f` plus this change on `t3/website-ui-ux-animation-upgrade`. Before the change, a review of the live homepage at `https://beautyboxmarket.com` (desktop and phone widths) found no horizontal overflow, and Pause worked. It also found that the hero rebuilt its text block, including the shop link, on every slide change, so keyboard focus on the link could be lost. Changes:
+
+- **Hero:** only the headline and body are rebuilt on a slide change. They fade and rise 8 px into place over 420 ms, with the body starting 60 ms later. The shop link stays the same element. The first paint never animates, so the headline (the largest contentful paint) is not delayed.
+- **Slide dots:** the active dot widens smoothly.
+- **Hover:** product photos and category circles zoom to 104 % on hover, on devices with a fine pointer that can hover.
+- **Press:** the hero, promotion, gift and card buttons scale to 97 % while pressed.
+- **Reduced motion:** every new effect is inside `prefers-reduced-motion: no-preference`.
+- **DR-066 kept:** the 0.6 s crossfade and the rule that focus from a mouse click does not pause the slideshow are unchanged.
+- **Design token:** new token `--motion-ease-out` (`cubic-bezier(0.23, 1, 0.32, 1)`) in `tokens.json`, generated into `tokens.css`.
+
+On Node 22.23.1:
+
+- `npm run verify` passed: design tokens, contract, image hashes, typecheck, lint, and 48 unit files with 354 tests.
+- `npx playwright test tests/e2e/marketplace-homepage.spec.ts tests/e2e/storefront-rebuild.spec.ts` passed 19 tests against this branch's own production build.
+- **New test**, "a slide change animates the copy but keeps the shop link and its keyboard focus". It checks four things: no animation on first paint; an animation after a slide change; the same link element still holding focus after a slide change; and no animation under reduced motion.
+- **Excluded run:** an earlier run is not counted. A concurrent test run in the main checkout held port 3100, so Playwright reused that older build.
+
+Not run:
+
+- Integration tests and the other browser specs; CI runs them on the PR.
+- No real-device or screen-reader review.
+- The deployed site was not checked after the change; nothing is merged or deployed.
+
 ## cross-spawn audit fix — 10 December 2026
 
 Source: `origin/main` at `3ee4fbf` plus this change on `fix/cross-spawn-audit`. `npm audit` reported one critical advisory for `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f), all three affecting Windows command spawning. The package reaches the project only through development tools: `eslint`, and `prisma` through `@prisma/dev` → `foreground-child`. `npm audit fix` updated the lockfile only: `cross-spawn` 7.0.6 → 7.1.2, within the range both parents allow, and `minimatch` under `@typescript-eslint/typescript-estree` 11.0.9 → 11.0.12. `package.json` is unchanged.
