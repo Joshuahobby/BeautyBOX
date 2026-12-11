@@ -17,6 +17,7 @@ On Node 22.23.1:
 - `npm run verify` passed: design tokens, contract, image hashes, typecheck, lint, and 48 unit files with 354 tests.
 - `npx playwright test tests/e2e/marketplace-homepage.spec.ts tests/e2e/storefront-rebuild.spec.ts` passed 19 tests against this branch's own production build.
 - **New test**, "a slide change animates the copy but keeps the shop link and its keyboard focus". It checks four things: no animation on first paint; an animation after a slide change; the same link element still holding focus after a slide change; and no animation under reduced motion.
+- **Date-dependent test fixed:** CI run 48781870019 failed one existing test, "homepage shade chooser returns keyboard focus on Escape" (165 passed, 11 skipped). The test depends on the date. On 11 December 2026, Day 11 of the 12 Days of Beauty campaign puts Lip Hue on offer, so the shelf moves it past the eight cards shown on phones. The test now presses the shelf's "Show all" button first. It failed locally before the fix and passed after it. With the fix, `tests/e2e/shopping-flow-review.spec.ts` and `tests/e2e/marketplace-homepage.spec.ts` passed 20 tests.
 - **Excluded run:** an earlier run is not counted. A concurrent test run in the main checkout held port 3100, so Playwright reused that older build.
 
 Not run:
