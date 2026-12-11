@@ -587,7 +587,11 @@ export function NezaPanel({
                 </h3>
                 <div id={ids.disclosure} className={styles.disclosure}>
                   <p className={styles.disclosureTitle}>{m.disclosureTitle}</p>
-                  <p>{m.disclosureBody}</p>
+                  <p>
+                    {disclosureVersion === "openrouter-v1"
+                      ? m.disclosureBodyHosted
+                      : m.disclosureBody}
+                  </p>
                   <p>{m.disclosureNoPrivate}</p>
                   <Link href="/help/privacy">{m.privacyLink}</Link>
                 </div>

@@ -23,9 +23,11 @@
 //   with its own rules (checkCards), not with the matcher's. Hard constraints are verified
 //   against the EXPECTED criteria, not against what the code under test says it did.
 //
-// STILL PENDING (not decided by this script): the bilingual reviewer's sign-off, the paid
-// trial, the physical-device and assistive-technology checks, and privacy inspection of
-// hosting surfaces.
+// RECORDED, NOT DECIDED HERE: the founder checked the French wording and kept it (P1,
+// DR-111). P2 passes only when this script scores real interpreter output (--interpretations)
+// and the end-to-end verdict passes.
+// STILL PENDING: the physical-device and assistive-technology checks, and privacy inspection
+// of hosting surfaces.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -821,7 +823,10 @@ export type Acceptance = {
   requirement: string;
   /** Where the threshold comes from. */
   basis:
-    "plan task 7" | "design: evidence for a pilot decision" | "proposed here";
+    | "plan task 7"
+    | "plan task 7; DR-111"
+    | "design: evidence for a pilot decision"
+    | "proposed here";
   observed: string;
   status: "PASS" | "FAIL" | "PENDING";
 };
@@ -970,12 +975,12 @@ export function acceptanceFor(outcomes: readonly Outcome[]): Acceptance[] {
     },
     {
       id: "P1",
-      basis: "plan task 7",
+      basis: "plan task 7; DR-111",
       requirement:
         "Nominated bilingual reviewer confirms pairs, labels, expectations and the draft answer wording",
       observed:
-        "not done: fixtures were authored by an engineering agent and every answer pair is still a draft",
-      status: "PENDING",
+        "the founder checked the French wording after the AI first pass and kept it (DR-111, 11 December 2026)",
+      status: "PASS",
     },
     {
       id: "P2",
@@ -983,7 +988,7 @@ export function acceptanceFor(outcomes: readonly Outcome[]): Acceptance[] {
       requirement:
         "Interpretation accuracy of a real model on the frozen suite",
       observed:
-        "not measured: needs an approved provider and trial budget (founder decision)",
+        "not measured in this run: score a trial with --interpretations (DR-110, DR-111)",
       status: "PENDING",
     },
     {
@@ -1185,7 +1190,18 @@ export async function runSuite(
     }
   }
 
-  const acceptance = acceptanceFor(outcomes);
+  const endToEnd = provided ? endToEndFrom(pairsFile.pairs, realOutcomes, realInvalid) : null;
+  const acceptance = acceptanceFor(outcomes).map((a) =>
+    a.id === "P2" && endToEnd
+      ? {
+          ...a,
+          observed: LOCALES.map(
+            (l) => `${l} ${endToEnd.byLanguage[l].outcomePassed}/${endToEnd.byLanguage[l].requests}`,
+          ).join(", ") + ` with this run's real readings; end to end ${endToEnd.verdict}`,
+          status: endToEnd.verdict,
+        }
+      : a,
+  );
   const hard = Object.fromEntries(
     CONSTRAINTS.map((c) => [
       c,
@@ -1221,7 +1237,7 @@ export async function runSuite(
             passed: accuracy.filter((a) => a.pass).length,
             failed: accuracy.filter((a) => !a.pass),
           },
-          endToEnd: endToEndFrom(pairsFile.pairs, realOutcomes, realInvalid),
+          endToEnd,
         }
       : {
           source: "pre-labelled",
@@ -1338,7 +1354,7 @@ export function renderReport(report: Report): string {
   lines.push("");
   lines.push(`OFFLINE LOGIC: ${report.verdict.offlineLogic}`);
   lines.push(
-    `PILOT EVIDENCE: ${report.verdict.pilotEvidence} (pending: ${report.pending.join(", ")}; the bilingual human sign-off has not happened)`,
+    `PILOT EVIDENCE: ${report.verdict.pilotEvidence} (pending: ${report.pending.join(", ")}; device, assistive-technology and hosting checks are human work)`,
   );
   return lines.join("\n");
 }

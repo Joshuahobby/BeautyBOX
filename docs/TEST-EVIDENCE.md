@@ -1,5 +1,28 @@
 # Test evidence
 
+## Neza paid model choice on OpenRouter, with a backup model (DR-111) - 11 December 2026
+
+Source: `design/neza-pilot` after `823dc4d`. Only the 80 synthetic requests were sent. Paid calls went only to endpoints that neither train on nor keep the text (`provider.data_collection: "deny"`, `zdr: true`), with reasoning off. The trial runner priced each call before sending it and kept a running total in the gitignored `.neza-trial/spend.json`. The total was USD 0.047 by its estimate; OpenRouter reported USD 0.042 used.
+
+| Model (OpenRouter) | Outcome | End to end (EN / FR) | Latency of replies | Cost per 1,000 questions |
+|---|---|---|---|---|
+| **Claude Haiku 5.5** | 80 OK | **PASS: 40/40, 40/40** | median 1.1 s, p90 1.5 s, max 2.1 s; 80 of 80 within 4 s | about USD 0.14 |
+| **Gemini 3.1 Flash-Lite** (backup) | 80 OK | PASS: 39/40, 39/40 | median 1.6 s, p90 3.0 s, max 17.9 s; 76 of 80 within 4 s | about USD 0.30 |
+| Mistral Small 3.2 | 80 OK | FAIL on the language gap: 40/40, 39/40 | median 2.0 s; 70 of 80 within 4 s | about USD 0.08 |
+| GPT-6 Luna | 25 OK, then rate-limited | not complete | median 1.2 s | about USD 0.10 |
+| Gemini 2.5 Flash-Lite | HTTP 404 | no endpoint meets the data rules | none | none |
+
+- Hard-constraint violations and invented stock, price, fee or policy: 0 in every scored run.
+- Backup behaviour: a live request with `models: ["google/gemini-2.5-flash-lite", "anthropic/claude-haiku-5.5"]` and the same data rules was answered by Haiku in 1.4 s. The first model had no compliant endpoint, so OpenRouter moved to the next one within the same request.
+- Free models are not a fallback for running out of credit: OpenRouter refuses every model, free ones included, when the balance is below zero. Of the free models tested, only Gemma 4 offers endpoints that do not train on prompts, and none that keep nothing.
+- The account showed USD 0 credit and still served these calls. The balance is now below zero.
+
+Code: profile `openrouter-v1` (`src/modules/neza/budget.ts`) reserves at the backup's price: 4,096 input and 512 output tokens, USD 0.00179 a turn. `src/adapters/neza/hosted.ts` picks the interpreter by profile, and a missing `OPENROUTER_API_KEY` gives guided choices only. The panel shows a hosted notice in English and French, and the profile is available in local and test only. In the offline evaluation, P1 now records the founder's French sign-off. P2 passes only when the script scores a real run that passes, as it does for Haiku.
+
+Local checks: `npm run verify` passed (473 unit tests in 55 files), `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped), and `tests/e2e/neza.spec.ts` passed 6 of 6.
+
+Not run: a typed question through the app against the live service (the key is not in any app environment file), devices, screen reader, 200% zoom and hosted checks.
+
 ## Homepage scroll motion — 11 December 2026
 
 Source: `origin/main` at `257cabf` (PR #82) plus this change on `design/scroll-motion`. After PR #82, the founder reported that the homepage still scrolled "like paper". That was accurate: PR #82 added only motion the visitor triggers (slide change, hover, press), and nothing moved on scroll.

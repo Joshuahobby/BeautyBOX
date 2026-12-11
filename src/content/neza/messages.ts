@@ -55,7 +55,10 @@ export type NezaMessages = {
   };
   askHeading: string;
   disclosureTitle: string;
+  /** Notice for the local simulated assistant (synthetic-v1). */
   disclosureBody: string;
+  /** Notice for the hosted interpreter (openrouter-v1, DR-111). */
+  disclosureBodyHosted: string;
   disclosureNoPrivate: string;
   privacyLink: string;
   questionLabel: string;
@@ -143,6 +146,8 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     disclosureTitle: "Before you type",
     disclosureBody:
       "Neza is running as a local simulated assistant for testing. Your question, the language you chose and the requirements shown above are processed on the BeautyBOX server only. Nothing is sent to an outside service.",
+    disclosureBodyHosted:
+      "Neza uses an AI service to read your question. Your question, the language you chose and the requirements shown above are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and shop answers always come from BeautyBOX.",
     disclosureNoPrivate:
       "Do not type phone numbers, order references, payment details or PINs. For an order, use Help.",
     privacyLink: "Privacy notice",
@@ -248,6 +253,8 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     disclosureTitle: "Avant de saisir votre question",
     disclosureBody:
       "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères affichés ci-dessus sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
+    disclosureBodyHosted:
+      "Neza utilise un service d’IA pour lire votre question. Votre question, la langue choisie et les critères affichés ci-dessus sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et les réponses sur la boutique proviennent toujours de BeautyBOX.",
     disclosureNoPrivate:
       "Ne saisissez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez la page d’aide.",
     privacyLink: "Politique de confidentialité (en anglais)",

@@ -15,6 +15,12 @@ export type ChatInterpreterConfig = {
   maxOutputTokens: number;
   /** Send response_format json_object; some providers or models reject it. */
   jsonMode: boolean;
+  /**
+   * Provider-specific request fields, such as OpenRouter's routing rules
+   * ({ provider: { data_collection: "deny", zdr: true } }) or reasoning settings. They can
+   * add to the request but never replace the model, messages, output limit or format.
+   */
+  extraBody?: Record<string, unknown>;
 };
 
 /**
@@ -65,6 +71,7 @@ export function chatInterpreter(config: ChatInterpreterConfig, transport: typeof
   const url = config.baseUrl.replace(/\/+$/, "") + "/chat/completions";
   return async (turn, signal) => {
     const body = {
+      ...config.extraBody,
       model: config.model,
       messages: [
         { role: "system", content: INTERPRETER_INSTRUCTIONS },

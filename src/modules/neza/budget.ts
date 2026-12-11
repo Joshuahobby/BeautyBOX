@@ -47,7 +47,6 @@ export type NezaProfile = {
 /**
  * Local simulated interpreter. It never contacts a provider and costs nothing real; its
  * nominal tariff exists so the ledger is exercised exactly as a paid profile would be.
- * Until the founder approves a processor (plan task 7) it is the only profile.
  */
 export const SYNTHETIC_PROFILE = Object.freeze({
   id: "synthetic-v1",
@@ -64,8 +63,33 @@ export const SYNTHETIC_PROFILE = Object.freeze({
   environments: Object.freeze(["local", "test"]),
 } as const satisfies NezaProfile);
 
+/**
+ * Hosted interpreter through OpenRouter (DR-111): Claude Haiku 5.5, with Gemini 3.1
+ * Flash-Lite as the backup OpenRouter tries in the same request if Haiku fails. Only
+ * endpoints that neither train on nor keep the text are used. The tariff is the backup's
+ * price, the higher of the two, so a reservation covers whichever model answers; settling
+ * at that price over-counts a Haiku reply, never under-counts. OpenRouter charges its fee
+ * when credit is bought, not per call. Prices from openrouter.ai/api/v1/models, 11 December 2026.
+ */
+export const OPENROUTER_PROFILE = Object.freeze({
+  id: "openrouter-v1",
+  processor: "OpenRouter (Anthropic Claude Haiku 5.5; Google Gemini 3.1 Flash-Lite as backup)",
+  model: "anthropic/claude-haiku-5.5",
+  tariffVersion: "openrouter-2026-12-11",
+  disclosureVersion: "openrouter-v1",
+  currency: "USD",
+  maxInputUnits: 4096,
+  maxOutputUnits: 512,
+  fixedMicros: 0,
+  inputMicrosPerMillion: 250_000,
+  outputMicrosPerMillion: 1_500_000,
+  // Customer release is a separate founder decision; until then local and test only.
+  environments: Object.freeze(["local", "test"]),
+} as const satisfies NezaProfile);
+
 const PROFILES: Readonly<Record<string, NezaProfile>> = Object.freeze({
   [SYNTHETIC_PROFILE.id]: SYNTHETIC_PROFILE,
+  [OPENROUTER_PROFILE.id]: OPENROUTER_PROFILE,
 });
 
 /** The approved profile for an ID, or null when unknown. */

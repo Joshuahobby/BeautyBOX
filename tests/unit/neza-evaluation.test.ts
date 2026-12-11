@@ -849,15 +849,16 @@ describe("acceptance thresholds", () => {
     expect(status(batch(20, 20), id)).toBe("PASS");
   });
 
-  it("never reports the human, trial and device checks as passed", () => {
+  it("records the founder's language sign-off and never passes the trial or device checks on its own", () => {
     const pending = acceptanceFor(batch(20, 20)).filter((a) =>
       a.id.startsWith("P"),
     );
     expect(pending.map((a) => [a.id, a.status])).toEqual([
-      ["P1", "PENDING"],
+      ["P1", "PASS"],
       ["P2", "PENDING"],
       ["P3", "PENDING"],
     ]);
+    expect(pending[0]!.observed).toContain("DR-111");
   });
 });
 
@@ -966,9 +967,9 @@ describe("report", () => {
       offlineLogic: "FAIL",
       pilotEvidence: "INCOMPLETE",
     });
-    expect(report.pending).toEqual(["P1", "P2", "P3"]);
+    expect(report.pending).toEqual(["P2", "P3"]);
     expect(renderReport(report)).toMatch(
-      /the bilingual human sign-off has not happened/,
+      /device, assistive-technology and hosting checks are human work/,
     );
   });
 });
@@ -1006,6 +1007,7 @@ describe("production turn pipeline on the frozen synthetic shelf", () => {
     // Interpretation was not measured, and pilot evidence is incomplete by construction.
     expect(report.interpretation.accuracy).toBeNull();
     expect(report.interpretation.endToEnd).toBeNull();
+    expect(report.acceptance.find((a) => a.id === "P2")?.status).toBe("PENDING");
     expect(report.verdict.pilotEvidence).toBe("INCOMPLETE");
   });
 
@@ -1020,6 +1022,7 @@ describe("production turn pipeline on the frozen synthetic shelf", () => {
       hardConstraintViolations: 0,
       invented: { stock: 0, price: 0, fee: 0, policy: 0 },
     });
+    expect(good.acceptance.find((a) => a.id === "P2")?.status).toBe("PASS");
 
     // A reader that loses every price limit shows over-budget cards: a hard-constraint breach.
     const dropBudget = (i: (typeof pairsFile.pairs)[number]["en"]["interpretation"]) => {
@@ -1035,6 +1038,7 @@ describe("production turn pipeline on the frozen synthetic shelf", () => {
     const bad = await runSuite(engine, { provided: noBudget });
     expect(bad.interpretation.endToEnd?.verdict).toBe("FAIL");
     expect(bad.interpretation.endToEnd?.hardConstraintViolations).toBeGreaterThan(0);
+    expect(bad.acceptance.find((a) => a.id === "P2")?.status).toBe("FAIL");
 
     // Missing output is a failure, never skipped.
     const missing = await runSuite(engine, { provided: {} });

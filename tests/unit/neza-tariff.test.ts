@@ -22,9 +22,20 @@ describe("the ledger keys and profile registry", () => {
     expect(maximumMicros(SYNTHETIC_PROFILE)).toBe(60);
     expect(nezaProfile("synthetic-v1")).toBe(SYNTHETIC_PROFILE);
     for (const id of ["", null, undefined, "toString", "__proto__", "gpt-x"]) expect(nezaProfile(id)).toBeNull();
-    expect(selectableProfiles("test")).toEqual(["synthetic-v1"]);
+    expect(selectableProfiles("test")).toEqual(["synthetic-v1", "openrouter-v1"]);
+    expect(selectableProfiles("local")).toEqual(["synthetic-v1", "openrouter-v1"]);
     expect(selectableProfiles("production")).toEqual([]);
     expect(selectableProfiles("staging")).toEqual([]);
+  });
+
+  it("reserves enough for the dearer model in the hosted chain (DR-111)", async () => {
+    const { OPENROUTER_PROFILE, maximumMicros, nezaProfile } = await import("@/modules/neza/budget");
+    expect(nezaProfile("openrouter-v1")).toBe(OPENROUTER_PROFILE);
+    // 4,096 input tokens at USD 0.25 per million plus 512 output tokens at USD 1.50 per million.
+    expect(maximumMicros(OPENROUTER_PROFILE)).toBe(1_024 + 768);
+    // A typical Haiku reply (about 1,140 in, 40 out) settles at the backup's price: an upper bound.
+    expect(usageMicros({ inputUnits: 1_137, outputUnits: 37 }, OPENROUTER_PROFILE)).toBe(285 + 56);
+    expect(usageMicros({ inputUnits: 0, outputUnits: 513 }, OPENROUTER_PROFILE)).toBeNull();
   });
 
   it("uses the UTC month and namespaces turn UUIDs by session", async () => {

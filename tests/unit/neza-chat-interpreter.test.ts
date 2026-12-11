@@ -52,6 +52,24 @@ describe("the chat-completions interpreter adapter", () => {
     });
   });
 
+  it("adds provider routing fields but never lets them replace the request itself", async () => {
+    const transport = vi.fn(async () => reply('{"products":false,"topics":["delivery"],"unresolved":[]}'));
+    const extraBody = {
+      provider: { data_collection: "deny", zdr: true },
+      reasoning: { enabled: false },
+      model: "other/model",
+      messages: [],
+      max_tokens: 99_999,
+      stream: true,
+    };
+    await chatInterpreter({ ...config, extraBody }, transport as unknown as typeof fetch)(turn, AbortSignal.timeout(1000));
+    const body = JSON.parse(String((transport.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(body.provider).toEqual({ data_collection: "deny", zdr: true });
+    expect(body.reasoning).toEqual({ enabled: false });
+    expect(body).toMatchObject({ model: "example/model:free", max_tokens: 400, stream: false, temperature: 0 });
+    expect(body.messages).toHaveLength(2);
+  });
+
   it("omits response_format for providers that do not support JSON mode", async () => {
     const transport = vi.fn(async () => reply('{"products":false,"topics":["delivery"],"unresolved":[]}'));
     await chatInterpreter({ ...config, jsonMode: false }, transport as unknown as typeof fetch)(turn, AbortSignal.timeout(1000));

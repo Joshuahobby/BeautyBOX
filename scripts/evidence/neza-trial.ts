@@ -2,6 +2,7 @@
 //
 //   npx tsx --conditions=react-server scripts/evidence/neza-trial.ts --provider openrouter|nim --list-models
 //   npx tsx --conditions=react-server scripts/evidence/neza-trial.ts --provider openrouter|nim --model <id>
+//   npx tsx --conditions=react-server scripts/evidence/neza-trial.ts --provider openrouter --model <paid id> --max-usd 1 [--reasoning off|low]
 //
 // Sends each of the 80 SYNTHETIC test requests (40 EN/FR pairs in
 // tests/fixtures/neza/paired-requests.json) to a hosted model through the production
@@ -10,9 +11,14 @@
 //
 //   npx tsx --conditions=react-server scripts/evidence/neza-evaluate.ts --interpretations <run>/interpretations.json
 //
-// Spending: the founder capped the trial at USD 5 (DR-110). Only free tiers are used, so
-// the runner refuses any OpenRouter model without the ":free" suffix. NVIDIA's API catalog
-// trial is free. Nothing here can create a charge.
+// Spending: the founder capped the trial at USD 5 (DR-110) and chose OpenRouter as the paid
+// route (DR-111). A paid OpenRouter model needs --max-usd. Before every call the runner
+// prices the worst case (instructions, the request and the full output limit) from
+// OpenRouter's published price list, and stops if it could take the total over the cap.
+// Spending across all paid runs is kept in .neza-trial/spend.json, and no cap above
+// USD 5 is accepted. Paid calls only go to endpoints that neither train on nor keep the
+// text: provider.data_collection "deny" and zdr true. Free models and NVIDIA's trial cost
+// nothing.
 //
 // One dispatch per request: a request that reached the model is never sent again, even if
 // the reply was unusable. A rate-limit refusal (HTTP 429) is a request the provider did not
@@ -38,6 +44,10 @@ const PROVIDERS: Record<Provider, { baseUrl: string; keyVar: string; paceMs: num
 const LOCALES: Locale[] = ["en", "fr"];
 const TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_TOKENS = 1_024;
+/** Worst-case prompt size: the instructions are about 850 tokens and every request is short. */
+const MAX_INPUT_TOKENS = 2_000;
+const TRIAL_CAP_USD = 5;
+const PAID_PACE_MS = 500;
 
 type Pair = { id: string } & Record<Locale, { text: string; priorCriteria: Criteria }>;
 type CallRecord = {
@@ -48,6 +58,8 @@ type CallRecord = {
   latencyMs: number;
   inputTokens: number | null;
   outputTokens: number | null;
+  /** Paid OpenRouter calls only: estimated from the published price, worst case if usage is unknown. */
+  costUsd?: number;
   at: string;
 };
 
@@ -74,10 +86,26 @@ async function listModels(provider: Provider, key: string) {
   console.log(ids.join("\n"));
 }
 
+type Price = { inputUsdPerToken: number; outputUsdPerToken: number };
+
+async function openRouterPrice(model: string): Promise<Price> {
+  const res = await fetch("https://openrouter.ai/api/v1/models", { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`Price list failed with HTTP ${res.status}.`);
+  const body = (await res.json()) as { data: { id: string; pricing?: { prompt?: string; completion?: string } }[] };
+  const found = body.data.find((m) => m.id === model);
+  const input = Number(found?.pricing?.prompt);
+  const output = Number(found?.pricing?.completion);
+  if (!found || !(input >= 0) || !(output >= 0)) throw new Error(`No published price for ${model}.`);
+  return { inputUsdPerToken: input, outputUsdPerToken: output };
+}
+
+const costUsd = (price: Price, input: number, output: number) =>
+  input * price.inputUsdPerToken + output * price.outputUsdPerToken;
+
 async function main(argv: string[]): Promise<number> {
   const provider = arg(argv, "--provider") as Provider | undefined;
   if (!provider || !(provider in PROVIDERS)) {
-    console.error("Usage: --provider openrouter|nim (--list-models | --model <id>) [--out <dir>] [--json-mode off] [--limit <n>]");
+    console.error("Usage: --provider openrouter|nim (--list-models | --model <id>) [--out <dir>] [--json-mode off] [--limit <n>] [--max-usd <n>] [--reasoning off|low|medium]");
     return 2;
   }
   const { baseUrl, keyVar, paceMs } = PROVIDERS[provider];
@@ -95,10 +123,22 @@ async function main(argv: string[]): Promise<number> {
     console.error("--model is required.");
     return 2;
   }
-  if (provider === "openrouter" && !model.endsWith(":free"))
-    throw new Error("Refusing a paid OpenRouter model: the trial uses free models only (DR-110).");
+  const paid = provider === "openrouter" && !model.endsWith(":free");
+  const maxUsd = Number(arg(argv, "--max-usd"));
+  if (paid && !(maxUsd > 0 && maxUsd <= TRIAL_CAP_USD))
+    throw new Error(`A paid OpenRouter model needs --max-usd between 0 and ${TRIAL_CAP_USD} (DR-110, DR-111).`);
+  const price = paid ? await openRouterPrice(model) : null;
+  const worstCaseUsd = price ? costUsd(price, MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS) : 0;
+  const reasoning = arg(argv, "--reasoning");
+  const extraBody: Record<string, unknown> = {
+    ...(paid ? { provider: { data_collection: "deny", zdr: true, sort: "latency" } } : {}),
+    ...(reasoning ? { reasoning: reasoning === "off" ? { enabled: false } : { effort: reasoning, exclude: true } } : {}),
+  };
 
   const root = path.resolve(arg(argv, "--out") ?? ".neza-trial");
+  const spendFile = path.resolve(".neza-trial", "spend.json");
+  fs.mkdirSync(path.dirname(spendFile), { recursive: true });
+  const spend = readJson<{ totalUsd: number; byModel: Record<string, number> }>(spendFile, { totalUsd: 0, byModel: {} });
   const runDir = path.join(root, `${provider}__${model.replace(/[^a-zA-Z0-9.-]+/g, "_")}`);
   fs.mkdirSync(runDir, { recursive: true });
   const interpretationsFile = path.join(runDir, "interpretations.json");
@@ -116,6 +156,7 @@ async function main(argv: string[]): Promise<number> {
   ) as { pairs: Pair[] };
   const interpret = chatInterpreter({
     baseUrl, apiKey: key, model, maxOutputTokens: MAX_OUTPUT_TOKENS, jsonMode: arg(argv, "--json-mode") !== "off",
+    extraBody,
   });
 
   const limit = Number(arg(argv, "--limit") ?? Infinity);
@@ -128,7 +169,11 @@ async function main(argv: string[]): Promise<number> {
         console.log(`Stopped after --limit ${limit}. Run again to continue.`);
         return 0;
       }
-      if (sent > 0) await new Promise((r) => setTimeout(r, paceMs));
+      if (paid && spend.totalUsd + worstCaseUsd > Math.min(maxUsd, TRIAL_CAP_USD)) {
+        console.log(`Stopping: the next call could take spending past USD ${maxUsd} (spent ${spend.totalUsd.toFixed(4)}).`);
+        return 5;
+      }
+      if (sent > 0) await new Promise((r) => setTimeout(r, paid ? PAID_PACE_MS : paceMs));
       const started = Date.now();
       const record: CallRecord = {
         caseId: pair.id, locale, outcome: "OK", latencyMs: 0, inputTokens: null, outputTokens: null,
@@ -155,15 +200,25 @@ async function main(argv: string[]): Promise<number> {
         if (record.outcome !== "RATE_LIMITED") (interpretations[pair.id] ??= {})[locale] = null;
       }
       record.latencyMs = Date.now() - started;
+      if (paid && price && record.outcome !== "RATE_LIMITED") {
+        // Unknown usage counts at the worst case, like the production ledger.
+        const known = record.inputTokens !== null && record.outputTokens !== null;
+        const usd = known ? costUsd(price, record.inputTokens!, record.outputTokens!) : worstCaseUsd;
+        record.costUsd = usd;
+        spend.totalUsd += usd;
+        spend.byModel[model] = (spend.byModel[model] ?? 0) + usd;
+        fs.writeFileSync(spendFile, JSON.stringify(spend, null, 2) + "\n");
+      }
       calls.push(record);
       sent++;
       save();
       console.log(`${pair.id} ${locale} ${record.outcome} ${record.latencyMs} ms`);
-      const unavailable = record.outcome === "TIMEOUT" || record.outcome === "NETWORK_ERROR" ||
-        (record.outcome === "HTTP_ERROR" && (record.httpStatus ?? 0) >= 500);
+      // Timeouts and 5xx mean the model is unavailable; a repeated 4xx means the request
+      // settings are refused (for example no endpoint that meets the data rules).
+      const unavailable = record.outcome === "TIMEOUT" || record.outcome === "NETWORK_ERROR" || record.outcome === "HTTP_ERROR";
       consecutiveFailures = unavailable ? consecutiveFailures + 1 : 0;
       if (consecutiveFailures >= 5) {
-        console.log("Five consecutive provider failures: the model looks unavailable. Stopping.");
+        console.log("Five consecutive provider failures: the model is unavailable or refuses these settings. Stopping.");
         return 4;
       }
       if (record.outcome === "RATE_LIMITED") {
@@ -174,6 +229,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const done = calls.filter((c) => c.outcome !== "RATE_LIMITED").length;
   console.log(`\n${done}/${fixture.pairs.length * LOCALES.length} requests dispatched. Output: ${runDir}`);
+  if (paid) console.log(`Paid trial spending so far: USD ${spend.totalUsd.toFixed(4)} of ${TRIAL_CAP_USD}.`);
   return 0;
 }
 

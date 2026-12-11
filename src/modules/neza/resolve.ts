@@ -1,5 +1,6 @@
 import "server-only";
-import { interpretSynthetic, type Interpreter, type Usage } from "@/adapters/neza/interpreter";
+import { interpreterFor } from "@/adapters/neza/hosted";
+import type { Interpreter, Usage } from "@/adapters/neza/interpreter";
 import { reserve, settle } from "./budget";
 import { answerTopics } from "./help";
 import { findOptions } from "./match";
@@ -36,12 +37,15 @@ export async function resolveTurn(
   input: TurnInput,
   sessionHash: string,
   profile: string | null,
-  interpret: Interpreter = interpretSynthetic,
+  /** Tests only: replaces the profile's interpreter. */
+  override?: Interpreter,
 ): Promise<TurnResult> {
   if (input.kind === "guided") return answer(input, input.interpretation);
   const { locale, question, criteria } = input;
   if (hasSensitiveText(question) || hasSensitiveText(JSON.stringify(criteria))) return fallback({}, "SENSITIVE");
-  if (profile !== "synthetic-v1") return fallback(criteria, "GUIDED_FALLBACK");
+  // No interpreter (unknown profile, or a hosted profile without its key): guided choices.
+  const interpret = profile ? (override ?? interpreterFor(profile)) : null;
+  if (!profile || !interpret) return fallback(criteria, "GUIDED_FALLBACK");
   if (input.disclosureVersion !== profile) return fallback(criteria, "NOTICE_CHANGED");
   const hold = await reserve({ sessionHash, turnId: input.turnId, locale }, profile).catch(() => null);
   if (!hold?.ok) return fallback(criteria, hold?.code === "DUPLICATE_TURN" ? hold.code : "GUIDED_FALLBACK");
