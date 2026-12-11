@@ -132,7 +132,6 @@
   min-height: 516px;
   overflow: hidden;
   touch-action: pan-y;
-  transition: background-color 0.6s ease;
   color: #24121a;
 }
 .heroCamp {
@@ -147,32 +146,6 @@
   flex-direction: column;
   justify-content: center;
   gap: 20px;
-}
-.inA {
-  animation: inA 0.5s ease both;
-}
-.inB {
-  animation: inB 0.5s ease both;
-}
-@keyframes inA {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes inB {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 .h1 {
   margin: 0;
@@ -2489,14 +2462,115 @@ a.cardBtn:hover {
     white-space: nowrap;
   }
 }
+/* Motion (animation upgrade, 11 December 2026). Every effect is off under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero {
+    /* DR-066: 0.6 s cross-fade between slides. */
+    transition: background-color 0.6s ease;
+  }
+  .dot > span {
+    transition:
+      width 240ms var(--motion-ease-out),
+      background-color 240ms var(--motion-ease-out);
+  }
+  /* Only the headline and body re-enter on a slide change; the link stays mounted so
+     keyboard focus is never lost. */
+  .enter {
+    animation: heroEnter 420ms var(--motion-ease-out) both;
+  }
+  .heroBody.enter {
+    animation-delay: 60ms;
+  }
+  :is(.heroCta, .promoBtn, .goldBtn, .cardBtn) {
+    transition: transform var(--motion-duration) var(--motion-ease-out);
+  }
+  :is(.heroCta, .promoBtn, .goldBtn, .cardBtn):active:not(:disabled, [aria-disabled="true"]) {
+    transform: scale(0.97);
+  }
+}
+@keyframes heroEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* Scroll motion (11 December 2026). Driven by the scroll position itself (view timelines),
+   so no script runs and nothing waits on hydration. Browsers without view timelines, and
+   visitors who ask for reduced motion, see every section at rest. Only the from-state is
+   given: once revealed, an element has no translate or opacity left on it. Text never
+   fades and controls never shrink, so contrast and target sizes hold at every scroll
+   position (axe checks the page part-way through a reveal); only photos fade in. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.head, .shelfHead, .dealsBox > *, .giftBand, .giftBlock, .feeBox, .helpBox, .faqIntro, .brandsH, .braidBox),
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .brandGrid, .faqList, .coll, .localGrid) > * {
+      animation: scrollReveal cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+      animation-timeline: view();
+      /* Finishes about 320 px after the element's top enters: in the lower third of the
+         screen, where the eye is while scrolling. */
+      animation-range: entry 0% entry 320px;
+    }
+    /* Cards rise a little further, and each column of a row finishes a little later than
+       the one before, so a row arrives as a short cascade. */
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .brandGrid, .coll, .localGrid) > * {
+      animation-name: scrollRevealCard;
+    }
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .brandGrid, .localGrid) > :nth-child(4n + 2) {
+      animation-range: entry 0% entry 370px;
+    }
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .brandGrid, .localGrid) > :nth-child(4n + 3) {
+      animation-range: entry 0% entry 420px;
+    }
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .brandGrid, .localGrid) > :nth-child(4n) {
+      animation-range: entry 0% entry 470px;
+    }
+    :is(.cats, .shelfGrid, .cardGrid, .grid4, .coll, .localGrid) > * img {
+      animation: scrollFade linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 260px;
+    }
+  }
+}
+@keyframes scrollReveal {
+  from {
+    translate: 0 40px;
+  }
+}
+@keyframes scrollRevealCard {
+  from {
+    translate: 0 56px;
+  }
+}
+@keyframes scrollFade {
+  from {
+    opacity: 0;
+  }
+}
+/* The active hero photo drifts slowly closer for the length of its slide (8 s), from its
+   left edge so the art never moves towards the copy. */
+@media (prefers-reduced-motion: no-preference) {
+  .layer {
+    transform-origin: left center;
+    transition:
+      opacity 0.6s ease,
+      transform 9s linear;
+  }
+  .layer[data-active] {
+    transform: scale(1.06);
+  }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.catCircle, .cardMedia) img {
+    transition: transform 320ms var(--motion-ease-out);
+  }
+  .cats > a:hover .catCircle img,
+  .card:hover .cardMedia img {
+    transform: scale(1.04);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .hero,
   .layer {
     transition: none;
-  }
-  .inA,
-  .inB {
-    animation: none;
   }
 }
 .showMore.xsOnly {

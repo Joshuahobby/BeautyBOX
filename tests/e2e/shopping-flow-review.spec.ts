@@ -212,13 +212,17 @@ test("homepage shade chooser returns keyboard focus on Escape", async ({
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#mk-shelf");
-  // The December campaign moves the day's deal to the end of the shelf, so Lip Hue can fall
-  // outside the eight phone cards in #mk-shelf on its deal day; any visible chooser will do.
-  const choose = page
-    .locator("#main")
-    .getByRole("button", { name: "Choose shade: Lip Hue" })
+  // During a campaign, the day's offer items move to the end of the shelf, past the eight
+  // shown on phones (Lip Hue on 11 December). Show the whole shelf so the date does not matter.
+  await page
+    .locator("#mk-shelf")
+    .getByRole("button", { name: /^Show all \d+ products$/ })
     .filter({ visible: true })
-    .first();
+    .click();
+  const choose = page
+    .locator("#mk-shelf")
+    .getByRole("button", { name: "Choose shade: Lip Hue" })
+    .filter({ visible: true });
   await choose.focus();
   await page.keyboard.press("Enter");
   const shades = page

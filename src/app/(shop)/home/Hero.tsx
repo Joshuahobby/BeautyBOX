@@ -45,6 +45,8 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
     () => false,
   );
   const [index, setIndex] = useState(0);
+  // False until the first slide change, so the first paint (the LCP headline) never animates.
+  const [moved, setMoved] = useState(false);
   const [playing, setPlaying] = useState(true);
   const [userSet, setUserSet] = useState(false);
   const hover = useRef(false);
@@ -59,6 +61,7 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
     const timer = window.setInterval(() => {
       if (hover.current || focus.current || document.hidden) return;
       setIndex((i) => (i + 1) % count);
+      setMoved(true);
     }, SLIDE_MS);
     return () => window.clearInterval(timer);
   }, [isPlaying, count, tick]);
@@ -66,6 +69,7 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
   const go = useCallback(
     (i: number) => {
       setIndex(((i % count) + count) % count);
+      setMoved(true);
       setTick((t) => t + 1);
     },
     [count],
@@ -110,16 +114,20 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
         }}
       >
         <div
-          key={index}
-          className={styles.heroTxt + " " + (index % 2 ? styles.inA : styles.inB)}
+          className={styles.heroTxt}
           aria-live={isPlaying ? "off" : "polite"}
         >
-          <h1 className={styles.h1 + (camp ? " " + styles.h1Camp : "")}>
+          <h1
+            key={"h" + index}
+            className={styles.h1 + (camp ? " " + styles.h1Camp : "") + (moved ? " " + styles.enter : "")}
+          >
             <span>{s.t1}</span>
             <br />
             {s.t2}
           </h1>
-          <p className={styles.heroBody}>{s.body}</p>
+          <p key={"p" + index} className={styles.heroBody + (moved ? " " + styles.enter : "")}>
+            {s.body}
+          </p>
           <Link href={s.href} className={styles.heroCta}>
             {s.cta} <span aria-hidden="true">↗</span>
           </Link>

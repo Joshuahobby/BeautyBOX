@@ -194,6 +194,44 @@ test("the hero does not play on its own when reduced motion is requested", async
   const first = (await heading(page).textContent()) ?? "";
   await page.clock.runFor(16_200);
   await expect(heading(page)).toHaveText(first);
+  // A chosen slide changes without the entrance animation.
+  await hero.getByRole("button", { name: /^Show slide 2:/ }).click();
+  await expect(heading(page)).not.toHaveText(first);
+  expect(await heading(page).evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+});
+
+test("a slide change animates the copy but keeps the shop link and its keyboard focus", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto("/");
+  const hero = page.getByRole("region", { name: "Featured collections" });
+  const animation = () => heading(page).evaluate((e) => getComputedStyle(e).animationName);
+  // The first paint (the largest contentful paint) never animates.
+  expect(await animation()).toBe("none");
+
+  const link = hero.getByRole("link").filter({ visible: true });
+  await link.evaluate((e) => {
+    (window as unknown as { heroLink: Element }).heroLink = e;
+  });
+  const first = (await heading(page).textContent()) ?? "";
+  await hero.getByRole("button", { name: /^Show slide 2:/ }).click();
+  await expect(heading(page)).not.toHaveText(first);
+  expect(await animation()).not.toBe("none");
+
+  // The link is the same element, so focus on it survives a slide change.
+  await link.focus();
+  const href = await link.getAttribute("href");
+  await hero
+    .getByRole("button", { name: /^Show slide 3:/ })
+    .evaluate((b) => (b as HTMLButtonElement).click());
+  await expect(link).not.toHaveAttribute("href", href ?? "");
+  expect(
+    await link.evaluate(
+      (e) =>
+        e === (window as unknown as { heroLink: Element }).heroLink && document.activeElement === e,
+    ),
+  ).toBe(true);
 });
 
 // Satin Sleep Bonnet is on no seeded offer on any date, so its price is fixed (DR-073).

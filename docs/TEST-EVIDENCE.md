@@ -1,5 +1,60 @@
 # Test evidence
 
+## Homepage scroll motion — 11 December 2026
+
+Source: `origin/main` at `257cabf` (PR #82) plus this change on `design/scroll-motion`. After PR #82, the founder reported that the homepage still scrolled "like paper". That was accurate: PR #82 added only motion the visitor triggers (slide change, hover, press), and nothing moved on scroll.
+
+Changes, all in `src/app/(shop)/home/home.module.css`:
+
+- **Section reveal on scroll:** section headings and blocks rise 40 px into place. Card items rise 56 px: categories, shelf, budget rail, bundles, brands, collections and Made in Rwanda. Each column of a row finishes a little later, so a row arrives as a short cascade. Product and category photos fade in.
+- **Scroll-driven:** the reveal uses CSS view timelines (`animation-timeline: view()`) with no script. It finishes in the lower third of the screen.
+- **Fallback:** browsers without view timelines, and reduced motion, show everything at rest.
+- **Hero drift:** the active hero photo zooms slowly to 106 % over its 8-second slide. It zooms from its left edge, so the art never moves towards the copy.
+- **Accessibility constraint found by the axe checks:** text never fades and controls never scale, so contrast and target sizes hold at every scroll position.
+  - A first version faded text, and axe reported `color-contrast` on the category labels that sat part-way through their reveal when the page loaded.
+  - A second version scaled cards to 95 %, and axe reported `target-size` on the offer rail's shade swatches.
+  - Both effects were removed.
+
+Checks:
+
+- In the T3 preview browser (Chromium, 1280 × 800) against a local dev server, a measured shelf card went from risen and transparent to at rest as it entered, and the hero photo's computed transform reached `scale(1.06)`. A scroll recording was saved.
+- On Node 22.23.1, `npm run verify` passed: tokens, contract, images, typecheck, lint, and 354 unit tests.
+- `npx playwright test` with the `marketplace-homepage`, `storefront-rebuild`, `shopping-flow-review`, `layout-a11y`, `storefront-content` and `detail-audit` specs passed 57 tests against this branch's production build. These include axe at 360, 768 and 1440 px and the hero art-clearance check.
+
+Not run:
+
+- The other browser specs and the integration tests; CI runs them.
+- Claude in Chrome and computer use: neither is connected to this session.
+- An Antigravity browser check: the Antigravity quota was reached.
+- Safari and Firefox, which lack or gate view timelines and so show the page at rest.
+- A real device or a screen reader.
+
+## Storefront motion upgrade — 11 December 2026
+
+Source: `origin/main` at `f5e8f7f` plus this change on `t3/website-ui-ux-animation-upgrade`. Before the change, a review of the live homepage at `https://beautyboxmarket.com` (desktop and phone widths) found no horizontal overflow, and Pause worked. It also found that the hero rebuilt its text block, including the shop link, on every slide change, so keyboard focus on the link could be lost. Changes:
+
+- **Hero:** only the headline and body are rebuilt on a slide change. They fade and rise 8 px into place over 420 ms, with the body starting 60 ms later. The shop link stays the same element. The first paint never animates, so the headline (the largest contentful paint) is not delayed.
+- **Slide dots:** the active dot widens smoothly.
+- **Hover:** product photos and category circles zoom to 104 % on hover, on devices with a fine pointer that can hover.
+- **Press:** the hero, promotion, gift and card buttons scale to 97 % while pressed.
+- **Reduced motion:** every new effect is inside `prefers-reduced-motion: no-preference`.
+- **DR-066 kept:** the 0.6 s crossfade and the rule that focus from a mouse click does not pause the slideshow are unchanged.
+- **Design token:** new token `--motion-ease-out` (`cubic-bezier(0.23, 1, 0.32, 1)`) in `tokens.json`, generated into `tokens.css`.
+
+On Node 22.23.1:
+
+- `npm run verify` passed: design tokens, contract, image hashes, typecheck, lint, and 48 unit files with 354 tests.
+- `npx playwright test tests/e2e/marketplace-homepage.spec.ts tests/e2e/storefront-rebuild.spec.ts` passed 19 tests against this branch's own production build.
+- **New test**, "a slide change animates the copy but keeps the shop link and its keyboard focus". It checks four things: no animation on first paint; an animation after a slide change; the same link element still holding focus after a slide change; and no animation under reduced motion.
+- **Date-dependent test fixed:** CI run 48781870019 failed one existing test, "homepage shade chooser returns keyboard focus on Escape" (165 passed, 11 skipped). The test depends on the date. On 11 December 2026, Day 11 of the 12 Days of Beauty campaign puts Lip Hue on offer, so the shelf moves it past the eight cards shown on phones. The test now presses the shelf's "Show all" button first. It failed locally before the fix and passed after it. With the fix, `tests/e2e/shopping-flow-review.spec.ts` and `tests/e2e/marketplace-homepage.spec.ts` passed 20 tests.
+- **Excluded run:** an earlier run is not counted. A concurrent test run in the main checkout held port 3100, so Playwright reused that older build.
+
+Not run:
+
+- Integration tests and the other browser specs; CI runs them on the PR.
+- No real-device or screen-reader review.
+- The deployed site was not checked after the change; nothing is merged or deployed.
+
 ## Neza free-tier interpreter trial and bilingual first pass (DR-110) - 11 December 2026
 
 Source: `design/neza-pilot` after `566aeb8`. Only the 40 synthetic EN/FR request pairs were sent, through `scripts/evidence/neza-trial.ts` and the general instructions in `src/adapters/neza/instructions.ts`. No shopper data was sent and no money was spent. Raw output is in the gitignored `.neza-trial/` folder and is scored with `scripts/evidence/neza-evaluate.ts --interpretations`. The production timeout is 4 s (`src/modules/neza/resolve.ts`).
@@ -22,7 +77,7 @@ Source: `design/neza-pilot` after `566aeb8`. Only the 40 synthetic EN/FR request
 Bilingual first pass (an AI reviewer, not a native speaker): 5 blocking and 13 major findings. All blocking findings and most major ones are fixed in `src/content/neza/messages.ts`, `answers.ts` and the synthetic French requests. A native French speaker still needs to confirm the wording.
 
 Also fixed while verifying:
-- `tests/e2e/shopping-flow-review.spec.ts` "homepage shade chooser…" failed on 11 December. On Day 11 of the campaign Lip Hue is on offer (`season-offers.ts`), so it moves past the eight phone cards in `#mk-shelf`. The test now accepts any visible Lip Hue chooser on the page.
+- `tests/e2e/shopping-flow-review.spec.ts` "homepage shade chooser…" failed on 11 December because Lip Hue is the Day 11 offer (`season-offers.ts`) and moves past the eight phone cards. `main` fixed this separately and its version was kept in the merge.
 - `tests/e2e/neza.spec.ts` checked that there was no guest cookie on first load. That check raced the cart, which creates the guest session on every shop page, so it was removed.
 
 Local checks: `npm run verify` passed (468 unit tests in 54 files). `tests/e2e/neza.spec.ts` and `shopping-flow-review.spec.ts` passed 45 of 45 with `--repeat-each 3`. `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped). One earlier combined run had a single failure in the Neza sold-out test, which could not be reproduced.
@@ -36,6 +91,7 @@ Source commit `4bda0a6` on `design/neza-pilot`, based on `origin/main` at `f5e8f
 ## Neza pilot decisions and design (DR-106 and DR-107) - 11 December 2026
 
 Source commit `f5e8f7f` plus local documentation edits. After `git fetch origin`, `git rev-parse HEAD origin/main` returned the same revision for both. The decision log, next decision number and progress entry were checked with `git diff --check` and a cross-reference check. A design review checked catalog claims, bilingual policy revisions, provider evaluation timing and cost controls. Local document links and decision numbering were verified. Application, model, device and hosted tests were skipped because this change records design only.
+
 
 ## cross-spawn audit fix — 10 December 2026
 
