@@ -1,5 +1,34 @@
 # Test evidence
 
+## Homepage scroll motion — 11 December 2026
+
+Source: `origin/main` at `257cabf` (PR #82) plus this change on `design/scroll-motion`. After PR #82, the founder reported that the homepage still scrolled "like paper". That was accurate: PR #82 added only motion the visitor triggers (slide change, hover, press), and nothing moved on scroll.
+
+Changes, all in `src/app/(shop)/home/home.module.css`:
+
+- **Section reveal on scroll:** section headings and blocks rise 40 px into place. Card items rise 56 px: categories, shelf, budget rail, bundles, brands, collections and Made in Rwanda. Each column of a row finishes a little later, so a row arrives as a short cascade. Product and category photos fade in.
+- **Scroll-driven:** the reveal uses CSS view timelines (`animation-timeline: view()`) with no script. It finishes in the lower third of the screen.
+- **Fallback:** browsers without view timelines, and reduced motion, show everything at rest.
+- **Hero drift:** the active hero photo zooms slowly to 106 % over its 8-second slide. It zooms from its left edge, so the art never moves towards the copy.
+- **Accessibility constraint found by the axe checks:** text never fades and controls never scale, so contrast and target sizes hold at every scroll position.
+  - A first version faded text, and axe reported `color-contrast` on the category labels that sat part-way through their reveal when the page loaded.
+  - A second version scaled cards to 95 %, and axe reported `target-size` on the offer rail's shade swatches.
+  - Both effects were removed.
+
+Checks:
+
+- In the T3 preview browser (Chromium, 1280 × 800) against a local dev server, a measured shelf card went from risen and transparent to at rest as it entered, and the hero photo's computed transform reached `scale(1.06)`. A scroll recording was saved.
+- On Node 22.23.1, `npm run verify` passed: tokens, contract, images, typecheck, lint, and 354 unit tests.
+- `npx playwright test` with the `marketplace-homepage`, `storefront-rebuild`, `shopping-flow-review`, `layout-a11y`, `storefront-content` and `detail-audit` specs passed 57 tests against this branch's production build. These include axe at 360, 768 and 1440 px and the hero art-clearance check.
+
+Not run:
+
+- The other browser specs and the integration tests; CI runs them.
+- Claude in Chrome and computer use: neither is connected to this session.
+- An Antigravity browser check: the Antigravity quota was reached.
+- Safari and Firefox, which lack or gate view timelines and so show the page at rest.
+- A real device or a screen reader.
+
 ## Storefront motion upgrade — 11 December 2026
 
 Source: `origin/main` at `f5e8f7f` plus this change on `t3/website-ui-ux-animation-upgrade`. Before the change, a review of the live homepage at `https://beautyboxmarket.com` (desktop and phone widths) found no horizontal overflow, and Pause worked. It also found that the hero rebuilt its text block, including the shop link, on every slide change, so keyboard focus on the link could be lost. Changes:
