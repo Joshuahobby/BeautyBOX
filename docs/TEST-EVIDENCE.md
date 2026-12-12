@@ -1,5 +1,9 @@
 # Test evidence
 
+## Staging serves the category editor revision — 12 December 2026
+
+`curl -sI https://staging.beautyboxmarket.com` returned HTTP 200 with `X-Beautybox-Revision: 1c386980780810447be83070a8c89aabbdec9919`, the `origin/main` tip (PR #85 merge). That revision contains the product editor category selection work (PR #71, merge `32cdbfe`) and every later merge through PR #85. No other check was run for this entry; the deployed commit's own checks are the ones recorded for each merged PR.
+
 ## Neza as a bottom-right chat (DR-112) - 12 December 2026
 
 Source: `design/neza-chat` from `bbc5871`. The founder found the "Ask Neza" button beside shop search confusing and asked for it at the bottom right, as a supporting agent that is easy to chat with.

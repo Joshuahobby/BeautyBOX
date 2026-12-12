@@ -132,7 +132,7 @@ Staff Orders management ships in PR #73, merged on founder approval on 10 Decemb
 
 Supplier management refresh merged in PR #72 (`998e066`): the directory and settlement sections have clearer guidance, empty states and pagination beyond the first 50 records. Both shop hosts served `998e066` on 9 December 2026. Signed-in hosted checks on 10 December 2026 created, edited and deactivated one verification supplier, which remains as an inactive record; no settlement was recorded. See TEST-EVIDENCE for verification and limits.
 
-The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. Deployment of this revision has not been verified here; see TEST-EVIDENCE.md.
+The product editor category and subcategory selection and product preview merged in PR #71 (`32cdbfe`). The existing category assignment and stock workflows are retained. On 12 December 2026, staging returned HTTP 200 with `X-Beautybox-Revision: 1c386980780810447be83070a8c89aabbdec9919`, a revision that includes this merge; see TEST-EVIDENCE.md.
 
 The product editor and product-page stock workflow merged in PR #67 (`85c1659`). Staff can review, receive and adjust counted stock per saved option (DR-102, CC-37), using the existing preview, audit and reservation safeguards. A product's content must be reviewed before receiving stock. Deployment of the product-stock revision has not been checked in this work. See TEST-EVIDENCE.md.
 
