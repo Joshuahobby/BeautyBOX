@@ -41,16 +41,24 @@ export function ProductExperience({
   product,
   related = [],
   deliveryPromise = null,
+  linkedOptionId = null,
 }: {
   product: PublicProduct;
   related?: PublicProduct[];
   /** Staff → Settings `deliveryPromise`; no speed promise is shown without it. */
   deliveryPromise?: string | null;
+  /** `?option=` from a recommendation link: preselected only while it can be bought. */
+  linkedOptionId?: string | null;
 }) {
   const promise = promiseSentence(deliveryPromise);
-  const single = product.variants.length === 1;
+  const linkedVariant = linkedOptionId
+    ? (product.variants.find((v) => v.id === linkedOptionId) ?? null)
+    : null;
+  const linkedSelectable = linkedVariant?.isAvailable ? linkedVariant : null;
+  const linkedUnavailable = linkedOptionId !== null && !linkedSelectable;
+  const single = product.variants.length === 1 && !linkedUnavailable;
   const [variantId, setVariantId] = useState<string | null>(
-    single ? product.variants[0]!.id : null,
+    linkedSelectable?.id ?? (single ? product.variants[0]!.id : null),
   );
   // Shared with the header's "Deliver to" picker and checkout (DR-093).
   const location = useDeliveryLocation();
@@ -206,8 +214,25 @@ export function ProductExperience({
         </div>
 
         <div className={styles.productInfo}>
+          {linkedUnavailable ? (
+            <Notice
+              tone="warning"
+              role="status"
+              title={messages.product.linkedOptionUnavailableTitle}
+            >
+              <p>
+                {linkedVariant && !single
+                  ? format(messages.product.linkedOptionUnavailableNamed, {
+                      option: variantLabel(linkedVariant.attributes),
+                    })
+                  : messages.product.linkedOptionUnavailableBody}{" "}
+                {available ? messages.product.linkedOptionChooseAnother : ""}
+              </p>
+            </Notice>
+          ) : null}
           {available ? (
             <ProductPurchase
+              requireOptionChoice={linkedUnavailable}
               product={product}
               variantId={variantId}
               onVariantChange={setVariantId}

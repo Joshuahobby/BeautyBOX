@@ -204,3 +204,17 @@ The operation edits a scheduled or live bundle's name, percentage and schedule, 
 ## CC-43 — Re-quote an unpaid order before another staff prompt (v1.2.9, DR-104)
 
 `POST /staff/orders/{orderId}/quote` takes the current order version (`expectedVersion`) and an idempotency key. It recalculates delivery for the order's saved pin and basket, and contacts nobody and requests no money. It requires `orders.payment` (ADMIN, OPERATIONS). It refuses an order that is paid, archived, has an unresolved payment, or whose checkout has expired; a stale version gets 409. The 200 response carries `expectedRevision`, `quoteId`, `totalRwf`, `deliveryRwf` and `validUntil`, the figures for `POST /staff/orders/{orderId}/payment`. A retry with the same key returns the same quote, and the action is audited as `ORDER_REQUOTED`. Before this, a verified payment failure cleared the quote and a staff-created order had no customer browser in which to re-review, so one declined or missed prompt left the order unpayable.
+
+## CC-44 — Neza pilot controls in staff settings (DR-108)
+
+`GET /staff/settings` and `PUT /staff/settings` carry four additional fields: `nezaEnabled` (default `false`), `nezaProfile` (approved interpreter profile or `null` for guided choices only), `nezaCurrency` (billing currency, ISO 4217) and `nezaAllowanceMicros` (allowance per UTC calendar month in millionths of that currency, or `null`). They are always returned. Each is optional on update: an older client that leaves one out keeps the current value, and an explicit `false`, `null` or `0` is applied. The server accepts only profiles approved for the environment (currently the local/test `synthetic-v1` profile, billed nominally in USD; none in production) and refuses a currency different from the profile's. Typed questions additionally require an enabled feature, a matching profile and currency, and room in the month's allowance; any gap keeps Neza on guided choices. Changes create a new audited settings version as before, and checkout publication gates are unchanged. Migration `20261211000000_neza_pilot` adds the columns and the ledger and counter tables.
+
+## CC-45 — Neza turn and event endpoints (DR-108)
+
+Two guest endpoints are added. Both require a same-origin request and a guest session, return `Cache-Control: no-store` and answer `503` while Neza is disabled or outside the local and test environments.
+
+`POST /neza/turn` takes a `NezaTurn`: the locale (`en` or `fr`), the shopper's confirmed criteria and either a guided interpretation or a typed question with a client-generated `turnId` and the `disclosureVersion` of the notice the shopper saw. It returns a `NezaReply`: the effective criteria, an outcome code (`OK`, `CLARIFY`, `GUIDED_FALLBACK`, `DUPLICATE_TURN`, `NOTICE_CHANGED`, `TYPED_LIMIT` or `SENSITIVE`), up to three verified option cards linking to `/products/{slug}?option={variantId}`, and reviewed help answers. Prices and availability come from the shelf, never from the interpreter. Guided turns over the session limit get `429`. Typed turns over their limit get `200` with `TYPED_LIMIT`, so guided choices keep working.
+
+`POST /neza/events` takes only `{ event: "PRODUCT_OPEN" | "CRITERION_EDIT", locale }` and returns `{ accepted: true }`. It increments a daily aggregate counter and stores no text, product, session or shopper identifier. Unknown fields are refused with `422`.
+
+The shapes are generated from the same Zod schemas as the routes (`src/modules/neza/turn.ts`).

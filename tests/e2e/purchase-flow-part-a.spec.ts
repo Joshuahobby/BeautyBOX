@@ -279,6 +279,20 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   await otherCtx.close();
 });
 
+test("a stale option link requires choosing the single remaining option", async ({ page }) => {
+  await page.goto("/products/pure-zen-cleanser?option=removed");
+  await expect(page.getByText("The option you followed is not available now").filter({ visible: true })).toBeVisible();
+  const add = page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true });
+  const buy = page.getByRole("button", { name: "Buy Now", exact: true }).filter({ visible: true });
+  await expect(add).toBeDisabled();
+  await expect(buy).toBeDisabled();
+  const choice = page.getByRole("group", { name: "Quick option choices" }).getByRole("button").filter({ visible: true });
+  await expect(choice).toHaveAttribute("aria-pressed", "false");
+  await choice.click();
+  await expect(add).toBeEnabled();
+  await expect(buy).toBeEnabled();
+});
+
 test("express buy-now adds the chosen item and opens /checkout directly", async ({
   page,
 }) => {

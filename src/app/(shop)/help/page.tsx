@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Mail, MessageCircle, Phone } from "lucide-react";
+import { NezaLauncher } from "@/components/neza/NezaLauncher";
 import { Notice } from "@/components/ui/Notice";
 import { beautybox, helpTopics } from "@/content/beautybox";
 import { messages } from "@/messages";
@@ -32,9 +33,12 @@ export default async function HelpPage() {
               for BeautyBOX orders.
             </p>
           </div>
-          <Link href="/order-access" className={styles.trackPill}>
-            Track an order
-          </Link>
+          <div className={styles.headerActions}>
+            <NezaLauncher placement="help" />
+            <Link href="/order-access" className={styles.trackPill}>
+              Track an order
+            </Link>
+          </div>
         </header>
 
         <FaqAccordion deliveryPromise={settings?.deliveryPromise ?? null} />

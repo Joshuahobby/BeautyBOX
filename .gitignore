@@ -24,3 +24,5 @@ Thumbs.db
 
 .vercel
 .env*
+# Neza interpreter trial output (synthetic requests only)
+.neza-trial/

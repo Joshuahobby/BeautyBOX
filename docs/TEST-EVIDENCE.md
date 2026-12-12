@@ -1,5 +1,53 @@
 # Test evidence
 
+## Neza available on the live site behind its switch, and privacy notice (DR-111) - 12 December 2026
+
+Source: `design/neza-pilot` after `d8d1ed7`. The founder added `OPENROUTER_API_KEY` on Vercel and turned off prompt logging in OpenRouter.
+
+- `/help/privacy` has a new section, "Neza, the shopping assistant". It states:
+  - what a typed question sends (the question, the language and the search requirements);
+  - what is never sent, and that questions with contact details, links, order references or PINs are blocked;
+  - that the question goes through OpenRouter to Anthropic, or to Google as the backup, all set up not to keep it or train on it;
+  - that BeautyBOX keeps only the event, the language and the cost.
+
+  "Who receives it" and "Where it is stored" name the new processors, and the date is now 12 December 2026. No Neza answer depends on the privacy page, so no review fingerprint changed.
+- **Where it can run:**
+  - `openrouter-v1` may run in every environment.
+  - `requireNezaSettings` now checks only the live Neza switch, so the switch is the customer release.
+  - `interpreterFor` refuses a profile that is not approved for the current environment, so the simulated assistant can never answer outside local and test.
+- **Settings save:** a production database (or `APP_ENV=production`) offers only production-approved profiles. The integration test checks that the simulated profile is still refused there and that `openrouter-v1` is accepted.
+- **Still drafts:** every Help answer pair is still marked `draft`. Until a named reviewer and date are recorded, typed shop questions get the localized fallback that links to the English page. Product finding is not affected.
+
+Local checks (the project-local PostgreSQL had stopped and was restarted first):
+- `npm run verify` passed: 474 unit tests in 55 files.
+- `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped).
+- `tests/e2e/neza.spec.ts` and `storefront-content.spec.ts` passed 10 of 10.
+
+Not run: the live site, devices, screen reader and 200% zoom.
+
+## Neza paid model choice on OpenRouter, with a backup model (DR-111) - 11 December 2026
+
+Source: `design/neza-pilot` after `823dc4d`. Only the 80 synthetic requests were sent. Paid calls went only to endpoints that neither train on nor keep the text (`provider.data_collection: "deny"`, `zdr: true`), with reasoning off. The trial runner priced each call before sending it and kept a running total in the gitignored `.neza-trial/spend.json`. The total was USD 0.047 by its estimate; OpenRouter reported USD 0.042 used.
+
+| Model (OpenRouter) | Outcome | End to end (EN / FR) | Latency of replies | Cost per 1,000 questions |
+|---|---|---|---|---|
+| **Claude Haiku 5.5** | 80 OK | **PASS: 40/40, 40/40** | median 1.1 s, p90 1.5 s, max 2.1 s; 80 of 80 within 4 s | about USD 0.14 |
+| **Gemini 3.1 Flash-Lite** (backup) | 80 OK | PASS: 39/40, 39/40 | median 1.6 s, p90 3.0 s, max 17.9 s; 76 of 80 within 4 s | about USD 0.30 |
+| Mistral Small 3.2 | 80 OK | FAIL on the language gap: 40/40, 39/40 | median 2.0 s; 70 of 80 within 4 s | about USD 0.08 |
+| GPT-6 Luna | 25 OK, then rate-limited | not complete | median 1.2 s | about USD 0.10 |
+| Gemini 2.5 Flash-Lite | HTTP 404 | no endpoint meets the data rules | none | none |
+
+- Hard-constraint violations and invented stock, price, fee or policy: 0 in every scored run.
+- Backup behaviour: a live request with `models: ["google/gemini-2.5-flash-lite", "anthropic/claude-haiku-5.5"]` and the same data rules was answered by Haiku in 1.4 s. The first model had no compliant endpoint, so OpenRouter moved to the next one within the same request.
+- Free models are not a fallback for running out of credit: OpenRouter refuses every model, free ones included, when the balance is below zero. Of the free models tested, only Gemma 4 offers endpoints that do not train on prompts, and none that keep nothing.
+- The account showed USD 0 credit and still served these calls. The balance is now below zero.
+
+Code: profile `openrouter-v1` (`src/modules/neza/budget.ts`) reserves at the backup's price: 4,096 input and 512 output tokens, USD 0.00179 a turn. `src/adapters/neza/hosted.ts` picks the interpreter by profile, and a missing `OPENROUTER_API_KEY` gives guided choices only. The panel shows a hosted notice in English and French, and the profile is available in local and test only. In the offline evaluation, P1 now records the founder's French sign-off. P2 passes only when the script scores a real run that passes, as it does for Haiku.
+
+Local checks: `npm run verify` passed (473 unit tests in 55 files), `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped), and `tests/e2e/neza.spec.ts` passed 6 of 6.
+
+Not run: a typed question through the app against the live service (the key is not in any app environment file), devices, screen reader, 200% zoom and hosted checks.
+
 ## Homepage scroll motion — 11 December 2026
 
 Source: `origin/main` at `257cabf` (PR #82) plus this change on `design/scroll-motion`. After PR #82, the founder reported that the homepage still scrolled "like paper". That was accurate: PR #82 added only motion the visitor triggers (slide change, hover, press), and nothing moved on scroll.
@@ -54,6 +102,46 @@ Not run:
 - Integration tests and the other browser specs; CI runs them on the PR.
 - No real-device or screen-reader review.
 - The deployed site was not checked after the change; nothing is merged or deployed.
+
+## Neza free-tier interpreter trial and bilingual first pass (DR-110) - 11 December 2026
+
+Source: `design/neza-pilot` after `566aeb8`. Only the 40 synthetic EN/FR request pairs were sent, through `scripts/evidence/neza-trial.ts` and the general instructions in `src/adapters/neza/instructions.ts`. No shopper data was sent and no money was spent. Raw output is in the gitignored `.neza-trial/` folder and is scored with `scripts/evidence/neza-evaluate.ts --interpretations`. The production timeout is 4 s (`src/modules/neza/resolve.ts`).
+
+| Provider and model | Requests | Outcome | End to end (EN / FR) | Latency of OK replies |
+|---|---|---|---|---|
+| NVIDIA NIM, Nemotron 3 Ultra, first instructions | 80 | 78 OK, 2 invalid | FAIL: 38/40, 37/40; answerable 90% / 85% | median 4.2 s, p90 8.8 s, 34 of 78 within 4 s |
+| NVIDIA NIM, Nemotron 3 Ultra, clarified instructions | 80 | 80 OK | PASS: 39/40, 39/40; answerable 95% / 95% | median 4.5 s, p90 9.0 s, max 20.7 s, 33 of 80 within 4 s |
+| NVIDIA NIM, Mistral Large 4 | 5 | 5 timeouts at 30 s | stopped (unavailable) | none |
+| NVIDIA NIM, GLM 5.3 Flash | 5 | 5 timeouts at 30 s | stopped (unavailable) | none |
+| OpenRouter, Nemotron 3 Ultra (free) | 2 | 2 OK | probe only | 4.4 s, 3.0 s |
+| OpenRouter, Gemma 4 31B and 26B (free) | 1 each | rate limited upstream | not run | none |
+| OpenRouter, Muse Ember 1.1 (free) | 2 | no JSON in reply | dropped | none |
+
+- Hard-constraint violations and invented stock, price, fee or policy: 0 in every scored run. Those parts are fixed by code, not by the model.
+- The first run's failures were general: `claims` sent as a string, and follow-ups that only remove a condition marked `products: false`. The instructions now say that claims are always an array and that changing the current search is a product request. They were not tuned to individual test requests. One case is still wrong after the change: N28, "Drop the fragrance condition", in both languages.
+- Nemotron's N01 EN/FR requests in the first run were sent twice, because the first output folder was cleared by Playwright. The trial output now lives outside `test-results/`.
+- **Conclusion: accuracy is good enough to continue, but speed is not.** With the 4 s timeout, about 6 in 10 typed questions would fall back to the guided form. The free NIM endpoint is for testing only, and is not a production processor.
+
+Bilingual first pass (an AI reviewer, not a native speaker): 5 blocking and 13 major findings. All blocking findings and most major ones are fixed in `src/content/neza/messages.ts`, `answers.ts` and the synthetic French requests. A native French speaker still needs to confirm the wording.
+
+Also fixed while verifying:
+- `tests/e2e/shopping-flow-review.spec.ts` "homepage shade chooser…" failed on 11 December because Lip Hue is the Day 11 offer (`season-offers.ts`) and moves past the eight phone cards. `main` fixed this separately and its version was kept in the merge.
+- `tests/e2e/neza.spec.ts` checked that there was no guest cookie on first load. That check raced the cart, which creates the guest session on every shop page, so it was removed.
+
+Local checks: `npm run verify` passed (468 unit tests in 54 files). `tests/e2e/neza.spec.ts` and `shopping-flow-review.spec.ts` passed 45 of 45 with `--repeat-each 3`. `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped). One earlier combined run had a single failure in the Neza sold-out test, which could not be reproduced.
+
+After merging `origin/main` at `257cabf`: `npm run verify` passed again, and the full `npx playwright test` passed 173 with 11 skipped and none failed.
+
+Not run: devices, screen reader, 200% zoom and hosted checks.
+
+## Neza implementation plan (DR-108) - 11 December 2026
+
+Source commit `4bda0a6` on `design/neza-pilot`, based on `origin/main` at `f5e8f7f`. After `git fetch origin`, `git rev-list --left-right --count HEAD...origin/main` returned one design commit ahead and zero behind. Plan review covered the current catalog and option page, Help hours, versioned settings writers, provider error logging and concurrency boundaries. Local checks validated document links, decision numbering and npm script names. `git diff --cached --check` passed. Application, model, device and hosted tests were skipped because this change is an implementation plan.
+
+## Neza pilot decisions and design (DR-106 and DR-107) - 11 December 2026
+
+Source commit `f5e8f7f` plus local documentation edits. After `git fetch origin`, `git rev-parse HEAD origin/main` returned the same revision for both. The decision log, next decision number and progress entry were checked with `git diff --check` and a cross-reference check. A design review checked catalog claims, bilingual policy revisions, provider evaluation timing and cost controls. Local document links and decision numbering were verified. Application, model, device and hosted tests were skipped because this change records design only.
+
 
 ## cross-spawn audit fix — 10 December 2026
 

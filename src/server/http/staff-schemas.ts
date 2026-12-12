@@ -309,6 +309,11 @@ export const settingsInput = z.strictObject({
   quoteTtlSeconds: z.number().int().min(60).max(3600),
   originApproved: z.boolean(),
   policiesApproved: z.boolean(),
+  // CC-44: the Neza pilot. Each field is optional; when left out, the current value is kept.
+  nezaEnabled: z.boolean().optional(),
+  nezaProfile: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,62}$/).nullable().optional(),
+  nezaCurrency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter currency code").nullable().optional(),
+  nezaAllowanceMicros: nonNegative.nullable().optional(),
 });
 
 export const settingsUpdateInput = z.strictObject({

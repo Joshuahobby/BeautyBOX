@@ -87,6 +87,9 @@ const schema = z
       z.string().regex(/^[A-Za-z0-9]{1,11}$/),
     ),
     DEMO_CATALOG_VISIBLE: bool,
+    // Neza's hosted interpreter (DR-111). Without it the openrouter-v1 profile offers
+    // guided choices only. Use a key with its own spending limit in OpenRouter.
+    OPENROUTER_API_KEY: unsetIfEmpty(z.string().min(20)),
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
     // TLS to the database: "off" only on this machine; "verify" checks the server certificate
     // against DATABASE_SSL_CA (the Supabase project's CA, one line with literal \n).

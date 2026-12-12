@@ -1,6 +1,6 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
-import { db } from "@/server/db";
+import { db, transaction, type Db, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { toRwf } from "@/modules/shared/money";
 import { DomainError } from "@/modules/shared/errors";
@@ -71,11 +71,11 @@ export type ProductQuery = {
 
 export const DEFAULT_PAGE_SIZE = 24;
 
-export async function stockScope(): Promise<StockScope> {
-  const settings = await currentSettings();
+export async function stockScope(client: Db | Tx = db(), at = now()): Promise<StockScope> {
+  const settings = await currentSettings(client);
   return {
     locationId: settings.activeLocationId,
-    todayKigali: kigaliToday(now()),
+    todayKigali: kigaliToday(at),
   };
 }
 
@@ -150,6 +150,16 @@ export function searchTermsForQuery(rawQuery: string): string[] {
   return [...terms];
 }
 
+/** Any search term in the product title, brand, category or parent category (aliases p, c, pc). */
+function termsCondition(terms: readonly string[]): Prisma.Sql {
+  const clauses = terms.map((term) => {
+    const pattern = `%${escapeLike(term)}%`;
+    return Prisma.sql`(lower(p.title) LIKE ${pattern} OR lower(p.brand) LIKE ${pattern} OR lower(c.title) LIKE ${pattern}
+      OR lower(coalesce(pc.title, '')) LIKE ${pattern})`;
+  });
+  return Prisma.sql`(${Prisma.join(clauses, " OR ")})`;
+}
+
 export async function listProducts(query: ProductQuery): Promise<{
   items: PublicProduct[];
   nextCursor: string | null;
@@ -171,14 +181,7 @@ export async function listProducts(query: ProductQuery): Promise<{
          AND unsupported.parcel_class <> 'STANDARD'
     )`);
   }
-  if (terms.length > 0) {
-    const clauses = terms.map((term) => {
-      const pattern = `%${escapeLike(term)}%`;
-      return Prisma.sql`(lower(p.title) LIKE ${pattern} OR lower(p.brand) LIKE ${pattern} OR lower(c.title) LIKE ${pattern}
-      OR lower(coalesce(pc.title, '')) LIKE ${pattern})`;
-    });
-    where.push(Prisma.sql`(${Prisma.join(clauses, " OR ")})`);
-  }
+  if (terms.length > 0) where.push(termsCondition(terms));
   if (query.category) {
     where.push(
       Prisma.sql`(c.slug = ${query.category} OR pc.slug = ${query.category})`,
@@ -257,9 +260,10 @@ export async function getProductBySlug(
 async function availabilityByVariant(
   variantIds: string[],
   scope: StockScope,
+  client: Db | Tx = db(),
 ): Promise<Map<string, number>> {
   if (variantIds.length === 0) return new Map();
-  const rows = await db().$queryRaw<
+  const rows = await client.$queryRaw<
     { variant_id: string; available: bigint }[]
   >`
     SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
@@ -282,8 +286,28 @@ async function loadProducts(
   ids: string[],
   scope: StockScope,
 ): Promise<PublicProduct[]> {
+  return (await loadProductRecords(db(), ids, scope)).map((r) => r.product);
+}
+
+/**
+ * A public product plus the record versions that reviewed evidence binds to. The versions
+ * stay internal: the public catalog response is only `product`.
+ */
+export type ShelfRecord = {
+  product: PublicProduct;
+  version: number;
+  contentVersion: number;
+  variantVersions: Readonly<Record<string, number>>;
+};
+
+async function loadProductRecords(
+  client: Db | Tx,
+  ids: string[],
+  scope: StockScope,
+  at = now(),
+): Promise<ShelfRecord[]> {
   if (ids.length === 0) return [];
-  const products = await db().product.findMany({
+  const products = await client.product.findMany({
     where: { id: { in: ids } },
     include: {
       category: true,
@@ -300,54 +324,129 @@ async function loadProducts(
   const available = await availabilityByVariant(
     products.flatMap((p) => p.variants.map((v) => v.id)),
     scope,
+    client,
   );
-  const offers = await liveOffers(db(), products.map((p) => p.id), now());
+  const offers = await liveOffers(
+    client,
+    products.map((p) => p.id),
+    at,
+  );
   const byId = new Map(products.map((p) => [p.id, p]));
   return ids
     .map((id) => byId.get(id))
     .filter((p): p is NonNullable<typeof p> => Boolean(p))
     .map((p) => ({
-      id: p.id,
-      slug: p.slug,
-      title: p.title,
-      brand: p.brand,
-      categorySlug: p.category.slug,
-      categoryTitle: p.category.title,
-      description: p.description,
-      packSize: p.packSize,
-      optionLabel:
-        p.optionLabel ??
-        (p.variants.some((v) =>
-          Object.keys((v.attributes as Record<string, string>) ?? {}).some(
-            (k) => k.toLowerCase() === "shade",
-          ),
-        )
-          ? "Shade"
-          : null),
-      isDemo: p.dataOrigin !== "VERIFIED",
-      images: p.media
-        .filter((m) => !m.variantId)
-        .map((m) => ({ url: mediaUrl(m.storageKey), alt: m.alt.trim() || p.title })),
-      offer: (() => {
-        const o = offers.get(p.id);
-        return o ? { percentOff: o.percentOff, campaign: o.campaign, endsAt: o.endsAt.toISOString() } : null;
-      })(),
-      variants: p.variants.map((v) => {
-        const media = p.media.find((m) => m.variantId === v.id);
-        const regular = toRwf(v.priceRwf);
-        const o = offers.get(p.id);
-        const price = o ? offerUnitPrice(regular, o.percentOff) : regular;
-        return {
-          id: v.id,
-          sku: v.sku,
-          attributes: v.attributes as Record<string, string>,
-          priceRwf: price,
-          regularPriceRwf: price < regular ? regular : null,
-          isAvailable: (available.get(v.id) ?? 0) > 0,
-          imageUrl: media ? mediaUrl(media.storageKey) : null,
-        };
-      }),
+      version: p.version,
+      contentVersion: p.contentVersion,
+      variantVersions: Object.fromEntries(
+        p.variants.map((v) => [v.id, v.version]),
+      ),
+      product: {
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        brand: p.brand,
+        categorySlug: p.category.slug,
+        categoryTitle: p.category.title,
+        description: p.description,
+        packSize: p.packSize,
+        optionLabel:
+          p.optionLabel ??
+          (p.variants.some((v) =>
+            Object.keys((v.attributes as Record<string, string>) ?? {}).some(
+              (k) => k.toLowerCase() === "shade",
+            ),
+          )
+            ? "Shade"
+            : null),
+        isDemo: p.dataOrigin !== "VERIFIED",
+        images: p.media
+          .filter((m) => !m.variantId)
+          .map((m) => ({
+            url: mediaUrl(m.storageKey),
+            alt: m.alt.trim() || p.title,
+          })),
+        offer: (() => {
+          const o = offers.get(p.id);
+          return o
+            ? {
+                percentOff: o.percentOff,
+                campaign: o.campaign,
+                endsAt: o.endsAt.toISOString(),
+              }
+            : null;
+        })(),
+        variants: p.variants.map((v) => {
+          const media = p.media.find((m) => m.variantId === v.id);
+          const regular = toRwf(v.priceRwf);
+          const o = offers.get(p.id);
+          const price = o ? offerUnitPrice(regular, o.percentOff) : regular;
+          return {
+            id: v.id,
+            sku: v.sku,
+            attributes: v.attributes as Record<string, string>,
+            priceRwf: price,
+            regularPriceRwf: price < regular ? regular : null,
+            isAvailable: (available.get(v.id) ?? 0) > 0,
+            imageUrl: media ? mediaUrl(media.storageKey) : null,
+          };
+        }),
+      },
     }));
+}
+
+export type ShelfPage = { records: ShelfRecord[]; nextAfter: string | null };
+export type ShelfPageReader = (input: {
+  terms: readonly string[];
+  after: string | null;
+  limit: number;
+}) => Promise<ShelfPage>;
+
+/**
+ * Internal (Neza, task 2): read the publicly visible shelf page by page inside one
+ * read-only REPEATABLE READ snapshot, so a walk to the last page sees one consistent
+ * shelf. Pages are keyed by product ID. Products without an active option are skipped,
+ * as in `listProducts`. Prices are the live offer prices at the snapshot time.
+ */
+export async function readShelfSnapshot<T>(
+  fn: (readPage: ShelfPageReader) => Promise<T>,
+  options: { timeoutMs?: number } = {},
+): Promise<T> {
+  return transaction(
+    async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      const at = now();
+      const scope = await stockScope(tx, at);
+      const readPage: ShelfPageReader = async ({ terms, after, limit }) => {
+        const size = Math.min(Math.max(Math.trunc(limit), 1), 100);
+        const where: Prisma.Sql[] = [
+          visibleProductCondition("p"),
+          Prisma.sql`EXISTS (SELECT 1 FROM commerce.variants v WHERE v.product_id = p.id AND v.is_active)`,
+        ];
+        if (terms.length > 0) where.push(termsCondition(terms));
+        if (after) where.push(Prisma.sql`p.id > ${after}::uuid`);
+        const rows = await tx.$queryRaw<{ id: string }[]>`
+          SELECT p.id
+            FROM commerce.products p
+            JOIN commerce.categories c ON c.id = p.category_id
+            LEFT JOIN commerce.categories pc ON pc.id = c.parent_id
+           WHERE ${Prisma.join(where, " AND ")}
+           ORDER BY p.id ASC
+           LIMIT ${size + 1}`;
+        const ids = rows.slice(0, size).map((r) => r.id);
+        return {
+          records: await loadProductRecords(tx, ids, scope, at),
+          nextAfter: rows.length > size ? ids[ids.length - 1]! : null,
+        };
+      };
+      return fn(readPage);
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      attempts: 1,
+      timeoutMs: options.timeoutMs ?? 10_000,
+    },
+  );
 }
 
 export async function listCategories(): Promise<PublicCategory[]> {

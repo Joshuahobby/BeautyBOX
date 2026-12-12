@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const env = vi.hoisted(() => ({ key: undefined as string | undefined, appEnv: "test" }));
+vi.mock("@/server/env", () => ({ serverEnv: () => ({ APP_ENV: env.appEnv, OPENROUTER_API_KEY: env.key }) }));
+
+import { canInterpret, interpreterFor, OPENROUTER_MODELS } from "@/adapters/neza/hosted";
+import { interpretSynthetic } from "@/adapters/neza/interpreter";
+
+const turn = { locale: "en" as const, question: "A hair oil under 10,000 RWF.", criteria: {} };
+
+afterEach(() => {
+  env.key = undefined;
+  env.appEnv = "test";
+  vi.unstubAllGlobals();
+});
+
+describe("choosing the interpreter for a settings profile (DR-111)", () => {
+  it("keeps the local simulated assistant and refuses unknown profiles", () => {
+    expect(interpreterFor("synthetic-v1")).toBe(interpretSynthetic);
+    for (const id of [null, "", "gpt-x", "toString"]) expect(interpreterFor(id)).toBeNull();
+  });
+
+  it("never offers the simulated assistant in staging or production, where the hosted one may run", () => {
+    env.key = "sk-or-synthetic-key-for-tests-only";
+    for (const appEnv of ["staging", "production"]) {
+      env.appEnv = appEnv;
+      expect(interpreterFor("synthetic-v1")).toBeNull();
+      expect(canInterpret("openrouter-v1")).toBe(true);
+    }
+  });
+
+  it("offers guided choices only when the hosted profile has no key", () => {
+    expect(interpreterFor("openrouter-v1")).toBeNull();
+    expect(canInterpret("openrouter-v1")).toBe(false);
+  });
+
+  it("sends one OpenRouter request with the backup model and the no-training, no-retention rules", async () => {
+    env.key = "sk-or-synthetic-key-for-tests-only";
+    const fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          model: "google/gemini-3.1-flash-lite",
+          choices: [{ message: { content: '{"products":true,"topics":[],"unresolved":[],"set":{"type":"hair oil"}}' } }],
+          usage: { prompt_tokens: 1140, completion_tokens: 40 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const interpret = interpreterFor("openrouter-v1");
+    expect(interpret).not.toBeNull();
+    // The adapter binds fetch when the interpreter is built, so build it after stubbing.
+    const reply = await interpret!(turn, AbortSignal.timeout(1000));
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect((init.headers as Record<string, string>).authorization).toBe("Bearer sk-or-synthetic-key-for-tests-only");
+    const body = JSON.parse(String(init.body));
+    expect(body.model).toBe("anthropic/claude-haiku-5.5");
+    expect(body.models).toEqual([...OPENROUTER_MODELS]);
+    expect(body.models).toHaveLength(2);
+    expect(body.provider).toEqual({ data_collection: "deny", zdr: true, sort: "latency" });
+    expect(body.reasoning).toEqual({ enabled: false });
+    expect(body.max_tokens).toBe(512);
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(reply.usage).toEqual({ inputUnits: 1140, outputUnits: 40 });
+  });
+});

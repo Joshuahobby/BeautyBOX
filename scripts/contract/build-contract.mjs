@@ -123,6 +123,34 @@ schemas.Settings.properties.notificationsEnabled = {
   description:
     "CC-24: send customer order messages (e-mail, or SMS when e-mail is off). Optional on update; left out, the current value is kept.",
 };
+// CC-44 (DR-108): the Neza pilot controls in staff settings. Always returned; each is
+// optional on update, where leaving it out keeps the current value (older clients).
+Object.assign(schemas.Settings.properties, {
+  nezaEnabled: {
+    type: "boolean",
+    description:
+      "CC-44: show the Neza shopping assistant and accept its requests. Off by default. Optional on update; left out, the current value is kept.",
+  },
+  nezaProfile: {
+    type: ["string", "null"],
+    pattern: "^[a-z0-9][a-z0-9.-]{0,62}$",
+    description:
+      "CC-44: approved interpreter profile binding processor, model, price schedule and notice revision; null means guided choices only. Only profiles approved for the environment are accepted. Optional on update; left out, the current value is kept.",
+  },
+  nezaCurrency: {
+    type: ["string", "null"],
+    pattern: "^[A-Z]{3}$",
+    description:
+      "CC-44: billing currency of the monthly allowance; must match the profile's billing currency or typed questions stay off. Optional on update; left out, the current value is kept.",
+  },
+  nezaAllowanceMicros: {
+    type: ["integer", "null"],
+    minimum: 0,
+    maximum: 9007199254740991,
+    description:
+      "CC-44: interpreter allowance per UTC calendar month, in millionths of the billing currency. Null or 0 stops typed questions; guided choices keep working. Optional on update; left out, the current value is kept.",
+  },
+});
 schemas.Settings.properties.publicationBlocks.description =
   "Server-computed reasons public checkout must stay closed. CUSTOMER_MESSAGES_DISABLED means the Customer messages switch is off, independently of the e-mail provider.";
 // CC-26: bulk publication actions for staff catalog (archive / publish many products at once).
@@ -986,6 +1014,36 @@ contract.info.description +=
   "\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation." +
   "\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged." +
   "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
+contract.info.description +=
+  "\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).";
+// CC-45. Generate the public turn shapes from the same strict schemas as the routes.
+const { tsImport } = await import("tsx/esm/api");
+const { z } = await import("zod");
+const neza = await tsImport("../../src/modules/neza/turn.ts", import.meta.url);
+for (const [name, schema] of Object.entries({
+  NezaTurn: neza.turnInputSchema, NezaReply: neza.turnResultSchema, NezaEvent: neza.eventInputSchema,
+})) {
+  const { $schema: _dialect, ...shape } = z.toJSONSchema(schema);
+  schemas[name] = shape;
+}
+for (const [route, operationId, requestName, reply] of [
+  ["/neza/turn", "resolveNezaTurn", "NezaTurn", { $ref: "#/components/schemas/NezaReply" }],
+  ["/neza/events", "countNezaEvent", "NezaEvent", { type: "object", additionalProperties: false, required: ["accepted"], properties: { accepted: { const: true } } }],
+]) {
+  contract.paths[route] = { post: {
+    operationId,
+    summary: route.endsWith("turn") ? "Resolve a local Neza shopping or help request" : "Count a local Neza interaction",
+    security: [{ GuestSession: [] }],
+    requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/" + requestName } } } },
+    responses: {
+      "200": { description: "Resolved", content: { "application/json": { schema: reply } } },
+      ...Object.fromEntries([400, 401, 403, 422, 429, 503].map(status => [status, {
+        description: "Request unavailable or rejected", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+      }])),
+    },
+  } };
+}
+contract.info.description += "\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.";
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

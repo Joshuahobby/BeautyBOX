@@ -13,12 +13,37 @@ import styles from "@/components/staff/Staff.module.css";
 const num = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN);
 const dec = (v: string) => (v.trim() === "" ? NaN : Number(v.trim()));
 
+/** Micros (1e-6) <-> a decimal amount in the billing currency, without floating point. */
+function microsToAmount(micros: number | null): string {
+  if (micros === null) return "";
+  const whole = Math.floor(micros / 1_000_000);
+  const frac = String(micros % 1_000_000).padStart(6, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+function amountToMicros(v: string): number | null {
+  const t = v.trim();
+  if (t === "") return null;
+  const m = /^(\d{1,9})(?:\.(\d{1,6}))?$/.exec(t);
+  if (!m) return NaN;
+  return Number(m[1]) * 1_000_000 + Number((m[2] ?? "").padEnd(6, "0"));
+}
+
+export type NezaProfileOption = { id: string; processor: string; currency: string };
+
 /** Fee preview with the exact server tariff function. */
 function previewFee(base: number, includedMetres: number, perKm: number, rounding: number, km: number) {
   return deliveryFeeRwf(km * 1000, { baseRwf: base, includedMetres, extraRwfPerKm: perKm, roundingRwf: rounding });
 }
 
-export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; canEdit: boolean }) {
+export function SettingsEditor({
+  settings,
+  canEdit,
+  nezaProfiles = [],
+}: {
+  settings: SettingsView;
+  canEdit: boolean;
+  nezaProfiles?: NezaProfileOption[];
+}) {
   const router = useRouter();
   const t = settings.tariff;
   const [f, setF] = useState({
@@ -43,6 +68,9 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
     checkoutEnabled: settings.checkoutEnabled,
     livePaymentsEnabled: settings.livePaymentsEnabled,
     notificationsEnabled: settings.notificationsEnabled ?? false,
+    nezaEnabled: settings.nezaEnabled ?? false,
+    nezaProfile: settings.nezaProfile ?? "",
+    nezaAllowance: microsToAmount(settings.nezaAllowanceMicros ?? null),
     reason: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -68,6 +96,8 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
     if (!Number.isFinite(num(f.maxItems)) || num(f.maxItems) < 1) e.maxItems = "Enter a whole number of items.";
     if (f.maxWeightGrams && !Number.isFinite(num(f.maxWeightGrams))) e.maxWeightGrams = "Enter grams as a whole number.";
     if (!Number.isFinite(num(f.quoteTtlSeconds))) e.quoteTtlSeconds = "Enter seconds (60-3600).";
+    const allowance = amountToMicros(f.nezaAllowance);
+    if (Number.isNaN(allowance)) e.nezaAllowanceMicros = "Enter an amount such as 25 or 12.50 (up to 6 decimals).";
     if (!f.reason.trim()) e.reason = "Give a reason for the change.";
     setErrors(e);
     if (Object.keys(e).length) return null;
@@ -83,6 +113,11 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
       checkoutEnabled: f.checkoutEnabled,
       livePaymentsEnabled: f.livePaymentsEnabled,
       notificationsEnabled: f.notificationsEnabled,
+      nezaEnabled: f.nezaEnabled,
+      nezaProfile: f.nezaProfile || null,
+      // The billing currency always follows the selected profile.
+      nezaCurrency: f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? settings.nezaCurrency ?? null) : null,
+      nezaAllowanceMicros: allowance,
       parcelLimits: { maxItems: num(f.maxItems), maxWeightGrams: f.maxWeightGrams ? num(f.maxWeightGrams) : null, allowedClasses: ["STANDARD"] },
       quoteTtlSeconds: num(f.quoteTtlSeconds),
       originApproved: f.originApproved,
@@ -116,7 +151,17 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
     }
   }
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled", label: string) => (
+  // The stored profile stays selectable even if this environment no longer offers it.
+  const profileOptions: NezaProfileOption[] =
+    settings.nezaProfile && !nezaProfiles.some((p) => p.id === settings.nezaProfile)
+      ? [...nezaProfiles, { id: settings.nezaProfile, processor: settings.nezaProfile, currency: settings.nezaCurrency ?? "" }]
+      : nezaProfiles;
+  function profileOf(id: string) {
+    return profileOptions.find((p) => p.id === id);
+  }
+  const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
+
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -180,6 +225,43 @@ export function SettingsEditor({ settings, canEdit }: { settings: SettingsView; 
         {check("checkoutEnabled", "Checkout open (untick to pause new payments)")}
         {check("livePaymentsEnabled", "Live payments (production only after every release gate passes)")}
         {check("notificationsEnabled", "Customer messages: send order confirmations, delivery updates and private links by e-mail (by SMS when e-mail is off)")}
+      </fieldset>
+
+      <fieldset id="settings-neza" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+        <legend className="u-w-600">Neza shopping assistant (pilot)</legend>
+        {check("nezaEnabled", "Show Neza beside shop search and on Help (guided choices work without a typed-question profile)")}
+        <div className={styles.formGrid}>
+          <label htmlFor="s-neza-profile">Typed-question profile</label>
+          <select
+            className={styles.selectField}
+            id="s-neza-profile"
+            value={f.nezaProfile}
+            onChange={(e) => set("nezaProfile", e.target.value)}
+            aria-describedby="s-neza-profile-help"
+            aria-invalid={errors.nezaProfile ? true : undefined}
+          >
+            <option value="">None: guided choices only</option>
+            {profileOptions.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.processor} ({p.id})
+              </option>
+            ))}
+          </select>
+          <p id="s-neza-profile-help" className="label-text muted">
+            Binds the processor, model, price schedule and the notice shoppers see. Only approved profiles are listed.
+          </p>
+          {errors.nezaProfile ? <p className="label-text" role="alert">{errors.nezaProfile}</p> : null}
+        </div>
+        <TextField
+          id="s-neza-allowance"
+          label={`Monthly allowance${nezaCurrency ? ` (${nezaCurrency})` : ""}`}
+          optional
+          inputMode="decimal"
+          value={f.nezaAllowance}
+          onChange={(e) => set("nezaAllowance", e.target.value)}
+          error={errors.nezaAllowanceMicros ?? errors.nezaCurrency}
+          help="Per UTC calendar month, in the profile's billing currency. Leave empty or enter 0 to stop typed questions; guided choices keep working."
+        />
       </fieldset>
 
       {canEdit ? (

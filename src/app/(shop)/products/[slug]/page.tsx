@@ -13,6 +13,7 @@ import { ProductExperience } from "./ProductExperience";
 import styles from "./product.module.css";
 
 type Params = Promise<{ slug: string }>;
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export async function generateMetadata({
   params,
@@ -49,9 +50,22 @@ async function loadRelatedProducts(
 
 // U03 / U03V / U04. Drafts and archived products 404 (CAT-01). No reviews, urgency or
 // fabricated claims; description is the reviewed text stored for the product.
-export default async function ProductPage({ params }: { params: Params }) {
+export default async function ProductPage({
+  params,
+  searchParams,
+}: {
+  params: Params;
+  searchParams: SearchParams;
+}) {
   const product = await getProductBySlug((await params).slug);
   if (!product) notFound();
+  // `?option=<variantId>` opens the exact option a Neza card recommended. The product,
+  // price and stock are read now; an option that is gone or sold out is explained.
+  const requestedOption = (await searchParams).option;
+  const linkedOptionId =
+    typeof requestedOption === "string" && requestedOption.length <= 64
+      ? requestedOption
+      : null;
 
   const [related, settings] = await Promise.all([
     loadRelatedProducts(product),
@@ -98,7 +112,9 @@ export default async function ProductPage({ params }: { params: Params }) {
         </span>
       </div>
       <ProductExperience
+        key={linkedOptionId ?? ""}
         product={product}
+        linkedOptionId={linkedOptionId}
         related={related}
         deliveryPromise={settings?.deliveryPromise ?? null}
       />

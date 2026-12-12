@@ -2,6 +2,8 @@ import { Notice } from "@/components/ui/Notice";
 import { getSettings } from "@/modules/settings/admin";
 import { can } from "@/modules/staff/capabilities";
 import { staffPageAccess } from "@/server/staff-page";
+import { nezaProfile, selectableProfiles } from "@/modules/neza/budget";
+import { serverEnv } from "@/server/env";
 import { SettingsEditor } from "./SettingsEditor";
 import styles from "@/components/staff/Staff.module.css";
 
@@ -31,6 +33,11 @@ export default async function SettingsPage() {
   if (access.kind === "FORBIDDEN") return <Notice tone="warning" title="Your role does not include settings." />;
   const state = access;
   const settings = await getSettings(state.staff);
+  // Public profile facts only: the tariff and model stay on the server.
+  const nezaProfiles = selectableProfiles(serverEnv().APP_ENV).map((id) => {
+    const p = nezaProfile(id)!;
+    return { id: p.id, processor: p.processor, currency: p.currency };
+  });
   return (
     <div className={styles.stack}>
       <h1 className="page-title">Settings</h1>
@@ -46,7 +53,7 @@ export default async function SettingsPage() {
       ) : (
         <Notice tone="success" title="No release blocks recorded." />
       )}
-      <SettingsEditor settings={settings} canEdit={can(state.staff.role, "settings.write")} />
+      <SettingsEditor settings={settings} canEdit={can(state.staff.role, "settings.write")} nezaProfiles={nezaProfiles} />
     </div>
   );
 }

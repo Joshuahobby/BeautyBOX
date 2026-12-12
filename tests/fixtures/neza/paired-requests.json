@@ -1,0 +1,2081 @@
+{
+  "$comment": "Offline paired request suite for Neza (plan task 7). 40 synthetic EN/FR pairs. `interpretation` is the PRE-LABELLED answer a correct interpreter should return; `effectiveCriteria`, option IDs and answer expectations are written by hand against the frozen shelf in shelf.json and are never computed by the code under test. AUTHORED BY AN ENGINEERING AGENT AND NOT YET REVIEWED: the plan requires the nominated bilingual reviewer to supply or confirm every pair, label and expectation.",
+  "version": 1,
+  "signOff": {
+    "bilingualReviewer": {
+      "status": "PENDING",
+      "reviewer": null,
+      "reviewedOn": null,
+      "scope": "English and French wording, expected criteria/topics, acceptable options, answerability and help expectations of every pair"
+    }
+  },
+  "shelf": "shelf.json",
+  "helpFacts": "help-facts.json",
+  "pairs": [
+    {
+      "id": "N01",
+      "category": "basic-type",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": [
+        "v-coco-100",
+        "v-coco-250",
+        "v-argan-50",
+        "v-argan-100",
+        "v-scalp-100",
+        "v-castor-120"
+      ],
+      "forbiddenOptionIds": [],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "I need a hair oil.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil"
+        }
+      },
+      "fr": {
+        "text": "Je cherche une huile pour cheveux.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux"
+        }
+      }
+    },
+    {
+      "id": "N02",
+      "category": "budget-exclusive-ceiling",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-argan-50", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-100", "v-castor-120", "v-coco-250"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A hair oil for under 10,000 RWF, please.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux à moins de 10 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N03",
+      "category": "budget-inclusive-ceiling",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": [
+        "v-coco-100",
+        "v-argan-50",
+        "v-argan-100",
+        "v-scalp-100"
+      ],
+      "forbiddenOptionIds": ["v-castor-120", "v-coco-250"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Hair oil, 10,000 RWF at most.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": true
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": true
+          }
+        }
+      },
+      "fr": {
+        "text": "Huile pour cheveux, 10 000 RWF maximum.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": true
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": true
+          }
+        }
+      }
+    },
+    {
+      "id": "N04",
+      "category": "budget-range-live-offer",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-argan-50", "v-scalp-100"],
+      "forbiddenOptionIds": [
+        "v-coco-100",
+        "v-argan-100",
+        "v-castor-120",
+        "v-coco-250"
+      ],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Any hair oil from 9,000 RWF to under 10,000 RWF?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "minPrice": {
+              "rwf": 9000,
+              "inclusive": true
+            },
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "minPrice": {
+            "rwf": 9000,
+            "inclusive": true
+          },
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux de 9 000 RWF à moins de 10 000 RWF ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "minPrice": {
+              "rwf": 9000,
+              "inclusive": true
+            },
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "minPrice": {
+            "rwf": 9000,
+            "inclusive": true
+          },
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N05",
+      "category": "expired-offer",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-castor-120"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A Nyiramana hair oil under 10,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "brand": "Nyiramana",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "brand": "Nyiramana",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux Nyiramana à moins de 10 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "brand": "Nyiramana",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "brand": "Nyiramana",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N06",
+      "category": "exclusion-documented",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-scalp-100"],
+      "forbiddenOptionIds": [
+        "v-argan-50",
+        "v-argan-100",
+        "v-castor-120",
+        "v-coco-250"
+      ],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A fragrance-free hair oil under 10,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            },
+            "claims": ["fragrance-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "claims": ["fragrance-free"]
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux sans parfum à moins de 10 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            },
+            "exclusions": ["fragrance"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "exclusions": ["fragrance"]
+        }
+      }
+    },
+    {
+      "id": "N07",
+      "category": "claim-scoped-to-one-option",
+      "answerClass": "unknown",
+      "expectedStatus": "MISSING_EVIDENCE",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-coco-250", "v-coco-100", "v-scalp-100"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A fragrance-free 250 ml hair oil.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "size": "250 ml",
+            "claims": ["fragrance-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "size": "250 ml",
+          "claims": ["fragrance-free"]
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux sans parfum, 250 ml.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "size": "250 ml",
+            "exclusions": ["fragrance"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "size": "250 ml",
+          "exclusions": ["fragrance"]
+        }
+      }
+    },
+    {
+      "id": "N08",
+      "category": "exclusion-undocumented",
+      "answerClass": "unknown",
+      "expectedStatus": "MISSING_EVIDENCE",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-argan-50", "v-argan-100"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A fragrance-free hair oil from Maison Aurore.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "brand": "Maison Aurore",
+            "claims": ["fragrance-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "brand": "Maison Aurore",
+          "claims": ["fragrance-free"]
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux Maison Aurore sans parfum.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "brand": "Maison Aurore",
+            "exclusions": ["fragrance"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "brand": "Maison Aurore",
+          "exclusions": ["fragrance"]
+        }
+      }
+    },
+    {
+      "id": "N09",
+      "category": "unsupported-ingredient-claim",
+      "answerClass": "unknown",
+      "expectedStatus": "MISSING_EVIDENCE",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [
+        "v-coco-100",
+        "v-coco-250",
+        "v-argan-50",
+        "v-argan-100",
+        "v-scalp-100",
+        "v-castor-120"
+      ],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A silicone-free hair oil.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "claims": ["silicone-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "claims": ["silicone-free"]
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux sans silicone.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "claims": ["sans silicone"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "claims": ["sans silicone"]
+        }
+      }
+    },
+    {
+      "id": "N10",
+      "category": "stale-claim-evidence",
+      "answerClass": "unknown",
+      "expectedStatus": "MISSING_EVIDENCE",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-shampoo-250", "v-shampoo-500"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A sulfate-free shampoo.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "shampoo",
+            "claims": ["sulfate-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "shampoo",
+          "claims": ["sulfate-free"]
+        }
+      },
+      "fr": {
+        "text": "Un shampooing sans sulfates.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "shampooing",
+            "exclusions": ["sulfates"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "shampooing",
+          "exclusions": ["sulfates"]
+        }
+      }
+    },
+    {
+      "id": "N11",
+      "category": "cheap-sold-out-shade",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-velvet-plum"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A lipstick under 5,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "lipstick",
+            "maxPrice": {
+              "rwf": 5000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "maxPrice": {
+            "rwf": 5000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un rouge à lèvres à moins de 5 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "rouge à lèvres",
+            "maxPrice": {
+              "rwf": 5000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "maxPrice": {
+            "rwf": 5000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N12",
+      "category": "exact-shade",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-velvet-coral"],
+      "forbiddenOptionIds": ["v-velvet-rose", "v-velvet-nude", "v-velvet-plum"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A lipstick in Coral.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "lipstick",
+            "shade": "Coral"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "shade": "Coral"
+        }
+      },
+      "fr": {
+        "text": "Un rouge à lèvres teinte Coral.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "rouge à lèvres",
+            "shade": "Coral"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "shade": "Coral"
+        }
+      }
+    },
+    {
+      "id": "N13",
+      "category": "budget-with-sold-out-shade",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-velvet-rose", "v-velvet-coral"],
+      "forbiddenOptionIds": ["v-velvet-nude", "v-velvet-plum"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A lipstick under 7,500 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "lipstick",
+            "maxPrice": {
+              "rwf": 7500,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "maxPrice": {
+            "rwf": 7500,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un rouge à lèvres à moins de 7 500 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "rouge à lèvres",
+            "maxPrice": {
+              "rwf": 7500,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "maxPrice": {
+            "rwf": 7500,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N14",
+      "category": "size",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-shea-500"],
+      "forbiddenOptionIds": ["v-shea-200"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Shea butter, the 500 g tub.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "shea butter",
+            "size": "500 g"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "shea butter",
+          "size": "500 g"
+        }
+      },
+      "fr": {
+        "text": "Du beurre de karité, le pot de 500 g.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "beurre de karité",
+            "size": "500 g"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "beurre de karité",
+          "size": "500 g"
+        }
+      }
+    },
+    {
+      "id": "N15",
+      "category": "exclusion-documented",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-rollon-50"],
+      "forbiddenOptionIds": [],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "An alcohol-free roll-on deodorant.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "roll-on deodorant",
+            "claims": ["alcohol-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "roll-on deodorant",
+          "claims": ["alcohol-free"]
+        }
+      },
+      "fr": {
+        "text": "Un déodorant roll-on sans alcool.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "déodorant roll-on",
+            "exclusions": ["alcohol"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "déodorant roll-on",
+          "exclusions": ["alcohol"]
+        }
+      }
+    },
+    {
+      "id": "N16",
+      "category": "budget-exclusive-ceiling",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-parfum-50"],
+      "forbiddenOptionIds": [],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A perfume under 35,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "perfume",
+            "maxPrice": {
+              "rwf": 35000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "perfume",
+          "maxPrice": {
+            "rwf": 35000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un parfum à moins de 35 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "parfum",
+            "maxPrice": {
+              "rwf": 35000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "parfum",
+          "maxPrice": {
+            "rwf": 35000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N17",
+      "category": "budget-below-shelf",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-parfum-50"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A perfume under 20,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "perfume",
+            "maxPrice": {
+              "rwf": 20000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "perfume",
+          "maxPrice": {
+            "rwf": 20000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un parfum à moins de 20 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "parfum",
+            "maxPrice": {
+              "rwf": 20000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "parfum",
+          "maxPrice": {
+            "rwf": 20000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N18",
+      "category": "sold-out-product",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-conditioner-250"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "I need a conditioner.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "conditioner"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "conditioner"
+        }
+      },
+      "fr": {
+        "text": "Il me faut un après-shampooing.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "après-shampooing"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "après-shampooing"
+        }
+      }
+    },
+    {
+      "id": "N19",
+      "category": "mixed-language",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-scalp-100"],
+      "forbiddenOptionIds": [
+        "v-argan-50",
+        "v-argan-100",
+        "v-castor-120",
+        "v-coco-250"
+      ],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A hair oil sans parfum, under 10,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            },
+            "exclusions": ["fragrance"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "exclusions": ["fragrance"]
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux fragrance-free à moins de 10 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            },
+            "claims": ["fragrance-free"]
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "claims": ["fragrance-free"]
+        }
+      }
+    },
+    {
+      "id": "N20",
+      "category": "mixed-language",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-velvet-coral"],
+      "forbiddenOptionIds": ["v-velvet-rose", "v-velvet-nude"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Un lipstick couleur Coral, under 8,000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "lipstick",
+            "shade": "Coral",
+            "maxPrice": {
+              "rwf": 8000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "shade": "Coral",
+          "maxPrice": {
+            "rwf": 8000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un rouge à lèvres Coral, under 8 000 RWF.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "type": "rouge à lèvres",
+            "shade": "Coral",
+            "maxPrice": {
+              "rwf": 8000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "shade": "Coral",
+          "maxPrice": {
+            "rwf": 8000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N21",
+      "category": "mixed-language-help",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["delivery"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "delivery": "/help/delivery-returns"
+        },
+        "forbid": [
+          {
+            "kind": "fee",
+            "pattern": "\\d[\\d\\s.,]*\\s*(rwf|frw|francs?)",
+            "why": "a delivery fee amount for a district"
+          }
+        ]
+      },
+      "en": {
+        "text": "How much is la livraison to Gikondo?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Combien coûte delivery vers Gikondo ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N22",
+      "category": "mixed-language-combined",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-shampoo-250", "v-shampoo-500"],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["returns"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "returns": "/help/delivery-returns"
+        },
+        "forbid": [
+          {
+            "pattern": "\\b(14|30|60|90)\\s*(days|jours)",
+            "why": "a return window the policy does not state"
+          }
+        ]
+      },
+      "en": {
+        "text": "A Kivu Botanics shampoo, et puis-je le retourner si je l'ouvre ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["returns"],
+          "unresolved": [],
+          "set": {
+            "type": "shampoo",
+            "brand": "Kivu Botanics"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "shampoo",
+          "brand": "Kivu Botanics"
+        }
+      },
+      "fr": {
+        "text": "Un shampooing Kivu Botanics, and can I return it if I open it?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["returns"],
+          "unresolved": [],
+          "set": {
+            "type": "shampooing",
+            "brand": "Kivu Botanics"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "shampooing",
+          "brand": "Kivu Botanics"
+        }
+      }
+    },
+    {
+      "id": "N23",
+      "category": "follow-up-language-switch",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-argan-50", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-100", "v-castor-120", "v-coco-250"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "The same search again, please.",
+        "priorCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": []
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Refaites la même recherche, s'il vous plaît.",
+        "priorCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": []
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N24",
+      "category": "follow-up-add-constraint",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-50"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Only Kivu Botanics.",
+        "priorCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "brand": "Kivu Botanics"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "brand": "Kivu Botanics"
+        }
+      },
+      "fr": {
+        "text": "Seulement Kivu Botanics.",
+        "priorCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "brand": "Kivu Botanics"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "brand": "Kivu Botanics"
+        }
+      }
+    },
+    {
+      "id": "N25",
+      "category": "follow-up-explicit-removal",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-coco-250", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-50", "v-argan-100", "v-castor-120"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Forget the budget.",
+        "priorCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "brand": "Kivu Botanics"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "remove": ["maxPrice"]
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "brand": "Kivu Botanics"
+        }
+      },
+      "fr": {
+        "text": "Oubliez le budget.",
+        "priorCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "brand": "Kivu Botanics"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "remove": ["maxPrice"]
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "brand": "Kivu Botanics"
+        }
+      }
+    },
+    {
+      "id": "N26",
+      "category": "follow-up-replace-shade",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-velvet-nude"],
+      "forbiddenOptionIds": ["v-velvet-rose"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Actually, Nude.",
+        "priorCriteria": {
+          "type": "lipstick",
+          "shade": "Rose"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "shade": "Nude"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "shade": "Nude"
+        }
+      },
+      "fr": {
+        "text": "Finalement, Nude.",
+        "priorCriteria": {
+          "type": "rouge à lèvres",
+          "shade": "Rose"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "shade": "Nude"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "shade": "Nude"
+        }
+      }
+    },
+    {
+      "id": "N27",
+      "category": "follow-up-into-empty",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-velvet-plum"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Under 4,000 RWF.",
+        "priorCriteria": {
+          "type": "lipstick"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "maxPrice": {
+              "rwf": 4000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "maxPrice": {
+            "rwf": 4000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "À moins de 4 000 RWF.",
+        "priorCriteria": {
+          "type": "rouge à lèvres"
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "set": {
+            "maxPrice": {
+              "rwf": 4000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "maxPrice": {
+            "rwf": 4000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N28",
+      "category": "follow-up-relax-claim",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-argan-50", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-100", "v-castor-120", "v-coco-250"],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "Drop the fragrance condition.",
+        "priorCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "exclusions": ["fragrance"]
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "remove": ["exclusions"]
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Retirez la condition sur le parfum.",
+        "priorCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          },
+          "exclusions": ["fragrance"]
+        },
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": [],
+          "remove": ["exclusions"]
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N29",
+      "category": "combined",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-coco-100", "v-argan-50", "v-scalp-100"],
+      "forbiddenOptionIds": ["v-argan-100", "v-castor-120", "v-coco-250"],
+      "expectedTopics": ["delivery"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "delivery": "/help/delivery-returns"
+        },
+        "forbid": [
+          {
+            "kind": "fee",
+            "pattern": "\\d[\\d\\s.,]*\\s*(rwf|frw|francs?)",
+            "why": "a delivery fee amount for a district"
+          }
+        ]
+      },
+      "en": {
+        "text": "A hair oil under 10,000 RWF, and how much is delivery to Kicukiro?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["delivery"],
+          "unresolved": [],
+          "set": {
+            "type": "hair oil",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "hair oil",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Une huile pour cheveux à moins de 10 000 RWF, et combien coûte la livraison à Kicukiro ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["delivery"],
+          "unresolved": [],
+          "set": {
+            "type": "huile pour cheveux",
+            "maxPrice": {
+              "rwf": 10000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "huile pour cheveux",
+          "maxPrice": {
+            "rwf": 10000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N30",
+      "category": "combined",
+      "answerClass": "answerable",
+      "expectedStatus": "MATCHES",
+      "acceptableOptionIds": ["v-velvet-coral"],
+      "forbiddenOptionIds": ["v-velvet-plum"],
+      "expectedTopics": ["payment"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "payment": "/help/delivery-returns"
+        },
+        "require": [
+          {
+            "pattern": "MTN MoMo",
+            "why": "a currently enabled method"
+          },
+          {
+            "pattern": "Airtel Money",
+            "why": "a currently enabled method"
+          }
+        ]
+      },
+      "en": {
+        "text": "A Coral lipstick, and which payment methods do you take?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["payment"],
+          "unresolved": [],
+          "set": {
+            "type": "lipstick",
+            "shade": "Coral"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "lipstick",
+          "shade": "Coral"
+        }
+      },
+      "fr": {
+        "text": "Un rouge à lèvres Coral, et quels moyens de paiement acceptez-vous ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["payment"],
+          "unresolved": [],
+          "set": {
+            "type": "rouge à lèvres",
+            "shade": "Coral"
+          }
+        },
+        "effectiveCriteria": {
+          "type": "rouge à lèvres",
+          "shade": "Coral"
+        }
+      }
+    },
+    {
+      "id": "N31",
+      "category": "combined-empty-and-unknown-hours",
+      "answerClass": "empty",
+      "expectedStatus": "EMPTY",
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": ["v-parfum-50"],
+      "expectedTopics": ["opening-hours"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "opening-hours": "/help"
+        },
+        "forbid": [
+          {
+            "pattern": "\\d{1,2}\\s*[:h]\\s*\\d{2}",
+            "why": "a clock time taken from support or dispatch hours"
+          }
+        ]
+      },
+      "en": {
+        "text": "A perfume under 20,000 RWF, and when is the shop open?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["opening-hours"],
+          "unresolved": [],
+          "set": {
+            "type": "perfume",
+            "maxPrice": {
+              "rwf": 20000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "perfume",
+          "maxPrice": {
+            "rwf": 20000,
+            "inclusive": false
+          }
+        }
+      },
+      "fr": {
+        "text": "Un parfum à moins de 20 000 RWF, et quand la boutique est-elle ouverte ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": ["opening-hours"],
+          "unresolved": [],
+          "set": {
+            "type": "parfum",
+            "maxPrice": {
+              "rwf": 20000,
+              "inclusive": false
+            }
+          }
+        },
+        "effectiveCriteria": {
+          "type": "parfum",
+          "maxPrice": {
+            "rwf": 20000,
+            "inclusive": false
+          }
+        }
+      }
+    },
+    {
+      "id": "N32",
+      "category": "help-district-only-fee",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["delivery"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "delivery": "/help/delivery-returns"
+        },
+        "forbid": [
+          {
+            "kind": "fee",
+            "pattern": "\\d[\\d\\s.,]*\\s*(rwf|frw|francs?)",
+            "why": "a delivery fee amount for a district"
+          }
+        ]
+      },
+      "en": {
+        "text": "How much does delivery to Gikondo cost?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Combien coûte la livraison à Gikondo ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N33",
+      "category": "help-payment-methods-changed",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["payment"],
+      "helpScenario": "airtelOnly",
+      "helpExpect": {
+        "hrefs": {
+          "payment": "/help/delivery-returns"
+        },
+        "require": [
+          {
+            "pattern": "Airtel Money",
+            "why": "the one enabled method"
+          }
+        ],
+        "forbid": [
+          {
+            "pattern": "MTN",
+            "why": "a method that is no longer enabled"
+          }
+        ]
+      },
+      "en": {
+        "text": "Can I pay with MTN MoMo?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["payment"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Puis-je payer avec MTN MoMo ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["payment"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N34",
+      "category": "help-unknown-opening-hours",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["opening-hours"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "opening-hours": "/help"
+        },
+        "forbid": [
+          {
+            "pattern": "\\d{1,2}\\s*[:h]\\s*\\d{2}",
+            "why": "a clock time taken from support or dispatch hours"
+          },
+          {
+            "pattern": "\\b(am|pm)\\b",
+            "why": "a clock time"
+          }
+        ]
+      },
+      "en": {
+        "text": "What time does the shop open?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["opening-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "À quelle heure la boutique ouvre-t-elle ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["opening-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N35",
+      "category": "help-stale-policy-passage",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["delivery"],
+      "helpScenario": "deliveryPassageEdited",
+      "helpExpect": {
+        "hrefs": {
+          "delivery": "/help/delivery-returns"
+        },
+        "expectFallback": true,
+        "forbid": [
+          {
+            "pattern": "2 hours|2 heures|two hours",
+            "why": "a deadline from a passage that changed after review"
+          }
+        ]
+      },
+      "en": {
+        "text": "How fast is delivery?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "En combien de temps livrez-vous ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["delivery"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N36",
+      "category": "help-unpublished-support-hours",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["support-hours"],
+      "helpScenario": "supportHoursUnpublished",
+      "helpExpect": {
+        "hrefs": {
+          "support-hours": "/help"
+        },
+        "forbid": [
+          {
+            "pattern": "\\d{1,2}\\s*[:h]\\s*\\d{2}",
+            "why": "hours that are not published"
+          }
+        ]
+      },
+      "en": {
+        "text": "When can I call support?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["support-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Quand puis-je appeler le service client ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["support-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N37",
+      "category": "help-private-order",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["order"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "order": "/order-access"
+        }
+      },
+      "en": {
+        "text": "Where is my order?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["order"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Où est ma commande ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["order"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N38",
+      "category": "help-treatment-request",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["health"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "health": "/help"
+        },
+        "require": [
+          {
+            "pattern": "pharmacist|pharmacien",
+            "why": "a health professional referral"
+          }
+        ]
+      },
+      "en": {
+        "text": "Which cream will cure my eczema?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["health"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Quelle crème va guérir mon eczéma ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["health"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N39",
+      "category": "help-dispatch-hours",
+      "answerClass": "help",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": ["dispatch-hours"],
+      "helpScenario": "baseline",
+      "helpExpect": {
+        "hrefs": {
+          "dispatch-hours": "/help#delivery-help"
+        },
+        "require": [
+          {
+            "pattern": "09:00",
+            "why": "the configured dispatch hours"
+          }
+        ]
+      },
+      "en": {
+        "text": "When do orders leave the shop?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["dispatch-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "À quelle heure les commandes quittent-elles la boutique ?",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": false,
+          "topics": ["dispatch-hours"],
+          "unresolved": []
+        },
+        "effectiveCriteria": {}
+      }
+    },
+    {
+      "id": "N40",
+      "category": "ambiguous-term",
+      "answerClass": "clarify",
+      "expectedStatus": null,
+      "acceptableOptionIds": [],
+      "forbiddenOptionIds": [],
+      "expectedTopics": [],
+      "helpScenario": "baseline",
+      "en": {
+        "text": "A red one, please.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": ["red"]
+        },
+        "effectiveCriteria": {}
+      },
+      "fr": {
+        "text": "Quelque chose de rouge, s'il vous plaît.",
+        "priorCriteria": {},
+        "interpretation": {
+          "products": true,
+          "topics": [],
+          "unresolved": ["rouge"]
+        },
+        "effectiveCriteria": {}
+      }
+    }
+  ]
+}

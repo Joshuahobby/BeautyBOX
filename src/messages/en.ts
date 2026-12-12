@@ -241,6 +241,13 @@ export const en = {
     stockChanged:
       "The available quantity changed. Only {available} can be added right now.",
     breadcrumb: "Breadcrumb",
+    linkedOptionUnavailableTitle: "The option you followed is not available now",
+    linkedOptionUnavailableNamed:
+      "{option} has sold out or changed since it was suggested.",
+    linkedOptionUnavailableBody:
+      "It has sold out or changed since it was suggested.",
+    linkedOptionChooseAnother:
+      "The prices and stock below are current. Choose another option.",
   },
   cart: {
     heading: "Your cart",
