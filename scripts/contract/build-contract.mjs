@@ -1044,6 +1044,10 @@ for (const [route, operationId, requestName, reply] of [
   } };
 }
 contract.info.description += "\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.";
+// CC-46 (DR-113): NezaReply gains `reply` (Neza's checked written answer or the reason it
+// declined) and the typed interpretation gains the optional `shop` flag; both come from turn.ts.
+contract.info.version = "1.2.10";
+contract.info.description += "\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).";
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

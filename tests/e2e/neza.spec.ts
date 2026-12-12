@@ -39,17 +39,20 @@ async function setNeza(enabled: boolean) {
   const { rows } = await sql(
     `SELECT column_name FROM information_schema.columns
       WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
-        AND column_name NOT IN ('id','version','created_at','reason','created_by_staff_id','neza_enabled','neza_profile')`,
+        AND column_name NOT IN ('id','version','created_at','reason','created_by_staff_id','neza_enabled','neza_profile','neza_currency','neza_allowance_micros')`,
   );
   const cols = rows.map((r: { column_name: string }) => `"${r.column_name}"`).join(", ");
   await sql(
-    `INSERT INTO commerce.settings_versions (version, reason, neza_enabled, neza_profile, ${cols})
-     SELECT version + 1, $1, $2, $3, ${cols}
+    `INSERT INTO commerce.settings_versions (version, reason, neza_enabled, neza_profile, neza_currency, neza_allowance_micros, ${cols})
+     SELECT version + 1, $1, $2, $3, $4, $5, ${cols}
        FROM commerce.settings_versions ORDER BY version DESC LIMIT 1`,
     [
       enabled ? "Browser test: Neza on (synthetic)" : "Browser test: Neza off",
       enabled,
       enabled ? "synthetic-v1" : null,
+      // Typed questions need a monthly allowance; the synthetic profile costs nothing real.
+      enabled ? "USD" : null,
+      enabled ? 1_000_000 : null,
     ],
   );
 }
@@ -273,6 +276,22 @@ test.describe.serial("Neza shopping assistant", () => {
       expect(page.url()).not.toContain(marker);
       await dialog.getByRole("button", { name: "Ways to pay" }).click();
       await expect(dialog.getByRole("heading", { name: "Shop answers" })).toBeVisible();
+    });
+
+    test("a typed shop question gets a written answer linked to its page, and a health question is declined", async ({ page }) => {
+      await page.goto("/shop");
+      const dialog = await openPanel(page);
+      const ask = dialog.getByRole("textbox", { name: "Your question" });
+      await ask.fill("Do you deliver outside Kigali?");
+      await ask.press("Enter");
+      await expect(thread(page).getByText("Not yet. Delivery covers the City of Kigali only.", { exact: true })).toBeVisible();
+      await expect(thread(page).getByText("Neza wrote this from the shop's pages.", { exact: false })).toBeVisible();
+      await expect(thread(page).getByRole("link", { name: "Help & FAQ" })).toBeVisible();
+
+      await ask.fill("Is this cream safe for my eczema?");
+      await ask.press("Enter");
+      await expect(thread(page).getByText(/can't give health or skin advice/)).toBeVisible();
+      expect(await axeViolations(page)).toEqual([]);
     });
   });
 });

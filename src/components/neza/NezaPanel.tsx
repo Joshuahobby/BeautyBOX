@@ -28,12 +28,13 @@ import {
   type NezaMessages,
 } from "@/content/neza/messages";
 import { NEZA_CLAIM_LABELS, NEZA_EXCLUSION_CLAIMS } from "@/content/neza/claims";
-import { toView, type ResultView } from "./view";
+import { toView, type ReplyView, type ResultView } from "./view";
 import styles from "./NezaPanel.module.css";
 
 import type {
   Criteria,
   Interpretation,
+  Refusal,
   Topic,
   TurnInput,
   TurnResult,
@@ -164,7 +165,7 @@ export function NezaPanel({
   const [question, setQuestion] = useState("");
   const [refining, setRefining] = useState(!disclosureVersion);
   const [formKey, setFormKey] = useState(0);
-  const last = useRef<{ products: boolean; topics: Topic[]; turnId: number } | null>(null);
+  const last = useRef<{ products: boolean; topics: Topic[]; turnId: number; replied: boolean } | null>(null);
   const seq = useRef(0);
   const turnSeq = useRef(0);
   const inflight = useRef<{ controller: AbortController; turnId: number } | null>(null);
@@ -248,17 +249,25 @@ export function NezaPanel({
         setCriteria(raw.criteria);
         setFormKey((k) => k + 1);
         setReply(turnId, { kind: "result", view }, input.locale);
-        // What a language switch re-resolves: the same shelf search and topics.
+        // What a language switch re-resolves: the same shelf search and topics. A written
+        // answer or refusal (DR-113) would need a new paid call, so it stays as it was.
         last.current = {
           products: raw.match !== null,
           topics: [...new Set(raw.answers.map((a) => a.topic))],
           turnId,
+          replied: raw.reply !== null,
         };
         if (view.code === "NOTICE_CHANGED") router.refresh();
         const n = view.cards.length;
         // One announcement per completed turn: the result count, else the outcome.
         // A shelf that could not be read, or evidence still missing, is never "no matches".
-        setAnnounce(
+        // A written answer or refusal is read out first, then the result count.
+        const replyText = view.reply
+          ? view.reply.kind === "written"
+            ? view.reply.text
+            : t.refused[view.reply.reason]
+          : "";
+        const outcome =
           view.status !== null
             ? view.status !== "MATCHES"
               ? t.status[view.status]
@@ -271,7 +280,11 @@ export function NezaPanel({
               ? t.codes[view.code]
               : view.answers.length
                 ? t.answersHeading
-                : "",
+                : "";
+        setAnnounce(
+          [replyText, view.reply && view.status === null && view.code === "OK" ? "" : outcome]
+            .filter(Boolean)
+            .join(" "),
         );
         after?.onSuccess?.(raw.code);
         if (after?.focusCriteria)
@@ -315,10 +328,11 @@ export function NezaPanel({
     if (next === locale) return;
     setLocale(next);
     // A turn still in flight was asked in the previous language: withdraw it, then answer
-    // the last completed turn again in the new language, in place.
+    // the last completed turn again in the new language, in place, unless Neza replied in
+    // writing: that turn keeps its language and later turns use the new one.
     cancelInflight();
     const previous = last.current;
-    if (previous)
+    if (previous && !previous.replied)
       void run(
         {
           kind: "guided",
@@ -552,7 +566,7 @@ export function NezaPanel({
                 <div id={ids.disclosure} className={styles.notice}>
                   <p className={styles.noticeTitle}>{m.disclosureTitle}</p>
                   <p>
-                    {disclosureVersion === "openrouter-v1"
+                    {disclosureVersion === "openrouter-v2"
                       ? m.disclosureBodyHosted
                       : m.disclosureBody}
                   </p>
@@ -765,6 +779,53 @@ export function NezaPanel({
   );
 }
 
+/** Pages a refusal points to; health, internal and off-topic replies need none. */
+function refusalLinks(reason: Refusal, m: NezaMessages): { href: string; label: string }[] {
+  const support = { href: "/help#contact", label: m.contactSupport };
+  switch (reason) {
+    case "order":
+      return [{ href: "/order-access", label: m.trackOrder }, support];
+    case "privacy-request":
+      return [{ href: "/help/privacy", label: m.privacyLink }, support];
+    case "not-found":
+      return [support];
+    default:
+      return [];
+  }
+}
+
+function ShopReplyPart({
+  reply,
+  m,
+  onNavigate,
+}: {
+  reply: ReplyView;
+  m: NezaMessages;
+  onNavigate: () => void;
+}) {
+  const links = reply.kind === "written" ? reply.sources : refusalLinks(reply.reason, m);
+  return (
+    <div className={styles.replyPart}>
+      <p>{reply.kind === "written" ? reply.text : m.refused[reply.reason]}</p>
+      {links.length ? (
+        <div className={styles.sources}>
+          {reply.kind === "written" ? <p className={styles.muted}>{m.written.sources}</p> : null}
+          <ul>
+            {links.map((link) => (
+              <li key={link.href}>
+                <Link href={link.href} onClick={onNavigate}>
+                  {link.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {reply.kind === "written" ? <p className={styles.writtenNote}>{m.written.note}</p> : null}
+    </div>
+  );
+}
+
 function ReplyBubble({
   reply,
   criteria,
@@ -818,7 +879,8 @@ function ReplyBubble({
           : n === 1
             ? m.count.one
             : fill(m.count.other, { count: n });
-  const codeText = result.code !== "OK" ? m.codes[result.code] : null;
+  const empty = result.code === "OK" && result.status === null && !result.answers.length && !result.reply;
+  const codeText = result.code !== "OK" ? m.codes[result.code] : empty ? m.refused["not-found"] : null;
   const showAnyway =
     isLatest &&
     result.status === "MISSING_EVIDENCE" &&
@@ -827,6 +889,7 @@ function ReplyBubble({
   return (
     <div className={styles.bubble}>
       {codeText ? <p>{codeText}</p> : null}
+      {result.reply ? <ShopReplyPart reply={result.reply} m={m} onNavigate={onNavigate} /> : null}
       {result.status !== null ? (
         <section aria-labelledby={`${baseId}-results`} className={styles.replyPart}>
           <h3 id={`${baseId}-results`} className="visually-hidden">

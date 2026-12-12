@@ -15,9 +15,11 @@ import { readCounters, recordMetric } from "@/modules/neza/metrics";
 import { ownerQuery, resetDatabase } from "./harness";
 
 // Neza interpreter ledger (plan task 4): real PostgreSQL, no provider. The synthetic profile
-// costs at most 60 micros per call (10 fixed + 33 input + 17 output, each rounded up).
+// costs at most 339 micros per turn (10 fixed + 263 input + 66 output, each rounded up).
 
 const MAX = maximumMicros(SYNTHETIC_PROFILE);
+/** Usage at the edge of the envelope costs exactly the maximum. */
+const FULL = { inputUnits: SYNTHETIC_PROFILE.maxInputUnits, outputUnits: SYNTHETIC_PROFILE.maxOutputUnits };
 const DEC = new Date("2026-12-15T12:00:00Z");
 const session = () => createHash("sha256").update(randomUUID()).digest("hex");
 const turn = (sessionHash = session(), locale: "en" | "fr" = "en") => ({ sessionHash, turnId: randomUUID(), locale });
@@ -67,7 +69,7 @@ beforeEach(async () => {
 
 describe("Neza spending ledger", () => {
   it("bounds a call by the fixed charge, full prompt and maximum output", () => {
-    expect(MAX).toBe(60);
+    expect(MAX).toBe(10 + 263 + 66);
   });
 
   it("with room for two calls, seven concurrent turns produce exactly two unique reservations", async () => {
@@ -104,7 +106,7 @@ describe("Neza spending ledger", () => {
     await settle(r.reservationId, { inputUnits: 1, outputUnits: 1 });
     expect(await month("2026-12-01")).toEqual({ reserved: 0, charged: 12 });
     // A second settlement (a retry, or reconciliation with different numbers) changes nothing.
-    await settle(r.reservationId, { inputUnits: 8192, outputUnits: 1024 });
+    await settle(r.reservationId, FULL);
     await settle(r.reservationId, null);
     expect(await month("2026-12-01")).toEqual({ reserved: 0, charged: 12 });
     expect(await reservation(r.reservationId)).toMatchObject({ state: "SETTLED", charged: 12 });
@@ -119,7 +121,7 @@ describe("Neza spending ledger", () => {
     if (!unknown.ok || !crashed.ok) throw new Error("reservation refused");
     await settle(unknown.reservationId, null);
     // Usage outside the profile envelope is not trusted either.
-    await settle(crashed.reservationId, { inputUnits: 9000, outputUnits: 0 });
+    await settle(crashed.reservationId, { inputUnits: SYNTHETIC_PROFILE.maxInputUnits + 1, outputUnits: 0 });
     expect(await reservation(unknown.reservationId)).toMatchObject({ state: "UNKNOWN", charged: null });
     expect(await reservation(crashed.reservationId)).toMatchObject({ state: "UNKNOWN", charged: null });
     expect(await month("2026-12-01")).toEqual({ reserved: 2 * MAX, charged: 0 });
@@ -137,22 +139,22 @@ describe("Neza spending ledger", () => {
     if (!late.ok) throw new Error("reservation refused");
     // A transport replay after month-end still finds the original reservation.
     expect(await reserve(t, "synthetic-v1", new Date("2027-01-01T00:00:00.100Z"))).toEqual({ ok: false, code: "DUPLICATE_TURN" });
-    await settle(late.reservationId, { inputUnits: 8192, outputUnits: 1024 });
-    expect(await reservation(late.reservationId)).toMatchObject({ month: "2026-12-01", state: "SETTLED", charged: 60 });
-    expect(await month("2026-12-01")).toEqual({ reserved: 0, charged: 60 });
+    await settle(late.reservationId, FULL);
+    expect(await reservation(late.reservationId)).toMatchObject({ month: "2026-12-01", state: "SETTLED", charged: MAX });
+    expect(await month("2026-12-01")).toEqual({ reserved: 0, charged: MAX });
     expect(await month("2027-01-01")).toBeUndefined();
 
     const jan = await Promise.all(Array.from({ length: 3 }, () => reserve(turn(), "synthetic-v1", new Date("2027-01-01T00:00:01Z"))));
     expect(jan.filter((r) => r.ok)).toHaveLength(2);
     expect(await month("2027-01-01")).toEqual({ reserved: 2 * MAX, charged: 0 });
     const ledger = await monthLedger(new Date("2026-12-20T00:00:00Z"), "USD");
-    expect(ledger).toEqual({ month: "2026-12-01", currency: "USD", reservedMicros: 0, chargedMicros: 60, chargedByLocale: { en: 0, fr: 60 } });
+    expect(ledger).toEqual({ month: "2026-12-01", currency: "USD", reservedMicros: 0, chargedMicros: MAX, chargedByLocale: { en: 0, fr: MAX } });
   });
 
   it("fails closed on disabled, mismatched, missing or lowered configuration", async () => {
     const charged = await reserve(turn(), "synthetic-v1", DEC);
     if (!charged.ok) throw new Error("reservation refused");
-    await settle(charged.reservationId, { inputUnits: 8192, outputUnits: 1024 });
+    await settle(charged.reservationId, FULL);
 
     const refused = { ok: false, code: "BUDGET_UNAVAILABLE" };
     expect(await reserve(turn(), "unknown-profile", DEC)).toEqual(refused);

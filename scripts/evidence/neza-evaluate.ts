@@ -1438,6 +1438,7 @@ async function harnessGuidedTurn(
       code: "CLARIFY",
       match: null,
       answers: [],
+      reply: null,
     };
   }
   const ambiguous = input.interpretation.unresolved.length > 0;
@@ -1447,7 +1448,7 @@ async function harnessGuidedTurn(
       : null,
     helpFor([...new Set(input.interpretation.topics)], input.locale),
   ]);
-  return { criteria, code: ambiguous ? "CLARIFY" : "OK", match, answers };
+  return { criteria, code: ambiguous ? "CLARIFY" : "OK", match, answers, reply: null };
 }
 
 export async function loadActualEngine(

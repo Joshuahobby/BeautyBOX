@@ -759,3 +759,32 @@
     transform: none;
   }
 }
+
+/* Neza's written answer (DR-113): the source pages, then a short note. */
+
+.sources {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sources ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
+  font-weight: 600;
+}
+
+.writtenNote {
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 18px;
+}

@@ -1,9 +1,10 @@
 import "server-only";
-import type { Interpreter, Usage } from "./interpreter";
+import { ANSWER_INSTRUCTIONS } from "./answer-instructions";
+import type { Answerer, Interpreter, Usage } from "./interpreter";
 import { INTERPRETER_INSTRUCTIONS } from "./instructions";
 
 // One adapter for OpenAI-compatible chat-completions endpoints (OpenRouter, NVIDIA NIM and
-// most paid hosts). It makes exactly one bounded request per turn and never retries.
+// most paid hosts). Each function makes exactly one bounded request and never retries.
 // Validation stays in the resolver: whatever comes back is checked by the strict
 // interpretation schema before it can affect a search.
 
@@ -67,39 +68,76 @@ function usageFrom(body: unknown): Usage | null {
     : null;
 }
 
-export function chatInterpreter(config: ChatInterpreterConfig, transport: typeof fetch = fetch): Interpreter {
+/** One bounded chat-completions request; returns the reply's JSON object and usage. */
+async function chatJson(
+  config: ChatInterpreterConfig,
+  transport: typeof fetch,
+  system: string,
+  user: string,
+  signal: AbortSignal,
+  maxOutputTokens: number = config.maxOutputTokens,
+): Promise<{ json: unknown; usage: Usage | null }> {
   const url = config.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+  const body = {
+    ...config.extraBody,
+    model: config.model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    max_tokens: maxOutputTokens,
+    temperature: 0,
+    stream: false,
+    ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
+  };
+  const response = await transport(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
+    body: JSON.stringify(body),
+    signal,
+  });
+  // Provider error bodies can echo the shopper's text: never read them into an error.
+  if (!response.ok) throw new Error(`INTERPRETER_HTTP_${response.status}`);
+  let parsed: unknown;
+  try {
+    parsed = await response.json();
+  } catch {
+    throw new Error("INTERPRETER_BAD_RESPONSE");
+  }
+  const content = (parsed as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content;
+  return { json: typeof content === "string" ? extractJsonObject(content) : null, usage: usageFrom(parsed) };
+}
+
+export function chatInterpreter(config: ChatInterpreterConfig, transport: typeof fetch = fetch): Interpreter {
   return async (turn, signal) => {
-    const body = {
-      ...config.extraBody,
-      model: config.model,
-      messages: [
-        { role: "system", content: INTERPRETER_INSTRUCTIONS },
-        { role: "user", content: JSON.stringify({ locale: turn.locale, question: turn.question, criteria: turn.criteria }) },
-      ],
-      max_tokens: config.maxOutputTokens,
-      temperature: 0,
-      stream: false,
-      ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
-    };
-    const response = await transport(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
-      body: JSON.stringify(body),
+    const { json, usage } = await chatJson(
+      config,
+      transport,
+      INTERPRETER_INSTRUCTIONS,
+      JSON.stringify({ locale: turn.locale, question: turn.question, criteria: turn.criteria }),
       signal,
-    });
-    // Provider error bodies can echo the shopper's text: never read them into an error.
-    if (!response.ok) throw new Error(`INTERPRETER_HTTP_${response.status}`);
-    let parsed: unknown;
-    try {
-      parsed = await response.json();
-    } catch {
-      throw new Error("INTERPRETER_BAD_RESPONSE");
-    }
-    const content = (parsed as { choices?: { message?: { content?: unknown } }[] })?.choices?.[0]?.message?.content;
-    return {
-      interpretation: typeof content === "string" ? extractJsonObject(content) : null,
-      usage: usageFrom(parsed),
-    };
+    );
+    return { interpretation: json, usage };
+  };
+}
+
+/**
+ * Neza's written answer to a shop question (DR-113): the question and the shop's
+ * published information go out; the reply is checked by `checkWritten` before use.
+ */
+export function chatAnswerer(
+  config: ChatInterpreterConfig & { maxAnswerTokens: number },
+  transport: typeof fetch = fetch,
+): Answerer {
+  return async (turn, signal) => {
+    const { json, usage } = await chatJson(
+      config,
+      transport,
+      ANSWER_INSTRUCTIONS,
+      JSON.stringify({ locale: turn.locale, question: turn.question, shop: turn.shop }),
+      signal,
+      config.maxAnswerTokens,
+    );
+    return { reply: json, usage };
   };
 }

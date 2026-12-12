@@ -1,8 +1,8 @@
 import "server-only";
 import { nezaProfile, OPENROUTER_PROFILE, SYNTHETIC_PROFILE } from "@/modules/neza/budget";
 import { serverEnv } from "@/server/env";
-import { chatInterpreter } from "./chat-interpreter";
-import { interpretSynthetic, type Interpreter } from "./interpreter";
+import { chatAnswerer, chatInterpreter, type ChatInterpreterConfig } from "./chat-interpreter";
+import { answerSynthetic, interpretSynthetic, type Answerer, type Interpreter } from "./interpreter";
 
 // Which interpreter a settings profile dispatches to (DR-111). A profile that is not
 // approved for this environment, or has no credentials, returns null, and Neza then offers
@@ -20,21 +20,45 @@ export const OPENROUTER_ROUTING = {
   reasoning: { enabled: false },
 } as const;
 
-export function interpreterFor(profileId: string | null): Interpreter | null {
+/** Output limits per call; the profile's envelope covers one call of each. */
+export const INTERPRET_MAX_TOKENS = 512;
+export const ANSWER_MAX_TOKENS = 512;
+
+function openRouterConfig(): ChatInterpreterConfig | null {
+  const apiKey = serverEnv().OPENROUTER_API_KEY;
+  if (!apiKey) return null;
+  return {
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey,
+    model: OPENROUTER_PROFILE.model,
+    maxOutputTokens: INTERPRET_MAX_TOKENS,
+    jsonMode: true,
+    extraBody: OPENROUTER_ROUTING,
+  };
+}
+
+function approved(profileId: string | null): boolean {
   const profile = nezaProfile(profileId);
-  if (!profile || !profile.environments.includes(serverEnv().APP_ENV)) return null;
+  return profile !== null && profile.environments.includes(serverEnv().APP_ENV);
+}
+
+export function interpreterFor(profileId: string | null): Interpreter | null {
+  if (!approved(profileId)) return null;
   if (profileId === SYNTHETIC_PROFILE.id) return interpretSynthetic;
   if (profileId === OPENROUTER_PROFILE.id) {
-    const apiKey = serverEnv().OPENROUTER_API_KEY;
-    if (!apiKey) return null;
-    return chatInterpreter({
-      baseUrl: "https://openrouter.ai/api/v1",
-      apiKey,
-      model: OPENROUTER_PROFILE.model,
-      maxOutputTokens: OPENROUTER_PROFILE.maxOutputUnits,
-      jsonMode: true,
-      extraBody: OPENROUTER_ROUTING,
-    });
+    const config = openRouterConfig();
+    return config ? chatInterpreter(config) : null;
+  }
+  return null;
+}
+
+/** Writes answers to shop questions from the published pages (DR-113); same rules as above. */
+export function answererFor(profileId: string | null): Answerer | null {
+  if (!approved(profileId)) return null;
+  if (profileId === SYNTHETIC_PROFILE.id) return answerSynthetic;
+  if (profileId === OPENROUTER_PROFILE.id) {
+    const config = openRouterConfig();
+    return config ? chatAnswerer({ ...config, maxAnswerTokens: ANSWER_MAX_TOKENS }) : null;
   }
   return null;
 }

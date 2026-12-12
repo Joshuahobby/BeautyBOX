@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { format } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { interpretSynthetic } from "@/adapters/neza/interpreter";
+import { answerSynthetic, interpretSynthetic } from "@/adapters/neza/interpreter";
 import { POST as turn } from "@/app/api/v1/neza/turn/route";
 import { POST as events } from "@/app/api/v1/neza/events/route";
 import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
@@ -60,6 +60,7 @@ async function resolveTurn(body: unknown, guest = token) {
 
 beforeEach(async () => {
   vi.mocked(interpretSynthetic).mockClear();
+  vi.mocked(answerSynthetic).mockClear();
   await resetDatabase();
   base = await seedBaseConfiguration();
   token = (await newCustomer()).token;
@@ -165,11 +166,63 @@ describe("Neza public routes", () => {
     }
   });
 
+  it("writes a shop answer from the published pages and settles both calls on one reservation (DR-113)", async () => {
+    await enable();
+    const result = await resolveTurn(typed("Do you deliver outside Kigali?"));
+    expect(result).toMatchObject({
+      code: "OK",
+      match: null,
+      reply: { kind: "written", text: "Not yet. Delivery covers the City of Kigali only.", sources: [{ href: "/help" }] },
+    });
+    expect(answerSynthetic).toHaveBeenCalledTimes(1);
+    const [sent] = vi.mocked(answerSynthetic).mock.calls[0]!;
+    expect(sent.question).toBe("Do you deliver outside Kigali?");
+    expect(sent.shop).toContain("[faq:outside-kigali]");
+    const [held] = await db().nezaReservation.findMany();
+    expect(held).toMatchObject({ state: "SETTLED" });
+    // Both calls are charged: more than the request reading alone would cost.
+    expect(Number(held!.chargedMicros)).toBeGreaterThan(20);
+  });
+
+  it("answers health and order questions with fixed wording and never writes one", async () => {
+    await enable();
+    expect(await resolveTurn(typed("Is this cream safe for my eczema?"))).toMatchObject({
+      code: "OK", answers: [], reply: { kind: "refused", reason: "health" },
+    });
+    expect(await resolveTurn(typed("Where is my order?"))).toMatchObject({
+      code: "OK", answers: [], reply: { kind: "refused", reason: "order" },
+    });
+    expect(answerSynthetic).not.toHaveBeenCalled();
+  });
+
+  it("declines off-topic questions and never shows a figure the pages do not contain", async () => {
+    await enable();
+    expect((await resolveTurn(typed("What is the capital of France?"))).reply).toEqual({ kind: "refused", reason: "off-topic" });
+    vi.mocked(answerSynthetic).mockResolvedValueOnce({
+      reply: { answer: "Delivery costs RWF 1,800 anywhere in Kigali.", sources: ["faq:delivery-fees"], refusal: null },
+      usage: { inputUnits: 100, outputUnits: 10 },
+    });
+    const invented = await resolveTurn(typed("delivery"));
+    expect(invented.reply).toEqual({ kind: "refused", reason: "not-found" });
+    expect(JSON.stringify(invented)).not.toContain("1,800");
+  });
+
+  it("keeps the full reservation when the answer call fails, and shows no provider text", async () => {
+    await enable();
+    const marker = "synthetic answer failure";
+    vi.mocked(answerSynthetic).mockRejectedValueOnce(new Error(marker));
+    const result = await resolveTurn(typed("delivery"));
+    expect(result.reply).toEqual({ kind: "refused", reason: "not-found" });
+    expect(JSON.stringify(result)).not.toContain(marker);
+    expect(await db().nezaReservation.findMany()).toMatchObject([{ state: "UNKNOWN", chargedMicros: null }]);
+  });
+
   it("keeps guided actions available after the tenth typed turn", async () => {
     await enable();
     startFreshRateLimitWindow();
     for (let i = 0; i < 10; i++) {
-      expect(await resolveTurn(typed())).toMatchObject({ code: "OK", answers: [{ topic: "delivery" }] });
+      // A typed shop question gets Neza's written answer from the shop's pages (DR-113).
+      expect(await resolveTurn(typed())).toMatchObject({ code: "OK", reply: { kind: "written", sources: [{ href: "/help/delivery-returns" }, { href: "/help#delivery-help" }] } });
     }
     expect((await resolveTurn(typed())).code).toBe("TYPED_LIMIT");
     expect(await resolveTurn(guided)).toMatchObject({ code: "OK", answers: [{ topic: "delivery" }] });

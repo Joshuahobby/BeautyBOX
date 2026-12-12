@@ -12,14 +12,15 @@ describe("the synthetic interpreter tariff", () => {
     for (const inputUnits of [NaN, -1, 0.1, SYNTHETIC_PROFILE.maxInputUnits + 1]) {
       expect(usageMicros({ inputUnits, outputUnits: 0 })).toBeNull();
     }
-    expect(usageMicros({ inputUnits: 0, outputUnits: 1025 })).toBeNull();
+    expect(usageMicros({ inputUnits: 0, outputUnits: SYNTHETIC_PROFILE.maxOutputUnits + 1 })).toBeNull();
   });
 });
 
 describe("the ledger keys and profile registry", () => {
   it("bounds a call by its full envelope and knows only approved profiles", async () => {
     const { maximumMicros, nezaProfile, selectableProfiles } = await import("@/modules/neza/budget");
-    expect(maximumMicros(SYNTHETIC_PROFILE)).toBe(60);
+    // 65,536 bytes in and 4,096 out: room for a written answer with the shop's pages (DR-113).
+    expect(maximumMicros(SYNTHETIC_PROFILE)).toBe(10 + 263 + 66);
     expect(nezaProfile("synthetic-v1")).toBe(SYNTHETIC_PROFILE);
     for (const id of ["", null, undefined, "toString", "__proto__", "gpt-x"]) expect(nezaProfile(id)).toBeNull();
     expect(selectableProfiles("test")).toEqual(["synthetic-v1", "openrouter-v1"]);
@@ -32,11 +33,12 @@ describe("the ledger keys and profile registry", () => {
   it("reserves enough for the dearer model in the hosted chain (DR-111)", async () => {
     const { OPENROUTER_PROFILE, maximumMicros, nezaProfile } = await import("@/modules/neza/budget");
     expect(nezaProfile("openrouter-v1")).toBe(OPENROUTER_PROFILE);
-    // 4,096 input tokens at USD 0.25 per million plus 512 output tokens at USD 1.50 per million.
-    expect(maximumMicros(OPENROUTER_PROFILE)).toBe(1_024 + 768);
+    // One reservation covers both calls of a turn (DR-113): 16,384 input tokens at USD 0.25
+    // per million plus 1,024 output tokens at USD 1.50 per million.
+    expect(maximumMicros(OPENROUTER_PROFILE)).toBe(4_096 + 1_536);
     // A typical Haiku reply (about 1,140 in, 40 out) settles at the backup's price: an upper bound.
     expect(usageMicros({ inputUnits: 1_137, outputUnits: 37 }, OPENROUTER_PROFILE)).toBe(285 + 56);
-    expect(usageMicros({ inputUnits: 0, outputUnits: 513 }, OPENROUTER_PROFILE)).toBeNull();
+    expect(usageMicros({ inputUnits: 0, outputUnits: 1_025 }, OPENROUTER_PROFILE)).toBeNull();
   });
 
   it("uses the UTC month and namespaces turn UUIDs by session", async () => {
