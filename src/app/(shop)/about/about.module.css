@@ -1,0 +1,750 @@
+/* About page as a scroll story (scroll-craft, 12 December 2026). Brief and score:
+   docs/design-explorations/about-story/BRIEF.md.
+
+   Grounds change with hard cuts, chapter by chapter: cream, white, cream, plum, white,
+   cream. Every moving rule is scoped to [data-live], which motion.ts sets only while
+   motion is allowed, so reduced motion and no-script visitors get the static
+   composition. Moving things use transform and opacity (clip-path for the wipe). */
+
+.story {
+  --plum: #3d0f25;
+  --ink: #24121a;
+  --ink-soft: #5c4650;
+  --cream: #fcf6f1;
+  --gold: #e8d3a8;
+  --coral: #e2614e;
+  --rule: #eadbd4;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --display: var(--font-editorial), Georgia, serif;
+  --section: clamp(64px, 9vw, 128px);
+  color: var(--ink);
+  overflow-x: clip;
+}
+
+.wrap {
+  width: min(100% - 2 * var(--gutter), var(--page-max));
+  margin-inline: auto;
+}
+
+.h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: clamp(2rem, 1.4rem + 2.4vw, 3.4rem);
+  line-height: 1.04;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.lede {
+  margin: 16px 0 0;
+  max-width: 52ch;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+/* ---- Title: layered prints ---- */
+
+.hero {
+  --mx: 0;
+  --my: 0;
+  --p: 0;
+  background: var(--cream);
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 64px);
+  min-height: clamp(560px, calc(100svh - 190px), 780px);
+  padding: clamp(32px, 5vw, 72px)
+    max(var(--gutter), (100% - var(--page-max)) / 2);
+  overflow: clip;
+}
+
+.kicker {
+  margin: 0 0 20px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.display {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: clamp(2.75rem, 1.6rem + 4.2vw, 5.5rem);
+  line-height: 0.98;
+  letter-spacing: -0.025em;
+  color: var(--plum);
+  text-wrap: balance;
+}
+
+.heroIntro {
+  margin: 24px 0 0;
+  max-width: 38ch;
+  font-size: 1.125rem;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
+.cta {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  margin-top: 32px;
+  padding: 0 28px;
+  border-radius: 999px;
+  background: var(--plum);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    background-color 160ms var(--ease),
+    transform 120ms var(--ease);
+}
+.cta:hover {
+  background: #5a1a30;
+}
+.cta:active {
+  transform: scale(0.97);
+}
+
+.prints {
+  position: relative;
+  height: min(100%, 640px);
+  min-height: 460px;
+}
+
+.print {
+  --rot: 0deg;
+  --depth: 0;
+  position: absolute;
+  max-width: none;
+  height: auto;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border: clamp(6px, 0.7vw, 10px) solid #fff;
+  border-radius: 2px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.8) inset,
+    0 calc(6px + var(--depth) * 14px) calc(16px + var(--depth) * 30px)
+      rgba(61, 15, 37, calc(0.1 + var(--depth) * 0.08));
+  transform: rotate(var(--rot));
+  translate: calc(var(--mx) * var(--lean)) calc(var(--my) * var(--lean));
+  will-change: transform;
+}
+
+/* Far plane: the largest print, set back. */
+.printFar {
+  --rot: 2.5deg;
+  --lean: -6px;
+  --rate: 70px;
+  right: 2%;
+  top: 0;
+  width: 56%;
+}
+/* Mid plane: overlaps the far print's lower left. */
+.printMid {
+  --rot: -3.5deg;
+  --depth: 1;
+  --lean: -14px;
+  --rate: -40px;
+  left: 0;
+  top: 24%;
+  width: 44%;
+  z-index: 1;
+}
+/* Near plane: the product, in front of both, moving fastest. */
+.printNear {
+  --rot: 5deg;
+  --depth: 2;
+  --lean: -28px;
+  --rate: -170px;
+  left: 40%;
+  bottom: -2%;
+  width: 27%;
+  z-index: 2;
+}
+
+/* As the title scrolls away the prints separate: the far print lags, the near one
+   rises past it. Adjacent planes differ by a modest amount so it reads as depth. */
+.hero[data-live] .print {
+  transform: translate3d(0, calc(var(--p) * var(--rate)), 0)
+    rotate(calc(var(--rot) * (1 + var(--p) * 0.6)));
+}
+
+/* ---- Shelves: sideways rail ---- */
+
+.shelves {
+  background: #fff;
+}
+
+.shelvesStage {
+  padding-block: var(--section);
+}
+
+.shelvesHead {
+  width: min(100% - 2 * var(--gutter), var(--page-max));
+  margin-inline: auto;
+}
+
+.railWindow {
+  margin-top: clamp(28px, 4vw, 48px);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: max(var(--gutter), (100% - var(--page-max)) / 2);
+  scrollbar-width: thin;
+}
+
+.rail {
+  display: flex;
+  gap: clamp(16px, 2vw, 28px);
+  margin: 0;
+  padding: 4px max(var(--gutter), (100% - var(--page-max)) / 2) 12px;
+  list-style: none;
+  width: max-content;
+  min-width: 100%;
+}
+
+.dept {
+  flex: 0 0 clamp(220px, 21vw, 300px);
+  scroll-snap-align: start;
+}
+
+.deptLink {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.deptPhoto {
+  display: block;
+  aspect-ratio: 4 / 5;
+  margin-bottom: 10px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.deptPhoto img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 300ms var(--ease);
+}
+
+.deptName {
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.deptTypes {
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.deptGo {
+  margin-top: 4px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--plum);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .deptLink:hover .deptPhoto img {
+    transform: scale(1.04);
+  }
+}
+
+/* Pinned: the chapter is as much taller as the rail is wider than the screen, and the
+   rail travels sideways while the stage holds below the header. */
+.shelves[data-live="pinned"] {
+  height: calc(100svh - var(--stick) + var(--travel, 0) * 1px);
+}
+.shelves[data-live="pinned"] .shelvesStage {
+  position: sticky;
+  top: var(--stick);
+  height: calc(100svh - var(--stick));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 32px;
+  overflow: hidden;
+}
+.shelves[data-live="pinned"] .railWindow {
+  overflow: visible;
+  scroll-snap-type: none;
+}
+.shelves[data-live="pinned"] .rail {
+  transform: translate3d(calc(var(--p) * var(--travel, 0) * -1px), 0, 0);
+  will-change: transform;
+}
+
+/* ---- Ordering: three steps ---- */
+
+.steps {
+  background: var(--cream);
+  padding-block: var(--section);
+}
+
+.stepList {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(28px, 4vw, 64px);
+  margin: clamp(40px, 6vw, 72px) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A descending staircase rather than three equal blocks. */
+.step:nth-child(2) {
+  margin-top: clamp(32px, 6vw, 96px);
+}
+.step:nth-child(3) {
+  margin-top: clamp(64px, 12vw, 192px);
+}
+
+.stepWord {
+  display: block;
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--display);
+  font-size: clamp(3rem, 1.6rem + 4vw, 5.25rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--plum);
+}
+
+.stepTitle {
+  margin: 0;
+  font-size: 1.1875rem;
+  font-weight: 700;
+}
+
+.stepBody {
+  margin: 8px 0 0;
+  max-width: 36ch;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+/* The word is wiped in from the left as the step comes up the screen. */
+.step[data-live] .stepWord {
+  clip-path: inset(-0.2em calc(100% - min(1, var(--p) * 1.7) * 100%) -0.2em 0);
+}
+
+/* ---- Delivery: the rings ---- */
+
+.rings {
+  background: var(--plum);
+  color: var(--cream);
+}
+
+.ringsStage {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  align-items: center;
+  gap: clamp(24px, 4vw, 72px);
+  width: min(100% - 2 * var(--gutter), var(--page-max));
+  margin-inline: auto;
+  padding-block: var(--section);
+}
+
+.rings .lede {
+  color: #ebd3cc;
+}
+
+.finder {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(232, 211, 168, 0.35);
+}
+
+.finderLabel {
+  display: block;
+  font-weight: 600;
+}
+
+.slider {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 6px 0 4px;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.readout {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 2px 16px;
+  margin: 0;
+}
+.readoutDist {
+  color: #ebd3cc;
+  font-variant-numeric: tabular-nums;
+}
+.readoutFee {
+  grid-row: span 2;
+  font-family: var(--display);
+  font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem);
+  font-weight: 500;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.readoutBand {
+  font-size: 0.875rem;
+  color: #ebd3cc;
+}
+
+.legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 28px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+.legend li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(232, 211, 168, 0.2);
+  color: #ebd3cc;
+  transition: color 160ms var(--ease);
+}
+.legend li[data-on] {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.note {
+  margin: 16px 0 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: #d9bfb8;
+}
+
+.ringSvg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100svh - 200px);
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  overflow: visible;
+}
+
+.ring {
+  --ri: 1;
+  transform-origin: 320px 320px;
+}
+/* Each ring starts after the one inside it (data-step 0 is the 0-2 km band). */
+.ring[data-step="0"] {
+  --t: 0.16;
+}
+.ring[data-step="1"] {
+  --t: 0.25;
+}
+.ring[data-step="2"] {
+  --t: 0.34;
+}
+.ring[data-step="3"] {
+  --t: 0.43;
+}
+.ring[data-step="4"] {
+  --t: 0.52;
+}
+.ring[data-step="5"] {
+  --t: 0.61;
+}
+.ring[data-step="6"] {
+  --t: 0.7;
+}
+.rings[data-live] .ring {
+  --ri: clamp(0, (var(--p) - var(--t)) * 9, 1);
+  opacity: var(--ri);
+  transform: scale(calc(0.86 + 0.14 * var(--ri)));
+}
+
+.band {
+  fill: rgba(232, 211, 168, 0.06);
+  fill-rule: evenodd;
+  transition: fill 200ms var(--ease);
+}
+.band[data-on] {
+  fill: rgba(232, 211, 168, 0.36);
+}
+.edge,
+.edgeOuter {
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1.5;
+}
+.edgeOuter {
+  stroke-dasharray: 4 7;
+  stroke-opacity: 0.7;
+}
+
+.kmLabel,
+.feeLabel,
+.shopLabel,
+.you text {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  /* A plum halo keeps each label legible where a ring passes behind it. */
+  paint-order: stroke;
+  stroke: var(--plum);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.kmLabel {
+  fill: #ebd3cc;
+}
+.feeLabel {
+  fill: var(--gold);
+  font-weight: 700;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+.shop {
+  fill: var(--coral);
+  stroke: var(--cream);
+  stroke-width: 2;
+}
+.shopLabel {
+  fill: var(--cream);
+  font-weight: 700;
+  text-anchor: end;
+}
+
+.you {
+  pointer-events: none;
+}
+.you line {
+  stroke: var(--cream);
+  stroke-width: 1.5;
+}
+.you circle {
+  fill: var(--coral);
+  stroke: var(--cream);
+  stroke-width: 3;
+}
+.you text {
+  fill: var(--cream);
+  font-size: 13px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+
+/* Pinned: the longest hold on the page. The stage holds below the header while the
+   rings spread from the shop; the first third of a screen is plain plum on purpose. */
+.rings[data-live="pinned"] {
+  height: 280svh;
+}
+.rings[data-live="pinned"] .ringsStage {
+  position: sticky;
+  top: var(--stick);
+  height: calc(100svh - var(--stick));
+  padding-block: 24px;
+}
+.rings[data-live="pinned"] .ringSvg {
+  max-height: calc(100svh - var(--stick) - 48px);
+}
+
+.ringsPlain {
+  background: var(--plum);
+  color: var(--cream);
+  padding-block: var(--section);
+}
+.ringsPlain .lede {
+  color: #ebd3cc;
+}
+
+/* ---- Promises: compact ledger ---- */
+
+.promises {
+  background: #fff;
+  padding-block: var(--section);
+}
+
+.ledger {
+  max-width: 960px;
+  margin: clamp(28px, 4vw, 48px) 0 0;
+  border-top: 1px solid var(--rule);
+}
+.ledger > div {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 1fr);
+  gap: 8px 32px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.ledger dt {
+  font-weight: 700;
+}
+.ledger dd {
+  margin: 0;
+  max-width: 62ch;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+.ledger a {
+  color: var(--plum);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+/* ---- The shop: the close holds ---- */
+
+.close {
+  background: var(--cream);
+  display: grid;
+  align-items: center;
+  min-height: min(70svh, 640px);
+  padding-block: var(--section);
+}
+
+.closeInner {
+  width: min(100% - 2 * var(--gutter), var(--page-max));
+  margin-inline: auto;
+  padding-left: clamp(0px, 30vw - 120px, 420px);
+}
+
+.closeTitle {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 500;
+  font-size: clamp(2.25rem, 1.4rem + 3.2vw, 4.25rem);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--plum);
+}
+
+.address {
+  margin: 16px 0 0;
+  font-size: 1.1875rem;
+  font-weight: 600;
+}
+
+.closeLine {
+  margin: 28px 0 0;
+  max-width: 46ch;
+  font-size: 1.125rem;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+.closeLine a {
+  color: var(--plum);
+  font-weight: 700;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+/* ---- Narrow screens: a separate composition, not a shrunk one ---- */
+
+@media (max-width: 959px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    padding-bottom: 8px;
+  }
+  .prints {
+    height: clamp(300px, 92vw, 460px);
+    min-height: 0;
+  }
+  .printFar {
+    right: 4%;
+    width: 52%;
+  }
+  .printMid {
+    left: 4%;
+    top: 20%;
+    width: 42%;
+  }
+  .printNear {
+    left: 42%;
+    bottom: 4%;
+    width: 26%;
+  }
+  .hero[data-live] .print {
+    transform: translate3d(0, calc(var(--p) * var(--rate) * 0.5), 0)
+      rotate(var(--rot));
+  }
+
+  .stepList {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .step:nth-child(n) {
+    margin-top: 0;
+  }
+
+  .ringsStage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ringSvg {
+    max-width: 520px;
+    max-height: none;
+    margin-inline: auto;
+    grid-row: 3;
+  }
+  .ringsCopy {
+    display: contents;
+  }
+  /* On a phone the diagram is drawn at about 60 % scale: fewer, larger labels. The
+     fees stay readable in the readout and the list below it. */
+  .feeLabel,
+  .ring[data-minor] .kmLabel {
+    display: none;
+  }
+  .kmLabel,
+  .shopLabel,
+  .you text {
+    font-size: 21px;
+    stroke-width: 7px;
+  }
+  .finder {
+    margin-top: 4px;
+  }
+
+  .ledger > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .closeInner {
+    padding-left: 0;
+  }
+}
+
+@media (max-width: 559px) {
+  .legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cta,
+  .deptPhoto img,
+  .legend li,
+  .band {
+    transition: none;
+  }
+}

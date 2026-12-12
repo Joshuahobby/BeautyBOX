@@ -98,6 +98,37 @@ After the final fixes:
 
 Not run: devices, a screen reader and 200% zoom. The new French wording needs the bilingual reviewer's check.
 
+## About page as a scroll story - 12 December 2026
+
+Source: `origin/main` at `665b079` plus this change on `design/scroll-craft`. The founder asked for the scroll-craft skill (github.com/nateherkai/scroll-craft) to be installed and used to upgrade the website. The skill was read and installed at user level, outside the repository. It was applied to the About page, the site's one marketing page; the homepage is a shop and was left as it is. Brief, score and feel check: `docs/design-explorations/about-story/BRIEF.md`.
+
+Changes:
+
+- `src/app/(shop)/about/`: new `Story.tsx`, `motion.ts` and `about.module.css`; `page.tsx` rewritten. The `h1` stays "About BeautyBOX", and the full address appears once.
+- **Motion.** One scroll-progress utility writes `--p` through the CSS object model, once per animation frame. The production CSP blocks inline `style` attributes, and the lint rule caught three in the first draft. They were replaced with data attributes and an SVG `transform` attribute. Script-set styles are allowed by the CSP, and they worked in the production-build test runs.
+- **Pinned chapters.** The department rail and the delivery rings pin only when the screen is at least 960 × 700 px. Below that size, under reduced motion and without script, the page flows normally and the rail becomes a native swipe rail. Keyboard focus on a department off to the side scrolls the page until it is in view.
+- **Delivery rings.** The rings and the distance control use `DELIVERY_BANDS`, the same table as checkout. They render only when `ROUTING_PROVIDER` is `bands`; otherwise the chapter shows the location text.
+- `tests/e2e/about-story.spec.ts`, also added to `playwright.bands.config.ts`.
+
+Checks, on Node 22.23.1:
+
+- `npm run verify` passed: tokens, contract, images, typecheck, lint, and 474 unit tests.
+- `npx playwright test about-story storefront-content layout-a11y marketplace-homepage` passed 38 tests against this branch's production build. 2 were skipped: the ring tests, which need distance bands.
+- `npx playwright test -c playwright.bands.config.ts` passed all 24 tests: the 7 About tests, including the rings at 390 and 1440 px with axe, plus the existing band checkout tests.
+- **Visual check.** Contact sheets of 16 scroll positions were taken from a local dev server with `ROUTING_PROVIDER=bands`, at 1440 × 900, at 390 × 844, and at 1440 × 900 with reduced motion. Full-size frames of the rings were inspected. The labels were cluttered at the centre of the rings and were fixed, then shot again.
+- **Interactions in Chromium.** The arrow keys move the slider from 5 to 7 km (RWF 3,000), and the matching band row lights up. A click 15 km out on the diagram reads RWF 4,500, and a click beyond the outer ring reads "Our team sets the fee". Focusing the last and first rail links brings each fully into view.
+
+Not run:
+
+- A real phone. Headless Chromium cannot reproduce touch scrolling or a phone's frame rate.
+- Safari and Firefox.
+- The other browser specs and the integration tests; CI runs them.
+- The dev server's `/api/v1/session` returned 403 on `127.0.0.1` during the screenshots. The production-build tests on `localhost` were unaffected, and this change does not touch that route.
+
+## Staging serves the category editor revision — 12 December 2026
+
+`curl -sI https://staging.beautyboxmarket.com` returned HTTP 200 with `X-Beautybox-Revision: 1c386980780810447be83070a8c89aabbdec9919`, the `origin/main` tip (PR #85 merge). That revision contains the product editor category selection work (PR #71, merge `32cdbfe`) and every later merge through PR #85. No other check was run for this entry; the deployed commit's own checks are the ones recorded for each merged PR.
+
 ## Neza as a bottom-right chat (DR-112) - 12 December 2026
 
 Source: `design/neza-chat` from `bbc5871`. The founder found the "Ask Neza" button beside shop search confusing and asked for it at the bottom right, as a supporting agent that is easy to chat with.

@@ -9,7 +9,11 @@ if (!server || Array.isArray(server)) {
 // Real local distance-band quotes, no Google or live payment providers.
 export default defineConfig({
   ...base,
-  testMatch: ["checkout-location-picker.spec.ts", "checkout-bands.spec.ts"],
+  testMatch: [
+    "checkout-location-picker.spec.ts",
+    "checkout-bands.spec.ts",
+    "about-story.spec.ts",
+  ],
   metadata: { bandsPricing: true },
   webServer: {
     ...server,
