@@ -13,7 +13,9 @@ import { businessContact } from "@/content/beautybox";
 import { POLICIES } from "@/content/policies";
 import { promiseSentence } from "@/lib/delivery-promise";
 import { messages } from "@/messages";
+import { serverEnv } from "@/server/env";
 import { fingerprintText, passageFingerprint, type PolicyDocument } from "./answer-source";
+import type { KnowledgeFacts } from "./knowledge";
 import type { HelpAnswer, Locale, Topic } from "./turn";
 
 /**
@@ -313,4 +315,49 @@ export function unreviewedAnswerItems(src: Pick<HelpSources, "pairs" | "translat
 /** Pairs whose policy passage no longer matches the fingerprint they were written for. */
 export function staleAnswerSources(src: HelpSources = liveSources()): Topic[] {
   return src.pairs.filter((p) => !sourceIsCurrent(p, src)).map((p) => p.topic);
+}
+
+/** True when the topic has a reviewed, source-current answer a shopper may see. */
+export function hasReviewedAnswer(topic: Topic, src: HelpSources = liveSources()): boolean {
+  const pair = src.pairs.find((p) => p.topic === topic);
+  return pair !== undefined && isReviewed(pair) && sourceIsCurrent(pair, src);
+}
+
+/**
+ * Facts for Neza's shop knowledge (DR-113), read from the same places the storefront
+ * reads them. Each read fails soft: a missing fact is left out, never guessed.
+ */
+export async function liveKnowledgeFacts(): Promise<KnowledgeFacts> {
+  const facts = liveFacts();
+  const settings = await import("@/modules/settings/settings")
+    .then(({ currentSettings }) => currentSettings())
+    .catch(() => null);
+  const contact = settings?.supportContact;
+  const support =
+    contact && typeof contact === "object" && !Array.isArray(contact)
+      ? (contact as { phone?: string; email?: string; hours?: string })
+      : null;
+  const [methods, dispatch] = await Promise.all([
+    facts.paymentMethods().catch(() => null),
+    settings ? facts.dispatchHours(settings.activeLocationId).catch(() => null) : null,
+  ]);
+  const paymentMethods =
+    methods && !methods.temporarilyUnavailable
+      ? methods.methods
+          .map((code) => (messages.methods as Record<string, string | undefined>)[code])
+          .filter((name): name is string => typeof name === "string")
+      : null;
+  const dispatchHours =
+    dispatch && typeof dispatch === "object" && !Array.isArray(dispatch)
+      ? cleanFreeText((dispatch as { text?: unknown }).text)
+      : null;
+  // Same rule as the policy pages: unapproved policies are not published in production.
+  const production = serverEnv().APP_ENV === "production";
+  return {
+    deliveryPromise: cleanFreeText(settings?.deliveryPromise),
+    support,
+    paymentMethods,
+    dispatchHours,
+    policiesPublished: settings?.policiesApproved === true || !production,
+  };
 }

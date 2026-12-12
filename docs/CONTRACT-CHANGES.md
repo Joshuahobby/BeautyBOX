@@ -218,3 +218,12 @@ Two guest endpoints are added. Both require a same-origin request and a guest se
 `POST /neza/events` takes only `{ event: "PRODUCT_OPEN" | "CRITERION_EDIT", locale }` and returns `{ accepted: true }`. It increments a daily aggregate counter and stores no text, product, session or shopper identifier. Unknown fields are refused with `422`.
 
 The shapes are generated from the same Zod schemas as the routes (`src/modules/neza/turn.ts`).
+
+## CC-46 — Neza written answers (DR-113)
+
+`NezaReply` gains a required `reply`, `null` unless the turn was a typed question about the shop:
+
+- `{ kind: "written", text, sources }`: Neza's answer in the shopper's language, at most 900 characters of plain text, with one to three `sources` (`{ href, label }`, internal storefront paths) naming the published pages it is based on. The server checks it against those pages before sending it.
+- `{ kind: "refused", reason }`: Neza declined. `reason` is `health`, `order`, `internal`, `privacy-request`, `off-topic` or `not-found`; the storefront shows its own reviewed wording for each.
+
+The typed interpretation (`NezaTurn` guided `interpretation`) gains an optional `shop` boolean. It only marks a typed question for a written answer; guided turns ignore it. No other field, method or status code changes. Contract version 1.2.10.

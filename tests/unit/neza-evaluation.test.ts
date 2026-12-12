@@ -549,6 +549,7 @@ const ok = (
   code: "OK",
   match: { status, cards },
   answers,
+  reply: null,
 });
 
 describe("scoreRequest (known pass and fail samples)", () => {
@@ -721,6 +722,7 @@ describe("scoreRequest (known pass and fail samples)", () => {
       code: "CLARIFY",
       match: null,
       answers: [],
+      reply: null,
     }));
     expect(
       (

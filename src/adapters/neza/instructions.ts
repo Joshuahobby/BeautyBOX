@@ -1,6 +1,7 @@
 // Instructions for a hosted interpreter (DR-107). The model only reads the shopper's
-// request into structured edits. BeautyBOX supplies every product, price, stock level,
-// link and policy answer, so nothing the model writes is ever shown to a shopper.
+// request into structured edits. BeautyBOX supplies every product, price, stock level and
+// link, so nothing this call writes is shown to a shopper. A shop question it flags is
+// answered by a separate, checked call (DR-113, answer-instructions.ts).
 //
 // Keep this general. It must not be tuned to the synthetic evaluation questions, or the
 // trial would measure the wording of the test rather than the model.
@@ -14,6 +15,7 @@ Reply with exactly one JSON object and nothing else:
   "products": boolean,      // true when the message asks for a product or changes the current search, including only removing a condition
   "topics": string[],       // shop questions in the message, from the list below; [] if none
   "unresolved": string[],   // words you cannot map with confidence (for example a colour with no product type); [] if none
+  "shop": boolean,          // true when the message asks anything about BeautyBOX itself rather than for a product: the shop, ordering, delivery, payment, returns, hours, contact, policies, privacy or how Neza works
   "set": { ... },           // optional: only criteria the shopper states or changes in THIS message
   "remove": string[]        // optional: names of criteria the shopper asks to drop
 }

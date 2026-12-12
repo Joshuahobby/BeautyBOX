@@ -30,6 +30,11 @@ export const interpretationSchema = z.strictObject({
   products: z.boolean(),
   topics: z.array(topicSchema).max(8),
   unresolved: labels,
+  /**
+   * Typed turns only (DR-113): the message asks something about BeautyBOX itself that a
+   * written answer from the shop's published pages could cover. Ignored on guided turns.
+   */
+  shop: z.boolean().optional(),
 }).refine(value => !value.remove?.some(key => value.set?.[key] !== undefined), {
   message: "A criterion cannot be set and removed together.",
 });
@@ -63,10 +68,28 @@ const helpAnswerSchema = z.strictObject({
   linkLabel: z.string(), sourceLocale: localeSchema.optional(),
 });
 export type HelpAnswer = z.infer<typeof helpAnswerSchema>;
+
+/** Why Neza declined to write an answer (DR-113). Each has fixed, reviewed wording. */
+export const refusalSchema = z.enum(["health", "order", "internal", "privacy-request", "off-topic", "not-found"]);
+export type Refusal = z.infer<typeof refusalSchema>;
+const sourceLinkSchema = z.strictObject({
+  href: z.string().regex(/^\/(?!\/)/), label: z.string().min(1).max(120),
+});
+/**
+ * Neza's written answer to a shop question, checked by the server against the shop's
+ * published pages before it is sent (DR-113), or the reason it declined.
+ */
+export const shopReplySchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("written"), text: z.string().min(1).max(900), sources: z.array(sourceLinkSchema).min(1).max(3) }),
+  z.strictObject({ kind: z.literal("refused"), reason: refusalSchema }),
+]);
+export type ShopReply = z.infer<typeof shopReplySchema>;
+
 export const turnResultSchema = z.strictObject({
   criteria: criteriaSchema,
   code: z.enum(["OK", "CLARIFY", "GUIDED_FALLBACK", "DUPLICATE_TURN", "NOTICE_CHANGED", "TYPED_LIMIT", "SENSITIVE"]),
   match: matchResultSchema.nullable(), answers: z.array(helpAnswerSchema).max(8),
+  reply: shopReplySchema.nullable(),
 });
 export type TurnResult = z.infer<typeof turnResultSchema>;
 export const eventInputSchema = z.strictObject({

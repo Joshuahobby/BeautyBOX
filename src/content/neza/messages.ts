@@ -98,6 +98,15 @@ export type NezaMessages = {
   translated: string; // {language}
   helpRoute: string;
   helpRouteBody: string;
+  /** Neza's written answer to a shop question (DR-113). */
+  written: {
+    note: string;
+    sources: string;
+  };
+  /** Fixed wording when Neza declines to answer (DR-113). */
+  refused: Record<"health" | "order" | "internal" | "privacy-request" | "off-topic" | "not-found", string>;
+  trackOrder: string;
+  contactSupport: string;
   errors: {
     disabled: string;
     rateLimited: string;
@@ -162,7 +171,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     disclosureBody:
       "Neza is running as a local simulated assistant for testing. Your question, the language you chose and your current search requirements are processed on the BeautyBOX server only. Nothing is sent to an outside service.",
     disclosureBodyHosted:
-      "Neza uses an AI service to read your question. Your question, the language you chose and your current search requirements are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and shop answers always come from BeautyBOX.",
+      "Neza uses an AI service to read your question and, for questions about the shop, to write an answer from BeautyBOX's published pages. Your question, the language you chose and your current search requirements are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and stock always come from BeautyBOX. A written answer links to the pages it is based on; they have the full details.",
     disclosureNoPrivate:
       "Do not type phone numbers, order references, payment details or PINs. For an order, use Help.",
     privacyLink: "Privacy notice",
@@ -170,7 +179,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     questionHint: "For example: a hair oil under RWF 10,000.",
     send: "Send question",
     sending: "Sending your question",
-    thinking: "Neza is checking the shelf.",
+    thinking: "Neza is looking into it.",
     resultsHeading: "Matches",
     count: {
       zero: "No matching options.",
@@ -211,6 +220,26 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     translated: "The source for this answer is in {language}.",
     helpRoute: "Go to Help",
     helpRouteBody: "Help has delivery, payment and order guidance and the support contact.",
+    written: {
+      note: "Neza wrote this from the shop's pages. Check them for the full details.",
+      sources: "From the shop's pages:",
+    },
+    refused: {
+      health:
+        "I can't give health or skin advice, or say whether a product is right for your body. Please ask a pharmacist or a doctor.",
+      order:
+        "I can't see or change orders. You can track an order with its number and your phone number, or contact support.",
+      internal:
+        "I can't share BeautyBOX's internal information. I'm happy to help with anything else about the shop.",
+      "privacy-request":
+        "I can't handle requests about your personal data or give legal advice. The privacy notice explains your rights and how to contact BeautyBOX.",
+      "off-topic":
+        "I can only help with shopping at BeautyBOX: products, delivery, payment, returns and the shop itself.",
+      "not-found":
+        "I couldn't find that in the shop's information. Support can help, and Help explains how to reach them.",
+    },
+    trackOrder: "Track an order",
+    contactSupport: "Contact support",
     errors: {
       disabled: "Neza is not available right now. Shop search and Help still work.",
       rateLimited: "Too many requests in a short time. Please wait a few minutes.",
@@ -273,7 +302,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     disclosureBody:
       "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères de votre recherche en cours sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
     disclosureBodyHosted:
-      "Neza utilise un service d’IA pour lire votre question. Votre question, la langue choisie et les critères de votre recherche en cours sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et les réponses sur la boutique proviennent toujours de BeautyBOX.",
+      "Neza utilise un service d’IA pour lire votre question et, pour les questions sur la boutique, pour rédiger une réponse à partir des pages publiées par BeautyBOX. Votre question, la langue choisie et les critères de votre recherche en cours sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et le stock proviennent toujours de BeautyBOX. Une réponse rédigée renvoie aux pages sur lesquelles elle s’appuie ; elles donnent tous les détails.",
     disclosureNoPrivate:
       "Ne saisissez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez la page d’aide.",
     privacyLink: "Politique de confidentialité (en anglais)",
@@ -281,7 +310,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     questionHint: "Par exemple : une huile pour cheveux à moins de 10 000 RWF.",
     send: "Envoyer la question",
     sending: "Envoi de votre question",
-    thinking: "Neza vérifie le rayon.",
+    thinking: "Neza cherche la réponse.",
     resultsHeading: "Résultats",
     count: {
       zero: "Aucune option ne correspond.",
@@ -323,6 +352,26 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     helpRoute: "Aller à la page d’aide (en anglais)",
     helpRouteBody:
       "La page d’aide donne des informations sur la livraison, le paiement et les commandes, ainsi que les coordonnées du service client.",
+    written: {
+      note: "Neza a rédigé cette réponse à partir des pages de la boutique. Consultez-les pour tous les détails.",
+      sources: "Pages de la boutique (en anglais) :",
+    },
+    refused: {
+      health:
+        "Je ne peux pas donner de conseils de santé ou de soins de la peau, ni dire si un produit vous convient. Demandez conseil à un pharmacien ou à un médecin.",
+      order:
+        "Je ne peux pas consulter ni modifier les commandes. Vous pouvez suivre une commande avec son numéro et votre numéro de téléphone, ou contacter le service client.",
+      internal:
+        "Je ne peux pas communiquer d’informations internes de BeautyBOX. Je reste à votre disposition pour toute autre question sur la boutique.",
+      "privacy-request":
+        "Je ne peux pas traiter les demandes concernant vos données personnelles ni donner de conseils juridiques. La politique de confidentialité explique vos droits et comment contacter BeautyBOX.",
+      "off-topic":
+        "Je peux uniquement vous aider pour vos achats chez BeautyBOX : produits, livraison, paiement, retours et la boutique elle-même.",
+      "not-found":
+        "Je n’ai pas trouvé cette information dans les pages de la boutique. Le service client peut vous aider : la page d’aide indique comment le joindre.",
+    },
+    trackOrder: "Suivre une commande (page en anglais)",
+    contactSupport: "Contacter le service client (page en anglais)",
     errors: {
       disabled:
         "Neza n’est pas disponible pour le moment. La recherche de la boutique et la page d’aide restent disponibles.",
