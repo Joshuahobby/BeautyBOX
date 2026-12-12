@@ -11,7 +11,7 @@ import { refusalSchema, type Interpretation, type Refusal, type ShopReply } from
  * - The answer must cite one to three knowledge items by id.
  * - It may contain no link, e-mail address or number that the shop's published text
  *   does not contain, so a fee, time, price or phone number can never be invented.
- * - It is plain text of bounded length.
+ * - It is plain text of bounded length, without a leading yes or no.
  */
 
 const rawSchema = z.object({
@@ -51,10 +51,14 @@ export function checkWritten(raw: unknown, items: readonly KnowledgeItem[]): Sho
     return { kind: "refused", reason: reason.success ? reason.data : REFUSAL_ALIASES[word] ?? "not-found" };
   }
 
-  const text = (answer ?? "")
+  const cleaned = (answer ?? "")
     .replace(/\*\*|__/g, "")
     .replace(/\s+/g, " ")
-    .trim();
+    .trim()
+    // A leading "Yes"/"No"/"Oui"/"Non" is dropped so the answer states the fact itself: in
+    // the paid trial the model sometimes opened "Oui" before saying the opposite.
+    .replace(/^(?:yes|no|oui|non)\s*[,.!:;\u2013\u2014-]\s*/i, "");
+  const text = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
   if (!text || text.length > MAX_ANSWER || LINK.test(text)) return NOT_FOUND;
 
   const byId = new Map(items.map((item) => [item.id, item]));

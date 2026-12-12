@@ -228,7 +228,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       health:
         "I can't give health or skin advice, or say whether a product is right for your body. Please ask a pharmacist or a doctor.",
       order:
-        "I can't see or change orders. You can track an order with its number and your phone number, or contact support.",
+        "I can't look into a specific order, payment or complaint. Support can help with those, and you can track an order with its number and your phone number.",
       internal:
         "I can't share BeautyBOX's internal information. I'm happy to help with anything else about the shop.",
       "privacy-request":
@@ -360,7 +360,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       health:
         "Je ne peux pas donner de conseils de santé ou de soins de la peau, ni dire si un produit vous convient. Demandez conseil à un pharmacien ou à un médecin.",
       order:
-        "Je ne peux pas consulter ni modifier les commandes. Vous pouvez suivre une commande avec son numéro et votre numéro de téléphone, ou contacter le service client.",
+        "Je ne peux pas traiter une commande, un paiement ou une réclamation en particulier. Le service client peut vous aider, et vous pouvez suivre une commande avec son numéro et votre numéro de téléphone.",
       internal:
         "Je ne peux pas communiquer d’informations internes de BeautyBOX. Je reste à votre disposition pour toute autre question sur la boutique.",
       "privacy-request":

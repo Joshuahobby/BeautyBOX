@@ -32,8 +32,8 @@ Criteria fields for "set" (omit any field the message does not state):
 Rules:
 - The confirmed "criteria" stay as they are unless the message changes them. Do not repeat unchanged criteria in "set". A message like "the same again" sets nothing.
 - To drop a condition, list its field name in "remove" ("type", "brand", "size", "shade", "minPrice", "maxPrice", "claims", "exclusions"). Never set and remove the same field.
-- Topics: "delivery" (delivery fees, areas or times), "payment" (how to pay), "returns" (returns or refunds), "support-hours" (when customer support can be reached), "dispatch-hours" (when orders leave the shop), "opening-hours" (when the shop is open), "order" (an existing order's status or details, or a complaint, refund or dispute about an order, a delivery or a rider), "health" (any medical, skin-condition or treatment question).
-- Use only topics from that list. A question about BeautyBOX with no matching topic (privacy, accounts, the shop's location, how Neza works) gets topics [] and "shop": true.
+- Topics: "delivery" (delivery fees, areas or times), "payment" (how to pay), "returns" (returns or refunds), "support-hours" (when customer support can be reached), "dispatch-hours" (when orders leave the shop), "opening-hours" (when the shop is open), "order" (the shopper's own existing order: its status or details, or a complaint, refund or dispute about it, its delivery or its rider; a general question such as how to order or whether orders can be collected is not "order"), "health" (any medical, skin-condition or treatment question).
+- Use only topics from that list. A question about BeautyBOX with no matching topic (privacy, accounts, the shop's location, how Neza works, its staff, pay, suppliers or systems) gets topics [] and "shop": true.
 - A health question gets topics ["health"] and products false, even if it names a product.
 - If a word needed for the search is ambiguous, put it in "unresolved" and do not guess.
 - Never include prices, stock, links, product IDs or advice of your own. Never invent criteria the shopper did not express.`;

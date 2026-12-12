@@ -116,6 +116,14 @@ describe("reading the model's replies leniently where it is safe", () => {
       .toEqual({ kind: "refused", reason: "not-found" });
   });
 
+  it("drops a leading yes or no so the answer cannot contradict itself", () => {
+    const shown = checkWritten({ answer: "Oui, nous livrons uniquement dans la ville de Kigali pour le moment.", sources: ["faq:outside-kigali"], refusal: null }, items);
+    expect(shown).toMatchObject({ kind: "written", text: "Nous livrons uniquement dans la ville de Kigali pour le moment." });
+    expect(checkWritten({ answer: "No.", sources: ["faq:outside-kigali"], refusal: null }, items)).toEqual({ kind: "refused", reason: "not-found" });
+    expect(checkWritten({ answer: "Not yet. Delivery covers the City of Kigali only.", sources: ["faq:outside-kigali"], refusal: null }, items))
+      .toMatchObject({ text: "Not yet. Delivery covers the City of Kigali only." });
+  });
+
   it("drops a topic outside the list instead of rejecting the whole interpretation", () => {
     const parsed = parseInterpretation({ products: false, topics: ["privacy", "delivery"], unresolved: [], shop: true });
     expect(parsed.success && parsed.data.topics).toEqual(["delivery"]);
