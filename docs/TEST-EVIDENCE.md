@@ -1,5 +1,39 @@
 # Test evidence
 
+## Neza writes answers to shop questions (DR-113) - 12 December 2026
+
+Source: `design/neza-shop-answers` from `1c38698`. Asked to choose, the founder picked written answers from the shop's published pages and accepted the refusal list.
+
+- **Knowledge:** 37 items, about 22,000 characters. They cover About, the Help FAQs and topics, the support contact, live payment, delivery and dispatch facts, and the policy sections when published. In production, the policy sections are included only once approved.
+- **Answer checks** (`checkWritten`): each answer must:
+  - cite one to three knowledge items;
+  - contain no link;
+  - contain no number, phone or e-mail the published text does not contain;
+  - be plain text of at most 900 characters.
+
+  Anything else becomes the fixed "not found" reply.
+- **Refusals** use BeautyBOX's own EN/FR wording. Health and order questions are refused without a second call.
+- **Notices:** hosted notice v2 and the privacy notice say the AI service may write answers.
+- **Contract:** CC-46, version 1.2.10.
+
+Fixed during the work:
+- A language switch re-asked the last turn as a guided turn and emptied a written answer. A turn with a written answer or refusal now keeps its language.
+- An empty reply now shows the "not found" text.
+- The browser tests switched Neza on without a currency or allowance. Every typed question there fell back to guided choices, including in the earlier typed-question test. The tests now set a USD allowance, so typed questions are really reserved and answered.
+
+Local checks:
+- `npm run verify` passed: 485 unit tests in 56 files, including the new `neza-written.test.ts` and the answerer tests in `neza-hosted.test.ts`.
+- `npx vitest run --project integration` passed 33 files with 2 skipped (321 tests passed, 8 skipped). The new turn tests cover:
+  - a written answer settled with both calls on one reservation;
+  - fixed health and order refusals with no second call;
+  - an off-topic refusal;
+  - an invented fee replaced by "not found";
+  - a failed answer call keeping the full reservation, with no provider text.
+- Full `npx playwright test` passed: 174 passed, 11 skipped, 0 failed (16.3 min). It includes a new Neza test for a written answer with its source link and a declined health question, with axe clean.
+- Screenshots at 390 x 844 of English and French answers and of the refusals were reviewed by eye.
+
+Not run yet: the 104 synthetic questions (`tests/fixtures/neza/shop-questions.json`) against the real OpenRouter model with `scripts/evidence/neza-answers-trial.ts`. This waits for the OpenRouter key and must pass before Neza's written answers are switched on for customers. Also not run: devices, a screen reader and 200% zoom. The new French wording needs the bilingual reviewer's check.
+
 ## Neza as a bottom-right chat (DR-112) - 12 December 2026
 
 Source: `design/neza-chat` from `bbc5871`. The founder found the "Ask Neza" button beside shop search confusing and asked for it at the bottom right, as a supporting agent that is easy to chat with.
