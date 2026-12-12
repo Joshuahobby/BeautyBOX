@@ -1,5 +1,21 @@
 # Test evidence
 
+## Neza as a bottom-right chat (DR-112) - 12 December 2026
+
+Source: `design/neza-chat` from `bbc5871`. The founder found the "Ask Neza" button beside shop search confusing and asked for it at the bottom right, as a supporting agent that is easy to chat with.
+
+- One launcher, mounted in the shop layout, floats at the bottom right of every shop page. It moves up above the product page's quick purchase bar on phones and is not shown on checkout or payment pages. The launchers on `/shop` and `/help` are removed.
+- The panel is a conversation: greeting, topics as quick replies, the shopper's message then Neza's reply for each turn, a typing indicator, the requirement chips and a message box (Enter sends) at the bottom, and the search form behind "Find a product" or "Refine search".
+- The turn API, notices, budget and server checks are unchanged.
+
+Local checks:
+- `npm run verify` passed: 474 unit tests in 55 files.
+- `tests/e2e/neza.spec.ts` passed 6 of 6, with axe clean on the shop (390 px) and on Help. It now also checks that the launcher sits within 24 px of the bottom-right corner on a phone.
+- Full `npx playwright test` passed: 173 passed, 11 skipped, 0 failed (16.7 min).
+- Screenshots at 1366 x 860 and 390 x 844 were reviewed by eye. On that review, the requirement chips became one scrolling row, every control was set to the 44 px hit target, and the launcher now hides while the window is open.
+
+Not run: integration tests (no server or database change), the live site, real devices, a screen reader and 200% zoom. The new and changed French strings need the bilingual reviewer's check.
+
 ## Neza available on the live site behind its switch, and privacy notice (DR-111) - 12 December 2026
 
 Source: `design/neza-pilot` after `d8d1ed7`. The founder added `OPENROUTER_API_KEY` on Vercel and turned off prompt logging in OpenRouter.

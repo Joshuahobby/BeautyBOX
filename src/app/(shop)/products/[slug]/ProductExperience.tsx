@@ -414,6 +414,7 @@ export function ProductExperience({
       {stickyVisible && available ? (
         <div
           className={styles.stickyBar}
+          data-sticky-bottom
           role="region"
           aria-label="Quick purchase bar"
         >
