@@ -83,8 +83,8 @@ export const OPENROUTER_PROFILE = Object.freeze({
   fixedMicros: 0,
   inputMicrosPerMillion: 250_000,
   outputMicrosPerMillion: 1_500_000,
-  // Customer release is a separate founder decision; until then local and test only.
-  environments: Object.freeze(["local", "test"]),
+  // Hosted environments too: Neza stays off there until staff switch it on (DR-111).
+  environments: Object.freeze(["local", "test", "staging", "production"]),
 } as const satisfies NezaProfile);
 
 const PROFILES: Readonly<Record<string, NezaProfile>> = Object.freeze({

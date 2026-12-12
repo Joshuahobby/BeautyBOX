@@ -239,7 +239,10 @@ function nezaErrors(
   const errors: { field: string; message: string }[] = [];
   const profile = nezaProfile(next.nezaProfile);
   if (next.nezaProfile !== null && next.nezaProfile !== before.nezaProfile) {
-    const allowed = production ? [] : selectableProfiles(serverEnv().APP_ENV);
+    // Each profile lists the environments it may run in. A production database offers only
+    // production profiles, whatever APP_ENV says, so the simulated one is never chosen there
+    // (DR-111).
+    const allowed = selectableProfiles(production ? "production" : serverEnv().APP_ENV);
     if (!profile || !allowed.includes(profile.id))
       errors.push({
         field: "settings.nezaProfile",

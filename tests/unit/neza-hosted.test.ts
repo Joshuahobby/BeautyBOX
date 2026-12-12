@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const env = vi.hoisted(() => ({ key: undefined as string | undefined }));
-vi.mock("@/server/env", () => ({ serverEnv: () => ({ APP_ENV: "test", OPENROUTER_API_KEY: env.key }) }));
+const env = vi.hoisted(() => ({ key: undefined as string | undefined, appEnv: "test" }));
+vi.mock("@/server/env", () => ({ serverEnv: () => ({ APP_ENV: env.appEnv, OPENROUTER_API_KEY: env.key }) }));
 
 import { canInterpret, interpreterFor, OPENROUTER_MODELS } from "@/adapters/neza/hosted";
 import { interpretSynthetic } from "@/adapters/neza/interpreter";
@@ -10,6 +10,7 @@ const turn = { locale: "en" as const, question: "A hair oil under 10,000 RWF.", 
 
 afterEach(() => {
   env.key = undefined;
+  env.appEnv = "test";
   vi.unstubAllGlobals();
 });
 
@@ -17,6 +18,15 @@ describe("choosing the interpreter for a settings profile (DR-111)", () => {
   it("keeps the local simulated assistant and refuses unknown profiles", () => {
     expect(interpreterFor("synthetic-v1")).toBe(interpretSynthetic);
     for (const id of [null, "", "gpt-x", "toString"]) expect(interpreterFor(id)).toBeNull();
+  });
+
+  it("never offers the simulated assistant in staging or production, where the hosted one may run", () => {
+    env.key = "sk-or-synthetic-key-for-tests-only";
+    for (const appEnv of ["staging", "production"]) {
+      env.appEnv = appEnv;
+      expect(interpreterFor("synthetic-v1")).toBeNull();
+      expect(canInterpret("openrouter-v1")).toBe(true);
+    }
   });
 
   it("offers guided choices only when the hosted profile has no key", () => {

@@ -353,6 +353,13 @@ describe("Neza pilot settings (CC-44, DR-108)", () => {
       const res = await save(admin.header, { ...base, ...NEZA_ON });
       expect(res.status).toBe(422);
       expect(JSON.stringify(res.body)).toContain("settings.nezaProfile");
+      // The hosted profile is approved for production (DR-111). Checkout stays off here,
+      // because a production database refuses it while release blocks remain.
+      const hosted = await save(admin.header, {
+        ...base, checkoutEnabled: false, livePaymentsEnabled: false, ...NEZA_ON, nezaProfile: "openrouter-v1",
+      });
+      expect(hosted.status).toBe(200);
+      expect(hosted.body).toMatchObject({ nezaProfile: "openrouter-v1", nezaEnabled: true });
     } finally {
       await ownerQuery(`UPDATE commerce.deployment_profile SET environment = 'TEST', demo_data_allowed = true`);
     }

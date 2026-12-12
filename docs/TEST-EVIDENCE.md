@@ -1,5 +1,30 @@
 # Test evidence
 
+## Neza available on the live site behind its switch, and privacy notice (DR-111) - 12 December 2026
+
+Source: `design/neza-pilot` after `d8d1ed7`. The founder added `OPENROUTER_API_KEY` on Vercel and turned off prompt logging in OpenRouter.
+
+- `/help/privacy` has a new section, "Neza, the shopping assistant". It states:
+  - what a typed question sends (the question, the language and the search requirements);
+  - what is never sent, and that questions with contact details, links, order references or PINs are blocked;
+  - that the question goes through OpenRouter to Anthropic, or to Google as the backup, all set up not to keep it or train on it;
+  - that BeautyBOX keeps only the event, the language and the cost.
+
+  "Who receives it" and "Where it is stored" name the new processors, and the date is now 12 December 2026. No Neza answer depends on the privacy page, so no review fingerprint changed.
+- **Where it can run:**
+  - `openrouter-v1` may run in every environment.
+  - `requireNezaSettings` now checks only the live Neza switch, so the switch is the customer release.
+  - `interpreterFor` refuses a profile that is not approved for the current environment, so the simulated assistant can never answer outside local and test.
+- **Settings save:** a production database (or `APP_ENV=production`) offers only production-approved profiles. The integration test checks that the simulated profile is still refused there and that `openrouter-v1` is accepted.
+- **Still drafts:** every Help answer pair is still marked `draft`. Until a named reviewer and date are recorded, typed shop questions get the localized fallback that links to the English page. Product finding is not affected.
+
+Local checks (the project-local PostgreSQL had stopped and was restarted first):
+- `npm run verify` passed: 474 unit tests in 55 files.
+- `npx vitest run --project integration` passed 33 files with 2 skipped (317 tests passed, 8 skipped).
+- `tests/e2e/neza.spec.ts` and `storefront-content.spec.ts` passed 10 of 10.
+
+Not run: the live site, devices, screen reader and 200% zoom.
+
 ## Neza paid model choice on OpenRouter, with a backup model (DR-111) - 11 December 2026
 
 Source: `design/neza-pilot` after `823dc4d`. Only the 80 synthetic requests were sent. Paid calls went only to endpoints that neither train on nor keep the text (`provider.data_collection: "deny"`, `zdr: true`), with reasoning off. The trial runner priced each call before sending it and kept a running total in the gitignored `.neza-trial/spend.json`. The total was USD 0.047 by its estimate; OpenRouter reported USD 0.042 used.

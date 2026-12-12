@@ -24,8 +24,9 @@ describe("the ledger keys and profile registry", () => {
     for (const id of ["", null, undefined, "toString", "__proto__", "gpt-x"]) expect(nezaProfile(id)).toBeNull();
     expect(selectableProfiles("test")).toEqual(["synthetic-v1", "openrouter-v1"]);
     expect(selectableProfiles("local")).toEqual(["synthetic-v1", "openrouter-v1"]);
-    expect(selectableProfiles("production")).toEqual([]);
-    expect(selectableProfiles("staging")).toEqual([]);
+    // The simulated assistant never runs in hosted environments; the hosted one may (DR-111).
+    expect(selectableProfiles("production")).toEqual(["openrouter-v1"]);
+    expect(selectableProfiles("staging")).toEqual(["openrouter-v1"]);
   });
 
   it("reserves enough for the dearer model in the hosted chain (DR-111)", async () => {

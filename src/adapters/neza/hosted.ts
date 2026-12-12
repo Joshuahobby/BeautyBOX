@@ -1,11 +1,12 @@
 import "server-only";
-import { OPENROUTER_PROFILE, SYNTHETIC_PROFILE } from "@/modules/neza/budget";
+import { nezaProfile, OPENROUTER_PROFILE, SYNTHETIC_PROFILE } from "@/modules/neza/budget";
 import { serverEnv } from "@/server/env";
 import { chatInterpreter } from "./chat-interpreter";
 import { interpretSynthetic, type Interpreter } from "./interpreter";
 
-// Which interpreter a settings profile dispatches to (DR-111). A profile without its
-// credentials returns null, and Neza then offers guided choices only.
+// Which interpreter a settings profile dispatches to (DR-111). A profile that is not
+// approved for this environment, or has no credentials, returns null, and Neza then offers
+// guided choices only. The simulated assistant is therefore never offered in production.
 
 /** OpenRouter tries these in order within one request and bills only the one that answers. */
 export const OPENROUTER_MODELS = [OPENROUTER_PROFILE.model, "google/gemini-3.1-flash-lite"] as const;
@@ -20,6 +21,8 @@ export const OPENROUTER_ROUTING = {
 } as const;
 
 export function interpreterFor(profileId: string | null): Interpreter | null {
+  const profile = nezaProfile(profileId);
+  if (!profile || !profile.environments.includes(serverEnv().APP_ENV)) return null;
   if (profileId === SYNTHETIC_PROFILE.id) return interpretSynthetic;
   if (profileId === OPENROUTER_PROFILE.id) {
     const apiKey = serverEnv().OPENROUTER_API_KEY;
