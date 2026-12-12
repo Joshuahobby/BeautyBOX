@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildKnowledge, knowledgeText, type KnowledgeFacts } from "@/modules/neza/knowledge";
-import { checkWritten } from "@/modules/neza/written";
+import { parseInterpretation } from "@/modules/neza/turn";
+import { checkWritten, shopNeed } from "@/modules/neza/written";
 
 // DR-113: Neza writes answers to shop questions from the shop's published pages, and the
 // server checks every answer before it is shown.
@@ -99,5 +100,45 @@ describe("checking a written answer", () => {
       kind: "written",
       text: "Not yet. Delivery covers the City of Kigali only.",
     });
+  });
+});
+
+describe("reading the model's replies leniently where it is safe", () => {
+  it("matches a cited id written with its square brackets", () => {
+    const shown = checkWritten({ answer: "Delivery covers the City of Kigali only.", sources: ["[faq:outside-kigali]"], refusal: null }, items);
+    expect(shown).toMatchObject({ kind: "written", sources: [{ href: "/help" }] });
+  });
+
+  it("matches a cited id without its prefix only when exactly one block has that name", () => {
+    expect(checkWritten({ answer: "Staff will never ask for your Mobile Money PIN.", sources: ["payment-security"], refusal: null }, items))
+      .toMatchObject({ kind: "written", sources: [{ href: "/help" }] });
+    expect(checkWritten({ answer: "Staff will never ask for your Mobile Money PIN.", sources: ["security"], refusal: null }, items))
+      .toEqual({ kind: "refused", reason: "not-found" });
+  });
+
+  it("drops a topic outside the list instead of rejecting the whole interpretation", () => {
+    const parsed = parseInterpretation({ products: false, topics: ["privacy", "delivery"], unresolved: [], shop: true });
+    expect(parsed.success && parsed.data.topics).toEqual(["delivery"]);
+    expect(parseInterpretation({ products: false, topics: ["health"], unresolved: [], extra: 1 }).success).toBe(false);
+    expect(parseInterpretation(null).success).toBe(false);
+  });
+});
+
+describe("what a typed question needs", () => {
+  const base = { products: false, unresolved: [] as string[] };
+  it("refuses health first and a specific order before writing anything", () => {
+    expect(shopNeed({ ...base, topics: ["health", "delivery"], shop: true })).toBe("health");
+    expect(shopNeed({ ...base, topics: ["order"], shop: true })).toBe("order");
+    expect(shopNeed({ ...base, topics: ["order", "delivery"], shop: true })).toBe("order");
+  });
+  it("writes for other shop questions and leaves a plain product search alone", () => {
+    expect(shopNeed({ ...base, topics: [], shop: true })).toBe("write");
+    expect(shopNeed({ ...base, topics: ["delivery"] })).toBe("write");
+    expect(shopNeed({ products: true, topics: [], unresolved: [], shop: false })).toBeNull();
+  });
+  it("maps the model's own words for a listed refusal, and anything else to not found", () => {
+    expect(checkWritten({ answer: null, sources: [], refusal: "legal" }, items)).toEqual({ kind: "refused", reason: "privacy-request" });
+    expect(checkWritten({ answer: null, sources: [], refusal: "Security" }, items)).toEqual({ kind: "refused", reason: "internal" });
+    expect(checkWritten({ answer: null, sources: [], refusal: "nonsense" }, items)).toEqual({ kind: "refused", reason: "not-found" });
   });
 });

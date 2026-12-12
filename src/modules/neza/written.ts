@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { KnowledgeItem } from "./knowledge";
-import { refusalSchema, type Interpretation, type ShopReply } from "./turn";
+import { refusalSchema, type Interpretation, type Refusal, type ShopReply } from "./turn";
 
 /**
  * Server checks on Neza's written answer (DR-113). The model's reply is untrusted: it is
@@ -21,6 +21,11 @@ const rawSchema = z.object({
 });
 
 const MAX_ANSWER = 900;
+/** Words the model sometimes uses for a listed refusal. Any other unknown word is "not-found". */
+const REFUSAL_ALIASES: Record<string, Refusal> = {
+  legal: "privacy-request", privacy: "privacy-request", security: "internal",
+  medical: "health", complaint: "order", refund: "order",
+};
 const NOT_FOUND: ShopReply = { kind: "refused", reason: "not-found" };
 
 /** Digits as written, with thousands separators ("1,500", "1 500", "1.500") joined. */
@@ -41,8 +46,9 @@ export function checkWritten(raw: unknown, items: readonly KnowledgeItem[]): Sho
   const { answer, sources, refusal } = parsed.data;
 
   if (refusal && refusal !== "none") {
-    const reason = refusalSchema.safeParse(refusal);
-    return { kind: "refused", reason: reason.success ? reason.data : "not-found" };
+    const word = refusal.trim().toLowerCase();
+    const reason = refusalSchema.safeParse(word);
+    return { kind: "refused", reason: reason.success ? reason.data : REFUSAL_ALIASES[word] ?? "not-found" };
   }
 
   const text = (answer ?? "")
@@ -52,7 +58,16 @@ export function checkWritten(raw: unknown, items: readonly KnowledgeItem[]): Sho
   if (!text || text.length > MAX_ANSWER || LINK.test(text)) return NOT_FOUND;
 
   const byId = new Map(items.map((item) => [item.id, item]));
-  const cited = [...new Set(sources ?? [])].map((id) => byId.get(id)).filter((i): i is KnowledgeItem => !!i);
+  // Ids are cited as the blocks show them; "[faq:delivery-fees]" and "faq:delivery-fees"
+  // match, and so does "delivery-fees" when exactly one block has that name after its prefix.
+  const find = (raw: string) => {
+    const id = raw.trim().replace(/^\[(.*)\]$/, "$1").trim();
+    const exact = byId.get(id);
+    if (exact) return exact;
+    const named = items.filter((item) => item.id.endsWith(`:${id}`));
+    return named.length === 1 ? named[0] : undefined;
+  };
+  const cited = [...new Set((sources ?? []).map(find))].filter((i): i is KnowledgeItem => !!i);
   if (cited.length === 0) return NOT_FOUND;
 
   const published = items.map((item) => `${item.title}\n${item.text}`).join("\n");
@@ -75,9 +90,10 @@ export function checkWritten(raw: unknown, items: readonly KnowledgeItem[]): Sho
  */
 export function shopNeed(edits: Interpretation): "health" | "order" | "write" | null {
   if (edits.topics.includes("health")) return "health";
-  const other = edits.topics.some((t) => t !== "order");
-  if (edits.shop === true || other) return "write";
+  // A specific order, complaint or dispute is refused even when the message also asks
+  // something general: the shopper is pointed to their order page and support.
   if (edits.topics.includes("order")) return "order";
+  if (edits.shop === true || edits.topics.length > 0) return "write";
   if (!edits.products && edits.unresolved.length === 0) return "write";
   return null;
 }

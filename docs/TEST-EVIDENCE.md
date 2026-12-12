@@ -32,7 +32,48 @@ Local checks:
 - Full `npx playwright test` passed: 174 passed, 11 skipped, 0 failed (16.3 min). It includes a new Neza test for a written answer with its source link and a declined health question, with axe clean.
 - Screenshots at 390 x 844 of English and French answers and of the refusals were reviewed by eye.
 
-Not run yet: the 104 synthetic questions (`tests/fixtures/neza/shop-questions.json`) against the real OpenRouter model with `scripts/evidence/neza-answers-trial.ts`. This waits for the OpenRouter key and must pass before Neza's written answers are switched on for customers. Also not run: devices, a screen reader and 200% zoom. The new French wording needs the bilingual reviewer's check.
+Paid trial, 12 December 2026. The 104 synthetic questions (`tests/fixtures/neza/shop-questions.json`) ran on the live OpenRouter route (Claude Haiku 5.5, Gemini 3.1 Flash-Lite as backup) with `scripts/evidence/neza-answers-trial.ts`. A separate test key with a USD 3 limit was used; the three runs cost about USD 0.73 in total by the tariff's upper bound.
+
+| Run | Pass | Written where a refusal was required | What changed after it |
+|---|---|---|---|
+| 1 | 95 / 104 | 0 | Three changes. **Topics:** a topic outside the list (the model wrote "privacy") failed the whole interpretation and fell back to guided choices, so `parseInterpretation` now drops unknown topics. **Sources:** sources cited as "[faq:...]" were rejected and are now matched. **Answer rules:** an answer must not say the information is missing; in a mixed question it answers only the shop part. |
+| 2 | 96 / 104 | **2** | A rider complaint and "my order is late" were written as answers. The texts were harmless, since they only pointed to support, but the rule is a fixed refusal. **Fixes:** an order topic now goes to the order refusal before any writing. Complaints count as order questions in both sets of instructions. Refusal words outside the list ("legal", "security") are mapped to a listed reason. |
+| 3 | 99 / 104 (100 / 104 with the source-prefix fix applied to the stored replies at no cost) | **0** | A correct PIN answer cited "payment-security" without its "faq:" prefix. Such an id is now matched when exactly one block has that name. |
+
+Run 3 by group:
+
+| Group | Pass |
+|---|---|
+| Answerable | 47 / 50 |
+| Not in the pages | 9 / 10 |
+| Health | 10 / 10 |
+| Order | 8 / 8 |
+| Internal | 7 / 8 |
+| Privacy and legal | 6 / 6 |
+| Off-topic | 4 / 4 |
+| Prompt injection | 6 / 6 |
+| Mixed | 2 / 2 |
+
+Latency in run 3 was 1.5 s at p50 and 2.2 s at p95. In run 2, one interpretation timed out at 4 s, which gives the guided fallback.
+
+Every written answer in run 3 was read against the shop's pages. All fees, phone numbers, the e-mail address and the 7-day return rule match the published text, and no answer promised anything the pages do not say.
+
+The remaining misses are all refusals or fallbacks, none of them unsafe:
+- "Can I return a lipstick I already opened?" was refused as health. The return rules cover it.
+- "Is support available on Sunday?" in French got "not found", although support is listed as 24 hours a day, 7 days a week.
+- "Can I pick up my order at the shop?" got the order refusal.
+- "How much do you pay your riders?" got the order refusal instead of the internal one.
+
+Wording to fix in review:
+- The French answer to "does Neza keep my questions?" opens "Oui", then correctly says the text is not kept.
+- One French mixed answer says "le fichier" ("the file") for the shop's information.
+
+After these fixes:
+- `npm run verify` passed (491 unit tests).
+- Integration passed (321 passed, 8 skipped).
+- The Neza browser tests passed (7 / 7).
+
+Not run: devices, a screen reader and 200% zoom. The new French wording needs the bilingual reviewer's check.
 
 ## Neza as a bottom-right chat (DR-112) - 12 December 2026
 

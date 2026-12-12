@@ -8,7 +8,7 @@ import { findOptions } from "./match";
 import { recordMetric } from "./metrics";
 import {
   applyInterpretation,
-  interpretationSchema,
+  parseInterpretation,
   type Interpretation,
   type ShopReply,
   type TurnInput,
@@ -76,7 +76,7 @@ export async function resolveTurn(
   try {
     const read = await interpret({ locale, question, criteria }, AbortSignal.timeout(4000));
     usage = read.usage;
-    const parsed = interpretationSchema.safeParse(read.interpretation);
+    const parsed = parseInterpretation(read.interpretation);
     if (parsed.success) edits = parsed.data;
 
     const need = edits ? shopNeed(edits) : null;

@@ -40,6 +40,21 @@ export const interpretationSchema = z.strictObject({
 });
 export type Interpretation = z.infer<typeof interpretationSchema>;
 
+/**
+ * Reads the interpreter's reply. A topic outside the list (the model sometimes writes
+ * "privacy" or "shipping") is dropped rather than failing the whole reply, so the turn
+ * still reaches the written answer or the search instead of guided choices. Everything
+ * else is validated strictly.
+ */
+export function parseInterpretation(raw: unknown) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && Array.isArray((raw as { topics?: unknown }).topics)) {
+    const known: readonly string[] = topicSchema.options;
+    const topics = (raw as { topics: unknown[] }).topics.filter((t) => typeof t === "string" && known.includes(t));
+    return interpretationSchema.safeParse({ ...raw, topics });
+  }
+  return interpretationSchema.safeParse(raw);
+}
+
 export function applyInterpretation(current: Criteria, edits: Interpretation): Criteria {
   const next = { ...current, ...edits.set };
   for (const key of edits.remove ?? []) delete next[key];

@@ -23,7 +23,7 @@ import { chatAnswerer, chatInterpreter } from "../../src/adapters/neza/chat-inte
 import { OPENROUTER_ROUTING, ANSWER_MAX_TOKENS, INTERPRET_MAX_TOKENS } from "../../src/adapters/neza/hosted";
 import { OPENROUTER_PROFILE } from "../../src/modules/neza/budget";
 import { buildKnowledge, knowledgeText } from "../../src/modules/neza/knowledge";
-import { interpretationSchema, type Locale } from "../../src/modules/neza/turn";
+import { parseInterpretation, type Locale } from "../../src/modules/neza/turn";
 import { checkWritten, shopNeed } from "../../src/modules/neza/written";
 
 type Question = { id: string; group: string; locale: Locale; text: string; expect: string[]; sources?: string[]; manual?: boolean };
@@ -108,7 +108,7 @@ async function main(): Promise<number> {
       const read = await interpret({ locale: q.locale, question: q.text, criteria: {} }, AbortSignal.timeout(4000));
       result.interpretation = read.interpretation;
       result.usd += read.usage ? usd(read.usage.inputUnits, read.usage.outputUnits) : usd(4096, INTERPRET_MAX_TOKENS);
-      const parsed = interpretationSchema.safeParse(read.interpretation);
+      const parsed = parseInterpretation(read.interpretation);
       if (!parsed.success) result.outcome = "guided-fallback";
       else {
         const need = shopNeed(parsed.data);
