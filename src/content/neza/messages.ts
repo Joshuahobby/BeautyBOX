@@ -12,7 +12,19 @@ type Plural = { one: string; other: string };
 export type NezaMessages = {
   launcher: string;
   title: string;
+  /** Shown under the name in the chat header. */
+  role: string;
   identity: string;
+  /** Neza's opening question when typed questions are available. */
+  prompt: string;
+  /** Neza's opening question when only guided choices are available. */
+  promptGuided: string;
+  /** Accessible name of the conversation. */
+  conversation: string;
+  /** Screen-reader sender labels. */
+  you: string;
+  refine: string;
+  refineIntro: string;
   close: string;
   language: string;
   languageNames: Record<NezaLocale, string>;
@@ -28,7 +40,6 @@ export type NezaMessages = {
     dispatchHours: string;
   };
   criteriaHeading: string;
-  criteriaEmpty: string;
   fields: {
     type: string;
     brand: string;
@@ -53,7 +64,6 @@ export type NezaMessages = {
     claim: string; // {claim}
     without: string; // {claim}
   };
-  askHeading: string;
   disclosureTitle: string;
   /** Notice for the local simulated assistant (synthetic-v1). */
   disclosureBody: string;
@@ -100,8 +110,15 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
   en: {
     launcher: "Ask Neza",
     title: "Neza",
+    role: "Shopping assistant",
     identity:
       "Neza is BeautyBOX's automated shopping assistant. Neza finds items on the Kigali shelf and explains how the shop works.",
+    prompt: "What are you looking for? Type it in your own words, or choose a topic.",
+    promptGuided: "What are you looking for? Choose a topic, or use Refine search.",
+    conversation: "Conversation with Neza",
+    you: "You",
+    refine: "Refine search",
+    refineIntro: "Fill in what you know. Every field is optional.",
     close: "Close Neza",
     language: "Language",
     languageNames: { en: "English", fr: "Français" },
@@ -117,7 +134,6 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       dispatchHours: "Dispatch hours",
     },
     criteriaHeading: "What you are looking for",
-    criteriaEmpty: "No requirements yet. Add one below or ask a question.",
     fields: {
       type: "Product type",
       brand: "Brand",
@@ -142,12 +158,11 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       claim: "{claim}",
       without: "Without {claim}",
     },
-    askHeading: "Ask in your own words",
     disclosureTitle: "Before you type",
     disclosureBody:
-      "Neza is running as a local simulated assistant for testing. Your question, the language you chose and the requirements shown above are processed on the BeautyBOX server only. Nothing is sent to an outside service.",
+      "Neza is running as a local simulated assistant for testing. Your question, the language you chose and your current search requirements are processed on the BeautyBOX server only. Nothing is sent to an outside service.",
     disclosureBodyHosted:
-      "Neza uses an AI service to read your question. Your question, the language you chose and the requirements shown above are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and shop answers always come from BeautyBOX.",
+      "Neza uses an AI service to read your question. Your question, the language you chose and your current search requirements are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and shop answers always come from BeautyBOX.",
     disclosureNoPrivate:
       "Do not type phone numbers, order references, payment details or PINs. For an order, use Help.",
     privacyLink: "Privacy notice",
@@ -181,15 +196,15 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     showAnyway: "Show them anyway",
     codes: {
       CLARIFY:
-        "Could you tell us a little more? Choose a requirement above or rephrase your question.",
+        "Could you tell me a little more? Rephrase your question or use Refine search.",
       GUIDED_FALLBACK:
-        "Neza could not process that question. The choices above still work.",
+        "Neza could not process that question. The topics and Refine search still work.",
       DUPLICATE_TURN:
-        "That question was already sent. Use the choices above to continue.",
+        "That question was already sent. Use the topics or Refine search to continue.",
       NOTICE_CHANGED:
         "The notice about how your question is processed has changed. Please read it again before you send.",
       TYPED_LIMIT:
-        "You have asked many questions in a short time. The choices above still work.",
+        "You have asked many questions in a short time. The topics and Refine search still work.",
       SENSITIVE:
         "For questions about an order or a payment, please use Help. Neza does not handle private details.",
     },
@@ -206,8 +221,15 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
   fr: {
     launcher: "Demander à Neza",
     title: "Neza",
+    role: "Assistante d’achat",
     identity:
       "Neza est l’assistante d’achat automatisée de BeautyBOX. Neza trouve des articles en rayon à Kigali et vous explique le fonctionnement de la boutique.",
+    prompt: "Que recherchez-vous ? Écrivez-le avec vos propres mots ou choisissez un sujet.",
+    promptGuided: "Que recherchez-vous ? Choisissez un sujet ou utilisez « Affiner la recherche ».",
+    conversation: "Conversation avec Neza",
+    you: "Vous",
+    refine: "Affiner la recherche",
+    refineIntro: "Indiquez ce que vous savez. Tous les champs sont facultatifs.",
     close: "Fermer Neza",
     language: "Langue",
     languageNames: { en: "English", fr: "Français" },
@@ -223,8 +245,6 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       dispatchHours: "Horaires d’expédition",
     },
     criteriaHeading: "Ce que vous recherchez",
-    criteriaEmpty:
-      "Aucun critère pour l’instant. Ajoutez-en un ci-dessous ou posez une question.",
     fields: {
       type: "Type de produit",
       brand: "Marque",
@@ -249,12 +269,11 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       claim: "{claim}",
       without: "Sans {claim}",
     },
-    askHeading: "Posez votre question",
     disclosureTitle: "Avant de saisir votre question",
     disclosureBody:
-      "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères affichés ci-dessus sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
+      "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères de votre recherche en cours sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
     disclosureBodyHosted:
-      "Neza utilise un service d’IA pour lire votre question. Votre question, la langue choisie et les critères affichés ci-dessus sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et les réponses sur la boutique proviennent toujours de BeautyBOX.",
+      "Neza utilise un service d’IA pour lire votre question. Votre question, la langue choisie et les critères de votre recherche en cours sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et les réponses sur la boutique proviennent toujours de BeautyBOX.",
     disclosureNoPrivate:
       "Ne saisissez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez la page d’aide.",
     privacyLink: "Politique de confidentialité (en anglais)",
@@ -288,15 +307,15 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     showAnyway: "Les voir quand même",
     codes: {
       CLARIFY:
-        "Pouvez-vous préciser votre demande ? Choisissez un critère ci-dessus ou reformulez votre question.",
+        "Pouvez-vous préciser votre demande ? Reformulez votre question ou utilisez « Affiner la recherche ».",
       GUIDED_FALLBACK:
-        "Neza n’a pas pu traiter cette question. Les choix ci-dessus restent disponibles.",
+        "Neza n’a pas pu traiter cette question. Les sujets et « Affiner la recherche » restent disponibles.",
       DUPLICATE_TURN:
-        "Cette question a déjà été envoyée. Utilisez les choix ci-dessus pour continuer.",
+        "Cette question a déjà été envoyée. Utilisez les sujets ou « Affiner la recherche » pour continuer.",
       NOTICE_CHANGED:
         "L’information sur le traitement de votre question a changé. Veuillez la relire avant d’envoyer votre question.",
       TYPED_LIMIT:
-        "Vous avez posé beaucoup de questions en peu de temps. Les choix ci-dessus restent disponibles.",
+        "Vous avez posé beaucoup de questions en peu de temps. Les sujets et « Affiner la recherche » restent disponibles.",
       SENSITIVE:
         "Pour une question sur une commande ou un paiement, veuillez utiliser la page d’aide. Neza ne traite pas les informations privées.",
     },

@@ -3,8 +3,8 @@ import pg from "pg";
 import { expect, test, type Page } from "./fixtures";
 import { axeViolations, expectNoHorizontalScroll } from "./helpers";
 
-// Plan task 6: the Neza panel beside shop search and on Help, against the TEST database
-// and the local synthetic profile only. Lip Hue's "Rosy" shade (RWF 12,000, 1 in stock)
+// Plan task 6: the Neza chat, a floating launcher at the bottom right of every shop page,
+// against the TEST database and the local synthetic profile only. Lip Hue's "Rosy" shade (RWF 12,000, 1 in stock)
 // is the exact option under test; its lots are switched off and restored here, so no
 // other browser test sees a change.
 
@@ -73,13 +73,20 @@ async function openPanel(page: Page) {
   return dialog;
 }
 
+/** Neza's side of the conversation: excludes the hidden announcement of the same text. */
+const thread = (page: Page) => page.getByRole("dialog", PANEL).getByTestId("neza-thread");
+
 async function searchRosy(page: Page, locale: "en" | "fr" = "en") {
   const dialog = page.getByRole("dialog", PANEL);
   const f =
     locale === "en"
-      ? { type: "Product type", shade: "Shade", budget: "Budget (RWF)", go: "Show matches" }
-      : { type: "Type de produit", shade: "Teinte", budget: "Budget (RWF)", go: "Voir les résultats" };
-  await dialog.getByLabel(f.type, { exact: true }).fill("Lip Hue");
+      ? { find: "Find a product", type: "Product type", shade: "Shade", budget: "Budget (RWF)", go: "Show matches" }
+      : { find: "Trouver un produit", type: "Type de produit", shade: "Teinte", budget: "Budget (RWF)", go: "Voir les résultats" };
+  const type = dialog.getByLabel(f.type, { exact: true });
+  // The search form opens from the "Find a product" topic (or the Refine search button).
+  if (!(await type.isVisible())) await dialog.getByRole("button", { name: f.find, exact: true }).click();
+  await expect(type).toBeFocused();
+  await type.fill("Lip Hue");
   await dialog.getByLabel(f.shade, { exact: true }).fill("Rosy");
   await dialog.getByLabel(f.budget, { exact: true }).fill("15000");
   await dialog.getByRole("button", { name: f.go }).click();
@@ -118,6 +125,11 @@ test.describe.serial("Neza shopping assistant", () => {
       // No "no guest cookie yet" check here: the cart creates the guest session on every shop
       // page once it hydrates, so that check only raced the cart.
 
+      // The launcher floats at the bottom right, clear of the page edges.
+      const box = (await launcher(page).boundingBox())!;
+      expect(390 - (box.x + box.width)).toBeLessThanOrEqual(24);
+      expect(844 - (box.y + box.height)).toBeLessThanOrEqual(24);
+
       const dialog = await openPanel(page);
       // Neza identifies itself and the processor before any free text can be sent.
       await expect(dialog.getByText("BeautyBOX's automated shopping assistant")).toBeVisible();
@@ -125,7 +137,7 @@ test.describe.serial("Neza shopping assistant", () => {
       await expectNoHorizontalScroll(page);
 
       await searchRosy(page);
-      await expect(dialog.getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
+      await expect(thread(page).getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
       const card = dialog.getByRole("listitem").filter({ hasText: "Option: Rosy" });
       await expect(card).toBeVisible();
       await expect(card.getByText("RWF 12,000")).toBeVisible();
@@ -186,7 +198,7 @@ test.describe.serial("Neza shopping assistant", () => {
       await dialog.getByRole("radio", { name: "Français" }).check();
       await expect(dialog.getByRole("button", { name: "Fermer Neza" })).toBeVisible();
       await searchRosy(page, "fr");
-      await expect(dialog.getByText("1 option correspondante affichée.", { exact: true })).toHaveCount(1);
+      await expect(thread(page).getByText("1 option correspondante affichée.", { exact: true })).toHaveCount(1);
       await expect(dialog.getByText("Teinte : Rosy", { exact: true })).toBeVisible();
       await expect(dialog.getByText("Moins de 15 000 RWF", { exact: true })).toBeVisible();
 
@@ -201,7 +213,7 @@ test.describe.serial("Neza shopping assistant", () => {
       });
       await dialog.getByRole("button", { name: "Retours" }).click();
       await dialog.getByRole("radio", { name: "English" }).check();
-      await expect(dialog.getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
+      await expect(thread(page).getByText("Showing 1 matching option.", { exact: true })).toHaveCount(1);
       release();
       await page.waitForTimeout(500);
       await expect(dialog.getByText("Shade: Rosy", { exact: true })).toBeVisible();
@@ -217,10 +229,12 @@ test.describe.serial("Neza shopping assistant", () => {
       await expect(dialog.getByText("Shade: Rosy", { exact: true })).toHaveCount(0);
       await expect(dialog.getByRole("heading", { name: "What you are looking for" })).toBeFocused();
       await dialog.getByRole("button", { name: "Start again" }).click();
-      await expect(dialog.getByText("No requirements yet. Add one below or ask a question.")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: /^Remove: / })).toHaveCount(0);
+      await expect(thread(page).getByText("Showing", { exact: false })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Check delivery" })).toBeVisible();
     });
 
-    test("Help has its own launcher, a keyboard path through guided topics and a Help route", async ({ page }) => {
+    test("on Help the floating launcher gives a keyboard path through topics and a Help route", async ({ page }) => {
       await page.goto("/help");
       const button = launcher(page);
       await button.focus();

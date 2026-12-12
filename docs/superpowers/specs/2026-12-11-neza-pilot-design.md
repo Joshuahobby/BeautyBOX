@@ -19,7 +19,7 @@ Both paths use the same catalog and policy functions. A future channel can reuse
 
 ## What shoppers see
 
-Place “Ask Neza” beside shop search and on Help. Open a panel with a close button, a language control, a question field and suggested actions such as “Find a product” and “Check delivery”. Keep focus inside the open dialog, restore focus to the launcher on close, and announce the result count once. Use short, complete messages in each language. Keep brand, product and shade names as printed.
+Place “Ask Neza” beside shop search and on Help (superseded by DR-112: one floating launcher at the bottom right of every shop page, opening a chat). Open a panel with a close button, a language control, a question field and suggested actions such as “Find a product” and “Check delivery”. Keep focus inside the open dialog, restore focus to the launcher on close, and announce the result count once. Use short, complete messages in each language. Keep brand, product and shade names as printed.
 
 For example, a shopper types *« Une huile pour cheveux sans parfum à moins de 10 000 RWF. »* Show **Huile pour cheveux**, **Sans parfum** and **Moins de 10 000 RWF** as editable criteria alongside any matches. The price ceiling is exclusive. If the shelf has oils in budget but fragrance is undocumented, say *« La fiche de ces huiles ne précise pas si elles sont sans parfum. Voulez-vous les voir quand même ? »* Show these items only after the shopper accepts the change. Distinguish an incomplete or failed catalog read from a verified empty result.
 

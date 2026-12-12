@@ -3,7 +3,6 @@ import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { ProductGrid } from "@/components/commerce/ProductCard";
-import { NezaLauncher } from "@/components/neza/NezaLauncher";
 import { format, messages } from "@/messages";
 import {
   listCategories,
@@ -122,7 +121,6 @@ export default async function ShopPage({
               ) : null}
             </div>
             <div className={styles.toolbar}>
-              <NezaLauncher placement="shop" />
               <FilterControls
                 categories={categories}
                 current={query}
