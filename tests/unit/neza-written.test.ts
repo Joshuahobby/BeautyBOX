@@ -150,3 +150,13 @@ describe("what a typed question needs", () => {
     expect(checkWritten({ answer: null, sources: [], refusal: "nonsense" }, items)).toEqual({ kind: "refused", reason: "not-found" });
   });
 });
+
+describe("logging a provider failure", () => {
+  it("keeps only fixed codes, never provider or shopper text", async () => {
+    const { providerErrorCode } = await import("@/modules/neza/resolve");
+    expect(providerErrorCode(new Error("INTERPRETER_HTTP_402"))).toBe("INTERPRETER_HTTP_402");
+    expect(providerErrorCode(new DOMException("The operation was aborted due to timeout", "TimeoutError"))).toBe("TimeoutError");
+    expect(providerErrorCode(new Error("Your question about eczema failed"))).toBe("Error");
+    expect(providerErrorCode("text")).toBe("UNKNOWN");
+  });
+});

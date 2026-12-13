@@ -6,6 +6,7 @@ import { answerTopics, hasReviewedAnswer, liveKnowledgeFacts } from "./help";
 import { buildKnowledge, knowledgeText, type KnowledgeFacts } from "./knowledge";
 import { findOptions } from "./match";
 import { recordMetric } from "./metrics";
+import { logEvent } from "@/server/log";
 import {
   applyInterpretation,
   parseInterpretation,
@@ -46,6 +47,17 @@ async function answer(input: TurnInput, interpretation: Interpretation, reply: S
   return { criteria, code: ambiguous && reply === null ? "CLARIFY" : "OK", match, answers, reply };
 }
 
+/**
+ * A provider failure as a fixed code only. The adapters throw fixed codes such as
+ * INTERPRETER_HTTP_402; any other message could carry provider or shopper text, so only
+ * the error's class name is kept.
+ */
+export function providerErrorCode(error: unknown): string {
+  if (!(error instanceof Error)) return "UNKNOWN";
+  if (/^[A-Z][A-Z0-9_]{2,60}$/.test(error.message)) return error.message;
+  return /^[A-Za-z]{1,40}$/.test(error.name) ? error.name : "UNKNOWN";
+}
+
 function addUsage(a: Usage | null, b: Usage | null): Usage | null {
   return a && b ? { inputUnits: a.inputUnits + b.inputUnits, outputUnits: a.outputUnits + b.outputUnits } : null;
 }
@@ -62,10 +74,16 @@ export async function resolveTurn(
   if (hasSensitiveText(question) || hasSensitiveText(JSON.stringify(criteria))) return fallback({}, "SENSITIVE");
   // No interpreter (unknown profile, or a hosted profile without its key): guided choices.
   const interpret = profile ? (override?.interpret ?? interpreterFor(profile)) : null;
-  if (!profile || !interpret) return fallback(criteria, "GUIDED_FALLBACK");
+  if (!profile || !interpret) {
+    logEvent("warn", "neza.turn.unavailable", { reason: profile ? "NO_INTERPRETER" : "NO_PROFILE" });
+    return fallback(criteria, "GUIDED_FALLBACK");
+  }
   if (input.disclosureVersion !== nezaProfile(profile)?.disclosureVersion) return fallback(criteria, "NOTICE_CHANGED");
   const hold = await reserve({ sessionHash, turnId: input.turnId, locale }, profile).catch(() => null);
-  if (!hold?.ok) return fallback(criteria, hold?.code === "DUPLICATE_TURN" ? hold.code : "GUIDED_FALLBACK");
+  if (!hold?.ok) {
+    if (hold?.code !== "DUPLICATE_TURN") logEvent("warn", "neza.turn.unavailable", { reason: "BUDGET_UNAVAILABLE" });
+    return fallback(criteria, hold?.code === "DUPLICATE_TURN" ? hold.code : "GUIDED_FALLBACK");
+  }
 
   // One reservation covers both calls; usage is settled once, as their sum. Unknown usage
   // from either call keeps the full reservation.
@@ -78,6 +96,7 @@ export async function resolveTurn(
     usage = read.usage;
     const parsed = parseInterpretation(read.interpretation);
     if (parsed.success) edits = parsed.data;
+    else logEvent("warn", "neza.turn.unreadable", { step: "interpret" });
 
     const need = edits ? shopNeed(edits) : null;
     if (need === "health" || need === "order") reply = { kind: "refused", reason: need };
@@ -92,8 +111,10 @@ export async function resolveTurn(
         reply = checkWritten(written.reply, items);
       }
     }
-  } catch {
-    // Provider text can appear in exception messages. Only a fixed fallback reaches the route.
+  } catch (error) {
+    // Provider text can appear in exception messages. Only a fixed fallback reaches the route,
+    // and only a fixed code reaches the log.
+    logEvent("error", "neza.turn.provider_failed", { step: wrote ? "answer" : "interpret", code: providerErrorCode(error) });
     // A failed or timed-out answer call may still be billed: keep the full reservation.
     if (wrote) usage = null;
   } finally {

@@ -197,14 +197,15 @@ export async function reserve(turn: TurnKey, profileId: string, now: Date = cloc
 
       const settings = await currentSettings(tx);
       const allowance = settings.nezaAllowanceMicros;
-      if (
-        !settings.nezaEnabled ||
-        settings.nezaProfile !== profile.id ||
-        settings.nezaCurrency !== profile.currency ||
-        allowance === null ||
-        allowance < 0n
-      )
+      const blocked = !settings.nezaEnabled ? "DISABLED"
+        : settings.nezaProfile !== profile.id ? "PROFILE_MISMATCH"
+        : settings.nezaCurrency !== profile.currency ? "CURRENCY_MISMATCH"
+        : allowance === null || allowance < 0n ? "NO_ALLOWANCE"
+        : null;
+      if (blocked || allowance === null) {
+        logEvent("warn", "neza.budget.unavailable", { reason: blocked ?? "NO_ALLOWANCE" });
         return UNAVAILABLE;
+      }
 
       // Initialise the month lazily, then serialise every decision for it on its row.
       await tx.$executeRaw`
@@ -218,7 +219,10 @@ export async function reserve(turn: TurnKey, profileId: string, now: Date = cloc
       if (!row) return UNAVAILABLE;
       // Re-check under the lock: a same-month duplicate committed while we waited.
       if (await turnExists(tx, turnKey)) return DUPLICATE;
-      if (row.charged + row.reserved + BigInt(maximum) > allowance) return UNAVAILABLE;
+      if (row.charged + row.reserved + BigInt(maximum) > allowance) {
+        logEvent("warn", "neza.budget.unavailable", { reason: "MONTH_EXHAUSTED" });
+        return UNAVAILABLE;
+      }
 
       const [created] = await tx.$queryRaw<{ id: string }[]>`
         INSERT INTO commerce.neza_reservations
