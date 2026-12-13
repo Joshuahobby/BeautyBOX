@@ -30,15 +30,15 @@ describe("the ledger keys and profile registry", () => {
     expect(selectableProfiles("staging")).toEqual(["openrouter-v1"]);
   });
 
-  it("reserves enough for the dearer model in the hosted chain (DR-111)", async () => {
+  it("reserves enough for the dearer model in the hosted chain (DR-111, DR-114)", async () => {
     const { OPENROUTER_PROFILE, maximumMicros, nezaProfile } = await import("@/modules/neza/budget");
     expect(nezaProfile("openrouter-v1")).toBe(OPENROUTER_PROFILE);
-    // One reservation covers both calls of a turn (DR-113): 16,384 input tokens at USD 0.25
-    // per million plus 1,024 output tokens at USD 1.50 per million.
-    expect(maximumMicros(OPENROUTER_PROFILE)).toBe(4_096 + 1_536);
+    // One reservation covers every call of one chat message (DR-114, up to three): 40,960
+    // input tokens at USD 0.25 per million plus 1,536 output tokens at USD 1.50 per million.
+    expect(maximumMicros(OPENROUTER_PROFILE)).toBe(10_240 + 2_304);
     // A typical Haiku reply (about 1,140 in, 40 out) settles at the backup's price: an upper bound.
     expect(usageMicros({ inputUnits: 1_137, outputUnits: 37 }, OPENROUTER_PROFILE)).toBe(285 + 56);
-    expect(usageMicros({ inputUnits: 0, outputUnits: 1_025 }, OPENROUTER_PROFILE)).toBeNull();
+    expect(usageMicros({ inputUnits: 0, outputUnits: 1_537 }, OPENROUTER_PROFILE)).toBeNull();
   });
 
   it("uses the UTC month and namespaces turn UUIDs by session", async () => {

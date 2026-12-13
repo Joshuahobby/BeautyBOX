@@ -38,7 +38,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 - **`docs/RELEASE-CHECKLIST.md`:** update a gate's row when its status changes.
 - **A new migration:** list it in the RELEASE-CHECKLIST migration item and in the staging steps of `docs/DEPLOYMENT.md`.
 - **Wording:** plain English. Write dates as absolute dates (for example "24 November 2026"), never "today".
-- **Numbering:** the next decision is **DR-114**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-47**; CC-23 is reserved for PR #3.
+- **Numbering:** the next decision is **DR-115**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-48**; CC-23 is reserved for PR #3.
 
 ## Safety rules
 
@@ -52,8 +52,12 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
   - To check that a key is present, test its pattern; never print it.
   - The founder creates and pastes keys themselves.
 - **Merging to `main` deploys staging** (Vercel production target = `staging.beautyboxmarket.com`).
-  - Apply a branch's new migration to staging **before** merging, with `npm run staging:bootstrap`.
-  - Run it from a checkout of that branch: it applies **every** migration in the folder. So never run it from a branch with unmerged migrations, such as PR #3's `20261101000000`.
+  - The hosted database serves the live shop (deployment profile `PRODUCTION`; `.env.staging.local` says `APP_ENV=production`). Apply a branch's new migration to it **before** merging, with `npm run hosted:migrate` (DR-114):
+    - first run it without options: read-only, it checks every applied migration against this checkout and lists what is pending;
+    - then `npm run hosted:migrate -- --apply --confirm PRODUCTION`. Each migration runs in its own transaction with short lock and statement timeouts; a failure rolls it back and stops.
+    - Run it from a checkout of that branch, updated from `main`: it stops if the database has a migration this checkout lacks, and it applies **every** pending migration, so never run it from a branch with unrelated unmerged migrations, such as PR #3's `20261101000000`.
+    - A migration must be additive and compatible with the build that is live (DR-037), and must not need to run outside a transaction.
+  - Never run `npm run staging:bootstrap` against the hosted database: it resets the runtime role and records a `STAGING` profile with demo data. It now refuses a `PRODUCTION` profile.
   - After a deploy, confirm the live build with the `X-Beautybox-Revision` header.
 - **Staging settings:**
   - Before `npm run staging:env-push -- --target production`, validate `.env.staging.local` by loading `serverEnv()` with that file. A setting that fails validation stops staging from starting.

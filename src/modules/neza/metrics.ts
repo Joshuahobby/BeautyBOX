@@ -2,7 +2,8 @@ import "server-only";
 import { db } from "@/server/db";
 import { now as clockNow } from "@/modules/shared/clock";
 import { logEvent } from "@/server/log";
-import { localeSchema, topicSchema, type Locale, type Topic } from "./turn";
+import { z } from "zod";
+import { localeSchema, type Locale } from "./chat";
 
 // Neza aggregate counters (plan tasks 4-5). A counter key is only (UTC day, locale,
 // allowlisted event, optional topic code, coarse latency bucket). No text, product,
@@ -10,7 +11,14 @@ import { localeSchema, topicSchema, type Locale, type Topic } from "./turn";
 // a failure is dropped (logged by code only) and never affects the shopper's reply.
 
 export const METRIC_EVENTS = [
+  // DR-114 chat
+  "MESSAGE_ANSWERED",
+  "MESSAGE_FIXED",
+  "MESSAGE_UNAVAILABLE",
   "PRODUCT_OPEN",
+  "ORDER_CHECK",
+  "PERSON_OPEN",
+  // Earlier counters, kept readable for the days they were recorded.
   "CRITERION_EDIT",
   "GUIDED_FALLBACK",
   "UNRESOLVED_TOPIC",
@@ -18,12 +26,16 @@ export const METRIC_EVENTS = [
 ] as const;
 export type MetricEvent = (typeof METRIC_EVENTS)[number];
 
+/** Optional coarse reason code stored with a counter: a tool or decline name, never text. */
+export const metricTopicSchema = z.string().regex(/^[a-z][a-z-]{1,30}$/);
+
 export type Metric = {
   locale: Locale;
   event: MetricEvent;
-  topic?: Topic;
+  topic?: string;
   durationMs?: number;
 };
+
 
 export type LatencyBucket = "" | "LT_1S" | "LT_3S" | "LT_10S" | "GE_10S";
 
@@ -42,7 +54,7 @@ export function metricKey(metric: Metric, at: Date = clockNow()) {
   if (!locale.success || !(METRIC_EVENTS as readonly string[]).includes(metric.event)) return null;
   let topic = "";
   if (metric.topic !== undefined) {
-    const parsed = topicSchema.safeParse(metric.topic);
+    const parsed = metricTopicSchema.safeParse(metric.topic);
     if (!parsed.success) return null;
     topic = parsed.data;
   }

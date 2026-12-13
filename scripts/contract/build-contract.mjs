@@ -1016,23 +1016,28 @@ contract.info.description +=
   "\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker."
 contract.info.description +=
   "\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).";
-// CC-45. Generate the public turn shapes from the same strict schemas as the routes.
+// CC-45 added the synthetic Neza pilot turn and aggregate events endpoints; CC-46 (DR-113)
+// added Neza's checked written answer to the turn reply. CC-47 (DR-114) replaces POST
+// /neza/turn with the support chat, POST /neza/chat. The shapes come from the same strict
+// schemas as the routes.
+contract.info.description += "\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.";
+contract.info.description += "\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).";
 const { tsImport } = await import("tsx/esm/api");
 const { z } = await import("zod");
-const neza = await tsImport("../../src/modules/neza/turn.ts", import.meta.url);
+const neza = await tsImport("../../src/modules/neza/chat.ts", import.meta.url);
 for (const [name, schema] of Object.entries({
-  NezaTurn: neza.turnInputSchema, NezaReply: neza.turnResultSchema, NezaEvent: neza.eventInputSchema,
+  NezaChat: neza.chatInputSchema, NezaChatReply: neza.chatResultSchema, NezaEvent: neza.eventInputSchema,
 })) {
   const { $schema: _dialect, ...shape } = z.toJSONSchema(schema);
   schemas[name] = shape;
 }
-for (const [route, operationId, requestName, reply] of [
-  ["/neza/turn", "resolveNezaTurn", "NezaTurn", { $ref: "#/components/schemas/NezaReply" }],
-  ["/neza/events", "countNezaEvent", "NezaEvent", { type: "object", additionalProperties: false, required: ["accepted"], properties: { accepted: { const: true } } }],
+for (const [route, operationId, requestName, summary, reply] of [
+  ["/neza/chat", "sendNezaMessage", "NezaChat", "Send one message to Neza, BeautyBOX's support chat, and get its checked reply", { $ref: "#/components/schemas/NezaChatReply" }],
+  ["/neza/events", "countNezaEvent", "NezaEvent", "Count a Neza chat interaction", { type: "object", additionalProperties: false, required: ["accepted"], properties: { accepted: { const: true } } }],
 ]) {
   contract.paths[route] = { post: {
     operationId,
-    summary: route.endsWith("turn") ? "Resolve a local Neza shopping or help request" : "Count a local Neza interaction",
+    summary,
     security: [{ GuestSession: [] }],
     requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/" + requestName } } } },
     responses: {
@@ -1043,11 +1048,8 @@ for (const [route, operationId, requestName, reply] of [
     },
   } };
 }
-contract.info.description += "\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.";
-// CC-46 (DR-113): NezaReply gains `reply` (Neza's checked written answer or the reason it
-// declined) and the typed interpretation gains the optional `shop` flag; both come from turn.ts.
-contract.info.version = "1.2.10";
-contract.info.description += "\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).";
+contract.info.version = "1.2.11";
+contract.info.description += "\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.";
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

@@ -1,0 +1,535 @@
+"use client";
+
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Dialog } from "radix-ui";
+import { ArrowUp, Headset, Mail, MessageCircle, Phone, RotateCcw, Sparkles, X } from "lucide-react";
+import { QuickAdd } from "@/components/commerce/QuickAdd";
+import { api, ApiError, ensureGuestSession } from "@/lib/api-client";
+import { toCanonicalRwandaPhone } from "@/lib/phone-input";
+import { formatNezaRwf, nezaMessages, type NezaLocale, type NezaMessages } from "@/content/neza/messages";
+import type { ChatAction, ChatResult, ProductCard } from "@/modules/neza/chat";
+import styles from "./NezaChat.module.css";
+
+// Neza, BeautyBOX's support chat (DR-114). A floating button at the bottom right of every
+// shop page opens the chat. The conversation lives in this browser tab only (session
+// storage): it follows the shopper between pages and is never stored by BeautyBOX.
+
+type Reply = ChatResult["reply"];
+type Entry =
+  | { id: string; role: "user"; text: string; locale: NezaLocale }
+  | { id: string; role: "neza"; reply: Reply; locale: NezaLocale }
+  | { id: string; role: "error"; text: string; locale: NezaLocale; retry: string | null };
+
+type Support = { phone: string | null; email: string | null };
+
+const STORAGE_KEY = "bb-neza-chat-v1";
+const MAX_MESSAGE = 500;
+/** Recent messages sent with each new one, so follow-up questions make sense. */
+const HISTORY = 12;
+/** Pages where a floating assistant would compete with paying: no launcher there. */
+const HIDDEN_ON = /^\/(checkout|payment)(\/|$)/;
+const REFERENCE_FORMAT = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
+
+const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+
+function sendEvent(event: "PRODUCT_OPEN" | "ORDER_CHECK" | "PERSON_OPEN", locale: NezaLocale) {
+  try {
+    void fetch("/api/v1/neza/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": `web-${newId()}` },
+      body: JSON.stringify({ event, locale }),
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // Counting is best-effort.
+  }
+}
+
+function load(): { locale: NezaLocale; entries: Entry[] } | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { locale?: unknown; entries?: unknown };
+    if ((parsed.locale !== "en" && parsed.locale !== "fr") || !Array.isArray(parsed.entries)) return null;
+    return { locale: parsed.locale, entries: (parsed.entries as Entry[]).filter((e) => e && e.role !== "error").slice(-40) };
+  } catch {
+    return null;
+  }
+}
+
+function digits(phone: string) {
+  return phone.replace(/[^\d]/g, "");
+}
+
+/** Plain text with "- " lines as a list. Never HTML: the reply is text only. */
+function ReplyText({ text }: { text: string }) {
+  const blocks: { list: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const isItem = /^-\s+/.test(line);
+    const last = blocks.at(-1);
+    if (!line.trim()) {
+      blocks.push({ list: false, lines: [] });
+      continue;
+    }
+    if (last && last.list === isItem && (isItem || last.lines.length)) last.lines.push(isItem ? line.replace(/^-\s+/, "") : line);
+    else blocks.push({ list: isItem, lines: [isItem ? line.replace(/^-\s+/, "") : line] });
+  }
+  return (
+    <>
+      {blocks
+        .filter((b) => b.lines.length)
+        .map((b, i) =>
+          b.list ? (
+            <ul key={i} className={styles.list}>
+              {b.lines.map((l, j) => (
+                <li key={j}>{l}</li>
+              ))}
+            </ul>
+          ) : (
+            <p key={i}>{b.lines.join(" ")}</p>
+          ),
+        )}
+    </>
+  );
+}
+
+function Products({ products, m, locale, onOpen }: { products: ProductCard[]; m: NezaMessages; locale: NezaLocale; onOpen: () => void }) {
+  return (
+    <ul className={styles.cards}>
+      {products.map((p) => (
+        <li key={p.productId} className={styles.card}>
+          {p.imageUrl ? (
+            <img className={styles.cardImage} src={p.imageUrl} alt="" width={64} height={64} loading="lazy" />
+          ) : (
+            <span className={styles.cardImage} aria-hidden="true" />
+          )}
+          <div className={styles.cardBody}>
+            <span className={styles.brand}>{p.brand}</span>
+            <Link href={p.href} className={styles.cardTitle} onClick={onOpen}>
+              {p.title}
+            </Link>
+            <span className={styles.price}>
+              {p.priceFrom ? `${m.product.from} ` : ""}
+              {formatNezaRwf(p.priceRwf, locale)}
+              {p.regularPriceRwf ? (
+                <s className={styles.regular}>
+                  <span className="visually-hidden">{m.product.regular}: </span>
+                  {formatNezaRwf(p.regularPriceRwf, locale)}
+                </s>
+              ) : null}
+            </span>
+            {p.variantId ? (
+              <div className={styles.cardAdd}>
+                <QuickAdd variantId={p.variantId} title={p.title} />
+              </div>
+            ) : (
+              <Link href={p.href} className={styles.cardLink} onClick={onOpen}>
+                {m.product.view}
+              </Link>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PersonCard({ support, m, locale }: { support: Support; m: NezaMessages; locale: NezaLocale }) {
+  return (
+    <div className={styles.person}>
+      <p className={styles.personTitle}>{m.person.title}</p>
+      <p className={styles.muted}>{m.person.body}</p>
+      <div className={styles.personActions}>
+        {support.phone ? (
+          <>
+            <a className={styles.action} href={`https://wa.me/${digits(support.phone)}`} target="_blank" rel="noopener noreferrer" onClick={() => sendEvent("PERSON_OPEN", locale)}>
+              <MessageCircle size={16} aria-hidden="true" />
+              {m.person.whatsapp}
+            </a>
+            <a className={styles.action} href={`tel:${support.phone.replace(/\s+/g, "")}`} onClick={() => sendEvent("PERSON_OPEN", locale)}>
+              <Phone size={16} aria-hidden="true" />
+              {m.person.call}
+            </a>
+          </>
+        ) : null}
+        {support.email ? (
+          <a className={styles.action} href={`mailto:${support.email}`} onClick={() => sendEvent("PERSON_OPEN", locale)}>
+            <Mail size={16} aria-hidden="true" />
+            {m.person.email}
+          </a>
+        ) : null}
+      </div>
+      <p className={styles.muted}>{[support.phone, m.person.hours].filter(Boolean).join(" · ")}</p>
+    </div>
+  );
+}
+
+function OrderCheck({ m, locale, onNavigate }: { m: NezaMessages; locale: NezaLocale; onNavigate: () => void }) {
+  const id = useId();
+  const [reference, setReference] = useState("");
+  const [phone, setPhone] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "busy" } | { kind: "ready"; orderId: string } | { kind: "message"; text: string; error: boolean }>({ kind: "idle" });
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (state.kind === "busy") return;
+    const compact = reference.trim().toUpperCase().replace(/\s+/g, "");
+    const ref = /^BB[A-Z0-9]{8}$/.test(compact) ? `BB-${compact.slice(2, 6)}-${compact.slice(6)}` : compact;
+    const canonical = toCanonicalRwandaPhone(phone);
+    if (!REFERENCE_FORMAT.test(ref) || !canonical) {
+      setState({ kind: "message", text: !REFERENCE_FORMAT.test(ref) ? m.order.invalid : m.order.phoneHint, error: true });
+      return;
+    }
+    setState({ kind: "busy" });
+    sendEvent("ORDER_CHECK", locale);
+    try {
+      const result = await api<{ status: "READY"; orderId: string } | { status: "LINK_SENT_IF_MATCH" }>("/order-access/lookup", {
+        method: "POST",
+        body: { reference: ref, phone: canonical },
+      });
+      setState(result.status === "READY" ? { kind: "ready", orderId: result.orderId } : { kind: "message", text: m.order.sent, error: false });
+    } catch (error) {
+      const invalid = error instanceof ApiError && error.code === "VALIDATION_ERROR";
+      setState({ kind: "message", text: invalid ? m.order.invalid : m.order.failed, error: true });
+    }
+  }
+
+  return (
+    <form className={styles.order} onSubmit={submit} aria-labelledby={`${id}-title`} noValidate>
+      <p id={`${id}-title`} className={styles.personTitle}>
+        {m.order.title}
+      </p>
+      <p className={styles.muted}>{m.order.body}</p>
+      <label className={styles.field} htmlFor={`${id}-ref`}>
+        <span>{m.order.reference}</span>
+        <input id={`${id}-ref`} value={reference} onChange={(e) => setReference(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={20} aria-describedby={`${id}-ref-hint`} />
+        <span id={`${id}-ref-hint`} className={styles.hint}>
+          {m.order.referenceHint}
+        </span>
+      </label>
+      <label className={styles.field} htmlFor={`${id}-phone`}>
+        <span>{m.order.phone}</span>
+        <input id={`${id}-phone`} value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" maxLength={20} aria-describedby={`${id}-phone-hint`} />
+        <span id={`${id}-phone-hint`} className={styles.hint}>
+          {m.order.phoneHint}
+        </span>
+      </label>
+      <button type="submit" className={styles.primary} disabled={state.kind === "busy"}>
+        {state.kind === "busy" ? m.order.checking : m.order.submit}
+      </button>
+      <div role="status" aria-live="polite">
+        {state.kind === "ready" ? (
+          <p className={styles.ok}>
+            {m.order.ready}{" "}
+            <Link href={`/orders/${state.orderId}`} onClick={onNavigate}>
+              {m.order.open}
+            </Link>
+          </p>
+        ) : state.kind === "message" ? (
+          <p className={state.error ? styles.error : styles.muted}>{state.text}</p>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function Actions({ actions, support, m, locale, onNavigate }: { actions: ChatAction[]; support: Support; m: NezaMessages; locale: NezaLocale; onNavigate: () => void }) {
+  const links = actions.filter((a): a is Extract<ChatAction, { kind: "link" }> => a.kind === "link");
+  return (
+    <>
+      {actions.some((a) => a.kind === "order-check") ? <OrderCheck m={m} locale={locale} onNavigate={onNavigate} /> : null}
+      {actions.some((a) => a.kind === "support") ? <PersonCard support={support} m={m} locale={locale} /> : null}
+      {links.length ? (
+        <p className={styles.links}>
+          {links.map((l) => (
+            <Link key={l.href} href={l.href} className={styles.action} onClick={onNavigate}>
+              {l.label}
+            </Link>
+          ))}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function NezaChat({ disclosureVersion, support }: { disclosureVersion: string; support: Support }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const baseId = useId();
+  const [open, setOpen] = useState(false);
+  const [locale, setLocale] = useState<NezaLocale>("en");
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [personOpen, setPersonOpen] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const m = nezaMessages[locale];
+  const hidden = HIDDEN_ON.test(pathname ?? "");
+
+  // On first open, restore this tab's conversation, or pick French when the page is in French.
+  function onOpenChange(next: boolean) {
+    if (next && !restored) {
+      const saved = load();
+      if (saved) {
+        setLocale(saved.locale);
+        setEntries(saved.entries);
+      } else if (document.documentElement.lang.toLowerCase().startsWith("fr")) {
+        setLocale("fr");
+      }
+      setRestored(true);
+    }
+    setOpen(next);
+  }
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ locale, entries: entries.filter((e) => e.role !== "error").slice(-40) }));
+    } catch {
+      // Storage full or blocked: the chat still works for this page.
+    }
+  }, [entries, locale, restored]);
+
+  // Keep the newest message in view.
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }, [entries, busy, personOpen, open]);
+
+  const send = useCallback(
+    async (text: string, retryOf?: string) => {
+      const message = text.trim();
+      if (!message || busy) return;
+      if (message.length > MAX_MESSAGE) {
+        setEntries((list) => [...list, { id: newId(), role: "error", text: m.errors.tooLong, locale, retry: null }]);
+        return;
+      }
+      const user: Entry = { id: newId(), role: "user", text: message, locale };
+      const base = retryOf ? entries.filter((e) => e.id !== retryOf) : entries;
+      const next = retryOf ? base : [...base, user];
+      setEntries(next);
+      setDraft("");
+      setBusy(true);
+      const history = next
+        .filter((e): e is Exclude<Entry, { role: "error" }> => e.role !== "error")
+        .slice(-HISTORY)
+        .map((e) => (e.role === "user" ? { role: "user" as const, text: e.text } : { role: "assistant" as const, text: e.reply.text }));
+      try {
+        await ensureGuestSession();
+        const result = await api<ChatResult>("/neza/chat", {
+          method: "POST",
+          body: { locale, turnId: newId(), disclosureVersion, messages: history },
+        });
+        setEntries((list) => [...list, { id: newId(), role: "neza", reply: result.reply, locale }]);
+        // The notice changed since this page loaded: fetch the current one for the next message.
+        if (result.code === "NOTICE_CHANGED") router.refresh();
+      } catch (error) {
+        const text =
+          error instanceof ApiError && error.code === "RATE_LIMITED"
+            ? m.errors.rateLimited
+            : error instanceof ApiError && error.code === "NETWORK"
+              ? m.errors.network
+              : m.errors.generic;
+        const lastUser = [...next].reverse().find((e) => e.role === "user");
+        setEntries((list) => [...list, { id: newId(), role: "error", text, locale, retry: lastUser?.role === "user" ? lastUser.text : null }]);
+      } finally {
+        setBusy(false);
+        window.requestAnimationFrame(() => inputRef.current?.focus());
+      }
+    },
+    [busy, disclosureVersion, entries, locale, m, router],
+  );
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void send(draft);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void send(draft);
+    }
+  }
+
+  function newChat() {
+    setEntries([]);
+    setPersonOpen(false);
+    setDraft("");
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }
+
+  const close = () => setOpen(false);
+  const hasUser = entries.some((e) => e.role === "user");
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      {hidden ? null : (
+        <Dialog.Trigger asChild>
+          <button type="button" className={styles.launcher} data-testid="neza-launcher">
+            <span className={styles.launcherIcon} aria-hidden="true">
+              <MessageCircle size={22} />
+            </span>
+            <span className={styles.launcherLabel}>{m.launcher}</span>
+          </button>
+        </Dialog.Trigger>
+      )}
+      <Dialog.Portal>
+        <Dialog.Overlay className={styles.overlay} />
+        <Dialog.Content
+          className={styles.panel}
+          lang={locale}
+          aria-describedby={`${baseId}-notice`}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            inputRef.current?.focus();
+          }}
+        >
+          <header className={styles.head}>
+            <span className={styles.avatar} aria-hidden="true">
+              <Sparkles size={18} />
+            </span>
+            <div className={styles.who}>
+              <Dialog.Title className={styles.title}>{m.title}</Dialog.Title>
+              <p className={styles.role}>{m.role}</p>
+            </div>
+            <fieldset className={styles.language}>
+              <legend className="visually-hidden">{m.language}</legend>
+              {(["en", "fr"] as const).map((l) => (
+                <label key={l} className={styles.languageChoice} lang={l}>
+                  <input type="radio" name={`${baseId}-lang`} value={l} checked={locale === l} onChange={() => setLocale(l)} aria-label={m.languageNames[l]} />
+                  <span aria-hidden="true">{l.toUpperCase()}</span>
+                </label>
+              ))}
+            </fieldset>
+            <Dialog.Close asChild>
+              <button type="button" className={styles.iconButton} aria-label={m.close}>
+                <X size={20} aria-hidden="true" />
+              </button>
+            </Dialog.Close>
+          </header>
+
+          <div className={styles.toolbar}>
+            <button type="button" className={styles.toolbarButton} aria-expanded={personOpen} onClick={() => { setPersonOpen((v) => !v); if (!personOpen) sendEvent("PERSON_OPEN", locale); }}>
+              <Headset size={16} aria-hidden="true" />
+              {m.person.open}
+            </button>
+            {hasUser ? (
+              <button type="button" className={styles.toolbarButton} onClick={newChat}>
+                <RotateCcw size={15} aria-hidden="true" />
+                {m.newChat}
+              </button>
+            ) : null}
+          </div>
+
+          <div ref={threadRef} className={styles.thread} role="log" aria-label={m.conversation} aria-live="polite" aria-relevant="additions" data-testid="neza-thread">
+            <div className={styles.neza}>
+              <div className={styles.bubble}>
+                <p>{m.welcome}</p>
+              </div>
+            </div>
+            {personOpen ? (
+              <div className={styles.neza}>
+                <div className={styles.bubble}>
+                  <PersonCard support={support} m={m} locale={locale} />
+                </div>
+              </div>
+            ) : null}
+            {!hasUser ? (
+              <ul className={styles.starters} aria-label={m.conversation}>
+                {m.starters.map((s) => (
+                  <li key={s}>
+                    <button type="button" className={styles.starter} disabled={busy} onClick={() => void send(s)}>
+                      {s}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {entries.map((entry) =>
+              entry.role === "user" ? (
+                <div key={entry.id} className={styles.you} lang={entry.locale}>
+                  <p className={styles.youBubble}>
+                    <span className="visually-hidden">{nezaMessages[entry.locale].you}: </span>
+                    {entry.text}
+                  </p>
+                </div>
+              ) : entry.role === "neza" ? (
+                <div key={entry.id} className={styles.neza} lang={entry.locale}>
+                  <div className={styles.bubble} data-source={entry.reply.source}>
+                    <span className="visually-hidden">{nezaMessages[entry.locale].neza}: </span>
+                    <ReplyText text={entry.reply.text} />
+                    {entry.reply.products.length ? (
+                      <Products products={entry.reply.products} m={nezaMessages[entry.locale]} locale={entry.locale} onOpen={() => { sendEvent("PRODUCT_OPEN", entry.locale); close(); }} />
+                    ) : null}
+                    <Actions actions={entry.reply.actions} support={support} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
+                  </div>
+                </div>
+              ) : (
+                <div key={entry.id} className={styles.neza} lang={entry.locale}>
+                  <div className={`${styles.bubble} ${styles.errorBubble}`} role="alert">
+                    <p>{entry.text}</p>
+                    {entry.retry ? (
+                      <button type="button" className={styles.textButton} onClick={() => void send(entry.retry!, entry.id)} disabled={busy}>
+                        <RotateCcw size={14} aria-hidden="true" />
+                        {nezaMessages[entry.locale].send}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ),
+            )}
+
+            {busy ? (
+              <div className={styles.neza}>
+                <div className={styles.bubble} aria-label={m.typing} role="status">
+                  <span className={styles.typing} aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="visually-hidden">{m.typing}</span>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div className={styles.dock}>
+          <form className={styles.composer} onSubmit={submit}>
+            <label htmlFor={`${baseId}-input`} className="visually-hidden">
+              {m.placeholder}
+            </label>
+            <textarea
+              id={`${baseId}-input`}
+              ref={inputRef}
+              rows={1}
+              value={draft}
+              maxLength={MAX_MESSAGE}
+              placeholder={m.placeholder}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onKeyDown}
+              aria-describedby={`${baseId}-notice`}
+              enterKeyHint="send"
+            />
+            <button type="submit" className={styles.send} disabled={busy || !draft.trim()} aria-label={busy ? m.sending : m.send}>
+              <ArrowUp size={20} aria-hidden="true" />
+            </button>
+          </form>
+          <p id={`${baseId}-notice`} className={styles.notice}>
+            {m.notice}{" "}
+            <Link href="/help/privacy" onClick={close}>
+              {m.privacyLabel}
+            </Link>
+          </p>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

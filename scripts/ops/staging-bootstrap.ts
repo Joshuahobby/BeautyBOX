@@ -272,6 +272,14 @@ async function main() {
   await client.connect();
   say(`connected to the staging database (project ${ref}) over TLS${envValue(file, "DATABASE_SSL_CA") ? " with certificate verification" : " (certificate not verified: add DATABASE_SSL_CA)"}`);
   try {
+    // A database that already serves the live shop is never bootstrapped: this would reset the
+    // runtime role and record the STAGING profile with demo data. Use `npm run hosted:migrate`.
+    const existing = await client.query<{ environment: string }>(
+      "SELECT environment FROM commerce.deployment_profile WHERE id = 1",
+    ).catch(() => null);
+    if (existing?.rows[0]?.environment === "PRODUCTION") {
+      throw new Error("this database's profile is PRODUCTION: use `npm run hosted:migrate` for its migrations");
+    }
     await bootstrapRoles(client, password, file);
     migrate(url, file);
     await finishDatabase(client);

@@ -3,6 +3,7 @@ import { getSettings } from "@/modules/settings/admin";
 import { can } from "@/modules/staff/capabilities";
 import { staffPageAccess } from "@/server/staff-page";
 import { nezaProfile, selectableProfiles } from "@/modules/neza/budget";
+import { nezaReadiness } from "@/modules/neza/surface";
 import { serverEnv } from "@/server/env";
 import { SettingsEditor } from "./SettingsEditor";
 import styles from "@/components/staff/Staff.module.css";
@@ -38,6 +39,8 @@ export default async function SettingsPage() {
     const p = nezaProfile(id)!;
     return { id: p.id, processor: p.processor, currency: p.currency };
   });
+  // Why shoppers do or do not see the Neza chat button right now (DR-114).
+  const nezaStatus = nezaReadiness(settings);
   return (
     <div className={styles.stack}>
       <h1 className="page-title">Settings</h1>
@@ -53,7 +56,7 @@ export default async function SettingsPage() {
       ) : (
         <Notice tone="success" title="No release blocks recorded." />
       )}
-      <SettingsEditor settings={settings} canEdit={can(state.staff.role, "settings.write")} nezaProfiles={nezaProfiles} />
+      <SettingsEditor settings={settings} canEdit={can(state.staff.role, "settings.write")} nezaProfiles={nezaProfiles} nezaStatus={nezaStatus} />
     </div>
   );
 }
