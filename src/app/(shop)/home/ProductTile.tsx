@@ -11,6 +11,7 @@ import {
   type MarketItem,
 } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
+import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
 import styles from "./home.module.css";
 
@@ -70,12 +71,14 @@ export function ProductTile({
   hideBadge = false,
   eager = false,
   preview = false,
+  quickLook = false,
 }: {
   item: MarketItem;
   state: CampaignState;
   hideBadge?: boolean;
   eager?: boolean;
   preview?: boolean;
+  quickLook?: boolean;
 }) {
   const { add, set, qty, busy, error } = useCartAdd();
   const pickerId = useId();
@@ -205,6 +208,7 @@ export function ProductTile({
           </span>
         ) : null}
         {item.low ? <span className={styles.low}>Only a few left</span> : null}
+        {quickLook && <QuickLook item={item} />}
       </div>
       <div className={styles.cardBody}>
         <span

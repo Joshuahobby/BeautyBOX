@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeDepartments, BOXES, BUNDLES, FEST, POW, SLIDES, type Tint } from "@/content/marketplace";
-import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type MarketItem } from "@/lib/marketplace";
+import { activeDepartments, FEST, POW, SLIDES, type Tint } from "@/content/marketplace";
+import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
+import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
 import styles from "./home.module.css";
 
@@ -28,15 +29,17 @@ const subscribeMotion = (onChange: () => void) => {
 };
 
 /** Hero slider (campaign slide first, then the design's three slides) and the two promo
- * tiles: product of the week, and gift boxes in season or the best-value bundle. */
-export function Hero({ items, state }: { items: MarketItem[]; state: CampaignState }) {
+ * tiles: product of the week, and the gift builder in season or a live bundle. */
+export function Hero({ items, state, hasDeals, bundle }: { items: MarketItem[]; state: CampaignState; hasDeals: boolean; bundle?: MarketBundle }) {
   const activeSlugs = new Set(activeDepartments(items).map((d) => d.categorySlug));
   const visibleSlides = SLIDES.filter((s) => {
     const match = /[?&]category=([^&]+)/.exec(s.href);
     return !match || activeSlugs.has(match[1]!);
   });
   const slides: HeroSlide[] = [
-    ...(state.slide ? [{ ...state.slide, href: "#mk-deals", bg: "campaign" as const }] : []),
+    ...(state.slide && (state.id === "christmas" || hasDeals)
+      ? [{ ...state.slide, href: state.id === "christmas" ? "#mk-gifts" : "#mk-deals", bg: "campaign" as const }]
+      : []),
     ...visibleSlides.map((s) => ({ ...s })),
   ];
   const reduce = useSyncExternalStore(
@@ -44,7 +47,7 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     () => false,
   );
-  const [index, setIndex] = useState(0);
+  const [position, setIndex] = useState(0);
   // False until the first slide change, so the first paint (the LCP headline) never animates.
   const [moved, setMoved] = useState(false);
   const [playing, setPlaying] = useState(true);
@@ -55,6 +58,7 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
   const [tick, setTick] = useState(0);
   const isPlaying = userSet ? playing : playing && !reduce;
   const count = slides.length;
+  const index = position % count;
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -185,14 +189,14 @@ export function Hero({ items, state }: { items: MarketItem[]; state: CampaignSta
       </div>
       <div className={styles.side}>
         <PowTile items={items} state={state} />
-        <SecondTile items={items} state={state} />
+        <SecondTile items={items} state={state} bundle={bundle} />
       </div>
     </section>
   );
 }
 
 function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
-  const { add, qty, busy } = useCartAdd();
+  const { add, qty, busy, error } = useCartAdd();
   const pow = items.find((i) => i.id === POW) ?? items[0];
   if (!pow) return null;
   const pct = offerPct(state, pow);
@@ -216,7 +220,7 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
             </>
           ) : null}
         </span>
-        <button
+        {pow.variants.length > 1 ? <QuickLook item={pow} featured /> : <button
           type="button"
           className={styles.promoBtn}
           aria-label={(q ? "In cart, add one more" : "Add to cart") + ": " + pow.name}
@@ -224,17 +228,15 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
           onClick={() => v && void add([v.id], pow.name)}
         >
           {q ? "✓ In cart · add one more" : "Add to cart"}
-        </button>
+        </button>}
+        {error && <p role="alert" className={styles.cardError}>{error}</p>}
       </div>
     </div>
   );
 }
 
-function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
-  const { add, busy } = useCartAdd();
-  const [added, setAdded] = useState(false);
+function SecondTile({ items, state, bundle }: { items: MarketItem[]; state: CampaignState; bundle?: MarketBundle }) {
   const byId = (id: string) => items.find((i) => i.id === id);
-  const hasBoxes = BOXES.some((b) => b.ids.every((id) => Boolean(byId(id))));
   if (state.inSeason) {
     return (
       <div className={styles.promo + " " + styles.giftPromo + " " + styles.hideSm}>
@@ -243,58 +245,30 @@ function SecondTile({ items, state }: { items: MarketItem[]; state: CampaignStat
           <span className={styles.promoKicker}>
             {state.id === "new-year" ? "New Year gifts" : "Christmas gifts"}
           </span>
-          <Link href="#mk-gifts" className={styles.promoT}>
-            {hasBoxes ? "Gift boxes" : "Build a gift box"}
+          <Link href="#mk-build" className={styles.promoT}>
+            Build a gift box
           </Link>
           <span className={styles.giftSub}>
-            {hasBoxes ? "From RWF 20,000, or build your own BeautyBOX." : "Pick a budget and build your own BeautyBOX."}
+            Set a budget and choose up to six favourites.
           </span>
-          <Link href="#mk-gifts" className={styles.goldBtn}>
-            Shop gifts
+          <Link href="#mk-build" className={styles.goldBtn}>
+            Start a box
           </Link>
         </div>
       </div>
     );
   }
-  const best = BUNDLES.map((b) => {
-    const list = b.ids.map(byId).filter((x): x is MarketItem => Boolean(x));
-    const sum = list.reduce((a, p) => a + p.price, 0);
-    const price = Math.floor((sum * (1 - b.off / 100)) / 500) * 500;
-    return { b, list, sum, price };
-  })
-    .filter((x) => x.list.length === x.b.ids.length)
-    .sort((x, y) => y.sum - y.price - (x.sum - x.price))[0];
-  if (!best) return null;
+  if (!bundle) return null;
+  const list = bundle.itemIds.map(byId).filter((p): p is MarketItem => Boolean(p));
   return (
-    <div className={styles.promo + " " + theme[best.b.tint] + " " + styles.hideSm}>
+    <div className={styles.promo + " " + theme[bundle.tint] + " " + styles.hideSm}>
       <span className={styles.promoThumbs} aria-hidden="true">
-        {best.list.map((p) =>
-          p.img ? <img key={p.id} src={p.img} alt="" className={theme[p.tint]} width={100} height={200} loading="lazy" decoding="async" /> : null,
-        )}
+        {list.map((p) => p.img && <img key={p.id} src={p.img} alt="" width={100} height={200} loading="lazy" />)}
       </span>
-      <span className={styles.saveTag}>Save {rwf(best.sum - best.price)}</span>
       <div className={styles.promoTxt}>
         <span className={styles.promoKicker}>Bundle &amp; save</span>
-        <Link href="#mk-bundles" className={styles.promoT}>
-          {best.b.name}
-        </Link>
-        <span className={styles.promoPrice}>
-          <span className={styles.red}>{rwf(best.price)}</span>
-          <span className={styles.srOnly}>Bought separately</span>
-          <s>{rwf(best.sum)}</s>
-        </span>
-        <button
-          type="button"
-          className={styles.promoBtn}
-          aria-label={(added ? "In cart" : "Add bundle") + ": " + best.b.name + ", " + rwf(best.price)}
-          disabled={busy}
-          onClick={async () => {
-            const ids = best.list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
-            if (await add(ids, best.b.name + " bundle")) setAdded(true);
-          }}
-        >
-          {added ? "✓ In cart" : "Add bundle"}
-        </button>
+        <Link href={"#bundle-" + bundle.id} className={styles.promoT}>{bundle.name}</Link>
+        <Link href={"#bundle-" + bundle.id} className={styles.goldBtn}>See what’s inside</Link>
       </div>
     </div>
   );

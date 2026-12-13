@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BUDGETS, FAQS, GUIDES, type CollectionId } from "@/content/marketplace";
+import { BUDGETS, FAQS, GUIDES, POW, type CollectionId } from "@/content/marketplace";
 import { campaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
 import { Gifts } from "./Gifts";
 import { Hero } from "./Hero";
@@ -36,6 +36,7 @@ const VIEWS: Record<string, Partial<ShelfState>> = {
 export function Marketplace({ items, bundles, nowMs }: { items: MarketItem[]; bundles: MarketBundle[]; nowMs: number }) {
   const now = useNow(nowMs);
   const state = campaignState(now);
+  const deals = items.filter((item) => item.offerPct > 0 && item.id !== POW);
   const params = useSearchParams();
   const [shelf, setShelfState] = useState<ShelfState>(SHELF_START);
   const [guide, setGuide] = useState(GUIDES[0]!.id);
@@ -71,13 +72,14 @@ export function Marketplace({ items, bundles, nowMs }: { items: MarketItem[]; bu
 
   return (
     <div className={styles.root}>
-      <Hero items={items} state={state} />
+      <Hero items={items} state={state} hasDeals={deals.length > 0} bundle={bundles[0]} />
       <Categories items={items} />
-      <Deals items={items} state={state} nowMs={now} />
+      <Deals items={deals} state={state} nowMs={now} />
       <Shelf items={items} state={state} shelf={shelf} setShelf={setShelf} />
       <Gifts
         items={items}
         state={state}
+        hasBundles={bundles.length > 0}
         guide={guide}
         setGuide={setGuide}
         budget={budget}

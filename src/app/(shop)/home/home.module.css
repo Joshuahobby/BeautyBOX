@@ -244,12 +244,13 @@
 .dot > span {
   display: block;
   height: 4px;
-  width: 8px;
+  width: 26px;
+  transform: scaleX(0.31);
   border-radius: 99px;
   background: rgba(36, 18, 26, 0.3);
 }
 .dot[aria-current="true"] > span {
-  width: 26px;
+  transform: scaleX(1);
   background: #24121a;
 }
 .heroDark .dot > span {
@@ -2464,19 +2465,15 @@ a.cardBtn:hover {
 }
 /* Motion (animation upgrade, 11 December 2026). Every effect is off under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
-  .hero {
-    /* DR-066: 0.6 s cross-fade between slides. */
-    transition: background-color 0.6s ease;
-  }
   .dot > span {
     transition:
-      width 240ms var(--motion-ease-out),
+      transform 180ms var(--motion-ease-out),
       background-color 240ms var(--motion-ease-out);
   }
   /* Only the headline and body re-enter on a slide change; the link stays mounted so
      keyboard focus is never lost. */
   .enter {
-    animation: heroEnter 420ms var(--motion-ease-out) both;
+    animation: heroEnter 240ms var(--motion-ease-out) both;
   }
   .heroBody.enter {
     animation-delay: 60ms;
@@ -2490,8 +2487,8 @@ a.cardBtn:hover {
 }
 @keyframes heroEnter {
   from {
-    opacity: 0;
-    transform: translateY(8px);
+    opacity: .88;
+    transform: translateY(4px);
   }
 }
 /* Scroll motion (11 December 2026). Driven by the scroll position itself (view timelines),
@@ -2533,12 +2530,12 @@ a.cardBtn:hover {
 }
 @keyframes scrollReveal {
   from {
-    translate: 0 40px;
+    translate: 0 12px;
   }
 }
 @keyframes scrollRevealCard {
   from {
-    translate: 0 56px;
+    translate: 0 16px;
   }
 }
 @keyframes scrollFade {
@@ -2561,7 +2558,7 @@ a.cardBtn:hover {
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   :is(.catCircle, .cardMedia) img {
-    transition: transform 320ms var(--motion-ease-out);
+    transition: transform 240ms var(--motion-ease-out);
   }
   .cats > a:hover .catCircle img,
   .card:hover .cardMedia img {
@@ -2614,4 +2611,113 @@ a.cardBtn:hover {
   color: var(--color-text);
   font-size: var(--type-label-size);
   text-align: center;
+}
+
+.h2, .h3, .giftTitle, .dealTitle { text-wrap: balance; }
+.heroBody, .giftLead, .sub { text-wrap: pretty; }
+.sub { line-height: 1.5; }
+.promoPrice, .priceBox, .qty, .countLg, .countXs { font-variant-numeric: tabular-nums; }
+.promoBtn { display: inline-flex; align-items: center; gap: 6px; justify-content: center; }
+
+.quickTrigger {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  min-height: 40px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #d9c6be;
+  border-radius: 99px;
+  background: #fff;
+  color: var(--deep);
+  font: inherit;
+  font-size: .8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cardMedia:has(.quickTrigger) .saleBL { bottom: 56px; }
+.card:focus-within { border-color: var(--deep); }
+.lookBackdrop { position: fixed; inset: 0; z-index: 80; background: rgb(36 18 26 / 54%); }
+.lookPanel {
+  position: fixed;
+  z-index: 81;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(42rem, calc(100% - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(16px, 3vw, 28px);
+  background: var(--color-canvas);
+  color: var(--color-text);
+  border: 1px solid var(--color-rule);
+  border-radius: 16px;
+  box-shadow: var(--shadow-popover);
+}
+.lookHead, .lookCopy label { font-size: .875rem; font-weight: 600; }
+.lookHead { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 12px; }
+.lookHead button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--color-input-border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.lookLayout { display: flex; align-items: flex-start; gap: clamp(16px, 3vw, 28px); }
+.lookPhoto {
+  width: 42%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #fff;
+  outline: 1px solid oklch(0 0 0 / .1);
+  outline-offset: -1px;
+}
+.lookCopy { flex: 1; min-width: 0; display: grid; gap: 12px; overflow-wrap: anywhere; }
+.lookCopy h2 { margin: 0; font: 700 clamp(1.5rem, 3vw, 2rem)/1.2 var(--font-editorial), Georgia, serif; text-wrap: balance; }
+.lookCopy p { margin: 0; line-height: 1.5; text-wrap: pretty; }
+.lookCopy > span { color: var(--color-muted); font-size: .875rem; }
+.lookCopy strong { font-variant-numeric: tabular-nums; }
+.lookCopy label { display: grid; gap: 4px; min-width: 0; }
+.lookCopy select { width: 100%; min-height: 44px; padding: 0 8px; font-size: 1rem; }
+.lookAdd {
+  min-height: 46px;
+  padding: 8px 16px;
+  background: var(--color-primary);
+  color: #fff;
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lookAdd:disabled, .pick:disabled { opacity: .58; cursor: default; }
+.lookLink { display: inline-flex; align-items: center; min-height: 44px; gap: .4em; width: fit-content; color: var(--color-primary); text-underline-offset: .2em; }
+@media (max-width: 640px) {
+  .hero { min-height: 19.5rem; }
+  .heroBody { display: block; font-size: .875rem; line-height: 1.5; }
+  .heroTxt { justify-content: center; }
+  .quickTrigger { min-height: 44px; }
+  .select, .guideSelect select { font-size: 1rem; }
+  .lookPanel { inset: auto 0 0; transform: none; width: 100%; max-height: 88dvh; border-radius: 16px 16px 0 0; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  .lookLayout { display: grid; }
+  .lookPhoto { width: 100%; height: clamp(96px, 20dvh, 180px); }
+}
+@media (hover: hover) and (pointer: fine) {
+  .quickTrigger:hover, .cardBtn:not(.cardBtnFill, :disabled):hover,
+  .chip:not([aria-pressed="true"], [aria-selected="true"], .chipColl):hover { background: #fcf1ec; border-color: var(--deep); }
+  .card:hover { border-color: #bca3a9; }
+  .cats > a:hover .catLabel, .heroCta:hover, .goldBtn:hover { text-decoration: underline; text-underline-offset: .2em; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lookPanel { transition: translate 200ms var(--motion-ease-out), opacity 150ms ease-out; }
+  @starting-style {
+    .lookPanel { translate: 0 8px; opacity: 0; }
+  }
+  .quickTrigger, .lookAdd, .pick { transition: transform 150ms var(--motion-ease-out); }
+  :is(.quickTrigger, .lookAdd, .pick):active:not(:disabled) { transform: scale(.97); }
 }

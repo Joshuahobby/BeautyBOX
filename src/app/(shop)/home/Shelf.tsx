@@ -51,8 +51,7 @@ export function Deals({ items, state, nowMs }: { items: MarketItem[]; state: Cam
   const [terms, setTerms] = useState(false);
   const [all, setAll] = useState(false);
   if (!state.id) return null;
-  const deals = items
-    .filter((i) => offerPct(state, i) > 0 && i.id !== POW)
+  const deals = [...items]
     .sort((a, b) => offerPct(state, b) - offerPct(state, a) || a.rank - b.rank);
   // Offers are real (DR-073): with no live offer there is nothing to show, whatever the calendar says.
   if (deals.length === 0) return null;
@@ -180,12 +179,21 @@ export function Shelf({
   const countText = list.length + (list.length === 1 ? " product" : " products");
   const depts = activeDepartments(items);
   const deptIds = new Set<string>(depts.map((d) => d.id));
-  const tabs = SHELF_TABS.filter((t) => t.id === "all" || t.id === "new" || t.id === "best" || deptIds.has(t.id));
+  const tabs = SHELF_TABS.filter((t) =>
+    t.id === "all" || deptIds.has(t.id) ||
+    (t.id === "new" && items.some((p) => p.isNew)) ||
+    (t.id === "best" && items.some((p) => BEST.includes(p.id))) ||
+    t.id === shelf.tab
+  );
   const hasLocal = items.some((p) => p.local);
   const filters: { key: "fUnder" | "fLocal"; label: string }[] = [
     { key: "fUnder", label: "Under RWF 10,000" },
     ...(hasLocal ? [{ key: "fLocal" as const, label: "Made in Rwanda" }] : []),
   ];
+
+  function selectTab(id: string) {
+    setShelf({ tab: id, showAll: false, fLocal: false, coll: null });
+  }
 
   return (
     <section id="mk-shelf" className={styles.sectionL} aria-labelledby="mk-shelf-t">
@@ -195,22 +203,39 @@ export function Shelf({
             On the shelf now
           </h2>
           <div role="tablist" aria-label="Product groups" className={styles.tabs}>
-            {tabs.map((t) => (
+            {tabs.map((t, i) => (
               <button
                 key={t.id}
                 type="button"
                 role="tab"
+                id={"mk-tab-" + t.id}
+                tabIndex={shelf.tab === t.id ? 0 : -1}
+                onKeyDown={(e) => {
+                  const positions: Record<string, number> = {
+                    Home: 0,
+                    End: tabs.length - 1,
+                    ArrowRight: (i + 1) % tabs.length,
+                    ArrowLeft: (i + tabs.length - 1) % tabs.length,
+                  };
+                  const next = positions[e.key];
+                  if (next === undefined) return;
+                  e.preventDefault();
+                  const id = tabs[next]!.id;
+                  selectTab(id);
+                  document.getElementById("mk-tab-" + id)?.focus();
+                }}
                 className={styles.tab}
                 aria-selected={shelf.tab === t.id}
                 aria-controls="mk-shelf-grid"
-                onClick={() => setShelf({ tab: t.id, showAll: false, fLocal: false, coll: null })}
+                onClick={() => selectTab(t.id)}
               >
                 {t.label}
               </button>
             ))}
           </div>
         </div>
-        <span className={styles.countLg}>{countText}</span>
+        <span className={styles.srOnly} role="status">{countText}</span>
+        <span className={styles.countLg} aria-hidden="true">{countText}</span>
       </div>
       <div className={styles.toolbar}>
         <div role="group" aria-label="Filters" className={styles.filters}>
@@ -254,7 +279,7 @@ export function Shelf({
           </select>
         </label>
       </div>
-      <div id="mk-shelf-grid" role="tabpanel" aria-labelledby="mk-shelf-t">
+      <div id="mk-shelf-grid" role="tabpanel" aria-labelledby={"mk-tab-" + shelf.tab}>
         {list.length ? (
           <ul
             className={styles.shelfGrid + (shelf.showAll ? "" : " " + styles.shelfPaged)}
@@ -262,26 +287,17 @@ export function Shelf({
           >
             {shown.map((p, i) => (
               <li key={p.id}>
-                <ProductTile item={p} state={state} eager={i < 4} />
+                <ProductTile item={p} state={state} eager={i < 4} quickLook />
               </li>
             ))}
           </ul>
         ) : (
-          <div role="status" className={styles.noResults}>
-            <p>Nothing matches these filters</p>
-            <p>Try another group, or browse a category:</p>
-            <div className={styles.filters}>
-              {depts.map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  className={styles.chip}
-                  onClick={() => setShelf({ ...SHELF_START, tab: d.id })}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
+          <div className={styles.noResults}>
+            <p>No products match this selection.</p>
+            <button type="button" className={styles.chip} onClick={() => {
+              setShelf(SHELF_START);
+              document.getElementById("mk-tab-all")?.focus();
+            }}>Show all products</button>
           </div>
         )}
       </div>
