@@ -1,5 +1,9 @@
 # Test evidence
 
+## Neza French wording — 13 December 2026
+
+Source: `563e8bbd6409fd103d7354fabc04c01a8125267c` plus the two French wording edits. Focused ESLint on `src/content/neza/messages.ts` and `git diff --check` passed. A phone test and bilingual reviewer sign-off were not run: no phone or emulator was available, and no bilingual reviewer participated. No live AI replies were tested for this wording change.
+
 ## Neza rebuilt as a support chat (DR-114) - 13 December 2026
 
 Source: `design/neza-support-chat` from `9ffba5c` (PR #90 merged). The founder asked for "an easy and straight interactive chat interface as a full client support", rebuilt from scratch.

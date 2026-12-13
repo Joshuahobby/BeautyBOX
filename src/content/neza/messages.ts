@@ -209,7 +209,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       reference: "Numéro de commande",
       referenceHint: "Du type BB-XXXX-XXXX, sur votre confirmation.",
       phone: "Numéro de téléphone de la commande",
-      phoneHint: "Celui du destinataire ou du paiement.",
+      phoneHint: "Le numéro du destinataire ou celui utilisé pour le paiement.",
       submit: "Vérifier la commande",
       checking: "Vérification…",
       ready: "Nous avons trouvé votre commande sur cet appareil.",
@@ -250,7 +250,7 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
     errors: {
       network: "Impossible de joindre BeautyBOX. Vérifiez votre connexion et réessayez.",
       rateLimited: "Beaucoup de messages en peu de temps. Patientez quelques minutes ou contactez notre équipe.",
-      tooLong: "Votre message doit faire moins de 500 caractères.",
+      tooLong: "Votre message ne doit pas dépasser 500 caractères.",
       generic: "Une erreur s’est produite. Veuillez réessayer.",
     },
   },
