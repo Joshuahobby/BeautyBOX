@@ -38,6 +38,7 @@
     "contract:build": "node scripts/contract/build-contract.mjs",
     "ops:sweep": "tsx --conditions=react-server scripts/ops/reconciliation-sweep.ts",
     "staging:bootstrap": "tsx --conditions=react-server scripts/ops/staging-bootstrap.ts",
+    "hosted:migrate": "tsx scripts/ops/hosted-migrate.ts",
     "staging:staff-grant": "tsx --conditions=react-server --env-file=.env.staging.local scripts/staff/grant.ts",
     "staging:access-code": "tsx --conditions=react-server scripts/ops/site-access-code.ts",
     "staging:env-push": "tsx scripts/ops/vercel-env-push.ts",
