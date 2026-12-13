@@ -55,7 +55,7 @@ export const SYNTHETIC_PROFILE = Object.freeze({
   tariffVersion: "synthetic-v1",
   disclosureVersion: "synthetic-v1",
   currency: "USD",
-  // Synthetic usage counts bytes, and a written answer carries the shop's pages.
+  // Synthetic usage counts characters / 4; up to three calls carry the shop's information.
   maxInputUnits: 65_536,
   maxOutputUnits: 4096,
   fixedMicros: 10,
@@ -77,14 +77,14 @@ export const OPENROUTER_PROFILE = Object.freeze({
   processor: "OpenRouter (Anthropic Claude Haiku 5.5; Google Gemini 3.1 Flash-Lite as backup)",
   model: "anthropic/claude-haiku-5.5",
   tariffVersion: "openrouter-2026-12-11",
-  // v2 (DR-113): the notice says Neza may write answers from the shop's pages.
-  disclosureVersion: "openrouter-v2",
+  // v3 (DR-114): the notice says Neza is a chat that reads the recent conversation.
+  disclosureVersion: "openrouter-v3",
   currency: "USD",
-  // One reservation covers both calls of a turn: reading the request (up to about 1,500
-  // tokens in, 512 out) and, for a shop question, the written answer with the shop's
-  // published pages (up to about 14,000 tokens in, 512 out).
-  maxInputUnits: 16_384,
-  maxOutputUnits: 1024,
+  // One reservation covers every call of one message (DR-114): at most three, each with
+  // the instructions and the shop's information (about 9,000 tokens), the recent
+  // conversation and tool results, and up to 500 tokens out.
+  maxInputUnits: 40_960,
+  maxOutputUnits: 1536,
   fixedMicros: 0,
   inputMicrosPerMillion: 250_000,
   outputMicrosPerMillion: 1_500_000,

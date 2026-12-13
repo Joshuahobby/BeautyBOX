@@ -37,6 +37,8 @@ export type KnowledgeFacts = {
   dispatchHours: string | null;
   /** False in production until the policies are approved: the pages are then not published. */
   policiesPublished: boolean;
+  /** Published shop categories with products, as the navigation shows them. */
+  categories?: readonly { title: string; slug: string }[];
 };
 
 const MAX_FACT = 240;
@@ -70,6 +72,19 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
     href: "/about",
     label: "About BeautyBOX",
   });
+
+  const categories = (facts.categories ?? [])
+    .map((c) => ({ title: clean(c.title), slug: /^[a-z0-9-]{1,60}$/.test(c.slug) ? c.slug : null }))
+    .filter((c): c is { title: string; slug: string } => c.title !== null && c.slug !== null);
+  if (categories.length) {
+    items.push({
+      id: "categories",
+      title: "Shop categories",
+      text: `Categories in the shop now (name and category slug for searching): ${categories.map((c) => `${c.title} (${c.slug})`).join(", ")}.`,
+      href: "/shop",
+      label: "Shop all",
+    });
+  }
 
   const phone = clean(facts.support?.phone);
   const email = clean(facts.support?.email);
@@ -163,4 +178,9 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
 /** The knowledge as the model reads it: one block per item, introduced by its id. */
 export function knowledgeText(items: readonly KnowledgeItem[]): string {
   return items.map((item) => `[${item.id}] ${item.title}\n${item.text}`).join("\n\n");
+}
+
+/** The knowledge as Neza's chat reads it (DR-114): titled sections, no reference ids. */
+export function chatKnowledgeText(items: readonly KnowledgeItem[]): string {
+  return items.map((item) => `## ${item.title}\n${item.text}`).join("\n\n");
 }

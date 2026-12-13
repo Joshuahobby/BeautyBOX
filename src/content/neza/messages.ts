@@ -1,390 +1,271 @@
-// Neza panel strings in English and French (DR-106, DR-108). French uses "vous".
-// Brand, product and shade names are never translated: they are printed as the shop
-// lists them. Status: DRAFT until the founder's nominated bilingual reviewer signs off
-// (plan task 3/7). Every key exists in both languages; the type below enforces it.
+// Neza's chat wording in English and French (DR-114). French uses "vous". Brand, product
+// and shade names are never translated. Every key exists in both languages; the type
+// below enforces it. The French needs the bilingual reviewer's check before launch.
 
-import type { Locale } from "@/modules/neza/turn";
+import type { Decline, FixedWording, Locale } from "@/modules/neza/chat";
 
 export type NezaLocale = Locale;
-
-type Plural = { one: string; other: string };
 
 export type NezaMessages = {
   launcher: string;
   title: string;
-  /** Shown under the name in the chat header. */
   role: string;
-  identity: string;
-  /** Neza's opening question when typed questions are available. */
-  prompt: string;
-  /** Neza's opening question when only guided choices are available. */
-  promptGuided: string;
-  /** Accessible name of the conversation. */
+  /** Neza's first message when the chat opens. */
+  welcome: string;
+  /** Starter questions, shown only while the conversation is empty. */
+  starters: string[];
   conversation: string;
-  /** Screen-reader sender labels. */
   you: string;
-  refine: string;
-  refineIntro: string;
-  close: string;
-  language: string;
-  languageNames: Record<NezaLocale, string>;
-  startOver: string;
-  guidedHeading: string;
-  guided: {
-    findProduct: string;
-    delivery: string;
-    payment: string;
-    returns: string;
-    order: string;
-    supportHours: string;
-    dispatchHours: string;
-  };
-  criteriaHeading: string;
-  fields: {
-    type: string;
-    brand: string;
-    shade: string;
-    size: string;
-    maxPrice: string;
-    ceiling: string;
-    under: string;
-    upTo: string;
-  };
-  showMatches: string;
-  removeCriterion: string; // {label}
-  chip: {
-    type: string;
-    brand: string;
-    shade: string;
-    size: string;
-    under: string; // {amount}
-    upTo: string; // {amount}
-    from: string; // {amount}
-    above: string; // {amount}
-    claim: string; // {claim}
-    without: string; // {claim}
-  };
-  disclosureTitle: string;
-  /** Notice for the local simulated assistant (synthetic-v1). */
-  disclosureBody: string;
-  /** Notice for the hosted interpreter (openrouter-v1, DR-111). */
-  disclosureBodyHosted: string;
-  disclosureNoPrivate: string;
-  privacyLink: string;
-  questionLabel: string;
-  questionHint: string;
+  neza: string;
+  placeholder: string;
   send: string;
   sending: string;
-  thinking: string;
-  resultsHeading: string;
-  count: Plural & { zero: string };
-  answersHeading: string;
-  option: string; // {label}
-  available: string;
-  demo: string;
-  openProduct: string; // {title}
-  languageInText: Record<NezaLocale, string>;
-  status: Record<"EMPTY" | "MISSING_EVIDENCE" | "INCOMPLETE" | "READ_FAILED", string>;
-  showAnyway: string;
-  codes: Record<
-    | "CLARIFY"
-    | "GUIDED_FALLBACK"
-    | "DUPLICATE_TURN"
-    | "NOTICE_CHANGED"
-    | "TYPED_LIMIT"
-    | "SENSITIVE",
-    string
-  >;
-  translated: string; // {language}
-  helpRoute: string;
-  helpRouteBody: string;
-  /** Neza's written answer to a shop question (DR-113). */
-  written: {
-    note: string;
-    sources: string;
+  typing: string;
+  close: string;
+  newChat: string;
+  language: string;
+  languageNames: Record<NezaLocale, string>;
+  /** One-line notice under the message box. */
+  notice: string;
+  privacyLabel: string;
+  helpLabel: string;
+  /** Talk to a person. */
+  person: {
+    open: string;
+    title: string;
+    body: string;
+    whatsapp: string;
+    call: string;
+    email: string;
+    hours: string;
   };
-  /** Fixed wording when Neza declines to answer (DR-113). */
-  refused: Record<"health" | "order" | "internal" | "privacy-request" | "off-topic" | "not-found", string>;
-  trackOrder: string;
-  contactSupport: string;
+  product: {
+    view: string;
+    from: string;
+    regular: string;
+  };
+  order: {
+    title: string;
+    body: string;
+    reference: string;
+    referenceHint: string;
+    phone: string;
+    phoneHint: string;
+    submit: string;
+    checking: string;
+    ready: string;
+    open: string;
+    sent: string;
+    invalid: string;
+    failed: string;
+  };
+  fixed: {
+    unavailable: string;
+    limit: string;
+    duplicate: string;
+    noticeChanged: string;
+    sensitiveOrder: string;
+    sensitivePersonal: string;
+    notSure: string;
+    orderCheck: string;
+    support: string;
+  };
+  declined: Record<Decline, string>;
   errors: {
-    disabled: string;
-    rateLimited: string;
     network: string;
+    rateLimited: string;
+    tooLong: string;
     generic: string;
   };
 };
 
 export const nezaMessages: Record<NezaLocale, NezaMessages> = {
   en: {
-    launcher: "Ask Neza",
+    launcher: "Chat with Neza",
     title: "Neza",
-    role: "Shopping assistant",
-    identity:
-      "Neza is BeautyBOX's automated shopping assistant. Neza finds items on the Kigali shelf and explains how the shop works.",
-    prompt: "What are you looking for? Type it in your own words, or choose a topic.",
-    promptGuided: "What are you looking for? Choose a topic, or use Refine search.",
+    role: "BeautyBOX assistant",
+    welcome:
+      "Hi, I'm Neza, BeautyBOX's assistant. I can help you find products, explain delivery, payment and returns, check on an order or connect you with our team. How can I help?",
+    starters: ["What is BeautyBOX?", "How much is delivery?", "Gift ideas under RWF 20,000", "Where is my order?"],
     conversation: "Conversation with Neza",
     you: "You",
-    refine: "Refine search",
-    refineIntro: "Fill in what you know. Every field is optional.",
-    close: "Close Neza",
+    neza: "Neza",
+    placeholder: "Type your message…",
+    send: "Send",
+    sending: "Sending",
+    typing: "Neza is typing…",
+    close: "Close chat",
+    newChat: "New chat",
     language: "Language",
     languageNames: { en: "English", fr: "Français" },
-    startOver: "Start again",
-    guidedHeading: "Choose a topic",
-    guided: {
-      findProduct: "Find a product",
-      delivery: "Check delivery",
-      payment: "Ways to pay",
-      returns: "Returns",
-      order: "Help with an order",
-      supportHours: "Support hours",
-      dispatchHours: "Dispatch hours",
+    notice:
+      "Neza uses AI to reply, and may make mistakes. Don't share phone numbers, PINs or payment details here.",
+    privacyLabel: "Privacy notice",
+    helpLabel: "Help & FAQ",
+    person: {
+      open: "Talk to a person",
+      title: "Talk to our team",
+      body: "A person at BeautyBOX can help with orders, changes, refunds and anything else.",
+      whatsapp: "WhatsApp",
+      call: "Call",
+      email: "E-mail",
+      hours: "24 hours a day, 7 days a week",
     },
-    criteriaHeading: "What you are looking for",
-    fields: {
-      type: "Product type",
-      brand: "Brand",
-      shade: "Shade",
-      size: "Size",
-      maxPrice: "Budget (RWF)",
-      ceiling: "Budget limit",
-      under: "Less than",
-      upTo: "Up to and including",
+    product: {
+      view: "View",
+      from: "From",
+      regular: "Regular price",
     },
-    showMatches: "Show matches",
-    removeCriterion: "Remove: {label}",
-    chip: {
-      type: "Type: {value}",
-      brand: "Brand: {value}",
-      shade: "Shade: {value}",
-      size: "Size: {value}",
-      under: "Less than {amount}",
-      upTo: "Up to {amount}",
-      from: "From {amount}",
-      above: "More than {amount}",
-      claim: "{claim}",
-      without: "Without {claim}",
+    order: {
+      title: "Check an order",
+      body: "Your details go straight to BeautyBOX, not to the AI.",
+      reference: "Order number",
+      referenceHint: "Like BB-XXXX-XXXX, on your confirmation.",
+      phone: "Phone number on the order",
+      phoneHint: "The recipient's or the paying phone.",
+      submit: "Check order",
+      checking: "Checking…",
+      ready: "We found your order on this device.",
+      open: "Open your order",
+      sent:
+        "If these details match a paid order, we've sent a private link to the e-mail address on the order. It shows the order's status. No e-mail? Contact our team.",
+      invalid: "Check the order number. BeautyBOX order numbers look like BB-XXXX-XXXX.",
+      failed: "We couldn't check the order just now. Please try again or contact our team.",
     },
-    disclosureTitle: "Before you type",
-    disclosureBody:
-      "Neza is running as a local simulated assistant for testing. Your question, the language you chose and your current search requirements are processed on the BeautyBOX server only. Nothing is sent to an outside service.",
-    disclosureBodyHosted:
-      "Neza uses an AI service to read your question and, for questions about the shop, to write an answer from BeautyBOX's published pages. Your question, the language you chose and your current search requirements are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. These services are set up not to keep your question or use it to train AI. Products, prices and stock always come from BeautyBOX. A written answer links to the pages it is based on; they have the full details.",
-    disclosureNoPrivate:
-      "Do not type phone numbers, order references, payment details or PINs. For an order, use Help.",
-    privacyLink: "Privacy notice",
-    questionLabel: "Your question",
-    questionHint: "For example: a hair oil under RWF 10,000.",
-    send: "Send question",
-    sending: "Sending your question",
-    thinking: "Neza is looking into it.",
-    resultsHeading: "Matches",
-    count: {
-      zero: "No matching options.",
-      one: "Showing 1 matching option.",
-      other: "Showing {count} matching options.",
+    fixed: {
+      unavailable:
+        "Neza can't chat right now. Our team is happy to help on WhatsApp or by phone, and Help answers the most common questions.",
+      limit:
+        "Neza can't answer more questions right now. Our team is happy to help on WhatsApp or by phone.",
+      duplicate: "That message was already sent.",
+      noticeChanged:
+        "How Neza handles your messages has changed. Please read the updated note below the message box, then send your message again.",
+      sensitiveOrder:
+        "To keep your details private, please don't type order numbers or phone numbers in the chat. Use the secure form below to check your order.",
+      sensitivePersonal:
+        "For your safety, please don't share e-mail addresses, links, PINs or passwords in the chat. Our team can help you directly.",
+      notSure: "I'm not sure about that one. Our team can help you directly.",
+      orderCheck: "You can check your order securely with the form below.",
+      support: "Our team will be glad to help you.",
     },
-    answersHeading: "Shop answers",
-    option: "Option: {label}",
-    available: "Available",
-    demo: "Demo item",
-    openProduct: "View {title}",
-    languageInText: { en: "English", fr: "French" },
-    status: {
-      EMPTY:
-        "We checked the whole shelf and nothing meets every requirement. Try removing one.",
-      MISSING_EVIDENCE:
-        "Some items match your other requirements, but their product details do not confirm every one. Would you like to see them anyway?",
-      INCOMPLETE:
-        "We could not finish checking the shelf, so this list may be incomplete. Please try again.",
-      READ_FAILED:
-        "We could not read the shelf just now. Please try again or browse the shop.",
-    },
-    showAnyway: "Show them anyway",
-    codes: {
-      CLARIFY:
-        "Could you tell me a little more? Rephrase your question or use Refine search.",
-      GUIDED_FALLBACK:
-        "Neza could not process that question. The topics and Refine search still work.",
-      DUPLICATE_TURN:
-        "That question was already sent. Use the topics or Refine search to continue.",
-      NOTICE_CHANGED:
-        "The notice about how your question is processed has changed. Please read it again before you send.",
-      TYPED_LIMIT:
-        "You have asked many questions in a short time. The topics and Refine search still work.",
-      SENSITIVE:
-        "For questions about an order or a payment, please use Help. Neza does not handle private details.",
-    },
-    translated: "The source for this answer is in {language}.",
-    helpRoute: "Go to Help",
-    helpRouteBody: "Help has delivery, payment and order guidance and the support contact.",
-    written: {
-      note: "Neza wrote this from the shop's pages. Check them for the full details.",
-      sources: "From the shop's pages:",
-    },
-    refused: {
+    declined: {
       health:
-        "I can't give health or skin advice, or say whether a product is right for your body. Please ask a pharmacist or a doctor.",
-      order:
-        "I can't look into a specific order, payment or complaint. Support can help with those, and you can track an order with its number and your phone number.",
+        "I can't give health or skin advice, or say whether a product is right for you. Please ask a pharmacist or a doctor. I'm happy to help you find products or answer questions about the shop.",
       internal:
-        "I can't share BeautyBOX's internal information. I'm happy to help with anything else about the shop.",
-      "privacy-request":
-        "I can't handle requests about your personal data or give legal advice. The privacy notice explains your rights and how to contact BeautyBOX.",
+        "I can't share BeautyBOX's internal information. I'm happy to help with anything else about shopping with us.",
+      legal:
+        "I can't give legal advice. The privacy notice explains your rights, and our team can help with a specific question.",
+      "personal-data":
+        "I can't handle requests about your personal data in the chat. The privacy notice explains your rights and how to contact BeautyBOX.",
       "off-topic":
-        "I can only help with shopping at BeautyBOX: products, delivery, payment, returns and the shop itself.",
-      "not-found":
-        "I couldn't find that in the shop's information. Support can help, and Help explains how to reach them.",
+        "I can only help with shopping at BeautyBOX: products, orders, delivery, payment, returns and the shop itself.",
     },
-    trackOrder: "Track an order",
-    contactSupport: "Contact support",
     errors: {
-      disabled: "Neza is not available right now. Shop search and Help still work.",
-      rateLimited: "Too many requests in a short time. Please wait a few minutes.",
       network: "We couldn't reach BeautyBOX. Check your connection and try again.",
+      rateLimited: "That's a lot of messages in a short time. Please wait a few minutes, or contact our team.",
+      tooLong: "Please keep your message under 500 characters.",
       generic: "Something went wrong. Please try again.",
     },
   },
   fr: {
-    launcher: "Demander à Neza",
+    launcher: "Discuter avec Neza",
     title: "Neza",
-    role: "Assistante d’achat",
-    identity:
-      "Neza est l’assistante d’achat automatisée de BeautyBOX. Neza trouve des articles en rayon à Kigali et vous explique le fonctionnement de la boutique.",
-    prompt: "Que recherchez-vous ? Écrivez-le avec vos propres mots ou choisissez un sujet.",
-    promptGuided: "Que recherchez-vous ? Choisissez un sujet ou utilisez « Affiner la recherche ».",
+    role: "Assistante BeautyBOX",
+    welcome:
+      "Bonjour, je suis Neza, l’assistante de BeautyBOX. Je peux vous aider à trouver des produits, vous expliquer la livraison, le paiement et les retours, vérifier une commande ou vous mettre en relation avec notre équipe. Comment puis-je vous aider ?",
+    starters: ["Qu’est-ce que BeautyBOX ?", "Combien coûte la livraison ?", "Idées cadeaux à moins de 20 000 RWF", "Où est ma commande ?"],
     conversation: "Conversation avec Neza",
     you: "Vous",
-    refine: "Affiner la recherche",
-    refineIntro: "Indiquez ce que vous savez. Tous les champs sont facultatifs.",
-    close: "Fermer Neza",
+    neza: "Neza",
+    placeholder: "Écrivez votre message…",
+    send: "Envoyer",
+    sending: "Envoi",
+    typing: "Neza écrit…",
+    close: "Fermer la discussion",
+    newChat: "Nouvelle discussion",
     language: "Langue",
     languageNames: { en: "English", fr: "Français" },
-    startOver: "Recommencer",
-    guidedHeading: "Choisissez un sujet",
-    guided: {
-      findProduct: "Trouver un produit",
-      delivery: "Vérifier la livraison",
-      payment: "Moyens de paiement",
-      returns: "Retours",
-      order: "Aide pour une commande",
-      supportHours: "Horaires du service client",
-      dispatchHours: "Horaires d’expédition",
+    notice:
+      "Neza répond à l’aide de l’IA et peut se tromper. Ne partagez pas ici de numéro de téléphone, de code PIN ni de données de paiement.",
+    privacyLabel: "Politique de confidentialité",
+    helpLabel: "Aide et FAQ",
+    person: {
+      open: "Parler à quelqu’un",
+      title: "Parler à notre équipe",
+      body: "Une personne de BeautyBOX peut vous aider pour les commandes, les modifications, les remboursements et tout le reste.",
+      whatsapp: "WhatsApp",
+      call: "Appeler",
+      email: "E-mail",
+      hours: "24 h/24, 7 j/7",
     },
-    criteriaHeading: "Ce que vous recherchez",
-    fields: {
-      type: "Type de produit",
-      brand: "Marque",
-      shade: "Teinte",
-      size: "Format",
-      maxPrice: "Budget (RWF)",
-      ceiling: "Limite du budget",
-      under: "Moins de",
-      upTo: "Jusqu’à (inclus)",
+    product: {
+      view: "Voir",
+      from: "À partir de",
+      regular: "Prix habituel",
     },
-    showMatches: "Voir les résultats",
-    removeCriterion: "Retirer : {label}",
-    chip: {
-      type: "Type : {value}",
-      brand: "Marque : {value}",
-      shade: "Teinte : {value}",
-      size: "Format : {value}",
-      under: "Moins de {amount}",
-      upTo: "Jusqu’à {amount}",
-      from: "À partir de {amount}",
-      above: "Plus de {amount}",
-      claim: "{claim}",
-      without: "Sans {claim}",
+    order: {
+      title: "Vérifier une commande",
+      body: "Vos informations vont directement à BeautyBOX, pas à l’IA.",
+      reference: "Numéro de commande",
+      referenceHint: "Du type BB-XXXX-XXXX, sur votre confirmation.",
+      phone: "Numéro de téléphone de la commande",
+      phoneHint: "Celui du destinataire ou du paiement.",
+      submit: "Vérifier la commande",
+      checking: "Vérification…",
+      ready: "Nous avons trouvé votre commande sur cet appareil.",
+      open: "Ouvrir votre commande",
+      sent:
+        "Si ces informations correspondent à une commande payée, nous avons envoyé un lien privé à l’adresse e-mail de la commande. Il indique l’état de la commande. Pas d’e-mail ? Contactez notre équipe.",
+      invalid: "Vérifiez le numéro de commande. Les numéros BeautyBOX sont du type BB-XXXX-XXXX.",
+      failed: "Impossible de vérifier la commande pour le moment. Réessayez ou contactez notre équipe.",
     },
-    disclosureTitle: "Avant de saisir votre question",
-    disclosureBody:
-      "Neza fonctionne actuellement comme une assistante simulée, en local, à des fins de test. Votre question, la langue choisie et les critères de votre recherche en cours sont traités uniquement sur le serveur de BeautyBOX. Rien n’est envoyé à un service extérieur.",
-    disclosureBodyHosted:
-      "Neza utilise un service d’IA pour lire votre question et, pour les questions sur la boutique, pour rédiger une réponse à partir des pages publiées par BeautyBOX. Votre question, la langue choisie et les critères de votre recherche en cours sont transmis via OpenRouter à Anthropic, ou à Google si Anthropic n’est pas disponible. Ces services sont configurés pour ne pas conserver votre question ni l’utiliser pour entraîner une IA. Les produits, les prix et le stock proviennent toujours de BeautyBOX. Une réponse rédigée renvoie aux pages sur lesquelles elle s’appuie ; elles donnent tous les détails.",
-    disclosureNoPrivate:
-      "Ne saisissez pas de numéro de téléphone, de référence de commande, de données de paiement ni de code PIN. Pour une commande, utilisez la page d’aide.",
-    privacyLink: "Politique de confidentialité (en anglais)",
-    questionLabel: "Votre question",
-    questionHint: "Par exemple : une huile pour cheveux à moins de 10 000 RWF.",
-    send: "Envoyer la question",
-    sending: "Envoi de votre question",
-    thinking: "Neza cherche la réponse.",
-    resultsHeading: "Résultats",
-    count: {
-      zero: "Aucune option ne correspond.",
-      one: "1 option correspondante affichée.",
-      other: "{count} options correspondantes affichées.",
+    fixed: {
+      unavailable:
+        "Neza ne peut pas discuter pour le moment. Notre équipe vous aide volontiers sur WhatsApp ou par téléphone, et la page d’aide répond aux questions les plus courantes.",
+      limit:
+        "Neza ne peut plus répondre pour le moment. Notre équipe vous aide volontiers sur WhatsApp ou par téléphone.",
+      duplicate: "Ce message a déjà été envoyé.",
+      noticeChanged:
+        "La façon dont Neza traite vos messages a changé. Lisez la note mise à jour sous la zone de message, puis renvoyez votre message.",
+      sensitiveOrder:
+        "Pour protéger vos données, n’écrivez pas de numéro de commande ni de téléphone dans la discussion. Utilisez le formulaire sécurisé ci-dessous pour vérifier votre commande.",
+      sensitivePersonal:
+        "Pour votre sécurité, ne partagez pas d’adresse e-mail, de lien, de code PIN ni de mot de passe dans la discussion. Notre équipe peut vous aider directement.",
+      notSure: "Je ne suis pas sûre de la réponse. Notre équipe peut vous aider directement.",
+      orderCheck: "Vous pouvez vérifier votre commande en toute sécurité avec le formulaire ci-dessous.",
+      support: "Notre équipe se fera un plaisir de vous aider.",
     },
-    answersHeading: "Réponses de la boutique",
-    option: "Option : {label}",
-    available: "Disponible",
-    demo: "Article de démonstration",
-    openProduct: "Voir {title}",
-    languageInText: { en: "anglais", fr: "français" },
-    status: {
-      EMPTY:
-        "Nous avons vérifié tout le rayon et aucun article ne remplit tous les critères. Essayez d’en retirer un.",
-      MISSING_EVIDENCE:
-        "Certains articles correspondent à vos autres critères, mais leur fiche produit ne les confirme pas tous. Voulez-vous les voir quand même ?",
-      INCOMPLETE:
-        "Nous n’avons pas pu vérifier tout le rayon : cette liste peut être incomplète. Veuillez réessayer.",
-      READ_FAILED:
-        "Nous n’avons pas pu consulter le rayon pour le moment. Veuillez réessayer ou parcourir la boutique.",
-    },
-    showAnyway: "Les voir quand même",
-    codes: {
-      CLARIFY:
-        "Pouvez-vous préciser votre demande ? Reformulez votre question ou utilisez « Affiner la recherche ».",
-      GUIDED_FALLBACK:
-        "Neza n’a pas pu traiter cette question. Les sujets et « Affiner la recherche » restent disponibles.",
-      DUPLICATE_TURN:
-        "Cette question a déjà été envoyée. Utilisez les sujets ou « Affiner la recherche » pour continuer.",
-      NOTICE_CHANGED:
-        "L’information sur le traitement de votre question a changé. Veuillez la relire avant d’envoyer votre question.",
-      TYPED_LIMIT:
-        "Vous avez posé beaucoup de questions en peu de temps. Les sujets et « Affiner la recherche » restent disponibles.",
-      SENSITIVE:
-        "Pour une question sur une commande ou un paiement, veuillez utiliser la page d’aide. Neza ne traite pas les informations privées.",
-    },
-    translated: "La source de cette réponse est en {language}.",
-    helpRoute: "Aller à la page d’aide (en anglais)",
-    helpRouteBody:
-      "La page d’aide donne des informations sur la livraison, le paiement et les commandes, ainsi que les coordonnées du service client.",
-    written: {
-      note: "Neza a rédigé cette réponse à partir des pages de la boutique. Consultez-les pour tous les détails.",
-      sources: "Pages de la boutique (en anglais) :",
-    },
-    refused: {
+    declined: {
       health:
-        "Je ne peux pas donner de conseils de santé ou de soins de la peau, ni dire si un produit vous convient. Demandez conseil à un pharmacien ou à un médecin.",
-      order:
-        "Je ne peux pas traiter une commande, un paiement ou une réclamation en particulier. Le service client peut vous aider, et vous pouvez suivre une commande avec son numéro et votre numéro de téléphone.",
+        "Je ne peux pas donner de conseils de santé ou de soins de la peau, ni dire si un produit vous convient. Demandez conseil à un pharmacien ou à un médecin. Je peux volontiers vous aider à trouver des produits ou répondre à vos questions sur la boutique.",
       internal:
-        "Je ne peux pas communiquer d’informations internes de BeautyBOX. Je reste à votre disposition pour toute autre question sur la boutique.",
-      "privacy-request":
-        "Je ne peux pas traiter les demandes concernant vos données personnelles ni donner de conseils juridiques. La politique de confidentialité explique vos droits et comment contacter BeautyBOX.",
+        "Je ne peux pas communiquer d’informations internes de BeautyBOX. Je peux volontiers vous aider pour tout le reste de vos achats.",
+      legal:
+        "Je ne peux pas donner de conseils juridiques. La politique de confidentialité explique vos droits, et notre équipe peut vous aider pour une question précise.",
+      "personal-data":
+        "Je ne peux pas traiter les demandes concernant vos données personnelles dans la discussion. La politique de confidentialité explique vos droits et comment contacter BeautyBOX.",
       "off-topic":
-        "Je peux uniquement vous aider pour vos achats chez BeautyBOX : produits, livraison, paiement, retours et la boutique elle-même.",
-      "not-found":
-        "Je n’ai pas trouvé cette information dans les pages de la boutique. Le service client peut vous aider : la page d’aide indique comment le joindre.",
+        "Je peux uniquement vous aider pour vos achats chez BeautyBOX : produits, commandes, livraison, paiement, retours et la boutique elle-même.",
     },
-    trackOrder: "Suivre une commande (page en anglais)",
-    contactSupport: "Contacter le service client (page en anglais)",
     errors: {
-      disabled:
-        "Neza n’est pas disponible pour le moment. La recherche de la boutique et la page d’aide restent disponibles.",
-      rateLimited: "Trop de demandes en peu de temps. Veuillez patienter quelques minutes.",
-      network:
-        "Impossible de joindre BeautyBOX. Vérifiez votre connexion et réessayez.",
+      network: "Impossible de joindre BeautyBOX. Vérifiez votre connexion et réessayez.",
+      rateLimited: "Beaucoup de messages en peu de temps. Patientez quelques minutes ou contactez notre équipe.",
+      tooLong: "Votre message doit faire moins de 500 caractères.",
       generic: "Une erreur s’est produite. Veuillez réessayer.",
     },
   },
 };
 
-export const fill = (template: string, values: Record<string, string | number>) =>
-  template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ""));
+/** The wording the chat engine uses when BeautyBOX, not the model, answers. */
+export function nezaFixedWording(locale: NezaLocale): FixedWording {
+  const m = nezaMessages[locale];
+  return {
+    ...m.fixed,
+    declined: m.declined,
+    helpLabel: m.helpLabel,
+    privacyLabel: m.privacyLabel,
+  };
+}
 
 export function formatNezaRwf(amount: number, locale: NezaLocale): string {
   return locale === "fr"

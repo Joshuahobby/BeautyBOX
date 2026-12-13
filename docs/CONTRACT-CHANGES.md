@@ -227,3 +227,13 @@ The shapes are generated from the same Zod schemas as the routes (`src/modules/n
 - `{ kind: "refused", reason }`: Neza declined. `reason` is `health`, `order`, `internal`, `privacy-request`, `off-topic` or `not-found`; the storefront shows its own reviewed wording for each.
 
 The typed interpretation (`NezaTurn` guided `interpretation`) gains an optional `shop` boolean. It only marks a typed question for a written answer; guided turns ignore it. No other field, method or status code changes. Contract version 1.2.10.
+
+## CC-47 — Neza support chat (DR-114)
+
+`POST /neza/turn` (CC-45, CC-46) is removed and replaced by `POST /neza/chat` (`sendNezaMessage`). Guest session, same origin, at most 24,576 bytes, 30 messages per guest session in 10 minutes.
+
+- **Request** (`NezaChat`): `{ locale: "en" | "fr", turnId: uuid, disclosureVersion, messages }`. `messages` holds 1 to 16 `{ role: "user" | "assistant", text }` (each at most 1,200 characters); the last is the shopper's, at most 500 characters. The browser keeps the conversation; the server stores no message text.
+- **Response** (`NezaChatReply`): `{ code, reply }`. `code` is `OK`, `UNAVAILABLE`, `LIMIT`, `DUPLICATE_TURN` or `NOTICE_CHANGED`. `reply` is `{ source: "answer" | "fixed", text, products, actions }`: `answer` is the model's reply after the server's checks, `fixed` is BeautyBOX's own wording. `products` holds up to 4 cards (`productId`, `variantId` when the product has one option, `title`, `brand`, `href`, `imageUrl`, `priceRwf`, `regularPriceRwf`, `priceFrom`). `actions` holds up to 4 of `{ kind: "order-check" }`, `{ kind: "support" }` and `{ kind: "link", href, label }` (internal paths only).
+- **Errors:** 400, 401, 403, 422, 429, 503 with the standard error body; 503 when Neza is off.
+
+`NezaEvent` (`POST /neza/events`) now accepts only `PRODUCT_OPEN`, `ORDER_CHECK` and `PERSON_OPEN`. Contract version 1.2.11.

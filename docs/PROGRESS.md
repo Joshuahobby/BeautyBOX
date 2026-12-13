@@ -163,7 +163,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 | Area | Evidence and status |
 | --- | --- |
 | Shop and staff | Shop officially open for public sales since 10 December 2026 (DR-105). Storefront on `https://beautyboxmarket.com` at revision `09db521` (verified on both shop hosts on 10 December 2026); Staff → Orders updates merged in PRs #73, #75, #77 and #78. Earlier storefront fixes: PR #50 (`eae2d08`), PR #51 (`0a4a297`), PR #60 (`142c3f3`) and PR #61 (`efcb9a6`). No access wall since 7 December 2026 (DR-098). Shopping-flow review merged in PR #40 (`1e2edaf`); staff dashboard rebuild merged in PR #37 (`cf71a97`) and refined in PR #60 (`142c3f3`); delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`); Staff → Orders queue (DR-096) merged in PR #44 (`c112bce`); Staff → Catalog improvements (DR-097, CC-33) merged in PR #46 (`09061b5`); Staff → Offers overhaul (DR-101, CC-36) merged in PR #66 (`56fe04e`). Staff → Bundles improvements merged in PR #68 (`51ad5fb`, DR-103, CC-38). Physical-device and screen-reader checks remain open. |
-| Neza pilot | Local and test environments only. The synthetic interpreter, shelf and policy paths, staff controls and bilingual panel are under verification. Provider, budget and customer release remain open. |
+| Neza | Rebuilt as a support chat (DR-114, draft PR, 13 December 2026): one conversation that knows BeautyBOX, finds products, checks orders through the Track order form and hands over to a person. On the live site Neza is switched on but has no monthly allowance, so every question failed before this work (`NO_ALLOWANCE` in the production log, 13 December 2026); the new chat button stays hidden until the founder sets an allowance in Staff → Settings. Open: French review, device, screen-reader and 200% zoom checks. |
 | Delivery | DR-076 selected straight-line distance bands for the starting tariff, with staff review beyond 20 km. DR-093 adds the saved location picker; on 7 December `POST /api/v1/delivery/check` on `https://beautyboxmarket.com` returned `DELIVERABLE` (`0-2 km`, `RWF 1,500`). Verify actual settings and a real phone before full release. Google road routing is a separate option requiring billing and a live pilot; it is not a prerequisite for using the approved bands. |
 | Catalogue | Operations' 30 November count, staging stock read-back and pick test are recorded; demo products were withdrawn on staging. Reconcile stock and obtain operations sign-off for G5. |
 | Data and policies | G2 passed on founder attestation under DR-063. The authorization document was not independently inspected. Hosted `policiesApproved` is on (read 10 December 2026); receipt/tax and language approvals are not recorded. |
@@ -172,7 +172,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 ### Next actions and post-launch obligations
 
-**Neza pilot:** engineering verifies the synthetic flow. Founder nominates a bilingual reviewer before content sign-off and decides any later paid evaluation.
+**Neza:** migration `20261213000000_neza_chat_events` is applied to the hosted database (13 December 2026); merge the DR-114 chat. The founder sets the monthly allowance (Staff → Settings → Neza) to show the chat to shoppers, and nominates a bilingual reviewer for the French wording.
 
 The shop is open (DR-105). The items below are no longer conditions for opening, but each still needs recorded evidence.
 

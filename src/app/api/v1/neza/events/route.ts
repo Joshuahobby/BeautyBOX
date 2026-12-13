@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { requireNezaSettings } from "@/modules/neza/access";
+import { eventInputSchema } from "@/modules/neza/chat";
 import { recordMetric } from "@/modules/neza/metrics";
-import { eventInputSchema } from "@/modules/neza/turn";
 import { assertSameOrigin, jsonResponse, readJson, withApi } from "@/server/http/api";
 import { rateLimit } from "@/server/http/rate-limit";
 import { guestFrom } from "@/server/http/session";

@@ -29,6 +29,16 @@ function amountToMicros(v: string): number | null {
 }
 
 export type NezaProfileOption = { id: string; processor: string; currency: string };
+export type NezaStatus = "READY" | "OFF" | "NO_PROFILE" | "NO_KEY" | "NO_ALLOWANCE";
+
+/** Why the Neza chat button is or is not shown to shoppers, as saved now (DR-114). */
+const NEZA_STATUS: Record<NezaStatus, { tone: "success" | "warning" | "info"; text: string }> = {
+  READY: { tone: "success", text: "Neza is live: shoppers see the chat button on every shop page." },
+  OFF: { tone: "info", text: "Neza is off: shoppers see no chat button." },
+  NO_PROFILE: { tone: "warning", text: "Neza is on but hidden from shoppers: choose an AI profile and save." },
+  NO_KEY: { tone: "warning", text: "Neza is on but hidden from shoppers: this profile's AI key is missing from the deployment settings." },
+  NO_ALLOWANCE: { tone: "warning", text: "Neza is on but hidden from shoppers: set a monthly allowance above 0 and save." },
+};
 
 /** Fee preview with the exact server tariff function. */
 function previewFee(base: number, includedMetres: number, perKm: number, rounding: number, km: number) {
@@ -39,10 +49,12 @@ export function SettingsEditor({
   settings,
   canEdit,
   nezaProfiles = [],
+  nezaStatus,
 }: {
   settings: SettingsView;
   canEdit: boolean;
   nezaProfiles?: NezaProfileOption[];
+  nezaStatus?: NezaStatus;
 }) {
   const router = useRouter();
   const t = settings.tariff;
@@ -228,10 +240,11 @@ export function SettingsEditor({
       </fieldset>
 
       <fieldset id="settings-neza" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
-        <legend className="u-w-600">Neza shopping assistant (pilot)</legend>
-        {check("nezaEnabled", "Show Neza beside shop search and on Help (guided choices work without a typed-question profile)")}
+        <legend className="u-w-600">Neza support chat (pilot)</legend>
+        {nezaStatus ? <Notice tone={NEZA_STATUS[nezaStatus].tone} title={NEZA_STATUS[nezaStatus].text} role="status" /> : null}
+        {check("nezaEnabled", "Show the Neza chat button on shop pages (it appears only with an AI profile and a monthly allowance)")}
         <div className={styles.formGrid}>
-          <label htmlFor="s-neza-profile">Typed-question profile</label>
+          <label htmlFor="s-neza-profile">AI profile</label>
           <select
             className={styles.selectField}
             id="s-neza-profile"
@@ -240,7 +253,7 @@ export function SettingsEditor({
             aria-describedby="s-neza-profile-help"
             aria-invalid={errors.nezaProfile ? true : undefined}
           >
-            <option value="">None: guided choices only</option>
+            <option value="">None: Neza stays hidden</option>
             {profileOptions.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.processor} ({p.id})
@@ -260,7 +273,7 @@ export function SettingsEditor({
           value={f.nezaAllowance}
           onChange={(e) => set("nezaAllowance", e.target.value)}
           error={errors.nezaAllowanceMicros ?? errors.nezaCurrency}
-          help="Per UTC calendar month, in the profile's billing currency. Leave empty or enter 0 to stop typed questions; guided choices keep working."
+          help="Per UTC calendar month, in the profile's billing currency. Leave empty or enter 0 to hide Neza. When the month's allowance is used up, Neza points shoppers to the team until the next month."
         />
       </fieldset>
 

@@ -139,18 +139,18 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         ],
       },
       {
-        heading: "Neza, the shopping assistant",
+        heading: "Neza, the chat assistant",
         paragraphs: [
-          "Neza helps you find products and answers common shop questions. Using it is optional: shop search and the Help page work without it. Choosing from Neza's buttons and fields stays on BeautyBOX's own systems.",
-          "If you type a question, Neza sends that question, the language you chose and the search requirements shown in Neza to an AI service. The service reads them so Neza can search the shop and, for a question about the shop, writes a short answer using only BeautyBOX's published pages, which are sent with the question. It does not send your name, phone number, address, orders or payment details. Questions that contain a phone number, e-mail address, link, order reference or PIN are not sent; Neza asks you to use Help instead.",
-          "Product details, prices and stock always come from BeautyBOX, not from the AI service. BeautyBOX checks a written answer before it is shown, and the answer links to the pages it is based on, which are the authoritative wording. Neza does not answer health questions, questions about a specific order or requests about your personal data; it points you to the right place instead.",
-          "The question is sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. We use only services that are set up not to keep your question and not to use it to train AI. BeautyBOX does not keep the text of your question either: we record only that a question was asked, its language and its cost.",
+          "Neza is BeautyBOX's chat assistant. It answers questions about the shop, finds products, and helps you check an order or reach our team. Using it is optional: shop search, the Help page and our team work without it.",
+          "When you send a message, Neza sends it to an AI service together with the earlier messages of the same chat, the language you chose and BeautyBOX's published shop information, so it can write a reply and search the shop. It does not send your name, address, orders or payment details. A message that contains a phone number, e-mail address, link, order reference or PIN is not sent: Neza answers it with fixed wording, and earlier messages like that are left out of what is sent.",
+          "Product details, prices and stock always come from BeautyBOX, not from the AI service. BeautyBOX checks each reply before it is shown and replaces it if it contains a link, or a number or e-mail address that is not in BeautyBOX's own information. Neza does not give health or legal advice or handle requests about your personal data; it points you to the right place instead. To check an order, Neza shows a form whose details go to BeautyBOX only, never to the AI service.",
+          "Messages are sent through OpenRouter to Anthropic, or to Google if Anthropic is unavailable. We use only services that are set up not to keep your messages and not to use them to train AI. BeautyBOX does not keep the text of your messages either: the conversation stays in your browser tab until you close the tab or start a new chat, and we record only that a message was sent, its language and its cost.",
         ],
       },
       {
         heading: "Who receives it",
         paragraphs: [
-          "Necessary information is handled by authorized BeautyBOX staff and by providers acting for us under their data-processing terms: pawaPay and your mobile-money network (MTN or Airtel) for payment, Vercel for website hosting, Supabase for the database and photo storage, Resend for order e-mails, Google for place search and routing when enabled, OpenRouter, Anthropic and Google for typed Neza questions, and our delivery rider for fulfilment. The rider receives only what is needed to deliver, not your payment or support history.",
+          "Necessary information is handled by authorized BeautyBOX staff and by providers acting for us under their data-processing terms: pawaPay and your mobile-money network (MTN or Airtel) for payment, Vercel for website hosting, Supabase for the database and photo storage, Resend for order e-mails, Google for place search and routing when enabled, OpenRouter, Anthropic and Google for Neza chat messages, and our delivery rider for fulfilment. The rider receives only what is needed to deliver, not your payment or support history.",
           "If you give an e-mail address at checkout, we e-mail your order confirmation, delivery and refund updates and private order links to it, through Resend. An e-mail address is optional: without one there is no e-mailed confirmation or private link, and you reopen the order from the browser where you placed it or with our help by phone. We do not use your e-mail address for marketing. Order updates are also shown on your private order page. We do not send SMS yet; this notice will name the SMS provider before any SMS is sent.",
           "We disclose information to public authorities only where the law requires it.",
         ],
@@ -158,7 +158,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       {
         heading: "Where it is stored",
         paragraphs: [
-          "Our database is hosted by Supabase in the European Union (Ireland), our website runs on Vercel servers in Ireland, and Resend sends our e-mail from its European Union (Ireland) region. Google may process location requests outside Rwanda. Typed Neza questions are processed by OpenRouter, Anthropic and Google, mainly in the United States, without being kept. BeautyBOX stores and transfers personal information outside Rwanda only as Law No 058/2021 permits, including the authorization it requires, and only with providers bound to protect it.",
+          "Our database is hosted by Supabase in the European Union (Ireland), our website runs on Vercel servers in Ireland, and Resend sends our e-mail from its European Union (Ireland) region. Google may process location requests outside Rwanda. Neza chat messages are processed by OpenRouter, Anthropic and Google, mainly in the United States, without being kept. BeautyBOX stores and transfers personal information outside Rwanda only as Law No 058/2021 permits, including the authorization it requires, and only with providers bound to protect it.",
         ],
       },
       {
@@ -179,7 +179,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         paragraphs: [
           "You can ask to see the personal information we hold about you, to correct it, to delete it, to restrict or object to its use, and to receive it in a form you can pass to someone else. You can also object to decisions made by automated means alone. Include your order reference where relevant; we may need to verify your connection to an order before disclosing or changing information.",
           `To use these rights, ${CONTACT}. We answer without charge. If you are not satisfied with our answer, you can complain to the National Cyber Security Authority (NCSA), Rwanda's data protection supervisory authority.`,
-          "This notice covers the shop's ordering experience. The opening-day notification list has its own privacy notice and consent flow. Joining that list is separate from buying products and is not a condition of checkout. We will update this notice when our processing changes and show the date of the latest version. Last updated: 12 December 2026.",
+          "This notice covers the shop's ordering experience. The opening-day notification list has its own privacy notice and consent flow. Joining that list is separate from buying products and is not a condition of checkout. We will update this notice when our processing changes and show the date of the latest version. Last updated: 13 December 2026.",
         ],
       },
     ],

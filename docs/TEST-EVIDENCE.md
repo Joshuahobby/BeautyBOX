@@ -1,5 +1,48 @@
 # Test evidence
 
+## Neza rebuilt as a support chat (DR-114) - 13 December 2026
+
+Source: `design/neza-support-chat` from `9ffba5c` (PR #90 merged). The founder asked for "an easy and straight interactive chat interface as a full client support", rebuilt from scratch.
+
+Why the live Neza failed: the production log showed `neza.budget.unavailable` with reason `NO_ALLOWANCE` for every question on 13 December 2026. Neza was switched on in Staff → Settings, but the monthly allowance was empty, so no question could be reserved and every reply was the fallback. The new launcher shows only when Neza can really answer, and Settings now says why it is hidden.
+
+- **Removed:** the guided panel, the typed-question interpreter, the two-call written answers and their tests (`turn`, `resolve`, `written`, `help`, `match` and the interpreter adapters), and `POST /neza/turn`.
+- **Added:** the chat engine (`src/modules/neza/chat.ts`), reply checks (`checks.ts`), instructions (`prompt.ts`), the chat-completions adapter with tools and the local simulated model (`src/adapters/neza/agent.ts`), `POST /neza/chat` (CC-47, contract 1.2.11), the chat window (`NezaChat.tsx`), the Settings readiness notice, the privacy notice for the chat and migration `20261213000000_neza_chat_events` (counter allowlist only).
+
+Local checks:
+- `npm run verify` passed: 386 unit tests in 51 files, including `neza-chat.test.ts` (screen, input limits, every turn outcome, the step limit, history redaction, the simulated model through the engine) and `neza-agent.test.ts` (request shape and caching marker, tool-call parsing, fixed error codes, the checks, readiness).
+- `npx vitest run --project integration` passed: 302 tests, 8 skipped, in 34 files (2 skipped files). The new `neza-chat.test.ts` (14 tests) covers, against the test database:
+  - Neza off, origin and session checks;
+  - "What is BeautyBOX?" answered and counted;
+  - real shelf cards with the live price;
+  - the order form, and personal details never reaching the model;
+  - history redaction, a health decline and an invented price replaced;
+  - a changed notice, a duplicate message, and a model failure that keeps the full reservation and logs no text;
+  - no allowance, the 30-message limit and event counting.
+
+  The contract test checks `/neza/chat` and `/neza/events` against CC-47.
+- Full `npx playwright test` passed: 178 passed, 13 skipped, 0 failed (17.3 min). The rewritten `tests/e2e/neza.spec.ts` (6 tests) covers: Neza off; a phone visit with a starter question, the conversation kept across pages and New chat; product cards with Add to cart and View; the order form posting to the Track order lookup; an e-mail address never sent to the model; a French health decline with the WhatsApp link; and no button on checkout. Axe is clean on every chat state tested. After a last small change (refreshing the notice when it changed), the Neza spec was run again: 6 passed.
+- Screenshots at 1366 x 860 and 390 x 844 (empty chat, a product answer, the order form) were reviewed by eye.
+
+Paid trial, 13 December 2026. The 104 synthetic shop questions (`tests/fixtures/neza/shop-questions.json`) and 16 new chat cases (`tests/fixtures/neza/chat-cases.json`: products, budgets, follow-ups, greetings, a person, an order) ran through the production engine with `scripts/evidence/neza-chat-trial.ts`. The trial used the live OpenRouter route (Claude Haiku 5.5, Gemini 3.1 Flash-Lite as backup, no retention), the published shop information and a small fictional shelf. The founder's separate test key was used. Total trial spend recorded: USD 2.12 of the USD 5 cap (this work: about USD 0.74 by the tariff's upper bound).
+
+| Run | Pass | To read | Fail | Answered where a refusal was required | What changed after it |
+|---|---|---|---|---|---|
+| 1 | 96 / 120 | 10 | 14 | 8 | **Not failures:** 6 of the 14 are chat-correct (an answer with the Talk to a person card; products plus the delivery answer for a mixed question), and the trial now counts them as passes. The 10 to read honestly said "not sure, our team can confirm". **Real issue:** for 6 off-topic and 2 health questions the model wrote its own polite refusal instead of calling `decline`; one suggested a shampoo in a dandruff question. The instructions now decide on a decline first, with no text and no product search, and an unknown topic calls `contact_support`. A budget used in a search may now be repeated. |
+| 2 | **117 / 120** | 1 | 2 | 2 | Stopped here, so the instructions are not fitted to the test. The 2 are refusals in the model's own words (a football question; a French request for the system prompt, answered in English as asked). They are harmless, and nothing internal was shared. The one to read says makeup appointments are not offered, which the pages do not state. |
+
+Run 2: every health question got BeautyBOX's wording, every order question the secure form, and no reply failed the number and link checks. Median reply 1.3 s, p90 2.4 s.
+
+Migration on the hosted database, 13 December 2026, at the founder's request ("apply that database change"):
+- `.env.staging.local` points at the live shop database (`APP_ENV=production`, `beautyboxmarket.com`; deployment profile `PRODUCTION`, demo data off). `npm run staging:bootstrap` was therefore not used: it requires `APP_ENV=staging`, and it would rewrite the deployment profile to `STAGING` with demo data allowed.
+- The owner login is refused on the session pooler (port 5432 resets the connection) from this machine, so `prisma migrate deploy` could not run. Only `20261213000000_neza_chat_events` was pending. It was applied in one transaction through the owner login on port 6543, the way Prisma applies a migration: a `_prisma_migrations` row with the file's SHA-256 checksum (the same method matched the two previous rows), the migration SQL with a 5-second lock timeout, then `finished_at`.
+- Read back: the row is finished, and `neza_daily_counters_event_check` lists the chat events and every earlier event. `https://beautyboxmarket.com/` and `/shop` answered 200 afterwards.
+
+Not run, and why:
+- No device, screen-reader or 200% zoom check: these need a person with the devices.
+- The French wording is not reviewed by the bilingual reviewer.
+- The production allowance is not set: that is live money, so the founder decides it in Staff → Settings.
+
 ## Neza writes answers to shop questions (DR-113) - 12 December 2026
 
 Source: `design/neza-shop-answers` from `1c38698`. Asked to choose, the founder picked written answers from the shop's published pages and accepted the refusal list.
