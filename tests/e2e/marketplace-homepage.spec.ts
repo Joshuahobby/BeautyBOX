@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures";
 import { expectNoHorizontalScroll } from "./helpers";
+import AxeBuilder from "@axe-core/playwright";
 
 // Marketplace homepage, made identical to the 28 November 2026 design (DR-070). The first
 // hero slide follows the Kigali campaign calendar, so slides are found by their fixed names.
@@ -7,6 +8,71 @@ import { expectNoHorizontalScroll } from "./helpers";
 
 const heading = (page: import("@playwright/test").Page) =>
   page.getByRole("heading", { level: 1 }).filter({ visible: true });
+
+test("quick look lets a shopper choose a shade and return to the same shelf card", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const shelf = page.getByRole("region", { name: "On the shelf now" }).filter({ visible: true });
+  const makeup = shelf.getByRole("tab", { name: "Makeup", exact: true }).filter({ visible: true });
+  await makeup.click();
+  const trigger = shelf.getByRole("button", { name: "Quick look at Lip Hue", exact: true }).filter({ visible: true });
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("dialog", { name: "Lip Hue" }).filter({ visible: true });
+  const add = panel.getByRole("button", { name: "Add to cart" });
+  await expect(add).toBeDisabled();
+  await expectNoHorizontalScroll(page);
+  const dismiss = panel.getByRole("button", { name: "Close quick look" });
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(panel.getByRole("link", { name: "View product details" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(add).toBeDisabled();
+  await panel.getByRole("combobox").selectOption({ label: "Berry" });
+  expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  await add.click();
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(shelf.getByText("✓ In cart: Berry ×1").filter({ visible: true })).toBeVisible();
+});
+
+test("the shelf tabs follow the keyboard and hero links have destinations", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const hero = page.getByRole("region", { name: "Featured collections" }).filter({ visible: true });
+  const slides = hero.getByRole("button", { name: /^Show slide / }).filter({ visible: true });
+  for (const slide of await slides.all()) {
+    await slide.click();
+    const href = await hero.getByRole("link").filter({ visible: true }).getAttribute("href");
+    expect(href).toBeTruthy();
+    if (href?.startsWith("#")) await expect(page.locator(href).filter({ visible: true })).toBeVisible();
+  }
+  const tabs = page.getByRole("tablist", { name: "Product groups" }).getByRole("tab").filter({ visible: true });
+  await tabs.first().focus();
+  await page.keyboard.press("End");
+  await expect(tabs.last()).toBeFocused();
+  await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.first()).toBeFocused();
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+});
+
+test("a failed quick look keeps a direct route to the product", async ({ page }) => {
+  await page.goto("/");
+  await page.route("**/api/v1/catalog/products/*", (route) => route.abort());
+  const shelf = page.getByRole("region", { name: "On the shelf now" }).filter({ visible: true });
+  const trigger = shelf.getByRole("button", { name: /^Quick look at / }).filter({ visible: true }).first();
+  await trigger.click();
+  const panel = page.getByRole("dialog").filter({ visible: true });
+  await expect(panel.getByRole("status")).toContainText("Open the product page");
+  await panel.getByRole("link", { name: "View product details" }).click();
+  await expect(page).toHaveURL(/\/products\//);
+});
 
 test("no section scrolls sideways from 320 to 1920 px", async ({ page }) => {
   for (const width of [320, 360, 390, 768, 1024, 1280, 1440, 1920]) {

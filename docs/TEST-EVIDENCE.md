@@ -1,5 +1,14 @@
 # Test evidence
 
+## Homepage discovery and quick look — 13 December 2026
+
+Source was `6f36aaf967f89dbcdc202574aae512863ed7bffd` plus the working changes on `t3/homepage-interaction-polish`. Testing used this worktree’s synthetic local PostgreSQL catalogue and simulated providers.
+
+- `npm run verify` passed, including type checking, lint, token, contract and image checks, and all 386 unit tests.
+- `npx playwright test marketplace-homepage.spec.ts storefront-rebuild.spec.ts layout-a11y.spec.ts --grep "marketplace-homepage|storefront-rebuild|storefront pages fit and pass axe"` built the production app and passed all 25 selected Chromium tests. These cover 320–1920 px reflow, slide controls, reduced motion, hero destinations, keyboard shelf tabs, cart and gift interactions, and automated accessibility checks at 360, 768 and 1440 px.
+- The new quick-look checks exercised keyboard focus containment and return, explicit shade selection and a real local cart update, and axe with the purchase button enabled. One test deliberately intercepted a failed product read to check the direct product-page fallback. Visual inspection covered desktop and phone-width previews with synthetic product imagery.
+- An initial verification run included generated preview files in lint. A subsequent build lacked two installed Prisma packages. The preview output was moved out of the source scan and the matching package versions restored before the successful final runs. The separate integration suite and unrelated browser projects were outside this homepage review. Physical-device, manual screen-reader and hosted catalogue checks remain unverified. No deployment was performed.
+
 ## Neza French wording — 13 December 2026
 
 Source: `563e8bbd6409fd103d7354fabc04c01a8125267c` plus the two French wording edits. Focused ESLint on `src/content/neza/messages.ts` and `git diff --check` passed. A phone test and bilingual reviewer sign-off were not run: no phone or emulator was available, and no bilingual reviewer participated. No live AI replies were tested for this wording change.

@@ -30,7 +30,9 @@ export function Gifts({
   budget,
   setBudget,
   exampleTick,
+  hasBundles,
 }: {
+  hasBundles: boolean;
   items: MarketItem[];
   state: CampaignState;
   guide: string;
@@ -56,15 +58,13 @@ export function Gifts({
           </h2>
           <p className={styles.giftLead}>
             {hasBoxes
-              ? state.inSeason
-                ? "Give beauty. Gift confidence. Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."
-                : "Ready-made gift boxes, a box you fill yourself, and guides for everyone on your list."
-              : "Pick a budget and fill your own BeautyBOX with up to 6 products from our shelf."}
+              ? "For the friend who always has lip gloss in their bag. Choose a ready-made set or fill a box with their favourites."
+              : "Think of the things they reach for every morning. Pick a budget and build a box around them."}
           </p>
           <nav aria-label="Gift shop" className={styles.giftNav}>
             {hasBoxes ? <a href="#mk-boxes">Gift boxes</a> : null}
             <a href="#mk-build">Build your own</a>
-            {hasGuides ? <a href="#mk-guides">Gift guides</a> : <a href="#mk-bundles">Bundle &amp; save</a>}
+            {hasGuides ? <a href="#mk-guides">Gift guides</a> : hasBundles && <a href="#mk-bundles">Bundle &amp; save</a>}
           </nav>
         </div>
         <img
@@ -90,7 +90,7 @@ function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; sta
     <div id="mk-boxes" className={styles.giftBlock}>
       <div className={styles.headGap}>
         <h3 className={styles.h3}>BeautyBOX gift boxes</h3>
-        <p className={styles.sub}>Four sizes, packed from our shelf.</p>
+        <p className={styles.sub}>See what’s inside each set and what it costs.</p>
       </div>
       <div className={styles.grid4}>
         {BOXES.map((b) => {
@@ -193,7 +193,7 @@ function Builder({
   const msg = done
     ? "✓ Your BeautyBOX is in the cart."
     : (!build.length
-        ? "Tap products to fill your box."
+        ? "Choose your first product."
         : over
           ? rwf(total - budget) + " over your budget"
           : rwf(budget - total) + " left to spend") + (full ? " · Box full" : "");
@@ -233,6 +233,7 @@ function Builder({
                   type="button"
                   className={styles.pick}
                   aria-pressed={on}
+                  disabled={full && !on}
                   onClick={() => {
                     setDone(false);
                     setBuild((b) => (b.includes(p.id) ? b.filter((x) => x !== p.id) : b.length >= BUILD_MAX ? b : [...b, p.id]));

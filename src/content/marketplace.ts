@@ -122,9 +122,9 @@ export type Slide = {
 };
 
 export const SLIDES: Slide[] = [
-  { kicker: "Everyday essentials", t1: "Beauty,", t2: "collected.", body: "Skincare, makeup and haircare from our Kigali shop — delivered to your door.", cta: "Shop all products", img: img("cat-makeup"), alt: "Woman applying lip colour", bg: "rose", href: "/shop" },
-  { kicker: "Braiding Hair & Wigs", t1: "Braids,", t2: "your way.", body: "Pre-stretched braiding hair in the colours and lengths we stock.", cta: "Shop braiding hair", img: img("portrait-braids"), alt: "Woman with long box braids", bg: "lilac", href: "/shop?category=braiding-hair-wigs" },
-  { kicker: "Haircare", t1: "Hair,", t2: "well loved.", body: "Shampoo, oils and leave-ins for natural and relaxed hair.", cta: "Shop haircare", img: img("portrait-hair"), alt: "Woman with natural curly hair", bg: "mint", href: "/shop?category=haircare" },
+  { kicker: "Everyday essentials", t1: "Beauty,", t2: "collected.", body: "Running low on a favourite? Restock from our Kigali shop.", cta: "Shop all products", img: img("cat-makeup"), alt: "Woman applying lip colour", bg: "rose", href: "/shop" },
+  { kicker: "Braiding Hair & Wigs", t1: "Braids,", t2: "your way.", body: "Planning your next braids? Find your colour and length.", cta: "Shop braiding hair", img: img("portrait-braids"), alt: "Woman with long box braids", bg: "lilac", href: "/shop?category=braiding-hair-wigs" },
+  { kicker: "Haircare", t1: "Hair,", t2: "well loved.", body: "From wash day to your next twist-out, find care for your hair.", cta: "Shop haircare", img: img("portrait-hair"), alt: "Woman with natural curly hair", bg: "mint", href: "/shop?category=haircare" },
 ];
 
 export const HAIR_SHADES: { name: string; hex: string; img: string }[] = [
@@ -206,7 +206,7 @@ export const CAMPAIGNS: Record<CampaignId, Campaign> = {
   christmas: {
     name: "Christmas Beauty Gifts", dates: "13–24 Dec", end: [11, 24], top: "Gift boxes and selected gift deals", short: "Christmas gifts · gift boxes",
     dealTitle: "Christmas gift deals", dealSub: "Selected gifts at offer prices until Christmas Eve, while stock lasts.",
-    slide: { kicker: "Christmas Beauty Gifts · until 24 Dec", t1: "Give beauty.", t2: "Gift confidence.", body: "Gift boxes from RWF 20,000, or build your own BeautyBOX.", cta: "Shop gifts", img: FEST.gift, alt: "Burgundy gift box filled with skincare and a lip gloss" },
+    slide: { kicker: "Christmas Beauty Gifts · until 24 Dec", t1: "You know", t2: "their favourites.", body: "Build a gift box around the little things they love.", cta: "Shop gifts", img: FEST.gift, alt: "Burgundy gift box filled with skincare and a lip gloss" },
     theme: "dark", deals: { lip: 10, perfume: 10, shea: 10, palette: 10, beard: 10, bag: 15 },
   },
   "new-year": {

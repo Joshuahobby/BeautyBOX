@@ -50,7 +50,7 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
         {bundles.map(({ b, list, sum, price }) => {
           const on = inCart.includes(b.id);
           return (
-            <article key={b.id} className={styles.boxCard}>
+            <article key={b.id} id={"bundle-" + b.id} className={styles.boxCard}>
               <div className={styles.bundleThumbs + " " + theme[b.tint]} aria-hidden="true">
                 {list.map((p) =>
                   p.img ? (

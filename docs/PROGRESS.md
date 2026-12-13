@@ -120,7 +120,9 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 11 December 2026
+## Where Phase 1 stands — 13 December 2026
+
+**Homepage discovery, local branch `t3/homepage-interaction-polish`.** Shoppers can open Quick look from the main shelf, choose an available option at its current price and add it to their cart without leaving the shelf. Gift and offer links lead to the relevant section, the gift builder has a direct entry, and the hero copy is readable at phone widths. Keyboard users can move between shelf tabs with the arrow keys and return to the same product after closing its preview. Release review is pending.
 
 **Neza design approved (DR-108).** The founder approved the [pilot design](superpowers/specs/2026-12-11-neza-pilot-design.md) for guided and hosted English/French product finding and shop help. The founder approved [synthetic implementation](superpowers/plans/2026-12-11-neza-pilot.md) with Claude and Codex cross-review (DR-109).
 
