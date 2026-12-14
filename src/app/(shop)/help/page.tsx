@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { InstallHelp } from "@/components/pwa/Mobile";
 import { Mail, MessageCircle, Phone } from "lucide-react";
 import { Notice } from "@/components/ui/Notice";
 import { beautybox, helpTopics } from "@/content/beautybox";
@@ -39,6 +40,7 @@ export default async function HelpPage() {
           </div>
         </header>
 
+        <InstallHelp />
         <FaqAccordion deliveryPromise={settings?.deliveryPromise ?? null} />
 
         <section className="stack-3" aria-labelledby="topics">

@@ -230,6 +230,14 @@ export async function createOrReuseCheckout(
         todayKigali: kigaliToday(now()),
       });
       assertBasketPurchasable(basket);
+      if (
+        settings.pwaCart &&
+        basket.lines.some((l) => l.issues.includes("PRICE_CHANGED"))
+      )
+        throw new DomainError(
+          "VERSION_CONFLICT",
+          "Review and accept changed prices in your cart.",
+        );
       // Proceeding from the cart, where changed prices were shown, acknowledges them.
       for (const line of basket.lines.filter((l) =>
         l.issues.includes("PRICE_CHANGED"),

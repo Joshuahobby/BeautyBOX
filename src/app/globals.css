@@ -39,7 +39,7 @@ html {
 
 body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100dvh;
   background: var(--color-canvas);
   color: var(--color-text);
   font-family: var(--font-ui);
@@ -297,5 +297,28 @@ hr.rule {
 @media (forced-colors: active) {
   :focus-visible {
     outline-color: Highlight;
+  }
+}
+
+/* Phone keyboards should not trigger focus zoom. Keep content and order numbers selectable. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"]), select, textarea {
+    font-size: max(16px, 1rem) !important;
+    scroll-margin-block: calc(var(--header-height) + env(safe-area-inset-top, 0px)) 5rem;
+  }
+}
+button, a, [role="button"] { touch-action: manipulation; }
+button, [role="button"] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+button:active:not(:disabled), [role="button"]:active {
+  filter: brightness(.92);
+}
+@media (display-mode: standalone) {
+  body {
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }

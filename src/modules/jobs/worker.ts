@@ -1,4 +1,6 @@
 import "server-only";
+import { handlePushSend } from "@/modules/notifications/push-handler";
+import { db } from "@/server/db";
 import { randomUUID } from "node:crypto";
 import type { JobType } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
@@ -27,6 +29,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   PROVIDER_EVENT_APPLY: handleProviderEventApply,
   RESERVATION_EXPIRY: handleReservationExpiry,
   NOTIFICATION_SEND: handleNotificationSend,
+  PUSH_SEND: handlePushSend,
   REFUND_SUBMIT: handleRefundSubmit,
   REFUND_CHECK: handleRefundCheck,
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
@@ -50,6 +53,15 @@ export function registerJobHandler(type: JobType, handler: Handler) {
 export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: number; onlyJobId?: string }): Promise<WorkerResult> {
   const started = now().getTime();
   const owner = `worker-${randomUUID()}`;
+  if (!input.onlyJobId) {
+    // Deletion retries on the next tick. A failed cleanup must never stall payments.
+    await db()
+      .pushEnrollment.updateMany({
+        where: { expiresAt: { lte: now() }, subscription: { not: null } },
+        data: { subscription: null },
+      })
+      .catch(() => logEvent("warn", "push_expiry_cleanup_failed", {}));
+  }
   const result: WorkerResult = { claimed: 0, completed: 0, retryDue: 0, needsReview: 0 };
   let lostLease = 0;
   while (now().getTime() - started < input.maxRuntimeMs) {

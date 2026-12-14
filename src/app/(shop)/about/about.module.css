@@ -106,8 +106,10 @@
     background-color 160ms var(--ease),
     transform 120ms var(--ease);
 }
-.cta:hover {
-  background: #5a1a30;
+@media (hover: hover) and (pointer: fine) {
+  .cta:hover {
+    background: #5a1a30;
+  }
 }
 .cta:active {
   transform: scale(0.97);

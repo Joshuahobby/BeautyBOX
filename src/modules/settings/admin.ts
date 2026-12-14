@@ -1,4 +1,5 @@
 import "server-only";
+import { mobileFlags, type MobileFlags } from "@/pwa/config";
 import { Prisma } from "@/generated/prisma/client";
 import { db, transaction, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -33,7 +34,7 @@ import {
 type Point = { lat: number; lng: number };
 type GeoPolygon = { type: "Polygon"; coordinates: [number, number][][] };
 
-export type SettingsView = {
+export type SettingsView = MobileFlags & {
   version: number;
   origin: Point | null;
   originLabel: string | null;
@@ -82,7 +83,8 @@ export type SettingsInput = Omit<
   | "coverageGeoJson"
   | "notificationsEnabled"
   | NezaField
-> & Partial<Pick<SettingsView, NezaField>> & {
+  | keyof MobileFlags
+> & Partial<MobileFlags> & Partial<Pick<SettingsView, NezaField>> & {
   version?: number;
   /** CC-24: left out, the current value is kept. */
   notificationsEnabled?: boolean;
@@ -197,6 +199,7 @@ export function settingsView(ctx: OperatingContext): SettingsView {
     },
     checkoutEnabled: ctx.settings.checkoutEnabled,
     livePaymentsEnabled: ctx.settings.livePaymentsEnabled,
+    ...mobileFlags(ctx.settings),
     notificationsEnabled: ctx.settings.notificationsEnabled,
     publicationBlocks: publicationBlocks(ctx),
     parcelLimits:
@@ -473,6 +476,11 @@ export async function updateSettings(
         activeTariffId: tariffId,
         checkoutEnabled: s.checkoutEnabled,
         livePaymentsEnabled: s.livePaymentsEnabled,
+        pwaInstall: s.pwaInstall ?? ctx.settings.pwaInstall,
+        pwaBrowse: s.pwaBrowse ?? ctx.settings.pwaBrowse,
+        pwaCart: s.pwaCart ?? ctx.settings.pwaCart,
+        pwaRecovery: s.pwaRecovery ?? ctx.settings.pwaRecovery,
+        pwaPush: s.pwaPush ?? ctx.settings.pwaPush,
         notificationsEnabled:
           s.notificationsEnabled ?? ctx.settings.notificationsEnabled,
         quoteTtlSeconds: s.quoteTtlSeconds,

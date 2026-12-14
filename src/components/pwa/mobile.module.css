@@ -1,0 +1,170 @@
+.banner,
+.page,
+.install,
+.alerts {
+  color: var(--color-text);
+  font-size: 1rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.banner {
+  margin-inline: auto;
+  width: min(calc(100% - 2 * var(--gutter)), 800px);
+  display: grid;
+  gap: 0.45rem;
+  padding-block: 0.65rem;
+}
+.banner > p,
+.banner > a,
+.banner > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: #fff0d9;
+  padding: 0.65rem 1rem;
+  border-radius: 12px;
+}
+.invite,
+.heading,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.invite {
+  padding: 0.3rem 0.45rem 0.3rem 0.75rem;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  background: #fff;
+  border: 1px solid #ecded7;
+  border-radius: 16px;
+}
+.invite img {
+  border-radius: 11px;
+}
+.page p,
+.install p,
+.alerts p {
+  color: var(--color-muted);
+}
+.page {
+  margin: auto;
+  width: min(calc(100% - 2 * var(--gutter)), 720px);
+  padding-block: clamp(24px, 5vw, 64px) 4rem;
+}
+.heading {
+  justify-content: space-between;
+  margin-bottom: 1.6rem;
+}
+.heading h1 {
+  font-size: clamp(1.7rem, 5vw, 2.4rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+.heading label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  display: grid;
+  gap: 0.25rem;
+}
+.heading select {
+  font-size: 1rem;
+  min-height: 44px;
+  background: white;
+  border: 1px solid #bca9a6;
+  border-radius: 10px;
+  padding: 0.5rem;
+  color: inherit;
+}
+.page section,
+.install,
+.alerts {
+  display: grid;
+  justify-items: start;
+  gap: 0.7rem;
+  padding-block: 1.5rem;
+  border-top: 1px solid #dfcec8;
+  scroll-margin-top: 10rem;
+}
+.page h2,
+.install h2,
+.alerts h2 {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+.page h2 svg,
+.banner svg {
+  flex-shrink: 0;
+}
+.review {
+  width: 100%;
+  padding: 1rem;
+  background: white;
+  border-radius: 14px;
+  display: grid;
+  gap: 0.5rem;
+}
+.page button,
+.install button,
+.banner button,
+.alerts button,
+.banner .getApp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 0.55rem 0.95rem;
+  text-decoration: none;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid #bca9a6;
+  border-radius: 12px;
+  background: white;
+  color: var(--color-text);
+  cursor: pointer;
+}
+.banner .close {
+  padding: 0.5rem;
+  border: none;
+}
+.page .primary,
+.alerts .primary {
+  background: #432637;
+  border-color: #432637;
+  color: white;
+}
+.page button:disabled,
+.alerts button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .page button:hover:not(:disabled),
+  .banner button:hover,
+  .banner a:hover,
+  .alerts button:hover:not(:disabled) {
+    filter: brightness(0.93);
+  }
+}
+.invite .getApp {
+  background: transparent;
+  border: none;
+  padding: 0.25rem;
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+@media (max-width: 480px) {
+  .invite .getApp {
+    font-size: 0.95rem;
+  }
+}

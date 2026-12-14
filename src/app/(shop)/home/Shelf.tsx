@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { activeDepartments, BEST, COLLECTIONS, DAYS, POW, SHELF_TABS, type CollectionId } from "@/content/marketplace";
+import { responsiveImage } from "@/lib/responsive-image";
+import { portraitSizes } from "./image-sizes";
+import { activeDepartments, SLIDES, BEST, COLLECTIONS, DAYS, POW, SHELF_TABS, type CollectionId } from "@/content/marketplace";
 import { countdown, offerPct, offerPrice, type CampaignState, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
 import { ProductTile } from "./ProductTile";
@@ -36,7 +38,18 @@ export function Categories({ items }: { items: MarketItem[] }) {
         {depts.map((d) => (
           <Link key={d.id} href={"/shop?category=" + d.categorySlug}>
             <span className={styles.catCircle + " " + theme[d.tint]}>
-              <img src={d.img} alt="" width={160} height={160} loading="lazy" decoding="async" />
+              <img
+                src={d.img}
+                alt=""
+                width={160}
+                height={160}
+                {...responsiveImage(
+                  d.img,
+                  SLIDES.some((slide) => slide.img === d.img) ? portraitSizes : "120px",
+                )}
+                loading="lazy"
+                decoding="async"
+              />
             </span>
             <span className={styles.catLabel}>{d.label}</span>
           </Link>

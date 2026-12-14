@@ -12,7 +12,7 @@ const config = [
   ...nextTypescript,
   {
     // promo/ is the opening film's Remotion project, with its own lint (npm --prefix promo run lint).
-    ignores: [".next/**", ".next-e2e/**", "node_modules/**", "src/generated/**", ".local/**", "playwright-report/**", "test-results/**", "next-env.d.ts", "promo/**"],
+    ignores: [".next/**", ".next-e2e/**", "node_modules/**", "src/generated/**", ".local/**", "playwright-report/**", "test-results/**", "next-env.d.ts", "promo/**", "public/shop-worker.js", "public/pwa/offline-*.js"],
   },
   {
     rules: {

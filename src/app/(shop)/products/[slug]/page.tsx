@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { SaveProduct } from "@/components/pwa/SaveProduct";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { messages } from "@/messages";
@@ -75,6 +76,7 @@ export default async function ProductPage({
 
   return (
     <div className="container page">
+      <SaveProduct product={product} detail />
       <div className={styles.breadcrumbRow}>
         <nav
           aria-label={messages.product.breadcrumb}

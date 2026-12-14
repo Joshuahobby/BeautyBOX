@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { OrderAlerts } from "@/components/pwa/OrderAlerts";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Check, MessageCircle, Phone } from "lucide-react";
@@ -207,6 +208,9 @@ export default async function OrderPage({
           Different order
         </Link>
       </header>
+      {order.state !== "CANCELLED" && order.state !== "DELIVERED" ? (
+        <OrderAlerts orderId={order.id} />
+      ) : null}
 
       <div className={styles.layout}>
         <div className="stack-5">

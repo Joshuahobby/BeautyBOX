@@ -11,7 +11,7 @@ export type PolicyTopic = "delivery-returns" | "terms" | "privacy";
 
 type Policy = {
   title: string;
-  sections: { heading: string; paragraphs: string[] }[];
+  sections: { heading: string; paragraphs: string[]; language?: "en" | "fr" }[];
 };
 
 export const POLICIES: Record<PolicyTopic, Policy> = {
@@ -121,6 +121,28 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         paragraphs: [
           "BeautyBOX uses the information you provide to operate the shop and handle your purchases: recipient name, delivery phone, e-mail address if you choose to give one, delivery pin and instructions, products and options, order and payment references, paying phone where needed, and support or return information you choose to provide.",
           "A guest session connects your browser with its cart, checkout and private order access. The site uses essential session cookies for these functions only; it does not use advertising or tracking cookies. This checkout does not require a customer account. BeautyBOX never collects your mobile-money PIN.",
+        ],
+      },
+      {
+        heading: "Shopping on this device",
+        language: "en",
+        paragraphs: [
+          "When you use offline shopping, this device can keep recently viewed products for up to 7 days, their images for up to 30 days and your cart and unsent edits for up to 30 days. Other people using the same browser may see them. Prices and stock are checked again online. We keep the files needed to open the app until it updates.",
+          "App settings lets you clear downloaded products and images without losing cart changes. You can also discard pending changes. Clearing all site data in your browser removes saved preferences, downloads and unsent edits, and may sign you out of private order tracking.",
+          "We remember the app language, installation status, visits and when you dismiss an invitation. To check an interrupted payment, we may save a random request fingerprint. It cannot authorize a payment or open an order. The offline shop does not save checkout forms, payment responses, private orders or chat messages.",
+          "If you enable alerts for an order, we store an encrypted browser subscription and your chosen language. Your browser’s push service delivers encrypted updates. Notifications may appear on the lock screen. Opening one still requires access to the order.",
+          "Turn alerts off in App settings or block notifications in your browser. Reconnect to finish unsubscribing. We stop order alerts after delivery or cancellation, when access ends or when you unsubscribe. We use these alerts only for order updates.",
+        ],
+      },
+      {
+        heading: "Achats sur cet appareil",
+        language: "fr",
+        paragraphs: [
+          "En mode hors ligne, cet appareil peut conserver les fiches consultées pendant 7 jours, les images pendant 30 jours et le panier et ses modifications en attente pendant 30 jours au maximum. Toute personne utilisant le même navigateur peut les voir. Les prix et les stocks sont vérifiés en ligne. Les fichiers nécessaires à l’ouverture de l’application restent disponibles jusqu’à sa mise à jour.",
+          "Dans les réglages de l’application, vous pouvez effacer les fiches et les images sans perdre vos modifications du panier, ou supprimer les modifications en attente. Effacer toutes les données du site dans le navigateur supprime les préférences, les téléchargements et les modifications non envoyées. Vous risquez aussi de perdre l’accès au suivi privé de vos commandes.",
+          "Nous mémorisons la langue, l’état de l’installation, les visites et le moment où vous fermez une invitation. Pour vérifier un paiement interrompu, nous pouvons conserver l’empreinte d’une requête aléatoire. Elle ne permet ni de payer ni de consulter une commande. La boutique hors ligne ne conserve ni les formulaires de commande, ni les réponses de paiement, ni les commandes privées, ni les conversations.",
+          "Si vous activez les alertes pour une commande, nous enregistrons votre abonnement chiffré et la langue choisie. Le service de notifications de votre navigateur transmet les messages chiffrés. Ils peuvent apparaître sur l’écran verrouillé. L’accès à la commande reste protégé.",
+          "Désactivez les alertes dans les réglages de l’application ou bloquez les notifications dans votre navigateur. Reconnectez-vous pour terminer la désinscription. Les alertes cessent après la livraison, l’annulation, la fin de votre accès ou la désinscription. Elles servent uniquement au suivi de commande.",
         ],
       },
       {

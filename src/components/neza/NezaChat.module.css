@@ -35,8 +35,10 @@
   pointer-events: none;
 }
 
-.launcher:hover {
-  background: var(--color-primary-hover);
+@media (hover: hover) and (pointer: fine) {
+  .launcher:hover {
+    background: var(--color-primary-hover);
+  }
 }
 
 .launcher:active {
@@ -207,8 +209,10 @@
   cursor: pointer;
 }
 
-.iconButton:hover {
-  background: rgba(255, 255, 255, 0.14);
+@media (hover: hover) and (pointer: fine) {
+  .iconButton:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
 }
 
 .iconButton:focus-visible {
@@ -243,8 +247,10 @@
   cursor: pointer;
 }
 
-.toolbarButton:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .toolbarButton:hover {
+    text-decoration: underline;
+  }
 }
 
 .toolbarButton[aria-expanded="true"] {
@@ -388,8 +394,10 @@
   cursor: pointer;
 }
 
-.starter:hover:not(:disabled) {
-  background: #f6ebe8;
+@media (hover: hover) and (pointer: fine) {
+  .starter:hover:not(:disabled) {
+    background: #f6ebe8;
+  }
 }
 
 .starter:disabled {
@@ -518,8 +526,10 @@
   text-decoration: none;
 }
 
-.action:hover {
-  background: #f6ebe8;
+@media (hover: hover) and (pointer: fine) {
+  .action:hover {
+    background: #f6ebe8;
+  }
 }
 
 .field {
@@ -562,8 +572,10 @@
   cursor: pointer;
 }
 
-.primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
 }
 
 .primary:disabled {

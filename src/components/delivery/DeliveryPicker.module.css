@@ -55,8 +55,10 @@
   font-size: 22px;
   cursor: pointer;
 }
-.close:hover {
-  background: #f3e8e3;
+@media (hover: hover) and (pointer: fine) {
+  .close:hover {
+    background: #f3e8e3;
+  }
 }
 .body {
   overflow-y: auto;
@@ -189,8 +191,10 @@
   text-align: left;
   cursor: pointer;
 }
-.place:hover {
-  background: #fbf3ef;
+@media (hover: hover) and (pointer: fine) {
+  .place:hover {
+    background: #fbf3ef;
+  }
 }
 .place svg {
   flex: none;
@@ -238,8 +242,10 @@
   text-align: left;
   cursor: pointer;
 }
-.area:hover {
-  border-color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  .area:hover {
+    border-color: #24121a;
+  }
 }
 .areaOn {
   border: 2px solid var(--deep, #3d0f25);

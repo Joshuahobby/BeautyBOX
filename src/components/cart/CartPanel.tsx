@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
+import { useMobile } from "@/components/pwa/context";
+import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { SavedForLater } from "@/components/cart/SavedForLater";
@@ -43,8 +45,9 @@ function detailOf(line: CartLine) {
  * (unavailable lines, stock, special delivery, a pending payment) sends the shopper to the
  * full /cart page, which keeps every recovery path. Promo codes are not available yet. */
 export function CartPanel({ onClose }: { onClose: () => void }) {
-  const { cart, status, setLine, removeLine, refresh, announce } = useCart();
+  const { cart, status, pending, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
+  const { config, lang, t } = useMobile();
   const panel = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [busyLine, setBusyLine] = useState<string | null>(null);
@@ -96,6 +99,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
     setContinuing(true);
     setError(null);
     try {
+      await checkConnection(config, lang, current.id);
       await api<Checkout>("/checkouts", {
         method: "POST",
         body: { cartId: current.id, expectedCartVersion: current.version },
@@ -172,13 +176,21 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <div className={styles.saved}>
+              {pending ? (
+                <p role="status" lang={lang}>
+                  {t(
+                    "Estimated prices. Reconnect to check stock and totals.",
+                    "Prix estimés. Reconnectez-vous pour vérifier les stocks et le total.",
+                  )}
+                </p>
+              ) : null}
               <SavedForLater />
             </div>
             <ul className={styles.lines} aria-label="Your cart">
               {cart.lines.map((line) => {
                 const blocked =
                   cart.paymentPending || line.issues.includes("UNAVAILABLE");
-                const limitMessage = !blocked ? stockLimitMessage(line.quantity, line.availableQuantity) : null;
+                const limitMessage = !blocked && !pending ? stockLimitMessage(line.quantity, line.availableQuantity) : null;
                 return (
                   <li key={line.variantId} className={styles.line}>
                     <span className={styles.thumb}>

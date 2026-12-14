@@ -1,4 +1,5 @@
 import "server-only";
+import { queueAlerts } from "@/modules/notifications/push";
 import { transaction, type Tx } from "@/server/db";
 import type { Order } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
@@ -149,6 +150,11 @@ export async function applyOrderCommand(
         await assertDispatchable(tx, order);
         await tx.order.update({ where: { id: order.id }, data: { state: "PREPARING", holdReason: null, version: { increment: 1 } } });
         await tx.fulfillment.upsert({ where: { orderId: order.id }, create: { orderId: order.id }, update: {} });
+        if (
+          order.state === "ON_HOLD" &&
+          order.holdReason === "STOCK_UNAVAILABLE"
+        )
+          await queueAlerts(tx, order.id, "CONFIRMED");
         after = { state: "PREPARING", resumedFromHold: order.state === "ON_HOLD" ? order.holdReason : undefined };
         break;
       }
@@ -193,6 +199,7 @@ export async function applyOrderCommand(
         await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "COLLECTED", collectedAt, version: { increment: 1 } } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DISPATCHED", version: { increment: 1 } } });
         await createNotificationIntent(tx, { orderId: order.id, event: "ORDER_DISPATCHED" });
+        await queueAlerts(tx, order.id, "DISPATCHED");
         // Handover won: a customer cancellation request still waiting is declined and
         // support follows up under the returns policy (decisions addendum 5).
         const declined = await resolveOperations(tx, { orderId: order.id, type: "CANCELLATION_REQUEST" }, "FAILED", "The order had already been handed to our delivery partner. Support will contact you.");
@@ -208,6 +215,7 @@ export async function applyOrderCommand(
         await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "DELIVERED", reason: command.confirmationReference.trim() || null, recordedByStaffId: staff.staffId, occurredAt: deliveredAt } });
         await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "DELIVERED", deliveredAt, version: { increment: 1 } } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+        await queueAlerts(tx, order.id, "DELIVERED");
         after = { state: "DELIVERED" };
         break;
       }
@@ -358,6 +366,7 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
     where: { id: order.id },
     data: { state: "CANCELLED", cancelledAt: now(), cancellationReason: reason, holdReason: null, version: { increment: 1 } },
   });
+  await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.
   await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
   await tx.fulfillment.updateMany({ where: { orderId: order.id }, data: { state: "UNASSIGNED", riderReference: null } });

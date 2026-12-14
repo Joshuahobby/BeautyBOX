@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SaveProduct } from "@/components/pwa/SaveProduct";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { OfferTag, WasPrice } from "./WasPrice";
@@ -36,6 +37,7 @@ export function ProductCard({
       : messages.product.chooseOptions;
   return (
     <article className={styles.card}>
+      <SaveProduct product={product} />
       <Link href={href} className={styles.cardLink}>
         <ProductMedia
           url={image?.url ?? null}
@@ -46,8 +48,12 @@ export function ProductCard({
         <div className={styles.cardMeta}>
           <p className={styles.cardBrand}>{product.brand}</p>
           <h3 className={styles.cardTitle}>{product.title}</h3>
-          <p className={styles.price + (onOffer ? " " + styles.offerPrice : "")}>
-            {onOffer && product.offer ? <OfferTag percent={product.offer.percentOff} /> : null}
+          <p
+            className={styles.price + (onOffer ? " " + styles.offerPrice : "")}
+          >
+            {onOffer && product.offer ? (
+              <OfferTag percent={product.offer.percentOff} />
+            ) : null}
             {variable && Math.max(...prices) !== min ? (
               <span className="label-text">From </span>
             ) : null}

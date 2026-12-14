@@ -44,8 +44,10 @@
   flex: 1;
 }
 
-.cardLink:hover .cardTitle {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .cardLink:hover .cardTitle {
+    text-decoration: underline;
+  }
 }
 
 .cardTitle {

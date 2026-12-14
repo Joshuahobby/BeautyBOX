@@ -26,3 +26,8 @@ Thumbs.db
 .env*
 # Neza interpreter trial output (synthetic requests only)
 .neza-trial/
+
+# Built from src/pwa on dev and production builds
+public/shop-worker.js
+public/pwa/offline-*.js
+public/pwa/offline-*.css

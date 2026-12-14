@@ -411,7 +411,7 @@ export const en = {
       "We will recheck stock, delivery fee and the final total before a new attempt.",
     reviewAndRetry: "Review and try again",
     returnToCart: "Return to cart",
-    confirmedTitle: "Payment received. Your order is confirmed.",
+    confirmedTitle: "Payment received.",
     holdTitle: "Payment received",
     holdBody: "We are resolving an availability issue and will contact you.",
     checkStatus: "Check payment status",

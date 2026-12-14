@@ -108,8 +108,10 @@
   text-decoration: none;
 }
 
-.switchOrderBadge:hover {
-  background: #fbf3f0;
+@media (hover: hover) and (pointer: fine) {
+  .switchOrderBadge:hover {
+    background: #fbf3f0;
+  }
 }
 
 .layout {
@@ -370,9 +372,11 @@
   text-align: center;
 }
 
-.supportBtn:hover {
-  background: var(--color-text);
-  color: var(--color-canvas);
+@media (hover: hover) and (pointer: fine) {
+  .supportBtn:hover {
+    background: var(--color-text);
+    color: var(--color-canvas);
+  }
 }
 
 .dialogOverlay {
@@ -390,7 +394,8 @@
   transform: translate(-50%, -50%);
   width: calc(100% - 32px);
   max-width: 520px;
-  max-height: 90vh;
+  max-height: min(90dvh, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  overscroll-behavior: contain;
   overflow-y: auto;
   background: var(--color-surface);
   border-radius: var(--radius-panel);

@@ -103,13 +103,23 @@ export async function proxy(request: NextRequest) {
   const staffPage = request.nextUrl.pathname.startsWith("/staff");
   const supabase = supabaseOrigin();
   const media = mediaOrigin(request.nextUrl.origin);
+  // Only the worker fetches readable cross-origin copies of approved photos.
+  // Keep the shop page's own connect-src limited to the application.
+  const workerMedia =
+    request.nextUrl.pathname === "/shop-worker.js" &&
+    media &&
+    /^https:\/\/[\w.:-]+(?:\/[\w.-]+)*$/.test(publicMediaBase())
+      ? " " + publicMediaBase() + "/"
+      : "";
+
   const csp = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self' ${dev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
     `img-src 'self' blob: data:${media ? ` ${media}` : ""}`,
     "font-src 'self'",
-    `connect-src 'self'${staffPage && supabase ? ` ${supabase}` : ""}${dev ? " ws:" : ""}`,
+    `connect-src 'self'${workerMedia}${staffPage && supabase ? ` ${supabase}` : ""}${dev ? " ws:" : ""}`,
+    "worker-src 'self'",
     "object-src 'none'",
     "frame-src https://www.google.com",
     "base-uri 'self'",
@@ -134,6 +144,7 @@ export async function proxy(request: NextRequest) {
     );
     for (const [name, value] of Object.entries(PRIVATE_HEADERS))
       rewritten.headers.set(name, value);
+    rewritten.headers.set("X-BeautyBOX-Access", "locked");
     rewritten.headers.set("Content-Security-Policy", csp);
     return rewritten;
   }

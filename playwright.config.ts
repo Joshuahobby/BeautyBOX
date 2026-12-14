@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createECDH } from "node:crypto";
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
@@ -13,6 +14,11 @@ if (fs.existsSync(envFile)) {
       testEnv[line.slice(0, i)] = line.slice(i + 1);
   }
 }
+
+// Throwaway, in-memory test identity. The TEST push transport never contacts
+// a provider and browser tests substitute a synthetic PushManager.
+const testPair = createECDH("prime256v1");
+testPair.generateKeys();
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -50,6 +56,9 @@ export default defineConfig({
     env: {
       ...testEnv,
       DATABASE_SSL: "off",
+      VAPID_SUBJECT: "mailto:synthetic@example.test",
+      VAPID_PUBLIC_KEY: testPair.getPublicKey().toString("base64url"),
+      VAPID_PRIVATE_KEY: testPair.getPrivateKey().toString("base64url"),
       GOOGLE_ROUTES_API_KEY: "",
       GOOGLE_PLACES_API_KEY: "",
       GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: "false",

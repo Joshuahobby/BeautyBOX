@@ -56,10 +56,12 @@
   white-space: nowrap;
 }
 
-.trackPill:hover,
-.backPill:hover {
-  background: var(--color-text);
-  color: var(--color-canvas);
+@media (hover: hover) and (pointer: fine) {
+  .trackPill:hover,
+  .backPill:hover {
+    background: var(--color-text);
+    color: var(--color-canvas);
+  }
 }
 
 .policyTopNav {
@@ -204,8 +206,10 @@
   overflow-wrap: anywhere;
 }
 
-.topicLinks a:hover {
-  border-color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .topicLinks a:hover {
+    border-color: var(--color-text);
+  }
 }
 
 .topic {
@@ -278,9 +282,11 @@
   text-decoration: none;
 }
 
-.contactAction:hover {
-  background: var(--color-text);
-  color: var(--color-canvas);
+@media (hover: hover) and (pointer: fine) {
+  .contactAction:hover {
+    background: var(--color-text);
+    color: var(--color-canvas);
+  }
 }
 
 .policyLink {

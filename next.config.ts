@@ -1,4 +1,9 @@
 import type { NextConfig } from "next";
+import {
+  PHASE_DEVELOPMENT_SERVER,
+  PHASE_PRODUCTION_BUILD,
+} from "next/constants";
+import { buildPwa } from "./scripts/pwa-build";
 
 // Security headers applied to every response. The Content-Security-Policy with a
 // per-request nonce is set in src/proxy.ts; these are the static companions.
@@ -41,6 +46,16 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: securityHeaders },
       {
+        source: "/shop-worker.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
         // The proxy (and its per-request CSP) skips /api. Route handlers return JSON, but an
         // unknown /api path still renders the HTML 404 page, so give those a deny-all policy.
         source: "/api/:path*",
@@ -72,4 +87,8 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string) {
+  if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD)
+    buildPwa();
+  return nextConfig;
+}

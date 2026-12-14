@@ -60,7 +60,12 @@ export default async function PolicyPage({ params }: { params: Params }) {
               <DeliveryDetails settings={settings} />
             )}
             {policy.sections.map((section) => (
-              <section key={section.heading} className={styles.topicSheet}>
+              <section
+                key={section.heading}
+                lang={section.language}
+                id={section.language ? "mobile-" + section.language : undefined}
+                className={styles.topicSheet}
+              >
                 <h2 className={styles.sheetTitle}>{section.heading}</h2>
                 {section.paragraphs.map((p) => (
                   <p key={p.slice(0, 40)}>{p}</p>

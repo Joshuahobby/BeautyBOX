@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { responsiveImage } from "@/lib/responsive-image";
+import { portraitSizes, productSizes } from "./image-sizes";
+import { SaveProduct } from "@/components/pwa/SaveProduct";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeDepartments, FEST, POW, SLIDES, type Tint } from "@/content/marketplace";
 import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
@@ -147,7 +150,13 @@ export function Hero({ items, state, hasDeals, bundle }: { items: MarketItem[]; 
               data-active={i === index ? "" : undefined}
               width={600}
               height={516}
-              fetchPriority={i === 0 ? "high" : undefined}
+              {...responsiveImage(
+                x.img,
+                x.bg === "campaign"
+                  ? "(max-width: 640px) 320px, (max-width: 1140px) 50vw, 600px"
+                  : portraitSizes,
+              )}
+              fetchPriority={i === 0 ? "high" : "low"}
               loading={i === 0 ? "eager" : "lazy"}
             />
           ))}
@@ -204,7 +213,19 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
   const q = v ? qty(v.id) : 0;
   return (
     <div className={styles.promo + " " + theme[pow.tint]}>
-      {pow.img ? <img className={styles.promoImg} src={pow.img} alt="" width={300} height={400} loading="lazy" decoding="async" /> : null}
+      <SaveProduct item={pow} />
+      {pow.img ? (
+        <img
+          className={styles.promoImg}
+          src={pow.img}
+          alt=""
+          width={300}
+          height={400}
+          {...responsiveImage(pow.img, productSizes)}
+          loading="lazy"
+          decoding="async"
+        />
+      ) : null}
       {pct ? <span className={styles.saleTag + " " + styles.saleTR}>{"−" + pct + "%"}</span> : null}
       <div className={styles.promoTxt}>
         <span className={styles.promoKicker}>Product of the week</span>

@@ -43,6 +43,10 @@ export async function revokeOrderAccess(tx: Tx, orderId: string): Promise<{ link
   const links = await tx.privateOrderLink.updateMany({ where: { orderId, consumedAt: null, revokedAt: null }, data: { revokedAt: at } });
   const sessions = await tx.orderSession.updateMany({ where: { orderId, revokedAt: null }, data: { revokedAt: at } });
   const guest = await tx.order.updateMany({ where: { id: orderId, guestAccessRevokedAt: null }, data: { guestAccessRevokedAt: at } });
+  await tx.pushEnrollment.updateMany({
+    where: { orderId },
+    data: { subscription: null },
+  });
   return { links: links.count, sessions: sessions.count, guestSession: guest.count > 0 };
 }
 

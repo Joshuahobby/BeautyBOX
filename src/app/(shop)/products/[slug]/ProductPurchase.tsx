@@ -8,6 +8,8 @@ import { VariantDialog } from "@/components/commerce/VariantDialog";
 import { Money } from "@/components/ui/Money";
 import { OfferTag, WasPrice } from "@/components/commerce/WasPrice";
 import { Notice } from "@/components/ui/Notice";
+import { useMobile } from "@/components/pwa/context";
+import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { api, ApiError } from "@/lib/api-client";
 import type { Checkout } from "@/lib/types";
@@ -137,6 +139,7 @@ export function ProductPurchase({
   requireOptionChoice?: boolean;
 }) {
   const router = useRouter();
+  const { config, lang } = useMobile();
   const {
     cart,
     setLine,
@@ -242,6 +245,7 @@ export function ProductPurchase({
     setError(null);
     let itemAdded = false;
     try {
+      await checkConnection(config, lang);
       const updated = await buyNow(variant.id, quantity);
       itemAdded = true;
       const needsCartReview =
@@ -254,6 +258,7 @@ export function ProductPurchase({
         });
         return;
       }
+      await checkConnection(config, lang, updated.id);
       await api<Checkout>("/checkouts", {
         method: "POST",
         body: { cartId: updated.id, expectedCartVersion: updated.version },

@@ -1,6 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { responsiveImage } from "@/lib/responsive-image";
+import { productSizes } from "./image-sizes";
+import { SaveProduct } from "@/components/pwa/SaveProduct";
 import { useId, useRef, useState } from "react";
 import {
   badgeOf,
@@ -183,6 +186,7 @@ export function ProductTile({
 
   return (
     <article className={styles.card}>
+      {!preview ? <SaveProduct item={item} /> : null}
       <div className={styles.cardMedia + " " + theme[item.tint]}>
         {item.img ? (
           <Link href={item.href} aria-label={item.name} tabIndex={-1}>
@@ -191,6 +195,7 @@ export function ProductTile({
               alt={item.name}
               width={300}
               height={300}
+              {...responsiveImage(item.img, productSizes)}
               loading={eager ? "eager" : "lazy"}
             />
           </Link>
