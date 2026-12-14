@@ -57,8 +57,11 @@ test("keyboard focus brings each department on the rail into view", async ({
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/about");
-  const rail = page.getByRole("region", { name: "One shop, one basket" });
-  const links = rail.getByRole("link");
+  const rail = page
+    .getByRole("region", { name: "One shop, one basket" })
+    .filter({ visible: true });
+  const links = rail.getByRole("link").filter({ visible: true });
+  await expect(links.first()).toBeVisible();
   const count = await links.count();
   expect(count).toBeGreaterThan(1);
   for (const index of [count - 1, 0]) {
