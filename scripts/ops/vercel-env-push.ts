@@ -49,6 +49,9 @@ const APP_SETTINGS = [
   "HOLDING_HOSTS",
   "LAUNCH_LIST",
   "LAUNCH_LIST_CONTACT_EMAIL",
+  "VAPID_PUBLIC_KEY",
+  "VAPID_PRIVATE_KEY",
+  "VAPID_SUBJECT",
 ] as const;
 
 /** Stored as Vercel "Secret" values (not readable back in the dashboard or CLI). */
@@ -64,6 +67,7 @@ const SECRETS = new Set([
   "GOOGLE_PLACES_API_KEY",
   "SUPABASE_SECRET_KEY",
   "SITE_ACCESS_CODE_HASH",
+  "VAPID_PRIVATE_KEY",
 ]);
 
 /** Never leave this machine: the database owner, the raw runtime password, local-only switches. */
