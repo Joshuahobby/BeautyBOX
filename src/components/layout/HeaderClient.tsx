@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AppSettingsLink } from "@/components/pwa/Mobile";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
@@ -264,6 +265,7 @@ export function CategoriesMenu({ nav }: { nav: MarketNav }) {
                     </Link>
                   </li>
                 ))}
+                <AppSettingsLink menu onClick={close} />
               </ul>
             </nav>
           </div>

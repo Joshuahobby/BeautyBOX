@@ -77,8 +77,10 @@
   text-decoration: none;
 }
 
-.continueLink:hover {
-  border-color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .continueLink:hover {
+    border-color: var(--color-text);
+  }
 }
 
 .layout {
@@ -144,8 +146,10 @@
   overflow-wrap: anywhere;
 }
 
-.lineTitle:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .lineTitle:hover {
+    text-decoration: underline;
+  }
 }
 
 .lineTotal {
@@ -270,8 +274,10 @@
   cursor: pointer;
 }
 
-.promoBtn:hover {
-  background: var(--color-canvas);
+@media (hover: hover) and (pointer: fine) {
+  .promoBtn:hover {
+    background: var(--color-canvas);
+  }
 }
 
 .promoError {

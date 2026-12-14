@@ -1,4 +1,7 @@
 "use client";
+import { useMobile } from "@/components/pwa/context";
+import { fingerprint, recover, stopRecovery } from "@/pwa/payment";
+import { OrderAlerts } from "@/components/pwa/OrderAlerts";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -22,6 +25,9 @@ const DELAYED_AFTER_MS = 60_000;
  */
 export function PaymentStatus({ attemptId }: { attemptId: string }) {
   const router = useRouter();
+  const {
+    config: { pwaRecovery },
+  } = useMobile();
   const { refresh: refreshCart } = useCart();
   const [attempt, setAttempt] = useState<PaymentAttempt | null>(null);
   const [ageMs, setAgeMs] = useState(0);
@@ -39,6 +45,18 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
     try {
       const next = await api<PaymentAttempt>(`/payments/${attemptId}`);
       setAttempt(next);
+      if (
+        pwaRecovery &&
+        (next.state === "FAILED" || next.state === "SUCCEEDED")
+      ) {
+        const digest = fingerprint();
+        if (digest)
+          void recover(digest)
+            .then((value) => {
+              if (value.attemptId === next.id) stopRecovery(digest);
+            })
+            .catch(() => {});
+      }
       setAgeMs(Date.now() - new Date(next.createdAt).getTime());
       setError(null);
       if (lastState.current && lastState.current !== next.state) {
@@ -63,7 +81,7 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
       checkLock.current = false;
       setChecking(false);
     }
-  }, [attemptId, router, refreshCart]);
+  }, [attemptId, router, refreshCart, pwaRecovery]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,15 +108,22 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
         timer.current = null;
       }
     };
+    const reconnect = () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+      void loop();
+    };
+    if (pwaRecovery) window.addEventListener("online", reconnect);
     document.addEventListener("visibilitychange", onVisible);
     document.addEventListener("visibilitychange", onHidden);
     return () => {
       cancelled = true;
+      window.removeEventListener("online", reconnect);
       if (timer.current !== null) window.clearTimeout(timer.current);
       document.removeEventListener("visibilitychange", onVisible);
       document.removeEventListener("visibilitychange", onHidden);
     };
-  }, [check]);
+  }, [check, pwaRecovery]);
 
   if (error === "notFound") {
     return (
@@ -148,7 +173,7 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
 
   const badgeLabel =
     attempt.state === "SUCCEEDED"
-      ? "Order confirmed"
+      ? "Payment received"
       : attempt.state === "FAILED"
         ? "Payment not completed"
         : delayed
@@ -169,6 +194,7 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
       <span className={styles.badge + " " + badgeTone}>{badgeLabel}</span>
 
       <h1 className={styles.title}>{heading}</h1>
+      {unresolved ? <OrderAlerts orderId={attempt.orderId} /> : null}
 
       {attempt.state === "FAILED" ? (
         <Notice tone="danger" title={messages.payment.failedTitle}>
@@ -177,7 +203,7 @@ export function PaymentStatus({ attemptId }: { attemptId: string }) {
         </Notice>
       ) : attempt.state === "SUCCEEDED" ? (
         <p role="status" className={styles.sub}>
-          Opening your confirmed order…
+          Opening your order…
         </p>
       ) : delayed ? (
         <Notice tone="warning" title={messages.payment.unresolvedTitle}>

@@ -1,4 +1,5 @@
 import "server-only";
+import { queueAlerts } from "@/modules/notifications/push";
 import { transaction, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { audit, type Actor } from "@/modules/audit/audit";
@@ -197,6 +198,8 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
     }
     await closeCheckout(tx, checkout.id, checkout.state);
     await convertCartAndOpenFresh(tx, checkout.cartId);
+    if (allocated) await queueAlerts(tx, order.id, "PAYMENT", "CONFIRMED");
+    else await queueAlerts(tx, order.id, "PAYMENT");
     await createNotificationIntent(tx, { orderId: order.id, event: allocated ? "ORDER_CONFIRMED" : "ORDER_ON_HOLD" });
     await audit(tx, {
       actor: PROVIDER_ACTOR,

@@ -28,8 +28,10 @@
   background: var(--color-primary);
   color: var(--color-primary-text);
 }
-.primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
 }
 .primary:active:not(:disabled) {
   background: var(--color-primary-pressed);
@@ -40,8 +42,10 @@
   color: var(--color-text);
   border-color: var(--color-text);
 }
-.secondary:hover:not(:disabled) {
-  background: var(--color-canvas);
+@media (hover: hover) and (pointer: fine) {
+  .secondary:hover:not(:disabled) {
+    background: var(--color-canvas);
+  }
 }
 
 /* Coral accent always carries aubergine text, never white (contrast 4.70:1). */
@@ -49,8 +53,10 @@
   background: var(--color-accent);
   color: var(--color-accent-text);
 }
-.accent:hover:not(:disabled) {
-  filter: brightness(0.96);
+@media (hover: hover) and (pointer: fine) {
+  .accent:hover:not(:disabled) {
+    filter: brightness(0.96);
+  }
 }
 
 .quiet {

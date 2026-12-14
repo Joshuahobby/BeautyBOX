@@ -529,6 +529,7 @@ async function writeValidatedLine(
   cartId: string,
   variantId: string,
   quantity: number,
+  acceptedPrice?: number,
 ) {
   const scope = await scopeFor(tx);
   const variant = await tx.variant.findUnique({
@@ -572,6 +573,8 @@ async function writeValidatedLine(
 
   // The shopper has seen the current price (offer applied, DR-073).
   const seenPriceRwf = BigInt(await currentUnitPrice(tx, variant));
+  if (acceptedPrice !== undefined && BigInt(acceptedPrice) !== seenPriceRwf)
+    throw new DomainError("VERSION_CONFLICT", "The price changed during sync.");
   await tx.cartLine.upsert({
     where: { cartId_variantId: { cartId: cartId, variantId: variant.id } },
     create: {
@@ -611,4 +614,87 @@ async function evaluateProbe(
     visible: true,
     available: Math.max(0, Number(rows[0]?.available ?? 0)),
   };
+}
+
+// Roll back the idempotency claim as well as the write when the shopper must
+// review current stock or prices. A stale body must never become an acceptance.
+class ReviewRequired extends Error {
+  constructor(
+    readonly review:
+      | { reason: "stock"; remote: number; available: number }
+      | { reason: "price"; remote: number; price: number },
+  ) {
+    super("Review the current offer.");
+  }
+}
+
+export async function syncCartLine(
+  session: GuestSession,
+  input: {
+    cartId: string;
+    variantId: string;
+    quantity: number;
+    expectedVersion: number;
+    seenPrice: number;
+  },
+  key: string,
+) {
+  try {
+    await transaction(async (tx) => {
+      const settings = await currentSettings(tx);
+      if (!settings.pwaCart)
+        throw new DomainError("ACTION_NOT_ALLOWED", "Offline sync is paused.");
+      const claim = await claimIdempotencyKey(tx, {
+        scope: `guest:${session.id}:cart-sync`,
+        key,
+        requestHash: requestHash("syncCartLine", input),
+      });
+      if (claim.kind === "REPLAY") return;
+      const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
+      if (cart.id !== input.cartId)
+        throw new DomainError("VERSION_CONFLICT", "The active cart changed.");
+      const { variantId, quantity } = input;
+      const where = { cartId: cart.id, variantId };
+      if (quantity > 0) {
+        const remote =
+          (await tx.cartLine.findUnique({ where: { cartId_variantId: where } }))
+            ?.quantity ?? 0;
+        const variant = await tx.variant.findUnique({
+          where: { id: variantId },
+        });
+        const probe = variant
+          ? await evaluateProbe(tx, variantId, await scopeFor(tx))
+          : null;
+        if (!variant || !probe?.visible || probe.available < quantity) {
+          throw new ReviewRequired({
+            reason: "stock",
+            remote,
+            available: probe?.available ?? 0,
+          });
+        }
+        const price = await currentUnitPrice(tx, variant);
+        if (price !== input.seenPrice)
+          throw new ReviewRequired({ reason: "price", remote, price });
+        await writeValidatedLine(
+          tx,
+          cart.id,
+          variantId,
+          quantity,
+          input.seenPrice,
+        );
+      } else {
+        await tx.cartLine.deleteMany({ where });
+      }
+      await bumpCart(tx, cart.id);
+      await completeIdempotencyKey(tx, claim.recordId, {
+        resourceId: cart.id,
+        resourceType: "cart",
+        responseStatus: 200,
+      });
+    });
+    return { cart: await getCartView(session) };
+  } catch (error) {
+    if (!(error instanceof ReviewRequired)) throw error;
+    return { cart: await getCartView(session), review: error.review };
+  }
 }

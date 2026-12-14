@@ -21,7 +21,13 @@ export function generateMetadata(): Metadata {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#FCF6F1",
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  // The storefront has a light canvas in both OS appearances.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#FCF6F1" },
+    { media: "(prefers-color-scheme: dark)", color: "#FCF6F1" },
+  ],
 };
 
 export const dynamic = "force-dynamic";

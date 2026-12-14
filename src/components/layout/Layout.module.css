@@ -29,6 +29,7 @@
 
 /* ---- Top bar ---- */
 .topBar {
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--t-top-bg);
   color: var(--t-top-fg);
   font-size: 13px;
@@ -55,9 +56,11 @@
   min-height: 28px;
   text-decoration: none;
 }
-.utility a:hover {
-  color: var(--t-top-fg);
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .utility a:hover {
+    color: var(--t-top-fg);
+    text-decoration: underline;
+  }
 }
 .lang {
   display: flex;
@@ -97,7 +100,7 @@
 /* ---- Header ---- */
 .header {
   position: sticky;
-  top: 0;
+  top: env(safe-area-inset-top, 0px);
   z-index: 30;
   background: #fcf6f1;
   border-bottom: 1px solid #eedfd8;
@@ -144,8 +147,10 @@
   color: #221720;
   text-decoration: none;
 }
-.logo:hover {
-  color: #221720;
+@media (hover: hover) and (pointer: fine) {
+  .logo:hover {
+    color: #221720;
+  }
 }
 .logoIcon {
   flex: none;
@@ -239,9 +244,11 @@
   text-decoration: none;
   cursor: pointer;
 }
-.deliverTo:hover {
-  color: #24121a;
-  border-color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  .deliverTo:hover {
+    color: #24121a;
+    border-color: #24121a;
+  }
 }
 .deliverText {
   display: flex;
@@ -339,9 +346,11 @@
   text-decoration: none;
   cursor: pointer;
 }
-.deliverRow:hover {
-  color: #24121a;
-  background: #fbf3ef;
+@media (hover: hover) and (pointer: fine) {
+  .deliverRow:hover {
+    color: #24121a;
+    background: #fbf3ef;
+  }
 }
 .deliverRow strong {
   font-weight: 600;
@@ -396,9 +405,11 @@
   cursor: pointer;
   text-decoration: none;
 }
-.navBtn:hover,
-.navLink:hover {
-  color: #b8323a;
+@media (hover: hover) and (pointer: fine) {
+  .navBtn:hover,
+  .navLink:hover {
+    color: #b8323a;
+  }
 }
 .navBtn[aria-expanded="true"] {
   color: #b8323a;
@@ -429,8 +440,10 @@
   color: #24121a;
   text-decoration: none;
 }
-.mega a:hover {
-  color: #b8323a;
+@media (hover: hover) and (pointer: fine) {
+  .mega a:hover {
+    color: #b8323a;
+  }
 }
 .megaInner {
   composes: wrap;
@@ -520,9 +533,13 @@ a.megaFeat {
 .featTheme {
   background: var(--t-bg);
 }
-a.featTheme,
-a.featTheme:hover {
+a.featTheme {
   color: var(--t-fg);
+}
+@media (hover: hover) and (pointer: fine) {
+  a.featTheme:hover {
+    color: var(--t-fg);
+  }
 }
 .featTheme .megaFeatText > span:nth-child(1) {
   color: var(--t-accent);
@@ -530,9 +547,13 @@ a.featTheme:hover {
 .featDeep {
   background: #3d0f25;
 }
-a.featDeep,
-a.featDeep:hover {
+a.featDeep {
   color: #ffffff;
+}
+@media (hover: hover) and (pointer: fine) {
+  a.featDeep:hover {
+    color: #ffffff;
+  }
 }
 .featDeep .megaFeatText > span:nth-child(1) {
   color: #e8d3a8;
@@ -561,8 +582,10 @@ a.featDeep:hover {
   flex: none;
   object-fit: cover;
 }
-.megaCat:hover span {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .megaCat:hover span {
+    text-decoration: underline;
+  }
 }
 
 /* ---- Categories drawer ---- */
@@ -579,6 +602,8 @@ a.featDeep:hover {
   background: rgba(36, 18, 26, 0.45);
 }
 .drawer {
+  overscroll-behavior: contain;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   position: relative;
   width: min(360px, 88%);
   height: 100%;
@@ -651,9 +676,11 @@ a.featDeep:hover {
   color: #ebd3cc;
   text-decoration: none;
 }
-.footer a:hover {
-  color: #ffffff;
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .footer a:hover {
+    color: #ffffff;
+    text-decoration: underline;
+  }
 }
 .footIn {
   composes: wrap;

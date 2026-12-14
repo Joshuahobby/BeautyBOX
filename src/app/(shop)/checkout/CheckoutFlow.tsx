@@ -8,6 +8,14 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
+import { useMobile } from "@/components/pwa/context";
+import { hasMobile } from "@/pwa/config";
+import {
+  beginRecovery,
+  checkConnection,
+  fingerprint,
+  stopRecovery,
+} from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import {
   api,
@@ -170,7 +178,10 @@ export function CheckoutFlow({
   saleFlowClosedReason?: string | null;
 }) {
   const router = useRouter();
-  const { cart, refresh: refreshCart } = useCart();
+  const { cart, pending, refresh: refreshCart } = useCart();
+  const { config, lang, t, online } = useMobile();
+  const mobile = hasMobile(config);
+  const [uncertain, setUncertain] = useState(false);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [step, setStep] = useState<StepKey>("details");
@@ -264,7 +275,7 @@ export function CheckoutFlow({
         setLandmark(current.recipient.landmark ?? "");
         setInstructions(current.recipient.instructions ?? "");
       } else {
-        const draft = readCheckoutDraft(current.id);
+        const draft = mobile ? null : readCheckoutDraft(current.id);
         if (draft) {
           if (draft.name) setName(draft.name);
           if (draft.phone) {
@@ -310,7 +321,7 @@ export function CheckoutFlow({
     } catch (e) {
       setLoadError(e instanceof ApiError ? e.message : messages.errors.generic);
     }
-  }, [refreshCart, router]);
+  }, [refreshCart, router, mobile]);
 
   useEffect(() => {
     let active = true;
@@ -321,7 +332,7 @@ export function CheckoutFlow({
   }, [load]);
 
   useEffect(() => {
-    if (!checkout) return;
+    if (!checkout || mobile) return;
     writeCheckoutDraft(checkout.id, {
       name,
       phone,
@@ -329,7 +340,7 @@ export function CheckoutFlow({
       landmark,
       instructions,
     });
-  }, [checkout, name, phone, email, landmark, instructions]);
+  }, [checkout, name, phone, email, landmark, instructions, mobile]);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 15_000);
@@ -733,6 +744,8 @@ export function CheckoutFlow({
       !quote ||
       checkout.totalRwf === null ||
       paying ||
+      uncertain ||
+      pending ||
       paySubmitLock.current
     )
       return;
@@ -756,9 +769,26 @@ export function CheckoutFlow({
     paySubmitLock.current = true;
     setPaying(true);
     setProblem(null);
+    try {
+      await checkConnection(config, lang, checkout.cartId);
+    } catch (error) {
+      setProblem({
+        kind: "generic",
+        message:
+          error instanceof ApiError ? error.message : messages.errors.network,
+      });
+      setPaying(false);
+      paySubmitLock.current = false;
+      return;
+    }
     // One key per reviewed intent: a network retry replays the same intent, never a new one.
     payKey.current ??= newIdempotencyKey();
+    let digest: string | null = null;
     try {
+      if (config.pwaRecovery) {
+        await beginRecovery(payKey.current, checkout.id);
+        digest = fingerprint();
+      }
       const attempt = await api<PaymentAttempt>(
         `/checkouts/${checkout.id}/payments`,
         {
@@ -778,6 +808,29 @@ export function CheckoutFlow({
         router.push(`/payment/${attempt.id}`);
       });
     } catch (e) {
+      if (
+        config.pwaRecovery &&
+        digest &&
+        (!(e instanceof ApiError) ||
+          !e.status ||
+          e.status >= 500 ||
+          ["UNCERTAIN", "PAYMENT_UNRESOLVED", "IDEMPOTENCY_CONFLICT"].includes(
+            e.code,
+          ))
+      ) {
+        setUncertain(true);
+        setPaying(false);
+        setProblem({
+          kind: "generic",
+          message: t(
+            "Please don’t pay again. We’re checking your payment.",
+            "Ne payez pas une deuxième fois. Nous vérifions votre paiement.",
+          ),
+        });
+        window.dispatchEvent(new Event("bb:recovery"));
+        return;
+      }
+      stopRecovery(digest);
       if (e instanceof ApiError && e.status === 0) {
         setProblem({ kind: "generic", message: messages.errors.network });
         setPaying(false);
@@ -1303,6 +1356,9 @@ export function CheckoutFlow({
                   busyLabel={messages.checkout.starting}
                   disabled={
                     paying ||
+                    uncertain ||
+                    pending ||
+                    (mobile && !online) ||
                     methodsUnavailable ||
                     quoteExpired ||
                     total === null

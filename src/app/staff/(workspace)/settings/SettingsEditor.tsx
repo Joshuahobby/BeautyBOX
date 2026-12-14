@@ -79,6 +79,11 @@ export function SettingsEditor({
     policiesApproved: settings.policiesApproved,
     checkoutEnabled: settings.checkoutEnabled,
     livePaymentsEnabled: settings.livePaymentsEnabled,
+    pwaInstall: settings.pwaInstall ?? false,
+    pwaBrowse: settings.pwaBrowse ?? false,
+    pwaCart: settings.pwaCart ?? false,
+    pwaRecovery: settings.pwaRecovery ?? false,
+    pwaPush: settings.pwaPush ?? false,
     notificationsEnabled: settings.notificationsEnabled ?? false,
     nezaEnabled: settings.nezaEnabled ?? false,
     nezaProfile: settings.nezaProfile ?? "",
@@ -124,6 +129,11 @@ export function SettingsEditor({
       tariff: { baseRwf: num(f.baseRwf), includedMetres: num(f.includedMetres), extraRwfPerKm: num(f.extraRwfPerKm), roundingRwf: num(f.roundingRwf), approved: f.tariffApproved },
       checkoutEnabled: f.checkoutEnabled,
       livePaymentsEnabled: f.livePaymentsEnabled,
+      pwaInstall: f.pwaInstall,
+      pwaBrowse: f.pwaBrowse,
+      pwaCart: f.pwaCart,
+      pwaRecovery: f.pwaRecovery,
+      pwaPush: f.pwaPush,
       notificationsEnabled: f.notificationsEnabled,
       nezaEnabled: f.nezaEnabled,
       nezaProfile: f.nezaProfile || null,
@@ -173,7 +183,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -237,6 +247,16 @@ export function SettingsEditor({
         {check("checkoutEnabled", "Checkout open (untick to pause new payments)")}
         {check("livePaymentsEnabled", "Live payments (production only after every release gate passes)")}
         {check("notificationsEnabled", "Customer messages: send order confirmations, delivery updates and private links by e-mail (by SMS when e-mail is off)")}
+      </fieldset>
+
+      <fieldset id="settings-mobile" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+        <legend className="u-w-600">Mobile App</legend>
+        <p>Enable each feature only after release approval. Turning off invitations does not uninstall the app.</p>
+        {check("pwaInstall", "Invite shoppers to install BeautyBOX (wait 120 minutes after dismissal)")}
+        {check("pwaBrowse", "Save recently viewed products for offline browsing")}
+        {check("pwaCart", "Save and sync offline cart changes")}
+        {check("pwaRecovery", "Resume interrupted payment checks")}
+        {check("pwaPush", "Offer shoppers order alerts on compatible devices when Web Push is configured")}
       </fieldset>
 
       <fieldset id="settings-neza" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>

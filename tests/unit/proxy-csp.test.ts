@@ -48,6 +48,8 @@ describe("content security policy from the proxy", () => {
     set({ MEDIA_STORAGE: "supabase", NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co", NEXT_PUBLIC_MEDIA_BASE_URL: "https://img.shop.example/photos" });
     const shop = await csp("/shop");
     expect(shop["img-src"]).toBe("'self' blob: data: https://img.shop.example");
+    expect(shop["connect-src"]).toBe("'self'");
+    expect((await csp("/shop-worker.js"))["connect-src"]).toBe("'self' https://img.shop.example/photos/");
   });
 
   it("local storage adds no image origin", async () => {

@@ -1,5 +1,26 @@
 # Test evidence
 
+## Shopper PWA implementation — 14 December 2026
+
+Source `dfaeb5dff320cf984b01e25b41be38cc41e7b5ff` (`feat/shopper-pwa` working changes, matching `origin/main` at `dfaeb5d`). All checks below used the isolated local PostgreSQL 16 test cluster (`127.0.0.1:54329`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/push transports, and a throwaway in-memory ECDH key pair.
+
+- `npm run verify` passed: design tokens up to date, contract v1.2 matches generated additions to the pinned v1.1 baseline, responsive image hashes match all 64 sources and 192 variants, `next typegen && tsc --noEmit` (0 errors), `eslint .` (0 errors, 0 warnings), and `vitest run --project unit` (**52/52 files, 397/397 tests**, including 11 tests in `tests/unit/shopper-pwa.test.ts`).
+- `npm run test:integration` passed: **33 files / 312 tests passed**, **2 files / 8 external opt-in tests skipped** (`tests/integration/pawapay-sandbox.test.ts` and `tests/integration/storage-supabase.test.ts`). Includes `tests/integration/shopper-pwa.test.ts` (9 tests) and `tests/integration/contract.test.ts` (11 tests).
+- `npx playwright test tests/e2e/shopper-pwa.spec.ts` built the production app and passed **15/15** Chromium tests (`360x780`, synthetic `PushManager`). An initial run timed out on test 14 (`a waiting update is opt-in and an open tab respects rollback without reloading`) waiting for the `?candidate` service worker controller; test 14 passed on isolated re-run (2.0 s) and all **15/15** passed together in the subsequent full run (1.2 m). Warm offline launch to usable saved content on desktop Chromium (`360x780`) measured 85, 48, and 58 ms.
+
+Not run, and why:
+- Other Playwright specs outside `tests/e2e/shopper-pwa.spec.ts` were not run in this session.
+- Physical Android and iPhone verification (installation, standalone navigation, airplane-mode browsing, offline cart sync, interrupted sandbox payment recovery, real Web Push receipt, TalkBack/VoiceOver, and 200% zoom) was not run: no physical phones or iOS simulator are connected here.
+- Real browser push services, live pawaPay sandbox, and Supabase storage were not contacted (external opt-in integration tests skipped).
+- Bilingual human review of the French PWA, offline, alert, and privacy copy has not been performed.
+- No hosted database migration (`20261214000000_shopper_pwa`), staging deployment, or public activation was performed (all five Staff → Settings → Mobile App switches remain off by default).
+
+## Shopper PWA specification — 13 December 2026
+
+Source `dfaeb5dff320cf984b01e25b41be38cc41e7b5ff` plus local documentation changes. `git fetch origin` and `git rev-parse HEAD origin/main` confirmed matching revisions. A PowerShell check using `Get-Content`, `[regex]::Matches` and `Test-Path` matched Q1–Q29 to unique five-column rows DR-115 through DR-143, resolved all 14 specification links and found no trailing whitespace in the new file. `git diff --check` passed for tracked changes.
+
+Design review only. No application changes, builds, automated application tests, provider calls, device tests or deployment checks. DR-144 subsequently authorized implementation on 14 December 2026.
+
 ## Homepage discovery and quick look — 13 December 2026
 
 Source was `6f36aaf967f89dbcdc202574aae512863ed7bffd` plus the working changes on `t3/homepage-interaction-polish`. Testing used this worktree’s synthetic local PostgreSQL catalogue and simulated providers.

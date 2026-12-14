@@ -237,3 +237,12 @@ The typed interpretation (`NezaTurn` guided `interpretation`) gains an optional 
 - **Errors:** 400, 401, 403, 422, 429, 503 with the standard error body; 503 when Neza is off.
 
 `NezaEvent` (`POST /neza/events`) now accepts only `PRODUCT_OPEN`, `ORDER_CHECK` and `PERSON_OPEN`. Contract version 1.2.11.
+
+## CC-48 — Shopper PWA (DR-115 to DR-144)
+
+Contract version 1.2.12. The routes below use the existing `/api/v1` prefix. All responses are non-cacheable. Writes require the existing same-origin checks. The storefront keeps using the public product API for discovery and the ordinary live cart and checkout APIs.
+
+- Settings now include `pwaInstall`, `pwaBrowse`, `pwaCart`, `pwaRecovery` and `pwaPush`. All default to false. An older settings editor can omit them without resetting the current values. `GET /mobile-app` returns the effective switches, the approved image base and a public Web Push key only when usable.
+- `POST /cart/sync` requires a guest, an idempotency key and the original cart ID, current version, variant, exact quantity and last observed unit price. Zero removes the line. A successful response contains the live cart and, when needed, a price or stock review. Review leaves the cart unchanged. A different cart, a stale version, disabled sync and a payment lock cannot apply the operation. Checkout requires accepted prices while cart sync is enabled.
+- `POST /mobile-app/payment` looks up the SHA-256 digest of one payment request for the original authorized guest. An inaccessible or missing attempt yields 404. Only an explicit shopper check can supply `closeIfMissingFor` with the same live checkout ID. An unstarted request then returns `NOT_STARTED` with a null attempt ID after the server has blocked late initiation with that same key. A committed request returns its existing attempt ID and server state. Neither path initiates a payment.
+- `POST /mobile-app/alerts` enables alerts for one authorized order on this browser. `PUT` reads that consent without subscribing. Both receive the order ID, locale and browser subscription. `DELETE` uses proof of that subscription to withdraw it for every order on the device, including after the guest expires. No route returns stored endpoints, keys or other orders.

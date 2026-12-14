@@ -1,3 +1,8 @@
+import type { Metadata } from "next";
+import { shopperConfig, disabledConfig } from "@/modules/settings/mobile";
+import { hasMobile } from "@/pwa/config";
+import { Recovery } from "@/components/pwa/Recovery";
+import { MobileProvider, MobileBanner } from "@/components/pwa/Mobile";
 import { CartProvider } from "@/components/cart/CartProvider";
 import { DeliveryPickerProvider } from "@/components/delivery/DeliveryPicker";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
@@ -13,6 +18,20 @@ import { serverEnv } from "@/server/env";
 
 export const dynamic = "force-dynamic";
 
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await shopperConfig().catch(() => disabledConfig);
+  if (!hasMobile(config)) return {};
+  return {
+    manifest: "/pwa/shop.webmanifest",
+    appleWebApp: {
+      capable: true,
+      title: "BeautyBOX",
+      statusBarStyle: "default",
+    },
+    icons: { apple: "/pwa/apple-touch-icon.png" },
+  };
+}
+
 // Storefront chrome of the marketplace design (DR-070): demo notice (never in production),
 // campaign top bar, shop header with its category row, guest cart context and the footer.
 // The campaign theme (Kigali calendar) colours the top bar and offer badges on every page.
@@ -22,7 +41,10 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   const env = serverEnv();
   const showDemo = env.APP_ENV !== "production" || env.DEMO_CATALOG_VISIBLE;
   const state = campaignState(requestNow());
-  const items = await loadMarket().catch(() => []);
+  const [items, mobile] = await Promise.all([
+    loadMarket().catch(() => []),
+    shopperConfig().catch(() => disabledConfig),
+  ]);
   const nav: MarketNav = buildNav(items, state);
   const footerDepts = activeDepartments(items);
   const hasLocal = items.some((i) => i.local);
@@ -30,22 +52,32 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   const placeSearch =
     env.ROUTING_PROVIDER !== "bands" || Boolean(env.GOOGLE_PLACES_API_KEY);
   return (
-    <div className={theme.theme + (state.theme ? " " + theme[state.theme] : "")}>
-      <CartProvider>
-        <DeliveryPickerProvider placeSearch={placeSearch}>
-          <span id="top" />
-          <a href="#main" className="skip-link">
-            {messages.nav.skipToContent}
-          </a>
-          {showDemo ? <DemoBanner /> : null}
-          <SiteHeader nav={nav} topLong={state.topLong} topShort={state.topShort} />
-          <main id="main" tabIndex={-1}>
-            {children}
-          </main>
-          <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
-          <NezaLauncher />
-        </DeliveryPickerProvider>
-      </CartProvider>
+    <div
+      className={theme.theme + (state.theme ? " " + theme[state.theme] : "")}
+    >
+      <MobileProvider config={mobile}>
+        <CartProvider>
+          <DeliveryPickerProvider placeSearch={placeSearch}>
+            <span id="top" />
+            <a href="#main" className="skip-link">
+              {messages.nav.skipToContent}
+            </a>
+            {showDemo ? <DemoBanner /> : null}
+            <SiteHeader
+              nav={nav}
+              topLong={state.topLong}
+              topShort={state.topShort}
+            />
+            <MobileBanner />
+            <Recovery />
+            <main id="main" tabIndex={-1}>
+              {children}
+            </main>
+            <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
+            <NezaLauncher />
+          </DeliveryPickerProvider>
+        </CartProvider>
+      </MobileProvider>
     </div>
   );
 }

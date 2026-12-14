@@ -12,6 +12,8 @@ import { Notice } from "@/components/ui/Notice";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
+import { useMobile } from "@/components/pwa/context";
+import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { SavedForLater } from "@/components/cart/SavedForLater";
@@ -38,8 +40,9 @@ export function CartView({
 }: {
   saleFlowClosedReason?: string | null;
 } = {}) {
-  const { cart, status, setLine, removeLine, refresh, announce } = useCart();
+  const { cart, status, pending, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
+  const { config, lang, t } = useMobile();
   const promoInputId = useId();
   const promoInputRef = useRef<HTMLInputElement>(null);
   const checkoutLockRef = useRef(false);
@@ -76,12 +79,44 @@ export function CartView({
     }
   }
 
+  async function acceptPrice(line: CartLine, current: Cart) {
+    setPendingLine(line.variantId);
+    setError(null);
+    try {
+      const result = await api<{ review?: unknown }>("/cart/sync", {
+        method: "POST",
+        body: {
+          cartId: current.id,
+          expectedVersion: current.version,
+          variantId: line.variantId,
+          quantity: line.quantity,
+          seenPrice: line.unitPriceRwf,
+        },
+      });
+      if (result.review)
+        setError(
+          t(
+            "Availability or price changed again. Review this item.",
+            "Le prix ou le stock a encore changé. Vérifiez cet article.",
+          ),
+        );
+    } catch (error) {
+      setError(
+        error instanceof ApiError ? error.message : messages.errors.generic,
+      );
+    } finally {
+      await refresh();
+      setPendingLine(null);
+    }
+  }
+
   async function continueToCheckout(current: Cart) {
     if (checkoutLockRef.current) return;
     checkoutLockRef.current = true;
     setContinuing(true);
     setError(null);
     try {
+      await checkConnection(config, lang, current.id);
       await api<Checkout>("/checkouts", {
         method: "POST",
         body: { cartId: current.id, expectedCartVersion: current.version },
@@ -181,7 +216,11 @@ export function CartView({
           <p className={styles.cartSubtitle}>
             {itemCount} {itemCount === 1 ? "item" : "items"} ·{" "}
             <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>{" "}
-            subtotal before Kigali delivery
+            {pending ? (
+              <span lang={lang}>
+                {t("estimated before sync and delivery", "estimation avant synchronisation et livraison")}
+              </span>
+            ) : "subtotal before Kigali delivery"}
           </p>
         </div>
         <Link href="/shop" className={styles.continueLink}>
@@ -222,7 +261,7 @@ export function CartView({
             const variant = variantText(line.attributes);
             const unavailable = line.issues.includes("UNAVAILABLE");
             const insufficient = line.issues.includes("INSUFFICIENT_STOCK");
-            const limitMessage = !cart.paymentPending && !unavailable
+            const limitMessage = !pending && !cart.paymentPending && !unavailable
               ? stockLimitMessage(line.quantity, line.availableQuantity)
               : null;
             return (
@@ -279,7 +318,20 @@ export function CartView({
                     </p>
                   ) : null}
 
-                  {line.previousUnitPriceRwf !== null ? (
+                  {line.previousUnitPriceRwf !== null && config.pwaCart ? (
+                    <div className="stack-2" lang={lang}>
+                      <p className="label-text u-warning">
+                        <s>{formatRwf(line.previousUnitPriceRwf)}</s> → {formatRwf(line.unitPriceRwf)}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        disabled={pendingLine !== null || cart.paymentPending}
+                        onClick={() => void acceptPrice(line, cart)}
+                      >
+                        {t("Accept new price", "Accepter le nouveau prix")}
+                      </Button>
+                    </div>
+                  ) : line.previousUnitPriceRwf !== null ? (
                     <p className="label-text u-warning">
                       {format(messages.cart.priceChanged, {
                         price: formatRwf(line.unitPriceRwf),
@@ -501,7 +553,10 @@ export function CartView({
 
           <Button
             full
-            disabled={!cart.canCheckout || continuing || pendingLine !== null}
+            disabled={
+              !cart.canCheckout || continuing || pendingLine !== null ||
+              (config.pwaCart && cart.lines.some((l) => l.previousUnitPriceRwf !== null))
+            }
             busy={continuing}
             onClick={() => void continueToCheckout(cart)}
           >

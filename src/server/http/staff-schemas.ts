@@ -297,6 +297,11 @@ export const settingsInput = z.strictObject({
   livePaymentsEnabled: z.boolean(),
   // CC-24: customer order messages (e-mail, or SMS when e-mail is off). Optional on input;
   // when left out, the current value is kept.
+  pwaInstall: z.boolean().optional(),
+  pwaBrowse: z.boolean().optional(),
+  pwaCart: z.boolean().optional(),
+  pwaRecovery: z.boolean().optional(),
+  pwaPush: z.boolean().optional(),
   notificationsEnabled: z.boolean().optional(),
   publicationBlocks: z.array(z.string().max(60)).max(50).optional(),
   parcelLimits: z

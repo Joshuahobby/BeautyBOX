@@ -81,8 +81,10 @@
   color: #24121a;
   text-decoration: none;
 }
-.underline:hover {
-  color: #5c4650;
+@media (hover: hover) and (pointer: fine) {
+  .underline:hover {
+    color: #5c4650;
+  }
 }
 .bodoni {
   font-family: var(--font-editorial), Georgia, serif;
@@ -197,13 +199,20 @@
   text-decoration: none;
   white-space: nowrap;
 }
-.heroCta:hover {
-  color: #fcf6f1;
+@media (hover: hover) and (pointer: fine) {
+  .heroCta:hover {
+    color: #fcf6f1;
+  }
 }
-.heroCamp .heroCta,
-.heroCamp .heroCta:hover {
+.heroCamp .heroCta {
   background: var(--t-accent);
   color: var(--t-accent-fg);
+}
+@media (hover: hover) and (pointer: fine) {
+  .heroCamp .heroCta:hover {
+    background: var(--t-accent);
+    color: var(--t-accent-fg);
+  }
 }
 .heroImg {
   flex: 1 1 280px;
@@ -331,9 +340,11 @@
   color: inherit;
   text-decoration: none;
 }
-.promoT:hover {
-  color: inherit;
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .promoT:hover {
+    color: inherit;
+    text-decoration: underline;
+  }
 }
 .promoPrice {
   display: flex;
@@ -407,8 +418,10 @@
   font-weight: 700;
   text-decoration: none;
 }
-.goldBtn:hover {
-  color: #3d0f25;
+@media (hover: hover) and (pointer: fine) {
+  .goldBtn:hover {
+    color: #3d0f25;
+  }
 }
 .red {
   color: #b8323a;
@@ -427,8 +440,10 @@
   color: #24121a;
   text-decoration: none;
 }
-.cats > a:hover {
-  color: #5c4650;
+@media (hover: hover) and (pointer: fine) {
+  .cats > a:hover {
+    color: #5c4650;
+  }
 }
 .catCircle {
   display: block;
@@ -593,9 +608,11 @@
   color: #24121a;
   text-decoration: none;
 }
-.cardName a:hover {
-  text-decoration: underline;
-  color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  .cardName a:hover {
+    text-decoration: underline;
+    color: #24121a;
+  }
 }
 .sizeRow {
   display: flex;
@@ -666,8 +683,10 @@
   justify-content: center;
   text-decoration: none;
 }
-a.cardBtn:hover {
-  color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  a.cardBtn:hover {
+    color: #24121a;
+  }
 }
 .cardBtnFill {
   border-color: var(--deep);
@@ -1542,15 +1561,19 @@ a.cardBtn:hover {
   background: #24121a;
   color: #ffffff;
 }
-.collMen:hover {
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  .collMen:hover {
+    color: #ffffff;
+  }
 }
 .collPro {
   background: #cdebdc;
   color: #24121a;
 }
-.collPro:hover {
-  color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  .collPro:hover {
+    color: #24121a;
+  }
 }
 .collTile img {
   position: absolute;
@@ -1842,8 +1865,10 @@ a.cardBtn:hover {
   border: 0;
   cursor: pointer;
 }
-.deepLink:hover {
-  color: #fcf6f1;
+@media (hover: hover) and (pointer: fine) {
+  .deepLink:hover {
+    color: #fcf6f1;
+  }
 }
 .localGrid {
   list-style: none;
@@ -1874,8 +1899,10 @@ a.cardBtn:hover {
   color: #24121a;
   text-decoration: none;
 }
-.brandGrid a:hover {
-  color: #5c4650;
+@media (hover: hover) and (pointer: fine) {
+  .brandGrid a:hover {
+    color: #5c4650;
+  }
 }
 .brandName {
   font-family: var(--font-editorial), Georgia, serif;

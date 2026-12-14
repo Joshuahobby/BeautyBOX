@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -16,6 +16,10 @@ import * as products from "@/app/api/v1/catalog/products/route";
 import * as productBySlug from "@/app/api/v1/catalog/products/[slug]/route";
 import * as sessionRoute from "@/app/api/v1/session/route";
 import * as cart from "@/app/api/v1/cart/route";
+import * as cartSync from "@/app/api/v1/cart/sync/route";
+import * as mobileApp from "@/app/api/v1/mobile-app/route";
+import * as mobilePayment from "@/app/api/v1/mobile-app/payment/route";
+import * as alerts from "@/app/api/v1/mobile-app/alerts/route";
 import * as cartBuyNow from "@/app/api/v1/cart/buy-now/route";
 import * as cartLines from "@/app/api/v1/cart/lines/route";
 import * as cartLine from "@/app/api/v1/cart/lines/[variantId]/route";
@@ -1403,6 +1407,67 @@ describe("API contract conformance (v1.1)", () => {
     await call(nezaChat.POST, "POST", "/neza/chat", { cookies, status: 422, body: { ...message("Hello"), unknown: true } });
     await call(nezaEvents.POST, "POST", "/neza/events", { cookies, body: { event: "PERSON_OPEN", locale: "fr" } });
     await call(nezaEvents.POST, "POST", "/neza/events", { cookies, status: 422, body: { event: "CRITERION_EDIT", locale: "fr" } });
+    expectConformance();
+  });
+
+  it("shopper features, cart review, payment recovery and alert consent conform (CC-48)", async () => {
+    const initial = await call(mobileApp.GET, "GET", "/mobile-app");
+    expect(initial.body).toMatchObject({ pwaCart: false, pwaPush: false, pushKey: null });
+    const staff = await staffHeader("ADMIN");
+    const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff });
+    const { version, publicationBlocks: _blocks, ...settings } = current.body;
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff,
+      body: {
+        expectedVersion: version,
+        settings: { ...settings, pwaCart: true, pwaRecovery: true },
+        reason: "Synthetic shopper app contract check",
+      },
+    });
+
+    const { cookies, orderId, attemptId } = await purchase();
+    const record = await db().idempotencyRecord.findFirstOrThrow({
+      where: { resourceId: attemptId, resourceType: "payment_attempt" },
+    });
+    const recovered = await call(mobilePayment.POST, "POST", "/mobile-app/payment", {
+      cookies,
+      body: { digest: record.keyHash },
+    });
+    expect(recovered.body).toEqual({ attemptId, state: "SUCCEEDED" });
+    await call(mobilePayment.POST, "POST", "/mobile-app/payment", {
+      cookies,
+      status: 404,
+      body: { digest: "0".repeat(64) },
+    });
+
+    const empty = await call(cart.GET, "GET", "/cart", { cookies });
+    const line = {
+      cartId: empty.body.id,
+      expectedVersion: empty.body.version,
+      variantId: shop.cleanser.id,
+      quantity: 1,
+      seenPrice: 1,
+    };
+    const review = await call(cartSync.POST, "POST", "/cart/sync", { cookies, body: line });
+    expect(review.body.review).toMatchObject({ reason: "price", price: 15000 });
+    await call(cartSync.POST, "POST", "/cart/sync", {
+      cookies,
+      body: { ...line, seenPrice: 15000 },
+    });
+    await call(cartSync.POST, "POST", "/cart/sync", { cookies, status: 409, body: line });
+
+    const subscription = {
+      endpoint: "https://web.push.apple.com/" + randomUUID(),
+      keys: {
+        auth: randomBytes(16).toString("base64url"),
+        p256dh: createECDH("prime256v1").generateKeys().toString("base64url"),
+      },
+    };
+    const body = { subscription, locale: "fr", orderId };
+    await call(alerts.POST, "POST", "/mobile-app/alerts", { cookies, body, status: 409 });
+    const consent = await call(alerts.PUT, "PUT", "/mobile-app/alerts", { cookies, body });
+    expect(consent.body).toEqual({ enabled: false });
+    await call(alerts.DELETE, "DELETE", "/mobile-app/alerts", { body: subscription });
     expectConformance();
   });
 

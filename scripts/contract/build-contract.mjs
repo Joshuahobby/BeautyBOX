@@ -1050,6 +1050,176 @@ for (const [route, operationId, requestName, summary, reply] of [
 }
 contract.info.version = "1.2.11";
 contract.info.description += "\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.";
+// CC-48. The cart write checks both the exact cart and the last price the shopper saw.
+const mobileKeys = ["pwaInstall", "pwaBrowse", "pwaCart", "pwaRecovery", "pwaPush"];
+const switches = Object.fromEntries(
+  mobileKeys.map((key) => [
+    key,
+    {
+      type: "boolean",
+      description:
+        "Off by default. Omit from staff updates to preserve the current setting.",
+    },
+  ]),
+);
+Object.assign(schemas.Settings.properties, switches);
+const mobileObject = (properties, required = Object.keys(properties)) => ({
+  type: "object",
+  additionalProperties: false,
+  required,
+  properties,
+});
+const mobileId = { type: "string", format: "uuid" };
+const mobileCount = { type: "integer", minimum: 0, maximum: 99 };
+const mobilePrice = { type: "integer", minimum: 0 };
+const mobileSub = mobileObject({
+  endpoint: {
+    type: "string",
+    format: "uri",
+    maxLength: 2048,
+    description: "Approved HTTPS browser push service only.",
+  },
+  keys: mobileObject({
+    auth: { type: "string", pattern: "^[A-Za-z0-9_-]{22}$" },
+    p256dh: { type: "string", pattern: "^[A-Za-z0-9_-]{87}$" },
+  }),
+});
+const mobileOrder = mobileObject({
+  orderId: mobileId,
+  locale: { enum: ["en", "fr"] },
+  subscription: mobileSub,
+});
+const mobileConsent = mobileObject({ enabled: { type: "boolean" } });
+const mobileOperation = (operationId, summary, security, body, response) => ({
+  operationId,
+  summary,
+  security,
+  ...(body
+    ? {
+        requestBody: {
+          required: true,
+          content: { "application/json": { schema: body } },
+        },
+      }
+    : {}),
+  responses: {
+    200: {
+      description: "Current result, never cached",
+      content: { "application/json": { schema: response } },
+    },
+    ...Object.fromEntries(
+      [400, 401, 403, 404, 409, 422, 429, 503].map((code) => [
+        code,
+        {
+          description: "Request unavailable or rejected",
+          content: {
+            "application/json": { schema: { $ref: "#/components/schemas/Error" } },
+          },
+        },
+      ]),
+    ),
+  },
+});
+contract.paths["/mobile-app"] = {
+  get: mobileOperation(
+    "getMobileApp",
+    "Get current shopper features and the public Web Push key",
+    [],
+    null,
+    mobileObject({
+      ...switches,
+      pushKey: { type: ["string", "null"] },
+      mediaBase: { type: "string" },
+    }),
+  ),
+};
+contract.paths["/cart/sync"] = {
+  post: {
+    ...mobileOperation(
+      "syncCartLine",
+      "Apply one exact offline quantity or request review",
+      [{ GuestSession: [] }],
+      mobileObject({
+        cartId: mobileId,
+        variantId: mobileId,
+        expectedVersion: mobilePrice,
+        quantity: mobileCount,
+        seenPrice: mobilePrice,
+      }),
+      mobileObject(
+        {
+          cart: { $ref: "#/components/schemas/Cart" },
+          review: mobileObject(
+            {
+              reason: { enum: ["price", "stock"] },
+              remote: mobileCount,
+              available: mobilePrice,
+              price: mobilePrice,
+            },
+            ["reason", "remote"],
+          ),
+        },
+        ["cart"],
+      ),
+    ),
+    parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
+  },
+};
+contract.paths["/mobile-app/payment"] = {
+  post: mobileOperation(
+    "recoverPayment",
+    "Find a previous request for this guest without initiating payment",
+    [{ GuestSession: [] }],
+    mobileObject(
+      {
+        digest: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        closeIfMissingFor: {
+          ...mobileId,
+          description:
+            "Explicit shopper check only. Seal the missing intent against late submission for this original checkout.",
+        },
+      },
+      ["digest"],
+    ),
+    {
+      oneOf: [
+        mobileObject({
+          attemptId: mobileId,
+          state: { enum: ["CREATED", "PENDING", "SUCCEEDED", "FAILED"] },
+        }),
+        mobileObject({ attemptId: { type: "null" }, state: { const: "NOT_STARTED" } }),
+      ],
+    },
+  ),
+};
+const alertSecurity = [{ GuestSession: [] }, { OrderSession: [] }];
+contract.paths["/mobile-app/alerts"] = {
+  post: mobileOperation(
+    "enableOrderAlerts",
+    "Enable future updates on one device for an authorized order",
+    alertSecurity,
+    mobileOrder,
+    mobileConsent,
+  ),
+  put: mobileOperation(
+    "checkOrderAlerts",
+    "Check this device's consent for an authorized order",
+    alertSecurity,
+    mobileOrder,
+    mobileConsent,
+  ),
+  delete: mobileOperation(
+    "disableOrderAlerts",
+    "Withdraw all order alerts for the supplied browser subscription",
+    [],
+    mobileSub,
+    mobileConsent,
+  ),
+};
+contract.info.version = "1.2.12";
+contract.info.description +=
+  "\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

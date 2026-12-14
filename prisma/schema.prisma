@@ -289,6 +289,7 @@ enum JobType {
   REFUND_SUBMIT
   REFUND_CHECK
   NOTIFICATION_SEND
+  PUSH_SEND
   MEDIA_PUBLIC_SYNC
 
   @@schema("commerce")
@@ -470,6 +471,11 @@ model SettingsVersion {
   checkoutEnabled        Boolean         @map("checkout_enabled")
   livePaymentsEnabled    Boolean         @map("live_payments_enabled")
   notificationsEnabled   Boolean         @map("notifications_enabled")
+  pwaInstall             Boolean         @default(false) @map("pwa_install")
+  pwaBrowse              Boolean         @default(false) @map("pwa_browse")
+  pwaCart                Boolean         @default(false) @map("pwa_cart")
+  pwaRecovery            Boolean         @default(false) @map("pwa_recovery")
+  pwaPush                Boolean         @default(false) @map("pwa_push")
   nezaEnabled            Boolean         @default(false) @map("neza_enabled")
   nezaProfile            String?         @map("neza_profile")
   nezaCurrency           String?         @map("neza_currency")
@@ -877,6 +883,7 @@ model Order {
   orderSessions    OrderSession[]
   operations       Operation[]
   notifications    Notification[]
+  pushEnrollments  PushEnrollment[]
 
   @@index([state, createdAt])
   @@index([paymentState, createdAt])
@@ -1449,5 +1456,37 @@ model BundleItem {
   @@id([bundleId, productId])
   @@index([productId])
   @@map("bundle_items")
+  @@schema("commerce")
+}
+
+model PushEnrollment {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId      String   @map("order_id") @db.Uuid
+  deviceHash   String   @map("device_hash")
+  /// Authenticated ciphertext. Cleared on unsubscribe, revocation, expiry or completion.
+  subscription String?
+  locale       String
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  deliveries   PushDelivery[]
+
+  @@unique([orderId, deviceHash])
+  @@index([deviceHash])
+  @@index([expiresAt])
+  @@map("push_enrollments")
+  @@schema("commerce")
+}
+
+model PushDelivery {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  enrollmentId String   @map("enrollment_id") @db.Uuid
+  event        String
+  state        String   @default("QUEUED")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  enrollment   PushEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+
+  @@unique([enrollmentId, event])
+  @@map("push_deliveries")
   @@schema("commerce")
 }

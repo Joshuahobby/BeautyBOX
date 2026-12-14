@@ -179,8 +179,10 @@
   cursor: pointer;
 }
 
-.placeButton:hover {
-  border-color: var(--color-text);
+@media (hover: hover) and (pointer: fine) {
+  .placeButton:hover {
+    border-color: var(--color-text);
+  }
 }
 
 .sectionHeading {

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AppSettingsLink } from "@/components/pwa/Mobile";
 import { DEPARTMENTS, type Department } from "@/content/marketplace";
 import { beautybox, businessContact } from "@/content/beautybox";
 import { currentKigaliYear, messages } from "@/messages";
@@ -96,6 +97,7 @@ export function SiteFooter({
             <Link href="/help/delivery-returns">Delivery &amp; fees</Link>
             <Link href="/?faq=returns#mk-faq">Returns</Link>
             <Link href="/help">Contact us</Link>
+            <AppSettingsLink />
           </nav>
           <nav aria-label="BeautyBOX" className={styles.footNav}>
             <h2 className={styles.footH2}>BeautyBOX</h2>

@@ -13,6 +13,7 @@
   background: rgba(36, 18, 26, 0.45);
 }
 .panel {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   position: relative;
   width: min(420px, 100%);
   height: 100%;
@@ -44,6 +45,11 @@
   color: #24121a;
   font-size: 22px;
   cursor: pointer;
+}
+.saved > p {
+  margin: 0 20px 10px;
+  color: var(--color-muted);
+  font-size: 0.95rem;
 }
 .empty {
   flex: 1;
@@ -77,6 +83,7 @@
   padding: 4px 20px;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .line {
   display: flex;
@@ -127,9 +134,11 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.lineTitle:hover {
-  text-decoration: underline;
-  color: #24121a;
+@media (hover: hover) and (pointer: fine) {
+  .lineTitle:hover {
+    text-decoration: underline;
+    color: #24121a;
+  }
 }
 .lineDetail {
   font-size: 13px;
@@ -205,8 +214,10 @@
 .remove svg {
   flex-shrink: 0;
 }
-.remove:hover:not(:disabled) {
-  color: #a3241f;
+@media (hover: hover) and (pointer: fine) {
+  .remove:hover:not(:disabled) {
+    color: #a3241f;
+  }
 }
 .remove:disabled {
   opacity: 0.5;
@@ -301,9 +312,11 @@
   text-decoration: none;
   cursor: pointer;
 }
-.primary:hover {
-  color: #fcf6f1;
-  background: #5a1a30;
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover {
+    color: #fcf6f1;
+    background: #5a1a30;
+  }
 }
 .primary:disabled {
   opacity: 0.7;
