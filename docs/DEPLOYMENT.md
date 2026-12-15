@@ -19,6 +19,16 @@ Prepare a fresh isolated staging database with `npm run staging:bootstrap` befor
 2. Run `npm run staging:migrate` or `npm run prod:migrate` read-only. For M0, check that the planned additive migration `20261215000000_phase2_m0_foundation` is present in the release checkout. Stop if any pending migration is unrelated.
 3. Once authorized, run `npm run staging:migrate -- --apply --confirm STAGING` on isolated staging first. Before merging to main, use `npm run prod:migrate -- --apply --confirm PRODUCTION` for the approved production rollout. Each command applies **all** pending migrations, one transaction per migration. Repeat the read-only check. Leave the additive schema in place on rollback.
 
+- **M0 migration window and rollback (`20261215000000_phase2_m0_foundation`):** the single transaction briefly locks live tables (`sellers`, `dispatch_locations`, `products`, `media_uploads`, `orders`, `fulfillments`, and `settings_versions`). Apply it during a quiet window and allow one retry if the `5s` `lock_timeout` fires. Rolling back to the prior Phase 1 build leaves the additive schema in place and safely resets marketplace switches to `false` on the next settings save; re-backfill `orders.primary_seller_id` before M3b drops legacy constraints.
+- **Pre-merge live catalog sanity query (M0):** before merging M0 to `main`, verify read-only that the query below returns `0` so live published catalog items are unaffected by `isSellerSellable()`:
+
+  ```sql
+  SELECT COUNT(*) FROM commerce.products p
+  LEFT JOIN commerce.sellers s ON s.id = p.seller_id
+  WHERE p.publish_state = 'PUBLISHED'
+    AND (s.id IS NULL OR NOT (s.is_active AND NOT s.is_paused AND s.status = 'APPROVED' AND s.type = 'FIRST_PARTY'));
+  ```
+
 For the old live file only, run `npm run hosted:migrate -- --legacy-prod-staging-file` read-only. An authorized apply also requires `--apply --confirm PRODUCTION`. Without the legacy flag the default file targets STAGING. The override still requires production app settings and a PRODUCTION database profile.
 
 ### Vercel settings

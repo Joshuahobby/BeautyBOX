@@ -1,5 +1,32 @@
 # Test evidence
 
+## Phase 2 Milestone 0 (Foundation, Staging Isolation & DR-037 Live Prep) — 15 December 2026
+
+Source `132228f6795d52de871bccd63996124b7a3394d3` (branch `t3/3c2e6746`, covering Milestone 0 Tasks 1–6 on top of `0efede493a5f25ae21b31766b602360b40fc2d6e` plus pre-verification polish commit `132228f`; documentation updates follow in a separate docs-only commit). All checks below ran locally against the isolated PostgreSQL 16 test cluster (`127.0.0.1:55346`, `LOCAL_PG_PORT=55346`, 19 migrations applied including `20261215000000_phase2_m0_foundation`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/SMS/push transports, local media storage, a throwaway in-memory ECDH key pair, and headless Chromium (`chromium_headless_shell-1248`). No hosted database or external provider was contacted.
+
+- `npm run verify` — **PASS (exit 0, 1m 03.88s)**: design tokens (`tokens.css is up to date`), contract v1.2 matches generated additions to the pinned v1.1 baseline, responsive image hashes match all 64 sources and 192 variants, `next typegen && tsc --noEmit` (0 errors), `eslint .` (0 errors, 0 warnings), and `vitest run --project unit` (**55/55 files, 557/557 tests passed** in 7.57 s), including the three M0 unit suites:
+  - `tests/unit/ops-env-safety.test.ts` (54 tests)
+  - `tests/unit/seller-eligibility.test.ts` (101 tests)
+  - `tests/unit/phase2-m0-capabilities-and-promise.test.ts` (5 tests, including compile-time `Record<Capability, true>` exhaustiveness and `src/messages/` + widened time-promise copy scan)
+- `npm run test:integration` — **PASS (exit 0, 4m 17.57s)** after `npm run setup:local` (`19 migrations found in prisma/migrations`, `No pending migrations to apply` on `beautybox_dev` and `beautybox_test`): **36 files passed, 2 files skipped (38 total); 326 tests passed, 8 tests skipped (334 total)** in 256.75 s, including the three M0 integration suites:
+  - `tests/integration/phase2-m0-schema.test.ts` (5 tests)
+  - `tests/integration/phase2-m0-visibility-isolation.test.ts` (4 tests — covering `isSellerSellable()` and product moderation visibility across storefront catalog queries, `availabilityByVariant` in `src/modules/catalog/catalog.ts`, cart, offers, bundles, and `/media/[...key]` + `publication.ts`)
+  - `tests/integration/phase2-m0-fulfillment-compat.test.ts` (3 tests)
+  - Skipped external opt-in files: `tests/integration/pawapay-sandbox.test.ts` (6 skipped) and `tests/integration/storage-supabase.test.ts` (2 skipped).
+- `npm run audit:optional` — **PASS (exit 0, 0.50s)**: read-only preflight (`providerRequests: 0`, `settingsChanged: false`), confirming `storage-supabase.test.ts` (`MISSING_CREDENTIALS`), `pawapay-sandbox.test.ts` (`MISSING_SANDBOX_CONFIGURATION`), Google (`PENDING_BILLING_AND_EXPLICIT_LIVE_CHECK`), SMS (`IMPLEMENTED_OFFLINE_TESTED`, `sendingEnabled: false`, 0 messages sent), and local-only backup/restore drill scope.
+- `npm run test:e2e` — **FAIL (exit 1, 16m 28.61s)** across 31 files / 209 tests after fresh production build (`.next-e2e`): **195 passed, 13 skipped, 1 failed**.
+  - Skipped (13): mode-guarded tests (`tests/e2e/about-story.spec.ts` delivery rings × 2, `tests/e2e/checkout-bands.spec.ts` × 10 requiring `ROUTING_PROVIDER=bands`, `tests/e2e/checkout-payment-isolation.spec.ts` × 1 requiring its isolated payment-signer config).
+  - Failed (1): `tests/e2e/shopper-pwa.spec.ts:717` (`a waiting update is opt-in and an open tab respects rollback without reloading`) timed out after 30 s polling `navigator.serviceWorker.controller?.scriptURL` for `?candidate` (remained `http://localhost:3100/shop-worker.js` while the page showed `Update installed. Reopen BeautyBOX when ready.`).
+  - Targeted re-run `npx playwright test tests/e2e/shopper-pwa.spec.ts` — **FAIL (exit 1, 2m 10.13s)**: **14 passed, 1 failed** (reproducing the same test 14 failure; warm offline launch measured 89, 51, 51 ms). This is a pre-existing Shopper PWA service-worker update-claim issue previously recorded on 14 December 2026 (`6c426c1`, untouched by Milestone 0); all 195 other browser tests (including the other 14 Shopper PWA tests, CSP, axe-core, storefront, cart, checkout, offers, bundles, Neza, and staff flows) passed. Because test 14 failed, `npm run test:e2e` is recorded as **not fully green**.
+
+Not run, and why:
+- Hosted `PRODUCTION` pre-merge read-only product check and `npm run prod:migrate`: `.env.prod.local` and `PRODUCTION_OWNER_DATABASE_URL` are held by the founder and are never run from a development worktree.
+- Isolated `STAGING` Supabase + Vercel project provisioning, `staging` branch setup, and `npm run staging:bootstrap` / `npm run staging:migrate`: operator infrastructure setup not yet provisioned.
+- Live `Staff → Settings` `deliveryPromise` update (`"Same-day delivery in Kigali"`, DR-150): requires an authorized hosted staff session after M0 merges.
+- External opt-in integration tests (`tests/integration/pawapay-sandbox.test.ts` and `tests/integration/storage-supabase.test.ts`) and alternate Playwright routing/payment-isolation configs: external credentials are omitted locally and default `playwright.config.ts` uses `ROUTING_PROVIDER=fake`.
+- Physical Android and iPhone device checks and manual screen-reader verification: no physical phones or simulators are attached in this environment.
+- Remote GitHub Actions CI run on pull requests targeting `main` or `staging`: requires pushing the branch and opening/updating a PR on GitHub.
+
 ## Phase 2 M0 Task 1 review fixes - 15 December 2026
 
 Source `2be4723d4e0fd2f6be0a094e865467073c0aaf37` with local documentation changes. `npm run verify` exited 0. Tokens, contract v1.2, 64 image sources and 192 variants, typecheck, lint and all 397 unit tests in 52 files passed. `Select-String` across AGENTS.md, GLOSSARY.md and docs found no local thread or file links and no obsolete production template references. The four mentions of the reserved production filename warn against it or require rejection. Browser, integration, hosted and remote CI checks were outside this local documentation review. Task 2 still needs to implement and test the environment split.
