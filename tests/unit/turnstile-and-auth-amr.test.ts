@@ -80,7 +80,8 @@ describe("verified session methods", () => {
     await expect(requireStaff(auth("staff", methods))).rejects.toMatchObject({ httpStatus: methods.startsWith("aal1") ? 403 : 401 });
   });
 
-  it("sends recovery plus TOTP to fresh sign-in instead of an aal2 MFA redirect loop", async () => {
+  it("sends recovery sessions to fresh sign-in instead of an aal2 MFA redirect loop", async () => {
+    await expect(resolveStaff(auth("staff", "aal1:recovery"))).resolves.toEqual({ kind: "SIGNED_OUT" });
     await expect(resolveStaff(auth("staff", "aal2:recovery,totp"))).resolves.toEqual({ kind: "SIGNED_OUT" });
     await expect(resolveStaff(auth("staff", "aal1:password"))).resolves.toMatchObject({ kind: "MFA_REQUIRED" });
   });
