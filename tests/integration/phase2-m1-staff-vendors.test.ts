@@ -1,0 +1,712 @@
+import { randomUUID } from "node:crypto";
+import sharp from "sharp";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
+import { kycStorage, mediaStorage, setAdaptersForTests } from "@/adapters/registry";
+import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
+import { currentSettings } from "@/modules/settings/settings";
+import { kycArtifactDigest } from "@/modules/vendors/kyc";
+import { encryptField } from "@/server/crypto";
+import { db } from "@/server/db";
+import { maskPhone } from "@/modules/shared/phone";
+import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
+import * as listRoute from "@/app/api/v1/staff/vendors/route";
+import * as detailRoute from "@/app/api/v1/staff/vendors/[sellerId]/route";
+import * as decisionRoute from "@/app/api/v1/staff/vendors/[sellerId]/decision/route";
+import * as kycRoute from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
+import * as mfaRoute from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
+import * as settingsRoute from "@/app/api/v1/staff/settings/route";
+import { resetDatabase } from "./harness";
+
+// Staff vendor review console (Phase 2 M1, Task 6): queue, detail, decisions, commercial overrides,
+// two-step reset, identity-document reads and the vendor-related settings switches. Everything runs
+// against the real test database through the real route handlers.
+
+type Handler = (request: NextRequest, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
+type Role = "ADMIN" | "OPERATIONS" | "FINANCE" | "SUPPORT";
+type CallOptions = { as?: string; body?: unknown; params?: Record<string, string>; key?: string | null; origin?: boolean };
+
+const origin = () => process.env.APP_ORIGIN!;
+const tokenKey = () => `test-${randomUUID()}`;
+let authAdmin: FakeAuthAdminAdapter;
+
+async function call(handler: unknown, method: string, path: string, opts: CallOptions = {}) {
+  const headers: Record<string, string> = {};
+  if (opts.origin !== false) headers.origin = origin();
+  if (opts.as) headers["x-test-staff"] = opts.as;
+  if (method !== "GET") {
+    headers["content-type"] = "application/json";
+    if (opts.key !== null) headers["idempotency-key"] = opts.key ?? tokenKey();
+  }
+  const response = await (handler as Handler)(
+    new NextRequest(`${origin()}/api/v1${path}`, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) }),
+    { params: Promise.resolve(opts.params ?? {}) },
+  );
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const isJson = (response.headers.get("content-type") ?? "").includes("json");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return { status: response.status, headers: response.headers, bytes, body: (isJson && bytes.length ? JSON.parse(bytes.toString("utf8")) : null) as Record<string, any> };
+}
+
+const staffCache = new Map<Role, string>();
+async function staff(role: Role) {
+  const cached = staffCache.get(role);
+  if (cached) return cached;
+  const authUserId = randomUUID();
+  await db().staffMember.create({ data: { authUserId, email: `${role.toLowerCase()}-${authUserId.slice(0, 6)}@example.test`, displayName: `Test ${role}`, role } });
+  const header = `${authUserId}:aal2`;
+  staffCache.set(role, header);
+  return header;
+}
+
+const PHONE = "+250788123456";
+const TIN = "123456789";
+const PAYOUT = "+250788123457";
+const png = (color: string) => sharp({ create: { width: 400, height: 400, channels: 3, background: color } }).png().toBuffer();
+
+async function seedDoc(sellerId: string, docType: string, status = "REVIEW_READY", pages = 1) {
+  const docId = randomUUID();
+  const prefix = `reviewed/${sellerId}/${docId}`;
+  const buffers: Buffer[] = [];
+  for (let n = 1; n <= pages; n++) {
+    const page = await png(n === 1 ? "teal" : "navy");
+    buffers.push(page);
+    await kycStorage().putReviewedImmutable(`${prefix}/p${n}.png`, page, "image/png");
+  }
+  return db().sellerKycDocument.create({
+    data: {
+      id: docId, sellerId, docType: docType as never, status: status as never, mimeType: "image/png", sizeBytes: buffers[0]!.length,
+      uploadedByAuthUserId: randomUUID(), reviewedStorageKey: prefix, artifactDigestSha256: kycArtifactDigest(buffers), artifactPages: pages,
+    },
+  });
+}
+
+type SeedOptions = {
+  status?: string; entity?: "REGISTERED_BUSINESS" | "INDIVIDUAL" | null; docs?: string[] | null; dispatch?: boolean; agreement?: boolean;
+  payout?: boolean; isPaused?: boolean;
+};
+
+async function seedVendor(over: SeedOptions = {}) {
+  const authUserId = randomUUID();
+  const tag = randomUUID().slice(0, 8);
+  const entity = over.entity === undefined ? "REGISTERED_BUSINESS" : over.entity;
+  const seller = await db().seller.create({
+    data: {
+      name: `Amina Beauty ${tag}`, type: "THIRD_PARTY", status: (over.status ?? "PENDING_APPROVAL") as never, isActive: true, isPaused: over.isPaused ?? false,
+      slug: `amina-${tag}`, neighborhood: "Remera", entityType: entity, bio: "Skincare made in Kigali.",
+      contactEmail: `vendor-${tag}@example.test`, contactPhoneEncrypted: encryptField(PHONE), contactPhoneMasked: maskPhone(PHONE),
+      businessTinEncrypted: entity === "REGISTERED_BUSINESS" ? encryptField(TIN) : null,
+      ...(over.payout === false ? {} : {
+        payoutMethod: "MTN_MOMO_RWA", payoutDestinationEncrypted: encryptField(PAYOUT), payoutDestinationMasked: maskPhone(PAYOUT), payoutAccountHolderName: "Amina Uwase",
+      }),
+      draftDispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 },
+      ...(over.agreement === false ? {} : { agreementVersion: AGREEMENT_VERSION, agreementAcceptedAt: new Date() }),
+      lastSubmittedAt: new Date(), onboardingStep: 4,
+      memberships: { create: { authUserId, email: `owner-${tag}@example.test`, displayName: "Amina", role: "OWNER", mfaState: "VERIFIED_REQUIRED" } },
+    },
+  });
+  if (over.dispatch !== false) {
+    await db().dispatchLocation.create({
+      data: {
+        sellerId: seller.id, label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, isActive: true,
+        approvalState: "PROPOSED", dataOrigin: "VERIFIED", parcelRules: { maxTotalUnits: 20 },
+      },
+    });
+  }
+  const docTypes = over.docs === undefined ? (entity === "INDIVIDUAL" ? ["NATIONAL_ID"] : ["RDB_CERTIFICATE", "TIN_CERTIFICATE"]) : (over.docs ?? []);
+  const docs = [];
+  for (const docType of docTypes) docs.push(await seedDoc(seller.id, docType));
+  return { seller, authUserId, docs };
+}
+
+async function setSettings(patch: Record<string, unknown>) {
+  const settings = await currentSettings();
+  await db().settingsVersion.create({
+    data: {
+      ...settings, id: randomUUID(), version: settings.version + 1, createdAt: new Date(),
+      supportContact: settings.supportContact ?? undefined, reason: "Test settings", ...patch,
+    },
+  });
+}
+
+const decide = (sellerId: string, body: Record<string, unknown>, as?: string, key?: string | null) =>
+  call(decisionRoute.POST, "POST", `/staff/vendors/${sellerId}/decision`, { as, params: { sellerId }, body, key });
+const seller = (id: string) => db().seller.findUniqueOrThrow({ where: { id } });
+const jobs = (type: string) => db().outboxJob.findMany({ where: { type: type as never } });
+const everything = async () => JSON.stringify(await db().auditEvent.findMany());
+
+let firstParty: { id: string };
+
+beforeEach(async () => {
+  await resetDatabase();
+  staffCache.clear();
+  const base = await seedBaseConfiguration();
+  firstParty = base.seller;
+  await createCategory({ slug: "skincare", title: "Skincare" });
+  authAdmin = new FakeAuthAdminAdapter();
+  setAdaptersForTests({ authAdmin });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  setAdaptersForTests({});
+});
+
+describe("queue and detail", () => {
+  it("lets every staff role read the queue, but only third-party shops are listed and ordered oldest submission first", async () => {
+    const older = await seedVendor();
+    await db().seller.update({ where: { id: older.seller.id }, data: { lastSubmittedAt: new Date(Date.now() - 86_400_000) } });
+    const newer = await seedVendor();
+    const approved = await seedVendor({ status: "APPROVED" });
+    for (const role of ["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"] as const) {
+      const list = await call(listRoute.GET, "GET", "/staff/vendors", { as: await staff(role) });
+      expect(list.status).toBe(200);
+      const ids = (list.body.items as { sellerId: string }[]).map((item) => item.sellerId);
+      expect(ids).toContain(older.seller.id);
+      expect(ids).not.toContain(firstParty.id);
+    }
+    const pending = await call(listRoute.GET, "GET", "/staff/vendors?status=PENDING_APPROVAL", { as: await staff("OPERATIONS") });
+    const pendingIds = (pending.body.items as { sellerId: string }[]).map((item) => item.sellerId);
+    expect(pendingIds).toEqual([older.seller.id, newer.seller.id]);
+    expect(pendingIds).not.toContain(approved.seller.id);
+    expect(pending.body.nextCursor).toBeNull();
+    expect(pending.headers.get("cache-control")).toContain("no-store");
+
+    const page = await call(listRoute.GET, "GET", "/staff/vendors?limit=2", { as: await staff("ADMIN") });
+    expect(page.body.items).toHaveLength(2);
+    expect(typeof page.body.nextCursor).toBe("string");
+    const next = await call(listRoute.GET, "GET", `/staff/vendors?limit=2&cursor=${page.body.nextCursor}`, { as: await staff("ADMIN") });
+    expect(next.body.items).toHaveLength(1);
+    expect(next.body.nextCursor).toBeNull();
+
+    const search = await call(listRoute.GET, "GET", `/staff/vendors?q=${encodeURIComponent(older.seller.slug!)}`, { as: await staff("SUPPORT") });
+    expect((search.body.items as unknown[]).length).toBe(1);
+    expect((await call(listRoute.GET, "GET", "/staff/vendors?status=BOGUS", { as: await staff("ADMIN") })).status).toBe(422);
+    expect((await call(listRoute.GET, "GET", "/staff/vendors?limit=0", { as: await staff("ADMIN") })).status).toBe(422);
+    expect((await call(listRoute.GET, "GET", "/staff/vendors")).status).toBe(401);
+  });
+
+  it("pages through every shop exactly once, including shops that never submitted", async () => {
+    const expected: string[] = [];
+    for (let n = 0; n < 4; n++) expected.push((await seedVendor()).seller.id);
+    for (let n = 0; n < 3; n++) {
+      const draft = await seedVendor({ status: "DRAFT" });
+      await db().seller.update({ where: { id: draft.seller.id }, data: { lastSubmittedAt: null } });
+      expected.push(draft.seller.id);
+    }
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let round = 0; round < 10; round++) {
+      const page: Awaited<ReturnType<typeof call>> = await call(listRoute.GET, "GET", `/staff/vendors?limit=2${cursor ? `&cursor=${cursor}` : ""}`, { as: await staff("ADMIN") });
+      seen.push(...(page.body.items as { sellerId: string }[]).map((item) => item.sellerId));
+      cursor = page.body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toHaveLength(7);
+    expect([...seen].sort()).toEqual([...expected].sort());
+  });
+
+  it("returns masked detail, readiness and KYC metadata only to staff who may read identity documents", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    // A file refused when it was uploaded never produced pages, so staff are not shown it.
+    await db().sellerKycDocument.create({
+      data: { sellerId, docType: "PASSPORT", status: "REJECTED", mimeType: "image/png", sizeBytes: 5, uploadedByAuthUserId: randomUUID(), rejectionReason: "Not an image." },
+    });
+    for (const role of ["ADMIN", "OPERATIONS"] as const) {
+      const detail = await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: await staff(role), params: { sellerId } });
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject({
+        sellerId, status: "PENDING_APPROVAL", entityType: "REGISTERED_BUSINESS", contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: "•••••6789",
+        payout: { method: "MTN_MOMO_RWA", destinationMasked: "+250 7•• ••• 457", accountHolderName: "Amina Uwase" },
+        dispatch: { label: "Amina studio" }, agreement: { version: AGREEMENT_VERSION }, canViewKyc: true,
+        readiness: { complete: true, missing: [] }, version: 1,
+      });
+      expect(detail.body.kycDocuments).toHaveLength(2);
+      expect(detail.body.kycDocuments[0]).toMatchObject({ status: "REVIEW_READY", artifactPages: 1, mimeType: "image/png" });
+      expect(detail.body.kycDocuments[0].artifactPath).toBe(`/api/v1/staff/vendors/${sellerId}/kyc/${detail.body.kycDocuments[0].docId}`);
+    }
+    for (const role of ["FINANCE", "SUPPORT"] as const) {
+      const detail = await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: await staff(role), params: { sellerId } });
+      expect(detail.status).toBe(200);
+      expect(detail.body).toMatchObject({ canViewKyc: false, kycDocuments: [] });
+    }
+  });
+
+  it("never returns raw personal data, ciphertext or storage keys", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const outputs = [
+      JSON.stringify((await call(listRoute.GET, "GET", "/staff/vendors", { as: admin })).body),
+      JSON.stringify((await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: admin, params: { sellerId } })).body),
+      JSON.stringify((await call(kycRoute.GET, "GET", `/staff/vendors/${sellerId}/kyc/${vendor.docs[0]!.id}?meta=1`, { as: admin, params: { sellerId, docId: vendor.docs[0]!.id } })).body),
+    ];
+    const approved = await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "Documents match." }, admin);
+    expect(approved.status).toBe(200);
+    outputs.push(JSON.stringify(approved.body), await everything());
+    for (const text of outputs) {
+      expect(text).not.toContain("788123456");
+      expect(text).not.toContain("788123457");
+      expect(text).not.toContain(TIN);
+      expect(text).not.toMatch(/v1\.[A-Za-z0-9_-]{10,}/);
+      expect(text).not.toContain("reviewed/");
+      expect(text).not.toMatch(/Encrypted|StorageKey|artifactDigest/);
+    }
+  });
+
+  it("treats the BeautyBOX seller and malformed identifiers as missing on every endpoint", async () => {
+    const admin = await staff("ADMIN");
+    const id = firstParty.id;
+    const doc = randomUUID();
+    const missing = 404;
+    expect((await call(detailRoute.GET, "GET", `/staff/vendors/${id}`, { as: admin, params: { sellerId: id } })).status).toBe(missing);
+    expect((await call(detailRoute.GET, "GET", "/staff/vendors/not-a-uuid", { as: admin, params: { sellerId: "not-a-uuid" } })).status).toBe(missing);
+    expect((await call(detailRoute.GET, "GET", `/staff/vendors/${randomUUID()}`, { as: admin, params: { sellerId: randomUUID() } })).status).toBe(missing);
+    expect((await decide(id, { expectedVersion: 1, decision: "APPROVE", reason: "x" }, admin)).status).toBe(missing);
+    expect((await decide("not-a-uuid", { expectedVersion: 1, decision: "APPROVE", reason: "x" }, admin)).status).toBe(missing);
+    expect((await call(detailRoute.PATCH, "PATCH", `/staff/vendors/${id}`, { as: admin, params: { sellerId: id }, body: { expectedVersion: 1, reason: "x", trustedAutoPublish: true } })).status).toBe(missing);
+    expect((await call(mfaRoute.POST, "POST", `/staff/vendors/${id}/mfa-reset`, { as: admin, params: { sellerId: id }, body: { reason: "x" } })).status).toBe(missing);
+    expect((await call(kycRoute.GET, "GET", `/staff/vendors/${id}/kyc/${doc}?meta=1`, { as: admin, params: { sellerId: id, docId: doc } })).status).toBe(missing);
+    expect((await call(kycRoute.GET, "GET", `/staff/vendors/${id}/kyc/nope`, { as: admin, params: { sellerId: id, docId: "nope" } })).status).toBe(missing);
+    expect(await db().auditEvent.count({ where: { entityId: id } })).toBe(0);
+  });
+});
+
+describe("decisions", () => {
+  it("approves a complete application, marking documents and the dispatch location, and notifies the owner", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const ops = await staff("OPERATIONS");
+    const key = tokenKey();
+    const approved = await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "  Documents match.  " }, ops, key);
+    expect(approved.status).toBe(200);
+    expect(approved.body).toMatchObject({ sellerId, status: "APPROVED", isPaused: false, version: 2, reviewNote: null });
+    const row = await seller(sellerId);
+    expect(row).toMatchObject({ status: "APPROVED", isPaused: false, pauseReason: null, version: 2, reviewNote: null });
+    expect(row.reviewedByStaffId).not.toBeNull();
+    expect(row.reviewedAt).not.toBeNull();
+    const docs = await db().sellerKycDocument.findMany({ where: { sellerId } });
+    expect(docs.map((doc) => doc.status)).toEqual(["APPROVED", "APPROVED"]);
+    expect(docs.every((doc) => doc.reviewedByStaffId === row.reviewedByStaffId && doc.reviewedAt)).toBe(true);
+    expect((await db().dispatchLocation.findFirstOrThrow({ where: { sellerId } })).approvalState).toBe("APPROVED");
+    const mail = await db().vendorNotification.findMany({ where: { sellerId, eventType: "VENDOR_APPROVED" } });
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.dedupeKey).toBe(`vendor-decision:${sellerId}:2:APPROVED`);
+    expect(mail[0]!.recipientEmail).toMatch(/^owner-/);
+    const audit = await db().auditEvent.findMany({ where: { action: "VENDOR_APPROVED", entityId: sellerId } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ reason: "Documents match.", actorType: "STAFF" });
+    expect(audit[0]!.beforeSummary).toMatchObject({ status: "PENDING_APPROVAL" });
+    expect(audit[0]!.afterSummary).toMatchObject({ status: "APPROVED" });
+
+    // The same request replays without a second effect; the same key for another decision conflicts.
+    const replay = await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "  Documents match.  " }, ops, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toMatchObject({ status: "APPROVED", version: 2 });
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_APPROVED", entityId: sellerId } })).toBe(1);
+    expect(await db().vendorNotification.count({ where: { sellerId, eventType: "VENDOR_APPROVED" } })).toBe(1);
+    const conflict = await decide(sellerId, { expectedVersion: 1, decision: "REJECT", reason: "Different" }, ops, key);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe("IDEMPOTENCY_CONFLICT");
+  });
+
+  it("approves an individual with an identity document and refuses incomplete applications with field errors", async () => {
+    const individual = await seedVendor({ entity: "INDIVIDUAL" });
+    const admin = await staff("ADMIN");
+    expect((await decide(individual.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "ID matches." }, admin)).status).toBe(200);
+
+    const cases: [string, SeedOptions, string][] = [
+      ["a missing TIN certificate", { docs: ["RDB_CERTIFICATE"] }, "documents.TIN_CERTIFICATE"],
+      ["no identity document", { entity: "INDIVIDUAL", docs: [] }, "documents.IDENTITY"],
+      ["no payout details", { payout: false }, "payout"],
+      ["no dispatch location", { dispatch: false }, "dispatch"],
+      ["no agreement", { agreement: false }, "agreement"],
+      ["no entity type", { entity: null }, "entityType"],
+    ];
+    for (const [label, over, field] of cases) {
+      const vendor = await seedVendor(over);
+      const result = await decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "Try" }, admin);
+      expect(result.status, label).toBe(422);
+      expect(result.body.fieldErrors.map((e: { field: string }) => e.field), label).toContain(field);
+      expect(await seller(vendor.seller.id), label).toMatchObject({ status: "PENDING_APPROVAL", version: 1 });
+      expect(await db().vendorNotification.count({ where: { sellerId: vendor.seller.id } }), label).toBe(0);
+    }
+    // A superseded or rejected document does not count as usable evidence.
+    const stale = await seedVendor({ docs: ["RDB_CERTIFICATE"] });
+    await seedDoc(stale.seller.id, "TIN_CERTIFICATE", "REJECTED");
+    expect((await decide(stale.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "Try" }, admin)).status).toBe(422);
+  });
+
+  it("rejects with the reason, keeps the feedback for the vendor and schedules the document purge", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const result = await decide(sellerId, { expectedVersion: 1, decision: "REJECT", reason: "The certificate is unreadable." }, await staff("OPERATIONS"));
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ status: "REJECTED", reviewNote: "The certificate is unreadable.", version: 2 });
+    const docs = await db().sellerKycDocument.findMany({ where: { sellerId } });
+    expect(docs.map((doc) => doc.status)).toEqual(["REJECTED", "REJECTED"]);
+    expect(docs.every((doc) => doc.rejectionReason === "The certificate is unreadable.")).toBe(true);
+    const purge = await jobs("KYC_PURGE");
+    expect(purge.map((job) => job.entityId).sort()).toEqual(vendor.docs.map((doc) => doc.id).sort());
+    expect(purge.every((job) => (job.payload as { reason: string }).reason === "REJECTED")).toBe(true);
+    expect(await db().vendorNotification.count({ where: { sellerId, eventType: "VENDOR_REJECTED" } })).toBe(1);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_REJECTED", entityId: sellerId } })).toBe(1);
+    expect((await seller(sellerId)).status).toBe("REJECTED");
+  });
+
+  it("suspends only an approved shop and resumes only a suspended one", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    expect((await decide(sellerId, { expectedVersion: 1, decision: "RESUME", reason: "Back" }, admin)).status).toBe(409);
+    const suspended = await decide(sellerId, { expectedVersion: 1, decision: "SUSPEND", reason: "Counterfeit complaint." }, admin);
+    expect(suspended.body).toMatchObject({ status: "SUSPENDED", isPaused: true, version: 2 });
+    expect(await seller(sellerId)).toMatchObject({ status: "SUSPENDED", isPaused: true, pauseReason: "Counterfeit complaint." });
+    expect((await decide(sellerId, { expectedVersion: 2, decision: "SUSPEND", reason: "Again" }, admin)).status).toBe(409);
+    expect((await decide(sellerId, { expectedVersion: 2, decision: "APPROVE", reason: "No" }, admin)).status).toBe(409);
+    const resumed = await decide(sellerId, { expectedVersion: 2, decision: "RESUME", reason: "Resolved." }, admin);
+    expect(resumed.body).toMatchObject({ status: "APPROVED", isPaused: false, version: 3 });
+    expect(await seller(sellerId)).toMatchObject({ status: "APPROVED", isPaused: false, pauseReason: null });
+    for (const [type, count] of [["VENDOR_SUSPENDED", 1], ["VENDOR_RESUMED", 1]] as const) {
+      expect(await db().vendorNotification.count({ where: { sellerId, eventType: type } })).toBe(count);
+      expect(await db().auditEvent.count({ where: { action: type, entityId: sellerId } })).toBe(count);
+    }
+    // A pending application cannot be suspended or resumed, and a decided one cannot be decided again.
+    const pending = await seedVendor();
+    expect((await decide(pending.seller.id, { expectedVersion: 1, decision: "SUSPEND", reason: "No" }, admin)).status).toBe(409);
+    const rejected = await seedVendor();
+    await decide(rejected.seller.id, { expectedVersion: 1, decision: "REJECT", reason: "No" }, admin);
+    expect((await decide(rejected.seller.id, { expectedVersion: 2, decision: "APPROVE", reason: "Again" }, admin)).status).toBe(409);
+    expect((await decide(rejected.seller.id, { expectedVersion: 2, decision: "REJECT", reason: "Again" }, admin)).status).toBe(409);
+  });
+
+  it("is version-guarded and validated at the boundary", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const ops = await staff("OPERATIONS");
+    const stale = await decide(sellerId, { expectedVersion: 5, decision: "APPROVE", reason: "Ok" }, ops);
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe("VERSION_CONFLICT");
+    for (const body of [
+      { expectedVersion: 1, decision: "CLOSE", reason: "x" },
+      { expectedVersion: 1, decision: "APPROVE", reason: "   " },
+      { expectedVersion: 1, decision: "APPROVE", reason: "x".repeat(501) },
+      { expectedVersion: 0, decision: "APPROVE", reason: "x" },
+      { expectedVersion: 1, decision: "APPROVE", reason: "x", status: "APPROVED" },
+      { decision: "APPROVE", reason: "x" },
+    ]) expect((await decide(sellerId, body, ops)).status).toBe(422);
+    expect((await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "x" }, ops, null)).status).toBe(400);
+    expect((await call(decisionRoute.POST, "POST", `/staff/vendors/${sellerId}/decision`, {
+      as: ops, params: { sellerId }, origin: false, body: { expectedVersion: 1, decision: "APPROVE", reason: "x" },
+    })).status).toBe(403);
+    expect(await seller(sellerId)).toMatchObject({ status: "PENDING_APPROVAL", version: 1 });
+  });
+
+  it("allows only administrators and operations to decide", async () => {
+    const vendor = await seedVendor();
+    for (const role of ["FINANCE", "SUPPORT"] as const) {
+      const denied = await decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "x" }, await staff(role));
+      expect(denied.status).toBe(403);
+    }
+    expect((await decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "x" })).status).toBe(401);
+    expect(await seller(vendor.seller.id)).toMatchObject({ status: "PENDING_APPROVAL", version: 1 });
+  });
+
+  it("serialises two decisions for the same version so exactly one wins", async () => {
+    const vendor = await seedVendor();
+    const ops = await staff("OPERATIONS");
+    const results = await Promise.all([
+      decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "A" }, ops),
+      decide(vendor.seller.id, { expectedVersion: 1, decision: "REJECT", reason: "B" }, ops),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await seller(vendor.seller.id)).version).toBe(2);
+  });
+});
+
+describe("public photo copies follow seller visibility", () => {
+  async function photoFor(sellerId: string, locationId: string, slug: string) {
+    const { product } = await createProduct({
+      sellerId, locationId, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare", slug, title: slug,
+      variants: [{ sku: `${slug}-sku`, priceRwf: 5000, lots: [] }],
+    });
+    // A real stored photo, so the immediate public-copy sync settles instead of queueing a follow-up job.
+    const storageKey = `products/${randomUUID()}.webp`;
+    await mediaStorage().putPrivate(storageKey, await sharp({ create: { width: 800, height: 800, channels: 3, background: "teal" } }).webp().toBuffer(), "image/webp");
+    const approved = await db().productMedia.create({
+      data: { productId: product.id, storageKey, alt: "front", width: 800, height: 800, reviewState: "APPROVED" },
+    });
+    await db().productMedia.create({
+      data: { productId: product.id, storageKey: `products/${randomUUID()}.webp`, alt: "pending", width: 800, height: 800, reviewState: "PENDING" },
+    });
+    return approved;
+  }
+  const syncKeys = async () => (await jobs("MEDIA_PUBLIC_SYNC")).map((job) => (job.payload as { storageKey: string }).storageKey).sort();
+
+  async function withProduct(status: string) {
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
+    const vendor = await seedVendor({ status });
+    const photo = await photoFor(vendor.seller.id, location.id, `vendor-${randomUUID().slice(0, 6)}`);
+    return { vendor, photo, location };
+  }
+
+  it("queues a sync for each approved photo when approval, suspension and resumption change what shoppers can see", async () => {
+    await setSettings({ marketplaceEnabled: true });
+    const { vendor, photo } = await withProduct("PENDING_APPROVAL");
+    const admin = await staff("ADMIN");
+    const sellerId = vendor.seller.id;
+
+    await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "Ok" }, admin);
+    expect(await syncKeys()).toEqual([photo.storageKey]);
+    await decide(sellerId, { expectedVersion: 2, decision: "SUSPEND", reason: "Complaint" }, admin);
+    expect((await syncKeys()).length).toBe(2);
+    await decide(sellerId, { expectedVersion: 3, decision: "RESUME", reason: "Resolved" }, admin);
+    expect(await syncKeys()).toEqual([photo.storageKey, photo.storageKey, photo.storageKey]);
+  });
+
+  it("does not queue syncs for a rejection, or while third-party shops are not yet visible to shoppers", async () => {
+    const { vendor } = await withProduct("PENDING_APPROVAL");
+    const admin = await staff("ADMIN");
+    await decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "Ok" }, admin);
+    await decide(vendor.seller.id, { expectedVersion: 2, decision: "SUSPEND", reason: "Complaint" }, admin);
+    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+
+    await setSettings({ marketplaceEnabled: true });
+    const second = await withProduct("PENDING_APPROVAL");
+    await decide(second.vendor.seller.id, { expectedVersion: 1, decision: "REJECT", reason: "No" }, admin);
+    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+  });
+
+  it("also queues syncs from the settings switch, for third-party photos only", async () => {
+    const { photo } = await withProduct("APPROVED");
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
+    await photoFor(firstParty.id, location.id, "first-party-photo");
+    const admin = await staff("ADMIN");
+    const current = (await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin })).body;
+    expect(current).toMatchObject({ marketplaceEnabled: false, vendorSignupEnabled: false });
+    const { version: _v, publicationBlocks: _p, ...editable } = current;
+
+    const same = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: current.version, settings: { ...editable, vendorSignupEnabled: true }, reason: "Open sign-up only" },
+    });
+    expect(same.status).toBe(200);
+    expect(same.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
+    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+
+    const flipped = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true }, reason: "Open the marketplace" },
+    });
+    expect(flipped.status).toBe(200);
+    expect(flipped.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
+    expect(await syncKeys()).toEqual([photo.storageKey]);
+
+    // Writing the same value again is not a change.
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: flipped.body.version, settings: { ...editable, marketplaceEnabled: true }, reason: "Unchanged" },
+    });
+    expect(await syncKeys()).toEqual([photo.storageKey]);
+
+    // Closing it queues the same photos again so the public copies can be taken away.
+    const closed = await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin });
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: closed.body.version, settings: { ...editable, marketplaceEnabled: false }, reason: "Close it" },
+    });
+    expect(await syncKeys()).toEqual([photo.storageKey, photo.storageKey]);
+  });
+
+  it("keeps both switches when an older client leaves them out", async () => {
+    const admin = await staff("ADMIN");
+    await setSettings({ marketplaceEnabled: true, vendorSignupEnabled: true });
+    const current = (await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin })).body;
+    const { version: _v, publicationBlocks: _p, marketplaceEnabled: _m, vendorSignupEnabled: _s, ...legacy } = current;
+    const saved = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: current.version, settings: legacy, reason: "Older editor" },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ marketplaceEnabled: true, vendorSignupEnabled: true });
+    const latest = await db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } });
+    expect(latest).toMatchObject({ marketplaceEnabled: true, vendorSignupEnabled: true });
+    expect(latest.sameDayCutoffKigali).toBe("16:30");
+    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+    const bad = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: saved.body.version, settings: { ...legacy, marketplaceEnabled: "yes" }, reason: "Bad" },
+    });
+    expect(bad.status).toBe(422);
+  });
+});
+
+describe("commercial overrides", () => {
+  it("lets only administrators set the commission override and trusted publishing, audited and replayable", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const patch = (body: Record<string, unknown>, as?: string, key?: string) =>
+      call(detailRoute.PATCH, "PATCH", `/staff/vendors/${sellerId}`, { as, params: { sellerId }, body, key });
+    const body = { expectedVersion: 1, reason: "Founding partner terms.", commissionBpsOverride: 800, trustedAutoPublish: true };
+    for (const role of ["OPERATIONS", "FINANCE", "SUPPORT"] as const) expect((await patch(body, await staff(role))).status).toBe(403);
+    expect((await patch(body)).status).toBe(401);
+
+    const admin = await staff("ADMIN");
+    const key = tokenKey();
+    const saved = await patch(body, admin, key);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true, version: 2, status: "APPROVED" });
+    expect(await seller(sellerId)).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true, version: 2 });
+    const audit = await db().auditEvent.findMany({ where: { action: "VENDOR_COMMERCIAL_UPDATED", entityId: sellerId } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.beforeSummary).toMatchObject({ commissionBpsOverride: null, trustedAutoPublish: false });
+    expect(audit[0]!.afterSummary).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true });
+    expect(audit[0]!.reason).toBe("Founding partner terms.");
+
+    expect((await patch(body, admin, key)).body).toMatchObject({ version: 2 });
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_COMMERCIAL_UPDATED", entityId: sellerId } })).toBe(1);
+    expect((await patch({ ...body, commissionBpsOverride: 900 }, admin, key)).status).toBe(409);
+
+    // One field at a time; null returns to the platform rate.
+    const cleared = await patch({ expectedVersion: 2, reason: "Back to standard.", commissionBpsOverride: null }, admin);
+    expect(cleared.body).toMatchObject({ commissionBpsOverride: null, trustedAutoPublish: true, version: 3 });
+    const trust = await patch({ expectedVersion: 3, reason: "Withdrawn.", trustedAutoPublish: false }, admin);
+    expect(trust.body).toMatchObject({ commissionBpsOverride: null, trustedAutoPublish: false, version: 4 });
+  });
+
+  it("validates the range, requires a change and a reason, and honours the version", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const patch = (body: Record<string, unknown>) => call(detailRoute.PATCH, "PATCH", `/staff/vendors/${sellerId}`, { as: admin, params: { sellerId }, body });
+    for (const body of [
+      { expectedVersion: 1, reason: "x", commissionBpsOverride: -1 },
+      { expectedVersion: 1, reason: "x", commissionBpsOverride: 5001 },
+      { expectedVersion: 1, reason: "x", commissionBpsOverride: 12.5 },
+      { expectedVersion: 1, reason: "x" },
+      { expectedVersion: 1, reason: "  ", trustedAutoPublish: true },
+      { expectedVersion: 1, reason: "x", trustedAutoPublish: true, status: "APPROVED" },
+    ]) expect((await patch(body)).status).toBe(422);
+    expect((await patch({ expectedVersion: 1, reason: "Edge", commissionBpsOverride: 0 })).status).toBe(200);
+    expect((await patch({ expectedVersion: 2, reason: "Edge", commissionBpsOverride: 5000 })).status).toBe(200);
+    const stale = await patch({ expectedVersion: 2, reason: "Late", commissionBpsOverride: 100 });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe("VERSION_CONFLICT");
+  });
+});
+
+describe("two-step reset", () => {
+  const reset = (sellerId: string, as?: string, key?: string, body: Record<string, unknown> = { reason: "Lost authenticator." }) =>
+    call(mfaRoute.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { as, params: { sellerId }, body, key });
+
+  it("starts recovery, holds payouts, revokes sessions once and replays the same key without a second reset", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions");
+    for (const role of ["OPERATIONS", "FINANCE", "SUPPORT"] as const) expect((await reset(sellerId, await staff(role))).status).toBe(403);
+    expect((await reset(sellerId)).status).toBe(401);
+    expect(revoke).not.toHaveBeenCalled();
+
+    const admin = await staff("ADMIN");
+    const key = tokenKey();
+    const done = await reset(sellerId, admin, key);
+    expect(done.status).toBe(200);
+    expect(done.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith(vendor.authUserId);
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
+    expect((await seller(sellerId)).payoutHoldActive).toBe(true);
+    expect(await db().vendorNotification.count({ where: { sellerId, eventType: "VENDOR_MFA_RESET" } })).toBe(1);
+
+    const replay = await reset(sellerId, admin, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await db().auditEvent.count({ where: { action: { in: ["VENDOR_MFA_RESET", "VENDOR_MFA_REVOCATION_RETRY"] }, entityType: "SellerMembership" } })).toBe(1);
+    const conflict = await reset(sellerId, admin, key, { reason: "Another reason." });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect((await reset(sellerId, admin, tokenKey(), { reason: "   " })).status).toBe(422);
+    expect((await reset(sellerId, admin, tokenKey(), { reason: "x", extra: 1 })).status).toBe(422);
+  });
+
+  it("keeps a provider failure retryable under the same key and records the key only after revocation succeeds", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockRejectedValueOnce(new Error("provider down"));
+    const key = tokenKey();
+    const failed = await reset(sellerId, admin, key);
+    expect(failed.status).toBe(503);
+    expect(failed.body.code).toBe("PROVIDER_UNAVAILABLE");
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
+    expect(await db().idempotencyRecord.count({ where: { scope: { contains: "vendor-mfa-reset" } } })).toBe(0);
+
+    const retried = await reset(sellerId, admin, key);
+    expect(retried.status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityType: "SellerMembership" } })).toBe(1);
+    expect((await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).credentialEpoch).toBe(2);
+
+    expect((await reset(sellerId, admin, key)).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("identity documents", () => {
+  const readDoc = (sellerId: string, docId: string, query = "", as?: string) =>
+    call(kycRoute.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}${query}`, { as, params: { sellerId, docId } });
+
+  it("serves verified pages with the security headers to administrators and operations only", async () => {
+    const vendor = await seedVendor({ docs: [] });
+    const doc = await seedDoc(vendor.seller.id, "NATIONAL_ID", "REVIEW_READY", 2);
+    const sellerId = vendor.seller.id;
+    for (const role of ["FINANCE", "SUPPORT"] as const) {
+      expect((await readDoc(sellerId, doc.id, "", await staff(role))).status).toBe(403);
+      expect((await readDoc(sellerId, doc.id, "?meta=1", await staff(role))).status).toBe(403);
+    }
+    expect((await readDoc(sellerId, doc.id)).status).toBe(401);
+
+    for (const role of ["ADMIN", "OPERATIONS"] as const) {
+      const first = await readDoc(sellerId, doc.id, "", await staff(role));
+      expect(first.status).toBe(200);
+      expect(first.headers.get("content-type")).toBe("image/png");
+      expect(first.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(first.headers.get("cache-control")).toBe("private, no-store");
+      expect(first.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+      expect(first.headers.get("content-disposition")).toBe("inline");
+      expect(first.headers.get("etag")).toBe(`"${doc.artifactDigestSha256}"`);
+      expect(first.headers.get("x-request-id")).toBeTruthy();
+      expect(Number(first.headers.get("content-length"))).toBe(first.bytes.length);
+      expect((await sharp(first.bytes).metadata()).format).toBe("png");
+    }
+    const second = await readDoc(sellerId, doc.id, "?page=2", await staff("ADMIN"));
+    const firstPage = await readDoc(sellerId, doc.id, "?page=1", await staff("ADMIN"));
+    expect(second.status).toBe(200);
+    expect(second.bytes.equals(firstPage.bytes)).toBe(false);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_VIEWED", entityId: doc.id } })).toBe(4);
+  });
+
+  it("answers metadata as JSON and refuses bad pages, missing documents and unusable states", async () => {
+    const vendor = await seedVendor({ docs: [] });
+    const doc = await seedDoc(vendor.seller.id, "PASSPORT", "REVIEW_READY", 2);
+    const sellerId = vendor.seller.id;
+    const ops = await staff("OPERATIONS");
+    const meta = await readDoc(sellerId, doc.id, "?meta=1", ops);
+    expect(meta.status).toBe(200);
+    expect(meta.body).toEqual({
+      docId: doc.id, sellerId, docType: "PASSPORT", status: "REVIEW_READY", artifactPages: 2, mimeType: "image/png", reviewedAt: null, rejectionReason: null,
+    });
+    expect((await readDoc(sellerId, doc.id, "?meta=true", ops)).status).toBe(200);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_VIEWED" } })).toBe(0);
+
+    for (const page of ["0", "11", "abc", "1.5", "-1"]) expect((await readDoc(sellerId, doc.id, `?page=${page}`, ops)).status, page).toBe(422);
+    expect((await readDoc(sellerId, doc.id, "?page=3", ops)).status).toBe(404);
+    expect((await readDoc(sellerId, randomUUID(), "?meta=1", ops)).status).toBe(404);
+
+    const other = await seedVendor({ docs: [] });
+    expect((await readDoc(other.seller.id, doc.id, "?meta=1", ops)).status).toBe(404);
+    for (const status of ["QUARANTINED", "PURGED"]) {
+      const hidden = await seedDoc(sellerId, "TIN_CERTIFICATE", status);
+      expect((await readDoc(sellerId, hidden.id, "?meta=1", ops)).status, status).toBe(404);
+      expect((await readDoc(sellerId, hidden.id, "", ops)).status, status).toBe(404);
+    }
+    const rejected = await seedDoc(sellerId, "RDB_CERTIFICATE", "REJECTED");
+    expect((await readDoc(sellerId, rejected.id, "?meta=1", ops)).body.status).toBe("REJECTED");
+  });
+});

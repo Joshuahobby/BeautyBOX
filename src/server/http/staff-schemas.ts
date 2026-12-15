@@ -319,6 +319,10 @@ export const settingsInput = z.strictObject({
   nezaProfile: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,62}$/).nullable().optional(),
   nezaCurrency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter currency code").nullable().optional(),
   nezaAllowanceMicros: nonNegative.nullable().optional(),
+  // CC-49: vendor sign-up and the marketplace switch. Each is optional; when left out, the current
+  // value is kept, so an older settings editor never closes or opens either by accident.
+  vendorSignupEnabled: z.boolean().optional(),
+  marketplaceEnabled: z.boolean().optional(),
 });
 
 export const settingsUpdateInput = z.strictObject({
@@ -335,3 +339,43 @@ export const staffDraftPayInput = payRequestInput.extend({ draftKey: z.string().
 
 /** Re-quote an unpaid order's saved pin and basket before another staff prompt. */
 export const staffRequoteInput = z.strictObject({ expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER) });
+
+// ---- Staff vendor review (CC-49) -------------------------------------------------------------
+
+const SELLER_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] as const;
+const staffReason = z.string().trim().min(1).max(500);
+
+export const staffVendorQuery = z.strictObject({
+  status: z.enum(SELLER_STATUSES).optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+export const staffVendorDecisionInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  decision: z.enum(["APPROVE", "REJECT", "SUSPEND", "RESUME"]),
+  reason: staffReason,
+});
+export type StaffVendorDecisionInput = z.infer<typeof staffVendorDecisionInput>;
+
+export const staffVendorCommercialInput = z
+  .strictObject({
+    expectedVersion: safeInt(1),
+    reason: staffReason,
+    commissionBpsOverride: z.number().int().min(0).max(5000).nullable().optional(),
+    trustedAutoPublish: z.boolean().optional(),
+  })
+  .refine((input) => input.commissionBpsOverride !== undefined || input.trustedAutoPublish !== undefined, {
+    message: "Change at least one commercial setting.",
+    path: ["commissionBpsOverride"],
+  });
+export type StaffVendorCommercialInput = z.infer<typeof staffVendorCommercialInput>;
+
+export const staffVendorMfaResetInput = z.strictObject({ reason: staffReason });
+
+/** `meta=1|true` answers JSON; otherwise one verified page image (`page` 1..10, default 1). */
+export const staffVendorKycQuery = z.strictObject({
+  meta: z.enum(["1", "true"]).optional(),
+  page: z.string().regex(/^(?:[1-9]|10)$/).optional(),
+});

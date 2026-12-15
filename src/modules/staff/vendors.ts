@@ -1,0 +1,428 @@
+import "server-only";
+import type { Prisma, Seller, SellerKycDocument, SellerStatus } from "@/generated/prisma/client";
+import { audit } from "@/modules/audit/audit";
+import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
+import { isSellerSellable } from "@/modules/inventory/eligibility";
+import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publication";
+import { currentSettings } from "@/modules/settings/settings";
+import { now } from "@/modules/shared/clock";
+import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
+import { can } from "@/modules/staff/capabilities";
+import type { StaffIdentity } from "@/modules/staff/identity";
+import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
+import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
+import { resetVendorMfaByAdmin } from "@/modules/vendors/mfa";
+import { enqueueVendorNotification } from "@/modules/vendors/notifications";
+import { decryptField, sha256Hex } from "@/server/crypto";
+import { db, transaction, type Tx } from "@/server/db";
+import type { StaffVendorCommercialInput, StaffVendorDecisionInput } from "@/server/http/staff-schemas";
+import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
+import { logEvent } from "@/server/log";
+
+// Staff review of vendor applications and shops (Phase 2 M1, CC-49). Everything here is limited to
+// third-party shops: the BeautyBOX seller, a malformed id and an unknown id all look like a missing
+// item (404). Phone, TIN, payout number and storage keys are never returned or audited; only masked
+// forms leave this module. Identity documents are described and read only for staff who may read them.
+
+const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+const last4 = (digits: string) => "•••••" + digits.slice(-4);
+const SYNC_NOW_LIMIT = 50;
+const REVIEWABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED", "REJECTED"] as const;
+const USABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED"] as const;
+/** Every reviewed page is served as a PNG, whatever the vendor uploaded. */
+const PAGE_MIME_TYPE = "image/png";
+
+export type StaffVendorQuery = { status?: SellerStatus; q?: string; cursor?: string | null; limit?: number };
+
+function summaryOf(seller: Seller) {
+  return {
+    sellerId: seller.id,
+    shopName: seller.name,
+    slug: seller.slug,
+    status: seller.status,
+    isPaused: seller.isPaused,
+    entityType: seller.entityType,
+    neighborhood: seller.neighborhood,
+    contactEmail: seller.contactEmail,
+    onboardingStep: seller.onboardingStep,
+    resubmitCount: seller.resubmitCount,
+    lastSubmittedAt: seller.lastSubmittedAt?.toISOString() ?? null,
+    reviewedAt: seller.reviewedAt?.toISOString() ?? null,
+    commissionBpsOverride: seller.commissionBpsOverride,
+    trustedAutoPublish: seller.trustedAutoPublish,
+    payoutHoldActive: seller.payoutHoldActive,
+    version: seller.version,
+    createdAt: seller.createdAt.toISOString(),
+  };
+}
+
+export async function listStaffVendors(staff: StaffIdentity, query: StaffVendorQuery) {
+  if (!can(staff.role, "vendors.read")) throw new DomainError("FORBIDDEN", "Your role cannot view vendors.");
+  const limit = Math.min(Math.max(query.limit ?? 25, 1), 50);
+  const term = query.q?.trim();
+  const where: Prisma.SellerWhereInput = {
+    type: "THIRD_PARTY",
+    ...(query.status ? { status: query.status } : {}),
+    ...(term
+      ? {
+          OR: [
+            { name: { contains: term, mode: "insensitive" } },
+            { slug: { contains: term, mode: "insensitive" } },
+            { contactEmail: { contains: term, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+  const rows = await db().seller.findMany({
+    where,
+    // Longest-waiting application first; shops that never submitted come last.
+    orderBy: [{ lastSubmittedAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }, { id: "asc" }],
+    take: limit + 1,
+    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+  });
+  return { items: rows.slice(0, limit).map(summaryOf), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
+}
+
+// ---- Detail ------------------------------------------------------------------------------------
+
+type Dispatch = { label: string; addressText: string; lat: number; lng: number };
+
+function asDispatch(value: Prisma.JsonValue | null): Dispatch | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { label, addressText, lat, lng } = value as Record<string, unknown>;
+  if (typeof label !== "string" || typeof addressText !== "string" || typeof lat !== "number" || typeof lng !== "number") return null;
+  return { label, addressText, lat, lng };
+}
+
+/** What an approval needs. Checked again inside the decision transaction. */
+function approvalGaps(seller: Seller, documents: Pick<SellerKycDocument, "docType" | "status">[], hasLocation: boolean) {
+  const missing: string[] = [];
+  if (!seller.slug) missing.push("slug");
+  if (!seller.neighborhood) missing.push("neighborhood");
+  if (!seller.entityType) missing.push("entityType");
+  if (!seller.contactPhoneEncrypted) missing.push("contactPhone");
+  if (!asDispatch(seller.draftDispatch) || !hasLocation) missing.push("dispatch");
+  if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutAccountHolderName) missing.push("payout");
+  const usable = new Set(
+    documents.filter((doc) => (USABLE_DOCUMENTS as readonly string[]).includes(doc.status)).map((doc) => doc.docType),
+  );
+  if (seller.entityType === "REGISTERED_BUSINESS") {
+    if (!seller.businessTinEncrypted) missing.push("businessTin");
+    for (const docType of ["RDB_CERTIFICATE", "TIN_CERTIFICATE"] as const) if (!usable.has(docType)) missing.push("documents." + docType);
+  } else if (seller.entityType === "INDIVIDUAL") {
+    if (!usable.has("NATIONAL_ID") && !usable.has("PASSPORT")) missing.push("documents.IDENTITY");
+  }
+  if (seller.agreementVersion !== AGREEMENT_VERSION || !seller.agreementAcceptedAt) missing.push("agreement");
+  return missing;
+}
+
+const rank = (status: string) => (status === "APPROVED" ? 0 : status === "REVIEW_READY" ? 1 : 2);
+
+/** One entry per document type: a usable file beats a newer rejected one. */
+function currentDocuments(rows: SellerKycDocument[]): SellerKycDocument[] {
+  const best = new Map<string, SellerKycDocument>();
+  for (const row of [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
+    const held = best.get(row.docType);
+    if (!held || rank(row.status) < rank(held.status)) best.set(row.docType, row);
+  }
+  return [...best.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+async function findThirdParty(sellerId: string): Promise<Seller> {
+  const seller = isUuid(sellerId) ? await db().seller.findFirst({ where: { id: sellerId, type: "THIRD_PARTY" } }) : null;
+  if (!seller) throw notFound();
+  return seller;
+}
+
+export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: string) {
+  if (!can(staff.role, "vendors.read")) throw new DomainError("FORBIDDEN", "Your role cannot view vendors.");
+  const seller = await findThirdParty(sellerId);
+  const canViewKyc = can(staff.role, "vendors.readKyc");
+  const documents = await db().sellerKycDocument.findMany({
+    // Only documents staff can actually open. A file refused at upload never produced pages.
+    where: { sellerId: seller.id, status: { in: [...REVIEWABLE_DOCUMENTS] }, reviewedStorageKey: { not: null }, artifactPages: { not: null } },
+    orderBy: { createdAt: "asc" },
+  });
+  const hasLocation = (await db().dispatchLocation.count({ where: { sellerId: seller.id, isActive: true } })) > 0;
+  const missing = approvalGaps(seller, documents, hasLocation);
+  const payoutReady = seller.payoutMethod && seller.payoutDestinationMasked && seller.payoutAccountHolderName;
+  return {
+    ...summaryOf(seller),
+    bio: seller.bio,
+    pauseReason: seller.pauseReason,
+    reviewNote: seller.reviewNote,
+    contactPhoneMasked: seller.contactPhoneMasked,
+    businessTinMasked: seller.businessTinEncrypted ? last4(decryptField(seller.businessTinEncrypted)) : null,
+    payout: payoutReady
+      ? { method: seller.payoutMethod!, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
+      : null,
+    dispatch: asDispatch(seller.draftDispatch),
+    agreement:
+      seller.agreementVersion && seller.agreementAcceptedAt
+        ? { version: seller.agreementVersion, acceptedAt: seller.agreementAcceptedAt.toISOString() }
+        : null,
+    readiness: { complete: missing.length === 0, missing },
+    canViewKyc,
+    kycDocuments: canViewKyc
+      ? currentDocuments(documents).map((doc) => ({
+          docId: doc.id,
+          docType: doc.docType,
+          status: doc.status,
+          artifactPages: doc.artifactPages!,
+          mimeType: PAGE_MIME_TYPE,
+          reviewedAt: doc.reviewedAt?.toISOString() ?? null,
+          rejectionReason: doc.status === "REJECTED" ? doc.rejectionReason : null,
+          artifactPath: `/api/v1/staff/vendors/${seller.id}/kyc/${doc.id}`,
+        }))
+      : [],
+  };
+}
+
+export type StaffVendorDetail = Awaited<ReturnType<typeof getStaffVendorDetail>>;
+
+// ---- Decisions ---------------------------------------------------------------------------------
+
+async function lockThirdParty(tx: Tx, sellerId: string): Promise<Seller> {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM commerce.sellers WHERE id = ${sellerId}::uuid AND type = 'THIRD_PARTY' FOR UPDATE`;
+  if (locked.length === 0) throw notFound();
+  return tx.seller.findUniqueOrThrow({ where: { id: sellerId } });
+}
+
+async function noticeAddress(tx: Tx, seller: Seller): Promise<string | null> {
+  const owner = await tx.sellerMembership.findFirst({
+    where: { sellerId: seller.id, role: "OWNER", isActive: true }, select: { email: true }, orderBy: { createdAt: "asc" },
+  });
+  return owner?.email ?? seller.contactEmail;
+}
+
+/** Queues a public-copy check for every approved photo of a shop whose visibility just changed. */
+async function queuePhotoSync(tx: Tx, sellerId: string): Promise<string[]> {
+  const photos = await tx.productMedia.findMany({
+    where: { reviewState: "APPROVED", product: { sellerId, publishState: { not: "ARCHIVED" } } },
+    select: { id: true, storageKey: true },
+    orderBy: { id: "asc" },
+  });
+  for (const photo of photos) await enqueuePublicSync(tx, photo.id, photo.storageKey);
+  return photos.map((photo) => photo.storageKey);
+}
+
+/** Right after the commit, like every other public-copy change; the queued jobs finish whatever this does not. */
+async function syncAfterCommit(storageKeys: string[]) {
+  try {
+    await syncPublicCopiesNow(storageKeys.slice(0, SYNC_NOW_LIMIT));
+  } catch {
+    logEvent("warn", "vendor_public_sync_failed", {});
+  }
+}
+
+const NOTICE = { APPROVE: "VENDOR_APPROVED", REJECT: "VENDOR_REJECTED", SUSPEND: "VENDOR_SUSPENDED", RESUME: "VENDOR_RESUMED" } as const;
+const NOTICE_SUFFIX = { APPROVE: "APPROVED", REJECT: "REJECTED", SUSPEND: "SUSPENDED", RESUME: "RESUMED" } as const;
+const FROM_STATUS = { APPROVE: "PENDING_APPROVAL", REJECT: "PENDING_APPROVAL", SUSPEND: "APPROVED", RESUME: "SUSPENDED" } as const;
+
+const notAllowed = () => new DomainError("ACTION_NOT_ALLOWED", "This decision is not available for a shop in its current state.");
+
+export async function applyVendorDecision(
+  staff: StaffIdentity,
+  sellerId: string,
+  input: StaffVendorDecisionInput,
+  idempotencyKey: string,
+  requestId: string | null,
+): Promise<StaffVendorDetail> {
+  if (!can(staff.role, "vendors.approve")) throw new DomainError("FORBIDDEN", "Your role cannot decide vendor applications.");
+  if (!isUuid(sellerId)) throw notFound();
+  const reason = input.reason.trim();
+  if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the decision.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  let syncKeys: string[] = [];
+  await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:vendor-decision:${sellerId}`,
+      key: idempotencyKey,
+      requestHash: requestHash("staffVendorDecision", { sellerId, ...input }),
+    });
+    if (claim.kind === "REPLAY") return;
+    const seller = await lockThirdParty(tx, sellerId);
+    if (seller.version !== input.expectedVersion) {
+      throw new DomainError("VERSION_CONFLICT", "This shop changed since you opened it. Reload to see the current state.");
+    }
+    if (seller.status !== FROM_STATUS[input.decision]) throw notAllowed();
+
+    const at = now();
+    const settings = await currentSettings(tx);
+    const review = { reviewedByStaffId: staff.staffId, reviewedAt: at };
+    let data: Prisma.SellerUncheckedUpdateInput;
+    let documentCount = 0;
+
+    if (input.decision === "APPROVE") {
+      // Re-checked here, so evidence that changed after the screen loaded cannot be approved.
+      const documents = await tx.sellerKycDocument.findMany({ where: { sellerId, status: { in: [...USABLE_DOCUMENTS] } } });
+      const location = await tx.dispatchLocation.count({ where: { sellerId, isActive: true } });
+      const missing = approvalGaps(seller, documents, location > 0);
+      if (missing.length > 0) {
+        const fieldErrors: FieldError[] = missing.map((field) => ({
+          field,
+          message: field.startsWith("documents.") ? "A usable document is required." : "This is required before approval.",
+        }));
+        throw new DomainError("VALIDATION_ERROR", "This application is not complete enough to approve.", { fieldErrors });
+      }
+      const approved = await tx.sellerKycDocument.updateMany({
+        where: { sellerId, status: "REVIEW_READY" }, data: { status: "APPROVED", ...review },
+      });
+      documentCount = approved.count;
+      await tx.dispatchLocation.updateMany({
+        where: { sellerId, isActive: true },
+        data: { approvalState: "APPROVED", dataOrigin: "VERIFIED", version: { increment: 1 } },
+      });
+      data = { status: "APPROVED", isPaused: false, pauseReason: null, reviewNote: null, ...review };
+    } else if (input.decision === "REJECT") {
+      const pending = await tx.sellerKycDocument.findMany({ where: { sellerId, status: "REVIEW_READY" }, select: { id: true } });
+      for (const { id } of pending) {
+        await tx.sellerKycDocument.update({ where: { id }, data: { status: "REJECTED", rejectionReason: reason, ...review } });
+        await enqueueKycPurge(tx, { docId: id, reason: "REJECTED" });
+      }
+      documentCount = pending.length;
+      data = { status: "REJECTED", reviewNote: reason, ...review };
+    } else if (input.decision === "SUSPEND") {
+      data = { status: "SUSPENDED", isPaused: true, pauseReason: reason, ...review };
+    } else {
+      data = { status: "APPROVED", isPaused: false, pauseReason: null, ...review };
+    }
+
+    const nextVersion = seller.version + 1;
+    const updated = await tx.seller.update({ where: { id: sellerId }, data: { ...data, version: { increment: 1 } } });
+    // Shoppers see a shop's photos only while the shop is sellable (and the marketplace is open).
+    if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) syncKeys = await queuePhotoSync(tx, sellerId);
+
+    await audit(tx, {
+      actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: NOTICE[input.decision],
+      before: { status: seller.status, isPaused: seller.isPaused, version: seller.version },
+      after: { status: updated.status, isPaused: updated.isPaused, version: nextVersion, documents: documentCount },
+      reason, requestId,
+    });
+    const recipient = await noticeAddress(tx, seller);
+    if (recipient) {
+      await enqueueVendorNotification(tx, {
+        sellerId, recipientEmail: recipient, eventType: NOTICE[input.decision],
+        dedupeKey: `vendor-decision:${sellerId}:${nextVersion}:${NOTICE_SUFFIX[input.decision]}`,
+      });
+    }
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+  });
+  await syncAfterCommit(syncKeys);
+  return getStaffVendorDetail(staff, sellerId);
+}
+
+// ---- Commercial overrides ----------------------------------------------------------------------
+
+export async function updateVendorCommercial(
+  staff: StaffIdentity,
+  sellerId: string,
+  input: StaffVendorCommercialInput,
+  idempotencyKey: string,
+  requestId: string | null,
+): Promise<StaffVendorDetail> {
+  if (!can(staff.role, "vendors.configureCommercial")) throw new DomainError("FORBIDDEN", "Only an administrator can change commercial terms.");
+  if (!isUuid(sellerId)) throw notFound();
+  const reason = input.reason.trim();
+  if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the change.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  if (input.commissionBpsOverride === undefined && input.trustedAutoPublish === undefined) {
+    throw new DomainError("VALIDATION_ERROR", "Change at least one commercial setting.", {
+      fieldErrors: [{ field: "commissionBpsOverride", message: "Change at least one commercial setting." }],
+    });
+  }
+  await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:vendor-commercial:${sellerId}`,
+      key: idempotencyKey,
+      requestHash: requestHash("staffVendorCommercial", { sellerId, ...input }),
+    });
+    if (claim.kind === "REPLAY") return;
+    const seller = await lockThirdParty(tx, sellerId);
+    if (seller.version !== input.expectedVersion) {
+      throw new DomainError("VERSION_CONFLICT", "This shop changed since you opened it. Reload to see the current state.");
+    }
+    const next = {
+      commissionBpsOverride: input.commissionBpsOverride === undefined ? seller.commissionBpsOverride : input.commissionBpsOverride,
+      trustedAutoPublish: input.trustedAutoPublish ?? seller.trustedAutoPublish,
+    };
+    await tx.seller.update({ where: { id: sellerId }, data: { ...next, version: { increment: 1 } } });
+    await audit(tx, {
+      actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: "VENDOR_COMMERCIAL_UPDATED",
+      before: { commissionBpsOverride: seller.commissionBpsOverride, trustedAutoPublish: seller.trustedAutoPublish, version: seller.version },
+      after: { ...next, version: seller.version + 1 },
+      reason, requestId,
+    });
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+  });
+  return getStaffVendorDetail(staff, sellerId);
+}
+
+// ---- Two-step verification reset ---------------------------------------------------------------
+
+/**
+ * Admin reset of a vendor's two-step verification. The database step commits first and the provider
+ * is asked to revoke afterwards, so a provider failure leaves the account blocked and retryable. The
+ * idempotency record is therefore written only after the revocation succeeded: a failed attempt can be
+ * retried under the same key, and a finished one is replayed without a second reset.
+ */
+export async function resetVendorMfa(
+  staff: StaffIdentity,
+  sellerId: string,
+  input: { reason: string },
+  idempotencyKey: string,
+  requestId: string,
+) {
+  if (!can(staff.role, "staff.manage")) throw new DomainError("FORBIDDEN", "Only admins can reset two-step verification.");
+  if (!isUuid(sellerId)) throw notFound();
+  const reason = input.reason.trim();
+  if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the reset.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  const scope = `staff:${staff.staffId}:vendor-mfa-reset:${sellerId}`;
+  const hash = requestHash("staffVendorMfaReset", { sellerId, reason });
+  const result = { sellerId, mfaState: "RECOVERY_PENDING" as const };
+
+  const prior = await db().idempotencyRecord.findUnique({ where: { scope_keyHash: { scope, keyHash: sha256Hex(idempotencyKey) } } });
+  if (prior) {
+    if (prior.requestHash !== hash) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key was already used for a different request.");
+    if (prior.responseStatus == null) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+    return result;
+  }
+  await resetVendorMfaByAdmin(staff, sellerId, { requestId, reason });
+  await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
+    if (claim.kind === "NEW") {
+      await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+    }
+  });
+  return result;
+}
+
+// ---- Identity documents ------------------------------------------------------------------------
+
+async function assertKycReader(staff: StaffIdentity, sellerId: string, docId: string) {
+  if (!can(staff.role, "vendors.readKyc")) throw new DomainError("FORBIDDEN", "Your role does not allow viewing identity documents.");
+  if (!isUuid(sellerId) || !isUuid(docId)) throw notFound();
+  await findThirdParty(sellerId);
+}
+
+/** Describes one reviewable document. Not a view of the document itself, so nothing is audited. */
+export async function getStaffVendorKycMeta(staff: StaffIdentity, sellerId: string, docId: string) {
+  await assertKycReader(staff, sellerId, docId);
+  const doc = await db().sellerKycDocument.findFirst({ where: { id: docId, sellerId } });
+  if (!doc?.reviewedStorageKey || !doc.artifactPages || doc.status === "QUARANTINED" || doc.status === "PURGED") throw notFound();
+  return {
+    docId: doc.id,
+    sellerId: doc.sellerId,
+    docType: doc.docType,
+    status: doc.status,
+    artifactPages: doc.artifactPages,
+    mimeType: PAGE_MIME_TYPE,
+    reviewedAt: doc.reviewedAt?.toISOString() ?? null,
+    rejectionReason: doc.status === "REJECTED" ? doc.rejectionReason : null,
+  };
+}
+
+/** One verified page, re-hashed on every read and audited as a view. */
+export async function readStaffVendorKycPage(staff: StaffIdentity, sellerId: string, docId: string, page: number) {
+  await assertKycReader(staff, sellerId, docId);
+  return readReviewedKycArtifact(staff, sellerId, docId, page);
+}

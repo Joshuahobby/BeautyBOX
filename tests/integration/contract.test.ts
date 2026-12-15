@@ -86,6 +86,11 @@ import * as launchListRoute from "@/app/api/v1/launch-list/route";
 import * as siteAccessRoute from "@/app/api/v1/site-access/route";
 import * as nezaChat from "@/app/api/v1/neza/chat/route";
 import * as nezaEvents from "@/app/api/v1/neza/events/route";
+import * as staffVendors from "@/app/api/v1/staff/vendors/route";
+import * as staffVendor from "@/app/api/v1/staff/vendors/[sellerId]/route";
+import * as staffVendorDecision from "@/app/api/v1/staff/vendors/[sellerId]/decision/route";
+import * as staffVendorKyc from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
+import * as staffVendorMfa from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
 import * as vendorSignup from "@/app/api/v1/vendor/signup/route";
 import * as vendorOnboarding from "@/app/api/v1/vendor/onboarding/route";
 import * as vendorSubmit from "@/app/api/v1/vendor/onboarding/submit/route";
@@ -1616,6 +1621,65 @@ describe("API contract conformance (v1.1)", () => {
       },
     });
     expect(submitted.body).toMatchObject({ status: "PENDING_APPROVAL", resubmitCount: 0 });
+
+    // Staff review of the same application (CC-49, staff side).
+    const sellerId = member.sellerId;
+    const [admin, ops, finance] = [await staffHeader("ADMIN"), await staffHeader("OPERATIONS"), await staffHeader("FINANCE")];
+    await call(staffVendors.GET, "GET", "/staff/vendors", { status: 401 });
+    const queue = await call(staffVendors.GET, "GET", "/staff/vendors?status=PENDING_APPROVAL&limit=10", { staff: finance });
+    expect((queue.body.items as { sellerId: string }[]).map((item) => item.sellerId)).toEqual([sellerId]);
+    await call(staffVendors.GET, "GET", "/staff/vendors?status=BOGUS", { staff: finance, status: 422 });
+    const blind = await call(staffVendor.GET, "GET", `/staff/vendors/${sellerId}`, { staff: finance, params: { sellerId } });
+    expect(blind.body).toMatchObject({ canViewKyc: false, kycDocuments: [], status: "PENDING_APPROVAL" });
+    const detail = await call(staffVendor.GET, "GET", `/staff/vendors/${sellerId}`, { staff: ops, params: { sellerId } });
+    expect(detail.body).toMatchObject({ canViewKyc: true, readiness: { complete: true, missing: [] }, businessTinMasked: "•••••6789" });
+    expect(JSON.stringify(detail.body)).not.toMatch(/788123456|123456789|788123457|v1\./);
+    const docId = (detail.body.kycDocuments as { docId: string }[])[0]!.docId;
+    await call(staffVendor.GET, "GET", `/staff/vendors/${shop.seller.id}`, { staff: ops, status: 404, params: { sellerId: shop.seller.id } });
+
+    const meta = await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}?meta=1`, { staff: ops, params: { sellerId, docId } });
+    expect(meta.body).toMatchObject({ docId, sellerId, status: "REVIEW_READY", artifactPages: 1 });
+    await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}?meta=1`, { staff: finance, status: 403, params: { sellerId, docId } });
+    await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${randomUUID()}?meta=1`, { staff: ops, status: 404, params: { sellerId, docId: randomUUID() } });
+    const imageResponse = await (staffVendorKyc.GET as unknown as Handler)(
+      new NextRequest(`${origin()}/api/v1/staff/vendors/${sellerId}/kyc/${docId}`, { headers: { "x-test-staff": ops } }),
+      { params: Promise.resolve({ sellerId, docId }) },
+    );
+    expect(imageResponse.status).toBe(200);
+    expect(imageResponse.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await imageResponse.arrayBuffer()).subarray(1, 4).toString("latin1")).toBe("PNG");
+    const imageContent = contract.paths["/staff/vendors/{sellerId}/kyc/{docId}"]!.get!.responses["200"]!.content!;
+    expect(Object.keys(imageContent).sort()).toEqual(["application/json", "image/png"]);
+
+    await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: ops, status: 403, params: { sellerId }, body: { expectedVersion: 5, reason: "No", trustedAutoPublish: true },
+    });
+    await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: admin, status: 422, params: { sellerId }, body: { expectedVersion: 5, reason: "None" },
+    });
+    const commercial = await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: admin, params: { sellerId }, body: { expectedVersion: detail.body.version, reason: "Founding partner.", commissionBpsOverride: 800, trustedAutoPublish: true },
+    });
+    expect(commercial.body).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true });
+    const decisionBody = { expectedVersion: commercial.body.version, decision: "APPROVE", reason: "Documents match." };
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: finance, status: 403, params: { sellerId }, body: decisionBody });
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, status: 409, params: { sellerId }, body: { ...decisionBody, expectedVersion: 99 } });
+    const approved = await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, params: { sellerId }, body: decisionBody });
+    expect(approved.body).toMatchObject({ status: "APPROVED", kycDocuments: [{ status: "APPROVED" }, { status: "APPROVED" }] });
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, status: 409, params: { sellerId }, body: { ...decisionBody, expectedVersion: approved.body.version } });
+    const suspended = await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, {
+      staff: admin, params: { sellerId }, body: { expectedVersion: approved.body.version, decision: "SUSPEND", reason: "Complaint." },
+    });
+    expect(suspended.body).toMatchObject({ status: "SUSPENDED", isPaused: true });
+
+    await call(staffVendorMfa.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { staff: ops, status: 403, params: { sellerId }, body: { reason: "No" } });
+    const reset = await call(staffVendorMfa.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { staff: admin, params: { sellerId }, body: { reason: "Lost authenticator." } });
+    expect(reset.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
+    await call(staffVendorMfa.POST, "POST", `/staff/vendors/${shop.seller.id}/mfa-reset`, { staff: admin, status: 404, params: { sellerId: shop.seller.id }, body: { reason: "No" } });
+
+    // The two vendor switches are part of the staff settings contract.
+    const settingsView = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    expect(settingsView.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
     expectConformance();
   });
 
