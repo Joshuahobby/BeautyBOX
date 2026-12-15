@@ -10,8 +10,7 @@ import {
 } from "@/server/site-gate";
 
 // Per-request Content-Security-Policy with a nonce for framework scripts and styles, plus
-// Supabase staff-session refresh on /staff pages. No third-party scripts are loaded in
-// Phase 1 (no analytics SDK, ADR-08); maps add their origins in I12.
+// Supabase session refresh on auth surfaces. Only vendor pages may load Turnstile.
 //
 // Styles (DR-039): production allows only same-origin stylesheets and <style> elements
 // carrying this response's nonce. There is no 'unsafe-inline', so style="" attributes in
@@ -100,7 +99,9 @@ export async function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const dev = process.env.NODE_ENV === "development";
   const https = request.nextUrl.protocol === "https:";
-  const staffPage = request.nextUrl.pathname.startsWith("/staff");
+  const turnstileSurface = /^\/(sell|vendor)(?:\/|$)/.test(request.nextUrl.pathname);
+  const authSurface = request.nextUrl.pathname.startsWith("/staff") || turnstileSurface;
+  const turnstile = turnstileSurface ? " https://challenges.cloudflare.com" : "";
   const supabase = supabaseOrigin();
   const media = mediaOrigin(request.nextUrl.origin);
   // Only the worker fetches readable cross-origin copies of approved photos.
@@ -114,14 +115,14 @@ export async function proxy(request: NextRequest) {
 
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${turnstile}${dev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self' ${dev ? "'unsafe-inline'" : `'nonce-${nonce}'`}`,
     `img-src 'self' blob: data:${media ? ` ${media}` : ""}`,
     "font-src 'self'",
-    `connect-src 'self'${workerMedia}${staffPage && supabase ? ` ${supabase}` : ""}${dev ? " ws:" : ""}`,
+    `connect-src 'self'${workerMedia}${authSurface && supabase ? ` ${supabase}` : ""}${turnstile}${dev ? " ws:" : ""}`,
     "worker-src 'self'",
     "object-src 'none'",
-    "frame-src https://www.google.com",
+    `frame-src https://www.google.com${turnstile}`,
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -150,9 +151,10 @@ export async function proxy(request: NextRequest) {
   }
   let response = NextResponse.next({ request: { headers: requestHeaders } });
 
-  // Keep the staff Supabase session fresh (rotated cookies are written to the response).
+  // Forward rotated cookies to the page as well as the browser.
   if (
-    staffPage &&
+    authSurface &&
+    process.env.STAFF_AUTH_PROVIDER !== "test" &&
     supabase &&
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
   ) {
@@ -164,6 +166,7 @@ export async function proxy(request: NextRequest) {
           getAll: () => request.cookies.getAll(),
           setAll: (cookies) => {
             for (const c of cookies) request.cookies.set(c.name, c.value);
+            requestHeaders.set("cookie", request.cookies.toString());
             response = NextResponse.next({
               request: { headers: requestHeaders },
             });
@@ -174,6 +177,8 @@ export async function proxy(request: NextRequest) {
       },
     );
     await client.auth.getClaims().catch(() => null);
+  }
+  if (authSurface) {
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }

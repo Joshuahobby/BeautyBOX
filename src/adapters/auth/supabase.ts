@@ -2,10 +2,16 @@ import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import type { CookieAccess, StaffIdentityVerifier, VerifiedStaffClaims } from "./types";
 
-// Supabase Auth for invited staff only (ADR-02). The JWT in the Supabase SSR cookies is
+// Staff and vendors share a verifier. The JWT in the Supabase SSR cookies is
 // verified with getClaims() (signature checked against the project's signing keys),
-// never trusted from getSession(). Supabase SSR cookies are the transport for the
-// contract's logical "StaffSession" (API-Notes "Authentication transport").
+// never trusted from getSession(). Missing or malformed AMR grants no methods.
+
+function methods(amr: unknown): string[] {
+  if (!Array.isArray(amr)) return [];
+  return amr.flatMap((entry) =>
+    typeof entry?.method === "string" && entry.method.trim() ? [entry.method.trim().toLowerCase()] : [],
+  );
+}
 
 export class SupabaseStaffVerifier implements StaffIdentityVerifier {
   readonly provider = "SUPABASE" as const;
@@ -27,12 +33,13 @@ export class SupabaseStaffVerifier implements StaffIdentityVerifier {
     });
     const { data, error } = await supabase.auth.getClaims();
     if (error || !data?.claims) return null;
-    const claims = data.claims as { sub?: string; aal?: string; session_id?: string };
-    if (!claims.sub || !/^[0-9a-f-]{36}$/i.test(claims.sub)) return null;
+    const claims = data.claims;
+    if (claims.is_anonymous || typeof claims.sub !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(claims.sub)) return null;
     return {
       authUserId: claims.sub,
       aal: claims.aal === "aal2" ? "aal2" : "aal1",
-      sessionId: claims.session_id ?? null,
+      sessionId: typeof claims.session_id === "string" && claims.session_id.trim() ? claims.session_id : null,
+      amrMethods: methods(claims.amr),
     };
   }
 }

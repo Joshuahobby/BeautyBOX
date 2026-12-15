@@ -5,6 +5,7 @@ import type { CookieAccess, StaffIdentityVerifier } from "@/adapters/auth/types"
 import { SupabaseStaffVerifier } from "@/adapters/auth/supabase";
 import { TestStaffVerifier } from "@/adapters/auth/test";
 import { DomainError } from "@/modules/shared/errors";
+import { identityMatch } from "@/modules/shared/personas";
 import { audit } from "@/modules/audit/audit";
 import { can, type Capability, type StaffRole } from "./capabilities";
 
@@ -49,11 +50,18 @@ export async function resolveStaff(input: { cookies: CookieAccess; headers: Head
   const verifier = staffVerifier();
   if (!verifier) return { kind: "SIGNED_OUT" };
   const claims = await verifier.verify(input);
-  if (!claims) return { kind: "SIGNED_OUT" };
+  // A recovery session may already be aal2. Sending it to the MFA page would
+  // immediately redirect back here without acquiring password proof.
+  if (!claims?.amrMethods.includes("password") || (claims.aal === "aal2" && !claims.amrMethods.includes("totp"))) {
+    return { kind: "SIGNED_OUT" };
+  }
   if (claims.aal !== "aal2") return { kind: "MFA_REQUIRED", authUserId: claims.authUserId };
   const member = await db().staffMember.findUnique({ where: { authUserId: claims.authUserId } });
   if (!member) return { kind: "NOT_STAFF", authUserId: claims.authUserId };
   if (!member.isActive) return { kind: "DISABLED", authUserId: claims.authUserId };
+  if (await db().sellerMembership.findFirst({ where: identityMatch(member), select: { id: true } })) {
+    return { kind: "NOT_STAFF", authUserId: claims.authUserId };
+  }
   return {
     kind: "OK",
     staff: {

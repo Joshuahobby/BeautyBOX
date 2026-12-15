@@ -1,14 +1,20 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { proxy } from "@/proxy";
 
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: (_url: string, _key: string, { cookies }: { cookies: { setAll(values: { name: string; value: string }[]): void } }) => ({
+    auth: { getClaims: async () => cookies.setAll([{ name: "session", value: "rotated" }]) },
+  }),
+}));
+
 // The production CSP the proxy sends (DR-039, DR-041): product photos may load from the
-// public media origin on every page; the browser may talk to Supabase (sign-in, direct
-// photo uploads) only on staff pages; nothing else is added.
+// public media origin on every page. Auth and Turnstile connections are route-specific.
 
 const KEYS = ["MEDIA_STORAGE", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "NEXT_PUBLIC_MEDIA_BASE_URL", "SUPABASE_PUBLIC_MEDIA_BUCKET", "APP_ORIGIN"] as const;
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const k of KEYS) {
     if (saved[k] === undefined) delete process.env[k];
     else process.env[k] = saved[k];
@@ -33,7 +39,37 @@ async function csp(path: string): Promise<Record<string, string>> {
 }
 
 describe("content security policy from the proxy", () => {
-  it("Supabase storage: photos from the Supabase origin everywhere; Supabase connections only on staff pages", async () => {
+  it.each(["/sell", "/vendor", "/staff"])("passes fresh session cookies to the page and browser on %s", async (path) => {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" });
+    vi.stubEnv("STAFF_AUTH_PROVIDER", "supabase");
+    const request = () => new NextRequest(`https://shop.example${path}`, { headers: { cookie: "session=old" } });
+    const response = await proxy(request());
+    expect(response.cookies.get("session")?.value).toBe("rotated");
+    expect(response.headers.get("x-middleware-request-cookie")).toContain("session=rotated");
+    vi.stubEnv("STAFF_AUTH_PROVIDER", "test");
+    expect((await proxy(request())).cookies.get("session")).toBeUndefined();
+  });
+
+  it.each(["/sell", "/sell/onboarding", "/vendor", "/vendor/sign-in"])("limits Turnstile on %s to scripts, frames and connections", async (path) => {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co" });
+    const policy = await csp(path);
+    expect(Object.keys(policy).filter((key) => policy[key]!.includes("https://challenges.cloudflare.com")).sort())
+      .toEqual(["connect-src", "frame-src", "script-src"]);
+    expect(policy["script-src"]).toContain("'strict-dynamic'");
+    expect(policy["connect-src"]).toContain("https://abc.supabase.co");
+    expect(Object.values(policy).join(" ")).not.toContain("'unsafe-inline'");
+    const res = await proxy(new NextRequest(`https://shop.example${path}`));
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it.each(["/", "/staff/vendors", "/seller", "/vendors"])("keeps Turnstile off %s", async (path) => {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co" });
+    const policy = await csp(path);
+    expect(Object.values(policy).join(" ")).not.toContain("challenges.cloudflare.com");
+    expect(policy["connect-src"]).toBe(path.startsWith("/staff") ? "'self' https://abc.supabase.co" : "'self'");
+  });
+
+  it("Supabase storage: photos everywhere and staff connections only on the staff side of the shop", async () => {
     set({ MEDIA_STORAGE: "supabase", NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co" });
     const shop = await csp("/");
     expect(shop["img-src"]).toBe("'self' blob: data: https://abc.supabase.co");

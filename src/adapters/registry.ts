@@ -17,6 +17,10 @@ import path from "node:path";
 import type { MediaStorage } from "./storage/types";
 import { LocalMediaStorage } from "./storage/local";
 import { SupabaseMediaStorage } from "./storage/supabase";
+import type { TurnstileVerifier } from "./turnstile/types";
+import { FakeTurnstileVerifier } from "./turnstile/fake";
+import { CloudflareTurnstileVerifier } from "./turnstile/cloudflare";
+import { DomainError } from "@/modules/shared/errors";
 
 // Adapter selection is server configuration only; no request can choose a provider.
 // Real adapters (pawaPay I07, Google I12, Africa's Talking I11) plug in here behind
@@ -29,6 +33,7 @@ type Overrides = {
   sms?: SmsAdapter;
   email?: EmailAdapter;
   media?: MediaStorage;
+  turnstile?: TurnstileVerifier;
 };
 let overrides: Overrides = {};
 const cache: Overrides = {};
@@ -130,6 +135,18 @@ export const emailAdapter = () =>
   overrides.email ?? (cache.email ??= buildEmail());
 export const mediaStorage = () =>
   overrides.media ?? (cache.media ??= buildMedia());
+
+export function turnstileAdapter(): TurnstileVerifier {
+  if (overrides.turnstile) return overrides.turnstile;
+  const env = serverEnv();
+  if (env.TURNSTILE_PROVIDER === "cloudflare") {
+    return new CloudflareTurnstileVerifier(env.TURNSTILE_SECRET_KEY!, env.APP_ORIGIN);
+  }
+  if (env.APP_ENV === "production") {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "Turnstile verification is unavailable.");
+  }
+  return new FakeTurnstileVerifier();
+}
 
 /** Test hook: replace adapters (e.g. a fault-injecting payment provider). */
 export function setAdaptersForTests(next: Overrides) {

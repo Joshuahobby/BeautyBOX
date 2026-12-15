@@ -1,5 +1,6 @@
 import "server-only";
-import { db, transaction } from "@/server/db";
+import { db, transaction, type Tx } from "@/server/db";
+import { identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
@@ -11,6 +12,12 @@ import type { StaffRole } from "./capabilities";
 // members. Every change is versioned, reasoned and audited.
 
 export type StaffMemberView = { id: string; displayName: string; role: StaffRole; isActive: boolean; version: number };
+
+async function assertNotVendor(tx: Tx, identity: PersonaIdentity) {
+  if (await tx.sellerMembership.findFirst({ where: identityMatch(identity), select: { id: true } })) {
+    throw new DomainError("ACTION_NOT_ALLOWED", "A vendor account cannot be granted staff access.");
+  }
+}
 
 const view = (m: { id: string; displayName: string; role: StaffRole; isActive: boolean; version: number }): StaffMemberView => ({
   id: m.id,
@@ -62,6 +69,7 @@ export async function setStaffRole(
       const activeAdmins = await tx.staffMember.count({ where: { role: "ADMIN", isActive: true } });
       if (activeAdmins <= 1) throw new DomainError("ACTION_NOT_ALLOWED", "There must always be at least one active administrator.");
     }
+    if (input.isActive) await assertNotVendor(tx, member);
     const reduced = member.role !== input.role || (member.isActive && !input.isActive);
     const updated = await tx.staffMember.update({
       where: { id: memberId },
@@ -93,10 +101,14 @@ export async function setStaffRole(
 /** Controlled bootstrap used by `npm run staff:grant` (not reachable over HTTP). */
 export async function grantStaffMembership(input: { authUserId: string; email: string; displayName: string; role: StaffRole; reason: string }) {
   return transaction(async (tx) => {
+    await lockPersonaGrants(tx);
+    await assertNotVendor(tx, input);
     const existing = await tx.staffMember.findUnique({ where: { authUserId: input.authUserId } });
+    // Re-grants preserve the stored address even when the supplied one changed.
+    if (existing && existing.email !== input.email) await assertNotVendor(tx, existing);
     const member = existing
       ? await tx.staffMember.update({ where: { id: existing.id }, data: { role: input.role, isActive: true, version: { increment: 1 }, roleVersion: { increment: 1 } } })
-      : await tx.staffMember.create({ data: { authUserId: input.authUserId, email: input.email.toLowerCase(), displayName: input.displayName, role: input.role } });
+      : await tx.staffMember.create({ data: { authUserId: input.authUserId, email: input.email.trim().toLowerCase(), displayName: input.displayName, role: input.role } });
     await audit(tx, {
       actor: { type: "SYSTEM", id: "staff-grant-script" },
       entityType: "staff_member",

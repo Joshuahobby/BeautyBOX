@@ -112,7 +112,10 @@ const schema = z
     GOOGLE_PLACES_API_KEY: unsetIfEmpty(z.string()),
     NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY: unsetIfEmpty(z.string()),
     GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: bool.default(false),
-    // Staff identity (I08): Supabase Auth with TOTP MFA; "test" exists only for automated tests.
+    TURNSTILE_PROVIDER: z.enum(["fake", "cloudflare"]).default("fake"),
+    TURNSTILE_SECRET_KEY: unsetIfEmpty(z.string().trim()),
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: unsetIfEmpty(z.string().trim()),
+    // Staff and vendor identity. The test provider exists only for automated tests.
     STAFF_AUTH_PROVIDER: z
       .enum(["disabled", "supabase", "test"])
       .default("disabled"),
@@ -210,6 +213,11 @@ const schema = z
         "NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY",
         "use a separate browser-restricted Embed key, not the server Routes key",
       );
+    }
+    if (env.TURNSTILE_PROVIDER === "cloudflare") {
+      for (const key of ["TURNSTILE_SECRET_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY"] as const) {
+        if (!env[key]) problem(key, "required when TURNSTILE_PROVIDER=cloudflare");
+      }
     }
     if (env.STAFF_AUTH_PROVIDER === "test" && env.APP_ENV !== "test") {
       problem(
