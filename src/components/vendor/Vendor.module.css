@@ -473,6 +473,15 @@
   max-width: 960px;
   margin: 0 auto;
   padding: var(--space-5) var(--gutter) var(--space-8);
+  /* A shop name or a review note of 80 unbroken characters wraps instead of pushing a 320 px screen sideways. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.content :is(h1, h2, h3, p, li, dd, dt, span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .content:focus {

@@ -6,7 +6,16 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError } from "@/lib/api-client";
-import { reusableChallenge, type StepUpChallenge } from "@/lib/vendor-onboarding-form";
+import {
+  challengeHeldWhileIssuing,
+  checkStepUpSubmit,
+  msUntilExpiry,
+  reusableChallenge,
+  STEP_UP_CHECK_AGAIN,
+  STEP_UP_CODE_EXPIRED,
+  stepUpFocusTarget,
+  type StepUpChallenge,
+} from "@/lib/vendor-onboarding-form";
 import styles from "./Vendor.module.css";
 
 /**
@@ -17,12 +26,16 @@ import styles from "./Vendor.module.css";
  * The code that was sent is kept while the application stays the same and the code has not
  * expired, even when the window is closed and opened again. The server waits a minute between
  * codes but allows five tries on one code, so a mistyped digit must not cost a new code.
+ *
+ * A code that cannot be used is never left in place: it is cleared before a replacement is asked
+ * for and again the moment it expires, so a failed replacement request leaves nothing to send.
  */
 export function StepUpDialog({
   open,
   onOpenChange,
   email,
   version,
+  draftGeneration = 0,
   checkReady,
   onConfirm,
 }: {
@@ -32,6 +45,8 @@ export function StepUpDialog({
   email: string | null;
   /** The version of the application the code is tied to. A different version needs a new code. */
   version: number;
+  /** Changes when the draft is replaced by a reload: the code sent for the old draft is dropped. */
+  draftGeneration?: number;
   /** False once the one-use security check has been spent and must be completed again. */
   checkReady: boolean;
   /**
@@ -49,20 +64,31 @@ export function StepUpDialog({
   const kept = useRef<StepUpChallenge | null>(null);
   const issuingNow = useRef(false);
 
-  async function issue() {
+  /** Drops the code for good, so nothing can send it. */
+  function discardChallenge() {
+    kept.current = null;
+    setChallenge(null);
+  }
+
+  /** Asks for a code. A resend by choice keeps the earlier code only while it can still be used. */
+  async function issue(explicitResend: boolean) {
     if (issuingNow.current) return;
     issuingNow.current = true;
     setIssuing(true);
     setError(null);
     setCodeError(null);
     setOtp("");
+    // Cleared before the request: if it is refused or fails, an expired or outdated code must not remain.
+    const held = challengeHeldWhileIssuing(kept.current, version, Date.now(), explicitResend);
+    kept.current = held;
+    setChallenge(held);
     try {
       const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
       const next = { challengeId: sent.challengeId, expiresAt: sent.expiresAt, version };
       kept.current = next;
       setChallenge(next);
     } catch (cause) {
-      // A refused or failed request leaves the code that was already sent in place: it may still work.
+      // A refused or failed request leaves only a code that was still usable before it (a resend by choice).
       setError(cause instanceof ApiError ? cause.message : "We could not send the code. Try again.");
     } finally {
       issuingNow.current = false;
@@ -81,27 +107,78 @@ export function StepUpDialog({
       }
       const usable = reusableChallenge(kept.current, version, Date.now());
       if (usable) setChallenge(usable);
-      else void issue();
+      else void issue(false);
     });
     // issue reads the current version; the effect runs when the window opens or the version changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, version]);
 
-  // Whether the code has expired is decided when the window opens and by the server's answer.
+  // A reload replaced the draft: the code sent for the old one is not kept.
+  const seenGeneration = useRef(draftGeneration);
+  useEffect(() => {
+    if (seenGeneration.current === draftGeneration) return;
+    seenGeneration.current = draftGeneration;
+    kept.current = null;
+    void Promise.resolve().then(() => {
+      setChallenge(null);
+      setOtp("");
+      setError(null);
+      setCodeError(null);
+    });
+  }, [draftGeneration]);
+
   const active = challenge && challenge.version === version ? challenge : null;
+
+  // A code that runs out while the window is open stops being usable at that moment. (A closed window is
+  // checked again when it opens, and a code being replaced is not judged.)
+  useEffect(() => {
+    if (!open) return;
+    const wait = msUntilExpiry(active, Date.now());
+    if (wait === null) return;
+    const expire = () => {
+      if (issuingNow.current) return;
+      kept.current = null;
+      setChallenge(null);
+      setOtp("");
+      setCodeError(null);
+      setError(STEP_UP_CODE_EXPIRED);
+    };
+    if (wait <= 0) {
+      const timer = window.setTimeout(expire, 0);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(expire, wait);
+    return () => window.clearTimeout(timer);
+  }, [active, open]);
+
+  // After a wrong code the cursor goes where the seller can act: the field, or the way to the new check.
+  const focusTarget = stepUpFocusTarget({ hasCodeError: Boolean(codeError), active: Boolean(active), checkReady });
+  useEffect(() => {
+    if (busy) return;
+    const id = focusTarget === "code" ? "step-up-code" : focusTarget === "close" ? "step-up-close" : null;
+    if (!id) return;
+    const timer = window.setTimeout(() => document.getElementById(id)?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [focusTarget, busy, codeError]);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!active) return;
-    if (!/^\d{6}$/.test(otp.trim())) {
-      setCodeError("Enter the 6-digit code from your email.");
+    // The last look is taken now, not when the window opened.
+    const check = checkStepUpSubmit(active, version, otp, Date.now());
+    if (!check.ok) {
+      if (check.reason === "format") setCodeError(check.message);
+      else {
+        discardChallenge();
+        setOtp("");
+        setError(check.message);
+      }
       return;
     }
     setBusy(true);
     setError(null);
     setCodeError(null);
     try {
-      await onConfirm({ challengeId: active.challengeId, otp: otp.trim() });
+      await onConfirm(check.proof);
     } catch (cause) {
       const message = cause instanceof ApiError ? cause.message : "Something went wrong. Please try again.";
       // A wrong or used-up code (the server answers 401) is fixed next to the field; anything else is shown above it.
@@ -124,16 +201,22 @@ export function StepUpDialog({
               ? `We emailed a 6-digit code${email ? ` to ${email}` : ""}. Enter it to send your application. The code only works for the application as it is now.`
               : issuing
                 ? "We are sending you a 6-digit code by email."
-                : "We could not send a code yet. Choose Send a new code."}
+                : "There is no code to use yet. Choose Send a new code."}
           </p>
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
           {active && !checkReady ? (
             <Notice tone="warning" title="Complete the security check again" role="status">
-              <p>The check is used up each time you try. Close this window, complete the check again, then choose Send application. Your code stays valid, so you do not need a new one.</p>
-              <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
+              <p>{STEP_UP_CHECK_AGAIN}</p>
+              <Button id="step-up-close" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
                 Close and complete the check
               </Button>
             </Notice>
+          ) : null}
+          {/* The field's own message is not a live region, so a wrong code is announced here, once. */}
+          {codeError ? (
+            <p className="visually-hidden" role="alert">
+              {codeError}
+            </p>
           ) : null}
           <form className={styles.stack} onSubmit={submit} noValidate>
             <TextField
@@ -151,7 +234,7 @@ export function StepUpDialog({
               <Button type="submit" busy={busy} busyLabel="Sending your application" disabled={!active || issuing || !checkReady}>
                 Send application
               </Button>
-              <Button variant="secondary" onClick={() => void issue()} busy={issuing} busyLabel="Sending a code" disabled={busy}>
+              <Button variant="secondary" onClick={() => void issue(true)} busy={issuing} busyLabel="Sending a code" disabled={busy}>
                 Send a new code
               </Button>
             </div>

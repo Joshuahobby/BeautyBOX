@@ -13,17 +13,25 @@ import {
   dispatchStepBody,
   dispatchStepErrors,
   editingFlags,
+  effectiveGaps,
   firstErrorField,
+  hydrateOnboardingForm,
   logoAlt,
+  mergeDocumentRefresh,
   normalizeFieldErrors,
+  reloadSnapshot,
+  repairFor,
+  resolveSubmitRejection,
   shopStepBody,
   shopStepErrors,
   type Entity,
+  type OnboardingFormValues,
   type PayoutMethod,
+  type SubmitProblem,
 } from "@/lib/vendor-onboarding-form";
 import { uploadKycDocument, uploadShopLogo, type KycDocType } from "@/lib/vendor-upload";
 import type { VendorOnboardingState } from "@/modules/vendors/onboarding";
-import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, ENTITY_TYPE_LABEL, KIGALI_SECTORS, missingLabel, MISSING_STEP, PAYOUT_METHOD_LABEL } from "./labels";
+import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, ENTITY_TYPE_LABEL, KIGALI_SECTORS, missingLabel, PAYOUT_METHOD_LABEL } from "./labels";
 import { StepUpDialog } from "./StepUpDialog";
 import { TurnstileWidget } from "./TurnstileWidget";
 import styles from "./Vendor.module.css";
@@ -32,7 +40,6 @@ type Shop = VendorOnboardingState;
 type Step = 1 | 2 | 3 | 4;
 
 const STEP_NAMES: Record<Step, string> = { 1: "Your shop", 2: "Documents", 3: "Dispatch and payout", 4: "Review and send" };
-const KIGALI_CENTRE = { lat: "-1.9441", lng: "30.0619" };
 const FILE_TYPES = "image/jpeg,image/png,image/webp,application/pdf";
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
@@ -46,8 +53,6 @@ const slugFrom = (name: string) =>
     .slice(0, 60);
 
 type Notice_ = { tone: "success" | "danger" | "warning"; text: string; conflict?: boolean };
-/** What went wrong when the application was sent, and the one thing that fixes it. */
-type SubmitProblem = { kind: "generic" | "coverage" | "conflict"; text: string };
 
 /** Moves the cursor to the first field with a message, once the page has drawn it. */
 function focusFirstError(errors: Record<string, string>) {
@@ -66,6 +71,7 @@ export function SellWizard({
   email: string | null;
 }) {
   const router = useRouter();
+  const [start] = useState(() => hydrateOnboardingForm(initial));
   const [shop, setShop] = useState<Shop>(initial);
   const [step, setStep] = useState<Step>(clampStep(initial.onboardingStep));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -73,18 +79,19 @@ export function SellWizard({
   const [saving, setSaving] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
+  const shopRef = useRef(shop);
 
   // Step 1
-  const [shopName, setShopName] = useState(initial.shopName);
-  const [slug, setSlug] = useState(initial.slug ?? "");
-  const [slugTouched, setSlugTouched] = useState(Boolean(initial.slug));
-  const [bio, setBio] = useState(initial.bio ?? "");
-  const [neighborhood, setNeighborhood] = useState(initial.neighborhood ?? "");
-  const [entityType, setEntityType] = useState<Entity | "">(initial.entityType ?? "");
-  const [phone, setPhone] = useState("");
-  const [editPhone, setEditPhone] = useState(!initial.contactPhoneMasked);
-  const [tin, setTin] = useState("");
-  const [editTin, setEditTin] = useState(!initial.businessTinMasked);
+  const [shopName, setShopName] = useState(start.shopName);
+  const [slug, setSlug] = useState(start.slug);
+  const [slugTouched, setSlugTouched] = useState(start.slugTouched);
+  const [bio, setBio] = useState(start.bio);
+  const [neighborhood, setNeighborhood] = useState(start.neighborhood);
+  const [entityType, setEntityType] = useState<Entity | "">(start.entityType);
+  const [phone, setPhone] = useState(start.phone);
+  const [editPhone, setEditPhone] = useState(start.editPhone);
+  const [tin, setTin] = useState(start.tin);
+  const [editTin, setEditTin] = useState(start.editTin);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoProgress, setLogoProgress] = useState<string | null>(null);
   // Changing a file input's key empties it, so a picked file that was uploaded is not shown again.
@@ -92,31 +99,37 @@ export function SellWizard({
 
   // Step 2
   const [files, setFiles] = useState<Partial<Record<KycDocType, File>>>({});
-  const [idType, setIdType] = useState<"NATIONAL_ID" | "PASSPORT">(
-    initial.documents.some((doc) => doc.docType === "PASSPORT") ? "PASSPORT" : "NATIONAL_ID",
-  );
+  const [idType, setIdType] = useState<"NATIONAL_ID" | "PASSPORT">(start.idType);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [docInputKeys, setDocInputKeys] = useState<Partial<Record<KycDocType, number>>>({});
 
   // Step 3
-  const [dispatchLabel, setDispatchLabel] = useState(initial.dispatch?.label ?? "My shop");
-  const [dispatchAddress, setDispatchAddress] = useState(initial.dispatch?.addressText ?? "");
-  const [lat, setLat] = useState(initial.dispatch ? String(initial.dispatch.lat) : KIGALI_CENTRE.lat);
-  const [lng, setLng] = useState(initial.dispatch ? String(initial.dispatch.lng) : KIGALI_CENTRE.lng);
+  const [dispatchLabel, setDispatchLabel] = useState(start.label);
+  const [dispatchAddress, setDispatchAddress] = useState(start.addressText);
+  const [lat, setLat] = useState(start.lat);
+  const [lng, setLng] = useState(start.lng);
   const [locating, setLocating] = useState(false);
-  const [editPayout, setEditPayout] = useState(!initial.payout);
-  const [method, setMethod] = useState<PayoutMethod>(initial.payout?.method ?? "MTN_MOMO_RWA");
-  const [destination, setDestination] = useState("");
-  const [holder, setHolder] = useState(initial.payout?.accountHolderName ?? "");
+  const [editPayout, setEditPayout] = useState(start.editPayout);
+  const [method, setMethod] = useState<PayoutMethod>(start.payoutMethod);
+  const [destination, setDestination] = useState(start.destination);
+  const [holder, setHolder] = useState(start.accountHolderName);
 
   // Step 4
-  const [agreed, setAgreed] = useState(false);
+  const [agreed, setAgreed] = useState(start.agreed);
   const [token, setToken] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitProblem, setSubmitProblem] = useState<SubmitProblem | null>(null);
+  // Missing items the server named but a fresh look at the application could not confirm.
+  const [unverifiedGaps, setUnverifiedGaps] = useState<string[]>([]);
+  // Changes whenever the draft is replaced, so the e-mailed code of the old draft is dropped too.
+  const [draftGeneration, setDraftGeneration] = useState(0);
   const submitKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    shopRef.current = shop;
+  }, [shop]);
 
   useEffect(() => {
     if (firstRender.current) {
@@ -142,15 +155,63 @@ export function SellWizard({
     }
   };
 
-  async function reloadShop() {
-    setShop(await api<Shop>("/vendor/onboarding"));
+  /** Puts every control back to the values of one saved snapshot, and drops everything that belonged to the old draft. */
+  function applyForm(values: OnboardingFormValues) {
+    setShopName(values.shopName);
+    setSlug(values.slug);
+    setSlugTouched(values.slugTouched);
+    setBio(values.bio);
+    setNeighborhood(values.neighborhood);
+    setEntityType(values.entityType);
+    setPhone(values.phone);
+    setEditPhone(values.editPhone);
+    setTin(values.tin);
+    setEditTin(values.editTin);
+    setLogoFile(null);
+    setLogoInputKey((value) => value + 1);
+    setIdType(values.idType);
+    setDispatchLabel(values.label);
+    setDispatchAddress(values.addressText);
+    setLat(values.lat);
+    setLng(values.lng);
+    setMethod(values.payoutMethod);
+    setDestination(values.destination);
+    setHolder(values.accountHolderName);
+    setEditPayout(values.editPayout);
+    setAgreed(values.agreed);
+    setErrors({});
+    setSubmitProblem(null);
+    setUnverifiedGaps([]);
+    submitKey.current = null;
+    setDraftGeneration((value) => value + 1);
+  }
+
+  /**
+   * Looks at the documents and the checklist again without touching what the seller has typed or
+   * the version it will be saved against. If the saved application is newer than this screen, the
+   * seller is told and can reload on purpose (reloadDraft).
+   */
+  async function refreshDocuments() {
+    const fresh = await api<Shop>("/vendor/onboarding");
+    const merged = mergeDocumentRefresh(shopRef.current, fresh);
+    setShop(merged.shop);
+    setUnverifiedGaps([]);
+    if (merged.changedElsewhere) {
+      setNotice({ tone: "warning", text: "Your application was changed on another screen. Load the latest version before you save here.", conflict: true });
+    }
+  }
+
+  /** Replaces the whole draft with the saved application: the one explicit way to pick up another screen's changes. */
+  async function reloadDraft() {
+    const snapshot = reloadSnapshot(await api<Shop>("/vendor/onboarding"));
+    setShop(snapshot.shop);
+    applyForm(snapshot.form);
   }
 
   /** Looks at the saved application again, for example after another screen changed it. */
   async function refreshShop() {
     try {
-      await reloadShop();
-      setSubmitProblem(null);
+      await reloadDraft();
       setNotice({ tone: "success", text: "Your application is up to date." });
     } catch (cause) {
       fail(cause);
@@ -164,6 +225,7 @@ export function SellWizard({
     setErrors({});
     try {
       setShop(await api<Shop>("/vendor/onboarding", { method: "PUT", body: { expectedVersion: shop.version, ...body } }));
+      setUnverifiedGaps([]);
       return true;
     } catch (cause) {
       fail(cause);
@@ -173,11 +235,13 @@ export function SellWizard({
     }
   }
 
-  function go(next: Step) {
+  /** Moves to a step. A control id takes the cursor there once the step is drawn. */
+  function go(next: Step, focusId?: string) {
     setNotice(null);
     setErrors({});
     setSubmitProblem(null);
     setStep(next);
+    if (focusId) window.setTimeout(() => document.getElementById(focusId)?.focus(), 0);
   }
 
   // ---- Step 1 ----
@@ -257,7 +321,7 @@ export function SellWizard({
         try {
           await uploadKycDocument(slot, prepared[index]!);
         } catch (cause) {
-          await reloadShop().catch(() => undefined);
+          await refreshDocuments().catch(() => undefined);
           setNotice({ tone: "danger", text: `${DOC_TYPE_LABEL[slot]}: ${cause instanceof Error ? cause.message : "the upload did not work."}` });
           return;
         }
@@ -269,8 +333,8 @@ export function SellWizard({
         // Empty that slot's file box, so an uploaded file's name is not left showing.
         setDocInputKeys((current) => ({ ...current, [slot]: (current[slot] ?? 0) + 1 }));
       }
-      await reloadShop();
-      setNotice({ tone: "success", text: prepared.length === 1 ? "Document uploaded." : "Documents uploaded." });
+      await refreshDocuments();
+      setNotice((current) => current ?? { tone: "success", text: prepared.length === 1 ? "Document uploaded." : "Documents uploaded." });
     } catch (cause) {
       fail(cause);
     } finally {
@@ -323,9 +387,11 @@ export function SellWizard({
 
   // ---- Step 4 ----
 
+  /** Shows what went wrong and puts the cursor on the first thing the seller can do about it. */
   function showSubmitProblem(problem: SubmitProblem) {
     setSubmitProblem(problem);
-    window.setTimeout(() => document.getElementById("sell-submit-problem")?.focus(), 0);
+    const first = problem.repairs[0];
+    window.setTimeout(() => document.getElementById(first ? `sell-fix-${first.key}` : "sell-submit-problem")?.focus(), 0);
   }
 
   /**
@@ -336,7 +402,7 @@ export function SellWizard({
   async function sendApplication(proof: { challengeId: string; otp: string }) {
     if (!token) {
       setDialogOpen(false);
-      showSubmitProblem({ kind: "generic", text: "Complete the security check, then choose Send application." });
+      showSubmitProblem({ kind: "generic", text: "Complete the security check, then choose Send application.", repairs: [] });
       return;
     }
     submitKey.current ??= newIdempotencyKey();
@@ -365,19 +431,19 @@ export function SellWizard({
       setResetSignal((value) => value + 1);
       const code = cause instanceof ApiError ? cause.code : null;
       // If the answer was lost on the way, or the missing parts changed, the saved application may differ: look again.
-      if (!isDefiniteRejection(cause) || code === "VALIDATION_ERROR") await reloadShop().catch(() => undefined);
+      // What the seller has typed and the version it is saved against are left alone.
+      let refreshed = true;
+      if (!isDefiniteRejection(cause) || code === "VALIDATION_ERROR") refreshed = await refreshDocuments().then(() => true, () => false);
       if (cause instanceof ApiError && cause.status === 401) throw cause;
       setDialogOpen(false);
-      if (code === "OUTSIDE_COVERAGE") {
-        showSubmitProblem({ kind: "coverage", text: "Your dispatch pin is outside our delivery area. Move the pin in step 3, then send your application again." });
-      } else if (code === "VERSION_CONFLICT") {
-        showSubmitProblem({ kind: "conflict", text: "Your application changed on another screen. Reload it to see the latest, then send it again." });
-      } else {
-        showSubmitProblem({
-          kind: "generic",
-          text: `${cause instanceof ApiError ? cause.message : "Something went wrong."} Complete the security check again, then choose Send application.`,
-        });
-      }
+      const failure =
+        cause instanceof ApiError
+          ? { status: cause.status, code: cause.code, message: cause.message, fieldErrors: cause.fieldErrors }
+          : { status: 0, code: null, message: "Something went wrong.", fieldErrors: [] };
+      // The missing items the server named are shown at once, even when looking again did not work.
+      const result = resolveSubmitRejection({ failure, idType, refreshed });
+      setUnverifiedGaps(result.unverifiedGaps);
+      showSubmitProblem(result.problem);
     }
   }
 
@@ -394,7 +460,7 @@ export function SellWizard({
     );
   }
 
-  const gaps = shop.readiness.missing;
+  const gaps = effectiveGaps(shop.readiness.missing, unverifiedGaps);
 
   return (
     <div className={styles.stack}>
@@ -707,19 +773,22 @@ export function SellWizard({
           {gaps.length > 0 ? (
             <Notice tone="warning" title="A few things are still missing" role="status">
               <ul className={styles.list}>
-                {gaps.map((key) => (
-                  <li key={key}>
-                    {missingLabel(key)}
-                    {MISSING_STEP[key] && MISSING_STEP[key] !== 4 ? (
-                      <>
-                        {" "}
-                        <Button variant="quiet" onClick={() => go(MISSING_STEP[key] as Step)}>
-                          Fix in step {MISSING_STEP[key]}
-                        </Button>
-                      </>
-                    ) : null}
-                  </li>
-                ))}
+                {gaps.map((key) => {
+                  const repair = repairFor(key, idType);
+                  return (
+                    <li key={key}>
+                      {missingLabel(key)}
+                      {repair ? (
+                        <>
+                          {" "}
+                          <Button variant="quiet" id={`sell-fix-${key}`} onClick={() => go(repair.step, repair.targetId)}>
+                            Fix in step {repair.step}
+                          </Button>
+                        </>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             </Notice>
           ) : (
@@ -790,7 +859,15 @@ export function SellWizard({
         </div>
       ) : null}
 
-      <StepUpDialog open={dialogOpen} onOpenChange={setDialogOpen} email={email} version={shop.version} checkReady={Boolean(token)} onConfirm={sendApplication} />
+      <StepUpDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        email={email}
+        version={shop.version}
+        draftGeneration={draftGeneration}
+        checkReady={Boolean(token)}
+        onConfirm={sendApplication}
+      />
     </div>
   );
 }

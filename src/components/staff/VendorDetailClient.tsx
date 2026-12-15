@@ -8,6 +8,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL } from "@/components/vendor/labels";
+import { buildCommercialBody, commercialIsStale, openCommercialForm, type CommercialOpening } from "@/lib/vendor-commercial-dialog";
 import { announceStaff } from "./StaffAnnouncer";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
@@ -79,9 +80,14 @@ export function VendorKycDocuments({ sellerId, documents }: { sellerId: string; 
               </Notice>
             ) : open ? (
               // A reviewed page is a private, authenticated image from the staff API, so next/image does not apply.
+              // The server turns every page into a PNG of a different size, so the width and height are only a
+              // 3 by 4 portrait guess that keeps room on the screen while it loads: the stylesheet scales the
+              // image to the column width and the height follows the real picture, so nothing is stretched.
               <img
                 key={`${doc.docId}:${open}:${attempts[`${doc.docId}:${open}`] ?? 0}`}
                 className={styles.pageImage}
+                width={1200}
+                height={1600}
                 src={`/api/v1/staff/vendors/${sellerId}/kyc/${doc.docId}?page=${open}`}
                 alt={`${DOC_TYPE_LABEL[doc.docType] ?? "Document"}, page ${open} of ${doc.artifactPages}`}
                 decoding="async"
@@ -109,9 +115,12 @@ export function VendorCommercialDialog({
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [custom, setCustom] = useState(commissionBpsOverride !== null);
-  const [percent, setPercent] = useState(commissionBpsOverride === null ? "" : String(commissionBpsOverride / 100));
-  const [trusted, setTrusted] = useState(trustedAutoPublish);
+  // What the window was opened on. The entries and the version they belong to are kept together, so a
+  // page refresh that arrives while the window is open cannot pair these entries with a newer version.
+  const [opening, setOpening] = useState<CommercialOpening>(() => openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish }));
+  const [custom, setCustom] = useState(opening.custom);
+  const [percent, setPercent] = useState(opening.percent);
+  const [trusted, setTrusted] = useState(opening.trusted);
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -125,9 +134,11 @@ export function VendorCommercialDialog({
 
   /** Starts from what is saved now, so a refresh that changed the shop never leaves old entries behind. */
   function loadSaved() {
-    setCustom(commissionBpsOverride !== null);
-    setPercent(commissionBpsOverride === null ? "" : String(commissionBpsOverride / 100));
-    setTrusted(trustedAutoPublish);
+    const fresh = openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish });
+    setOpening(fresh);
+    setCustom(fresh.custom);
+    setPercent(fresh.percent);
+    setTrusted(fresh.trusted);
     setReason("");
     setErrors({});
     setError(null);
@@ -142,23 +153,18 @@ export function VendorCommercialDialog({
     setOpen(next);
   }
 
+  // The shop was saved again after the window opened: these entries are out of date and are not sent.
+  const stale = open && commercialIsStale(opening.openedVersion, version, uncertain);
+
   function buildBody(): Record<string, unknown> | null {
-    const found: Record<string, string> = {};
-    let commission: number | null = null;
-    if (custom) {
-      const value = Number(percent);
-      if (!percent.trim() || !Number.isFinite(value) || value < 0 || value > 50) found.commissionBpsOverride = "Enter a rate from 0 to 50 percent.";
-      else commission = Math.round(value * 100);
-    }
-    if (reason.trim().length < 3) found.reason = "Say why you are changing this.";
-    setErrors(found);
-    if (Object.keys(found).length) return null;
-    return { expectedVersion: version, reason: reason.trim(), commissionBpsOverride: commission, trustedAutoPublish: trusted };
+    const built = buildCommercialBody(opening, { custom, percent, trusted, reason });
+    setErrors(built.ok ? {} : built.errors);
+    return built.ok ? { ...built.body } : null;
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || conflict) return;
+    if (busy || conflict || stale) return;
     const body = intent.current?.body ?? buildBody();
     if (!body) return;
     intent.current ??= { key: newIdempotencyKey(), body };
@@ -206,6 +212,20 @@ export function VendorCommercialDialog({
               <p>Your entries are locked. Choose Save settings again to check whether the change was saved. Nothing is applied twice.</p>
             </Notice>
           ) : null}
+          {stale ? (
+            <Notice
+              tone="warning"
+              title="Settings updated while this dialog was open"
+              role="status"
+              actions={
+                <Button variant="secondary" onClick={loadSaved} disabled={busy}>
+                  Reload latest values
+                </Button>
+              }
+            >
+              <p>The shop was saved again, so your entries may no longer match. Reload the latest values, then make your change again.</p>
+            </Notice>
+          ) : null}
           {error ? (
             <Notice
               tone="danger"
@@ -247,7 +267,7 @@ export function VendorCommercialDialog({
               <Button variant="secondary" onClick={() => changeOpen(false)} disabled={busy}>
                 Cancel
               </Button>
-              <Button type="submit" busy={busy} busyLabel="Saving" disabled={conflict}>
+              <Button type="submit" busy={busy} busyLabel="Saving" disabled={conflict || stale}>
                 Save settings
               </Button>
             </div>

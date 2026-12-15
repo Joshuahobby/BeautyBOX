@@ -3,6 +3,7 @@ import {
   JPEG_QUALITY,
   MAX_EDGE,
   MAX_UPLOAD_BYTES,
+  MIN_SOURCE_EDGE,
   UploadFileError,
   prepareUploadFile,
   prepareUploadFiles,
@@ -136,6 +137,8 @@ describe("limits", () => {
     expect(MAX_EDGE).toBe(1600);
     expect(JPEG_QUALITY).toBe(0.86);
     expect(MAX_UPLOAD_BYTES).toBe(10_000_000);
+    // The same minimum the media and identity-document uploads enforce on every edge.
+    expect(MIN_SOURCE_EDGE).toBe(300);
   });
 });
 
@@ -236,12 +239,14 @@ describe("server pixel limits", () => {
   });
 
   it("uses the scaled copy when one edge is over 10,000 pixels", async () => {
-    world.dimensions.set("blob:strip.webp", { width: 12_000, height: 100 });
+    // 12,000 x 3,000 scales to 1,600 x 400: both edges clear the 300 pixel minimum.
+    world.dimensions.set("blob:strip.webp", { width: 12_000, height: 3_000 });
     world.encodedBytes = 4_000;
     const original = fileOf("strip.webp", "image/webp", 3_000);
     const result = await prepareUploadFile(original);
     expect(result).not.toBe(original);
     expect(result.name).toBe("strip.jpg");
+    expect(world.canvases[0]).toMatchObject({ width: 1600, height: 400 });
   });
 
   it("still keeps the original when it is within the server limits and the copy is not smaller", async () => {
@@ -255,6 +260,55 @@ describe("server pixel limits", () => {
     world.dimensions.set("blob:blank.png", { width: 0, height: 0 });
     await expect(prepareUploadFile(fileOf("blank.png", "image/png", 4_000))).rejects.toThrow(/could not be read/i);
     expect(world.revoked).toEqual(["blob:blank.png"]);
+  });
+});
+
+describe("the 300 pixel minimum on every edge", () => {
+  const tooSmall = /at least 300 pixels/i;
+
+  it("refuses a picture with a short edge under 300 pixels before doing any work", async () => {
+    world.dimensions.set("blob:thin.webp", { width: 1_200, height: 100 });
+    await expect(prepareUploadFile(fileOf("thin.webp", "image/webp", 3_000))).rejects.toThrow(tooSmall);
+    expect(world.canvases).toEqual([]);
+    expect(world.revoked).toEqual(["blob:thin.webp"]);
+  });
+
+  it("accepts a picture whose short edge is exactly 300 pixels", async () => {
+    world.dimensions.set("blob:edge.png", { width: 1_200, height: 300 });
+    const original = fileOf("edge.png", "image/png", 3_000);
+    expect(await prepareUploadFile(original)).toBe(original);
+  });
+
+  it("keeps a server-valid original when scaling would push the short edge under 300", async () => {
+    // 4,000 x 600 would become 1,600 x 240, which the server refuses; the original is within every limit.
+    world.dimensions.set("blob:banner.jpg", { width: 4_000, height: 600 });
+    world.encodedBytes = 500;
+    const original = fileOf("banner.jpg", "image/jpeg", 2_000_000);
+    const result = await prepareUploadFile(original);
+    expect(result).toBe(original);
+    expect(world.canvases).toEqual([]);
+  });
+
+  it("explains an extreme shape when neither the original nor the scaled copy qualifies", async () => {
+    // 12,000 x 400 is over the 10,000 pixel edge limit as it is, and 1,600 x 53 is under the minimum.
+    world.dimensions.set("blob:ribbon.webp", { width: 12_000, height: 400 });
+    await expect(prepareUploadFile(fileOf("ribbon.webp", "image/webp", 3_000))).rejects.toThrow(/too (long|stretched)|narrow/i);
+    await expect(prepareUploadFile(fileOf("ribbon.webp", "image/webp", 3_000))).rejects.toThrowError(UploadFileError);
+  });
+
+  it("explains it too when the original is over 10 MB and scaling would go under 300", async () => {
+    world.dimensions.set("blob:long.png", { width: 6_000, height: 800 });
+    await expect(prepareUploadFile(fileOf("long.png", "image/png", 10_000_001))).rejects.toThrow(/too (long|stretched)|narrow/i);
+  });
+
+  it("never produces a file the server would refuse for size", async () => {
+    // Over 40 megapixels with a moderate shape: scaled to 1,600 x 1,200, both edges are fine.
+    world.dimensions.set("blob:wide.png", { width: 9_000, height: 6_000 });
+    world.encodedBytes = 700_000;
+    const result = await prepareUploadFile(fileOf("wide.png", "image/png", 700_001));
+    expect(world.canvases[0]).toMatchObject({ width: 1_600, height: 1_067 });
+    expect(Math.min(world.canvases[0]!.width, world.canvases[0]!.height)).toBeGreaterThanOrEqual(MIN_SOURCE_EDGE);
+    expect(result.type).toBe("image/jpeg");
   });
 });
 

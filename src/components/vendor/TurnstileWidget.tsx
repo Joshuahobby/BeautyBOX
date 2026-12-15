@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { loadTurnstileScript } from "@/lib/turnstile-script";
+import { mountTurnstile, observeWidth } from "@/lib/turnstile-widget";
 import styles from "./Vendor.module.css";
 
 // The "are you a person?" check that guards vendor sign-up and the application's submission.
@@ -13,6 +14,10 @@ import styles from "./Vendor.module.css";
 // the injected <script> takes the nonce of a script the framework already placed on the page (see
 // lib/turnstile-script). The nonce is never passed down from the server: after a soft navigation it
 // could be one request newer than the page, and the browser would refuse the script.
+//
+// The check is drawn at the size that fits the frame that holds it, and redrawn at the other size
+// when that frame becomes narrower or wider (a phone turned sideways); see lib/turnstile-widget.
+// A check that is redrawn starts again: its old token is cleared.
 //
 // Test mode (no site key, local development and automated tests): no network call is made. The
 // check completes by itself with the fixed token the fake verifier accepts, and the buttons let
@@ -120,7 +125,7 @@ function CloudflareCheck({
   resetSignal: number;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const widgetId = useRef<string | null>(null);
+  const mounted = useRef<ReturnType<typeof mountTurnstile> | null>(null);
   const report = useRef(onToken);
   const [status, setStatus] = useState<Status>("loading");
   const [attempt, setAttempt] = useState(0);
@@ -134,32 +139,36 @@ function CloudflareCheck({
     if (!target) return;
     loadTurnstileScript()
       .then((turnstile) => {
-        if (!active || !container.current) return;
-        if (widgetId.current) turnstile.remove(widgetId.current);
-        widgetId.current = turnstile.render(container.current, {
-          sitekey: siteKey,
-          action,
-          // The full-width check needs about 300 px; on a phone the card leaves less than that, so a
-          // narrow screen gets the compact check, which fits 320 px.
-          size: window.matchMedia("(max-width: 420px)").matches ? "compact" : "flexible",
-          callback: (token: string) => {
-            setStatus("done");
-            report.current(token);
+        const frame = container.current;
+        if (!active || !frame) return;
+        mounted.current = mountTurnstile({
+          turnstile,
+          element: frame,
+          measure: () => frame.getBoundingClientRect().width,
+          observe: (callback) => observeWidth(frame, callback),
+          params: {
+            sitekey: siteKey,
+            action,
+            callback: (token: string) => {
+              setStatus("done");
+              report.current(token);
+            },
+            "expired-callback": () => {
+              setStatus("expired");
+              report.current(null);
+            },
+            "timeout-callback": () => {
+              setStatus("expired");
+              report.current(null);
+            },
+            "error-callback": () => {
+              setStatus("error");
+              report.current(null);
+            },
           },
-          "expired-callback": () => {
-            setStatus("expired");
-            report.current(null);
-          },
-          "timeout-callback": () => {
-            setStatus("expired");
-            report.current(null);
-          },
-          "error-callback": () => {
-            setStatus("error");
-            report.current(null);
-          },
+          onToken: (token) => report.current(token),
+          onStatus: setStatus,
         });
-        setStatus("ready");
       })
       .catch(() => {
         if (!active) return;
@@ -168,15 +177,15 @@ function CloudflareCheck({
       });
     return () => {
       active = false;
-      if (widgetId.current && window.turnstile) window.turnstile.remove(widgetId.current);
-      widgetId.current = null;
+      mounted.current?.dispose();
+      mounted.current = null;
     };
   }, [siteKey, action, attempt]);
 
   // A used token is thrown away and a fresh check shown.
   useEffect(() => {
     if (resetSignal === 0) return;
-    if (widgetId.current && window.turnstile) window.turnstile.reset(widgetId.current);
+    mounted.current?.reset();
     const timer = window.setTimeout(() => {
       setStatus("ready");
       report.current(null);

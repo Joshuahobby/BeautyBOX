@@ -8,7 +8,7 @@ import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { api, ApiError } from "@/lib/api-client";
 import { vendorAuthClient } from "@/lib/supabase-browser";
-import { decideFromServerStatus, decideFromSession, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
+import { decideFromServerStatus, decideFromSession, endThisSession, routeConfirmFailure, routeStatusFailure, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
 import styles from "@/components/vendor/Vendor.module.css";
 
 type Stage =
@@ -31,8 +31,12 @@ async function serverStatus(): Promise<MfaStatus | Stage> {
   try {
     return await api<MfaStatus>("/vendor/mfa");
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) return { kind: "signedOut" };
-    if (error instanceof ApiError && error.status === 403 && error.message.includes("vendor access")) return { kind: "noAccess" };
+    const route = routeStatusFailure(error);
+    if (route === "signedOut") return { kind: "signedOut" };
+    if (route === "noAccess") return { kind: "noAccess" };
+    // No answer, or the server could not say: nothing is known about this session, so nothing is changed
+    // at the sign-in provider and the seller is not offered a sign-out. They can simply try again.
+    if (route === "retry") return { kind: "error", message: UNAVAILABLE };
     // A recovering seller is refused until both factors are proven again; carry on to the factor check.
     return { mfaState: "UNKNOWN", sessionVerified: false };
   }
@@ -51,8 +55,9 @@ async function runSetup(): Promise<Setup> {
         await api<MfaStatus>("/vendor/mfa", { method: "POST" });
         return { kind: "alreadyVerified" };
       } catch (cause) {
-        if (cause instanceof ApiError && cause.status === 401) return { kind: "signedOut" };
-        if (cause instanceof ApiError && cause.status === 403) return { kind: "signInAgain" };
+        const route = routeConfirmFailure(cause);
+        if (route === "signedOut") return { kind: "signedOut" };
+        if (route === "signInAgain") return { kind: "signInAgain" };
         throw cause;
       }
     }
@@ -105,16 +110,54 @@ export default function VendorMfaPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  // True once the authenticator accepted the code but the server has not confirmed it yet.
+  const [confirmPending, setConfirmPending] = useState(false);
 
+  /** Ends this device's session only, then goes to sign in. If that fails the seller stays here and is told. */
   async function signOutAndRestart() {
     setLeaving(true);
+    setSignOutError(null);
+    let ended = { ok: false };
     try {
-      await vendorAuthClient().auth.signOut();
+      ended = await endThisSession(vendorAuthClient().auth);
     } catch {
-      // Nothing to end if the session is already gone; the sign-in page is still the right place.
-    } finally {
-      router.replace("/vendor/sign-in");
+      // The sign-in provider is not set up here: nothing was ended.
+    }
+    if (!ended.ok) {
+      setLeaving(false);
+      setSignOutError("We could not sign you out. Check your connection, then try again.");
+      return;
+    }
+    router.replace("/vendor/sign-in");
+    router.refresh();
+  }
+
+  /** Tells the server this session now carries both factors (it reads them from the session itself). */
+  async function confirmWithServer() {
+    try {
+      await api<MfaStatus>("/vendor/mfa", { method: "POST" });
+      router.replace("/vendor");
       router.refresh();
+    } catch (cause) {
+      const route = routeConfirmFailure(cause);
+      if (route === "signedOut") setStage({ kind: "signedOut" });
+      else if (route === "signInAgain") setStage({ kind: "signInAgain" });
+      else {
+        // The code was accepted and cannot be used again: only the confirmation is tried again.
+        setConfirmPending(true);
+        setError(cause instanceof ApiError ? cause.message : UNAVAILABLE);
+      }
+    }
+  }
+
+  async function retryConfirmation() {
+    setBusy(true);
+    setError(null);
+    try {
+      await confirmWithServer();
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -149,10 +192,7 @@ export default function VendorMfaPage() {
         setError("That code did not work. Check the time on your phone and try the newest code.");
         return;
       }
-      // Tell the server this session now carries both factors (it reads them from the session itself).
-      await api<MfaStatus>("/vendor/mfa", { method: "POST" });
-      router.replace("/vendor");
-      router.refresh();
+      await confirmWithServer();
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : UNAVAILABLE);
     } finally {
@@ -180,7 +220,8 @@ export default function VendorMfaPage() {
             </Button>
           }
         >
-          <p>This sign-in can no longer be used, for example after your two-step verification was reset. Sign in again with your password, then your authenticator code.</p>
+          <p>This sign-in can no longer be used, for example after your two-step verification was reset. Sign in again with your password, then your authenticator code. This signs you out on this device only.</p>
+          {signOutError ? <p role="alert">{signOutError}</p> : null}
         </Notice>
       ) : null}
       {stage.kind === "noAccess" ? <Notice tone="warning" title="This account does not have seller access." /> : null}
@@ -193,7 +234,21 @@ export default function VendorMfaPage() {
           </p>
         </div>
       ) : null}
-      {stage.kind === "enroll" || stage.kind === "verify" ? (
+      {(stage.kind === "enroll" || stage.kind === "verify") && confirmPending ? (
+        <Notice
+          tone="danger"
+          role="alert"
+          title="Your code was accepted, but we could not confirm it yet"
+          actions={
+            <Button variant="secondary" busy={busy} busyLabel="Confirming" onClick={() => void retryConfirmation()}>
+              Try again
+            </Button>
+          }
+        >
+          <p>{error ?? UNAVAILABLE} You do not need another code.</p>
+        </Notice>
+      ) : null}
+      {(stage.kind === "enroll" || stage.kind === "verify") && !confirmPending ? (
         <form onSubmit={verify} className={styles.stack} noValidate>
           {stage.kind === "verify" ? <p>Enter the 6-digit code from your authenticator app.</p> : null}
           <TextField

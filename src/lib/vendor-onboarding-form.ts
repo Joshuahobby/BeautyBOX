@@ -156,3 +156,221 @@ export function reusableChallenge<T extends StepUpChallenge>(challenge: T | null
   const expires = Date.parse(challenge.expiresAt);
   return Number.isFinite(expires) && expires > nowMs ? challenge : null;
 }
+
+// ---- Starting the forms from the saved application ----------------------------------------------
+
+export const KIGALI_CENTRE = { lat: "-1.9441", lng: "30.0619" };
+
+/** The parts of the saved application the forms start from. */
+export type SavedShopFields = {
+  shopName: string;
+  slug: string | null;
+  bio: string | null;
+  neighborhood: string | null;
+  entityType: Entity | null;
+  contactPhoneMasked: string | null;
+  businessTinMasked: string | null;
+  dispatch: { label: string; addressText: string; lat: number; lng: number } | null;
+  payout: { method: PayoutMethod; accountHolderName: string } | null;
+  documents: readonly { docType: string }[];
+};
+
+/** Everything a seller can type or pick in the application: one value per control. */
+export type OnboardingFormValues = {
+  shopName: string;
+  slug: string;
+  slugTouched: boolean;
+  bio: string;
+  neighborhood: string;
+  entityType: Entity | "";
+  phone: string;
+  editPhone: boolean;
+  tin: string;
+  editTin: boolean;
+  label: string;
+  addressText: string;
+  lat: string;
+  lng: string;
+  payoutMethod: PayoutMethod;
+  destination: string;
+  accountHolderName: string;
+  editPayout: boolean;
+  idType: "NATIONAL_ID" | "PASSPORT";
+  agreed: boolean;
+};
+
+/**
+ * Every control's starting value, taken from one saved snapshot. Used when the screen opens and
+ * again when the seller reloads on purpose, so a field can never keep an older value next to a
+ * newer version. A phone number, TIN or payout number is never read back: only its masked form is
+ * shown, and the seller opens the field to type a new one. The agreement is always asked again.
+ */
+export function hydrateOnboardingForm(shop: SavedShopFields): OnboardingFormValues {
+  return {
+    shopName: shop.shopName,
+    slug: shop.slug ?? "",
+    slugTouched: Boolean(shop.slug),
+    bio: shop.bio ?? "",
+    neighborhood: shop.neighborhood ?? "",
+    entityType: shop.entityType ?? "",
+    phone: "",
+    editPhone: !shop.contactPhoneMasked,
+    tin: "",
+    editTin: !shop.businessTinMasked,
+    label: shop.dispatch?.label ?? "My shop",
+    addressText: shop.dispatch?.addressText ?? "",
+    lat: shop.dispatch ? String(shop.dispatch.lat) : KIGALI_CENTRE.lat,
+    lng: shop.dispatch ? String(shop.dispatch.lng) : KIGALI_CENTRE.lng,
+    payoutMethod: shop.payout?.method ?? "MTN_MOMO_RWA",
+    destination: "",
+    accountHolderName: shop.payout?.accountHolderName ?? "",
+    editPayout: !shop.payout,
+    idType: shop.documents.some((doc) => doc.docType === "PASSPORT") ? "PASSPORT" : "NATIONAL_ID",
+    agreed: false,
+  };
+}
+
+/** The saved application and the form values that belong to it, always taken together. */
+export function reloadSnapshot<T extends SavedShopFields>(shop: T): { shop: T; form: OnboardingFormValues } {
+  return { shop, form: hydrateOnboardingForm(shop) };
+}
+
+/**
+ * Applies a fresh look at the documents without touching what the seller is typing. Only the
+ * documents, the checklist and the status move; the version stays the one the forms were built on,
+ * so a later save of those forms is checked against it and a change made on another screen is
+ * reported instead of being overwritten.
+ */
+export function mergeDocumentRefresh<T extends { version: number; status: string; documents: unknown; readiness: unknown }>(
+  current: T,
+  fresh: T,
+): { shop: T; changedElsewhere: boolean } {
+  return {
+    shop: { ...current, documents: fresh.documents, readiness: fresh.readiness, status: fresh.status },
+    changedElsewhere: fresh.version !== current.version,
+  };
+}
+
+// ---- The e-mailed code: expiry and what is usable ------------------------------------------------
+
+export const STEP_UP_CODE_EXPIRED = "This code has expired. Choose Send a new code.";
+export const STEP_UP_CHECK_AGAIN =
+  "The security check is used up each time you try. Close this window, complete the check again, then choose Send application. If the code no longer works, choose Send a new code.";
+
+/**
+ * The code to keep while a request for a new one is under way. Asking again by choice keeps a code
+ * that is still usable (the request may be refused, and that code may still work); anything else
+ * is cleared first, so a refused or failed request can never leave an expired or outdated code
+ * that could still be sent.
+ */
+export function challengeHeldWhileIssuing<T extends StepUpChallenge>(kept: T | null, version: number, nowMs: number, explicitResend: boolean): T | null {
+  return explicitResend ? reusableChallenge(kept, version, nowMs) : null;
+}
+
+/** Milliseconds until the code stops working (0 once it has), or null when there is none. */
+export function msUntilExpiry(challenge: StepUpChallenge | null, nowMs: number): number | null {
+  if (!challenge) return null;
+  const expires = Date.parse(challenge.expiresAt);
+  return Number.isFinite(expires) ? Math.max(0, expires - nowMs) : 0;
+}
+
+export type StepUpSubmitCheck =
+  | { ok: true; proof: { challengeId: string; otp: string } }
+  | { ok: false; reason: "none" | "expired" | "format"; message: string };
+
+/** The last look before the code is sent: still the right application, not expired, six digits. */
+export function checkStepUpSubmit(challenge: StepUpChallenge | null, version: number, otp: string, nowMs: number): StepUpSubmitCheck {
+  if (!challenge || challenge.version !== version) return { ok: false, reason: "none", message: "We could not send a code yet. Choose Send a new code." };
+  if (!reusableChallenge(challenge, version, nowMs)) return { ok: false, reason: "expired", message: STEP_UP_CODE_EXPIRED };
+  const code = otp.trim();
+  if (!/^\d{6}$/.test(code)) return { ok: false, reason: "format", message: "Enter the 6-digit code from your email." };
+  return { ok: true, proof: { challengeId: challenge.challengeId, otp: code } };
+}
+
+/** Where the cursor goes after a wrong code: the code field when it can be used, else the way out. */
+export function stepUpFocusTarget(input: { hasCodeError: boolean; active: boolean; checkReady: boolean }): "code" | "close" | null {
+  if (!input.hasCodeError || !input.active) return null;
+  return input.checkReady ? "code" : "close";
+}
+
+// ---- When sending the application is refused ------------------------------------------------------
+
+/** Which control to take the seller to for each missing item, and the step it is on. */
+const REPAIR: Record<string, { step: 1 | 2 | 3; targetId: (idType: string) => string }> = {
+  slug: { step: 1, targetId: () => "sell-slug" },
+  neighborhood: { step: 1, targetId: () => "sell-neighborhood" },
+  entityType: { step: 1, targetId: () => "sell-entityType" },
+  contactPhone: { step: 1, targetId: () => "sell-contactPhone" },
+  businessTin: { step: 1, targetId: () => "sell-businessTin" },
+  "documents.RDB_CERTIFICATE": { step: 2, targetId: () => "sell-doc-RDB_CERTIFICATE" },
+  "documents.TIN_CERTIFICATE": { step: 2, targetId: () => "sell-doc-TIN_CERTIFICATE" },
+  "documents.IDENTITY": { step: 2, targetId: (idType) => `sell-doc-${idType}` },
+  dispatch: { step: 3, targetId: () => "sell-label" },
+  payout: { step: 3, targetId: () => "sell-method" },
+};
+
+const REPAIR_LABEL: Record<string, string> = {
+  slug: "Shop web link",
+  neighborhood: "Area of Kigali",
+  entityType: "Type of seller",
+  contactPhone: "Contact phone number",
+  businessTin: "Business TIN",
+  "documents.RDB_CERTIFICATE": "Business registration certificate",
+  "documents.TIN_CERTIFICATE": "Tax (TIN) certificate",
+  "documents.IDENTITY": "National ID or passport",
+  dispatch: "Dispatch location",
+  payout: "Payout details",
+};
+
+export type RepairAction = { key: string; label: string; step: 1 | 2 | 3; targetId: string };
+
+/** The button that fixes one missing item, or null when the item is fixed on step 4 itself (the agreement). */
+export function repairFor(key: string, idType: string): RepairAction | null {
+  const target = REPAIR[key];
+  if (!target) return null;
+  return { key, label: REPAIR_LABEL[key] ?? "A required detail", step: target.step, targetId: target.targetId(idType) };
+}
+
+export type SubmitProblem = { kind: "generic" | "coverage" | "conflict" | "repair"; text: string; repairs: RepairAction[] };
+
+export type SubmitFailure = { status: number; code: string | null; message: string; fieldErrors: readonly { field: string; message: string }[] };
+
+/**
+ * What the seller is told when the server refused the application, and the one thing that fixes
+ * it. Missing items named by the server become repair actions at once, whether or not looking at
+ * the saved application again worked; if it did not, those items stay listed (unverifiedGaps)
+ * rather than being hidden by an older "everything is in place" checklist.
+ */
+export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: string; refreshed: boolean }): {
+  problem: SubmitProblem;
+  unverifiedGaps: string[];
+} {
+  const { failure, idType, refreshed } = input;
+  const repairs: RepairAction[] = [];
+  for (const item of failure.fieldErrors) {
+    const repair = repairFor(item.field, idType);
+    if (repair && !repairs.some((existing) => existing.key === repair.key)) repairs.push(repair);
+  }
+  if (failure.code === "OUTSIDE_COVERAGE") {
+    return { problem: { kind: "coverage", text: "Your dispatch pin is outside our delivery area. Move the pin in step 3, then send your application again.", repairs: [] }, unverifiedGaps: [] };
+  }
+  if (failure.code === "VERSION_CONFLICT") {
+    return { problem: { kind: "conflict", text: "Your application changed on another screen. Reload it to see the latest, then send it again.", repairs: [] }, unverifiedGaps: [] };
+  }
+  if (failure.code === "VALIDATION_ERROR" && repairs.length > 0) {
+    // The Send button is off until these are fixed, so the words never ask for it.
+    return {
+      problem: { kind: "repair", text: "Your application is missing some details. Use the Fix buttons in the list above to add them.", repairs },
+      unverifiedGaps: refreshed ? [] : repairs.map((item) => item.key),
+    };
+  }
+  return {
+    problem: { kind: "generic", text: `${failure.message} Complete the security check again, then choose Send application.`, repairs: [] },
+    unverifiedGaps: [],
+  };
+}
+
+/** The saved checklist plus anything the server named that could not be confirmed, each once. */
+export function effectiveGaps(saved: readonly string[], unverified: readonly string[]): string[] {
+  return [...saved, ...unverified.filter((key) => !saved.includes(key))];
+}

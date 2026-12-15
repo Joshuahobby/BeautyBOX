@@ -11,9 +11,15 @@ export const MAX_UPLOAD_BYTES = 10_000_000;
 // What the server accepts for a picture it decodes (the same limits as media and KYC uploads).
 export const MAX_SOURCE_EDGE = 10_000;
 export const MAX_SOURCE_PIXELS = 40_000_000;
+// And the smallest edge it accepts: both edges must be at least this long, so a picture that
+// would end up thinner than this after scaling is kept as it is when the server takes it, and
+// otherwise refused here with the reason.
+export const MIN_SOURCE_EDGE = 300;
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 const TOO_LARGE = "Files must be 10 MB or smaller.";
+const TOO_SMALL = `This picture is too small. Each side must be at least ${MIN_SOURCE_EDGE} pixels.`;
+const TOO_STRETCHED = `This picture is too long and narrow. Reduced to fit, one side would be under ${MIN_SOURCE_EDGE} pixels, and the original is over the size limits. Choose a picture that is less stretched.`;
 
 /** A problem with the chosen file that the person can fix. The message is safe to show as it is. */
 export class UploadFileError extends Error {
@@ -63,6 +69,8 @@ function encode(canvas: HTMLCanvasElement): Promise<Blob> {
 const withinServerLimits = (width: number, height: number) =>
   width <= MAX_SOURCE_EDGE && height <= MAX_SOURCE_EDGE && width * height <= MAX_SOURCE_PIXELS;
 
+const shortEdgeOk = (width: number, height: number) => Math.min(width, height) >= MIN_SOURCE_EDGE;
+
 const jpegName = (name: string) => `${name.replace(/\.[^./\\]+$/, "") || "photo"}.jpg`;
 
 /**
@@ -70,7 +78,9 @@ const jpegName = (name: string) => `${name.replace(/\.[^./\\]+$/, "") || "photo"
  * 1600 pixels and 10 MB as it is, and any other picture scaled so its longest edge is 1600
  * pixels and saved as a JPEG. The original is kept when the new copy would not be smaller, but only
  * if the original is also within the pixel limits the server enforces: a small file that is huge
- * in pixels would be refused there, so the scaled copy is used instead.
+ * in pixels would be refused there, so the scaled copy is used instead. Every edge must be at least
+ * 300 pixels, as on the server: a smaller picture is refused here, and a very long, thin picture is
+ * kept as it is when scaling would take its short edge under 300 and the server takes the original.
  */
 export async function prepareUploadFile(file: File, options: PrepareOptions = {}): Promise<File> {
   const allowPdf = options.allowPdf !== false;
@@ -86,13 +96,21 @@ export async function prepareUploadFile(file: File, options: PrepareOptions = {}
   }
 
   const { width, height, source } = await decode(file);
+  if (!shortEdgeOk(width, height)) throw new UploadFileError(TOO_SMALL);
   const longest = Math.max(width, height);
   if (longest <= MAX_EDGE && file.size <= MAX_UPLOAD_BYTES) return file;
 
   const scale = longest > MAX_EDGE ? MAX_EDGE / longest : 1;
+  const scaledWidth = Math.max(1, Math.round(width * scale));
+  const scaledHeight = Math.max(1, Math.round(height * scale));
+  if (!shortEdgeOk(scaledWidth, scaledHeight)) {
+    // The scaled copy would be refused by the server, so the original is the only upload that can work.
+    if (file.size <= MAX_UPLOAD_BYTES && withinServerLimits(width, height)) return file;
+    throw new UploadFileError(TOO_STRETCHED);
+  }
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
+  canvas.width = scaledWidth;
+  canvas.height = scaledHeight;
   const context = canvas.getContext("2d");
   if (!context) throw new UploadFileError("This picture could not be prepared. Choose another file.");
   context.drawImage(source, 0, 0, canvas.width, canvas.height);

@@ -411,8 +411,23 @@ describe("Vendor and staff vendor screens follow the house rules", () => {
     expect(code).toContain("test-pass");
     expect(code).toContain("NEXT_PUBLIC_TURNSTILE_SITE_KEY");
     expect(code).toContain("loadTurnstileScript");
-    // A phone's card is narrower than the full-width check, so a narrow screen gets the compact one.
-    expect(code).toMatch(/size:\s*window\.matchMedia\("\(max-width: 420px\)"\)\.matches \? "compact" : "flexible"/);
+    // The size follows the real width of the frame (tests/unit/turnstile-widget.test.ts covers the behaviour);
+    // the screen width is never sampled once.
+    expect(code).toContain("mountTurnstile");
+    expect(code).toContain("observeWidth");
+    expect(code).not.toContain("matchMedia");
+  });
+
+  it("wraps long seller text in the workspace and reserves room for reviewed document pages", () => {
+    // An 80-character shop name or a long review note must not push a 320 px screen sideways.
+    const css = read("src", "components", "vendor", "Vendor.module.css");
+    const content = css.slice(css.indexOf(".content {"), css.indexOf("}", css.indexOf(".content {")));
+    expect(content).toContain("overflow-wrap: anywhere");
+    expect(content).toContain("word-break: break-word");
+    expect(css).toMatch(/\.content :is\(h1, h2[^)]*\) \{[^}]*overflow-wrap: anywhere/);
+    // The reviewed page image keeps space while it loads (DECISION-LOG: images carry dimensions).
+    const staff = read("src", "components", "staff", "VendorDetailClient.tsx");
+    expect(staff).toMatch(/<img[\s\S]*?width=\{1200\}[\s\S]*?height=\{1600\}/);
   });
 
   it("never copies the per-request script nonce into what the server sends to the browser", () => {
