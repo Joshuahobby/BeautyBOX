@@ -361,6 +361,8 @@ enum JobType {
   NOTIFICATION_SEND
   PUSH_SEND
   MEDIA_PUBLIC_SYNC
+  VENDOR_NOTIFICATION_SEND
+  KYC_PURGE
 
   @@schema("commerce")
 }
@@ -465,6 +467,10 @@ model Seller {
   type                          SellerType        @default(FIRST_PARTY)
   slug                          String?           @unique
   status                        SellerStatus      @default(APPROVED)
+  onboardingStep                Int               @default(1) @map("onboarding_step")
+  resubmitCount                 Int               @default(0) @map("resubmit_count")
+  lastSubmittedAt               DateTime?         @map("last_submitted_at") @db.Timestamptz(3)
+  draftDispatch                 Json?             @map("draft_dispatch")
   entityType                    SellerEntityType? @map("entity_type")
   bio                           String?
   neighborhood                  String?
@@ -544,6 +550,7 @@ model SellerKycDocument {
   quarantineStorageKey String?      @map("quarantine_storage_key")
   reviewedStorageKey   String?      @map("reviewed_storage_key")
   artifactDigestSha256 String?      @map("artifact_digest_sha256")
+  artifactPages        Int?         @map("artifact_pages")
   mimeType             String       @map("mime_type")
   sizeBytes            Int          @map("size_bytes")
   uploadedByAuthUserId String       @map("uploaded_by_auth_user_id") @db.Uuid

@@ -66,17 +66,116 @@ it("allows runtime challenge creation but denies deletes on all four vendor tabl
   }
 });
 
-it("preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments", async () => {
+it("drops both global active indexes and keeps per-seller and fulfillment uniqueness", async () => {
   const { rows } = await ownerQuery(`
     SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'commerce'
       AND tablename IN ('sellers', 'dispatch_locations', 'fulfillments') AND indexdef LIKE 'CREATE UNIQUE INDEX%'`);
-  expect(Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]))).toMatchObject({
-    sellers_one_active: expect.stringContaining("WHERE is_active"),
-    dispatch_locations_one_active: expect.stringContaining("WHERE is_active"),
+  const indexes = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
+  expect.soft(indexes).not.toHaveProperty("sellers_one_active");
+  expect.soft(indexes).not.toHaveProperty("dispatch_locations_one_active");
+  expect(indexes).toMatchObject({
     dispatch_locations_one_active_per_seller: expect.stringContaining("(seller_id) WHERE is_active"),
     fulfillments_order_id_key: expect.stringContaining("(order_id)"),
     fulfillments_order_id_sequence_key: expect.stringContaining("(order_id, sequence)"),
   });
+});
+
+it("allows two active sellers with one active dispatch location each", async () => {
+  const { seller, location } = await seedShop();
+  const vendor = await db().seller.create({
+    data: { name: "Second seller", type: "THIRD_PARTY", isActive: true },
+  });
+  const addLocation = (sellerId: string, isActive: boolean) => db().dispatchLocation.create({
+    data: { ...location, id: randomUUID(), sellerId, isActive, hours: undefined, parcelRules: {} },
+  });
+  await addLocation(vendor.id, true);
+  expect(await db().dispatchLocation.count({ where: { isActive: true } })).toBe(2);
+  for (const sellerId of [seller.id, vendor.id]) {
+    await addLocation(sellerId, false);
+    await expect(addLocation(sellerId, true)).rejects.toMatchObject({ code: "P2002" });
+  }
+});
+
+it("starts onboarding at step one and bounds steps and resubmissions", async () => {
+  const { seller } = await seedShop();
+  expect(seller).toMatchObject({ onboardingStep: 1, resubmitCount: 0, lastSubmittedAt: null, draftDispatch: null });
+  const update = (step: number, count: number) => ownerQuery(
+    "UPDATE commerce.sellers SET onboarding_step = $1, resubmit_count = $2 WHERE id = $3",
+    [step, count, seller.id],
+  );
+  await update(4, 1);
+  for (const step of [0, 5]) {
+    await expect(update(step, 0)).rejects.toMatchObject({ code: "23514", constraint: "sellers_onboarding_step" });
+  }
+  await expect(update(1, -1)).rejects.toMatchObject({ code: "23514", constraint: "sellers_resubmit_nonnegative" });
+});
+
+it("allows a missing seller slug or a 3 to 60 character lowercase slug with single hyphens", async () => {
+  const { seller } = await seedShop();
+  const setSlug = (slug: string | null) => ownerQuery("UPDATE commerce.sellers SET slug = $1 WHERE id = $2", [slug, seller.id]);
+  for (const slug of [null, "a-1", "a".repeat(60)]) await setSlug(slug);
+  for (const slug of ["ab", "a".repeat(61), "Shop", "-abc", "abc-", "a--b", "a_b"]) {
+    await expect(setSlug(slug)).rejects.toMatchObject({ code: "23514", constraint: "sellers_slug_format" });
+  }
+});
+
+it("requires a zero-padded 24-hour Kigali cutoff on new settings versions", async () => {
+  const { settings } = await seedShop();
+  const insert = (cutoff: string, version = 2) => asRuntime((tx) => tx.settingsVersion.create({
+    data: {
+      ...settings, id: randomUUID(), version, supportContact: settings.supportContact ?? undefined,
+      sameDayCutoffKigali: cutoff,
+    },
+  }));
+  for (const value of ["9:00", "24:00", "12:60", "09:00:00"]) {
+    await expect(insert(value)).rejects.toMatchObject(postgresError("23514", "settings_same_day_cutoff_format"));
+  }
+  await insert("00:00");
+  await insert("23:59", 3);
+});
+
+it("accepts an unknown KYC page count or one to ten reviewed pages", async () => {
+  const { seller } = await seedShop();
+  const doc = await db().sellerKycDocument.create({
+    data: {
+      sellerId: seller.id, docType: "PASSPORT", mimeType: "application/pdf",
+      sizeBytes: 512, uploadedByAuthUserId: randomUUID(),
+    },
+  });
+  expect(doc.artifactPages).toBeNull();
+  const setPages = (pages: number) => ownerQuery(
+    "UPDATE commerce.seller_kyc_documents SET artifact_pages = $1 WHERE id = $2", [pages, doc.id],
+  );
+  for (const pages of [1, 10]) await setPages(pages);
+  for (const pages of [0, 11]) {
+    await expect(setPages(pages)).rejects.toMatchObject({ code: "23514", constraint: "seller_kyc_documents_pages" });
+  }
+});
+
+it("restricts vendor notifications to email and valid delivery states", async () => {
+  const { seller } = await seedShop();
+  const insert = (state: string, channel = "EMAIL") => ownerQuery(
+    `INSERT INTO commerce.vendor_notifications
+       (seller_id, event_type, dedupe_key, recipient_email, payload, state, channel)
+     VALUES ($1, 'VENDOR_APPROVED', $2, 'vendor@example.test', '{}', $3, $4)`,
+    [seller.id, randomUUID(), state, channel],
+  );
+  for (const state of ["QUEUED", "SENDING", "SENT", "FAILED", "UNKNOWN"]) await insert(state);
+  await expect(insert("INVALID")).rejects.toMatchObject({ code: "23514", constraint: "vendor_notifications_state_check" });
+  await expect(insert("QUEUED", "SMS")).rejects.toMatchObject({ code: "23514", constraint: "vendor_notifications_channel_check" });
+});
+
+it("supports vendor notification and KYC purge jobs", async () => {
+  const { rows } = await ownerQuery('SELECT unnest(enum_range(NULL::commerce."JobType")) AS type');
+  expect(rows.map((row) => row.type)).toEqual(expect.arrayContaining(["VENDOR_NOTIFICATION_SEND", "KYC_PURGE"]));
+});
+
+it("denies runtime TRUNCATE on all six seller and onboarding tables", async () => {
+  const tables = ["sellers", "dispatch_locations", "seller_memberships", "seller_kyc_documents", "step_up_challenges", "vendor_notifications"];
+  for (const table of tables) {
+    await expect(asRuntime((tx) => tx.$executeRawUnsafe(`TRUNCATE commerce.${table}`)))
+      .rejects.toMatchObject(postgresError("42501", table));
+  }
 });
 
 it("backfills the original shop and a legacy order from their existing seller IDs", async () => {

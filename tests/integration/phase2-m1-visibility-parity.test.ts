@@ -1,0 +1,55 @@
+import { beforeEach, expect, it } from "vitest";
+import { SellerStatus, SellerType, type ProductModerationState, type PublishState } from "@/generated/prisma/client";
+import {
+  isPublicProduct,
+  isSellerSellable,
+  sellableSellerCondition,
+  visibleProductCondition,
+} from "@/modules/inventory/eligibility";
+import { db } from "@/server/db";
+import { resetDatabase } from "./harness";
+
+beforeEach(resetDatabase);
+
+type VisibilityRow = {
+  sellable: boolean;
+  visible: boolean;
+  moderationState: ProductModerationState;
+  publishState: PublishState;
+};
+
+const flags = [false, true];
+const sellers = Object.values(SellerType).flatMap((type) =>
+  Object.values(SellerStatus).flatMap((status) =>
+    flags.flatMap((isActive) => flags.map((isPaused) => ({ type, status, isActive, isPaused }))),
+  ),
+);
+
+it.each(flags)("matches PostgreSQL for 48 seller and 720 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+  const settings = { marketplaceEnabled };
+  // The product predicate looks up the seller by ID. Keep a real seller and
+  // enumerate the product variants in SQL without creating a full catalogue.
+  const { id } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
+  expect(sellers).toHaveLength(48);
+  for (const seller of sellers) {
+    await db().seller.update({ where: { id }, data: seller });
+    const rows = await db().$queryRaw<VisibilityRow[]>`
+      SELECT (${sellableSellerCondition("shop", settings)}) AS sellable,
+             (${visibleProductCondition("p", settings)}) AS visible,
+             p.moderation_state AS "moderationState", p.publish_state AS "publishState"
+      FROM commerce.sellers shop
+      CROSS JOIN LATERAL (
+        SELECT shop.id AS seller_id, 'VERIFIED'::commerce."DataOrigin" AS data_origin,
+               moderation_state, publish_state
+        FROM unnest(enum_range(NULL::commerce."ProductModerationState")) AS moderation_state
+        CROSS JOIN unnest(enum_range(NULL::commerce."PublishState")) AS publish_state
+      ) p
+      WHERE shop.id = ${id}::uuid`;
+    expect(rows).toHaveLength(15);
+    expect(rows[0]!.sellable, JSON.stringify(seller)).toBe(isSellerSellable(seller, settings));
+    for (const { visible, moderationState, publishState } of rows) {
+      const product = { seller, moderationState, publishState, dataOrigin: "VERIFIED" as const };
+      expect(visible, JSON.stringify(product)).toBe(isPublicProduct(product, settings));
+    }
+  }
+});
