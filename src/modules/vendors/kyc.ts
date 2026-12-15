@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 import { z } from "zod";
+import { MAX_PAGE_BYTES, MAX_PDF_PAGES, PNG_MAGIC } from "@/adapters/pdf/types";
 import { kycStorage, pdfFlattenerAdapter } from "@/adapters/registry";
 import type { KycStorage } from "@/adapters/storage/kyc-types";
 import type { SellerKycDocument } from "@/generated/prisma/client";
@@ -24,7 +25,6 @@ import { enqueueKycPurge } from "./kyc-purge";
 // it returns is treated as untrusted image input again.
 
 export const MAX_KYC_BYTES = 10_000_000;
-const MAX_PAGES = 10;
 const MIN_EDGE = 300;
 const MAX_EDGE = 10_000;
 const MAX_PIXELS = 40_000_000;
@@ -45,7 +45,7 @@ const intentSchema = z.strictObject({
 const IMAGE_FORMAT = { "image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp" } as const;
 const SIGNATURES = {
   "image/jpeg": (b: Buffer) => b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
-  "image/png": (b: Buffer) => b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")),
+  "image/png": (b: Buffer) => b.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC),
   "image/webp": (b: Buffer) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP",
 } as const;
 // Active content hidden in or after an image. A PDF header anywhere in a non-PDF is a polyglot.
@@ -149,7 +149,11 @@ export async function uploadLocalKycQuarantine(ctx: VendorContext, docId: string
 }
 
 /** Decode and re-encode one image. Output has no metadata and a bounded size. */
-async function sanitizeImage(input: Buffer, format: "jpeg" | "png" | "webp"): Promise<Buffer> {
+async function sanitizeImage(input: Buffer, mime: keyof typeof IMAGE_FORMAT): Promise<Buffer> {
+  if (!SIGNATURES[mime]?.(input)) throw new KycRejection("The file is not the type it claims to be.");
+  if (input.includes("%PDF-") || ACTIVE_CONTENT.test(input.toString("latin1").toLowerCase())) {
+    throw new KycRejection("This file contains content that is not accepted.");
+  }
   let meta: Metadata;
   try {
     // Header only: dimensions are judged before any pixel is decoded.
@@ -157,7 +161,7 @@ async function sanitizeImage(input: Buffer, format: "jpeg" | "png" | "webp"): Pr
   } catch {
     throw new KycRejection(UNREADABLE_IMAGE);
   }
-  if (meta.format !== format) throw new KycRejection("The file is not the image type it claims to be.");
+  if (meta.format !== IMAGE_FORMAT[mime]) throw new KycRejection("The file is not the image type it claims to be.");
   if ((meta.pages ?? 1) > 1) throw new KycRejection("Animated images are not accepted.");
   const width = meta.autoOrient?.width ?? meta.width ?? 0;
   const height = meta.autoOrient?.height ?? meta.height ?? 0;
@@ -178,7 +182,7 @@ async function flattenPdf(pdfBytes: Buffer): Promise<Buffer[]> {
   let pages: Buffer[];
   try {
     pages = await pdfFlattenerAdapter().flattenPdf({
-      pdfBytes, maxPages: MAX_PAGES, maxPixelsPerPage: MAX_PIXELS, timeoutMs: FLATTEN_TIMEOUT_MS,
+      pdfBytes, maxPages: MAX_PDF_PAGES, maxPixelsPerPage: MAX_PIXELS, timeoutMs: FLATTEN_TIMEOUT_MS,
     });
   } catch (error) {
     if (error instanceof DomainError) throw error;
@@ -187,11 +191,12 @@ async function flattenPdf(pdfBytes: Buffer): Promise<Buffer[]> {
     // Outage or malformed provider reply: nothing is judged about the file, so it can retry.
     throw new DomainError("PROVIDER_UNAVAILABLE", "Document processing is unavailable. Try again shortly.");
   }
-  if (!Array.isArray(pages) || pages.length < 1 || pages.length > MAX_PAGES || !pages.every(Buffer.isBuffer)) {
+  if (!Array.isArray(pages) || pages.length < 1 || pages.length > MAX_PDF_PAGES ||
+      !pages.every(page => Buffer.isBuffer(page) && page.length <= MAX_PAGE_BYTES)) {
     throw new KycRejection("This PDF could not be converted.");
   }
   const clean: Buffer[] = [];
-  for (const page of pages) clean.push(await sanitizeImage(page, "png")); // one at a time: bounded memory
+  for (const page of pages) clean.push(await sanitizeImage(page, "image/png")); // one at a time: bounded memory
   return clean;
 }
 
@@ -203,11 +208,7 @@ async function buildPages(doc: SellerKycDocument, bytes: Buffer): Promise<Buffer
     if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new KycRejection("This file is not a PDF.");
     return flattenPdf(bytes);
   }
-  const signature = SIGNATURES[mime];
-  if (!signature?.(bytes)) throw new KycRejection("The file is not the type it claims to be.");
-  const text = bytes.toString("latin1");
-  if (text.includes("%PDF-") || ACTIVE_CONTENT.test(text.toLowerCase())) throw new KycRejection("This file contains content that is not accepted.");
-  return [await sanitizeImage(bytes, IMAGE_FORMAT[mime])];
+  return [await sanitizeImage(bytes, mime)];
 }
 
 const view = (doc: Pick<SellerKycDocument, "id" | "docType" | "status" | "artifactPages">) => ({
@@ -252,18 +253,16 @@ async function reject(storage: KycStorage, ctx: VendorContext, doc: SellerKycDoc
   return settled(storage, current);
 }
 
-/** Written once. If the key exists from an earlier attempt, that first result stays canonical. */
-async function putOrAdopt(storage: KycStorage, key: string, page: Buffer): Promise<Buffer> {
+/** A previous attempt may have written this exact page before its connection failed. */
+async function putOrVerify(storage: KycStorage, key: string, page: Buffer) {
   try {
     await storage.putReviewedImmutable(key, page, "image/png");
-    return page;
   } catch (error) {
     const existing = await storage.readReviewed(key);
     if (!existing) throw error;
-    if (!existing.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
+    if (!existing.equals(page)) {
       throw new DomainError("ACTION_NOT_ALLOWED", "This upload needs staff investigation.");
     }
-    return existing;
   }
 }
 
@@ -288,27 +287,28 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   }
 
   const prefix = prefixOf(doc);
+  // Bind retries to the whole sanitized document before writing any page. Leave
+  // artifactPages null until promotion so an incomplete set can never be read.
+  const digest = kycArtifactDigest(pages);
   const reserved = await db().sellerKycDocument.updateMany({
     where: { id: doc.id, status: "QUARANTINED", reviewedStorageKey: null },
-    data: { reviewedStorageKey: prefix },
+    data: { reviewedStorageKey: prefix, artifactDigestSha256: digest },
   });
-  if (reserved.count !== 1 && doc.reviewedStorageKey !== prefix) {
+  if (reserved.count !== 1) {
     const latest = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
     if (latest.status !== "QUARANTINED") return settled(storage, latest);
-    if (latest.reviewedStorageKey !== prefix) {
+    if (latest.reviewedStorageKey !== prefix || latest.artifactDigestSha256 !== digest) {
       throw new DomainError("ACTION_NOT_ALLOWED", "This upload cannot be finalized.");
     }
   }
-  const stored: Buffer[] = [];
-  for (const [index, page] of pages.entries()) stored.push(await putOrAdopt(storage, prefix + "/p" + (index + 1) + ".png", page));
-  const digest = kycArtifactDigest(stored);
+  for (const [index, page] of pages.entries()) await putOrVerify(storage, prefix + "/p" + (index + 1) + ".png", page);
 
   const promoted = await transaction(async (tx) => {
     // One promotion per seller and document type at a time, so exactly one stays current.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:kyc:" + doc.sellerId + ":" + doc.docType}))`;
     const changed = await tx.sellerKycDocument.updateMany({
-      where: { id: doc.id, status: "QUARANTINED" },
-      data: { status: "REVIEW_READY", reviewedStorageKey: prefix, artifactDigestSha256: digest, artifactPages: stored.length },
+      where: { id: doc.id, status: "QUARANTINED", reviewedStorageKey: prefix, artifactDigestSha256: digest },
+      data: { status: "REVIEW_READY", artifactPages: pages.length },
     });
     if (changed.count !== 1) return false;
     const older = await tx.sellerKycDocument.findMany({
@@ -321,14 +321,14 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
     }
     await audit(tx, {
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller_kyc_document", entityId: doc.id,
-      action: "VENDOR_KYC_PROMOTED", after: { pages: stored.length, digest, superseded: older.length }, requestId,
+      action: "VENDOR_KYC_PROMOTED", after: { pages: pages.length, digest, superseded: older.length }, requestId,
     });
     return true;
   });
   const current = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
   if (!promoted && current.reviewedStorageKey !== prefix) {
     // Someone else settled this document without these pages: nothing references them.
-    for (let page = 1; page <= stored.length; page++) {
+    for (let page = 1; page <= pages.length; page++) {
       await storage.deleteReviewed(prefix + "/p" + page + ".png").catch(() => undefined);
     }
   }

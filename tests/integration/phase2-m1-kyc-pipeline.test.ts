@@ -204,6 +204,46 @@ it("fails closed for flattener errors, wrong page formats, pixel limits and page
   expect(write).not.toHaveBeenCalled();
 });
 
+it("rejects a PDF raster containing a second file signature before promotion", async () => {
+  const page = await raster().png().toBuffer();
+  setAdaptersForTests({ pdfFlattener: { flattenPdf: async () => [Buffer.concat([page, pdf])] } });
+  const id = await upload(pdf, "application/pdf");
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toMatchObject({ httpStatus: 422 });
+  expect(await row(id)).toMatchObject({ status: "REJECTED", reviewedStorageKey: null });
+});
+
+it("never adopts a different existing PNG as the sanitized artifact", async () => {
+  const id = await upload(await raster().png().toBuffer());
+  const storage = kycStorage();
+  const key = "reviewed/" + ctx.sellerId + "/" + id + "/p1.png";
+  const other = await raster(300, 400, "blue").png().toBuffer();
+  await storage.putReviewedImmutable(key, other, "image/png");
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toMatchObject({ httpStatus: 409 });
+  expect(await storage.readReviewed(key)).toEqual(other);
+  expect((await row(id)).status).toBe("QUARANTINED");
+  await expect(readReviewedKycArtifact(staff, ctx.sellerId, id, 1)).rejects.toMatchObject({ httpStatus: 404 });
+});
+
+it("binds a partial promotion to the entire original page set and resumes an identical retry", async () => {
+  const page = await raster().png().toBuffer();
+  const blue = await raster(300, 400, "blue").png().toBuffer();
+  const id = await upload(pdf, "application/pdf");
+  const storage = kycStorage();
+  const realPut = storage.putReviewedImmutable.bind(storage);
+  vi.spyOn(storage, "putReviewedImmutable").mockImplementationOnce(realPut).mockRejectedValueOnce(new Error("interrupted"));
+  const pages = [page, blue];
+  setAdaptersForTests({ pdfFlattener: { flattenPdf: async () => pages } });
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toThrow("interrupted");
+  pages[1] = page;
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toMatchObject({ httpStatus: 409 });
+  pages.pop();
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toMatchObject({ httpStatus: 409 });
+  pages.push(blue);
+  expect(await finalizeKycDocument(ctx, id, null)).toMatchObject({ status: "REVIEW_READY", artifactPages: 2 });
+  const second = await readReviewedKycArtifact(staff, ctx.sellerId, id, 2);
+  expect((await sharp(second.bytes).raw().toBuffer()).subarray(0, 3)).toEqual(Buffer.from([0, 0, 255]));
+});
+
 it("serializes competing promotions and purges only the superseded artifact at 30 days", async () => {
   const bytes = await raster().png().toBuffer();
   const ids = [await upload(bytes), await upload(bytes)];
