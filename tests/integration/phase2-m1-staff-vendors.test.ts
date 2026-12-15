@@ -1586,6 +1586,130 @@ describe("two-step reset ownership", () => {
     const ownerTwo = (await db().sellerMembership.findFirstOrThrow({ where: { sellerId: two.seller.id } })).id;
     expect(await revokedFor(ownerTwo, 2)).toBe(0);
   });
+
+  it("opens epoch 3 (and retires bound 503 retries) if keyA commits revocation during keyB settleCompetingResets barrier", async () => {
+    // 1. Fresh distinct keyB races keyA Phase 2 completion across idempotency_records.
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const ownerId = (await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).id;
+    const adminA = await staff("ADMIN");
+    const adminB = await secondAdmin();
+    let finishA!: () => void;
+    const stalledA = new Promise<void>((resolve) => { finishA = resolve; });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => stalledA);
+    const keyA = tokenKey();
+    const keyB = tokenKey();
+
+    const first = reset(sellerId, adminA, keyA);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    const [recA] = await records();
+
+    let held!: () => void;
+    let releaseBarrier!: () => void;
+    let barrierPid = 0;
+    const holding = new Promise<void>((resolve) => { held = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseBarrier = resolve; });
+    const barrier = transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      barrierPid = rows[0]!.pid;
+      await tx.$executeRaw`SELECT id FROM commerce.idempotency_records WHERE id = ${recA!.id}::uuid FOR UPDATE`;
+      held();
+      await gate;
+    });
+    const waitersOf = async (pid: number) =>
+      (
+        await ownerQuery(
+          `SELECT a.pid::int AS pid FROM pg_stat_activity a WHERE $1::int = ANY(pg_blocking_pids(a.pid))`,
+          [pid],
+        )
+      ).rows.map((r: { pid: number }) => r.pid);
+
+    let second: ReturnType<typeof reset> | null = null;
+    try {
+      await holding;
+      advanceSeconds(120);
+      finishA();
+      let firstPid = 0;
+      await vi.waitFor(async () => {
+        const waiters = await waitersOf(barrierPid);
+        expect(waiters).toHaveLength(1);
+        firstPid = waiters[0]!;
+      }, { timeout: 5000 });
+
+      second = reset(sellerId, adminB, keyB);
+      // In PostgreSQL UPDATE, second queues directly on first's tuple lock on recA before seeing barrier's XID lock.
+      await vi.waitFor(async () => expect(await waitersOf(firstPid)).toHaveLength(1), { timeout: 5000 });
+    } finally {
+      releaseBarrier();
+      await barrier.catch(() => undefined);
+    }
+    expect((await first).status).toBe(200);
+    expect((await second!).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } }))
+      .toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 3 });
+    expect(await revokedFor(ownerId, 2)).toBe(1);
+    expect(await revokedFor(ownerId, 3)).toBe(1);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityId: ownerId } })).toBe(0);
+
+    // 2. Bound 503 retry of an older key1 queueing behind another keyA Phase 2 completion is retired to 409.
+    const vendor2 = await seedVendor({ status: "APPROVED" });
+    const seller2 = vendor2.seller.id;
+    const owner2 = (await db().sellerMembership.findFirstOrThrow({ where: { sellerId: seller2 } })).id;
+    const key1 = tokenKey();
+    const key2 = tokenKey();
+    revoke.mockRejectedValueOnce(new Error("provider down"));
+    expect((await reset(seller2, adminA, key1)).status).toBe(503);
+
+    let finish2!: () => void;
+    const stalled2 = new Promise<void>((resolve) => { finish2 = resolve; });
+    revoke.mockImplementationOnce(() => stalled2);
+    advanceSeconds(120);
+    const active = reset(seller2, adminB, key2);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(4));
+    const rec2 = (await db().idempotencyRecord.findMany({ where: { scope: { contains: seller2 } }, orderBy: { createdAt: "asc" } })).at(-1)!;
+
+    let held2!: () => void;
+    let releaseBarrier2!: () => void;
+    let barrier2Pid = 0;
+    const holding2 = new Promise<void>((resolve) => { held2 = resolve; });
+    const gate2 = new Promise<void>((resolve) => { releaseBarrier2 = resolve; });
+    const barrier2 = transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      barrier2Pid = rows[0]!.pid;
+      await tx.$executeRaw`SELECT id FROM commerce.idempotency_records WHERE id = ${rec2.id}::uuid FOR UPDATE`;
+      held2();
+      await gate2;
+    });
+    let boundRetry: ReturnType<typeof reset> | null = null;
+    try {
+      await holding2;
+      advanceSeconds(120);
+      finish2();
+      let activePid = 0;
+      await vi.waitFor(async () => {
+        const waiters = await waitersOf(barrier2Pid);
+        expect(waiters).toHaveLength(1);
+        activePid = waiters[0]!;
+      }, { timeout: 5000 });
+
+      boundRetry = reset(seller2, adminA, key1);
+      await vi.waitFor(async () => expect(await waitersOf(activePid)).toHaveLength(1), { timeout: 5000 });
+    } finally {
+      releaseBarrier2();
+      await barrier2.catch(() => undefined);
+    }
+    expect((await active).status).toBe(200);
+    const retryOutcome = await boundRetry!;
+    expect(retryOutcome.status).toBe(409);
+    expect(retryOutcome.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(revoke).toHaveBeenCalledTimes(4);
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId: seller2 } }))
+      .toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
+    expect(await revokedFor(owner2, 2)).toBe(1);
+    // One retry audit was written by `active` stepping into `key1`'s failed 503; `boundRetry` rolled back and added none.
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityId: owner2 } })).toBe(1);
+  });
 });
 
 describe("a suspension and the marketplace switch", () => {

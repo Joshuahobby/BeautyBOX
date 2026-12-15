@@ -210,6 +210,7 @@ export async function resetVendorMfaByAdmin(
   await revokeVendorMfaAtProvider(recovery.authUserId);
   // Only now may the owner recover: sign-ins from before this moment never count.
   await transaction(async (tx) => {
+    await tx.$executeRaw`SELECT id FROM commerce.seller_memberships WHERE id = ${recovery.ownerId}::uuid FOR UPDATE`;
     if (!(await isCurrentMfaRecovery(tx, recovery.ownerId, recovery.epoch))) {
       throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
     }

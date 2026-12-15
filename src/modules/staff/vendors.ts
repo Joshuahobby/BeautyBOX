@@ -11,6 +11,7 @@ import { DomainError, notFound, type FieldError } from "@/modules/shared/errors"
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { mfaRevocationCutoff } from "@/modules/vendors/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
 import { isCurrentMfaRecovery, lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
@@ -421,7 +422,16 @@ export async function resetVendorMfa(
       throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
     }
     for (const other of others) {
-      await tx.idempotencyRecord.updateMany({ where: { id: other.id, responseStatus: null, resourceId: other.resourceId }, data: { responseStatus: 409 } });
+      const retired = await tx.idempotencyRecord.updateMany({
+        where: { id: other.id, responseStatus: null, resourceId: other.resourceId },
+        data: { responseStatus: 409 },
+      });
+      if (retired.count !== 1) throw new TakeoverLostError();
+    }
+    // Re-check under READ COMMITTED in case a competing attempt committed 200 + VENDOR_MFA_REVOKED before
+    // this transaction queried `others` or retired every row: retrying opens epoch N+1 or retires a 503 retry.
+    if ((await mfaRevocationCutoff(tx, recovery.ownerId, recovery.epoch)) !== null) {
+      throw new TakeoverLostError();
     }
   };
 

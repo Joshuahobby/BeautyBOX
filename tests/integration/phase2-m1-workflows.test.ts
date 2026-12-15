@@ -1003,11 +1003,28 @@ describe("abandoned identity evidence", () => {
     expect(await retireAbandonedKyc()).toBe(1);
     await expectRetiredAndWaiting(id, key, retiredAt);
     expect(await kycStorage().readQuarantine(key)).toEqual(earlier);
+
+    // Calling finalize after retirement must fail closed (409) and keep quarantineStorageKey intact until delayed purge fires.
+    const finalizeAfterRetire = await call(kycFinalize.POST, "POST", `/vendor/kyc/${id}/finalize`, { vendor: vendor.aal1, params: { docId: id }, body: {} });
+    expect(finalizeAfterRetire.status).toBe(409);
+    expect(finalizeAfterRetire.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(JSON.stringify(finalizeAfterRetire.body)).not.toMatch(/"status":"(SUPERSEDED|PURGED)"|artifactPages/);
+    expect((await row(id)).quarantineStorageKey).toBe(key);
+
+    // Even if a late quarantine upload lands before the signed-URL delay elapses, handleKycPurge still owns and deletes it.
+    const latePut = Buffer.from("late quarantine bytes");
+    await kycStorage().putQuarantine(key, latePut, "image/png");
     advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
     await drainJobs();
     expect(await row(id)).toMatchObject({ status: "PURGED", quarantineStorageKey: null });
     expect(await kycStorage().readQuarantine(key)).toBeNull();
     expect(await db().sellerKycDocument.count({ where: { sellerId: vendor.sellerId, status: "APPROVED" } })).toBe(2);
+
+    // Calling finalize after PURGED must fail closed (409) instead of returning contract-invalid { status: "PURGED" }.
+    const finalizeAfterPurge = await call(kycFinalize.POST, "POST", `/vendor/kyc/${id}/finalize`, { vendor: vendor.aal1, params: { docId: id }, body: {} });
+    expect(finalizeAfterPurge.status).toBe(409);
+    expect(finalizeAfterPurge.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(JSON.stringify(finalizeAfterPurge.body)).not.toMatch(/"status":"(SUPERSEDED|PURGED)"|artifactPages/);
   });
 
   it("refuses a replayed upload intent once it is too old to hand out a fresh signed URL", async () => {

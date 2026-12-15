@@ -299,6 +299,14 @@ async function putOrVerify(storage: KycStorage, key: string, page: Buffer) {
 export async function finalizeKycDocument(ctx: VendorContext, docId: string, requestId: string | null) {
   const doc = await ownDocument(ctx, docId);
   const storage = kycStorage();
+  // Fail closed on purged evidence or unpromoted/quarantine-bearing retired rows so delayed purge keys
+  // are never cleared early and HTTP 200 never returns contract-invalid "PURGED" or null-page states.
+  if (
+    doc.status === "PURGED" ||
+    (doc.status === "SUPERSEDED" && (doc.artifactPages === null || doc.quarantineStorageKey !== null))
+  ) {
+    throw lockedApplication();
+  }
   if (doc.status !== "QUARANTINED") return settled(storage, doc);
   // A submitted application is frozen for review. Checked again under the seller lock before promotion.
   const owner = await db().seller.findUniqueOrThrow({ where: { id: doc.sellerId }, select: { status: true } });
