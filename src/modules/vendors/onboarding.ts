@@ -339,7 +339,15 @@ export async function submitVendorOnboarding(
   meta: { remoteIp: string; requestId: string | null },
 ): Promise<VendorOnboardingState> {
   const scope = `vendor:${ctx.sellerId}:onboarding-submit`;
-  const hash = hashToken("vendor-onboarding-submit\n" + canonicalJson(input));
+  const hash = hashToken(
+    "vendor-onboarding-submit\n" +
+      canonicalJson({
+        expectedVersion: input.expectedVersion,
+        challengeId: input.challengeId,
+        agreementVersion: input.agreementVersion,
+        agreementAccepted: input.agreementAccepted,
+      }),
+  );
   const prior = await db().idempotencyRecord.findUnique({
     where: { scope_keyHash: { scope, keyHash: sha256Hex(idempotencyKey) } },
   });

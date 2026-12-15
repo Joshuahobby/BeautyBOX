@@ -260,9 +260,12 @@ describe("signup gating", () => {
     });
     // Bypass the pre-check via a race between check and transaction: mock the pre-check miss on first staffMember.findFirst.
     const spy = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);
-    await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
-    expect(remove).toHaveBeenCalledWith(freshAuthId);
-    spy.mockRestore();
+    try {
+      await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+      expect(remove).toHaveBeenCalledWith(freshAuthId);
+    } finally {
+      spy.mockRestore();
+    }
 
     // Transient DB error in compensation lookup fails closed: provider user is NOT deleted.
     remove.mockClear();
@@ -276,10 +279,13 @@ describe("signup gating", () => {
     });
     const spy2 = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);
     const findUniqueSpy = vi.spyOn(db().sellerMembership, "findUnique").mockRejectedValueOnce(new Error("connection lost"));
-    await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
-    expect(remove).not.toHaveBeenCalled();
-    spy2.mockRestore();
-    findUniqueSpy.mockRestore();
+    try {
+      await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+      expect(remove).not.toHaveBeenCalled();
+    } finally {
+      findUniqueSpy.mockRestore();
+      spy2.mockRestore();
+    }
   });
 
   it("limits attempts per address and per e-mail", async () => {
@@ -769,15 +775,24 @@ describe("HTTP routes", () => {
     const submitted = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: submitKey });
     expect(submitted.status).toBe(200);
     expect(submitted.body).toMatchObject({ status: "PENDING_APPROVAL" });
-    // Retry after dropped response with the same Idempotency-Key + payload replays 200 without re-invoking Turnstile or burning OTP.
-    const replayed = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: submitKey });
+    // Retry after dropped response with the same Idempotency-Key and a refreshed Turnstile token replays 200 without re-invoking Turnstile or burning OTP.
+    const replayed = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", {
+      vendor: aal2, body: { ...body, turnstileToken: "test-pass-refreshed" }, key: submitKey,
+    });
     expect(replayed.status).toBe(200);
     expect(replayed.body).toEqual(submitted.body);
     expect(turnstile.verify).toHaveBeenCalledTimes(1);
-    // Same Idempotency-Key with a different payload conflicts (409), while a fresh key on an already pending seller returns 409 ACTION_NOT_ALLOWED.
-    const conflict = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body: { ...body, otp: "999999" }, key: submitKey });
+    // Same Idempotency-Key with a different semantic payload conflicts (409), while a fresh key on an already pending seller returns 409 ACTION_NOT_ALLOWED.
+    const conflict = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", {
+      vendor: aal2, body: { ...body, expectedVersion: seller.version + 1 }, key: submitKey,
+    });
     expect(conflict.status).toBe(409);
     expect(conflict.body).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    const challengeConflict = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", {
+      vendor: aal2, body: { ...body, challengeId: randomUUID() }, key: submitKey,
+    });
+    expect(challengeConflict.status).toBe(409);
+    expect(challengeConflict.body).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
     const freshAfterSubmit = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body });
     expect(freshAfterSubmit.status).toBe(409);
     expect(freshAfterSubmit.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
