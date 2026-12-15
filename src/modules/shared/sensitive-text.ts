@@ -21,9 +21,10 @@ const DMY_SLASH_SRC = "(?:0[1-9]|[12]\\d|3[01])/(?:0[1-9]|1[0-2])/(?:19|20)\\d{2
 const DMY_DASH_SRC = "(?:0[1-9]|[12]\\d|3[01])-(?:0[1-9]|1[0-2])-(?:19|20)\\d{2}";
 const DATE_BODY = `(?:${ISO_DATE_SRC}|${DMY_DOT_SRC}|${DMY_SLASH_SRC}|${DMY_DASH_SRC})`;
 const CLOCK_TIME_SRC = "(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?";
-/** Restrict trailing periods to genuine abbreviations so sentence-ending "phone." is not a label. */
+const CLOCK_RANGE_OR_TIME_SRC = `${CLOCK_TIME_SRC}(?:\\s*[\\p{Pd}]\\s*${CLOCK_TIME_SRC})?`;
+/** Restrict trailing periods to genuine abbreviations unless followed by an explicit : or # marker. */
 const IDENTIFIER_LABEL =
-  /\b(?:(?:tin|tax|nid|national\s+id|id|passport|account|iban|phone|mobile|wallet|momo)\b|(?:acct|tel)\b\.?)(?:\s+(?:(?:id|number)\b|no\b\.?))?(?:\s+(?:is|was)\b)?[\s:#\p{Pd}]*$/iu;
+  /\b(?:(?:tin|tax|nid|national\s+id|id|passport|account|iban|phone|mobile|wallet|momo)\b|(?:acct|tel)\b\.?)(?:\s+(?:(?:id|number)\b|no\b\.?))?(?:\s+(?:is|was)\b)?[\s:#\p{Pd}]*$|\b(?:tin|tax|nid|national\s+id|id|passport|account|acct|iban|phone|mobile|tel|wallet|momo)\b\.?(?:\s+(?:id|no|number)\b\.?)?\s*[:#][\s\p{Pd}]*$/iu;
 /** Split only the range dash between two complete standalone dates (e.g. "2026-12-17 – 2026-12-19"). */
 const DATE_RANGE = new RegExp(
   `(?<![\\d.\\p{Pd}])(${DATE_BODY})(?:\\s+[\\p{Pd}]\\s+|\\s*[\\u2013\\u2014]\\s*)(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
@@ -35,7 +36,7 @@ const DATE_THEN_TIME_OR_COUNT = new RegExp(
   "gu",
 );
 const TIME_THEN_DATE = new RegExp(
-  `(?<![\\d.\\p{Pd}])(${CLOCK_TIME_SRC})\\s+(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
+  `(?<![\\d:.\\p{Pd}])(${CLOCK_RANGE_OR_TIME_SRC})\\s+(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
   "gu",
 );
 /** Field-encryption ciphertext. */
@@ -56,7 +57,7 @@ function normalizeForScan(text: string): string {
 function splitUnlabelledBoundary(text: string, pattern: RegExp): string {
   return text.replace(pattern, (match: string, head: string, offset: number, full: string) => {
     const prefix = full.slice(0, offset);
-    if (/\d[\s()\[\]./\p{Pd}]*$/u.test(prefix) || IDENTIFIER_LABEL.test(prefix)) return match;
+    if (/(?:\d[\s()\[\]./\p{Pd}]*|#[\s\p{Pd}]*)$/u.test(prefix) || IDENTIFIER_LABEL.test(prefix)) return match;
     return `${head} | `;
   });
 }

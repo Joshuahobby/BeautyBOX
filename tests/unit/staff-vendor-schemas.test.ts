@@ -107,6 +107,9 @@ describe("sensitive identifiers in staff reasons", () => {
     "TIN 12345678-9:30% withheld",
     "TIN 12345678 9:30",
     "TIN 2026-12-15 9:30",
+    "Account ID. #2026-12-17\u20132026-12-19",
+    "Account ID.: 2026-12-17\u20132026-12-19",
+    "TIN 09:30\u201310:30 2026-12-15",
     "Called 0788\u2013123\u2013456",
     "Called 0788\u2011123\u2011456",
     "TIN 123.456.789",
@@ -136,6 +139,8 @@ describe("sensitive identifiers in staff reasons", () => {
     "Documents valid 2026-12-17 - 2026-12-19",
     "Verified by phone. 2026-12-17 \u2013 2026-12-19 confirmed.",
     "Reviewed at 10:30 2026-12-15 Kigali",
+    "Interview 09:30\u201310:30 2026-12-15",
+    "Interview 09:30 \u2013 10:30 2026-12-15",
     "Fee 12,500 RWF",
     "Looks like a v1.0 draft",
   ];
