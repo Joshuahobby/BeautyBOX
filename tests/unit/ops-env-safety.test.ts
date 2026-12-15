@@ -315,3 +315,38 @@ it.each([
     output: expect.stringContaining("DATABASE_URL must use a runtime role"),
   });
 });
+
+it.each(["postgres", "postgres.projref"])(
+  "refuses query-param ?user=%s in DATABASE_URL before preview",
+  (userParam) => {
+    const queryUrl = `postgres://runtime:secret@example.invalid/db?user=${userParam}`;
+    expect(() => assertDatabaseUrlNotOwner(queryUrl, [])).toThrow(
+      /DATABASE_URL must use a runtime role/,
+    );
+    const file = settings + "\nDATABASE_URL=" + queryUrl;
+    expect(offline("vercel-env-push", ["--dry-run"], file)).toEqual({
+      status: 1,
+      output: expect.stringContaining("DATABASE_URL must use a runtime role"),
+    });
+  },
+);
+
+it("refuses mismatched APP_ORIGIN before connecting in hosted-migrate", () => {
+  const mismatched = [
+    "APP_ENV=staging",
+    "APP_ORIGIN=" + prod.appOrigin,
+    "STAGING_OWNER_DATABASE_URL=" + owner,
+  ].join("\n");
+  expect(offline("hosted-migrate", [], mismatched)).toEqual({
+    status: 1,
+    output: expect.stringContaining("APP_ENV and APP_ORIGIN must match STAGING"),
+  });
+});
+
+it("keeps .env.prod.example safe for serverEnv pre-push validation", () => {
+  const text = readFileSync(resolve(".env.prod.example"), "utf8");
+  expect(text).toContain("SUPABASE_PRIVATE_MEDIA_BUCKET=private-media");
+  expect(text).toContain("SUPABASE_PUBLIC_MEDIA_BUCKET=product-photos");
+  expect(text).not.toMatch(/^EMAIL_FROM=\s*$/m);
+  expect(text).not.toMatch(/^SUPABASE_(PRIVATE|PUBLIC)_BUCKET=/m);
+});

@@ -114,15 +114,19 @@ export function assertDatabaseUrlNotOwner(
 ) {
   if (!databaseUrl) return;
   const value = databaseUrl.trim();
-  let username: string;
+  let parsed: URL;
   try {
-    username = decodeURIComponent(new URL(value).username);
+    parsed = new URL(value);
   } catch {
     throw new OpsError("Invalid DATABASE_URL");
   }
+  const candidates = [
+    decodeURIComponent(parsed.username),
+    ...parsed.searchParams.getAll("user").map((user) => user.trim()),
+  ];
   if (
     owners.some((owner) => owner?.trim() === value) ||
-    /^postgres(?:\.|$)/i.test(username)
+    candidates.some((name) => /^postgres(?:\.|$)/i.test(name))
   ) {
     throw new OpsError("DATABASE_URL must use a runtime role");
   }
