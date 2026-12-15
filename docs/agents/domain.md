@@ -1,6 +1,6 @@
 # Domain docs
 
-BeautyBOX is one shop with one shared domain vocabulary. Read `docs/PROGRESS.md` ("Where Phase 1 stands") before work to learn the current state.
+In Phase 2, BeautyBOX sells as a marketplace: BeautyBOX Official (`FIRST_PARTY`) and verified Kigali Vendors (`THIRD_PARTY`). Use the terms in the [glossary](../../GLOSSARY.md). Read `docs/PROGRESS.md` ("Where Phase 1 stands") before work to learn the current state.
 
 ## Decisions
 
@@ -8,7 +8,7 @@ BeautyBOX is one shop with one shared domain vocabulary. Read `docs/PROGRESS.md`
 
 ## Vocabulary
 
-If `GLOSSARY.md` exists at the repository root, read the terms relevant to the work and use them consistently in issues, proposals, code and tests. Create or extend it only when a real domain term needs definition. `docs/DECISION-LOG.md` remains authoritative where it settles the meaning of a term.
+Read the terms relevant to the work and use them consistently in issues, proposals, code and tests. Create or extend it only when a real domain term needs definition. `docs/DECISION-LOG.md` remains authoritative where it settles the meaning of a term.
 
 ## API and evidence
 

@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { z } from "@/lib/validation";
 import { db, transaction, type Db, type Tx } from "@/server/db";
+import { currentSettings } from "@/modules/settings/settings";
+import { isProductEligible, isPublicProduct, productVisibilitySelect, type MarketplaceVisibilitySettings } from "@/modules/inventory/eligibility";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import {
@@ -38,8 +40,10 @@ export async function liveBundles(
   client: Db | Tx,
   productIds: string[] | null,
   at: Date = now(),
+  settings?: MarketplaceVisibilitySettings,
 ): Promise<LiveBundle[]> {
   if (productIds && productIds.length === 0) return [];
+  const visibility = settings ?? await currentSettings(client);
   const rows = await client.bundle.findMany({
     where: {
       ...liveWhere(at),
@@ -47,10 +51,16 @@ export async function liveBundles(
         ? { items: { some: { productId: { in: [...new Set(productIds)] } } } }
         : {}),
     },
-    include: { items: { orderBy: { position: "asc" } } },
+    include: {
+      items: {
+        orderBy: { position: "asc" },
+        include: { product: { select: productVisibilitySelect } },
+      },
+    },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
   });
-  return rows.map((b) => ({
+  const eligible = rows.filter((b) => b.items.every((i) => isPublicProduct(i.product, visibility)));
+  return eligible.map((b) => ({
     id: b.id,
     name: b.name,
     percentOff: b.percentOff,
@@ -437,18 +447,18 @@ export type BundlePlanLine = {
 /** What creating the plan would do; reads only. */
 export async function planBundles(plan: { name: string; percentOff: number; slugs: string[] }[]): Promise<BundlePlanLine[]> {
   const slugs = [...new Set(plan.flatMap((b) => b.slugs))];
+  const settings = await currentSettings(db());
   const products = await db().product.findMany({
     where: { slug: { in: slugs } },
     select: {
       id: true,
       slug: true,
       title: true,
-      publishState: true,
-      dataOrigin: true,
+      ...productVisibilitySelect,
       variants: { where: { isActive: true }, select: { priceRwf: true } },
     },
   });
-  const bySlug = new Map(products.map((p) => [p.slug, p]));
+  const bySlug = new Map(products.filter((p) => isProductEligible(p, settings)).map((p) => [p.slug, p]));
   const existing = new Set(
     (await db().bundle.findMany({ where: { dataOrigin: "VERIFIED", name: { in: plan.map((b) => b.name) } }, select: { name: true } })).map(
       (b) => b.name,

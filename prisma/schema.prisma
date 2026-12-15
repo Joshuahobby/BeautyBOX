@@ -83,11 +83,81 @@ enum MovementType {
   @@schema("commerce")
 }
 
+enum SellerType {
+  FIRST_PARTY
+  THIRD_PARTY
+
+  @@schema("commerce")
+}
+
+enum SellerStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SUSPENDED
+  CLOSED
+
+  @@schema("commerce")
+}
+
+enum SellerEntityType {
+  REGISTERED_BUSINESS
+  INDIVIDUAL
+
+  @@schema("commerce")
+}
+
+enum SellerRole {
+  OWNER
+
+  @@schema("commerce")
+}
+
+enum VendorMfaState {
+  OPTIONAL
+  VERIFIED_REQUIRED
+  RECOVERY_PENDING
+
+  @@schema("commerce")
+}
+
+enum ProductModerationState {
+  NOT_REQUIRED
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+
+  @@schema("commerce")
+}
+
+enum KycDocType {
+  RDB_CERTIFICATE
+  TIN_CERTIFICATE
+  NATIONAL_ID
+  PASSPORT
+
+  @@schema("commerce")
+}
+
+enum KycDocStatus {
+  QUARANTINED
+  REVIEW_READY
+  APPROVED
+  REJECTED
+  SUPERSEDED
+  PURGED
+
+  @@schema("commerce")
+}
+
 enum ActorType {
   STAFF
   SYSTEM
   CUSTOMER
   PROVIDER
+  VENDOR
 
   @@schema("commerce")
 }
@@ -352,6 +422,8 @@ enum ImportPreviewState {
 enum MediaPurpose {
   PRODUCT_PHOTO
   PRIVATE_EVIDENCE
+  VENDOR_KYC
+  SHOP_BRANDING
 
   @@schema("commerce")
 }
@@ -387,16 +459,152 @@ model DeploymentProfile {
 }
 
 model Seller {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name      String
-  isActive  Boolean  @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                          String
+  isActive                      Boolean           @map("is_active")
+  type                          SellerType        @default(FIRST_PARTY)
+  slug                          String?           @unique
+  status                        SellerStatus      @default(APPROVED)
+  entityType                    SellerEntityType? @map("entity_type")
+  bio                           String?
+  neighborhood                  String?
+  logoStorageKey                String?           @map("logo_storage_key")
+  bannerStorageKey              String?           @map("banner_storage_key")
+  isPaused                      Boolean           @default(false) @map("is_paused")
+  pauseReason                   String?           @map("pause_reason")
+  trustedAutoPublish            Boolean           @default(false) @map("trusted_auto_publish")
+  commissionBpsOverride         Int?              @map("commission_bps_override")
+  payoutHoldActive              Boolean           @default(false) @map("payout_hold_active")
+  payoutMethod                  String?           @map("payout_method")
+  payoutDestinationEncrypted    String?           @map("payout_destination_encrypted")
+  payoutDestinationMasked       String?           @map("payout_destination_masked")
+  payoutAccountHolderName       String?           @map("payout_account_holder_name")
+  payoutDestinationVersion      Int               @default(1) @map("payout_destination_version")
+  payoutAccountUpdatedAt        DateTime?         @map("payout_account_updated_at") @db.Timestamptz(3)
+  payoutDestinationVerifiedAt   DateTime?         @map("payout_destination_verified_at") @db.Timestamptz(3)
+  businessTinEncrypted          String?           @map("business_tin_encrypted")
+  contactPhoneEncrypted         String?           @map("contact_phone_encrypted")
+  contactPhoneMasked            String?           @map("contact_phone_masked")
+  contactEmail                  String?           @map("contact_email")
+  agreementVersion              String?           @map("agreement_version")
+  agreementAcceptedAt           DateTime?         @map("agreement_accepted_at") @db.Timestamptz(3)
+  agreementAcceptedByAuthUserId String?           @map("agreement_accepted_by_auth_user_id") @db.Uuid
+  reviewedByStaffId             String?           @map("reviewed_by_staff_id") @db.Uuid
+  reviewedAt                    DateTime?         @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote                    String?           @map("review_note")
+  shopRatingSum                 Int               @default(0) @map("shop_rating_sum")
+  shopRatingCount               Int               @default(0) @map("shop_rating_count")
+  version                       Int               @default(1)
+  updatedAt                     DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdAt                     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  locations DispatchLocation[]
-  products  Product[]
-  orders    Order[]
+  locations           DispatchLocation[]
+  products            Product[]
+  orders              Order[]
+  primaryOrders       Order[]              @relation("PrimarySeller")
+  memberships         SellerMembership[]
+  kycDocuments        SellerKycDocument[]
+  stepUpChallenges    StepUpChallenge[]
+  vendorNotifications VendorNotification[]
+  mediaUploads        MediaUpload[]
+  reviewedByStaff     StaffMember?         @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
+  @@index([reviewedByStaffId])
   @@map("sellers")
+  @@schema("commerce")
+}
+
+model SellerMembership {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId        String         @map("seller_id") @db.Uuid
+  authUserId      String         @unique @map("auth_user_id") @db.Uuid
+  email           String
+  displayName     String         @map("display_name")
+  role            SellerRole     @default(OWNER)
+  isActive        Boolean        @default(true) @map("is_active")
+  mfaState        VendorMfaState @default(OPTIONAL) @map("mfa_state")
+  credentialEpoch Int            @default(1) @map("credential_epoch")
+  roleVersion     Int            @default(1) @map("role_version")
+  version         Int            @default(1)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId])
+  @@map("seller_memberships")
+  @@schema("commerce")
+}
+
+model SellerKycDocument {
+  id                   String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId             String       @map("seller_id") @db.Uuid
+  docType              KycDocType   @map("doc_type")
+  status               KycDocStatus @default(QUARANTINED)
+  quarantineStorageKey String?      @map("quarantine_storage_key")
+  reviewedStorageKey   String?      @map("reviewed_storage_key")
+  artifactDigestSha256 String?      @map("artifact_digest_sha256")
+  mimeType             String       @map("mime_type")
+  sizeBytes            Int          @map("size_bytes")
+  uploadedByAuthUserId String       @map("uploaded_by_auth_user_id") @db.Uuid
+  reviewedByStaffId    String?      @map("reviewed_by_staff_id") @db.Uuid
+  reviewedAt           DateTime?    @map("reviewed_at") @db.Timestamptz(3)
+  rejectionReason      String?      @map("rejection_reason")
+  purgedAt             DateTime?    @map("purged_at") @db.Timestamptz(3)
+  createdAt            DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  seller          Seller       @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  reviewedByStaff StaffMember? @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId, status])
+  @@index([reviewedByStaffId])
+  @@map("seller_kyc_documents")
+  @@schema("commerce")
+}
+
+model StepUpChallenge {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorAuthUserId  String    @map("actor_auth_user_id") @db.Uuid
+  sessionId        String    @map("session_id")
+  credentialEpoch  Int       @map("credential_epoch")
+  sellerId         String    @map("seller_id") @db.Uuid
+  action           String
+  resourceId       String?   @map("resource_id")
+  expectedVersion  Int?      @map("expected_version")
+  channel          String    @default("EMAIL")
+  codeMac          String    @map("code_mac")
+  boundPayloadHash String    @map("bound_payload_hash")
+  attempts         Int       @default(0)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt       DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId])
+  @@map("step_up_challenges")
+  @@schema("commerce")
+}
+
+model VendorNotification {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId       String    @map("seller_id") @db.Uuid
+  eventType      String    @map("event_type")
+  dedupeKey      String    @unique @map("dedupe_key")
+  channel        String    @default("EMAIL")
+  recipientEmail String    @map("recipient_email")
+  payload        Json
+  state          String    @default("QUEUED")
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(3)
+  failedReason   String?   @map("failed_reason")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@map("vendor_notifications")
   @@schema("commerce")
 }
 
@@ -466,11 +674,23 @@ model Tariff {
 
 /// Versioned operational settings; the newest version is current.
 model SettingsVersion {
-  id                     String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  version                Int             @unique
-  checkoutEnabled        Boolean         @map("checkout_enabled")
-  livePaymentsEnabled    Boolean         @map("live_payments_enabled")
-  notificationsEnabled   Boolean         @map("notifications_enabled")
+  id                       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  version                  Int     @unique
+  checkoutEnabled          Boolean @map("checkout_enabled")
+  livePaymentsEnabled      Boolean @map("live_payments_enabled")
+  notificationsEnabled     Boolean @map("notifications_enabled")
+  marketplaceEnabled       Boolean @default(false) @map("marketplace_enabled")
+  vendorSignupEnabled      Boolean @default(false) @map("vendor_signup_enabled")
+  defaultCommissionBps     Int     @default(1000) @map("default_commission_bps")
+  extraStopDeliveryRwf     Int     @default(1000) @map("extra_stop_delivery_rwf")
+  maxVendorsPerOrder       Int     @default(4) @map("max_vendors_per_order")
+  vendorAcceptSlaMinutes   Int     @default(30) @map("vendor_accept_sla_minutes")
+  trustedPayoutHoldHours   Int     @default(48) @map("trusted_payout_hold_hours")
+  newVendorPayoutHoldHours Int     @default(168) @map("new_vendor_payout_hold_hours")
+  minPayoutRwf             Int     @default(5000) @map("min_payout_rwf")
+  sameDayCutoffKigali      String  @default("16:30") @map("same_day_cutoff_kigali")
+  shopClosingBufferMinutes Int     @default(60) @map("shop_closing_buffer_minutes")
+
   pwaInstall             Boolean         @default(false) @map("pwa_install")
   pwaBrowse              Boolean         @default(false) @map("pwa_browse")
   pwaCart                Boolean         @default(false) @map("pwa_cart")
@@ -574,26 +794,33 @@ model Category {
 }
 
 model Product {
-  id                     String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  sellerId               String       @map("seller_id") @db.Uuid
-  categoryId             String       @map("category_id") @db.Uuid
-  slug                   String       @unique
-  brand                  String
-  title                  String
-  description            String
-  packSize               String?      @map("pack_size")
-  optionLabel            String?      @map("option_label")
-  publishState           PublishState @default(DRAFT) @map("publish_state")
-  dataOrigin             DataOrigin   @map("data_origin")
-  contentVersion         Int          @default(1) @map("content_version")
-  contentReviewedAt      DateTime?    @map("content_reviewed_at") @db.Timestamptz(3)
-  contentReviewedBy      String?      @map("content_reviewed_by") @db.Uuid
-  imageRightsConfirmedAt DateTime?    @map("image_rights_confirmed_at") @db.Timestamptz(3)
-  imageRightsConfirmedBy String?      @map("image_rights_confirmed_by") @db.Uuid
-  publishedAt            DateTime?    @map("published_at") @db.Timestamptz(3)
-  version                Int          @default(1)
-  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt              DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                 String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId           String                 @map("seller_id") @db.Uuid
+  categoryId         String                 @map("category_id") @db.Uuid
+  slug               String                 @unique
+  brand              String
+  title              String
+  description        String
+  packSize           String?                @map("pack_size")
+  optionLabel        String?                @map("option_label")
+  publishState       PublishState           @default(DRAFT) @map("publish_state")
+  moderationState    ProductModerationState @default(NOT_REQUIRED) @map("moderation_state")
+  moderationNote     String?                @map("moderation_note")
+  moderatedByStaffId String?                @map("moderated_by_staff_id") @db.Uuid
+  moderatedAt        DateTime?              @map("moderated_at") @db.Timestamptz(3)
+  productRatingSum   Int                    @default(0) @map("product_rating_sum")
+  productRatingCount Int                    @default(0) @map("product_rating_count")
+
+  dataOrigin             DataOrigin @map("data_origin")
+  contentVersion         Int        @default(1) @map("content_version")
+  contentReviewedAt      DateTime?  @map("content_reviewed_at") @db.Timestamptz(3)
+  contentReviewedBy      String?    @map("content_reviewed_by") @db.Uuid
+  imageRightsConfirmedAt DateTime?  @map("image_rights_confirmed_at") @db.Timestamptz(3)
+  imageRightsConfirmedBy String?    @map("image_rights_confirmed_by") @db.Uuid
+  publishedAt            DateTime?  @map("published_at") @db.Timestamptz(3)
+  version                Int        @default(1)
+  createdAt              DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   seller      Seller         @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   category    Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -602,6 +829,10 @@ model Product {
   offers      Offer[]
   bundleItems BundleItem[]
 
+  moderatedByStaff StaffMember? @relation(fields: [moderatedByStaffId], references: [id], onDelete: Restrict)
+
+  @@index([moderatedByStaffId])
+  @@index([sellerId, publishState, moderationState, updatedAt(sort: Desc), id])
   @@index([publishState, categoryId])
   @@map("products")
   @@schema("commerce")
@@ -832,6 +1063,7 @@ model Order {
   id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   reference            String            @unique
   sellerId             String            @map("seller_id") @db.Uuid
+  primarySellerId      String?           @map("primary_seller_id") @db.Uuid
   checkoutId           String            @unique @map("checkout_id") @db.Uuid
   guestSessionId       String            @map("guest_session_id") @db.Uuid
   state                OrderState        @default(AWAITING_PAYMENT)
@@ -870,6 +1102,7 @@ model Order {
   updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   seller           Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  primarySeller    Seller?            @relation("PrimarySeller", fields: [primarySellerId], references: [id], onDelete: Restrict)
   checkout         Checkout           @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   guestSession     GuestSession       @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
   lines            OrderLine[]
@@ -885,6 +1118,7 @@ model Order {
   notifications    Notification[]
   pushEnrollments  PushEnrollment[]
 
+  @@index([primarySellerId])
   @@index([state, createdAt])
   @@index([paymentState, createdAt])
   @@map("orders")
@@ -1083,24 +1317,27 @@ model Refund {
 // ---------------------------------------------------------------- fulfillment and suppliers
 
 model Fulfillment {
-  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orderId             String        @unique @map("order_id") @db.Uuid
-  state               DeliveryState @default(UNASSIGNED)
-  riderReference      String?       @map("rider_reference")
-  riderContact        String?       @map("rider_contact")
-  assignedAt          DateTime?     @map("assigned_at") @db.Timestamptz(3)
-  collectedAt         DateTime?     @map("collected_at") @db.Timestamptz(3)
-  deliveredAt         DateTime?     @map("delivered_at") @db.Timestamptz(3)
-  promisedWindowStart DateTime?     @map("promised_window_start") @db.Timestamptz(3)
-  promisedWindowEnd   DateTime?     @map("promised_window_end") @db.Timestamptz(3)
-  handoverEvidenceKey String?       @map("handover_evidence_key")
-  riderCostRwf        BigInt?       @map("rider_cost_rwf")
-  version             Int           @default(1)
-  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                   String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId              String        @unique @map("order_id") @db.Uuid
+  sequence             Int           @default(1)
+  state                DeliveryState @default(UNASSIGNED)
+  riderReference       String?       @map("rider_reference")
+  riderContact         String?       @map("rider_contact")
+  assignedAt           DateTime?     @map("assigned_at") @db.Timestamptz(3)
+  collectedAt          DateTime?     @map("collected_at") @db.Timestamptz(3)
+  deliveredAt          DateTime?     @map("delivered_at") @db.Timestamptz(3)
+  deliveredConfirmedAt DateTime?     @map("delivered_confirmed_at") @db.Timestamptz(3)
+  promisedWindowStart  DateTime?     @map("promised_window_start") @db.Timestamptz(3)
+  promisedWindowEnd    DateTime?     @map("promised_window_end") @db.Timestamptz(3)
+  handoverEvidenceKey  String?       @map("handover_evidence_key")
+  riderCostRwf         BigInt?       @map("rider_cost_rwf")
+  version              Int           @default(1)
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
+  @@unique([orderId, sequence])
   @@map("fulfillments")
   @@schema("commerce")
 }
@@ -1155,6 +1392,10 @@ model StaffMember {
   version     Int       @default(1)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reviewedSellers      Seller[]
+  reviewedKycDocuments SellerKycDocument[]
+  moderatedProducts    Product[]
 
   @@map("staff_members")
   @@schema("commerce")
@@ -1379,24 +1620,29 @@ model InventoryImportPreview {
 /// Server-controlled media upload (storage key chosen by the server, bytes validated and
 /// re-encoded on finalize). Private evidence never becomes public.
 model MediaUpload {
-  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  purpose          MediaPurpose
-  declaredMimeType String           @map("declared_mime_type")
-  declaredBytes    Int              @map("declared_bytes")
-  stagingKey       String           @unique @map("staging_key")
-  storageKey       String?          @unique @map("storage_key")
-  state            MediaUploadState @default(INTENT)
-  width            Int?
-  height           Int?
-  alt              String?
-  rejectReason     String?          @map("reject_reason")
-  createdByStaffId String           @map("created_by_staff_id") @db.Uuid
-  expiresAt        DateTime         @map("expires_at") @db.Timestamptz(3)
-  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  finalizedAt      DateTime?        @map("finalized_at") @db.Timestamptz(3)
+  id                  String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purpose             MediaPurpose
+  declaredMimeType    String           @map("declared_mime_type")
+  declaredBytes       Int              @map("declared_bytes")
+  stagingKey          String           @unique @map("staging_key")
+  storageKey          String?          @unique @map("storage_key")
+  state               MediaUploadState @default(INTENT)
+  width               Int?
+  height              Int?
+  alt                 String?
+  rejectReason        String?          @map("reject_reason")
+  createdByStaffId    String?          @map("created_by_staff_id") @db.Uuid
+  createdByAuthUserId String?          @map("created_by_auth_user_id") @db.Uuid
+  sellerId            String?          @map("seller_id") @db.Uuid
+  expiresAt           DateTime         @map("expires_at") @db.Timestamptz(3)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  finalizedAt         DateTime?        @map("finalized_at") @db.Timestamptz(3)
   /// When the raw upload was deleted from storage, once no upload URL could still be used (DR-046).
-  stagingClearedAt DateTime?        @map("staging_cleared_at") @db.Timestamptz(3)
+  stagingClearedAt    DateTime?        @map("staging_cleared_at") @db.Timestamptz(3)
 
+  seller Seller? @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@index([sellerId])
   @@map("media_uploads")
   @@schema("commerce")
 }

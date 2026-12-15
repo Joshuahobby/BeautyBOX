@@ -4,6 +4,7 @@ import {
   KIGALI_COVERAGE,
   KIGALI_TARIFF,
 } from "@/config/delivery/kigali";
+import { DEFAULT_KIGALI_DELIVERY_PROMISE } from "@/lib/delivery-promise";
 import type {
   DataOrigin,
   LotOwnership,
@@ -72,6 +73,7 @@ export async function seedBaseConfiguration(
     };
     staging?: boolean;
     kigaliDelivery?: boolean;
+    deliveryPromise?: string | null;
   } = {},
 ) {
   await assertFixturesAllowed({ staging: opts.staging });
@@ -136,7 +138,12 @@ export async function seedBaseConfiguration(
         activeTariffId: tariff.id,
         activeLocationId: location.id,
         supportContact: undefined,
-        deliveryPromise: null,
+        deliveryPromise:
+          opts.deliveryPromise === undefined
+            ? opts.kigaliDelivery
+              ? DEFAULT_KIGALI_DELIVERY_PROMISE
+              : null
+            : opts.deliveryPromise,
         policiesApproved: false,
         dataOrigin: "SYNTHETIC_DEMO",
         reason: opts.staging

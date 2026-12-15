@@ -3,11 +3,12 @@
 // printed or passed as arguments. Owner/migration credentials are never sent.
 //   vercel login            (the founder, once)
 //   vercel link             (once, in this folder: choose the BeautyBOX project)
-//   npx tsx scripts/ops/vercel-env-push.ts --env-file .env.staging.local --target production [--dry-run]
+//   npx tsx -- scripts/ops/vercel-env-push.ts --env-file .env.staging.local --target production --confirm STAGING [--dry-run]
 // Then redeploy: settings apply only to new deployments.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { arg, envValue, readEnvFile } from "../lib/env-file";
+import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseUrlNotOwner, OpsError, resolveHostedMigrateTarget, assertVercelPushTargetSafe, PRIVATE_DB_KEYS } from "../lib/ops-target";
+import { envValue } from "../lib/env-file";
 
 /** What the deployed app reads. Anything else in the file stays on this machine. */
 const APP_SETTINGS = [
@@ -71,19 +72,47 @@ const SECRETS = new Set([
 ]);
 
 /** Never leave this machine: the database owner, the raw runtime password, local-only switches. */
-const NEVER = new Set(["STAGING_OWNER_DATABASE_URL", "MIGRATION_DATABASE_URL", "STAGING_RUNTIME_DB_PASSWORD", "PAWAPAY_BASE_URL", "NEXT_DIST_DIR", "NODE_ENV"]);
+const NEVER = new Set([...PRIVATE_DB_KEYS, "PAWAPAY_BASE_URL", "NEXT_DIST_DIR", "NODE_ENV"]);
 
 function vercel(args: string[], input?: string) {
   return spawnSync(process.platform === "win32" ? "vercel.cmd" : "vercel", args, { input, encoding: "utf8", shell: process.platform === "win32" });
 }
 
 function main() {
-  const file = readEnvFile(arg("env-file") ?? ".env.staging.local");
-  const target = arg("target") ?? "production";
-  if (!["production", "preview", "development"].includes(target)) throw new Error("--target must be production, preview or development");
-  if (!fs.existsSync(".vercel/project.json")) throw new Error("this folder is not linked to a Vercel project: run `vercel link` first");
-  const dryRun = process.argv.includes("--dry-run");
-  for (const name of NEVER) if (envValue(file, name) && (APP_SETTINGS as readonly string[]).includes(name)) throw new Error(`${name} must never be sent`);
+  const { values } = parseOpsArgs({
+    options: {
+      "env-file": { type: "string" },
+      confirm: { type: "string" },
+      "legacy-prod-staging-file": { type: "boolean" },
+      target: { type: "string" },
+      "dry-run": { type: "boolean" },
+    },
+  });
+  const options = {
+    envFilePath: values["env-file"],
+    confirm: values.confirm,
+    legacyProdStagingFile: values["legacy-prod-staging-file"],
+  };
+  const { defaultEnvFile } = resolveHostedMigrateTarget(options);
+  const file = readOpsSettings(defaultEnvFile);
+  const target = values.target ?? "production";
+  if (!["production", "preview", "development"].includes(target)) throw new OpsError("--target must be production, preview or development");
+  const dryRun = values["dry-run"];
+  assertVercelPushTargetSafe({
+    dryRun,
+    ...options,
+    envFilePath: defaultEnvFile,
+    appEnv: envValue(file, "APP_ENV"),
+    appOrigin: envValue(file, "APP_ORIGIN"),
+    keysPresent: APP_SETTINGS,
+  });
+  assertDatabaseUrlNotOwner(envValue(file, "DATABASE_URL"), [
+    envValue(file, "PRODUCTION_OWNER_DATABASE_URL"),
+    envValue(file, "STAGING_OWNER_DATABASE_URL"),
+    envValue(file, "MIGRATION_DATABASE_URL"),
+  ]);
+  if (!dryRun && !fs.existsSync(".vercel/project.json")) throw new OpsError("this folder is not linked to a Vercel project: run `vercel link` first");
+  for (const name of NEVER) if ((APP_SETTINGS as readonly string[]).includes(name)) throw new OpsError(`${name} must never be sent`);
 
   const sent: string[] = [];
   const skipped: string[] = [];
@@ -99,7 +128,8 @@ function main() {
     }
     // --force replaces an existing value; the value itself only ever travels on standard input.
     const result = vercel(["env", "add", name, "--environment", target, "--force", "--yes", SECRETS.has(name) ? "--sensitive" : "--no-sensitive"], value);
-    if (result.status !== 0) throw new Error(`could not set ${name} (the Vercel CLI said: ${(result.stderr || result.stdout).split(/\r?\n/).find((l) => l.trim()) ?? "no detail"})`);
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new OpsError(`could not set ${name}`);
     sent.push(`${name} (${value.length} chars${SECRETS.has(name) ? ", secret" : ""})`);
   }
   console.log(`[vercel-env] ${dryRun ? "would set" : "set"} for ${target}: ${sent.join(", ")}`);
@@ -110,6 +140,6 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error("[vercel-env] failed:", error instanceof Error ? error.message : "unknown error");
+  console.error("[vercel-env]", opsFailure(error));
   process.exit(1);
 }

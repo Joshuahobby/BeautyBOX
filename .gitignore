@@ -9,11 +9,6 @@ test-results/
 blob-report/
 .local/
 *.log
-# Settings files hold secrets: every .env file is ignored except the two templates.
-.env
-.env.*
-!.env.example
-!.env.staging.example
 src/generated/
 *.tsbuildinfo
 next-env.d.ts
@@ -24,6 +19,10 @@ Thumbs.db
 
 .vercel
 .env*
+!.env.example
+!.env.prod.example
+!.env.staging.example
+.superpowers/
 # Neza interpreter trial output (synthetic requests only)
 .neza-trial/
 

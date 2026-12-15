@@ -9,7 +9,13 @@ import { toRwf } from "@/modules/shared/money";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
-import { sellableLotCondition } from "@/modules/inventory/eligibility";
+import {
+  isPublicProduct,
+  productVisibilitySelect,
+  sellableLotCondition,
+  visibleProductCondition,
+  type MarketplaceVisibilitySettings,
+} from "@/modules/inventory/eligibility";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { staffMediaUrl } from "./media";
 
@@ -31,10 +37,13 @@ export async function liveOffers(
   client: Db | Tx,
   productIds: string[],
   at: Date = now(),
+  settings?: MarketplaceVisibilitySettings,
 ): Promise<Map<string, LiveOffer>> {
   const result = new Map<string, LiveOffer>();
   if (productIds.length === 0) return result;
+  const visibility = settings ?? await currentSettings(client);
   const rows = await client.offer.findMany({
+    include: { product: { select: productVisibilitySelect } },
     where: {
       productId: { in: [...new Set(productIds)] },
       startsAt: { lte: at },
@@ -44,7 +53,7 @@ export async function liveOffers(
     orderBy: { startsAt: "desc" },
   });
   for (const o of rows) {
-    if (result.has(o.productId)) continue;
+    if (result.has(o.productId) || !isPublicProduct(o.product, visibility)) continue;
     result.set(o.productId, {
       id: o.id,
       productId: o.productId,
@@ -57,11 +66,13 @@ export async function liveOffers(
 }
 
 /** SQL for a product's live offer percentage (0 when none), for catalogue filters and sort. */
-export function livePercentSql(productId: Prisma.Sql, at: Date): Prisma.Sql {
+export function livePercentSql(productId: Prisma.Sql, at: Date, settings: MarketplaceVisibilitySettings): Prisma.Sql {
   return Prisma.sql`COALESCE((
     SELECT o.percent_off FROM commerce.offers o
+      JOIN commerce.products op ON op.id = o.product_id
      WHERE o.product_id = ${productId} AND o.starts_at <= ${at} AND o.ends_at > ${at}
        AND (o.ended_at IS NULL OR o.ended_at > ${at})
+       AND ${visibleProductCondition("op", settings)}
      ORDER BY o.starts_at DESC LIMIT 1), 0)`;
 }
 

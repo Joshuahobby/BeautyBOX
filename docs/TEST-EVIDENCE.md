@@ -1,5 +1,44 @@
 # Test evidence
 
+## Phase 2 Milestone 0 (Foundation, Staging Isolation & DR-037 Live Prep) — 15 December 2026
+
+Pre-M0 upstream base `5f3437b`. Tested source `132228f6795d52de871bccd63996124b7a3394d3` on `t3/3c2e6746` includes Tasks 1–6 (`ad4b667` through `0efede4`) and Task 7 polish (`132228f`). Documentation followed in `a5d4767` and this documentation-only correction. All checks below ran locally against the isolated PostgreSQL 16 test cluster (`127.0.0.1:55346`, `LOCAL_PG_PORT=55346`, 19 migrations applied including `20261215000000_phase2_m0_foundation`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/SMS/push transports, local media storage, a throwaway in-memory ECDH key pair, and headless Chromium (`chromium_headless_shell-1248`). No hosted database or external provider was contacted.
+
+- `npm run verify` — **PASS (exit 0, 1m 03.88s)**: design tokens (`tokens.css is up to date`), contract v1.2 matches generated additions to the pinned v1.1 baseline, responsive image hashes match all 64 sources and 192 variants, `next typegen && tsc --noEmit` (0 errors), `eslint .` (0 errors, 0 warnings), and `vitest run --project unit` (**55/55 files, 557/557 tests passed** in 7.57 s), including the three M0 unit suites:
+  - `tests/unit/ops-env-safety.test.ts` (54 tests)
+  - `tests/unit/seller-eligibility.test.ts` (101 tests)
+  - `tests/unit/phase2-m0-capabilities-and-promise.test.ts` (5 tests, including compile-time `Record<Capability, true>` exhaustiveness and `src/messages/` + widened time-promise copy scan)
+- `npm run test:integration` — **PASS (exit 0, 4m 17.57s)** after `npm run setup:local` (`19 migrations found in prisma/migrations`, `No pending migrations to apply` on `beautybox_dev` and `beautybox_test`): **36 files passed, 2 files skipped (38 total); 326 tests passed, 8 tests skipped (334 total)** in 256.75 s, including the three M0 integration suites:
+  - `tests/integration/phase2-m0-schema.test.ts` (5 tests)
+  - `tests/integration/phase2-m0-visibility-isolation.test.ts` (4 tests — covering `isSellerSellable()` and product moderation visibility across storefront catalog queries, `availabilityByVariant` in `src/modules/catalog/catalog.ts`, cart, offers, bundles, and `/media/[...key]` + `publication.ts`)
+  - `tests/integration/phase2-m0-fulfillment-compat.test.ts` (3 tests)
+  - Skipped external opt-in files: `tests/integration/pawapay-sandbox.test.ts` (6 skipped) and `tests/integration/storage-supabase.test.ts` (2 skipped).
+- `npm run audit:optional` — **PASS (exit 0, 0.50s)**: read-only preflight (`providerRequests: 0`, `settingsChanged: false`), confirming `storage-supabase.test.ts` (`MISSING_CREDENTIALS`), `pawapay-sandbox.test.ts` (`MISSING_SANDBOX_CONFIGURATION`), Google (`PENDING_BILLING_AND_EXPLICIT_LIVE_CHECK`), SMS (`IMPLEMENTED_OFFLINE_TESTED`, `sendingEnabled: false`, 0 messages sent), and local-only backup/restore drill scope.
+- `npm run test:e2e` — **FAIL (exit 1, 16m 28.61s)** across 31 files / 209 tests after fresh production build (`.next-e2e`): **195 passed, 13 skipped, 1 failed**.
+  - Skipped (13): mode-guarded tests (`tests/e2e/about-story.spec.ts` delivery rings × 2, `tests/e2e/checkout-bands.spec.ts` × 10 requiring `ROUTING_PROVIDER=bands`, `tests/e2e/checkout-payment-isolation.spec.ts` × 1 requiring its isolated payment-signer config).
+  - Failed (1): `tests/e2e/shopper-pwa.spec.ts:717` (`a waiting update is opt-in and an open tab respects rollback without reloading`) timed out after 30 s polling `navigator.serviceWorker.controller?.scriptURL` for `?candidate` (remained `http://localhost:3100/shop-worker.js` while the page showed `Update installed. Reopen BeautyBOX when ready.`).
+  - Targeted re-run `npx playwright test tests/e2e/shopper-pwa.spec.ts` — **FAIL (exit 1, 2m 10.13s)**: **14 passed, 1 failed** (reproducing the same test 14 failure; warm offline launch measured 89, 51, 51 ms).
+  - On 14 December 2026, `tests/e2e/shopper-pwa.spec.ts:717` timed out once, then the suite passed 15/15 on re-run. On 15 December 2026, the test failed in both runs. Full E2E had 195 passed, 13 skipped, 1 failed. The isolated re-run had 14 passed, 1 failed.
+- **Previous-build compatibility and PWA attribution, 15 December 2026 (DR-037).** An isolated scratch checkout of clean `origin/main` (`5f3437b74e6a0fca7ff65f692a62bfbc626bea52`) used its own generated `5f3437b` Prisma Client against local PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`. Before and after the run, `public._prisma_migrations` showed 19/19 finished, including `20261215000000_phase2_m0_foundation`.
+  - `npm run test:integration` — **PASS** (exit 0, 248.21 s Vitest, 250.63 s wall). 33 files passed, 2 skipped (35 total). 312 tests passed, 8 skipped (320 total). External opt-ins accounted for all skips (`pawapay-sandbox.test.ts` 6, `storage-supabase.test.ts` 2).
+  - `npx playwright test tests/e2e/purchase.spec.ts tests/e2e/shopper-pwa.spec.ts` — **FAIL** (exit 1, 2.9 m, 175.51 s wall). 21 passed, 1 failed. `purchase.spec.ts` passed 7/7. `shopper-pwa.spec.ts` had 14 passed, 1 failed. Warm offline launch measured 92, 52, 51 ms. Only `shopper-pwa.spec.ts:717` timed out (30.6 s). At `:735` the expected substring was `?candidate` and the received URL was `http://localhost:3100/shop-worker.js`.
+  - The identical failure on `5f3437b` and `132228f` confirms the failure is independent of M0 code (reproduced identically with `5f3437b` code against the M0-migrated schema before any database write). Track it in a separate issue. Keep the M0 PR in draft until GitHub Actions is green (`AGENTS.md`). If CI reproduces the timeout, fix it in a separate PR or document founder approval for quarantine. Never merge on red CI.
+- After the documentation edits for `a5d4767`, `git diff --check` and `npm run verify` both exited 0. The same checks passed again after the Task 7 review corrections. After the final review fixes (`a9b917c` and the follow-up documentation-precision polish), `git diff --check` and `npm run verify` passed again (exit 0, 55/55 unit files, 557/557 tests).
+
+Not run, and why:
+- No hosted access during this review. Step 0 still needs the live `X-Beautybox-Revision` and confirmation of whether PR #94’s `20261214000000_shopper_pwa` is applied. If live is older than `5f3437b`, run that revision’s integration, checkout and PWA checks locally against M0 before production apply.
+- The founder holds the hosted credentials. Neither the production migration nor the subsequent pre-merge read-only catalog query ran.
+- Isolated `STAGING` Supabase + Vercel project provisioning, `staging` branch setup, and `npm run staging:bootstrap` / `npm run staging:migrate`: operator infrastructure setup not yet provisioned.
+- Live `Staff → Settings` `deliveryPromise` update (`"Same-day delivery in Kigali"`, DR-150): requires an authorized hosted staff session after M0 merges.
+- External opt-in integration tests (`tests/integration/pawapay-sandbox.test.ts` and `tests/integration/storage-supabase.test.ts`) lacked local provider credentials.
+- This session used the default Playwright configuration only. `playwright.bands.config.ts` and `playwright.quote-isolation.config.ts` were not run, leaving the routing and payment-isolation cases skipped.
+- Physical Android and iPhone device checks and manual screen-reader verification: no physical phones or simulators are attached in this environment.
+- Remote GitHub Actions CI run on pull requests targeting `main` or `staging`: requires pushing the branch and opening/updating a PR on GitHub.
+
+## Phase 2 M0 Task 1 review fixes - 15 December 2026
+
+Source `2be4723d4e0fd2f6be0a094e865467073c0aaf37` with local documentation changes. `npm run verify` exited 0. Tokens, contract v1.2, 64 image sources and 192 variants, typecheck, lint and all 397 unit tests in 52 files passed. `Select-String` across AGENTS.md, GLOSSARY.md and docs found no local thread or file links and no obsolete production template references. The four mentions of the reserved production filename warn against it or require rejection. Browser, integration, hosted and remote CI checks were outside this local documentation review. Task 2 still needs to implement and test the environment split.
+
 ## Shopper PWA implementation — 14 December 2026
 
 Source `dfaeb5dff320cf984b01e25b41be38cc41e7b5ff` (`feat/shopper-pwa` working changes, matching `origin/main` at `dfaeb5d`). All checks below used the isolated local PostgreSQL 16 test cluster (`127.0.0.1:54329`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/push transports, and a throwaway in-memory ECDH key pair.

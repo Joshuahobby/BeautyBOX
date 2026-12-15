@@ -9,8 +9,11 @@ export const dynamic = "force-dynamic";
 
 // Product photos through the app: the storefront's images with local storage, and staff
 // previews with any storage (DR-041; the storefront links to the public bucket when
-// hosted). Approved photos are public and immutable; a photo still awaiting review is
-// shown only to signed-in staff; a rejected one to nobody.
+// hosted). Approved product photos are served publicly (public, max-age=...) only when
+// the photo is approved, the product is not archived, passes moderation (NOT_REQUIRED or
+// APPROVED), and belongs to a sellable seller (isSellerSellable). Otherwise only
+// signed-in staff with catalog.read see them (private, no-store); rejected photos are
+// shown to nobody.
 export const GET = withApi<{ key: string[] }>(async (request: NextRequest, { key }, ctx) => {
   const found = await readProductMedia(key.join("/"));
   if (!found) throw notFound();

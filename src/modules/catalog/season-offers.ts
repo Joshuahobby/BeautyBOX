@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { currentSettings } from "@/modules/settings/settings";
+import { isProductEligible, productVisibilitySelect } from "@/modules/inventory/eligibility";
 import { db } from "@/server/db";
 import { offerUnitPrice } from "@/lib/offer-price";
 import { seasonWindows, type SeasonWindow } from "@/lib/season-calendar";
@@ -37,20 +39,21 @@ export type SeasonOfferLine = {
 export async function planSeasonOffers(plan: SeasonOfferPlan, at: Date): Promise<SeasonOfferLine[]> {
   const windows = seasonWindows(at).filter((w) => w.endsAt > at && plan[w.key]);
   const slugs = [...new Set(windows.flatMap((w) => Object.keys(plan[w.key]!)))];
+  const settings = await currentSettings(db());
   const products = await db().product.findMany({
     where: { slug: { in: slugs } },
     select: {
       id: true,
       slug: true,
       title: true,
-      publishState: true,
-      dataOrigin: true,
+      ...productVisibilitySelect,
       variants: { where: { isActive: true }, select: { priceRwf: true } },
     },
   });
-  const bySlug = new Map(products.map((p) => [p.slug, p]));
+  const eligible = products.filter((p) => isProductEligible(p, settings));
+  const bySlug = new Map(eligible.map((p) => [p.slug, p]));
   const offers = await db().offer.findMany({
-    where: { productId: { in: products.map((p) => p.id) }, endsAt: { gt: at } },
+    where: { productId: { in: eligible.map((p) => p.id) }, endsAt: { gt: at } },
   });
 
   const lines: SeasonOfferLine[] = [];

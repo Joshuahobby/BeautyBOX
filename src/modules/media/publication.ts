@@ -2,21 +2,34 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mediaStorage } from "@/adapters/registry";
 import { PRODUCT_PHOTO_KEY } from "@/adapters/storage/types";
+import { isProductEligible, productVisibilitySelect } from "@/modules/inventory/eligibility";
+import { currentSettings } from "@/modules/settings/settings";
 import { backoffSeconds, enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
 
-// Keeps the public product-photo bucket in step with each photo's state (DR-041): a photo
-// has a public copy exactly while it is APPROVED and its product is not ARCHIVED; pending,
-// rejected, removed and archived photos have none. Every change of that state enqueues a
-// MEDIA_PUBLIC_SYNC job in the same transaction, and the change is also applied right after
+// Keeps the public product-photo bucket in step with the app's /media policy (DR-041).
+// Photo review and removal changes enqueue a MEDIA_PUBLIC_SYNC job in the same
+// transaction, and the change is also applied right after
 // the commit so the storefront updates at once; the job is the durable backstop. Each run
 // reads the current state, acts, and reads it again: if the state moved meanwhile it runs
 // again, so concurrent edits always converge on the latest state.
 
-async function wantsPublic(storageKey: string): Promise<boolean> {
-  const row = await db().productMedia.findUnique({ where: { storageKey }, select: { reviewState: true, product: { select: { publishState: true } } } });
-  return row?.reviewState === "APPROVED" && row.product.publishState !== "ARCHIVED";
+/** Approved photos can go public before publication, including on eligible drafts. */
+export async function productPhotoAccess(storageKey: string): Promise<"PUBLIC" | "STAFF" | "REJECTED" | null> {
+  const client = db();
+  const row = await client.productMedia.findUnique({
+    where: { storageKey },
+    select: { reviewState: true, product: { select: productVisibilitySelect } },
+  });
+  if (!row) return null;
+  if (row.reviewState === "REJECTED") return "REJECTED";
+  if (row.reviewState !== "APPROVED" || row.product.publishState === "ARCHIVED") return "STAFF";
+  return isProductEligible(row.product, await currentSettings(client)) ? "PUBLIC" : "STAFF";
+}
+
+export async function wantsPublic(storageKey: string): Promise<boolean> {
+  return (await productPhotoAccess(storageKey)) === "PUBLIC";
 }
 
 /** Applies the current review state to the public bucket. False if the state changed meanwhile. */

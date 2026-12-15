@@ -1,8 +1,6 @@
-// Applies pending Prisma migrations to the HOSTED database (the live shop) safely (DR-114).
-//
-//   npm run hosted:migrate                                  # read-only: checks and lists pending migrations
-//   npm run hosted:migrate -- --apply --confirm PRODUCTION  # applies them
-//   (reads .env.staging.local; another file with --env-file <path>)
+// npm run prod:migrate or npm run staging:migrate checks pending migrations.
+// Add --apply --confirm PRODUCTION or --apply --confirm STAGING for the matching profile.
+// The old live staging file requires --legacy-prod-staging-file even for read-only checks.
 //
 // Use this instead of `npm run staging:bootstrap` for a database that already serves the shop.
 // It changes nothing but the migrations themselves: no roles, passwords, deployment profile,
@@ -25,7 +23,8 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { arg, envValue, readEnvFile } from "../lib/env-file";
+import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseProfile, OpsError, resolveHostedMigrateTarget, assertAppTarget } from "../lib/ops-target";
+import { envValue } from "../lib/env-file";
 
 const MIGRATIONS = path.resolve("prisma", "migrations");
 
@@ -45,14 +44,29 @@ function localMigrations() {
 }
 
 async function main() {
-  const file = readEnvFile(arg("env-file") ?? ".env.staging.local");
-  const owner = envValue(file, "STAGING_OWNER_DATABASE_URL");
+  const { values } = parseOpsArgs({
+    options: {
+      "env-file": { type: "string" },
+      confirm: { type: "string" },
+      "legacy-prod-staging-file": { type: "boolean" },
+      apply: { type: "boolean" },
+    },
+  });
+  const options = {
+    envFilePath: values["env-file"],
+    confirm: values.confirm,
+    legacyProdStagingFile: values["legacy-prod-staging-file"],
+  };
+  const resolved = resolveHostedMigrateTarget(options);
+  const file = readOpsSettings(resolved.defaultEnvFile);
+  assertAppTarget(resolved.target, envValue(file, "APP_ENV"), envValue(file, "APP_ORIGIN"));
+  const owner = resolved.ownerUrlKeys.map((key) => envValue(file, key)).find(Boolean);
   const ca = envValue(file, "DATABASE_SSL_CA");
-  if (!owner) throw new Error("STAGING_OWNER_DATABASE_URL is missing from the settings file");
-  if (!ca) throw new Error("DATABASE_SSL_CA is missing: the database certificate must be verified");
+  if (!owner) throw new OpsError("Owner database URL is missing from the settings file");
+  if (!ca) throw new OpsError("DATABASE_SSL_CA is missing: the database certificate must be verified");
   const url = new URL(owner);
-  if (!url.hostname.endsWith(".pooler.supabase.com")) throw new Error("STAGING_OWNER_DATABASE_URL must be the Supabase pooler URL");
-  if (!url.password) throw new Error("STAGING_OWNER_DATABASE_URL has no password");
+  if (!url.hostname.endsWith(".pooler.supabase.com")) throw new OpsError("Owner database URL must be the Supabase pooler URL");
+  if (!url.password) throw new OpsError("Owner database URL has no password");
   url.port = "6543";
   url.search = "";
 
@@ -65,7 +79,8 @@ async function main() {
   try {
     const profile = await client.query<{ environment: string }>("SELECT environment FROM commerce.deployment_profile WHERE id = 1");
     const environment = profile.rows[0]?.environment ?? "UNKNOWN";
-    say(`database ${url.hostname}, deployment profile ${environment}`);
+    assertDatabaseProfile(resolved.target, environment);
+    say("deployment profile " + environment);
 
     const recorded = await client.query<{ migration_name: string; checksum: string; finished_at: Date | null; rolled_back_at: Date | null }>(
       "SELECT migration_name, checksum, finished_at, rolled_back_at FROM public._prisma_migrations ORDER BY migration_name",
@@ -95,11 +110,11 @@ async function main() {
       return;
     }
     if (!pending.length) return;
-    if (!process.argv.includes("--apply")) {
+    if (!values.apply) {
       say("read-only run: nothing changed. To apply, add --apply --confirm " + environment);
       return;
     }
-    if (arg("confirm") !== environment) {
+    if (values.confirm !== environment) {
       say(`STOP: --confirm must name this database's profile (${environment})`);
       process.exitCode = 1;
       return;
@@ -120,8 +135,7 @@ async function main() {
         say(`applied ${m.name}`);
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
-        const code = (error as { code?: string }).code ?? "UNKNOWN";
-        say(`STOP: ${m.name} failed (database code ${code}) and was rolled back completely; nothing after it ran`);
+        say(`STOP: ${m.name} ${opsFailure(error)} and was rolled back completely; nothing after it ran`);
         process.exitCode = 1;
         return;
       }
@@ -132,8 +146,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  // pg errors can contain the connection string: print only a code or a fixed message.
-  const code = (error as { code?: string })?.code;
-  say(`failed: ${code ?? (error instanceof Error && !/postgres(ql)?:\/\//.test(error.message) ? error.message : "connection error")}`);
+  // Only OpsError messages and validated codes are safe. Never log raw pg errors.
+  say(opsFailure(error));
   process.exit(1);
 });

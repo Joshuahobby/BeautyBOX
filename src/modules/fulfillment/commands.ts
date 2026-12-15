@@ -14,6 +14,12 @@ import { can } from "@/modules/staff/capabilities";
 import { validateRecipient } from "@/modules/checkout/checkout";
 import { resolveOperations } from "@/modules/operations/operations";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import {
+  PRIMARY_FULFILLMENT_SEQUENCE,
+  ensurePrimaryFulfillment,
+  findPrimaryFulfillment,
+  updatePrimaryFulfillment,
+} from "./primary";
 
 // Guarded order commands (A02/A03, DEL-08, POL-01, contract OrderCommand). Every command
 // locks the order row, checks expectedVersion, re-validates payment/allocation/cancellation
@@ -63,7 +69,7 @@ async function currentAllocations(tx: Tx, order: Order) {
  */
 async function awaitingRedelivery(tx: Tx, order: Order): Promise<boolean> {
   if (order.state !== "DISPATCHED") return false;
-  const fulfillment = await tx.fulfillment.findUnique({ where: { orderId: order.id } });
+  const fulfillment = await findPrimaryFulfillment(tx, order.id);
   if (!fulfillment || (fulfillment.state !== "FAILED_ATTEMPT" && fulfillment.state !== "ASSIGNED")) return false;
   const last = await tx.deliveryAttempt.findFirst({ where: { orderId: order.id }, orderBy: { occurredAt: "desc" } });
   return last?.outcome === "FAILED" && last.goodsCustody === "BEAUTYBOX";
@@ -149,7 +155,7 @@ export async function applyOrderCommand(
         if (order.state !== "PAID" && order.state !== "ON_HOLD") throw notAllowed("Only a paid order that is not yet in preparation can start preparation.");
         await assertDispatchable(tx, order);
         await tx.order.update({ where: { id: order.id }, data: { state: "PREPARING", holdReason: null, version: { increment: 1 } } });
-        await tx.fulfillment.upsert({ where: { orderId: order.id }, create: { orderId: order.id }, update: {} });
+        await ensurePrimaryFulfillment(tx, order.id);
         if (
           order.state === "ON_HOLD" &&
           order.holdReason === "STOCK_UNAVAILABLE"
@@ -162,19 +168,19 @@ export async function applyOrderCommand(
         if (order.state !== "PREPARING" && !(await awaitingRedelivery(tx, order))) throw notAllowed("Assign a rider once the order is in preparation.");
         const rider = command.riderReference.trim();
         if (!rider) throw new DomainError("VALIDATION_ERROR", "Enter the rider reference.");
-        await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "ASSIGNED", riderReference: rider, assignedAt: at, version: { increment: 1 } } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "ASSIGNED", riderReference: rider, assignedAt: at, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { version: { increment: 1 } } });
         after = { riderReference: rider };
         break;
       }
       case "HAND_OVER": {
-        const fulfillment = await tx.fulfillment.findUnique({ where: { orderId: order.id } });
+        const fulfillment = await findPrimaryFulfillment(tx, order.id);
         const rider = command.riderReference.trim();
         if (order.state === "DISPATCHED" && (await awaitingRedelivery(tx, order))) {
           // Redelivery after a failed attempt: same goods, already shipped from stock.
           if (order.paymentState !== "PAID" && order.paymentState !== "PARTIALLY_REFUNDED") throw notAllowed("Payment is not verified for this order (or it was refunded).");
           if (!fulfillment || fulfillment.state !== "ASSIGNED" || fulfillment.riderReference !== rider) throw notAllowed("Hand over only to the assigned rider.");
-          await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "COLLECTED", collectedAt: occurred(command.occurredAt), version: { increment: 1 } } });
+          await updatePrimaryFulfillment(tx, order.id, { state: "COLLECTED", collectedAt: occurred(command.occurredAt), version: { increment: 1 } });
           await tx.order.update({ where: { id: order.id }, data: { version: { increment: 1 } } });
           after = { redelivery: true, riderReference: rider };
           break;
@@ -196,7 +202,7 @@ export async function applyOrderCommand(
           });
           await tx.allocation.update({ where: { id: allocation.id }, data: { state: "SHIPPED" } });
         }
-        await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "COLLECTED", collectedAt, version: { increment: 1 } } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "COLLECTED", collectedAt, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DISPATCHED", version: { increment: 1 } } });
         await createNotificationIntent(tx, { orderId: order.id, event: "ORDER_DISPATCHED" });
         await queueAlerts(tx, order.id, "DISPATCHED");
@@ -213,7 +219,7 @@ export async function applyOrderCommand(
         }
         const deliveredAt = occurred(command.occurredAt);
         await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "DELIVERED", reason: command.confirmationReference.trim() || null, recordedByStaffId: staff.staffId, occurredAt: deliveredAt } });
-        await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "DELIVERED", deliveredAt, version: { increment: 1 } } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: now(), version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
         await queueAlerts(tx, order.id, "DELIVERED");
         after = { state: "DELIVERED" };
@@ -223,7 +229,7 @@ export async function applyOrderCommand(
         if (order.state !== "DISPATCHED") throw notAllowed("Record failed attempts for dispatched orders.");
         const when = occurred(command.occurredAt);
         const attempt = await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "FAILED", reason, goodsCustody: command.custody, recordedByStaffId: staff.staffId, occurredAt: when } });
-        await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "FAILED_ATTEMPT", version: { increment: 1 } } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "FAILED_ATTEMPT", version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { version: { increment: 1 } } });
         await createNotificationIntent(tx, { orderId: order.id, event: "DELIVERY_PROBLEM", intentKey: attempt.id });
         after = { delivery: "FAILED_ATTEMPT", custody: command.custody };
@@ -369,7 +375,7 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.
   await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
-  await tx.fulfillment.updateMany({ where: { orderId: order.id }, data: { state: "UNASSIGNED", riderReference: null } });
+  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
   await resolveOperations(tx, { orderId: order.id, type: "CANCELLATION_REQUEST" }, "SUCCEEDED", unresolved ? "Your order is cancelled. We are still checking the payment and will help with any refund needed." : applied.length > 0 ? "Your order is cancelled. A refund of your payment is being arranged." : "Your order is cancelled.");
   return { state: "CANCELLED", refundCases: applied.length, paymentStillReconciling: unresolved };
 }
