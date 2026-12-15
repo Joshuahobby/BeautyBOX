@@ -910,6 +910,7 @@ describe("sensitive identifiers in staff reasons", () => {
     "Attempt 2 / 0788\u30FC123\u30FC456", "\uFF10\uFF17\uFF18\uFF18\uFF0E\uFF11\uFF12\uFF13\uFF0E\uFF14\uFF15\uFF16",
     "\u0660\u0667\u0668\u0668 \u0661\u0662\u0663 \u0664\u0665\u0666",
     "Called \uFF0807\uFF09 2026\uFF0D12\uFF0D15 3 times", "Called \uFF3B07\uFF3D 2026\uFF0D12\uFF0D15 3 times",
+    "TIN 1\u201315-12-2026", "Account 15-12-2026\u201312345678", "TIN 1 15-12-2026",
   ];
   const staffIdentity = (): StaffIdentity => ({
     staffId: randomUUID(), authUserId: randomUUID(), role: "ADMIN", roleVersion: 1, displayName: "Admin", email: "admin@example.test",
