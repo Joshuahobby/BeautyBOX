@@ -1,6 +1,6 @@
 # Domain docs
 
-In Phase 2, BeautyBOX sells as a marketplace: BeautyBOX Official (`FIRST_PARTY`) and verified Kigali Vendors (`THIRD_PARTY`). Use the terms in the glossary. Read `docs/PROGRESS.md` ("Where Phase 1 stands") before work to learn the current state.
+In Phase 2, BeautyBOX sells as a marketplace: BeautyBOX Official (`FIRST_PARTY`) and verified Kigali Vendors (`THIRD_PARTY`). Use the terms in the [glossary](../../GLOSSARY.md). Read `docs/PROGRESS.md` ("Where Phase 1 stands") before work to learn the current state.
 
 ## Decisions
 
