@@ -29,7 +29,18 @@ export type Capability =
   | "settings.read"
   | "settings.write"
   | "staff.manage"
-  | "audit.read";
+  | "audit.read"
+  // Phase 2 marketplace capabilities
+  | "vendors.read"
+  | "vendors.readKyc"
+  | "vendors.approve"
+  | "vendors.configureCommercial"
+  | "catalog.moderate"
+  | "payouts.read"
+  | "payouts.execute"
+  | "payouts.hold"
+  | "reviews.moderate"
+  | "neza.knowledgeWrite";
 
 const MATRIX: Record<StaffRole, readonly Capability[]> = {
   ADMIN: [
@@ -38,17 +49,25 @@ const MATRIX: Record<StaffRole, readonly Capability[]> = {
     "payments.read", "payments.reconcile", "refunds.request", "refunds.approve",
     "suppliers.read", "suppliers.write", "suppliers.settle", "access.reissue",
     "settings.read", "settings.write", "staff.manage", "audit.read",
+    "vendors.read", "vendors.readKyc", "vendors.approve", "vendors.configureCommercial",
+    "catalog.moderate", "payouts.read", "payouts.execute", "payouts.hold",
+    "reviews.moderate", "neza.knowledgeWrite",
   ],
   OPERATIONS: [
     "orders.read", "orders.readContact", "fulfillment.write", "delivery.override", "orders.cancel", "orders.payment", "cancellation.request",
     "catalog.read", "catalog.write", "catalog.publish", "stock.adjust", "stock.import",
     "refunds.request", "suppliers.read", "access.reissue",
+    "vendors.read", "vendors.readKyc", "vendors.approve", "catalog.moderate", "reviews.moderate", "neza.knowledgeWrite",
   ],
   FINANCE: [
     "orders.read", "payments.read", "payments.reconcile", "refunds.request", "refunds.approve",
     "suppliers.read", "suppliers.settle", "settings.read", "audit.read", "access.reissue",
+    "vendors.read", "payouts.read", "payouts.execute", "payouts.hold",
   ],
-  SUPPORT: ["orders.read", "orders.readContact", "cancellation.request", "refunds.request", "access.reissue"],
+  SUPPORT: [
+    "orders.read", "orders.readContact", "cancellation.request", "refunds.request", "access.reissue",
+    "vendors.read", "reviews.moderate",
+  ],
 };
 
 export function can(role: StaffRole, capability: Capability): boolean {

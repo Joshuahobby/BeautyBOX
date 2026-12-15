@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_KIGALI_DELIVERY_PROMISE } from "@/lib/delivery-promise";
 import { db } from "@/server/db";
 import { seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { DEMO_CATEGORIES, ensureSyntheticCatalog, SYNTHETIC_ITEMS, SYNTHETIC_NOTE } from "@/modules/dev/synthetic-catalog";
@@ -31,5 +32,37 @@ describe("staging synthetic catalog", () => {
     expect(await db().product.count()).toBe(SYNTHETIC_ITEMS.length);
     expect(await db().variant.count()).toBe(SYNTHETIC_ITEMS.length);
     expect(await db().inventoryLot.count()).toBe(SYNTHETIC_ITEMS.filter((i) => i.qty > 0).length);
+  });
+
+  it("defaults deliveryPromise to DEFAULT_KIGALI_DELIVERY_PROMISE when kigaliDelivery is true and keeps null when omitted", async () => {
+    const kigali = await seedBaseConfiguration({
+      notificationsEnabled: false,
+      kigaliDelivery: true,
+    });
+    expect(kigali.settings.deliveryPromise).toBe(DEFAULT_KIGALI_DELIVERY_PROMISE);
+
+    await resetDatabase();
+    const localDefault = await seedBaseConfiguration({
+      notificationsEnabled: false,
+    });
+    expect(localDefault.settings.deliveryPromise).toBeNull();
+
+    await resetDatabase();
+    const explicitNull = await seedBaseConfiguration({
+      notificationsEnabled: false,
+      kigaliDelivery: true,
+      deliveryPromise: null,
+    });
+    expect(explicitNull.settings.deliveryPromise).toBeNull();
+
+    await resetDatabase();
+    const custom = await seedBaseConfiguration({
+      notificationsEnabled: false,
+      kigaliDelivery: true,
+      deliveryPromise: "Same-day courier in central Kigali",
+    });
+    expect(custom.settings.deliveryPromise).toBe(
+      "Same-day courier in central Kigali",
+    );
   });
 });

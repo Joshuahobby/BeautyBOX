@@ -12,6 +12,7 @@ import * as supplier from "@/app/api/v1/staff/suppliers/[supplierId]/route";
 import * as obligations from "@/app/api/v1/staff/supplier-obligations/route";
 import * as settlement from "@/app/api/v1/staff/supplier-obligations/[obligationId]/settlement/route";
 import * as settings from "@/app/api/v1/staff/settings/route";
+import { DEFAULT_KIGALI_DELIVERY_PROMISE } from "@/lib/delivery-promise";
 import { switchCheckout } from "@/modules/settings/checkout-switch";
 import { configureKigali } from "@/modules/delivery/configure-kigali";
 import { DEST_5KM, addToCart, drainJobs, expectDomainError, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
@@ -259,6 +260,71 @@ describe("settings (A07)", () => {
       await ownerQuery(`UPDATE commerce.deployment_profile SET environment = 'TEST', demo_data_allowed = true`);
     }
     expect((await db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } })).livePaymentsEnabled).toBe(false);
+  });
+
+  it("preserves all Phase 2 SettingsVersion scalar fields when saving Phase 1 operating settings", async () => {
+    const admin = await staff("ADMIN");
+    const phase2Fields = {
+      marketplaceEnabled: true,
+      vendorSignupEnabled: true,
+      defaultCommissionBps: 1250,
+      extraStopDeliveryRwf: 1500,
+      maxVendorsPerOrder: 6,
+      vendorAcceptSlaMinutes: 45,
+      trustedPayoutHoldHours: 72,
+      newVendorPayoutHoldHours: 240,
+      minPayoutRwf: 7500,
+      sameDayCutoffKigali: "17:00",
+      shopClosingBufferMinutes: 90,
+    };
+
+    const seeded = await db().settingsVersion.findFirstOrThrow({
+      orderBy: { version: "desc" },
+    });
+    const {
+      id: _id,
+      version,
+      createdAt: _createdAt,
+      supportContact,
+      ...rest
+    } = seeded;
+    const inserted = await db().settingsVersion.create({
+      data: {
+        ...rest,
+        ...phase2Fields,
+        supportContact: supportContact ?? undefined,
+        version: version + 1,
+        reason: "Phase 2 non-default settings rehearsal",
+      },
+    });
+
+    const current = await call(settings.GET, "GET", "/staff/settings", {
+      as: admin.header,
+    });
+    expect(current.status).toBe(200);
+    expect(current.body.version).toBe(inserted.version);
+
+    const updated = await call(settings.PUT, "PUT", "/staff/settings", {
+      as: admin.header,
+      body: {
+        expectedVersion: inserted.version,
+        settings: {
+          ...editable(current.body),
+          deliveryPromise: DEFAULT_KIGALI_DELIVERY_PROMISE,
+        },
+        reason: "Align Kigali delivery promise copy (F2)",
+      },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.version).toBe(inserted.version + 1);
+    expect(updated.body.deliveryPromise).toBe(DEFAULT_KIGALI_DELIVERY_PROMISE);
+
+    const saved = await db().settingsVersion.findFirstOrThrow({
+      orderBy: { version: "desc" },
+    });
+    expect(saved.version).toBe(inserted.version + 1);
+    expect(saved.deliveryPromise).toBe(DEFAULT_KIGALI_DELIVERY_PROMISE);
+    expect(saved).toMatchObject(phase2Fields);
   });
 });
 
