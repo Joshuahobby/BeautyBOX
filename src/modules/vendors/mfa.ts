@@ -7,13 +7,21 @@ import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { db, transaction, type Tx } from "@/server/db";
-import { hasVendorMfa, type VendorContext } from "./identity";
+import { hasFreshVendorMfa, VENDOR_MFA_REVOKED_ACTION, type VendorContext } from "./identity";
 import { enqueueVendorNotification } from "./notifications";
 
+/** Records, in the caller's transaction, that the provider has revoked this credential epoch's factors and sessions. */
+export async function recordVendorMfaRevoked(
+  tx: Tx, input: { staffId: string; ownerId: string; epoch: number; requestId: string },
+) {
+  await audit(tx, {
+    actor: { type: "STAFF", id: input.staffId }, entityType: "SellerMembership", entityId: input.ownerId,
+    action: VENDOR_MFA_REVOKED_ACTION, requestId: input.requestId,
+    after: { credentialEpoch: input.epoch, revokedAt: now().toISOString() },
+  });
+}
+
 export async function markVendorMfaVerified(ctx: VendorContext, requestId: string) {
-  if (!hasVendorMfa(ctx)) {
-    throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.");
-  }
   return transaction(async (tx) => {
     const where = {
       id: ctx.membershipId, sellerId: ctx.sellerId, authUserId: ctx.authUserId,
@@ -21,11 +29,18 @@ export async function markVendorMfaVerified(ctx: VendorContext, requestId: strin
     };
     const owner = await tx.sellerMembership.findUnique({ where });
     if (!owner) throw new DomainError("FORBIDDEN", "This account cannot complete enrollment.");
-    if (owner.mfaState === "VERIFIED_REQUIRED") return;
     const recovering = owner.mfaState === "RECOVERY_PENDING";
-    if (recovering && !hasVendorMfa(ctx, owner.updatedAt)) {
-      throw new DomainError("FORBIDDEN", "Sign in and verify both factors again after the reset.");
+    // After a reset, proof counts only if it is newer than the provider's recorded revocation. That holds
+    // for a recovering owner and for a recovered one, so an old session cannot ride along afterwards.
+    if (!(await hasFreshVendorMfa(tx, ctx, owner))) {
+      throw new DomainError(
+        "FORBIDDEN",
+        recovering || owner.credentialEpoch > 1
+          ? "Sign in and verify both factors again after the reset."
+          : "Complete two-step verification to continue.",
+      );
     }
+    if (owner.mfaState === "VERIFIED_REQUIRED") return;
     const changed = await tx.sellerMembership.updateMany({
       where: { ...where, version: owner.version, mfaState: owner.mfaState },
       data: { mfaState: "VERIFIED_REQUIRED", version: { increment: 1 } },
@@ -163,13 +178,17 @@ export async function resetVendorMfaByAdmin(
   if (recovery.kind !== "REVOKE") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
   // Staff can retry the revocation.
   await revokeVendorMfaAtProvider(recovery.authUserId);
+  // Only now may the owner recover: sign-ins from before this moment never count.
+  await transaction((tx) => recordVendorMfaRevoked(tx, {
+    staffId: staff.staffId, ownerId: recovery.ownerId, epoch: recovery.epoch, requestId: input.requestId,
+  }));
 }
 
 /** The vendor's stored two-step state, and whether this session already carries both factors. */
 export async function vendorMfaStatus(ctx: VendorContext) {
   const owner = await db().sellerMembership.findFirstOrThrow({
     where: { id: ctx.membershipId, authUserId: ctx.authUserId, sellerId: ctx.sellerId },
-    select: { mfaState: true },
+    select: { id: true, mfaState: true, credentialEpoch: true },
   });
-  return { mfaState: owner.mfaState, sessionVerified: hasVendorMfa(ctx) };
+  return { mfaState: owner.mfaState, sessionVerified: await hasFreshVendorMfa(db(), ctx, owner) };
 }

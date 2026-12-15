@@ -8,6 +8,7 @@ import type { KycStorage } from "@/adapters/storage/kyc-types";
 import type { KycDocStatus, SellerKycDocument } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
+import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -101,19 +102,33 @@ export async function createKycUploadIntent(
   }
   const input = parsed.data;
   await rateLimit("vendorKycUpload", ctx.sellerId);
-  const docId = await transaction(async (tx) => {
+  const { docId, quarantineStorageKey } = await transaction(async (tx) => {
+    // The seller row comes first, as in promotion and submission. Once the application is submitted or
+    // decided the lock sees it, so neither a fresh key nor a replay can hand out an upload target.
+    const [seller] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status::text AS status FROM commerce.sellers WHERE id = ${ctx.sellerId}::uuid FOR UPDATE`;
+    if (!seller || !isEditable(seller.status)) throw lockedApplication();
     const claim = await claimIdempotencyKey(tx, {
       scope: "vendor:" + ctx.sellerId + ":" + ctx.authUserId + ":kyc-intent",
       key: idempotencyKey,
       requestHash: requestHash("createKycUploadIntent", input),
     });
-    if (claim.kind === "REPLAY") return claim.resourceId;
+    if (claim.kind === "REPLAY") {
+      // A replay gets a target only while the document still waits for its file.
+      const existing = await tx.sellerKycDocument.findUnique({ where: { id: claim.resourceId } });
+      if (!existing || existing.status !== "QUARANTINED" || !existing.quarantineStorageKey) {
+        throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished. Start a new upload.");
+      }
+      return { docId: existing.id, quarantineStorageKey: existing.quarantineStorageKey };
+    }
     const id = randomUUID();
     // The key is server-made from two UUIDs. The client never names a storage path.
+    const key = "quarantine/" + ctx.sellerId + "/" + id;
+    const at = now();
     await tx.sellerKycDocument.create({
       data: {
         id, sellerId: ctx.sellerId, docType: input.docType, mimeType: input.mimeType, sizeBytes: input.sizeBytes,
-        uploadedByAuthUserId: ctx.authUserId, quarantineStorageKey: "quarantine/" + ctx.sellerId + "/" + id,
+        uploadedByAuthUserId: ctx.authUserId, quarantineStorageKey: key, createdAt: at, updatedAt: at,
       },
     });
     await audit(tx, {
@@ -121,14 +136,9 @@ export async function createKycUploadIntent(
       action: "VENDOR_KYC_INTENT", after: { docType: input.docType, mimeType: input.mimeType, sizeBytes: input.sizeBytes }, requestId,
     });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller_kyc_document", resourceId: id, responseStatus: 200 });
-    return id;
+    return { docId: id, quarantineStorageKey: key };
   });
-  const doc = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: docId } });
-  // A replay gets a target only while the document still waits for its file.
-  if (doc.status !== "QUARANTINED" || !doc.quarantineStorageKey) {
-    throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished. Start a new upload.");
-  }
-  return { docId, uploadUrl: await kycStorage().quarantineUploadTarget(doc.quarantineStorageKey) };
+  return { docId, uploadUrl: await kycStorage().quarantineUploadTarget(quarantineStorageKey) };
 }
 
 /** Local storage only: hosted storage takes the bytes at the signed URL. */
@@ -139,6 +149,9 @@ export async function uploadLocalKycQuarantine(ctx: VendorContext, docId: string
   if (doc.status !== "QUARANTINED" || !doc.quarantineStorageKey) {
     throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished.");
   }
+  // A file for a submitted or decided application is never stored, even when its intent pre-dates the lock.
+  const owner = await db().seller.findUniqueOrThrow({ where: { id: doc.sellerId }, select: { status: true } });
+  if (!isEditable(owner.status)) throw lockedApplication();
   if (normalizeMime(contentType) !== doc.mimeType) {
     throw new DomainError("VALIDATION_ERROR", "The file type does not match the upload.");
   }
@@ -256,7 +269,7 @@ async function reject(storage: KycStorage, ctx: VendorContext, doc: SellerKycDoc
   return settled(storage, current);
 }
 
-const EDITABLE_SELLER_STATUSES = ["DRAFT", "REJECTED"];
+export const EDITABLE_SELLER_STATUSES = ["DRAFT", "REJECTED"];
 const isEditable = (status: string) => EDITABLE_SELLER_STATUSES.includes(status);
 const lockedApplication = () => new DomainError("ACTION_NOT_ALLOWED", "This application can no longer be edited.");
 

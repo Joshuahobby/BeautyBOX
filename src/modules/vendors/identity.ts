@@ -6,7 +6,7 @@ import type { SellerRole, SellerStatus, VendorMfaState } from "@/generated/prism
 import { DomainError } from "@/modules/shared/errors";
 import { identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
 import { sha256Hex } from "@/server/crypto";
-import { db, type Tx } from "@/server/db";
+import { db, type Db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
 
 export type VendorContext = Readonly<{
@@ -69,6 +69,44 @@ function eligible(status: SellerStatus, active: boolean, opts: VendorAccessOptio
   }
 }
 
+/** Audited once the provider has revoked every factor and session of a membership's credential epoch. */
+export const VENDOR_MFA_REVOKED_ACTION = "VENDOR_MFA_REVOKED";
+
+/**
+ * When the provider finished revoking this membership's factors and sessions for the credential epoch,
+ * or null while revocation has not been recorded (never started, still running or failed). Proof of both
+ * factors only counts if it is newer than this. It lives here, not in mfa.ts, so mfa.ts imports identity.ts
+ * and never the reverse.
+ */
+export async function mfaRevocationCutoff(
+  client: Pick<Db, "auditEvent">, membershipId: string, credentialEpoch: number,
+): Promise<Date | null> {
+  const rows = await client.auditEvent.findMany({
+    where: {
+      entityType: "SellerMembership", entityId: membershipId, action: VENDOR_MFA_REVOKED_ACTION,
+      afterSummary: { path: ["credentialEpoch"], equals: credentialEpoch },
+    },
+    select: { afterSummary: true, occurredAt: true },
+  });
+  let latest: Date | null = null;
+  for (const row of rows) {
+    const recorded = (row.afterSummary as { revokedAt?: unknown } | null)?.revokedAt;
+    let at = typeof recorded === "string" ? new Date(recorded) : null;
+    if (!at || Number.isNaN(at.getTime())) at = row.occurredAt;
+    if (at && !Number.isNaN(at.getTime()) && (!latest || at.getTime() > latest.getTime())) latest = at;
+  }
+  return latest;
+}
+
+/** A shop that was reset has to prove both factors after its revocation, in recovery and ever after. */
+export async function hasFreshVendorMfa(
+  client: Pick<Db, "auditEvent">, claims: VerifiedStaffClaims, member: { id: string; mfaState: VendorMfaState; credentialEpoch: number },
+): Promise<boolean> {
+  if (member.mfaState !== "RECOVERY_PENDING" && member.credentialEpoch <= 1) return hasVendorMfa(claims);
+  const cutoff = await mfaRevocationCutoff(client, member.id, member.credentialEpoch);
+  return cutoff !== null && hasVendorMfa(claims, cutoff);
+}
+
 export function hasVendorMfa(claims: VerifiedStaffClaims, resetAt?: Date): boolean {
   if (claims.aal !== "aal2" || !claims.amrMethods.includes("password") || !claims.amrMethods.includes("totp")) return false;
   if (!resetAt) return true;
@@ -91,11 +129,13 @@ export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions =
   if (await db().staffMember.findFirst({ where: identityMatch(member), select: { id: true } })) {
     return { kind: "FORBIDDEN" };
   }
-  if (member.mfaState === "RECOVERY_PENDING" &&
-      (opts.allowRecoveryEnrollment !== true || !hasVendorMfa(claims, member.updatedAt))) {
-    return { kind: "MFA_REQUIRED" };
-  }
-  if (member.mfaState === "VERIFIED_REQUIRED" && !hasVendorMfa(claims)) {
+  if (member.mfaState === "RECOVERY_PENDING") {
+    // Only the enrolment endpoint may see a recovering owner, and only with proof newer than the revocation.
+    if (opts.allowRecoveryEnrollment !== true || !(await hasFreshVendorMfa(db(), claims, member))) {
+      return { kind: "MFA_REQUIRED" };
+    }
+  } else if (member.mfaState === "VERIFIED_REQUIRED" && !(await hasFreshVendorMfa(db(), claims, member))) {
+    // After a reset the cutoff outlives recovery, so a session from before the reset never comes back.
     return { kind: "MFA_REQUIRED" };
   }
   const { status, slug, isActive } = member.seller;

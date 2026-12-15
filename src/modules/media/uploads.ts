@@ -167,7 +167,11 @@ async function finalizeOwnedUpload(
     await storage.deleteStaging(upload.stagingKey);
     if (updated.count !== 1) return finalView(await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } }));
     await db().$transaction((tx) =>
-      audit(tx, { actor, entityType: "media_upload", entityId: upload.id, action: "MEDIA_FINALIZED", after: { storageKey, width, height }, requestId }),
+      // A shop's private branding path stays out of its audit trail; staff photo keys are staff's own.
+      audit(tx, {
+        actor, entityType: "media_upload", entityId: upload.id, action: "MEDIA_FINALIZED",
+        after: actor.type === "VENDOR" ? { width, height } : { storageKey, width, height }, requestId,
+      }),
     );
     return finalView(await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } }));
   };

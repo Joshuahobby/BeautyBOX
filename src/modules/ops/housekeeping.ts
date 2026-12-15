@@ -6,6 +6,7 @@ import { logEvent } from "@/server/log";
 import { now } from "@/modules/shared/clock";
 import { LAUNCH_RETENTION_DAYS, purgeLaunchList } from "@/modules/launch/launch-list";
 import { clearSpentStagingUploads } from "@/modules/media/staging-cleanup";
+import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
 
 // Clean-up behind promises made to visitors (DR-045): launch-list sign-ups go at the
 // latest 12 months after the latest sign-up, and the keyed-hash rate-limit counters (which
@@ -57,6 +58,13 @@ export async function runHousekeepingSafely(): Promise<void> {
   } catch (error) {
     // Never fails the job run; the next run (a minute later) tries again.
     logEvent("warn", "housekeeping_failed", { error: error instanceof Error ? error.name : "unknown" });
+  }
+  // Database work only (the purge job touches storage), so it belongs here. A failure here never blocks the run.
+  try {
+    const kycRetired = await retireAbandonedKyc();
+    if (kycRetired > 0) logEvent("info", "kyc_abandoned_retired", { count: kycRetired });
+  } catch (error) {
+    logEvent("warn", "kyc_abandoned_retire_failed", { error: error instanceof Error ? error.name : "unknown" });
   }
 }
 

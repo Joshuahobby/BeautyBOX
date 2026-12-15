@@ -13,7 +13,7 @@ import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
-import { lockAndMarkVendorMfaRecovery, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
+import { lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import { decryptField, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
@@ -409,7 +409,7 @@ export async function resetVendorMfa(
   type Phase1Outcome =
     | { kind: "REPLAY" }
     | { kind: "SUPERSEDED" }
-    | { kind: "REVOKE"; recordId: string; claimToken: string; authUserId: string };
+    | { kind: "REVOKE"; recordId: string; claimToken: string; authUserId: string; ownerId: string; epoch: number };
 
   // Phase 1 (one transaction, serialised per shop): own the key, then mark recovery. Two requests can
   // never both reach the provider, and a request that conflicts writes no retry audit. Conditional
@@ -453,7 +453,7 @@ export async function resetVendorMfa(
             data: { responseStatus: null, resourceType: "seller_mfa_reset", resourceId: claimToken, createdAt: now() },
           });
           if (taken.count !== 1) throw new TakeoverLostError();
-          return { kind: "REVOKE", recordId: existing.id, claimToken, authUserId: recovery.authUserId };
+          return { kind: "REVOKE", recordId: existing.id, claimToken, authUserId: recovery.authUserId, ownerId: recovery.ownerId, epoch: recovery.epoch };
         }
         const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
         if (claim.kind !== "NEW") throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
@@ -461,7 +461,7 @@ export async function resetVendorMfa(
         if (recovery.kind !== "REVOKE") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
         const claimToken = claimTokenFor(recovery.ownerId, recovery.epoch);
         await tx.idempotencyRecord.update({ where: { id: claim.recordId }, data: { resourceType: "seller_mfa_reset", resourceId: claimToken } });
-        return { kind: "REVOKE", recordId: claim.recordId, claimToken, authUserId: recovery.authUserId };
+        return { kind: "REVOKE", recordId: claim.recordId, claimToken, authUserId: recovery.authUserId, ownerId: recovery.ownerId, epoch: recovery.epoch };
       });
       break;
     } catch (error) {
@@ -486,7 +486,18 @@ export async function resetVendorMfa(
     await outcome(503).catch(() => undefined);
     throw error;
   }
-  await outcome(200);
+  // The key completes and the revocation is recorded together: until then the owner cannot recover, and
+  // only sign-ins after this record count as proof of the new factors. A taken-over attempt records nothing.
+  await transaction(async (tx) => {
+    const finished = await tx.idempotencyRecord.updateMany({
+      where: { id: revokeClaim.recordId, responseStatus: null, resourceId: revokeClaim.claimToken },
+      data: { responseStatus: 200 },
+    });
+    if (finished.count !== 1) return;
+    await recordVendorMfaRevoked(tx, {
+      staffId: staff.staffId, ownerId: revokeClaim.ownerId, epoch: revokeClaim.epoch, requestId,
+    });
+  });
   return result;
 }
 

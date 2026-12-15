@@ -64,6 +64,7 @@ export async function registerVendorAccount(
       const seller = await tx.seller.create({
         data: {
           name: input.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: input.email,
+          createdAt: now(), updatedAt: now(),
           memberships: {
             create: { authUserId, email: input.email, displayName: input.displayName, role: "OWNER", mfaState: "OPTIONAL" },
           },
@@ -289,7 +290,7 @@ export async function saveVendorOnboardingDraft(
     try {
       const updated = await tx.seller.updateMany({
         where: { id: seller.id, version: seller.version, status: seller.status, type: "THIRD_PARTY" },
-        data: { ...data, onboardingStep: step, version: { increment: 1 } },
+        data: { ...data, onboardingStep: step, version: { increment: 1 }, updatedAt: now() },
       });
       if (updated.count !== 1) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
     } catch (error) {

@@ -10,9 +10,16 @@ import { logEvent } from "@/server/log";
 // rejected, 90 days after the seller is closed. The job removes every stored object
 // (all reviewed pages and any quarantined upload) and keeps the row and its digest.
 
-export type KycPurgeReason = "SUPERSEDED" | "REJECTED" | "CLOSED";
+export type KycPurgeReason = "SUPERSEDED" | "REJECTED" | "CLOSED" | "ABANDONED";
 
-const RETENTION_DAYS: Record<KycPurgeReason, number> = { SUPERSEDED: 30, REJECTED: 30, CLOSED: 90 };
+// ABANDONED evidence is retired by retireAbandonedKyc after its own wait, so the purge itself runs at once.
+const RETENTION_DAYS: Record<KycPurgeReason, number> = { SUPERSEDED: 30, REJECTED: 30, CLOSED: 90, ABANDONED: 0 };
+/** An upload that never became reviewable evidence is removed this long after it started. */
+export const ABANDONED_QUARANTINE_SECONDS = 24 * 60 * 60;
+/** Reviewable evidence on a draft nobody has touched for this long is removed. */
+export const ABANDONED_DRAFT_DAYS = 30;
+const EDITABLE = ["DRAFT", "REJECTED"];
+const RETIRE_BATCH = 50;
 const MAX_PAGES = 10;
 const done: JobOutcome = { kind: "DONE" };
 
@@ -44,7 +51,9 @@ export async function handleKycPurge(job: ClaimedJob): Promise<JobOutcome> {
   if (!doc || doc.status === "PURGED") return done;
   // The job only says why it was scheduled. Re-check that the reason still holds, so a
   // reopened seller or a document that came back into use is never purged by a stale job.
-  const stillDue = reason === "CLOSED" ? doc.seller.status === "CLOSED" : doc.status === reason;
+  const stillDue = reason === "CLOSED"
+    ? doc.seller.status === "CLOSED"
+    : reason === "ABANDONED" ? doc.status === "SUPERSEDED" : doc.status === reason;
   if (!stillDue) return done;
 
   const reviewedKey = doc.reviewedStorageKey;
@@ -80,4 +89,55 @@ export async function handleKycPurge(job: ClaimedJob): Promise<JobOutcome> {
     });
   });
   return done;
+}
+
+/**
+ * Identity evidence nobody is going to use leaves storage without waiting for a vendor to come back:
+ * an upload still in quarantine after 24 hours (or one that outlived an application that was submitted
+ * or decided), and reviewable pages on a draft untouched for 30 days. Each document is retired under its
+ * seller's row lock, so a promotion or a submission in flight is never raced; the purge job removes the
+ * stored objects and keeps the row and its digest. Returns how many documents were retired.
+ */
+export async function retireAbandonedKyc(): Promise<number> {
+  const quarantineCutoff = addSeconds(now(), -ABANDONED_QUARANTINE_SECONDS);
+  const draftCutoff = addSeconds(now(), -ABANDONED_DRAFT_DAYS * 86_400);
+  const candidates = await db().$queryRaw<{ seller_id: string }[]>`
+    SELECT DISTINCT d.seller_id
+      FROM commerce.seller_kyc_documents d
+      JOIN commerce.sellers s ON s.id = d.seller_id
+     WHERE (d.status::text = 'QUARANTINED'
+            AND (d.created_at < ${quarantineCutoff} OR s.status::text NOT IN ('DRAFT', 'REJECTED')))
+        OR (d.status::text = 'REVIEW_READY' AND s.status::text = 'DRAFT'
+            AND d.created_at < ${draftCutoff} AND s.updated_at < ${draftCutoff})
+     ORDER BY d.seller_id
+     LIMIT ${RETIRE_BATCH}`;
+  let retired = 0;
+  for (const { seller_id: sellerId } of candidates) {
+    retired += await transaction(async (tx) => {
+      const [seller] = await tx.$queryRaw<{ status: string; updated_at: Date }[]>`
+        SELECT status::text AS status, updated_at FROM commerce.sellers WHERE id = ${sellerId}::uuid FOR UPDATE`;
+      if (!seller) return 0;
+      const editable = EDITABLE.includes(seller.status);
+      const docs = await tx.sellerKycDocument.findMany({
+        where: { sellerId, status: { in: ["QUARANTINED", "REVIEW_READY"] } },
+        select: { id: true, status: true, createdAt: true },
+      });
+      let count = 0;
+      for (const doc of docs) {
+        const expired = doc.status === "QUARANTINED"
+          ? doc.createdAt < quarantineCutoff || !editable
+          : seller.status === "DRAFT" && doc.createdAt < draftCutoff && seller.updated_at < draftCutoff;
+        if (!expired) continue;
+        const moved = await tx.sellerKycDocument.updateMany({
+          where: { id: doc.id, status: doc.status },
+          data: { status: "SUPERSEDED" },
+        });
+        if (moved.count !== 1) continue;
+        await enqueueKycPurge(tx, { docId: doc.id, reason: "ABANDONED" });
+        count += 1;
+      }
+      return count;
+    });
+  }
+  return retired;
 }

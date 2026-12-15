@@ -27,12 +27,18 @@ const member = { id: "member", authUserId: uid, email, sellerId: "seller", selle
 const staffMatch = vi.fn();
 const vendorMatch = vi.fn();
 const membership = vi.fn();
+const auditFindMany = vi.fn();
 const db = {
   staffMember: { findUnique: vi.fn(), findFirst: staffMatch, create: async () => staff },
   sellerMembership: { findUnique: membership, findFirst: vendorMatch },
   $transaction: (fn: (tx: unknown) => unknown) => fn(db),
   $executeRaw: async () => 1,
-  auditEvent: { create: async () => ({}) },
+  auditEvent: { create: async () => ({}), findMany: auditFindMany },
+};
+
+const revocation = (credentialEpoch: number, agoMs: number) => {
+  const at = new Date(Date.now() - agoMs);
+  return { afterSummary: { credentialEpoch, revokedAt: at.toISOString() }, occurredAt: at };
 };
 
 function auth(persona: "staff" | "vendor", methods: string) {
@@ -51,6 +57,8 @@ beforeEach(() => {
   membership.mockResolvedValue(member);
   staffMatch.mockResolvedValue(null);
   vendorMatch.mockResolvedValue(null);
+  // The provider finished revoking this owner's epoch-3 credentials a minute ago.
+  auditFindMany.mockResolvedValue([revocation(3, 60_000)]);
   setDbForTests(db as unknown as Db);
 });
 
@@ -160,6 +168,64 @@ describe("vendor identity", () => {
   ])("checks %s against %s", async (mfaState, methods, kind) => {
     membership.mockResolvedValue({ ...member, mfaState });
     await expect(resolveVendor(auth("vendor", methods))).resolves.toMatchObject({ kind });
+  });
+
+  describe("after a two-step reset", () => {
+    const at = (value: Date | number) => String(typeof value === "number" ? value : value.getTime());
+    const withProof = (methods: string, proofAt: string) => {
+      const input = auth("vendor", methods);
+      input.headers.set("x-test-vendor-auth-at", proofAt);
+      return input;
+    };
+    const recovery = { allowRecoveryEnrollment: true };
+
+    it("needs no revocation record before the first reset", async () => {
+      membership.mockResolvedValue({ ...member, mfaState: "VERIFIED_REQUIRED", credentialEpoch: 1 });
+      auditFindMany.mockResolvedValue([]);
+      await expect(resolveVendor(auth("vendor", "aal2"))).resolves.toMatchObject({ kind: "OK" });
+    });
+
+    it("keeps a recovered owner out until the provider revocation is recorded", async () => {
+      membership.mockResolvedValue({ ...member, mfaState: "VERIFIED_REQUIRED", credentialEpoch: 3 });
+      auditFindMany.mockResolvedValue([]);
+      await expect(resolveVendor(auth("vendor", "aal2"))).resolves.toEqual({ kind: "MFA_REQUIRED" });
+      expect(auditFindMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ entityType: "SellerMembership", entityId: "member", action: "VENDOR_MFA_REVOKED" }),
+      }));
+    });
+
+    it("denies a recovered owner's session that signed in at or before the revocation", async () => {
+      membership.mockResolvedValue({ ...member, mfaState: "VERIFIED_REQUIRED", credentialEpoch: 3 });
+      const revoked = new Date(Date.now() - 60_000);
+      auditFindMany.mockResolvedValue([{ afterSummary: { credentialEpoch: 3, revokedAt: revoked.toISOString() }, occurredAt: revoked }]);
+      for (const proof of [at(revoked), at(revoked.getTime() - 5_000)]) {
+        await expect(resolveVendor(withProof("aal2", proof))).resolves.toEqual({ kind: "MFA_REQUIRED" });
+      }
+      await expect(resolveVendor(withProof("aal2", at(revoked.getTime() + 1)))).resolves.toMatchObject({ kind: "OK" });
+    });
+
+    it("uses the latest valid revocation and falls back to the audit time for an unreadable one", async () => {
+      membership.mockResolvedValue({ ...member, mfaState: "VERIFIED_REQUIRED", credentialEpoch: 3 });
+      const early = new Date(Date.now() - 120_000);
+      const late = new Date(Date.now() - 60_000);
+      auditFindMany.mockResolvedValue([
+        { afterSummary: { credentialEpoch: 3, revokedAt: early.toISOString() }, occurredAt: early },
+        { afterSummary: { credentialEpoch: 3, revokedAt: "not a date" }, occurredAt: late },
+      ]);
+      await expect(resolveVendor(withProof("aal2", at(late.getTime() - 1)))).resolves.toEqual({ kind: "MFA_REQUIRED" });
+      await expect(resolveVendor(withProof("aal2", at(late.getTime() + 1)))).resolves.toMatchObject({ kind: "OK" });
+    });
+
+    it("admits recovery enrolment only for the enrolment endpoint, after the revocation, with fresh proof", async () => {
+      membership.mockResolvedValue({ ...member, mfaState: "RECOVERY_PENDING", credentialEpoch: 3 });
+      await expect(resolveVendor(auth("vendor", "aal2"))).resolves.toEqual({ kind: "MFA_REQUIRED" });
+      await expect(resolveVendor(auth("vendor", "aal2"), recovery)).resolves.toMatchObject({ kind: "OK" });
+      auditFindMany.mockResolvedValue([]);
+      await expect(resolveVendor(auth("vendor", "aal2"), recovery)).resolves.toEqual({ kind: "MFA_REQUIRED" });
+      const revoked = new Date(Date.now() - 60_000);
+      auditFindMany.mockResolvedValue([{ afterSummary: { credentialEpoch: 3, revokedAt: revoked.toISOString() }, occurredAt: revoked }]);
+      await expect(resolveVendor(withProof("aal2", at(revoked)), recovery)).resolves.toEqual({ kind: "MFA_REQUIRED" });
+    });
   });
 
   it.each(["DRAFT", "REJECTED", "PENDING_APPROVAL", "CLOSED", "SUSPENDED"])("restricts %s access", async (status) => {

@@ -25,6 +25,7 @@ import * as decisionRoute from "@/app/api/v1/staff/vendors/[sellerId]/decision/r
 import * as kycRoute from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
 import * as mfaRoute from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
 import * as settingsRoute from "@/app/api/v1/staff/settings/route";
+import { now } from "@/modules/shared/clock";
 import { advanceSeconds, ownerQuery, resetDatabase } from "./harness";
 
 // Staff vendor review console (Phase 2 M1, Task 6): queue, detail, decisions, commercial overrides,
@@ -700,8 +701,34 @@ describe("two-step reset", () => {
     const records = await db().idempotencyRecord.findMany({ where: { scope: { contains: "vendor-mfa-reset" } } });
     expect(records.map((record) => record.responseStatus)).toEqual([503]);
 
+    // The old factor may still be enrolled at the provider, so signing in with it proves nothing yet: the
+    // owner cannot recover, and the reset's payout hold stays, until revocation has succeeded.
+    const recovery = { allowRecoveryEnrollment: true };
+    const signIn = (session: string) => {
+      const auth = vendorAuth(vendor.authUserId, session);
+      auth.headers.set("x-test-vendor-auth-at", String(now().getTime()));
+      return auth;
+    };
+    advanceSeconds(2);
+    const afterFailure = signIn("after-failure");
+    await expect(requireEligibleVendorContext(afterFailure, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toMatchObject({ mfaState: "RECOVERY_PENDING" });
+    expect((await seller(sellerId)).payoutHoldActive).toBe(true);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED" } })).toBe(0);
+
+    advanceSeconds(2);
     const retried = await reset(sellerId, admin, key);
     expect(retried.status).toBe(200);
+    expect(await db().auditEvent.findMany({ where: { action: "VENDOR_MFA_REVOKED" } })).toHaveLength(1);
+    expect(await db().auditEvent.findFirstOrThrow({ where: { action: "VENDOR_MFA_REVOKED" } }))
+      .toMatchObject({ actorType: "STAFF", entityType: "SellerMembership", afterSummary: { credentialEpoch: 2 } });
+    // Proof from before the successful revocation stays refused; proof after it is accepted.
+    await expect(requireEligibleVendorContext(afterFailure, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    advanceSeconds(2);
+    const fresh = await requireEligibleVendorContext(signIn("after-retry"), recovery);
+    await markVendorMfaVerified(fresh, randomUUID());
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toMatchObject({ mfaState: "VERIFIED_REQUIRED", credentialEpoch: 2 });
+    expect((await seller(sellerId)).payoutHoldActive).toBe(false);
     expect((await db().idempotencyRecord.findMany({ where: { scope: { contains: "vendor-mfa-reset" } } })).map((record) => record.responseStatus)).toEqual([200]);
     expect(revoke).toHaveBeenCalledTimes(2);
     expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityType: "SellerMembership" } })).toBe(1);

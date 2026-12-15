@@ -111,6 +111,12 @@ async function putDraft(vendor: Vendor, patch: Record<string, unknown>, step = 1
   });
 }
 
+/** A write whose version comes from a session that may read, so only the writing session decides the outcome. */
+async function writeAs(vendor: Vendor, as: string, patch: Record<string, unknown>, headers?: Record<string, string>) {
+  const version = (await sellerOf(vendor.sellerId)).version;
+  return call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", { vendor: as, headers, body: { expectedVersion: version, onboardingStep: 1, ...patch } });
+}
+
 async function branding(vendor: Vendor, bytes: Buffer, finalize: boolean) {
   const intent = await call(mediaIntents.POST, "POST", "/vendor/media/upload-intents", {
     vendor: vendor.aal1, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: bytes.length },
@@ -255,9 +261,12 @@ describe("shop branding uploads", () => {
     expect(pending).toMatchObject({ state: "INTENT", purpose: "SHOP_BRANDING" });
     const staged = await mediaStorage().readStaging(pending.stagingKey);
     expect(staged).not.toBeNull();
+    expect(staged!.length).toBeGreaterThan(0);
     const finalized = storageBefore.find((row) => row.id === A.logoUploadId)!;
     expect(finalized.state).toBe("FINALIZED");
     const privateBytes = await mediaStorage().readPrivate(finalized.storageKey!);
+    expect(privateBytes).not.toBeNull();
+    expect(privateBytes!.length).toBeGreaterThan(0);
 
     const attacker = await png("red");
     const missing = randomUUID();
@@ -285,6 +294,14 @@ describe("shop branding uploads", () => {
     const ownLogo = await db().mediaUpload.findUniqueOrThrow({ where: { id: B.logoUploadId } });
     expect(await sellerOf(B.vendor.sellerId)).toMatchObject({ bannerStorageKey: null, logoStorageKey: ownLogo.storageKey });
     expect(ownLogo.storageKey).not.toBe(finalized.storageKey);
+
+    // Control: the owner can still finish its own unfinished upload, which Vendor B could not touch.
+    const own = await call(mediaFinalize.POST, "POST", `/vendor/media/${A.pendingUpload}/finalize`, {
+      vendor: A.vendor.aal1, params: { uploadId: A.pendingUpload }, body: { alt: "Banner" },
+    });
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({ uploadId: A.pendingUpload, state: "FINALIZED" });
+    expect((await db().mediaUpload.findUniqueOrThrow({ where: { id: A.pendingUpload } })).storageKey).toMatch(/^branding\//);
   });
 });
 
@@ -337,15 +354,36 @@ describe("shop identity comes from the session only", () => {
       vendor: B.vendor.aal1, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: 100, seller_id: A.vendor.sellerId },
     })).status).toBe(422);
 
-    // A submit that names Vendor A's shop is a schema error before any code is checked.
+    // A body that names Vendor A's shop, in either spelling, is a schema error before any code is checked.
     const { challengeId, otp } = await issueStepUp(B.vendor);
-    const attempts = (await db().stepUpChallenge.findUniqueOrThrow({ where: { id: challengeId } })).attempts;
-    const submit = await call(submitRoute.POST, "POST", `/vendor/onboarding/submit?sellerId=${A.vendor.sellerId}`, {
-      vendor: B.vendor.aal1, headers: spoof.headers, body: { ...(await submitBody(B.vendor, challengeId, otp)), sellerId: A.vendor.sellerId },
+    const challengeBefore = await db().stepUpChallenge.findUniqueOrThrow({ where: { id: challengeId } });
+    const clean = await submitBody(B.vendor, challengeId, otp);
+    for (const extra of [{ sellerId: A.vendor.sellerId }, { seller_id: A.vendor.sellerId }]) {
+      const submit = await call(submitRoute.POST, "POST", `/vendor/onboarding/submit?sellerId=${A.vendor.sellerId}`, {
+        vendor: B.vendor.aal1, headers: spoof.headers, body: { ...clean, ...extra },
+      });
+      expect(submit.status, JSON.stringify(extra)).toBe(422);
+      expect(await db().stepUpChallenge.findUniqueOrThrow({ where: { id: challengeId } }), JSON.stringify(extra)).toEqual(challengeBefore);
+      expect((await sellerOf(B.vendor.sellerId)).status).toBe("DRAFT");
+      expect(await sellerOf(A.vendor.sellerId)).toEqual(aBefore);
+    }
+    expect(await db().dispatchLocation.count({ where: { sellerId: { in: [A.vendor.sellerId, B.vendor.sellerId] } } })).toBe(0);
+
+    // Vendor B's own valid, unmodified submission with Vendor A's identifiers in the query and a header
+    // reaches the service and applies to Vendor B alone.
+    const notesBefore = await db().vendorNotification.count({ where: { eventType: "VENDOR_ONBOARDING_SUBMITTED" } });
+    const accepted = await call(submitRoute.POST, "POST", `/vendor/onboarding/submit?sellerId=${A.vendor.sellerId}&seller_id=${A.vendor.sellerId}`, {
+      vendor: B.vendor.aal1, headers: spoof.headers, body: clean,
     });
-    expect(submit.status).toBe(422);
-    expect((await db().stepUpChallenge.findUniqueOrThrow({ where: { id: challengeId } })).attempts).toBe(attempts);
-    expect((await sellerOf(B.vendor.sellerId)).status).toBe("DRAFT");
+    expect(accepted.status).toBe(200);
+    expect(accepted.body).toMatchObject({ status: "PENDING_APPROVAL", shopName: "Vendor B Renamed" });
+    expect(await sellerOf(B.vendor.sellerId)).toMatchObject({ status: "PENDING_APPROVAL" });
+    expect((await db().stepUpChallenge.findUniqueOrThrow({ where: { id: challengeId } })).consumedAt).toBeInstanceOf(Date);
+    expect(await db().dispatchLocation.count({ where: { sellerId: B.vendor.sellerId } })).toBe(1);
+    expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_ONBOARDING_SUBMITTED" } })).toBe(notesBefore + 1);
+    expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_ONBOARDING_SUBMITTED", sellerId: B.vendor.sellerId, recipientEmail: B.vendor.email } })).toBe(1);
+    expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_ONBOARDING_SUBMITTED", sellerId: A.vendor.sellerId } })).toBe(0);
+    expect(await db().dispatchLocation.count({ where: { sellerId: A.vendor.sellerId } })).toBe(0);
     expect(await sellerOf(A.vendor.sellerId)).toEqual(aBefore);
   });
 
@@ -359,6 +397,7 @@ describe("shop identity comes from the session only", () => {
     const email = `intruder-${randomUUID().slice(0, 6)}@example.test`;
     const sellersBefore = await db().seller.count();
     const idempotencyBefore = await db().idempotencyRecord.count();
+    const verificationsBefore = turnstile.verify.mock.calls.length;
     for (const extra of forbidden) {
       const draft = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
         vendor: A.vendor.aal1, body: { expectedVersion: before.version, onboardingStep: 4, shopName: "Hacked", ...extra },
@@ -381,7 +420,8 @@ describe("shop identity comes from the session only", () => {
     expect(await db().seller.count()).toBe(sellersBefore);
     expect(await db().sellerMembership.count({ where: { email } })).toBe(0);
     expect(await db().idempotencyRecord.count()).toBe(idempotencyBefore);
-    expect(turnstile.verify).not.toHaveBeenCalledWith(expect.objectContaining({ token: "x" }));
+    // Every refused request carried a Turnstile token the fake would accept, yet none reached verification.
+    expect(turnstile.verify.mock.calls.length - verificationsBefore).toBe(0);
   });
 });
 
@@ -413,8 +453,15 @@ describe("disjoint personas", () => {
       expect(spoofed.bytes.toString()).not.toContain("Vendor A Shop");
     }
 
-    // An administrator who is also given a vendor cookie value still has no vendor access, even at aal2.
-    expect((await readOnboarding(A.vendor, asStaff)).status).toBe(403);
+    // An administrator's identity in the vendor cookie, sent with no vendor header, still opens nothing
+    // (even at aal2), while a vendor's own cookie opens its own shop.
+    const cookieOnly = (value: string) => call(onboardingRoute.GET, "GET", "/vendor/onboarding", { headers: { cookie: `bb_test_vendor=${value}` } });
+    const staffCookie = await cookieOnly(asStaff);
+    expect(staffCookie.status).toBe(403);
+    expect(staffCookie.bytes.toString()).not.toContain("Vendor A Shop");
+    const vendorCookie = await cookieOnly(A.vendor.aal1);
+    expect(vendorCookie.status).toBe(200);
+    expect(vendorCookie.body).toMatchObject({ shopName: "Vendor A Shop" });
 
     const sellerId = A.vendor.sellerId;
     const params = { sellerId };
@@ -472,16 +519,20 @@ describe("disjoint personas", () => {
     expect((await call(staffList.GET, "GET", "/staff/vendors", { headers: { cookie } })).status).toBe(401);
   });
 
-  it("requires strong sign-in for a vendor with authenticator enrolment, and fresh proof after an administrator's reset", async () => {
+  it("requires strong sign-in for a vendor with authenticator enrolment, and never revives a pre-reset session once recovery finishes", async () => {
     const vendor = B.vendor;
     const sellerId = vendor.sellerId;
     const admin = await staff("ADMIN");
+    const signedIn = (session: string, at: Date) => ({ "x-test-vendor-session": session, "x-test-vendor-auth-at": String(at.getTime()) });
+    advanceSeconds(1);
+    const oldSession = signedIn("old-sess", now());
     expect((await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal1, body: {} })).status).toBe(403);
-    expect((await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {} })).body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });
-    // Enrolled: a password-only session can no longer read or change the application.
+    expect((await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {}, headers: oldSession })).body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });
+    // Enrolled: a password-only session can no longer read or change the application, even with a valid version.
     expect((await readOnboarding(vendor, vendor.aal1)).status).toBe(403);
-    expect((await putDraft(vendor, { shopName: "Changed" })).status).toBe(403);
-    expect((await readOnboarding(vendor, vendor.aal2)).status).toBe(200);
+    expect((await writeAs(vendor, vendor.aal1, { shopName: "Changed" })).status).toBe(403);
+    expect((await readOnboarding(vendor, vendor.aal2, { headers: oldSession })).status).toBe(200);
+    expect((await sellerOf(sellerId)).name).toBe("Vendor B Shop");
 
     advanceSeconds(5);
     const beforeReset = now();
@@ -500,13 +551,109 @@ describe("disjoint personas", () => {
     expect((await sellerOf(sellerId)).payoutHoldActive).toBe(true);
 
     advanceSeconds(2);
-    const fresh = await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {} });
+    const newSession = signedIn("new-sess", now());
+    const fresh = await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {}, headers: newSession });
     expect(fresh.status).toBe(200);
     expect(fresh.body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });
     expect((await sellerOf(sellerId)).payoutHoldActive).toBe(false);
+
+    // Recovery is complete. The session that signed in before the reset must stay locked out of every
+    // vendor operation, including a protected write; the one that signed in after it works.
+    for (const [label, status] of [
+      ["old onboarding", (await readOnboarding(vendor, vendor.aal2, { headers: oldSession })).status],
+      ["old write", (await writeAs(vendor, vendor.aal2, { shopName: "Written by the old session" }, oldSession)).status],
+      ["old mfa status", (await call(vendorMfaRoute.GET, "GET", "/vendor/mfa", { vendor: vendor.aal2, headers: oldSession })).status],
+      ["old mfa enrolment", (await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {}, headers: oldSession })).status],
+    ] as const) expect(status, label).toBe(403);
+    expect((await sellerOf(sellerId)).name).toBe("Vendor B Shop");
+    expect((await readOnboarding(vendor, vendor.aal2, { headers: newSession })).status).toBe(200);
+    expect((await call(vendorMfaRoute.GET, "GET", "/vendor/mfa", { vendor: vendor.aal2, headers: newSession })).body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });
+    expect((await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {}, headers: newSession })).status).toBe(200);
+    const written = await writeAs(vendor, vendor.aal2, { shopName: "Written by the new session" }, newSession);
+    expect(written.status).toBe(200);
+    expect((await sellerOf(sellerId)).name).toBe("Written by the new session");
     // Recovery of Vendor B never touched Vendor A.
     expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId: A.vendor.sellerId } })).toMatchObject({ mfaState: "OPTIONAL", credentialEpoch: 1 });
     expect((await readOnboarding(A.vendor)).status).toBe(200);
+  });
+
+  describe("a reset whose provider revocation has not finished", () => {
+    const resetCall = (vendor: Vendor, admin: string, key: string) =>
+      call(staffMfaReset.POST, "POST", `/staff/vendors/${vendor.sellerId}/mfa-reset`, { staff: admin, params: { sellerId: vendor.sellerId }, body: { reason: "Lost authenticator." }, key });
+    const recover = (vendor: Vendor, headers?: Record<string, string>) =>
+      call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: vendor.aal2, body: {}, headers });
+    const state = async (vendor: Vendor) => ({
+      membership: await db().sellerMembership.findFirstOrThrow({ where: { sellerId: vendor.sellerId } }),
+      seller: await sellerOf(vendor.sellerId),
+    });
+    const sessionAt = (id: string) => ({ "x-test-vendor-session": id, "x-test-vendor-auth-at": String(now().getTime()) });
+
+    it("keeps recovery closed and the payout hold on while revocation is still running, then opens it only for sign-ins after it finished", async () => {
+      const vendor = B.vendor;
+      const admin = await staff("ADMIN");
+      expect((await recover(vendor)).status).toBe(200);
+      let finish!: () => void;
+      const stalled = new Promise<void>((resolve) => { finish = resolve; });
+      const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => stalled);
+
+      const inflight = resetCall(vendor, admin, `test-${randomUUID()}`);
+      await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+      expect(await state(vendor)).toMatchObject({ membership: { mfaState: "RECOVERY_PENDING", credentialEpoch: 2 }, seller: { payoutHoldActive: true } });
+      advanceSeconds(2);
+      const duringRevocation = sessionAt("during-revocation");
+      expect((await recover(vendor, duringRevocation)).status).toBe(403);
+      expect((await readOnboarding(vendor, vendor.aal2, { headers: duringRevocation })).status).toBe(403);
+      expect(await state(vendor)).toMatchObject({ membership: { mfaState: "RECOVERY_PENDING" }, seller: { payoutHoldActive: true } });
+      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED", entityId: vendor.sellerId } })).toBe(0);
+
+      finish();
+      expect((await inflight).status).toBe(200);
+      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED" } })).toBe(1);
+      // Proof gathered while the provider was still revoking is older than the revocation.
+      expect((await recover(vendor, duringRevocation)).status).toBe(403);
+      expect(await state(vendor)).toMatchObject({ membership: { mfaState: "RECOVERY_PENDING" }, seller: { payoutHoldActive: true } });
+      advanceSeconds(2);
+      const recovered = await recover(vendor, sessionAt("after-revocation"));
+      expect(recovered.status).toBe(200);
+      expect(await state(vendor)).toMatchObject({ membership: { mfaState: "VERIFIED_REQUIRED" }, seller: { payoutHoldActive: false } });
+    });
+
+    it("keeps recovery closed after a failed revocation until a retry succeeds, and lifts only the hold the reset added", async () => {
+      const vendor = A.vendor;
+      const admin = await staff("ADMIN");
+      await db().seller.update({ where: { id: vendor.sellerId }, data: { payoutHoldActive: true } });
+      expect((await recover(vendor)).status).toBe(200);
+      vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockRejectedValueOnce(new Error("provider down"));
+      const key = `test-${randomUUID()}`;
+
+      const failed = await resetCall(vendor, admin, key);
+      expect(failed.status).toBe(503);
+      expect(failed.body.code).toBe("PROVIDER_UNAVAILABLE");
+      advanceSeconds(2);
+      const afterFailure = sessionAt("after-failure");
+      expect((await recover(vendor, afterFailure)).status).toBe(403);
+      expect((await recover(vendor)).status).toBe(403);
+      expect((await readOnboarding(vendor, vendor.aal2, { headers: afterFailure })).status).toBe(403);
+      expect(await state(vendor)).toMatchObject({ membership: { mfaState: "RECOVERY_PENDING", credentialEpoch: 2 }, seller: { payoutHoldActive: true } });
+      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED" } })).toBe(0);
+
+      advanceSeconds(2);
+      expect((await resetCall(vendor, admin, key)).status).toBe(200);
+      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED", entityId: (await state(vendor)).membership.id } })).toBe(1);
+      // Signed in after the failure but before the retry succeeded: still not proof of the new factors.
+      expect((await recover(vendor, afterFailure)).status).toBe(403);
+      expect((await state(vendor)).membership.mfaState).toBe("RECOVERY_PENDING");
+      advanceSeconds(2);
+      const recovered = await recover(vendor, sessionAt("after-retry"));
+      expect(recovered.status).toBe(200);
+      const done = await state(vendor);
+      expect(done.membership.mfaState).toBe("VERIFIED_REQUIRED");
+      // The hold the owner had before the reset is the reset's to leave alone.
+      expect(done.seller.payoutHoldActive).toBe(true);
+      expect(await db().auditEvent.findFirstOrThrow({ where: { action: "VENDOR_MFA_RECOVERED", entityId: done.membership.id } }))
+        .toMatchObject({ afterSummary: { mfaState: "VERIFIED_REQUIRED", payoutHoldCleared: false } });
+      expect((await state(B.vendor)).membership).toMatchObject({ mfaState: "OPTIONAL", credentialEpoch: 1 });
+    });
   });
 
   it("rejects Vendor B's use of Vendor A's step-up challenge and one-time code, leaving it valid for Vendor A", async () => {
