@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { LocalMediaStorage } from "@/adapters/storage/local";
+import { assertMediaKey, BRANDING_KEY, MEDIA_KEY } from "@/adapters/storage/types";
 import { SupabaseMediaStorage } from "@/adapters/storage/supabase";
 
 // Storage adapter edge cases that must hold on every run (DR-041). The Supabase adapter is
@@ -99,5 +100,33 @@ describe("local storage adapter", () => {
     expect((await storage.readPrivate(legacy))?.toString()).toBe("legacy-photo");
     await storage.publish(legacy);
     expect(await storage.isPublic(legacy)).toBe(true);
+  });
+
+  it("stores shop branding privately under branding/<uuid>.webp and points vendors at their own upload route", async () => {
+    const storage = new LocalMediaStorage(root, "http://localhost:3000");
+    const id = randomUUID();
+    const logo = `branding/${id}.webp`;
+    await storage.putPrivate(logo, Buffer.from("logo"));
+    expect((await storage.readPrivate(logo))?.toString()).toBe("logo");
+    await expect(storage.putPrivate(logo, Buffer.from("other"))).rejects.toThrow();
+    expect(await storage.isPublic(logo)).toBe(false);
+    expect(await storage.uploadTarget(`staging/${id}`)).toBe(`http://localhost:3000/api/v1/staff/media/${id}/content`);
+    expect(await storage.uploadTarget(`staging/${id}`, "vendor")).toBe(`http://localhost:3000/api/v1/vendor/media/${id}/content`);
+  });
+});
+
+describe("media key allow-list", () => {
+  it("accepts server-made branding keys and nothing near them", () => {
+    const id = randomUUID();
+    expect(MEDIA_KEY.test(`branding/${id}.webp`)).toBe(true);
+    expect(BRANDING_KEY.test(`branding/${id}.webp`)).toBe(true);
+    expect(BRANDING_KEY.test(`products/${id}.webp`)).toBe(false);
+    for (const bad of [
+      `branding/${id}.png`, `branding/${id}`, `branding/../products/${id}.webp`, `branding/${id}.webp/x`, "branding/short.webp",
+      `Branding/${id}.webp`, `kyc/${id}.webp`,
+    ]) {
+      expect(MEDIA_KEY.test(bad), bad).toBe(false);
+      expect(() => assertMediaKey(bad)).toThrow(/Invalid media key/);
+    }
   });
 });

@@ -7,10 +7,16 @@
 // - Public: copies of APPROVED product photos only, made by publish() and removed by
 //   unpublish(). The storefront links straight to them.
 
+export type UploadScope = "staff" | "vendor";
+
 export interface MediaStorage {
   readonly provider: "LOCAL" | "SUPABASE";
-  /** Where the browser PUTs the raw upload for an intent (body = file, Content-Type = declared type). */
-  uploadTarget(stagingKey: string): Promise<string>;
+  /**
+   * Where the browser PUTs the raw upload for an intent (body = file, Content-Type = declared type).
+   * Local storage serves the bytes through the app, so the scope picks the staff or vendor route;
+   * hosted storage returns a signed URL and ignores it.
+   */
+  uploadTarget(stagingKey: string, scope?: UploadScope): Promise<string>;
   putStaging(key: string, bytes: Buffer, contentType: string): Promise<void>;
   readStaging(key: string): Promise<Buffer | null>;
   deleteStaging(key: string): Promise<void>;
@@ -31,9 +37,12 @@ export const SIGNED_UPLOAD_URL_SECONDS = 2 * 60 * 60;
 /** Product photo derivatives: browser caches and the CDN keep them for this long (also the takedown delay). */
 export const PUBLIC_PHOTO_CACHE_SECONDS = 600;
 
-/** Server-generated keys only: products/<uuid>.webp, evidence/<uuid>.webp, staging/<uuid>. */
-export const MEDIA_KEY = /^(?:products\/[0-9a-f-]{36}\.webp|evidence\/[0-9a-f-]{36}\.webp|staging\/[0-9a-f-]{36})$/;
+/** Server-generated keys only: products/, evidence/ or branding/<uuid>.webp, staging/<uuid>. */
+export const MEDIA_KEY =
+  /^(?:products\/[0-9a-f-]{36}\.webp|evidence\/[0-9a-f-]{36}\.webp|branding\/[0-9a-f-]{36}\.webp|staging\/[0-9a-f-]{36})$/;
 export const PRODUCT_PHOTO_KEY = /^products\/[0-9a-f-]{36}\.webp$/;
+/** Shop logo and banner derivatives (private; never served from the product photo route). */
+export const BRANDING_KEY = /^branding\/[0-9a-f-]{36}\.webp$/;
 
 export function assertMediaKey(key: string): void {
   if (!MEDIA_KEY.test(key)) throw new Error("Invalid media key");

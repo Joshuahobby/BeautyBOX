@@ -6,7 +6,7 @@ import { clientAddress } from "./api";
 export function vendorFrom(
   request: NextRequest,
   requestId: string,
-  options: Pick<VendorAccessOptions, "allowDraft" | "allowPending"> = {},
+  options: Pick<VendorAccessOptions, "allowDraft" | "allowPending" | "allowRecoveryEnrollment"> = {},
 ) {
   return requireEligibleVendorContext(
     { cookies: request.cookies, headers: request.headers, requestId },

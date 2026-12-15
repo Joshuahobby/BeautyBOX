@@ -1,6 +1,6 @@
 import "server-only";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { assertMediaKey, assertStagingKey, PUBLIC_PHOTO_CACHE_SECONDS, type MediaStorage } from "./types";
+import { assertMediaKey, assertStagingKey, PUBLIC_PHOTO_CACHE_SECONDS, type MediaStorage, type UploadScope } from "./types";
 
 // Supabase Storage (DR-041). Two buckets, created by the founder's go-ahead on 2026-10-24:
 // - private ("private-media"): staging uploads and every finalized derivative. Not public;
@@ -37,7 +37,7 @@ export class SupabaseMediaStorage implements MediaStorage {
     return this.client.storage.from(name);
   }
 
-  async uploadTarget(stagingKey: string): Promise<string> {
+  async uploadTarget(stagingKey: string, _scope?: UploadScope): Promise<string> {
     assertMediaKey(stagingKey);
     // A signed URL for exactly this path, valid for 2 hours (Supabase's fixed lifetime);
     // it can be used more than once in that time. upsert lets a retried upload replace the

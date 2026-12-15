@@ -5,7 +5,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { transaction } from "@/server/db";
+import { db, transaction } from "@/server/db";
 import { hasVendorMfa, type VendorContext } from "./identity";
 import { enqueueVendorNotification } from "./notifications";
 
@@ -116,4 +116,13 @@ export async function resetVendorMfaByAdmin(
   } catch {
     throw new DomainError("PROVIDER_UNAVAILABLE", "Vendor access is blocked. Retry the session reset.");
   }
+}
+
+/** The vendor's stored two-step state, and whether this session already carries both factors. */
+export async function vendorMfaStatus(ctx: VendorContext) {
+  const owner = await db().sellerMembership.findFirstOrThrow({
+    where: { id: ctx.membershipId, authUserId: ctx.authUserId, sellerId: ctx.sellerId },
+    select: { mfaState: true },
+  });
+  return { mfaState: owner.mfaState, sessionVerified: hasVendorMfa(ctx) };
 }

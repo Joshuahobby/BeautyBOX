@@ -7,6 +7,13 @@ type Signup = { email: string; password: string };
 export interface AuthAdminAdapter {
   createVendorUser(input: Signup): Promise<{ authUserId: string }>;
   revokeUserMfaAndSessions(authUserId: string): Promise<void>;
+  /** Asks the provider to e-mail the sign-up confirmation link. Best effort: callers ignore a failure. */
+  sendSignupConfirmation(email: string): Promise<void>;
+  /**
+   * Compensation for a sign-up whose shop could not be saved: removes the provider user.
+   * Callers must first prove no vendor membership references it.
+   */
+  deleteUnregisteredUser(authUserId: string): Promise<void>;
 }
 
 const unavailable = () => new DomainError("PROVIDER_UNAVAILABLE", "Account management is unavailable.");
@@ -14,12 +21,14 @@ const duplicate = () => new DomainError("ACTION_NOT_ALLOWED", "This account cann
 
 export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
   private readonly admin;
+  private readonly auth;
 
   constructor(url: string, secret: string, transport: typeof fetch = fetch) {
-    this.admin = createClient(url, secret, {
+    this.auth = createClient(url, secret, {
       global: { fetch: transport },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    }).auth.admin;
+    }).auth;
+    this.admin = this.auth.admin;
   }
 
   async createVendorUser({ email, password }: Signup) {
@@ -27,6 +36,16 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
     if (error?.code === "email_exists" || error?.code === "user_already_exists") throw duplicate();
     if (error || !data.user) throw unavailable();
     return { authUserId: data.user.id };
+  }
+
+  async sendSignupConfirmation(email: string) {
+    const { error } = await this.auth.resend({ type: "signup", email });
+    if (error) throw unavailable();
+  }
+
+  async deleteUnregisteredUser(authUserId: string) {
+    const { error } = await this.admin.deleteUser(authUserId);
+    if (error && error.status !== 404) throw unavailable();
   }
 
   async revokeUserMfaAndSessions(userId: string) {
@@ -53,16 +72,26 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
 export class FakeAuthAdminAdapter implements AuthAdminAdapter {
   private readonly users = new Map<string, string>();
   readonly revoked = new Set<string>();
+  readonly confirmationsSent: string[] = [];
+  private issued = 0;
 
   async createVendorUser({ email }: Signup) {
     const key = email.trim().toLowerCase();
     if (this.users.has(key)) throw duplicate();
-    const authUserId = "00000000-0000-4000-8000-" + String(this.users.size + 1).padStart(12, "0");
+    const authUserId = "00000000-0000-4000-8000-" + String(++this.issued).padStart(12, "0");
     this.users.set(key, authUserId);
     return { authUserId };
   }
 
   async revokeUserMfaAndSessions(authUserId: string) {
     this.revoked.add(authUserId);
+  }
+
+  async sendSignupConfirmation(email: string) {
+    this.confirmationsSent.push(email.trim().toLowerCase());
+  }
+
+  async deleteUnregisteredUser(authUserId: string) {
+    for (const [email, id] of this.users) if (id === authUserId) this.users.delete(email);
   }
 }
