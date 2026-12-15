@@ -2,8 +2,7 @@ import "server-only";
 import { db, transaction, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { serverEnv } from "@/server/env";
-import { sellableLotCondition } from "@/modules/inventory/eligibility";
+import { isPublicProduct, sellableLotCondition, type MarketplaceVisibilitySettings, type StockScope } from "@/modules/inventory/eligibility";
 import {
   claimIdempotencyKey,
   completeIdempotencyKey,
@@ -53,6 +52,7 @@ export type CartView = {
 async function scopeFor(tx: Tx | ReturnType<typeof db>) {
   const settings = await currentSettings(tx);
   return {
+    marketplaceEnabled: settings.marketplaceEnabled,
     locationId: settings.activeLocationId,
     todayKigali: kigaliToday(now()),
   };
@@ -594,17 +594,13 @@ async function writeValidatedLine(
 async function evaluateProbe(
   tx: Tx,
   variantId: string,
-  scope: { locationId: string; todayKigali: string },
+  scope: StockScope & MarketplaceVisibilitySettings,
 ) {
-  const demoVisible = serverEnv().DEMO_CATALOG_VISIBLE;
   const variant = await tx.variant.findUniqueOrThrow({
     where: { id: variantId },
-    include: { product: true },
+    include: { product: { include: { seller: true } } },
   });
-  const visible =
-    variant.isActive &&
-    variant.product.publishState === "PUBLISHED" &&
-    (demoVisible || variant.product.dataOrigin === "VERIFIED");
+  const visible = variant.isActive && isPublicProduct(variant.product, scope);
   if (!visible) return { visible: false, available: 0 };
   const rows = await tx.$queryRaw<{ available: bigint | null }[]>`
     SELECT SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available

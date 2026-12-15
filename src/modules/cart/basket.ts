@@ -3,8 +3,8 @@ import { Prisma } from "@/generated/prisma/client";
 import type { Db, Tx } from "@/server/db";
 import { sha256Hex } from "@/server/crypto";
 import { toRwf, multiplyRwf, sumRwf } from "@/modules/shared/money";
-import { sellableLotCondition, type StockScope } from "@/modules/inventory/eligibility";
-import { serverEnv } from "@/server/env";
+import { isPublicProduct, sellableLotCondition, type StockScope } from "@/modules/inventory/eligibility";
+import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { now } from "@/modules/shared/clock";
 import { liveOffers } from "@/modules/catalog/offers";
@@ -53,10 +53,10 @@ export type EvaluatedBasket = {
 };
 
 export async function evaluateBasket(client: Db | Tx, cartId: string, scope: StockScope): Promise<EvaluatedBasket> {
-  const demoVisible = serverEnv().DEMO_CATALOG_VISIBLE;
+  const settings = await currentSettings(client);
   const lines = await client.cartLine.findMany({
     where: { cartId },
-    include: { variant: { include: { product: true } } },
+    include: { variant: { include: { product: { include: { seller: true } } } } },
     orderBy: { addedAt: "asc" },
   });
   const variantIds = lines.map((l) => l.variantId);
@@ -73,14 +73,13 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
 
   const at = now();
   const productIds = lines.map((l) => l.variant.productId);
-  const offers = await liveOffers(client, productIds, at);
-  const bundles = await liveBundles(client, productIds, at);
+  const offers = await liveOffers(client, productIds, at, settings);
+  const bundles = await liveBundles(client, productIds, at, settings);
 
   const evaluated: EvaluatedLine[] = lines.map((line) => {
     const { variant } = line;
     const { product } = variant;
-    const visible =
-      product.publishState === "PUBLISHED" && variant.isActive && (demoVisible || product.dataOrigin === "VERIFIED");
+    const visible = variant.isActive && isPublicProduct(product, settings);
     const regularUnitPriceRwf = toRwf(variant.priceRwf);
     const live = offers.get(product.id) ?? null;
     const unitPriceRwf = live ? offerUnitPrice(regularUnitPriceRwf, live.percentOff) : regularUnitPriceRwf;

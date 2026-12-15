@@ -6,9 +6,12 @@ import { toRwf } from "@/modules/shared/money";
 import { DomainError } from "@/modules/shared/errors";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import {
+  isPublicProduct,
+  productVisibilitySelect,
   sellableLotCondition,
   visibleProductCondition,
   type StockScope,
+  type MarketplaceVisibilitySettings,
 } from "@/modules/inventory/eligibility";
 import { mediaUrl } from "./media";
 import { liveOffers, livePercentSql, offerPriceSql } from "./offers";
@@ -71,9 +74,12 @@ export type ProductQuery = {
 
 export const DEFAULT_PAGE_SIZE = 24;
 
-export async function stockScope(client: Db | Tx = db(), at = now()): Promise<StockScope> {
+type CatalogScope = StockScope & MarketplaceVisibilitySettings;
+
+export async function stockScope(client: Db | Tx = db(), at = now()): Promise<CatalogScope> {
   const settings = await currentSettings(client);
   return {
+    marketplaceEnabled: settings.marketplaceEnabled,
     locationId: settings.activeLocationId,
     todayKigali: kigaliToday(at),
   };
@@ -172,7 +178,7 @@ export async function listProducts(query: ProductQuery): Promise<{
   const like = `%${escapeLike(q)}%`;
   const terms = searchTermsForQuery(q);
 
-  const where: Prisma.Sql[] = [visibleProductCondition("p")];
+  const where: Prisma.Sql[] = [visibleProductCondition("p", scope)];
   if (query.standardDeliveryOnly) {
     // Do not promote an item whose active options can strand a standard basket.
     where.push(Prisma.sql`NOT EXISTS (
@@ -193,7 +199,7 @@ export async function listProducts(query: ProductQuery): Promise<{
   const max = query.maxPriceRwf ?? null;
   // Price filters and sorting use what the shopper pays now (live offers applied, DR-073).
   const at = now();
-  const pricePv = offerPriceSql(Prisma.sql`pv.price_rwf`, livePercentSql(Prisma.sql`p.id`, at));
+  const pricePv = offerPriceSql(Prisma.sql`pv.price_rwf`, livePercentSql(Prisma.sql`p.id`, at, scope));
   if (min !== null || max !== null) {
     where.push(Prisma.sql`EXISTS (SELECT 1 FROM commerce.variants pv WHERE pv.product_id = p.id AND pv.is_active
       AND (${min}::bigint IS NULL OR ${pricePv} >= ${min}::bigint)
@@ -220,7 +226,7 @@ export async function listProducts(query: ProductQuery): Promise<{
        GROUP BY l.variant_id
     ), candidates AS (
       SELECT p.id, p.title, p.published_at, ${relevance} AS relevance,
-             (SELECT MIN(${offerPriceSql(Prisma.sql`v.price_rwf`, livePercentSql(Prisma.sql`p.id`, at))})
+             (SELECT MIN(${offerPriceSql(Prisma.sql`v.price_rwf`, livePercentSql(Prisma.sql`p.id`, at, scope))})
                 FROM commerce.variants v WHERE v.product_id = p.id AND v.is_active) AS min_price,
              COALESCE((SELECT SUM(GREATEST(a.available, 0)) FROM commerce.variants v
                          JOIN avail a ON a.variant_id = v.id
@@ -251,7 +257,7 @@ export async function getProductBySlug(
 ): Promise<PublicProduct | null> {
   const scope = await stockScope();
   const found = await db().$queryRaw<{ id: string }[]>`
-    SELECT p.id FROM commerce.products p WHERE p.slug = ${slug} AND ${visibleProductCondition("p")}`;
+    SELECT p.id FROM commerce.products p WHERE p.slug = ${slug} AND ${visibleProductCondition("p", scope)}`;
   if (found.length === 0) return null; // drafts/archived are not reachable by direct URL (CAT-01)
   const [product] = await loadProducts([found[0]!.id], scope);
   return product ?? null;
@@ -259,7 +265,7 @@ export async function getProductBySlug(
 
 async function availabilityByVariant(
   variantIds: string[],
-  scope: StockScope,
+  scope: CatalogScope,
   client: Db | Tx = db(),
 ): Promise<Map<string, number>> {
   if (variantIds.length === 0) return new Map();
@@ -268,8 +274,11 @@ async function availabilityByVariant(
   >`
     SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
       FROM commerce.inventory_lots l
+      JOIN commerce.variants v ON v.id = l.variant_id AND v.is_active
+      JOIN commerce.products p ON p.id = v.product_id
      WHERE l.variant_id IN (${Prisma.join(variantIds.map((id) => Prisma.sql`${id}::uuid`))})
        AND ${sellableLotCondition("l", scope)}
+       AND ${visibleProductCondition("p", scope)}
      GROUP BY l.variant_id`;
   return new Map(
     rows.map((r) => [r.variant_id, Math.max(0, Number(r.available))]),
@@ -284,7 +293,7 @@ export async function availableQuantities(
 
 async function loadProducts(
   ids: string[],
-  scope: StockScope,
+  scope: CatalogScope,
 ): Promise<PublicProduct[]> {
   return (await loadProductRecords(db(), ids, scope)).map((r) => r.product);
 }
@@ -303,13 +312,14 @@ export type ShelfRecord = {
 async function loadProductRecords(
   client: Db | Tx,
   ids: string[],
-  scope: StockScope,
+  scope: CatalogScope,
   at = now(),
 ): Promise<ShelfRecord[]> {
   if (ids.length === 0) return [];
   const products = await client.product.findMany({
     where: { id: { in: ids } },
     include: {
+      seller: productVisibilitySelect.seller,
       category: true,
       variants: {
         where: { isActive: true },
@@ -330,8 +340,10 @@ async function loadProductRecords(
     client,
     products.map((p) => p.id),
     at,
+    scope,
   );
-  const byId = new Map(products.map((p) => [p.id, p]));
+  // Recheck the hydrated rows in case eligibility changed after the ID query.
+  const byId = new Map(products.filter((p) => isPublicProduct(p, scope)).map((p) => [p.id, p]));
   return ids
     .map((id) => byId.get(id))
     .filter((p): p is NonNullable<typeof p> => Boolean(p))
@@ -420,7 +432,7 @@ export async function readShelfSnapshot<T>(
       const readPage: ShelfPageReader = async ({ terms, after, limit }) => {
         const size = Math.min(Math.max(Math.trunc(limit), 1), 100);
         const where: Prisma.Sql[] = [
-          visibleProductCondition("p"),
+          visibleProductCondition("p", scope),
           Prisma.sql`EXISTS (SELECT 1 FROM commerce.variants v WHERE v.product_id = p.id AND v.is_active)`,
         ];
         if (terms.length > 0) where.push(termsCondition(terms));
@@ -450,6 +462,7 @@ export async function readShelfSnapshot<T>(
 }
 
 export async function listCategories(): Promise<PublicCategory[]> {
+  const settings = await currentSettings(db());
   // Published, non-empty categories only: no empty departments in navigation.
   const rows = await db().$queryRaw<
     { id: string; slug: string; title: string; parent_id: string | null }[]
@@ -460,7 +473,7 @@ export async function listCategories(): Promise<PublicCategory[]> {
        AND EXISTS (
          SELECT 1 FROM commerce.products p
           JOIN commerce.categories pc ON pc.id = p.category_id
-         WHERE (pc.id = c.id OR pc.parent_id = c.id) AND ${visibleProductCondition("p")})
+         WHERE (pc.id = c.id OR pc.parent_id = c.id) AND ${visibleProductCondition("p", settings)})
      ORDER BY c.sort_order, c.title`;
   return rows.map((r) => ({
     id: r.id,

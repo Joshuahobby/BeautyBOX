@@ -10,6 +10,7 @@ import { staffMediaUrl } from "@/modules/catalog/media";
 import { audit } from "@/modules/audit/audit";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { productPhotoAccess } from "./publication";
 
 // Staff media uploads (contract createMediaUploadIntent / finalizeMedia; Security-and-
 // Operations "Restrict upload MIME type, byte size, dimensions and ownership. Verify/
@@ -221,18 +222,18 @@ export async function finalizeUpload(staff: StaffIdentity, uploadId: string, alt
 
 /**
  * Product photos through the app's /media route: the storefront's images in local
- * development, and staff previews with any storage. Approved photos are public; a
- * finalized photo awaiting review is visible only to staff; a rejected one to nobody.
+ * development, and staff previews with any storage. Unattached finalized uploads
+ * stay private. Attached photos follow the same policy as the public bucket.
  */
 export async function readProductMedia(key: string): Promise<{ bytes: Buffer; approved: boolean } | null> {
   if (!/^products\/[0-9a-f-]{36}\.webp$/.test(key)) return null;
   const storage = mediaStorage();
-  const record = await db().productMedia.findUnique({ where: { storageKey: key } });
-  if (record?.reviewState === "REJECTED") return null;
-  if (!record) {
+  const access = await productPhotoAccess(key);
+  if (access === "REJECTED") return null;
+  if (access === null) {
     const upload = await db().mediaUpload.findUnique({ where: { storageKey: key } });
     if (upload?.state !== "FINALIZED") return null;
   }
   const bytes = await storage.readPrivate(key);
-  return bytes ? { bytes, approved: record?.reviewState === "APPROVED" } : null;
+  return bytes ? { bytes, approved: access === "PUBLIC" } : null;
 }
