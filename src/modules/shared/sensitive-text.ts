@@ -7,7 +7,9 @@ import { normalizeRwandaMobile } from "./phone";
 // "server-only" import here: the request schemas share this check with the domain functions.
 
 /** Contiguous spans across ASCII/Unicode separators the phone normalizer strips. */
-const PHONE_SPAN = /\+?[\d\s()\[\].+\/\p{Pd}\u00AD\u200B\u2053\u2060\u2212\u223C]+/gu;
+const PHONE_SPAN = /\+?[\d\s()\[\].+\/~\p{Pd}\u00AD\u200B\u2053\u2060\u2212\u223C\u30FC\uFEFF]+/gu;
+/** Arabic-Indic and Eastern Arabic digits accepted by libphonenumber-js; NFKC folds full-width digits and punctuation. */
+const NON_ASCII_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/g;
 /** Lengths of Rwanda mobile numbers: local 9 (7XXXXXXXX), national 10 (07XXXXXXXX), 2507XXXXXXXX (12), 002507XXXXXXXX (14). */
 const RWANDA_PHONE_LENGTHS = [9, 10, 12, 14] as const;
 /** Nine or more digits, allowing single spaces, dots or Unicode dashes: TINs, national IDs, account numbers. */
@@ -23,8 +25,20 @@ const STORAGE_KEY = /\b(?:quarantine|reviewed|branding|products|evidence|staging
 export const SENSITIVE_REASON_MESSAGE =
   "Do not include phone numbers, ID or tax numbers, account numbers or file paths. Describe the problem in words.";
 
-function containsRwandaMobile(text: string, words: string): boolean {
-  if (findPhoneNumbersInText(text, "RW").some((match) => normalizeRwandaMobile(match.number.number).ok)) return true;
+function normalizeForScan(text: string): string {
+  return text.normalize("NFKC").replace(NON_ASCII_DIGIT, (ch) => {
+    const code = ch.charCodeAt(0);
+    return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+  });
+}
+
+function containsRwandaMobile(text: string, normalized: string, words: string): boolean {
+  const finderTexts = normalized === text ? [text] : [text, normalized];
+  for (const candidate of finderTexts) {
+    if (findPhoneNumbersInText(candidate, "RW").some((match) => normalizeRwandaMobile(match.number.number).ok)) {
+      return true;
+    }
+  }
   // Scan bounded overlapping digit windows per separator span so adjacent counts cannot swallow a valid phone number.
   for (const [span] of words.matchAll(PHONE_SPAN)) {
     const digits = span.replace(/\D/g, "");
@@ -41,10 +55,13 @@ function containsRwandaMobile(text: string, words: string): boolean {
 }
 
 export function hasSensitiveIdentifier(text: string): boolean {
-  if (CIPHERTEXT.test(text) || STORAGE_KEY.test(text)) return true;
+  const normalized = normalizeForScan(text);
+  if (CIPHERTEXT.test(text) || STORAGE_KEY.test(text) || CIPHERTEXT.test(normalized) || STORAGE_KEY.test(normalized)) {
+    return true;
+  }
   // Replaced by a separator, so a date or time cannot merge with a nearby number into one identifier.
-  const words = text.replace(CALENDAR_DATE, " | ").replace(CLOCK_TIME, " | ");
-  return DIGIT_RUN.test(words) || containsRwandaMobile(text, words);
+  const words = normalized.replace(CALENDAR_DATE, " | ").replace(CLOCK_TIME, " | ");
+  return DIGIT_RUN.test(words) || containsRwandaMobile(text, normalized, words);
 }
 
 /** Domain-level twin of the schema check, for callers that do not go through the request schemas. */

@@ -906,6 +906,9 @@ describe("sensitive identifiers in staff reasons", () => {
     "0788.123.456", "(0788) 123 456", "+250 (788) 123 456", "123.456.789",
     "0788/123/456", "0788\u2013123\u2013456", "0788\u2011123\u2011456",
     "07/88/12/34/56 3 times", "Attempt 2 / (07) 88 (123) 456", "Attempt 2 / [07] 88 [123] 456",
+    "Attempt 2 / \uFF0807\uFF09 88 \uFF08123\uFF09 456", "Attempt 2 / \uFF3B07\uFF3D 88 \uFF3B123\uFF3D 456",
+    "Attempt 2 / 0788\u30FC123\u30FC456", "\uFF10\uFF17\uFF18\uFF18\uFF0E\uFF11\uFF12\uFF13\uFF0E\uFF14\uFF15\uFF16",
+    "\u0660\u0667\u0668\u0668 \u0661\u0662\u0663 \u0664\u0665\u0666",
   ];
   const staffIdentity = (): StaffIdentity => ({
     staffId: randomUUID(), authUserId: randomUUID(), role: "ADMIN", roleVersion: 1, displayName: "Admin", email: "admin@example.test",
