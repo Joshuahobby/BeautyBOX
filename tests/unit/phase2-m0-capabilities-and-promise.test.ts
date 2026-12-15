@@ -53,6 +53,46 @@ const PHASE2_CAPABILITIES = [
   "neza.knowledgeWrite",
 ] as const;
 
+const ALL_CAPABILITY_KEYS: Record<Capability, true> = {
+  "orders.read": true,
+  "orders.readContact": true,
+  "fulfillment.write": true,
+  "delivery.override": true,
+  "orders.cancel": true,
+  "orders.payment": true,
+  "orders.delete": true,
+  "cancellation.request": true,
+  "catalog.read": true,
+  "catalog.write": true,
+  "catalog.publish": true,
+  "stock.adjust": true,
+  "stock.import": true,
+  "payments.read": true,
+  "payments.reconcile": true,
+  "refunds.request": true,
+  "refunds.approve": true,
+  "suppliers.read": true,
+  "suppliers.write": true,
+  "suppliers.settle": true,
+  "access.reissue": true,
+  "settings.read": true,
+  "settings.write": true,
+  "staff.manage": true,
+  "audit.read": true,
+  "vendors.read": true,
+  "vendors.readKyc": true,
+  "vendors.approve": true,
+  "vendors.configureCommercial": true,
+  "catalog.moderate": true,
+  "payouts.read": true,
+  "payouts.execute": true,
+  "payouts.hold": true,
+  "reviews.moderate": true,
+  "neza.knowledgeWrite": true,
+};
+
+const EXPECTED_ALL_CAPABILITIES = Object.keys(ALL_CAPABILITY_KEYS) as Capability[];
+
 const ALL_CAPABILITIES: readonly Capability[] = [
   ...PHASE1_CAPABILITIES,
   ...PHASE2_CAPABILITIES,
@@ -137,9 +177,10 @@ function walkFiles(dir: string): string[] {
 describe("Phase 2 M0 staff RBAC capabilities", () => {
   it("covers every Capability in ADMIN with no duplicates", () => {
     const adminCaps = capabilitiesOf("ADMIN");
-    expect(adminCaps).toHaveLength(ALL_CAPABILITIES.length);
-    expect(new Set(adminCaps).size).toBe(ALL_CAPABILITIES.length);
-    for (const cap of ALL_CAPABILITIES) {
+    expect(new Set(ALL_CAPABILITIES)).toEqual(new Set(EXPECTED_ALL_CAPABILITIES));
+    expect(adminCaps).toHaveLength(EXPECTED_ALL_CAPABILITIES.length);
+    expect(new Set(adminCaps).size).toBe(EXPECTED_ALL_CAPABILITIES.length);
+    for (const cap of EXPECTED_ALL_CAPABILITIES) {
       expect(can("ADMIN", cap), `ADMIN should have ${cap}`).toBe(true);
     }
   });
@@ -198,14 +239,16 @@ describe("Same-day Kigali delivery promise alignment (F2)", () => {
     expect(promiseSentence(null)).toBeNull();
   });
 
-  it("has zero hardcoded '3 hours' / '3 heures' strings in storefront copy, pages, or components", () => {
+  it("has zero hardcoded '3 hours' / '3 heures' strings in storefront copy, messages, pages, or components", () => {
     const repoRoot = process.cwd();
     const scanDirs = [
       path.join(repoRoot, "src", "content"),
+      path.join(repoRoot, "src", "messages"),
       path.join(repoRoot, "src", "app", "(shop)"),
       path.join(repoRoot, "src", "components"),
     ];
-    const forbidden = /\b(3[\s-]*hours?|three\s+hours?|3\s*heures?|trois\s+heures?)\b/i;
+    const forbidden =
+      /\b(?:3(?:\s|&nbsp;|-)*(?:hours?|hrs?)|three(?:\s|&nbsp;|-)*hours?|3(?:\s|&nbsp;|-)*heures?|trois(?:\s|&nbsp;|-)*heures?)\b/i;
     const files = scanDirs.flatMap((dir) => walkFiles(dir));
     expect(files.length).toBeGreaterThan(0);
 
