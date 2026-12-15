@@ -14,6 +14,7 @@ import {
   STEP_UP_CHECK_AGAIN,
   STEP_UP_CODE_EXPIRED,
   stepUpFocusTarget,
+  stepUpSendingMessage,
   type StepUpChallenge,
 } from "@/lib/vendor-onboarding-form";
 import styles from "./Vendor.module.css";
@@ -198,7 +199,7 @@ export function StepUpDialog({
           <Dialog.Title className="section-title">Confirm it is you</Dialog.Title>
           <p id="step-up-description">
             {active
-              ? `We emailed a 6-digit code${email ? ` to ${email}` : ""}. Enter it to send your application. The code only works for the application as it is now.`
+              ? `${stepUpSendingMessage(email)} Enter it to send your application. The code only works for the application as it is now.`
               : issuing
                 ? "We are sending you a 6-digit code by email."
                 : "There is no code to use yet. Choose Send a new code."}

@@ -254,6 +254,9 @@ export function mergeDocumentRefresh<T extends { version: number; status: string
 // ---- The e-mailed code: expiry and what is usable ------------------------------------------------
 
 export const STEP_UP_CODE_EXPIRED = "This code has expired. Choose Send a new code.";
+/** The send starts after the server's reply, so the page says the code is on its way, not that it arrived. */
+export const stepUpSendingMessage = (email: string | null) =>
+  `We are emailing a 6-digit code${email ? ` to ${email}` : ""}. It can take up to a minute to arrive.`;
 export const STEP_UP_CHECK_AGAIN =
   "The security check is used up each time you try. Close this window, complete the check again, then choose Send application. If the code no longer works, choose Send a new code.";
 

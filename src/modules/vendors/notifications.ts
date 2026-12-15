@@ -23,6 +23,22 @@ type Intent = { sellerId: string; recipientEmail: string; dedupeKey: string } & 
   | { eventType: "VENDOR_STEP_UP_OTP"; challengeId: string; otp: string }
 );
 
+const jobKey = (notificationId: string) => "vendor-email:" + notificationId;
+
+/** True when seller e-mail cannot leave: no provider, not the real one in production, or Customer messages off. */
+export async function vendorEmailIsOff() {
+  const { provider } = emailAdapter();
+  return provider === "DISABLED" ||
+    (serverEnv().APP_ENV === "production" && provider !== "RESEND") ||
+    !(await currentSettings()).notificationsEnabled;
+}
+
+/** The queued send of one notification, for a caller that wants to run it straight away. */
+export async function vendorNotificationJobId(tx: Tx, notificationId: string) {
+  const job = await tx.outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: jobKey(notificationId) }, select: { id: true } });
+  return job.id;
+}
+
 export async function enqueueVendorNotification(tx: Tx, input: Intent) {
   const { sellerId, recipientEmail, eventType, dedupeKey } = input;
   const payload = input.eventType === "VENDOR_STEP_UP_OTP"
@@ -34,7 +50,7 @@ export async function enqueueVendorNotification(tx: Tx, input: Intent) {
   const { id } = await tx.vendorNotification.findUniqueOrThrow({
     where: { dedupeKey, sellerId, eventType, recipientEmail }, select: { id: true },
   });
-  await enqueueJob(tx, { type: "VENDOR_NOTIFICATION_SEND", uniqueIntentKey: "vendor-email:" + id, entityId: id });
+  await enqueueJob(tx, { type: "VENDOR_NOTIFICATION_SEND", uniqueIntentKey: jobKey(id), entityId: id });
   return id;
 }
 
@@ -78,9 +94,7 @@ export async function handleVendorNotificationSend(job: ClaimedJob): Promise<Job
   if (row.state === "SENDING") return unknown();
 
   const adapter = emailAdapter();
-  const disabled = adapter.provider === "DISABLED" ||
-    (serverEnv().APP_ENV === "production" && adapter.provider !== "RESEND") ||
-    !(await currentSettings()).notificationsEnabled;
+  const disabled = await vendorEmailIsOff();
   const message = disabled ? null : await render(row);
   if (!message) {
     const failedReason = disabled ? "EMAIL_DISABLED" : "MESSAGE_UNAVAILABLE";

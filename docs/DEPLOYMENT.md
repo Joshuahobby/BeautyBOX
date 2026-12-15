@@ -38,6 +38,8 @@ Use the applicable path above with the matching owner key (`PRODUCTION_OWNER_DAT
 
 M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. No hosted database has been changed for M1.
 
+**Merging M1 opens new public pages on the live shop.** The live shop has had no access wall since 7 December 2026 (DR-098). Once M1 is on `main`, anyone can open `/sell`, which shows "Seller applications are closed for now" while `vendorSignupEnabled` is off, and `/vendor/sign-in` with its password and second-factor pages. No one can apply until the founder opens applications.
+
 What it changes:
 
 - adds the job types `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE`;
@@ -49,7 +51,7 @@ What it changes:
 Before the hosted apply:
 
 1. Confirm that the M0 migration is applied. PR #97 merged M0 into `main` on 15 December 2026; this record does not confirm the hosted apply or the M0 catalog check. If `20261215000000_phase2_m0_foundation` is still pending, complete Steps 0–2 above first.
-2. Check DR-037 compatibility: run the live build's integration, checkout and PWA checks locally against a database with the M1 migration applied. Read the live build from `X-Beautybox-Revision`. **This has not been run.**
+2. Check DR-037 compatibility: run the live build's integration, checkout and PWA checks locally against a database with the M1 migration applied. Read the live build from `X-Beautybox-Revision`. **This has not been run.** One test is expected to fail if the live build is M0 (`6a225a5`): `preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments` in `tests/integration/phase2-m0-schema.test.ts`. It requires the unique indexes `sellers_one_active` and `dispatch_locations_one_active`, and M1 drops both on purpose so that there can be more than one seller. Treat any other failure as a compatibility problem.
 3. Run these read-only queries on the target database. Both must return no rows, or the migration rolls back:
 
    ```sql
@@ -68,7 +70,27 @@ Apply it with the hosted migration runbook above. Run each command read-only fir
 | Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
 | Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
 
-**Rollback.** Leave the schema in place. Earlier builds ignore the new columns. While `vendorSignupEnabled` is off, no second seller and no vendor job is created. After sellers have applied, the two dropped indexes cannot be recreated, and queued `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE` jobs must be drained before returning to a build older than M1.
+**Rollback.** Leave the schema in place. Earlier builds ignore the new columns. While `vendorSignupEnabled` is off, no second seller and no vendor job is created. After sellers have applied, the two dropped indexes cannot be recreated.
+
+Vendor jobs cannot be emptied from the queue before a rollback: `KYC_PURGE` jobs, which delete identity documents from storage, are due up to 90 days ahead. A build older than M1 has no handler for them or for `VENDOR_NOTIFICATION_SEND`. From the code (not tried), it sets each such job that falls due to `NEEDS_REVIEW` with error `NO_HANDLER` and does nothing else with it, so the document stays in storage. There is no staff screen or script that queues these jobs again. The operator:
+
+1. Before the rollback, turns `vendorSignupEnabled` off and notes what is waiting:
+
+   ```sql
+   SELECT type, state, count(*), min(due_at), max(due_at) FROM commerce.outbox_jobs
+   WHERE type IN ('VENDOR_NOTIFICATION_SEND', 'KYC_PURGE') AND state <> 'SUCCEEDED'
+   GROUP BY type, state ORDER BY type, state;
+   ```
+
+2. On the older build, leaves the parked jobs alone. No applicant e-mail is sent and no document is purged during that time.
+3. After returning to M1 or later, queues the parked jobs again. This is direct SQL on the hosted database, so it needs the founder's approval first:
+
+   ```sql
+   UPDATE commerce.outbox_jobs
+   SET state = 'RETRY_DUE', due_at = now(), lease_until = NULL, lease_owner = NULL, updated_at = now()
+   WHERE state = 'NEEDS_REVIEW' AND last_error_code = 'NO_HANDLER'
+     AND type IN ('VENDOR_NOTIFICATION_SEND', 'KYC_PURGE');
+   ```
 
 #### Staging prerequisites for M1
 
@@ -77,11 +99,12 @@ Set these up on isolated staging before anyone tries `/sell` there. None has bee
 1. **Storage buckets (founder).** In the staging Supabase project create two private buckets with no storage policies: `kyc-quarantine` (JPEG, PNG, WebP and PDF, 10 MB) and `kyc-reviewed` (PNG, 10 MB). Keep them separate from `private-media` and `product-photos`. `SUPABASE_KYC_QUARANTINE_BUCKET` and `SUPABASE_KYC_REVIEWED_BUCKET` override the names.
 2. **Turnstile (founder).** Create a widget for the staging hostname. Set `TURNSTILE_PROVIDER=cloudflare`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (read at build time) and `TURNSTILE_SECRET_KEY`.
 3. **PDF flattener (founder to choose and host).** Set `PDF_FLATTENER_PROVIDER=http`, `PDF_FLATTENER_URL` (HTTPS) and `PDF_FLATTENER_SECRET`. The request and response format is in `src/adapters/pdf/http.ts`: it takes a base64 PDF and returns up to 10 PNG pages.
-4. **The env push script does not send these settings yet.** `scripts/ops/vercel-env-push.ts` omits all eight variables in steps 1 to 3, without a warning. Add them in the Vercel project settings, or add them to the script's list first. Without them, staging runs the simulated providers: Turnstile accepts the test token and every PDF becomes a blank page. Production refuses the simulated providers.
+4. **Push the settings.** Fill in the eight variables from steps 1 to 3 in `.env.staging.local`; `scripts/ops/vercel-env-push.ts` sends them. It warns, by name only, about any setting in the file that it does not know and therefore does not send. Read that warning in the dry run. Without the variables, staging runs the simulated providers: Turnstile accepts the test token and every PDF becomes a blank page. Production refuses the simulated providers.
 5. **Supabase Auth (founder).** Turn "Confirm email" on. Check the "Confirm signup" and "Reset password" e-mail templates, and add the redirect URLs `https://staging.beautyboxmarket.com/vendor` and `https://staging.beautyboxmarket.com/vendor/reset-password`. Keep TOTP enabled. Configure custom SMTP: the built-in sender is rate-limited and only reaches members of the Supabase team.
-6. **Verification codes and notices.** Set `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, and turn "Customer messages" on in Staff → Settings. With it off, the app says a code was e-mailed but none is sent. Codes leave on the next run of the job scheduler, so staging needs one calling `/api/v1/internal/jobs/run` every minute. Use only addresses the founder controls.
+6. **Verification codes and notices.** Set `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, and turn "Customer messages" on in Staff → Settings. With it off, or with no e-mail provider, the app refuses a code request with `503 PROVIDER_UNAVAILABLE` and says that nothing was sent. Seller notices raised meanwhile are marked failed and are not sent later. A code is sent straight after the request; a send that fails is retried by the job scheduler, so staging needs one calling `/api/v1/internal/jobs/run` every minute. Use only addresses the founder controls.
 7. **Open applications** in Staff → Settings only for a rehearsal. `marketplaceEnabled` stays locked off.
-8. **Access wall.** While `SITE_GATE=on`, `/sell`, `/vendor` and `/api/v1/vendor/**` need the pre-launch access code. Opening them to outside sellers is a founder decision.
+8. **Access wall.** While `SITE_GATE=on`, `/sell`, `/vendor` and `/api/v1/vendor/**` need the pre-launch access code. Where the wall is off, as on the live shop, those pages are public and `vendorSignupEnabled` is what keeps applications closed. Opening them to outside sellers is a founder decision.
+9. **Account recovery.** Rehearse vendor MFA recovery on staging: a staff member starts it, the seller's sessions are revoked, the seller registers a new factor, and vendor access stays blocked until that is done. This has not been run against real Supabase Auth.
 
 ### Vercel settings
 

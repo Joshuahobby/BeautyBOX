@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import sharp from "sharp";
-import { expect, test, type APIRequestContext, type Browser, type Page } from "./fixtures";
+import { expect, test, type Browser, type Page } from "./fixtures";
 import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
 // Phase 2 M1 vendor onboarding in a real browser against the production build: an ADMIN opens
@@ -39,29 +39,21 @@ async function sql<T extends pg.QueryResultRow>(text: string, values: unknown[] 
   }
 }
 
-async function runJobs(request: APIRequestContext) {
-  for (let i = 0; i < 2; i++) {
-    const res = await request.post("/api/v1/internal/jobs/run", {
-      headers: { authorization: `Bearer ${env.WORKER_SECRET}` },
-      data: { batchSize: 50, maxRuntimeSeconds: 20 },
-    });
-    expect(res.ok()).toBeTruthy();
-  }
-}
-
-/** The newest 6-digit code in the simulated mailbox for this address, after the worker has sent it. */
-async function emailedCode(request: APIRequestContext, email: string): Promise<string> {
+/**
+ * The newest 6-digit code in the simulated mailbox for this address. The job worker is deliberately not
+ * called: the server sends the code itself, straight after it answers the request for one.
+ */
+async function emailedCode(email: string): Promise<string> {
   let code = "";
   await expect
     .poll(async () => {
-      await runJobs(request);
       const rows = await sql<{ body: string }>(
         "SELECT body FROM devsim.email_messages WHERE recipient = $1 AND subject LIKE '%verification code%' ORDER BY created_at DESC LIMIT 1",
         [email],
       );
       code = /code is (\d{6})/.exec(rows[0]?.body ?? "")?.[1] ?? "";
       return code;
-    }, { timeout: 60_000 })
+    }, { timeout: 20_000 })
     .toMatch(/^\d{6}$/);
   return code;
 }
@@ -103,6 +95,32 @@ async function audit(page: Page, where: string) {
   if ((page.viewportSize()?.width ?? 1280) <= 360) await expectFits(page, where);
 }
 
+// Runs even when a journey fails, so later spec files never inherit open seller applications. The last
+// test closes them through the Settings page; this closes them through the same audited API if it did not run.
+test.afterAll(async ({ playwright }) => {
+  const api = await playwright.request.newContext({
+    baseURL: env.APP_ORIGIN,
+    extraHTTPHeaders: { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! },
+  });
+  try {
+    const current = await api.get("/api/v1/staff/settings");
+    expect(current.status()).toBe(200);
+    const settings = await current.json();
+    if (!settings.vendorSignupEnabled) return;
+    const closed = await api.put("/api/v1/staff/settings", {
+      headers: { "Idempotency-Key": randomUUID() },
+      data: {
+        settings: { ...settings, vendorSignupEnabled: false },
+        expectedVersion: settings.version,
+        reason: "Close seller applications after the browser rehearsal",
+      },
+    });
+    expect(closed.status(), await closed.text()).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+});
+
 async function saveSellerSwitch(page: Page, open: boolean) {
   const signup = page.getByRole("checkbox", { name: SIGNUP_LABEL, exact: true }).filter({ visible: true });
   await signup.setChecked(open);
@@ -126,6 +144,8 @@ test("an ADMIN opens seller applications at 360px while seller products stay loc
   await expect(marketplace).toBeDisabled();
   await expect(marketplace).not.toBeChecked();
   await expect(admin.page.getByRole("checkbox", { name: SIGNUP_LABEL, exact: true }).filter({ visible: true })).not.toBeChecked();
+  // Staff are told the same switch also carries seller verification codes.
+  await expect(admin.page.getByRole("checkbox", { name: /^Customer messages: .*Seller verification codes/ }).filter({ visible: true })).toBeVisible();
   await expectFits(admin.page, "/staff/settings");
   await saveSellerSwitch(admin.page, true);
   await expect(marketplace).toBeDisabled();
@@ -161,7 +181,7 @@ const certificatePng = () =>
 const certificatePdf = Buffer.from("%PDF-1.4\n% synthetic browser-test document\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n", "latin1");
 
 for (const journey of JOURNEYS) {
-  test(`${journey.name}: a seller applies on /sell and Operations approves the shop`, async ({ page, browser, request }) => {
+  test(`${journey.name}: a seller applies on /sell and Operations approves the shop`, async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setViewportSize(journey.viewport);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -240,6 +260,18 @@ for (const journey of JOURNEYS) {
     await expect(page.getByText("Everything we need is in place").filter({ visible: true })).toBeVisible();
     // Only the masked form of the payout number comes back.
     await expect(page.getByText(`${journey.payout.label} to ${journey.payout.masked}`, { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // ---- Reload after step 3: the dispatch point comes back from the server ----
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    await expect(page.getByRole("heading", { name: "Step 3 of 4: Dispatch and payout" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByLabel("Name of this place").filter({ visible: true })).toHaveValue("Kimironko stockroom");
+    await expect(page.getByLabel("Street or landmark").filter({ visible: true })).toHaveValue("KG 11 Ave, near Kimironko market");
+    await expect(page.getByLabel("Map pin: latitude").filter({ visible: true })).toHaveValue("-1.9441");
+    await expect(page.getByLabel("Map pin: longitude").filter({ visible: true })).toHaveValue("30.1127");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
     await page.getByRole("checkbox", { name: /accept the BeautyBOX Seller Agreement/ }).filter({ visible: true }).check();
     const send = page.getByRole("button", { name: "Send application" }).filter({ visible: true });
     await expect(send).toBeEnabled();
@@ -247,9 +279,9 @@ for (const journey of JOURNEYS) {
     await send.click();
     const dialog = page.getByRole("dialog", { name: "Confirm it is you" }).filter({ visible: true });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText(`We emailed a 6-digit code to ${email}.`).filter({ visible: true })).toBeVisible();
+    await expect(dialog.getByText(`We are emailing a 6-digit code to ${email}. It can take up to a minute to arrive.`).filter({ visible: true })).toBeVisible();
     await audit(page, "/sell step-up dialog");
-    const code = await emailedCode(request, email);
+    const code = await emailedCode(email);
     await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
     await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
     await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();

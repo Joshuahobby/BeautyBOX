@@ -8,7 +8,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseUrlNotOwner, OpsError, resolveHostedMigrateTarget, assertVercelPushTargetSafe, PRIVATE_DB_KEYS } from "../lib/ops-target";
-import { envValue } from "../lib/env-file";
+import { envNames, envValue } from "../lib/env-file";
 
 /** What the deployed app reads. Anything else in the file stays on this machine. */
 const APP_SETTINGS = [
@@ -45,6 +45,15 @@ const APP_SETTINGS = [
   "NEXT_PUBLIC_MEDIA_BASE_URL",
   "SUPABASE_PRIVATE_MEDIA_BUCKET",
   "SUPABASE_PUBLIC_MEDIA_BUCKET",
+  // Phase 2 M1 vendor onboarding: the bot check, the identity-document flattener and its buckets.
+  "TURNSTILE_PROVIDER",
+  "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
+  "TURNSTILE_SECRET_KEY",
+  "PDF_FLATTENER_PROVIDER",
+  "PDF_FLATTENER_URL",
+  "PDF_FLATTENER_SECRET",
+  "SUPABASE_KYC_QUARANTINE_BUCKET",
+  "SUPABASE_KYC_REVIEWED_BUCKET",
   "SITE_GATE",
   "SITE_ACCESS_CODE_HASH",
   "HOLDING_HOSTS",
@@ -69,6 +78,8 @@ const SECRETS = new Set([
   "SUPABASE_SECRET_KEY",
   "SITE_ACCESS_CODE_HASH",
   "VAPID_PRIVATE_KEY",
+  "TURNSTILE_SECRET_KEY",
+  "PDF_FLATTENER_SECRET",
 ]);
 
 /** Never leave this machine: the database owner, the raw runtime password, local-only switches. */
@@ -122,18 +133,22 @@ function main() {
       skipped.push(name);
       continue;
     }
+    const described = `${name} (${value.length} chars${SECRETS.has(name) ? ", secret" : ""})`;
     if (dryRun) {
-      sent.push(`${name} (${value.length} chars)`);
+      sent.push(described);
       continue;
     }
     // --force replaces an existing value; the value itself only ever travels on standard input.
     const result = vercel(["env", "add", name, "--environment", target, "--force", "--yes", SECRETS.has(name) ? "--sensitive" : "--no-sensitive"], value);
     if (result.error) throw result.error;
     if (result.status !== 0) throw new OpsError(`could not set ${name}`);
-    sent.push(`${name} (${value.length} chars${SECRETS.has(name) ? ", secret" : ""})`);
+    sent.push(described);
   }
   console.log(`[vercel-env] ${dryRun ? "would set" : "set"} for ${target}: ${sent.join(", ")}`);
   if (skipped.length > 0) console.log(`[vercel-env] not in the file, so not sent: ${skipped.join(", ")}`);
+  // A misspelt or newly added setting must not be dropped without a word. Names only.
+  const unknown = envNames(file).filter((name) => !(APP_SETTINGS as readonly string[]).includes(name) && !NEVER.has(name));
+  if (unknown.length > 0) console.log(`[vercel-env] WARNING: in the file but this script does not know them, so not sent: ${unknown.join(", ")}`);
   if (!dryRun) console.log("[vercel-env] redeploy for the new settings to take effect.");
 }
 

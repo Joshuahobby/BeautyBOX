@@ -1571,7 +1571,7 @@ contract.paths["/vendor/step-up"] = {
     operationId: "issueVendorStepUp",
     summary: "CC-49: e-mail a one-time code that confirms a sensitive action",
     description:
-      "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. At most one code per minute and five per 30 minutes.",
+      "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes.",
     body: vendorRef("VendorStepUpIssueInput"),
     response: vendorRef("VendorStepUpChallenge"),
   }),

@@ -350,3 +350,52 @@ it("keeps .env.prod.example safe for serverEnv pre-push validation", () => {
   expect(text).not.toMatch(/^EMAIL_FROM=\s*$/m);
   expect(text).not.toMatch(/^SUPABASE_(PRIVATE|PUBLIC)_BUCKET=/m);
 });
+
+const runtimeUrl = "DATABASE_URL=postgres://runtime:runtime-marker@example.invalid/db";
+const vendorSettings = {
+  TURNSTILE_PROVIDER: "cloudflare",
+  NEXT_PUBLIC_TURNSTILE_SITE_KEY: "site-marker-public",
+  TURNSTILE_SECRET_KEY: "turnstile-marker-secret",
+  PDF_FLATTENER_PROVIDER: "http",
+  PDF_FLATTENER_URL: "https://flattener-marker.invalid/render",
+  PDF_FLATTENER_SECRET: "flattener-marker-secret",
+  SUPABASE_KYC_QUARANTINE_BUCKET: "quarantine-marker",
+  SUPABASE_KYC_REVIEWED_BUCKET: "reviewed-marker",
+};
+
+it("pushes the eight vendor onboarding settings without printing a value", () => {
+  const file = [
+    settings,
+    runtimeUrl,
+    ...Object.entries(vendorSettings).map(([name, value]) => `${name}=${value}`),
+  ].join("\n");
+  const { status, output } = offline("vercel-env-push", ["--dry-run"], file);
+  expect(status).toBe(0);
+  const wouldSet = output.split("\n").find((line) => line.includes("would set")) ?? "";
+  const secret = ["TURNSTILE_SECRET_KEY", "PDF_FLATTENER_SECRET"];
+  for (const [name, value] of Object.entries(vendorSettings)) {
+    const marked = secret.includes(name) ? ", secret" : "";
+    expect(wouldSet).toContain(`${name} (${value.length} chars${marked})`);
+    expect(output).not.toContain(value);
+  }
+  expect(output).not.toContain("does not know");
+});
+
+it("names, without their values, settings it does not know and therefore does not send", () => {
+  const file = [
+    settings,
+    runtimeUrl,
+    "TURNSTILE_SECRET=typo-marker-value",
+    "OPENROUTER_API_KEY=unmapped-marker-value",
+    "PRODUCTION_RUNTIME_DB_PASSWORD=password-marker-value",
+    "# COMMENTED_OUT=comment-marker-value",
+  ].join("\n");
+  const { status, output } = offline("vercel-env-push", ["--dry-run"], file);
+  expect(status).toBe(0);
+  const warning = output.split("\n").find((line) => line.includes("does not know")) ?? "";
+  expect(warning).toContain("so not sent: TURNSTILE_SECRET, OPENROUTER_API_KEY");
+  // Credentials that are deliberately kept on this machine are not reported as unknown.
+  expect(warning).not.toContain("RUNTIME_DB_PASSWORD");
+  expect(warning).not.toContain("COMMENTED_OUT");
+  expect(output).not.toMatch(/marker-value/);
+});

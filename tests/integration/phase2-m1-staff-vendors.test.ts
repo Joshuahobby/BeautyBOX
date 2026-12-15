@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
+import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { kycStorage, mediaStorage, setAdaptersForTests } from "@/adapters/registry";
 import type { LocalMediaStorage } from "@/adapters/storage/local";
 import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
@@ -148,6 +149,9 @@ const everything = async () => JSON.stringify(await db().auditEvent.findMany());
 
 let firstParty: { id: string };
 
+// A submission needs a step-up code, and a code is only issued while e-mail can be sent.
+const email = new FakeEmailAdapter({ persist: false });
+
 beforeEach(async () => {
   await resetDatabase();
   staffCache.clear();
@@ -155,7 +159,7 @@ beforeEach(async () => {
   firstParty = base.seller;
   await createCategory({ slug: "skincare", title: "Skincare" });
   authAdmin = new FakeAuthAdminAdapter();
-  setAdaptersForTests({ authAdmin, turnstile });
+  setAdaptersForTests({ authAdmin, turnstile, email });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -1069,9 +1073,9 @@ describe("a document that finishes processing after the application was submitte
     const page = await png("navy");
     const storage = kycStorage();
     if (stage === "conversion") {
-      setAdaptersForTests({ authAdmin, turnstile, pdfFlattener: { flattenPdf: async () => { started(); await gate; return [page]; } } });
+      setAdaptersForTests({ authAdmin, turnstile, email, pdfFlattener: { flattenPdf: async () => { started(); await gate; return [page]; } } });
     } else {
-      setAdaptersForTests({ authAdmin, turnstile, pdfFlattener: { flattenPdf: async () => [page] } });
+      setAdaptersForTests({ authAdmin, turnstile, email, pdfFlattener: { flattenPdf: async () => [page] } });
       const put = storage.putReviewedImmutable.bind(storage);
       vi.spyOn(storage, "putReviewedImmutable").mockImplementation(async (...args) => { started(); await gate; return put(...args); });
     }
@@ -1126,7 +1130,7 @@ describe("a document that finishes processing after the application was submitte
     // The replacement is a two-page PDF whose second page cannot be written: the first page stays behind.
     const docId = await uploadReplacementPdf(ctx);
     const pages = [await png("navy"), await png("maroon")];
-    setAdaptersForTests({ authAdmin, turnstile, pdfFlattener: { flattenPdf: async () => pages } });
+    setAdaptersForTests({ authAdmin, turnstile, email, pdfFlattener: { flattenPdf: async () => pages } });
     const storage = kycStorage();
     const put = storage.putReviewedImmutable.bind(storage);
     vi.spyOn(storage, "putReviewedImmutable").mockImplementation(async (...args) => {
@@ -1174,7 +1178,7 @@ describe("a document that finishes processing after the application was submitte
     const hasStarted = new Promise<void>((resolve) => { started = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
     setAdaptersForTests({
-      authAdmin, turnstile,
+      authAdmin, turnstile, email,
       pdfFlattener: {
         flattenPdf: async () => {
           started();

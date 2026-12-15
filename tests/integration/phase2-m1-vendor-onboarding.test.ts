@@ -3,9 +3,11 @@ import sharp from "sharp";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
+import { DisabledEmailAdapter, FakeEmailAdapter } from "@/adapters/email/fake";
 import { mediaStorage, setAdaptersForTests } from "@/adapters/registry";
 import type { LocalMediaStorage } from "@/adapters/storage/local";
 import { seedBaseConfiguration } from "@/modules/dev/fixtures";
+import { runDueJobs } from "@/modules/jobs/worker";
 import {
   createVendorBrandingIntent, finalizeVendorBranding, readProductMedia, receiveVendorBrandingContent,
 } from "@/modules/media/uploads";
@@ -35,6 +37,10 @@ import { advanceSeconds, ownerQuery, resetDatabase, startFreshRateLimitWindow } 
 // Vendor onboarding domain and /api/v1/vendor routes (Phase 2 M1, Task 5). Everything runs against the
 // real test database; only Turnstile, the auth admin and e-mail are the deterministic fakes.
 
+// Work a route schedules for after its response. Held here so a test decides when, or whether, it runs.
+const deferred = vi.hoisted(() => [] as (() => Promise<unknown>)[]);
+vi.mock("@/server/http/after", () => ({ afterResponse: (task: () => Promise<unknown>) => void deferred.push(task) }));
+
 type Handler = (request: NextRequest, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
 type CallOptions = {
   vendor?: string; staff?: string; body?: unknown; raw?: Buffer; contentType?: string; params?: Record<string, string>;
@@ -45,6 +51,7 @@ const origin = () => process.env.APP_ORIGIN!;
 const tokenKey = () => `test-${randomUUID()}`;
 const turnstile = { verify: vi.fn(async ({ token }: { token: string }) => token === "test-pass") };
 let authAdmin: FakeAuthAdminAdapter;
+let email: FakeEmailAdapter;
 
 async function call(handler: unknown, method: string, path: string, opts: CallOptions = {}) {
   const headers: Record<string, string> = { ...opts.headers };
@@ -153,7 +160,9 @@ beforeEach(async () => {
   await enableSignup();
   turnstile.verify.mockClear();
   authAdmin = new FakeAuthAdminAdapter();
-  setAdaptersForTests({ authAdmin, turnstile });
+  email = new FakeEmailAdapter({ persist: false });
+  deferred.length = 0;
+  setAdaptersForTests({ authAdmin, turnstile, email });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -473,7 +482,8 @@ describe("step-up and submission", () => {
   it("binds the onboarding challenge to the shop and its current version and mails the code without returning it", async () => {
     const { ctx, sellerId } = await newVendor();
     const result = await issueVendorOnboardingStepUp(ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
-    expect(Object.keys(result).sort()).toEqual(["challengeId", "expiresAt"]);
+    // sendJobId is for the server only; the route test below shows it never reaches a response.
+    expect(Object.keys(result).sort()).toEqual(["challengeId", "expiresAt", "sendJobId"]);
     expect(await db().stepUpChallenge.findUniqueOrThrow({ where: { id: result.challengeId } })).toMatchObject({
       sellerId, actorAuthUserId: ctx.authUserId, action: "VENDOR_ONBOARDING_SUBMIT", resourceId: sellerId, expectedVersion: 1,
     });
@@ -832,5 +842,90 @@ describe("raw SQL guard", () => {
          ON s.auth_user_id = m.auth_user_id OR lower(s.email) = lower(m.email)`,
     );
     expect(rows[0].n).toBe(0);
+  });
+});
+
+describe("step-up code delivery", () => {
+  const request = (authUserId: string) =>
+    call(stepUpRoute.POST, "POST", "/vendor/step-up", { vendor: `${authUserId}:aal1`, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+  const codeJob = () => db().outboxJob.findFirstOrThrow({ where: { type: "VENDOR_NOTIFICATION_SEND" } });
+  const codeMessage = () => db().vendorNotification.findFirstOrThrow({ where: { eventType: "VENDOR_STEP_UP_OTP" } });
+
+  async function customerMessages(notificationsEnabled: boolean) {
+    const settings = await currentSettings();
+    await db().settingsVersion.create({
+      data: {
+        ...settings, id: randomUUID(), version: settings.version + 1, createdAt: new Date(),
+        supportContact: settings.supportContact ?? undefined, notificationsEnabled, reason: "Test customer messages",
+      },
+    });
+  }
+
+  it("sends the code straight after the response, without waiting for the scheduler", async () => {
+    const vendor = await readyVendor();
+    const issued = await request(vendor.authUserId);
+    expect(issued.status).toBe(200);
+    expect(Object.keys(issued.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    // Nothing is sent inside the request itself, and the job is already queued as the retry path.
+    expect(email.sent).toHaveLength(0);
+    expect((await codeJob()).state).toBe("READY");
+    expect(deferred).toHaveLength(1);
+
+    await deferred[0]!();
+    expect(email.sent).toHaveLength(1);
+    expect(email.sent[0]!.text).toMatch(/code is \d{6}/);
+    expect(await codeMessage()).toMatchObject({ state: "SENT" });
+    expect(await codeJob()).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
+    // The scheduler finds nothing left to send.
+    await runDueJobs({ batchSize: 10, maxRuntimeMs: 5000 });
+    expect(email.sent).toHaveLength(1);
+  });
+
+  it("leaves the queued job for the scheduler when the immediate send never runs", async () => {
+    const vendor = await readyVendor();
+    expect((await request(vendor.authUserId)).status).toBe(200);
+    await runDueJobs({ batchSize: 10, maxRuntimeMs: 5000 });
+    expect(email.sent).toHaveLength(1);
+    // A late nudge for an already sent code sends nothing more.
+    await deferred[0]!();
+    expect(email.sent).toHaveLength(1);
+  });
+
+  it("runs only its own job, not whatever else is waiting", async () => {
+    const vendor = await readyVendor();
+    await db().outboxJob.create({
+      data: { uniqueIntentKey: "other-work", type: "VENDOR_NOTIFICATION_SEND", entityId: randomUUID(), payload: {}, dueAt: new Date(0) },
+    });
+    expect((await request(vendor.authUserId)).status).toBe(200);
+    await deferred[0]!();
+    expect(email.sent).toHaveLength(1);
+    expect(await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: "other-work" } })).toMatchObject({ state: "READY", attempts: 0 });
+  });
+
+  it.each(["the Customer messages switch is off", "no e-mail provider is set"])(
+    "refuses a code, and claims nothing was sent, when %s",
+    async (cause) => {
+      const vendor = await readyVendor();
+      if (cause.startsWith("no")) setAdaptersForTests({ authAdmin, turnstile, email: new DisabledEmailAdapter() });
+      else await customerMessages(false);
+      const refused = await request(vendor.authUserId);
+      expect(refused.status).toBe(503);
+      expect(refused.body).toMatchObject({
+        code: "PROVIDER_UNAVAILABLE",
+        message: "We cannot email you a code at the moment. Nothing was sent. Please try again later or contact BeautyBOX support.",
+      });
+      expect(await db().stepUpChallenge.count()).toBe(0);
+      expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_STEP_UP_OTP" } })).toBe(0);
+      expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } })).toBe(0);
+      expect(deferred).toHaveLength(0);
+    },
+  );
+
+  it("issues codes again, with no cooldown left over, once messages are back on", async () => {
+    const vendor = await readyVendor();
+    await customerMessages(false);
+    expect((await request(vendor.authUserId)).status).toBe(503);
+    await customerMessages(true);
+    expect((await request(vendor.authUserId)).status).toBe(200);
   });
 });

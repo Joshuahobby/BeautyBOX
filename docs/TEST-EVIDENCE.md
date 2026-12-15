@@ -1,8 +1,40 @@
 # Test evidence
 
+## Phase 2 Milestone 1 review fixes — 16 December 2026
+
+Source: `a02b43bf9b7a0119d798bee836201676bc99226b` on `t3/3c2e6746`, plus the changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+What changed: the environment push sends the eight M1 settings and names any setting it does not send; a code request is refused with `503 PROVIDER_UNAVAILABLE` when e-mail cannot be sent, and a code is sent straight after the request; the onboarding browser test closes seller applications even when a journey fails, and reloads again after step 3.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 879/879 unit tests in 66 files |
+| `npm run test:integration` | 0 | 501 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run build` | 0 | Production build |
+| `npm run test:e2e -- tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/csp.spec.ts` | 0 | 10/10 passed, with no job worker running: the verification code arrives from the send that follows the request |
+| `npm run contract:check` | 0 | Contract matches its builder |
+| `git diff --check` | 0 | No whitespace errors |
+
+Each code change had a failing test first:
+
+- environment push: 2 failed and 54 passed, then 56/56;
+- code delivery: 6 failed and 39 passed, then the focused integration files passed 154/154;
+- new dialog sentence: 1 failed and 37 passed, then 38/38;
+- browser test clean-up: with a failure forced into a journey, the local test database was left with applications open; with the clean-up hook and the same forced failure, it was left with them closed. The forced failure was then removed.
+
+The two SQL statements in the M1 rollback note in [DEPLOYMENT.md](DEPLOYMENT.md#phase-2-milestone-1-vendor-onboarding-15-december-2026) ran against one synthetic parked job on the local test database and were rolled back.
+
+**Not run, and why:**
+
+- The full browser suite and `npm run audit:optional`: not in the scope of this round. Their last results, in the entry below, predate these fixes.
+- A push of settings, or a dry run, against a real environment file or Vercel project: the founder holds those files and this work touches no hosted system.
+- Sending a code straight after the request on Vercel, and through Resend: only local `next start` and simulated e-mail were used.
+- The rollback itself: no older build was run against parked M1 jobs. The note's account of older builds comes from reading `origin/main` (`6a225a5`).
+- Everything listed under "Not run" in the entry below, including vendor MFA recovery and session revocation against real Supabase Auth.
+
 ## Phase 2 Milestone 1 full verification and browser checks — 15 and 16 December 2026
 
-Source: `8409a8bdfcb20177eb684a0469a7f82e560f5906` on `t3/3c2e6746`, plus this commit's browser tests and one test setting (`EMAIL_PROVIDER=fake` in `playwright.config.ts`, so the verification code can be read from `devsim.email_messages`). No product code changed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+Source: `a02b43bf9b7a0119d798bee836201676bc99226b` on `t3/3c2e6746`. The runs used that commit's tree before its documentation edits: `8409a8bdfcb20177eb684a0469a7f82e560f5906` plus its browser tests and one test setting (`EMAIL_PROVIDER=fake` in `playwright.config.ts`, so the verification code can be read from `devsim.email_messages`). No product code changed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
 
 | Command | Exit | Result |
 | --- | --- | --- |
@@ -16,13 +48,13 @@ Source: `8409a8bdfcb20177eb684a0469a7f82e560f5906` on `t3/3c2e6746`, plus this c
 
 **The failure.** `shopper-pwa.spec.ts:717` times out waiting for the updated service worker to take control. It is [issue #96](https://github.com/Joshuahobby/BeautyBOX/issues/96): it failed the same way on 15 December on `5f3437b`, before any Milestone 1 code, and passed in GitHub Actions on Linux for PR #97. Milestone 1 changes no service worker file. The test was not changed or skipped. CI has not run on Milestone 1.
 
-**What the new browser tests cover.** An administrator opens applications at 360 px (the seller-products switch stays locked off) and closes them again. At 1280 × 800, 360 × 780 and 320 × 568, a registered business signs up, completes four steps (bank, MTN and Airtel payouts), reloads part-way and resumes, sends the application with the e-mailed code, and Operations opens both documents and approves it. Each audited state has no critical or serious axe violations and, at 360 px and below, no horizontal scroll. The CSP tests allow Turnstile on `/sell` and `/vendor` only. Screenshots of these states were reviewed by eye and showed no clipping.
+**What the new browser tests cover.** An administrator opens applications at 360 px (the seller-products switch stays locked off) and closes them again. At 1280 × 800, 360 × 780 and 320 × 568, a registered business signs up, completes four steps (bank, MTN and Airtel payouts), reloads part-way and resumes, sends the application with the e-mailed code, and Operations opens both documents and approves it. Each audited state has no critical or serious axe violations and, at 360 px and below, no horizontal scroll. The CSP tests allow Turnstile on `/sell` and `/vendor` only. No screenshot files were kept; the recorded layout evidence is the automated overflow check and the axe scan.
 
 An earlier run of the new test failed because the test server had e-mail disabled, so no code was sent. `EMAIL_PROVIDER=fake` fixed it.
 
 **Not run, and why:**
 
-- Live Supabase `amr` claims, session revocation by the temporary ban, confirmation and reset e-mails: no hosted project was used.
+- Live Supabase `amr` claims, vendor MFA recovery with a new factor, session revocation by the temporary ban, confirmation and reset e-mails: no hosted project was used.
 - The hosted PDF flattener: none exists yet. The simulated one returns a blank page, so document rendering is unproven.
 - Real Turnstile: no keys. The simulated check passes automatically.
 - Hosted storage, including whether a signed upload URL can overwrite a finished upload: local storage only.

@@ -21,6 +21,11 @@ export function envValue(file: EnvFile, name: string): string | undefined {
   return value === "" ? undefined : value;
 }
 
+/** Every setting name assigned in the file, once each and in file order. Never the values. */
+export function envNames(file: EnvFile): string[] {
+  return [...new Set(file.lines.flatMap((line) => /^\s*([A-Z0-9_]+)\s*=/.exec(line)?.[1] ?? []))];
+}
+
 /** Sets values (replacing every earlier line for each name) and writes the file. */
 export function setEnvValues(file: EnvFile, values: Record<string, string>): void {
   for (const [name, value] of Object.entries(values)) {

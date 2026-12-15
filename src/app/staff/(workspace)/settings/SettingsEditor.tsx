@@ -249,7 +249,7 @@ export function SettingsEditor({
         <legend className="u-w-600">Selling</legend>
         {check("checkoutEnabled", "Checkout open (untick to pause new payments)")}
         {check("livePaymentsEnabled", "Live payments (production only after every release gate passes)")}
-        {check("notificationsEnabled", "Customer messages: send order confirmations, delivery updates and private links by e-mail (by SMS when e-mail is off)")}
+        {check("notificationsEnabled", "Customer messages: send order confirmations, delivery updates and private links by e-mail (by SMS when e-mail is off). Seller verification codes and application e-mails also need this on, and go by e-mail only.")}
       </fieldset>
 
       <fieldset id="settings-mobile" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>

@@ -8,7 +8,7 @@ import { canonicalJson, constantTimeEqual, hashToken, sha256Hex } from "@/server
 import { db, transaction, type Tx } from "@/server/db";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorContext } from "./identity";
-import { enqueueVendorNotification } from "./notifications";
+import { enqueueVendorNotification, vendorEmailIsOff, vendorNotificationJobId } from "./notifications";
 
 type Binding = {
   action: string;
@@ -36,6 +36,10 @@ async function lockMember(tx: Tx, ctx: VendorContext) {
 }
 
 export async function issueStepUpChallenge(ctx: VendorContext, input: Binding) {
+  // Refused before the rate limit and any write: a code that cannot be sent is never issued.
+  if (await vendorEmailIsOff()) {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "We cannot email you a code at the moment. Nothing was sent. Please try again later or contact BeautyBOX support.");
+  }
   await rateLimit("vendorStepUpIssue", ctx.authUserId);
   return transaction(async (tx) => {
     await lockMember(tx, ctx);
@@ -62,11 +66,12 @@ export async function issueStepUpChallenge(ctx: VendorContext, input: Binding) {
       expectedVersion: input.expectedVersion, boundPayloadHash: sha256Hex(canonicalJson(input.payload)),
       codeMac: mac(ctx, id, otp), createdAt: at, expiresAt,
     } });
-    await enqueueVendorNotification(tx, {
+    const notificationId = await enqueueVendorNotification(tx, {
       sellerId: ctx.sellerId, recipientEmail: ctx.email, eventType: "VENDOR_STEP_UP_OTP",
       dedupeKey: "vendor-otp:" + id, challengeId: id, otp,
     });
-    return { challengeId: id, expiresAt };
+    // For the server only: never part of a response.
+    return { challengeId: id, expiresAt, sendJobId: await vendorNotificationJobId(tx, notificationId) };
   });
 }
 

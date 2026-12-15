@@ -9,6 +9,7 @@ import sharp from "sharp";
 import { db } from "@/server/db";
 import { GUEST_COOKIE } from "@/modules/session/guest-session";
 import { orderCookieName } from "@/modules/orders/access";
+import { DisabledEmailAdapter, FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { FakeSmsAdapter } from "@/adapters/sms/fake";
 import * as categories from "@/app/api/v1/catalog/categories/route";
@@ -1570,6 +1571,8 @@ describe("API contract conformance (v1.1)", () => {
       vendor, params: { docId: badDoc }, status: 422, body: {},
     });
 
+    // A code is only issued while e-mail can be sent.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
     const incomplete = await call(vendorStepUp.POST, "POST", "/vendor/step-up", {
       vendor, body: { action: "VENDOR_ONBOARDING_SUBMIT" },
     });
@@ -1608,6 +1611,11 @@ describe("API contract conformance (v1.1)", () => {
 
     advanceSeconds(61);
     const aal2 = `${member.authUserId}:aal2`;
+    // With no e-mail provider no code can be sent, so none is issued.
+    setAdaptersForTests({ sms, email: new DisabledEmailAdapter() });
+    const unsendable = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 503, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    expect(unsendable.body.code).toBe("PROVIDER_UNAVAILABLE");
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
     const issued = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
     await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 422, body: { action: "SOMETHING_ELSE" } });
     const message = await db().vendorNotification.findFirstOrThrow({

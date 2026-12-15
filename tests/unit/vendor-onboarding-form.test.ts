@@ -20,6 +20,7 @@ import {
   shopStepBody,
   shopStepErrors,
   stepUpFocusTarget,
+  stepUpSendingMessage,
   type SavedShopFields,
 } from "@/lib/vendor-onboarding-form";
 
@@ -440,4 +441,12 @@ describe("step 4 when the server says something is missing", () => {
   it("lists what is missing from the saved checklist and from the unconfirmed answer once each", () => {
     expect(effectiveGaps(["slug", "payout"], ["payout", "documents.IDENTITY", "agreement"])).toEqual(["slug", "payout", "documents.IDENTITY", "agreement"]);
   });
+});
+
+it("says the code is on its way, not that it has already arrived", () => {
+  const text = stepUpSendingMessage("amina@example.test");
+  expect(text).toContain("We are emailing a 6-digit code to amina@example.test.");
+  expect(text).toContain("It can take up to a minute to arrive.");
+  expect(text).not.toMatch(/we emailed|we sent/i);
+  expect(stepUpSendingMessage(null)).toContain("We are emailing a 6-digit code.");
 });

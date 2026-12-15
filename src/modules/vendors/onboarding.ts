@@ -322,10 +322,10 @@ export async function issueVendorOnboardingStepUp(ctx: VendorContext, input: { a
     throw new DomainError("ACTION_NOT_ALLOWED", "Your application is not waiting for you to submit it.");
   }
   // Bound to this shop and its current version: any later edit invalidates the code.
-  const { challengeId, expiresAt } = await issueStepUpChallenge(ctx, {
+  const { challengeId, expiresAt, sendJobId } = await issueStepUpChallenge(ctx, {
     ...bindingFor(seller.id), action: input.action, expectedVersion: seller.version,
   });
-  return { challengeId, expiresAt: expiresAt.toISOString() };
+  return { challengeId, expiresAt: expiresAt.toISOString(), sendJobId };
 }
 
 function fieldErrorsFor(missing: string[]): FieldError[] {
