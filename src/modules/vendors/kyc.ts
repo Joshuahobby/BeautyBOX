@@ -288,6 +288,17 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   }
 
   const prefix = prefixOf(doc);
+  const reserved = await db().sellerKycDocument.updateMany({
+    where: { id: doc.id, status: "QUARANTINED", reviewedStorageKey: null },
+    data: { reviewedStorageKey: prefix },
+  });
+  if (reserved.count !== 1 && doc.reviewedStorageKey !== prefix) {
+    const latest = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    if (latest.status !== "QUARANTINED") return settled(storage, latest);
+    if (latest.reviewedStorageKey !== prefix) {
+      throw new DomainError("ACTION_NOT_ALLOWED", "This upload cannot be finalized.");
+    }
+  }
   const stored: Buffer[] = [];
   for (const [index, page] of pages.entries()) stored.push(await putOrAdopt(storage, prefix + "/p" + (index + 1) + ".png", page));
   const digest = kycArtifactDigest(stored);
@@ -331,7 +342,8 @@ export async function readReviewedKycArtifact(staff: StaffIdentity, sellerId: st
     ? await db().sellerKycDocument.findFirst({ where: { id: docId, sellerId } })
     : null;
   if (
-    !doc?.reviewedStorageKey || !doc.artifactDigestSha256 || !doc.artifactPages || doc.status === "PURGED" ||
+    !doc?.reviewedStorageKey || !doc.artifactDigestSha256 || !doc.artifactPages ||
+    doc.status === "QUARANTINED" || doc.status === "PURGED" ||
     !Number.isInteger(page) || page < 1 || page > doc.artifactPages
   ) throw notFound();
 

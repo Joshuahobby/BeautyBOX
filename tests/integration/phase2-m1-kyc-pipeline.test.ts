@@ -250,3 +250,75 @@ it("deletes every page and outstanding quarantine after 90 days closed, retrying
   expect(purged.purgedAt!.getTime()).toBeLessThanOrEqual(now().getTime());
   for (const n of [1, 2]) expect(await storage.readReviewed(doc.reviewedStorageKey + "/p" + n + ".png")).toBeNull();
 });
+
+it("purges partial multi-page reviewed objects when finalization fails mid-write before seller close", async () => {
+  const page = await raster().png().toBuffer();
+  setAdaptersForTests({ pdfFlattener: { flattenPdf: async () => [page, page] } });
+  const id = await upload(pdf, "application/pdf");
+  const storage = kycStorage();
+  const realPut = storage.putReviewedImmutable.bind(storage);
+  let writes = 0;
+  vi.spyOn(storage, "putReviewedImmutable").mockImplementation(async (key, bytes, contentType) => {
+    writes++;
+    if (writes === 2) throw new Error("storage outage on page 2");
+    return realPut(key, bytes, contentType);
+  });
+  await expect(finalizeKycDocument(ctx, id, null)).rejects.toThrow("storage outage on page 2");
+  const partial = await row(id);
+  expect(partial.status).toBe("QUARANTINED");
+  expect(partial.reviewedStorageKey).toBe(`reviewed/${ctx.sellerId}/${id}`);
+  expect(await storage.readReviewed(`${partial.reviewedStorageKey}/p1.png`)).not.toBeNull();
+
+  await transaction(async (tx) => {
+    await tx.seller.update({ where: { id: ctx.sellerId }, data: { status: "CLOSED" } });
+    await enqueueKycPurge(tx, { docId: id, reason: "CLOSED" });
+  });
+  advanceSeconds(90 * day + 1);
+  expect((await work()).completed).toBe(1);
+  expect(await storage.readReviewed(`${partial.reviewedStorageKey}/p1.png`)).toBeNull();
+  expect(await row(id)).toMatchObject({ status: "PURGED", reviewedStorageKey: null, quarantineStorageKey: null });
+});
+
+it("re-arms the 90-day CLOSED purge across close -> reopen -> re-close cycles without premature or skipped deletion", async () => {
+  const page = await raster().png().toBuffer();
+  const id = await upload(page);
+  await finalizeKycDocument(ctx, id, null);
+  const doc = await row(id);
+  const key = `${doc.reviewedStorageKey}/p1.png`;
+
+  // Close 1 -> reopen -> run job after 90d (settles stale job as DONE without purging).
+  await transaction(async (tx) => {
+    await tx.seller.update({ where: { id: ctx.sellerId }, data: { status: "CLOSED" } });
+    await enqueueKycPurge(tx, { docId: id, reason: "CLOSED" });
+  });
+  await db().seller.update({ where: { id: ctx.sellerId }, data: { status: "APPROVED" } });
+  advanceSeconds(90 * day + 1);
+  expect((await work()).completed).toBe(1);
+  expect(await kycStorage().readReviewed(key)).not.toBeNull();
+  expect((await row(id)).status).toBe("REVIEW_READY");
+
+  // Re-close (Close 2): arms fresh +90d window from this second close; must not purge early at +10d.
+  await transaction(async (tx) => {
+    await tx.seller.update({ where: { id: ctx.sellerId }, data: { status: "CLOSED" } });
+    await enqueueKycPurge(tx, { docId: id, reason: "CLOSED" });
+  });
+  advanceSeconds(10 * day);
+  expect((await work()).claimed).toBe(0);
+  expect(await kycStorage().readReviewed(key)).not.toBeNull();
+
+  // Reopen & re-close while Close 2 job is still pending: pushes dueAt out to Close 3 + 90d (never fires early at Close 2 + 90d).
+  await db().seller.update({ where: { id: ctx.sellerId }, data: { status: "APPROVED" } });
+  advanceSeconds(30 * day);
+  await transaction(async (tx) => {
+    await tx.seller.update({ where: { id: ctx.sellerId }, data: { status: "CLOSED" } });
+    await enqueueKycPurge(tx, { docId: id, reason: "CLOSED" });
+  });
+  advanceSeconds(60 * day); // t = Close 2 + 100d (>90d), but only Close 3 + 60d (<90d)
+  expect((await work()).claimed).toBe(0);
+  expect(await kycStorage().readReviewed(key)).not.toBeNull();
+
+  advanceSeconds(31 * day); // Close 3 + 91d
+  expect((await work()).completed).toBe(1);
+  expect(await kycStorage().readReviewed(key)).toBeNull();
+  expect(await row(id)).toMatchObject({ status: "PURGED", reviewedStorageKey: null });
+});

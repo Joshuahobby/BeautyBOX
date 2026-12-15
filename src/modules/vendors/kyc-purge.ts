@@ -1,7 +1,7 @@
 import "server-only";
 import { kycStorage } from "@/adapters/registry";
 import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
-import { backoffSeconds, enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
+import { backoffSeconds, enqueueJob, rescheduleJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
@@ -21,13 +21,17 @@ const isReason = (value: unknown): value is KycPurgeReason =>
 
 /** Call in the same transaction that moves the document (or its seller) out of use. */
 export async function enqueueKycPurge(tx: Tx, input: { docId: string; reason: KycPurgeReason }) {
+  const uniqueIntentKey = "kyc-purge:" + input.reason + ":" + input.docId;
+  const dueAt = addSeconds(now(), RETENTION_DAYS[input.reason] * 86_400);
   await enqueueJob(tx, {
     type: "KYC_PURGE",
-    uniqueIntentKey: "kyc-purge:" + input.reason + ":" + input.docId,
+    uniqueIntentKey,
     entityId: input.docId,
-    dueAt: addSeconds(now(), RETENTION_DAYS[input.reason] * 86_400),
+    dueAt,
     payload: { reason: input.reason },
   });
+  // A closed -> reopened -> re-closed seller reuses the same doc+reason key and must arm a fresh 90-day clock.
+  if (input.reason === "CLOSED") await rescheduleJob(tx, uniqueIntentKey, dueAt);
 }
 
 export async function handleKycPurge(job: ClaimedJob): Promise<JobOutcome> {
