@@ -905,6 +905,7 @@ describe("sensitive identifiers in staff reasons", () => {
     "0788123456", "123456789", "v1.abcdef123456", "quarantine/01234567-89ab",
     "0788.123.456", "(0788) 123 456", "+250 (788) 123 456", "123.456.789",
     "0788/123/456", "0788\u2013123\u2013456", "0788\u2011123\u2011456",
+    "07/88/12/34/56 3 times", "Attempt 2 / (07) 88 (123) 456", "Attempt 2 / [07] 88 [123] 456",
   ];
   const staffIdentity = (): StaffIdentity => ({
     staffId: randomUUID(), authUserId: randomUUID(), role: "ADMIN", roleVersion: 1, displayName: "Admin", email: "admin@example.test",
@@ -1334,17 +1335,30 @@ describe("two-step reset ownership", () => {
     advanceSeconds(120);
     let held!: () => void;
     let releaseOwner!: () => void;
+    let barrierPid = 0;
     const holding = new Promise<void>((resolve) => { held = resolve; });
     const ownerGate = new Promise<void>((resolve) => { releaseOwner = resolve; });
     const barrier = transaction(async (tx) => {
+      const rows = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      barrierPid = rows[0]!.pid;
       await tx.$executeRaw`SELECT id FROM commerce.seller_memberships WHERE seller_id = ${sellerId}::uuid FOR UPDATE`;
       held();
       await ownerGate;
     });
     await holding;
 
-    // Attempt B reads the expired pending record, then blocks waiting on the owner lock.
-    const waiting = async () => Number((await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n);
+    // Attempt B reads the expired pending record, then blocks waiting specifically on our barrier's owner lock.
+    const waiting = async () =>
+      Number(
+        (
+          await ownerQuery(
+            `SELECT count(*)::int AS n FROM pg_stat_activity a
+             WHERE $1::int = ANY(pg_blocking_pids(a.pid))
+               AND EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = $1::int AND l.granted AND l.relation = 'commerce.seller_memberships'::regclass)`,
+            [barrierPid],
+          )
+        ).rows[0].n,
+      );
     const takeover = reset(sellerId, admin, key);
     await vi.waitFor(async () => expect(await waiting()).toBeGreaterThanOrEqual(1), { timeout: 5000 });
 
