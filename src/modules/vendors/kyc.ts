@@ -303,6 +303,8 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   });
   if (reserved.count !== 1) {
     const latest = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    // Retired while this call was converting it (the application was submitted): nothing was written.
+    if (latest.status === "SUPERSEDED" || latest.status === "PURGED") throw lockedApplication();
     if (latest.status !== "QUARANTINED") return settled(storage, latest);
     if (latest.reviewedStorageKey !== prefix || latest.artifactDigestSha256 !== digest) {
       throw new DomainError("ACTION_NOT_ALLOWED", "This upload cannot be finalized.");

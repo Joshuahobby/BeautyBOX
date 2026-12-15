@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import type { Prisma, Seller, SellerKycDocument, SellerStatus } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
@@ -376,6 +377,12 @@ export async function updateVendorCommercial(
  * different reason) is refused before it can touch the provider. The provider is asked to revoke
  * afterwards, outside any transaction: success completes the key, a failure marks it retryable and the
  * account stays blocked.
+ *
+ * Every attempt owns the key through a claim token "<owner>:<epoch>:<attempt>" kept in the record. The
+ * owner and epoch bind a retry to the recovery the key started: once the owner has recovered or been
+ * reset again, the key is refused (409) and changes nothing. The attempt part is replaced on every
+ * takeover, and both outcome writes require the current token and a pending record, so an attempt that
+ * was taken over can never overwrite the result of the one that replaced it.
  */
 export async function resetVendorMfa(
   staff: StaffIdentity,
@@ -393,6 +400,7 @@ export async function resetVendorMfa(
   const hash = requestHash("staffVendorMfaReset", { sellerId, reason });
   const keyHash = sha256Hex(idempotencyKey);
   const result = { sellerId, mfaState: "RECOVERY_PENDING" as const };
+  const claimTokenFor = (ownerId: string, epoch: number) => `${ownerId}:${epoch}:${randomUUID()}`;
 
   // Phase 1 (one transaction, serialised per shop): own the key, then mark recovery. Two requests can
   // never both reach the provider, and a request that conflicts writes no retry audit.
@@ -402,38 +410,58 @@ export async function resetVendorMfa(
     if (existing) {
       if (existing.requestHash !== hash) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key was already used for a different request.");
       if (existing.responseStatus === 200) return { kind: "REPLAY" as const };
-      const fresh = now().getTime() - existing.createdAt.getTime() < PENDING_RESET_WINDOW_MS;
-      if (existing.responseStatus == null && fresh) {
+      if (existing.responseStatus === 409) return { kind: "SUPERSEDED" as const };
+      const pending = existing.responseStatus == null;
+      if (pending && now().getTime() - existing.createdAt.getTime() < PENDING_RESET_WINDOW_MS) {
         throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
       }
-      if (existing.responseStatus != null && existing.responseStatus !== 503) {
+      if (!pending && existing.responseStatus !== 503) {
         throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key cannot be used again.");
       }
-      // A failed provider call (503), or work abandoned long enough ago: take the key over and retry.
-      await tx.idempotencyRecord.update({ where: { id: existing.id }, data: { responseStatus: null, createdAt: now() } });
-      const authUserId = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
-      return { kind: "REVOKE" as const, recordId: existing.id, authUserId };
+      // A failed provider call (503), or work abandoned long enough ago: retry only the recovery this
+      // key started. Anything else fails closed.
+      const [ownerId, epochText] = existing.resourceType === "seller_mfa_reset" ? (existing.resourceId ?? "").split(":") : [];
+      const epoch = Number(epochText);
+      if (!ownerId || !isUuid(ownerId) || !Number.isInteger(epoch)) {
+        await tx.idempotencyRecord.update({ where: { id: existing.id }, data: { responseStatus: 409 } });
+        return { kind: "SUPERSEDED" as const };
+      }
+      const recovery = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason }, { ownerId, epoch });
+      if (recovery.kind === "SUPERSEDED") {
+        await tx.idempotencyRecord.update({ where: { id: existing.id }, data: { responseStatus: 409 } });
+        return { kind: "SUPERSEDED" as const };
+      }
+      const claimToken = claimTokenFor(recovery.ownerId, recovery.epoch);
+      await tx.idempotencyRecord.update({
+        where: { id: existing.id },
+        data: { responseStatus: null, resourceType: "seller_mfa_reset", resourceId: claimToken, createdAt: now() },
+      });
+      return { kind: "REVOKE" as const, recordId: existing.id, claimToken, authUserId: recovery.authUserId };
     }
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind !== "NEW") throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
-    await tx.idempotencyRecord.update({ where: { id: claim.recordId }, data: { resourceType: "seller", resourceId: sellerId } });
-    const authUserId = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
-    return { kind: "REVOKE" as const, recordId: claim.recordId, authUserId };
+    const recovery = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
+    if (recovery.kind !== "REVOKE") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
+    const claimToken = claimTokenFor(recovery.ownerId, recovery.epoch);
+    await tx.idempotencyRecord.update({ where: { id: claim.recordId }, data: { resourceType: "seller_mfa_reset", resourceId: claimToken } });
+    return { kind: "REVOKE" as const, recordId: claim.recordId, claimToken, authUserId: recovery.authUserId };
   });
   if (claimed.kind === "REPLAY") return result;
+  if (claimed.kind === "SUPERSEDED") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
 
-  // Phase 2 (outside any transaction): provider I/O. Only success completes the key.
+  // Phase 2 (outside any transaction): provider I/O. Only the current owner of the claim may record
+  // the outcome, and only while the record is still pending.
+  const outcome = (responseStatus: number) =>
+    db().idempotencyRecord.updateMany({
+      where: { id: claimed.recordId, responseStatus: null, resourceId: claimed.claimToken }, data: { responseStatus },
+    });
   try {
     await revokeVendorMfaAtProvider(claimed.authUserId);
   } catch (error) {
-    await db().idempotencyRecord
-      .update({ where: { id: claimed.recordId }, data: { resourceType: "seller", resourceId: sellerId, responseStatus: 503 } })
-      .catch(() => undefined);
+    await outcome(503).catch(() => undefined);
     throw error;
   }
-  await db().idempotencyRecord.update({
-    where: { id: claimed.recordId }, data: { resourceType: "seller", resourceId: sellerId, responseStatus: 200 },
-  });
+  await outcome(200);
   return result;
 }
 

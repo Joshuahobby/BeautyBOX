@@ -16,6 +16,7 @@ import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
 import { logEvent } from "@/server/log";
 import { assertVendorIdentityAvailable, type VendorContext } from "./identity";
+import { enqueueKycPurge } from "./kyc-purge";
 import { enqueueVendorNotification } from "./notifications";
 import { issueStepUpChallenge, verifyAndConsumeStepUpChallenge, verifyStepUpChallenge } from "./step-up";
 
@@ -392,10 +393,11 @@ export async function submitVendorOnboarding(
   await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
-    // Seller row first, like staff decisions and document promotion, so a late document promotion
-    // cannot slip in between the readiness check above and this submission.
-    await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${seller.id}::uuid FOR UPDATE`;
+    // Lock order: the owner membership (taken by consuming the proof, as an MFA reset takes it), then
+    // the seller row, then documents. The seller lock keeps a late document promotion out between the
+    // readiness check above and this submission.
     await verifyAndConsumeStepUpChallenge(tx, ctx, { ...binding, proof });
+    await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${seller.id}::uuid FOR UPDATE`;
     const at = now();
     const rejectedBefore = seller.status === "REJECTED";
     const updated = await tx.seller.updateMany({
@@ -407,6 +409,14 @@ export async function submitVendorOnboarding(
       },
     });
     if (updated.count !== 1) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+    // Uploads that never became reviewable evidence are retired now, under the seller lock, because the
+    // application is frozen and the vendor cannot finish them. Keys and pages stay recorded so the purge
+    // job removes whatever was written, including a partial page set (it falls back to every page slot).
+    const unused = await tx.sellerKycDocument.findMany({ where: { sellerId: seller.id, status: "QUARANTINED" }, select: { id: true } });
+    for (const { id } of unused) {
+      const retired = await tx.sellerKycDocument.updateMany({ where: { id, status: "QUARANTINED" }, data: { status: "SUPERSEDED" } });
+      if (retired.count === 1) await enqueueKycPurge(tx, { docId: id, reason: "SUPERSEDED" });
+    }
     const location = {
       label: dispatch.label, addressText: dispatch.addressText, lat: dispatch.lat, lng: dispatch.lng,
       isActive: true, approvalState: "PROPOSED" as const, dataOrigin: "VERIFIED" as const, parcelRules: { maxTotalUnits: 20 },

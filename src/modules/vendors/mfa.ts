@@ -61,30 +61,56 @@ export async function markVendorMfaVerified(ctx: VendorContext, requestId: strin
   });
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type MfaRecovery =
+  | { kind: "REVOKE"; authUserId: string; ownerId: string; epoch: number }
+  | { kind: "SUPERSEDED" };
+
 /**
  * The database half of an admin reset: moves the owner into recovery, holds payouts, voids open
  * step-up challenges, audits and queues the notice. Runs inside the caller's transaction and returns
- * the provider user whose factors and sessions must then be revoked. Calling it again while recovery
- * is pending only records a retry.
+ * the provider user whose factors and sessions must then be revoked, with the owner and credential
+ * epoch this recovery belongs to. Calling it again while recovery is pending only records a retry.
+ *
+ * `expectedRecovery` binds a retry to the recovery it started: if the owner has since recovered, been
+ * reset again or changed, nothing is written and the result is SUPERSEDED.
+ *
+ * Lock order for every vendor and staff transaction: settings_versions, vendor-mfa-reset:<seller>,
+ * seller_memberships, sellers, beautybox:kyc:<seller>:<type>, then documents, challenges and locations.
+ * The owner membership is therefore locked here before anything touches the seller.
  */
 export async function lockAndMarkVendorMfaRecovery(
   tx: Tx, staff: StaffIdentity, sellerId: string, input: { requestId: string; reason: string },
-): Promise<string> {
+  expectedRecovery?: { ownerId: string; epoch: number },
+): Promise<MfaRecovery> {
   if (!can(staff.role, "staff.manage")) throw new DomainError("FORBIDDEN", "Only admins can reset two-step verification.");
   if (!input.reason.trim()) throw new DomainError("VALIDATION_ERROR", "Give a reason for the reset.");
   assertSafeStaffReason(input.reason);
-  const owner = await tx.sellerMembership.findFirst({
-    where: { sellerId, role: "OWNER", isActive: true, seller: { type: "THIRD_PARTY" } },
+  if (!UUID.test(sellerId)) throw notFound();
+  const [locked] = await tx.$queryRaw<{ id: string }[]>`
+    SELECT m.id FROM commerce.seller_memberships m JOIN commerce.sellers s ON s.id = m.seller_id
+    WHERE m.seller_id = ${sellerId}::uuid AND m.role = 'OWNER' AND m.is_active AND s.type = 'THIRD_PARTY'
+    FOR UPDATE OF m`;
+  if (!locked) throw notFound();
+  const owner = await tx.sellerMembership.findUnique({
+    where: { id: locked.id },
     include: { seller: { select: { type: true, payoutHoldActive: true } } },
   });
   if (!owner) throw notFound();
+  if (
+    expectedRecovery &&
+    !(owner.mfaState === "RECOVERY_PENDING" && owner.id === expectedRecovery.ownerId && owner.credentialEpoch === expectedRecovery.epoch)
+  ) {
+    return { kind: "SUPERSEDED" };
+  }
   if (owner.mfaState === "RECOVERY_PENDING") {
     // A membership write would move the @updatedAt recovery cutoff.
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
       action: "VENDOR_MFA_REVOCATION_RETRY", reason: input.reason, requestId: input.requestId,
     });
-    return owner.authUserId;
+    return { kind: "REVOKE", authUserId: owner.authUserId, ownerId: owner.id, epoch: owner.credentialEpoch };
   }
   const changed = await tx.sellerMembership.updateMany({
     where: { id: owner.id, version: owner.version, credentialEpoch: owner.credentialEpoch },
@@ -114,7 +140,7 @@ export async function lockAndMarkVendorMfaRecovery(
     eventType: "VENDOR_MFA_RESET", sellerId, recipientEmail: owner.email,
     dedupeKey: `vendor-mfa-reset:${owner.id}:${epoch}`,
   });
-  return owner.authUserId;
+  return { kind: "REVOKE", authUserId: owner.authUserId, ownerId: owner.id, epoch };
 }
 
 /** Provider half of a reset. Blocks access first: a partial failure must never leave a removed factor usable. */
@@ -132,9 +158,11 @@ export async function resetVendorMfaByAdmin(
   // Fail fast on role and reason before opening a transaction.
   if (!can(staff.role, "staff.manage")) throw new DomainError("FORBIDDEN", "Only admins can reset two-step verification.");
   if (!input.reason.trim()) throw new DomainError("VALIDATION_ERROR", "Give a reason for the reset.");
-  const authUserId = await transaction((tx) => lockAndMarkVendorMfaRecovery(tx, staff, sellerId, input));
+  const recovery = await transaction((tx) => lockAndMarkVendorMfaRecovery(tx, staff, sellerId, input));
+  // No expected recovery is passed, so the result cannot be superseded.
+  if (recovery.kind !== "REVOKE") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
   // Staff can retry the revocation.
-  await revokeVendorMfaAtProvider(authUserId);
+  await revokeVendorMfaAtProvider(recovery.authUserId);
 }
 
 /** The vendor's stored two-step state, and whether this session already carries both factors. */

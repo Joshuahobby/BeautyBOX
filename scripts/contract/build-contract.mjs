@@ -1845,7 +1845,7 @@ contract.paths["/staff/vendors/{sellerId}/mfa-reset"] = {
     operationId: "resetStaffVendorMfa",
     summary: "CC-49: reset a vendor owner's two-step verification",
     description:
-      "ADMIN only. Puts the owner into recovery, holds payouts, ends open codes and asks the sign-in provider to remove factors and sessions. If the provider cannot be reached the account stays blocked and the answer is 503 PROVIDER_UNAVAILABLE; repeating the request, with the same Idempotency-Key, finishes the revocation. A finished request is replayed without a second reset. A second request with the same key while the first is still running, or with the same key and a different reason, is 409 IDEMPOTENCY_CONFLICT and does not reach the provider.",
+      "ADMIN only. Puts the owner into recovery, holds payouts, ends open codes and asks the sign-in provider to remove factors and sessions. If the provider cannot be reached the account stays blocked and the answer is 503 PROVIDER_UNAVAILABLE; repeating the request, with the same Idempotency-Key, finishes the revocation. A finished request is replayed without a second reset. A second request with the same key while the first is still running, or with the same key and a different reason, is 409 IDEMPOTENCY_CONFLICT and does not reach the provider. A key whose first attempt failed only ever finishes that same recovery: once the owner has recovered or been reset again under another key, repeating the failed key is 409 ACTION_NOT_ALLOWED and changes nothing.",
     parameters: [vendorId("sellerId"), ...vendorIdempotency],
     body: vendorRef("StaffVendorMfaResetInput"),
     response: vendorRef("StaffVendorMfaResetResult"),

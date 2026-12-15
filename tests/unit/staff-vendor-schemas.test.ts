@@ -77,6 +77,12 @@ describe("sensitive identifiers in staff reasons", () => {
     "TIN is 123456789",
     "TIN is 123 456 789",
     "TIN is 123-456-789",
+    "Called 0788.123.456",
+    "Called (0788) 123 456",
+    "Called +250 (788) 123 456",
+    "Called +250.788.123.456 today",
+    "TIN 123.456.789",
+    "Rejected on 2026-12-15 10:30, TIN 123456789",
     "National ID 1199880012345678",
     "Account 00112233445566",
     "Copied v1.abcdef123456 from the row",
@@ -91,6 +97,9 @@ describe("sensitive identifiers in staff reasons", () => {
     "Commission 800 bps agreed for 2026",
     "Order totalled 12,500 RWF",
     "Seen on 15/12/2026",
+    "Reviewed on 2026-12-15 10:30 Kigali",
+    "Reviewed on 2026-12-15 10:30:45 Kigali, fee 12,500 RWF",
+    "Fee 12,500 RWF",
     "Looks like a v1.0 draft",
   ];
 
