@@ -20,19 +20,24 @@ const DMY_DOT_SRC = "(?:0[1-9]|[12]\\d|3[01])\\.(?:0[1-9]|1[0-2])\\.(?:19|20)\\d
 const DMY_SLASH_SRC = "(?:0[1-9]|[12]\\d|3[01])/(?:0[1-9]|1[0-2])/(?:19|20)\\d{2}";
 const DMY_DASH_SRC = "(?:0[1-9]|[12]\\d|3[01])-(?:0[1-9]|1[0-2])-(?:19|20)\\d{2}";
 const DATE_BODY = `(?:${ISO_DATE_SRC}|${DMY_DOT_SRC}|${DMY_SLASH_SRC}|${DMY_DASH_SRC})`;
+const CLOCK_TIME_SRC = "(?:[01]?\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d)?";
+/** Restrict trailing periods to genuine abbreviations so sentence-ending "phone." is not a label. */
 const IDENTIFIER_LABEL =
-  /\b(?:tin|tax|nid|national\s+id|id|passport|account|acct|iban|phone|mobile|tel|wallet|momo)\b\.?(?:\s+(?:id|no|number)\b\.?)?(?:\s+(?:is|was)\b)?[\s:#\p{Pd}]*$/iu;
+  /\b(?:(?:tin|tax|nid|national\s+id|id|passport|account|iban|phone|mobile|wallet|momo)\b|(?:acct|tel)\b\.?)(?:\s+(?:(?:id|number)\b|no\b\.?))?(?:\s+(?:is|was)\b)?[\s:#\p{Pd}]*$/iu;
 /** Split only the range dash between two complete standalone dates (e.g. "2026-12-17 – 2026-12-19"). */
 const DATE_RANGE = new RegExp(
   `(?<![\\d.\\p{Pd}])(${DATE_BODY})(?:\\s+[\\p{Pd}]\\s+|\\s*[\\u2013\\u2014]\\s*)(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
   "gu",
 );
-/** Split only whitespace between a standalone unlabelled date and a small trailing count (e.g. "15.12.2026 2 times" or "15.12.2026 2x"). */
-const DATE_THEN_COUNT = new RegExp(
-  `(?<![\\d.\\p{Pd}])(${DATE_BODY})\\s+(?=\\d{1,2}(?:\\s+\\p{L}+|[xX\\u00D7](?=\\s|$|[.,;!?])))`,
+/** Separate unlabelled date -> time/count and time -> date boundaries without removing any digits. */
+const DATE_THEN_TIME_OR_COUNT = new RegExp(
+  `(?<![\\d.\\p{Pd}])(${DATE_BODY})\\s+(?=(?:${CLOCK_TIME_SRC}(?![\\d%])|\\d{1,2}(?:\\s+\\p{L}+|[xX\\u00D7](?=\\s|$|[.,;!?]))))`,
   "gu",
 );
-const CLOCK_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/g;
+const TIME_THEN_DATE = new RegExp(
+  `(?<![\\d.\\p{Pd}])(${CLOCK_TIME_SRC})\\s+(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
+  "gu",
+);
 /** Field-encryption ciphertext. */
 const CIPHERTEXT = /\bv1\.[A-Za-z0-9_-]{10,}/;
 /** Storage keys of identity documents, branding and product media. */
@@ -48,19 +53,11 @@ function normalizeForScan(text: string): string {
   });
 }
 
-function splitDateRanges(text: string): string {
-  return text.replace(DATE_RANGE, (match: string, first: string, offset: number, full: string) => {
+function splitUnlabelledBoundary(text: string, pattern: RegExp): string {
+  return text.replace(pattern, (match: string, head: string, offset: number, full: string) => {
     const prefix = full.slice(0, offset);
     if (/\d[\s()\[\]./\p{Pd}]*$/u.test(prefix) || IDENTIFIER_LABEL.test(prefix)) return match;
-    return `${first} | `;
-  });
-}
-
-function splitDateCounts(text: string): string {
-  return text.replace(DATE_THEN_COUNT, (match: string, date: string, offset: number, full: string) => {
-    const prefix = full.slice(0, offset);
-    if (/\d[\s()\[\]./\p{Pd}]*$/u.test(prefix) || IDENTIFIER_LABEL.test(prefix)) return match;
-    return `${date} | `;
+    return `${head} | `;
   });
 }
 
@@ -91,10 +88,13 @@ export function hasSensitiveIdentifier(text: string): boolean {
   if (CIPHERTEXT.test(text) || STORAGE_KEY.test(text) || CIPHERTEXT.test(normalized) || STORAGE_KEY.test(normalized)) {
     return true;
   }
-  const phoneTarget = splitDateRanges(normalized);
+  const phoneTarget = splitUnlabelledBoundary(normalized, DATE_RANGE);
   if (containsRwandaMobile(text, normalized, phoneTarget)) return true;
-  // Date digits stay intact; only clock times and unlabelled date-plus-count spaces are separated before DIGIT_RUN.
-  const words = splitDateCounts(phoneTarget.replace(CLOCK_TIME, " | "));
+  // Zero digits are deleted: only whitespace between unlabelled dates, clock times and small counts is separated.
+  const words = splitUnlabelledBoundary(
+    splitUnlabelledBoundary(phoneTarget, DATE_THEN_TIME_OR_COUNT),
+    TIME_THEN_DATE,
+  );
   return DIGIT_RUN.test(words);
 }
 
