@@ -1,5 +1,38 @@
 # Test evidence
 
+## Phase 2 Milestone 1 full verification and browser checks — 15 and 16 December 2026
+
+Source: `8409a8bdfcb20177eb684a0469a7f82e560f5906` on `t3/3c2e6746`, plus this commit's browser tests and one test setting (`EMAIL_PROVIDER=fake` in `playwright.config.ts`, so the verification code can be read from `devsim.email_messages`). No product code changed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, 64 image sources, typecheck and lint pass; 876/876 unit tests in 66 files |
+| `npm run build` | 0 | Production build, including `/sell`, `/vendor/**`, `/staff/vendors/**` and the vendor API routes |
+| `npm run test:integration` | 0 | 495 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run audit:optional` | 0 | 0 provider requests, no settings changed |
+| `npm run test:e2e -- tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/csp.spec.ts` | 0 | 10/10 passed |
+| `npm run test:e2e` | **1** | 203 passed, 13 skipped, **1 failed** (`shopper-pwa.spec.ts:717`) |
+| `npm run test:e2e -- tests/e2e/shopper-pwa.spec.ts` | **1** | 14 passed, **1 failed** (`:717` again) |
+
+**The failure.** `shopper-pwa.spec.ts:717` times out waiting for the updated service worker to take control. It is [issue #96](https://github.com/Joshuahobby/BeautyBOX/issues/96): it failed the same way on 15 December on `5f3437b`, before any Milestone 1 code, and passed in GitHub Actions on Linux for PR #97. Milestone 1 changes no service worker file. The test was not changed or skipped. CI has not run on Milestone 1.
+
+**What the new browser tests cover.** An administrator opens applications at 360 px (the seller-products switch stays locked off) and closes them again. At 1280 × 800, 360 × 780 and 320 × 568, a registered business signs up, completes four steps (bank, MTN and Airtel payouts), reloads part-way and resumes, sends the application with the e-mailed code, and Operations opens both documents and approves it. Each audited state has no critical or serious axe violations and, at 360 px and below, no horizontal scroll. The CSP tests allow Turnstile on `/sell` and `/vendor` only. Screenshots of these states were reviewed by eye and showed no clipping.
+
+An earlier run of the new test failed because the test server had e-mail disabled, so no code was sent. `EMAIL_PROVIDER=fake` fixed it.
+
+**Not run, and why:**
+
+- Live Supabase `amr` claims, session revocation by the temporary ban, confirmation and reset e-mails: no hosted project was used.
+- The hosted PDF flattener: none exists yet. The simulated one returns a blank page, so document rendering is unproven.
+- Real Turnstile: no keys. The simulated check passes automatically.
+- Hosted storage, including whether a signed upload URL can overwrite a finished upload: local storage only.
+- Real e-mail delivery.
+- Previous-build compatibility of migration `20261215120000_phase2_m1_vendor_onboarding` (DR-037), and any hosted migration.
+- Physical Android and iPhone, VoiceOver or TalkBack, 200% zoom, keyboard open, safe areas and focus order.
+- Browser tests for the individual-seller path, rejection and resubmission, logo upload, password reset and two-step verification for sellers, and the 409 reload and 422 repair paths.
+- The 13 skipped browser tests (`checkout-bands`, `checkout-payment-isolation` and two `about-story` cases) under the `bands` and `quote-isolation` configurations.
+- The 8 opt-in tests against the pawaPay sandbox (6) and Supabase Storage (2).
+
 ## Phase 2 Milestone 1 vendor identity documents — 15 December 2026
 
 Task 4 began on `4bb5452`. Commits `de7007c` and `84ac1aa` added the pipeline and purge recovery. The retry changes in `3c03ebd` were tested locally on `9fea2be` with concurrent onboarding work in the checkout. Both test connections used `127.0.0.1:55346/beautybox_test`.

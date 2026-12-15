@@ -34,6 +34,55 @@ Use the applicable path above with the matching owner key (`PRODUCTION_OWNER_DAT
     AND (s.id IS NULL OR NOT (s.is_active AND NOT s.is_paused AND s.status = 'APPROVED' AND s.type = 'FIRST_PARTY'));
   ```
 
+### Phase 2 Milestone 1: vendor onboarding (15 December 2026)
+
+M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. No hosted database has been changed for M1.
+
+What it changes:
+
+- adds the job types `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE`;
+- drops the unique indexes `sellers_one_active` and `dispatch_locations_one_active` (one active dispatch location per seller is still enforced);
+- adds four onboarding columns to `commerce.sellers` and `artifact_pages` to `commerce.seller_kyc_documents`;
+- adds format checks for the shop web link, onboarding step, resubmission count, document page count, same-day cutoff and vendor notification state and channel;
+- takes `TRUNCATE` on the marketplace tables away from the runtime role.
+
+Before the hosted apply:
+
+1. Confirm that the M0 migration is applied. PR #97 merged M0 into `main` on 15 December 2026; this record does not confirm the hosted apply or the M0 catalog check. If `20261215000000_phase2_m0_foundation` is still pending, complete Steps 0–2 above first.
+2. Check DR-037 compatibility: run the live build's integration, checkout and PWA checks locally against a database with the M1 migration applied. Read the live build from `X-Beautybox-Revision`. **This has not been run.**
+3. Run these read-only queries on the target database. Both must return no rows, or the migration rolls back:
+
+   ```sql
+   SELECT id, slug FROM commerce.sellers
+   WHERE slug IS NOT NULL AND NOT (char_length(slug) BETWEEN 3 AND 60 AND slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$');
+
+   SELECT version, same_day_cutoff_kigali FROM commerce.settings_versions
+   WHERE same_day_cutoff_kigali !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$';
+   ```
+
+Apply it with the hosted migration runbook above. Run each command read-only first and check that the plan lists only `20261215120000_phase2_m1_vendor_onboarding`; stop on anything else.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Isolated staging (first) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+
+**Rollback.** Leave the schema in place. Earlier builds ignore the new columns. While `vendorSignupEnabled` is off, no second seller and no vendor job is created. After sellers have applied, the two dropped indexes cannot be recreated, and queued `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE` jobs must be drained before returning to a build older than M1.
+
+#### Staging prerequisites for M1
+
+Set these up on isolated staging before anyone tries `/sell` there. None has been provisioned.
+
+1. **Storage buckets (founder).** In the staging Supabase project create two private buckets with no storage policies: `kyc-quarantine` (JPEG, PNG, WebP and PDF, 10 MB) and `kyc-reviewed` (PNG, 10 MB). Keep them separate from `private-media` and `product-photos`. `SUPABASE_KYC_QUARANTINE_BUCKET` and `SUPABASE_KYC_REVIEWED_BUCKET` override the names.
+2. **Turnstile (founder).** Create a widget for the staging hostname. Set `TURNSTILE_PROVIDER=cloudflare`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (read at build time) and `TURNSTILE_SECRET_KEY`.
+3. **PDF flattener (founder to choose and host).** Set `PDF_FLATTENER_PROVIDER=http`, `PDF_FLATTENER_URL` (HTTPS) and `PDF_FLATTENER_SECRET`. The request and response format is in `src/adapters/pdf/http.ts`: it takes a base64 PDF and returns up to 10 PNG pages.
+4. **The env push script does not send these settings yet.** `scripts/ops/vercel-env-push.ts` omits all eight variables in steps 1 to 3, without a warning. Add them in the Vercel project settings, or add them to the script's list first. Without them, staging runs the simulated providers: Turnstile accepts the test token and every PDF becomes a blank page. Production refuses the simulated providers.
+5. **Supabase Auth (founder).** Turn "Confirm email" on. Check the "Confirm signup" and "Reset password" e-mail templates, and add the redirect URLs `https://staging.beautyboxmarket.com/vendor` and `https://staging.beautyboxmarket.com/vendor/reset-password`. Keep TOTP enabled. Configure custom SMTP: the built-in sender is rate-limited and only reaches members of the Supabase team.
+6. **Verification codes and notices.** Set `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, and turn "Customer messages" on in Staff → Settings. With it off, the app says a code was e-mailed but none is sent. Codes leave on the next run of the job scheduler, so staging needs one calling `/api/v1/internal/jobs/run` every minute. Use only addresses the founder controls.
+7. **Open applications** in Staff → Settings only for a rehearsal. `marketplaceEnabled` stays locked off.
+8. **Access wall.** While `SITE_GATE=on`, `/sell`, `/vendor` and `/api/v1/vendor/**` need the pre-launch access code. Opening them to outside sellers is a founder decision.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.
