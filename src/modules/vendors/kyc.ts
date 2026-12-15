@@ -238,18 +238,21 @@ async function settled(storage: KycStorage, doc: SellerKycDocument) {
 }
 
 async function reject(storage: KycStorage, ctx: VendorContext, doc: SellerKycDocument, reason: string, requestId: string | null) {
-  await transaction(async (tx) => {
+  const updated = await transaction(async (tx) => {
     const changed = await tx.sellerKycDocument.updateMany({
       where: { id: doc.id, status: "QUARANTINED" }, data: { status: "REJECTED", rejectionReason: reason },
     });
-    if (changed.count !== 1) return;
+    if (changed.count !== 1) return false;
     await enqueueKycPurge(tx, { docId: doc.id, reason: "REJECTED" });
     await audit(tx, {
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller_kyc_document", entityId: doc.id,
       action: "VENDOR_KYC_REJECTED", after: { reason }, requestId,
     });
+    return true;
   });
   const current = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
+  // If submission retired this file during conversion, fail closed rather than returning SUPERSEDED as success.
+  if (!updated && (current.status === "SUPERSEDED" || current.status === "PURGED")) throw lockedApplication();
   return settled(storage, current);
 }
 

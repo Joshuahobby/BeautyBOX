@@ -904,6 +904,7 @@ describe("sensitive identifiers in staff reasons", () => {
   const unsafe = [
     "0788123456", "123456789", "v1.abcdef123456", "quarantine/01234567-89ab",
     "0788.123.456", "(0788) 123 456", "+250 (788) 123 456", "123.456.789",
+    "0788/123/456", "0788\u2013123\u2013456", "0788\u2011123\u2011456",
   ];
   const staffIdentity = (): StaffIdentity => ({
     staffId: randomUUID(), authUserId: randomUUID(), role: "ADMIN", roleVersion: 1, displayName: "Admin", email: "admin@example.test",
@@ -1127,6 +1128,36 @@ describe("a document that finishes processing after the application was submitte
     expect(kept!.equals(originalBytes!)).toBe(true);
     expect(await sharp(kept!).metadata()).toMatchObject({ format: "png", width: 400, height: 400 });
   });
+
+  it("returns 409 ACTION_NOT_ALLOWED when a delayed invalid PDF finishes after submission retired it", async () => {
+    const vendor = await seedVendor({ status: "DRAFT" });
+    const ctx = await vendorCtx(vendor.authUserId);
+    const docId = await uploadReplacementPdf(ctx);
+    let release!: () => void;
+    let started!: () => void;
+    const hasStarted = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    setAdaptersForTests({
+      authAdmin, turnstile,
+      pdfFlattener: {
+        flattenPdf: async () => {
+          started();
+          await gate;
+          throw new Error("INVALID_PDF");
+        },
+      },
+    });
+    const late = finalizeKycDocument(ctx, docId, null).then(() => null, (error: unknown) => error);
+    await hasStarted;
+
+    expect((await submitVendorOnboarding(ctx, await submitInput(ctx), randomUUID(), submitMeta)).status).toBe("PENDING_APPROVAL");
+    expect((await db().sellerKycDocument.findUniqueOrThrow({ where: { id: docId } })).status).toBe("SUPERSEDED");
+    release();
+
+    expect(await late).toMatchObject({ code: "ACTION_NOT_ALLOWED", httpStatus: 409 });
+    expect((await db().sellerKycDocument.findUniqueOrThrow({ where: { id: docId } })).status).toBe("SUPERSEDED");
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_REJECTED", entityId: docId } })).toBe(0);
+  });
 });
 
 describe("a submission and a two-step reset that overlap", () => {
@@ -1284,6 +1315,53 @@ describe("two-step reset ownership", () => {
     expect(await db().auditEvent.count()).toBe(before.audits);
     expect(await db().vendorNotification.count()).toBe(before.notices);
     expect((await records()).map((record) => record.responseStatus).sort()).toEqual([200, 409]);
+  });
+
+  it("replays cleanly without overwriting when attempt A commits 200 while a takeover awaits the membership lock", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    let finishFirst!: () => void;
+    const stalled = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => stalled);
+    const key = tokenKey();
+
+    // Attempt A reaches provider revocation cleanly while pending in idempotency_records.
+    const first = reset(sellerId, admin, key);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+
+    // Clock advances past PENDING_RESET_WINDOW_MS and a barrier holds seller_memberships FOR UPDATE.
+    advanceSeconds(120);
+    let held!: () => void;
+    let releaseOwner!: () => void;
+    const holding = new Promise<void>((resolve) => { held = resolve; });
+    const ownerGate = new Promise<void>((resolve) => { releaseOwner = resolve; });
+    const barrier = transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM commerce.seller_memberships WHERE seller_id = ${sellerId}::uuid FOR UPDATE`;
+      held();
+      await ownerGate;
+    });
+    await holding;
+
+    // Attempt B reads the expired pending record, then blocks waiting on the owner lock.
+    const waiting = async () => Number((await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n);
+    const takeover = reset(sellerId, admin, key);
+    await vi.waitFor(async () => expect(await waiting()).toBeGreaterThanOrEqual(1), { timeout: 5000 });
+
+    // While B is waiting on seller_memberships, A completes revocation and commits responseStatus = 200.
+    finishFirst();
+    expect((await first).status).toBe(200);
+    expect((await records()).map((record) => record.responseStatus)).toEqual([200]);
+
+    // Release seller_memberships: B's conditional CAS sees the lost race, rolls back retry audit, and replays 200.
+    releaseOwner();
+    await barrier;
+    expect((await takeover).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect((await records()).map((record) => record.responseStatus)).toEqual([200]);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY" } })).toBe(0);
+    expect((await reset(sellerId, admin, key)).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(1);
   });
 });
 
