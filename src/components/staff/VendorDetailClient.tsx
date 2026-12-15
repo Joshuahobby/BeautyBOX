@@ -28,6 +28,9 @@ const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badge
  */
 export function VendorKycDocuments({ sellerId, documents }: { sellerId: string; documents: KycDocument[] }) {
   const [shown, setShown] = useState<Record<string, number | null>>({});
+  // A page that would not load, and how many times the reviewer asked again.
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
+  const [attempts, setAttempts] = useState<Record<string, number>>({});
   if (documents.length === 0) return <p>No documents are ready to review yet.</p>;
   return (
     <ul className={styles.docList}>
@@ -55,13 +58,34 @@ export function VendorKycDocuments({ sellerId, documents }: { sellerId: string; 
                 </Button>
               ))}
             </div>
-            {open ? (
+            {open && failed[`${doc.docId}:${open}`] ? (
+              <Notice
+                tone="danger"
+                role="alert"
+                title={`Page ${open} could not be loaded`}
+                actions={
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setFailed((current) => ({ ...current, [`${doc.docId}:${open}`]: false }));
+                      setAttempts((current) => ({ ...current, [`${doc.docId}:${open}`]: (current[`${doc.docId}:${open}`] ?? 0) + 1 }));
+                    }}
+                  >
+                    Try again
+                  </Button>
+                }
+              >
+                <p>The page may have failed its safety check or the connection dropped. Try again; if it keeps failing, tell an administrator.</p>
+              </Notice>
+            ) : open ? (
               // A reviewed page is a private, authenticated image from the staff API, so next/image does not apply.
               <img
+                key={`${doc.docId}:${open}:${attempts[`${doc.docId}:${open}`] ?? 0}`}
                 className={styles.pageImage}
                 src={`/api/v1/staff/vendors/${sellerId}/kyc/${doc.docId}?page=${open}`}
                 alt={`${DOC_TYPE_LABEL[doc.docType] ?? "Document"}, page ${open} of ${doc.artifactPages}`}
                 decoding="async"
+                onError={() => setFailed((current) => ({ ...current, [`${doc.docId}:${open}`]: true }))}
               />
             ) : null}
           </li>
@@ -93,8 +117,30 @@ export function VendorCommercialDialog({
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  // True while the last attempt's outcome is unknown (network error, gateway page): the entries are
+  // locked and the same request is repeated, so a retry cannot apply a changed or doubled update.
+  const [uncertain, setUncertain] = useState(false);
   // Kept while the last answer is unknown so a retry cannot apply the change twice.
   const intent = useRef<{ key: string; body: Record<string, unknown> } | null>(null);
+
+  /** Starts from what is saved now, so a refresh that changed the shop never leaves old entries behind. */
+  function loadSaved() {
+    setCustom(commissionBpsOverride !== null);
+    setPercent(commissionBpsOverride === null ? "" : String(commissionBpsOverride / 100));
+    setTrusted(trustedAutoPublish);
+    setReason("");
+    setErrors({});
+    setError(null);
+    setConflict(false);
+    intent.current = null;
+  }
+
+  function changeOpen(next: boolean) {
+    if (busy) return;
+    // While an outcome is unconfirmed the locked entries are kept, whatever the saved values are.
+    if (next && !uncertain) loadSaved();
+    setOpen(next);
+  }
 
   function buildBody(): Record<string, unknown> | null {
     const found: Record<string, string> = {};
@@ -121,12 +167,18 @@ export function VendorCommercialDialog({
     try {
       await api(`/staff/vendors/${sellerId}`, { method: "PATCH", body: intent.current.body, idempotencyKey: intent.current.key });
       intent.current = null;
+      setUncertain(false);
       setOpen(false);
       router.refresh();
       announceStaff("Commercial settings saved.");
       window.setTimeout(() => document.getElementById("main")?.focus(), 50);
     } catch (cause) {
-      if (isDefiniteRejection(cause)) intent.current = null;
+      if (isDefiniteRejection(cause)) {
+        intent.current = null;
+        setUncertain(false);
+      } else {
+        setUncertain(true);
+      }
       if (cause instanceof ApiError) {
         setConflict(cause.code === "VERSION_CONFLICT");
         setError(cause.message);
@@ -140,7 +192,7 @@ export function VendorCommercialDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => (busy ? undefined : setOpen(next))}>
+    <Dialog.Root open={open} onOpenChange={changeOpen}>
       <Dialog.Trigger asChild>
         <Button variant="secondary">Change commercial settings</Button>
       </Dialog.Trigger>
@@ -149,6 +201,11 @@ export function VendorCommercialDialog({
         <Dialog.Content className={staff.dialog} aria-describedby="vendor-commercial-summary">
           <Dialog.Title className="section-title">Commercial settings</Dialog.Title>
           <p id="vendor-commercial-summary">Applies to future sales only. Orders already placed keep the rate they had.</p>
+          {uncertain ? (
+            <Notice tone="warning" title="Outcome not confirmed" role="status">
+              <p>Your entries are locked. Choose Save settings again to check whether the change was saved. Nothing is applied twice.</p>
+            </Notice>
+          ) : null}
           {error ? (
             <Notice
               tone="danger"
@@ -161,11 +218,11 @@ export function VendorCommercialDialog({
             <fieldset className={styles.fieldset}>
               <legend>Commission rate</legend>
               <label className={styles.choice}>
-                <input type="radio" name="commission" checked={!custom} onChange={() => setCustom(false)} />
+                <input type="radio" name="commission" checked={!custom} onChange={() => setCustom(false)} disabled={busy || uncertain} />
                 <span>Use the standard rate</span>
               </label>
               <label className={styles.choice}>
-                <input type="radio" name="commission" checked={custom} onChange={() => setCustom(true)} />
+                <input type="radio" name="commission" checked={custom} onChange={() => setCustom(true)} disabled={busy || uncertain} />
                 <span>Set a rate for this shop</span>
               </label>
               {custom ? (
@@ -175,18 +232,19 @@ export function VendorCommercialDialog({
                   inputMode="decimal"
                   value={percent}
                   onChange={(event) => setPercent(event.target.value)}
+                  disabled={busy || uncertain}
                   error={errors.commissionBpsOverride}
                   help="From 0 to 50. For example 12.5."
                 />
               ) : null}
             </fieldset>
             <label className={styles.choice}>
-              <input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} />
+              <input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} disabled={busy || uncertain} />
               <span>Trusted shop: new products go live without a BeautyBOX review</span>
             </label>
-            <TextAreaField id="vendor-commercial-reason" label="Reason" rows={3} value={reason} onChange={(event) => setReason(event.target.value)} error={errors.reason} />
+            <TextAreaField id="vendor-commercial-reason" label="Reason" rows={3} value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy || uncertain} error={errors.reason} />
             <div className={styles.dialogActions}>
-              <Button variant="secondary" onClick={() => setOpen(false)} disabled={busy}>
+              <Button variant="secondary" onClick={() => changeOpen(false)} disabled={busy}>
                 Cancel
               </Button>
               <Button type="submit" busy={busy} busyLabel="Saving" disabled={conflict}>

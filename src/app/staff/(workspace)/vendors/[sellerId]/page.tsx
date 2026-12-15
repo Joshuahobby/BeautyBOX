@@ -43,11 +43,17 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
         <h1 className="page-title">{detail.shopName}</h1>
         <span className={BADGE[SELLER_STATUS_TONE[detail.status] ?? "plain"]}>{SELLER_STATUS_LABEL[detail.status] ?? detail.status}</span>
         {detail.isPaused ? <span className={styles.badgeWarn}>Orders paused</span> : null}
+        {detail.payoutHoldActive ? <span className={styles.badgeWarn}>Payout hold active</span> : null}
       </div>
 
       {detail.reviewNote && (detail.status === "REJECTED" || detail.status === "SUSPENDED") ? (
         <Notice tone="warning" title="Last note sent to the seller">
           <p>{detail.reviewNote}</p>
+        </Notice>
+      ) : null}
+      {detail.payoutHoldActive ? (
+        <Notice tone="warning" title="Payouts to this seller are on hold">
+          <p>No payout is released until the hold is lifted. A two-step verification reset places this hold.</p>
         </Notice>
       ) : null}
       {detail.pauseReason ? (

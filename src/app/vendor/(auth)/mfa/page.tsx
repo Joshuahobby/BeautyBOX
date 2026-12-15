@@ -8,12 +8,14 @@ import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { api, ApiError } from "@/lib/api-client";
 import { vendorAuthClient } from "@/lib/supabase-browser";
+import { decideFromServerStatus, decideFromSession, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
 import styles from "@/components/vendor/Vendor.module.css";
 
 type Stage =
   | { kind: "loading" }
   | { kind: "signedOut" }
   | { kind: "noAccess" }
+  | { kind: "signInAgain" }
   | { kind: "enroll"; factorId: string; qr: string; secret: string }
   | { kind: "verify"; factorId: string }
   | { kind: "error"; message: string };
@@ -22,7 +24,7 @@ type Setup = Stage | { kind: "alreadyVerified" };
 
 const UNAVAILABLE = "Two-step verification is unavailable right now. Try again shortly.";
 
-type MfaStatus = { mfaState: string; sessionVerified: boolean };
+type MfaStatus = MfaServerStatus;
 
 /** What the server already knows about this session. A session that carries both factors is done. */
 async function serverStatus(): Promise<MfaStatus | Stage> {
@@ -40,7 +42,20 @@ async function runSetup(): Promise<Setup> {
   try {
     const status = await serverStatus();
     if ("kind" in status) return status;
-    if (status.sessionVerified) return { kind: "alreadyVerified" };
+    const fromServer = decideFromServerStatus(status);
+    if (fromServer === "done") return { kind: "alreadyVerified" };
+    if (fromServer === "promote") {
+      // Both factors are already on this session: record that before moving on, or /vendor refuses
+      // the seller again and sends them straight back here.
+      try {
+        await api<MfaStatus>("/vendor/mfa", { method: "POST" });
+        return { kind: "alreadyVerified" };
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 401) return { kind: "signedOut" };
+        if (cause instanceof ApiError && cause.status === 403) return { kind: "signInAgain" };
+        throw cause;
+      }
+    }
     const auth = vendorAuthClient().auth;
     const { data: user } = await auth.getUser();
     if (!user.user) return { kind: "signedOut" };
@@ -48,8 +63,10 @@ async function runSetup(): Promise<Setup> {
     const { data: factors, error: listError } = await auth.mfa.listFactors();
     if (listError) throw listError;
     const verified = (factors?.totp as { id: string; status: string }[] | undefined)?.find((f) => f.status === "verified");
-    if (aal?.currentLevel === "aal2" && verified) return { kind: "alreadyVerified" };
-    if (verified) return { kind: "verify", factorId: verified.id };
+    const fromSession = decideFromSession({ level: aal?.currentLevel, hasVerifiedFactor: Boolean(verified) });
+    // The server did not accept this session, so sending it on to /vendor would only loop.
+    if (fromSession === "signInAgain") return { kind: "signInAgain" };
+    if (fromSession === "verify" && verified) return { kind: "verify", factorId: verified.id };
     // Remove abandoned, never-verified enrolments before starting a new one.
     for (const f of (factors?.all ?? []) as { id: string; status: string }[]) {
       if (f.status === "verified") continue;
@@ -87,6 +104,19 @@ export default function VendorMfaPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+
+  async function signOutAndRestart() {
+    setLeaving(true);
+    try {
+      await vendorAuthClient().auth.signOut();
+    } catch {
+      // Nothing to end if the session is already gone; the sign-in page is still the right place.
+    } finally {
+      router.replace("/vendor/sign-in");
+      router.refresh();
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -134,10 +164,24 @@ export default function VendorMfaPage() {
     <VendorAuthFrame title="Two-step verification">
       {stage.kind === "loading" ? <p role="status">Loading</p> : null}
       {stage.kind === "error" ? (
-        <Notice tone="danger" title={stage.message} actions={<Button variant="secondary" onClick={() => window.location.reload()}>Try again</Button>} />
+        <Notice tone="danger" role="alert" title={stage.message} actions={<Button variant="secondary" onClick={() => window.location.reload()}>Try again</Button>} />
       ) : null}
       {stage.kind === "signedOut" ? (
         <Notice title="Sign in first." actions={<Button variant="secondary" onClick={() => router.replace("/vendor/sign-in")}>Go to sign in</Button>} />
+      ) : null}
+      {stage.kind === "signInAgain" ? (
+        <Notice
+          tone="warning"
+          role="alert"
+          title="Sign in again to finish two-step verification"
+          actions={
+            <Button variant="secondary" busy={leaving} busyLabel="Signing out" onClick={() => void signOutAndRestart()}>
+              Sign out and sign in again
+            </Button>
+          }
+        >
+          <p>This sign-in can no longer be used, for example after your two-step verification was reset. Sign in again with your password, then your authenticator code.</p>
+        </Notice>
       ) : null}
       {stage.kind === "noAccess" ? <Notice tone="warning" title="This account does not have seller access." /> : null}
       {stage.kind === "enroll" ? (
@@ -165,7 +209,7 @@ export default function VendorMfaPage() {
           <Button type="submit" full busy={busy} busyLabel="Verifying">
             Verify
           </Button>
-          <p className="label-text lead">Lost your authenticator app? Contact BeautyBOX support and we will reset your two-step verification.</p>
+          <p className={`label-text ${styles.lead}`}>Lost your authenticator app? Contact BeautyBOX support and we will reset your two-step verification.</p>
         </form>
       ) : null}
     </VendorAuthFrame>

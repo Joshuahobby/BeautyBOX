@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   JPEG_QUALITY,
   MAX_EDGE,
@@ -26,6 +26,14 @@ type World = {
 };
 
 let world: World;
+const realCreateObjectURL = URL.createObjectURL;
+const realRevokeObjectURL = URL.revokeObjectURL;
+
+// The suite must not leave a fake URL behind for the next test file that runs in the same worker.
+afterAll(() => {
+  expect(URL.createObjectURL).toBe(realCreateObjectURL);
+  expect(URL.revokeObjectURL).toBe(realRevokeObjectURL);
+});
 
 function fileOf(name: string, type: string, bytes: number) {
   return new File([new Uint8Array(bytes)], name, { type });
@@ -44,19 +52,15 @@ function install() {
     encodedBytes: 1_000,
   };
 
-  vi.stubGlobal(
-    "URL",
-    Object.assign(URL, {
-      createObjectURL: vi.fn((file: File) => {
-        const url = `blob:${file.name}`;
-        world.created.push(url);
-        return url;
-      }),
-      revokeObjectURL: vi.fn((url: string) => {
-        world.revoked.push(url);
-      }),
-    }),
-  );
+  // Spies, not a replaced global: they are put back after every test so no other suite sees them.
+  vi.spyOn(URL, "createObjectURL").mockImplementation((file: Blob | MediaSource) => {
+    const url = `blob:${(file as File).name}`;
+    world.created.push(url);
+    return url;
+  });
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation((url: string) => {
+    world.revoked.push(url);
+  });
 
   class FakeImage {
     onload: (() => void) | null = null;
@@ -123,6 +127,7 @@ function install() {
 
 beforeEach(install);
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -214,6 +219,42 @@ describe("image resizing", () => {
     const result = await prepareUploadFile(fileOf("raw.png", "image/png", 12_000_000));
     expect(result.size).toBe(900_000);
     expect(result.type).toBe("image/jpeg");
+  });
+});
+
+describe("server pixel limits", () => {
+  // The server refuses an edge over 10,000 px or more than 40 million pixels, so a small file that
+  // is huge in pixels must never be uploaded as it is, even when the 1600 px copy is not smaller.
+  it("uses the scaled copy for an over-40-megapixel picture even when it is not smaller than the original", async () => {
+    world.dimensions.set("blob:flat.png", { width: 8000, height: 6000 });
+    world.encodedBytes = 6_000;
+    const original = fileOf("flat.png", "image/png", 5_000);
+    const result = await prepareUploadFile(original);
+    expect(result).not.toBe(original);
+    expect(result.type).toBe("image/jpeg");
+    expect(world.canvases[0]).toMatchObject({ width: 1600, height: 1200 });
+  });
+
+  it("uses the scaled copy when one edge is over 10,000 pixels", async () => {
+    world.dimensions.set("blob:strip.webp", { width: 12_000, height: 100 });
+    world.encodedBytes = 4_000;
+    const original = fileOf("strip.webp", "image/webp", 3_000);
+    const result = await prepareUploadFile(original);
+    expect(result).not.toBe(original);
+    expect(result.name).toBe("strip.jpg");
+  });
+
+  it("still keeps the original when it is within the server limits and the copy is not smaller", async () => {
+    world.dimensions.set("blob:ok.jpg", { width: 10_000, height: 4_000 });
+    world.encodedBytes = 5_000;
+    const original = fileOf("ok.jpg", "image/jpeg", 5_000);
+    expect(await prepareUploadFile(original)).toBe(original);
+  });
+
+  it("rejects a picture that reports no size as unreadable", async () => {
+    world.dimensions.set("blob:blank.png", { width: 0, height: 0 });
+    await expect(prepareUploadFile(fileOf("blank.png", "image/png", 4_000))).rejects.toThrow(/could not be read/i);
+    expect(world.revoked).toEqual(["blob:blank.png"]);
   });
 });
 

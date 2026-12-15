@@ -72,6 +72,20 @@ describe("reset links", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
+  it("lets a caller say who to contact when the update fails for another reason", async () => {
+    const result = await completeStaffPasswordReset(
+      { updateUser: async () => ({ error: { code: "unexpected_failure" } }), signOut: vi.fn() },
+      "another-strong-password",
+      { unavailableMessage: "Password reset is unavailable right now. Try again shortly, or contact BeautyBOX support." },
+    );
+    expect(result).toEqual({ ok: false, message: "Password reset is unavailable right now. Try again shortly, or contact BeautyBOX support." });
+    const staff = await completeStaffPasswordReset(
+      { updateUser: async () => ({ error: { code: "unexpected_failure" } }), signOut: vi.fn() },
+      "another-strong-password",
+    );
+    expect(staff).toMatchObject({ ok: false, message: expect.stringContaining("BeautyBOX administrator") });
+  });
+
   it("reads the post-reset query indicator strictly", () => {
     expect(hasPasswordResetNotice("?reset=1")).toBe(true);
     expect(hasPasswordResetNotice("?reset=0")).toBe(false);

@@ -58,10 +58,12 @@ const RESET_UNAVAILABLE = "Password reset is unavailable right now. Try again sh
 /**
  * Updates the staff password, revokes other sessions and signs out the recovery session
  * locally so the user lands back on /staff/sign-in for fresh password + TOTP sign-in.
+ * A caller that is not the staff page (the seller page) supplies its own "who to contact" wording.
  */
 export async function completeStaffPasswordReset(
   auth: ResetAuthClient,
   password: string,
+  options: { unavailableMessage?: string } = {},
 ): Promise<{ ok: true; redirectTo: string } | { ok: false; message: string }> {
   const { error: updateError } = await auth.updateUser({ password });
   if (updateError) {
@@ -75,7 +77,7 @@ export async function completeStaffPasswordReset(
             ? `Choose a stronger password${reasons?.length ? ` (${reasons.join(", ")})` : ""}.`
             : updateError.code === "insufficient_aal"
               ? "Two-step verification is needed first. Reload this page and enter your authenticator code."
-              : RESET_UNAVAILABLE,
+              : (options.unavailableMessage ?? RESET_UNAVAILABLE),
     };
   }
   // Supabase ends other sessions on a password change; repeating others + ending local

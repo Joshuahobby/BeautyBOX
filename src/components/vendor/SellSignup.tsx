@@ -13,7 +13,7 @@ import styles from "./Vendor.module.css";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Step 0 of /sell: create the seller account. The shop details come after, in four steps. */
-export function SellSignup({ nonce }: { nonce: string | null }) {
+export function SellSignup() {
   const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -77,7 +77,7 @@ export function SellSignup({ nonce }: { nonce: string | null }) {
           <p>We sent a confirmation link to {confirmEmail}. Open it, then sign in to continue your application. Nothing after a few minutes? Check your spam folder.</p>
         </Notice>
         <div>
-          <Link href="/vendor/sign-in">Go to sign in</Link>
+          <Link href="/vendor/sign-in" className={styles.actionLink}>Go to sign in</Link>
         </div>
       </div>
     );
@@ -99,8 +99,8 @@ export function SellSignup({ nonce }: { nonce: string | null }) {
         help="At least 12 characters, with letters and a digit. Do not use your email name."
       />
       <div id="sell-check" tabIndex={-1}>
-        <TurnstileWidget action="vendor_signup" onToken={setToken} nonce={nonce} resetSignal={resetSignal} />
-        {errors.turnstileToken ? <p role="alert">{errors.turnstileToken}</p> : null}
+        <TurnstileWidget action="vendor_signup" onToken={setToken} resetSignal={resetSignal} />
+        {errors.turnstileToken ? <p role="alert" className="label-text u-danger">{errors.turnstileToken}</p> : null}
       </div>
       <Button type="submit" full busy={busy} busyLabel="Creating your account">
         Create account and start

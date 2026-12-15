@@ -286,7 +286,9 @@ const SURFACE_DIRS = [
   path.join(repoRoot, "src", "components", "vendor"),
   path.join(repoRoot, "src", "app", "staff", "(workspace)", "vendors"),
 ];
-const surfaceSources = () => SURFACE_DIRS.flatMap((dir) => walkFiles(dir)).filter(isSource);
+// Single files that belong to these screens although they live next to other staff screens.
+const SURFACE_FILES = [path.join(repoRoot, "src", "components", "staff", "VendorDetailClient.tsx")];
+const surfaceSources = () => [...SURFACE_DIRS.flatMap((dir) => walkFiles(dir)), ...SURFACE_FILES].filter(isSource);
 
 const MOBILE_CSS_FILES = () => [
   path.join(repoRoot, "src", "app", "globals.css"),
@@ -400,11 +402,70 @@ describe("Vendor and staff vendor screens follow the house rules", () => {
     expect(hits).toEqual([]);
   });
 
-  it("injects the Turnstile script with the response nonce and keeps a test-mode fallback", () => {
+  it("injects the Turnstile script with the nonce of the live page and keeps a test-mode fallback", () => {
+    const loader = read("src", "lib", "turnstile-script.ts");
+    expect(loader).toMatch(/\.nonce\s*=/);
+    expect(loader).toContain("script[nonce]");
+    expect(loader).toContain("script.remove()");
     const code = read("src", "components", "vendor", "TurnstileWidget.tsx");
-    expect(code).toMatch(/\.nonce\s*=/);
-    expect(code).toContain("script[nonce]");
     expect(code).toContain("test-pass");
     expect(code).toContain("NEXT_PUBLIC_TURNSTILE_SITE_KEY");
+    expect(code).toContain("loadTurnstileScript");
+    // A phone's card is narrower than the full-width check, so a narrow screen gets the compact one.
+    expect(code).toMatch(/size:\s*window\.matchMedia\("\(max-width: 420px\)"\)\.matches \? "compact" : "flexible"/);
+  });
+
+  it("never copies the per-request script nonce into what the server sends to the browser", () => {
+    // A nonce passed down from the server can be one request older than the page on screen after a
+    // soft navigation, which makes the browser refuse the Turnstile script.
+    const hits: { file: string; problem: string }[] = [];
+    for (const file of surfaceSources().filter((f) => f.endsWith(".tsx"))) {
+      const code = readFileSync(file, "utf8");
+      if (/x-nonce/.test(code)) hits.push({ file: relative(file), problem: "reads x-nonce" });
+      if (/\bnonce\s*=\s*\{/.test(code) || /\bnonce\s*[:?]\s*(?:string|null)/.test(code)) hits.push({ file: relative(file), problem: "passes a nonce" });
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("uses a class that exists wherever the seller screens ask for the muted lead style", () => {
+    const hits: { file: string; text: string }[] = [];
+    for (const file of surfaceSources().filter((f) => f.endsWith(".tsx"))) {
+      for (const match of readFileSync(file, "utf8").matchAll(/className="([^"]*)"/g)) {
+        if (/(?:^|\s)lead(?:\s|$)/.test(match[1]!)) hits.push({ file: relative(file), text: match[0] });
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("lets badges wrap instead of pushing a 320 px screen sideways", () => {
+    for (const file of [path.join("src", "components", "vendor", "Vendor.module.css"), path.join("src", "components", "staff", "Vendors.module.css")]) {
+      const css = read(...file.split(path.sep));
+      const rule = /(?:^|\n)\.badge\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+      expect(rule, `${file} .badge`).not.toMatch(/white-space:\s*nowrap/);
+      expect(rule, `${file} .badge`).toMatch(/max-width:\s*100%/);
+      expect(rule, `${file} .badge`).toMatch(/overflow-wrap:\s*anywhere/);
+    }
+    const vendor = read("src", "components", "vendor", "Vendor.module.css");
+    for (const selector of [".page", ".card", ".fieldset"]) {
+      const rule = new RegExp(`(?:^|\\n)${selector.replace(".", "\\.")}\\s*\\{([^}]*)\\}`).exec(vendor)?.[1] ?? "";
+      expect(rule, `${selector} rule`).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    }
+  });
+
+  it("gives the small actions on the seller screens a 44 px target", () => {
+    const wizard = read("src", "components", "vendor", "SellWizard.tsx");
+    expect(wizard).not.toMatch(/<button\b/);
+    const css = read("src", "components", "vendor", "Vendor.module.css");
+    const link = /(?:^|\n)\.actionLink\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(link).toMatch(/min-height:\s*44px|min-height:\s*var\(--control-min-hit-target\)/);
+  });
+
+  it("shows only safe text from a failed upload and tells a reviewer when a page would not load", () => {
+    const upload = read("src", "lib", "vendor-upload.ts");
+    expect(upload).toMatch(/window\.location\.origin/);
+    const detail = read("src", "components", "staff", "VendorDetailClient.tsx");
+    expect(detail).toContain("onError");
+    const page = read("src", "app", "staff", "(workspace)", "vendors", "[sellerId]", "page.tsx");
+    expect(page).toContain("payoutHoldActive");
   });
 });

@@ -23,6 +23,7 @@ type Stage =
   | { kind: "error"; message: string };
 
 const UNAVAILABLE = "Password reset is unavailable right now. Try again shortly.";
+const UPDATE_UNAVAILABLE = "Password reset is unavailable right now. Try again shortly, or contact BeautyBOX support.";
 
 async function runSetup(href: string): Promise<Stage> {
   const link = readResetLink(href);
@@ -92,14 +93,19 @@ export default function VendorResetPasswordPage() {
     }
     setBusy(true);
     setError(null);
-    const { error: verifyError } = await vendorAuthClient().auth.mfa.challengeAndVerify({ factorId: stage.factorId, code: code.trim() });
-    setBusy(false);
-    if (verifyError) {
-      setError("That code did not work. Check the time on your phone and try the newest code.");
-      return;
+    try {
+      const { error: verifyError } = await vendorAuthClient().auth.mfa.challengeAndVerify({ factorId: stage.factorId, code: code.trim() });
+      if (verifyError) {
+        setError("That code did not work. Check the time on your phone and try the newest code.");
+        return;
+      }
+      setCode("");
+      setStage({ kind: "choose", email: stage.email });
+    } catch {
+      setError(UNAVAILABLE);
+    } finally {
+      setBusy(false);
     }
-    setCode("");
-    setStage({ kind: "choose", email: stage.email });
   }
 
   async function choosePassword(event: React.FormEvent) {
@@ -113,7 +119,7 @@ export default function VendorResetPasswordPage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await completeStaffPasswordReset(vendorAuthClient().auth, password);
+      const result = await completeStaffPasswordReset(vendorAuthClient().auth, password, { unavailableMessage: UPDATE_UNAVAILABLE });
       if (!result.ok) {
         setError(result.message);
         return;
@@ -142,7 +148,7 @@ export default function VendorResetPasswordPage() {
       ) : null}
       {stage.kind === "code" ? (
         <form onSubmit={verifyCode} className={styles.stack} noValidate>
-          <p className="label-text lead">Account: {stage.email}</p>
+          <p className={`label-text ${styles.lead}`}>Account: {stage.email}</p>
           <p>Your account uses two-step verification. Enter the 6-digit code from your authenticator app before choosing a new password.</p>
           <TextField
             id="vendor-reset-code"
@@ -161,7 +167,7 @@ export default function VendorResetPasswordPage() {
       ) : null}
       {stage.kind === "choose" ? (
         <form onSubmit={choosePassword} className={styles.stack} noValidate>
-          <p className="label-text lead">Account: {stage.email}</p>
+          <p className={`label-text ${styles.lead}`}>Account: {stage.email}</p>
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
           <TextField
             id="vendor-new-password"

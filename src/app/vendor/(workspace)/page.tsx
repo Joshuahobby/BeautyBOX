@@ -75,9 +75,9 @@ export default async function VendorOverviewPage() {
                 : "Two-step verification is not set up"}
           </span>
         </p>
-        <p className="lead">Two-step verification protects your payouts with a code from an authenticator app on your phone.</p>
+        <p className={styles.lead}>Two-step verification protects your payouts with a code from an authenticator app on your phone.</p>
         <div>
-          <Link href="/vendor/mfa" className="label-text">
+          <Link href="/vendor/mfa" className={`label-text ${styles.actionLink}`}>
             {mfa.sessionVerified ? "Review two-step verification" : "Set up two-step verification"}
           </Link>
         </div>

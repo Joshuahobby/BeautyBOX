@@ -75,6 +75,7 @@
 
 .item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   padding: var(--space-4);
   background: var(--color-surface);
@@ -156,7 +157,10 @@
   background: var(--color-canvas);
   font-size: var(--type-label-size);
   font-weight: 600;
-  white-space: nowrap;
+  /* Long copy such as "Waiting for BeautyBOX review, orders paused" wraps instead of overflowing. */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .badgeOk {

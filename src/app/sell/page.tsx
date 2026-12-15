@@ -16,7 +16,6 @@ export const dynamic = "force-dynamic";
 
 export default async function SellPage() {
   const requestHeaders = await headers();
-  const nonce = requestHeaders.get("x-nonce");
   const [settings, auth] = await Promise.all([
     currentSettings(),
     // A signed-out visitor is shown the sign-up form here, so this page never redirects.
@@ -37,7 +36,7 @@ export default async function SellPage() {
     const shop = await getVendorOnboarding(auth.vendor);
     body =
       shop.status === "DRAFT" || shop.status === "REJECTED" || shop.status === "PENDING_APPROVAL" ? (
-        <SellWizard initial={shop} agreementVersion={AGREEMENT_VERSION} nonce={nonce} email={auth.vendor.email} />
+        <SellWizard initial={shop} agreementVersion={AGREEMENT_VERSION} email={auth.vendor.email} />
       ) : (
         <div className={styles.stack}>
           <Notice title="You already have a seller account" role="status">
@@ -71,10 +70,7 @@ export default async function SellPage() {
   } else if (settings.vendorSignupEnabled) {
     body = (
       <div className={styles.stack}>
-        <SellSignup nonce={nonce} />
-        <p className="label-text">
-          Already started an application? <Link href="/vendor/sign-in">Sign in</Link>
-        </p>
+        <SellSignup />
       </div>
     );
   } else {

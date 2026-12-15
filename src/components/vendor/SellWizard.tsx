@@ -9,6 +9,18 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
+import {
+  dispatchStepBody,
+  dispatchStepErrors,
+  editingFlags,
+  firstErrorField,
+  logoAlt,
+  normalizeFieldErrors,
+  shopStepBody,
+  shopStepErrors,
+  type Entity,
+  type PayoutMethod,
+} from "@/lib/vendor-onboarding-form";
 import { uploadKycDocument, uploadShopLogo, type KycDocType } from "@/lib/vendor-upload";
 import type { VendorOnboardingState } from "@/modules/vendors/onboarding";
 import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, ENTITY_TYPE_LABEL, KIGALI_SECTORS, missingLabel, MISSING_STEP, PAYOUT_METHOD_LABEL } from "./labels";
@@ -18,11 +30,8 @@ import styles from "./Vendor.module.css";
 
 type Shop = VendorOnboardingState;
 type Step = 1 | 2 | 3 | 4;
-type Entity = "REGISTERED_BUSINESS" | "INDIVIDUAL";
-type PayoutMethod = "MTN_MOMO_RWA" | "AIRTEL_RWA" | "BANK_TRANSFER";
 
 const STEP_NAMES: Record<Step, string> = { 1: "Your shop", 2: "Documents", 3: "Dispatch and payout", 4: "Review and send" };
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const KIGALI_CENTRE = { lat: "-1.9441", lng: "30.0619" };
 const FILE_TYPES = "image/jpeg,image/png,image/webp,application/pdf";
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
@@ -37,17 +46,23 @@ const slugFrom = (name: string) =>
     .slice(0, 60);
 
 type Notice_ = { tone: "success" | "danger" | "warning"; text: string; conflict?: boolean };
+/** What went wrong when the application was sent, and the one thing that fixes it. */
+type SubmitProblem = { kind: "generic" | "coverage" | "conflict"; text: string };
+
+/** Moves the cursor to the first field with a message, once the page has drawn it. */
+function focusFirstError(errors: Record<string, string>) {
+  const first = firstErrorField(errors);
+  if (first) window.setTimeout(() => document.getElementById(`sell-${first}`)?.focus(), 0);
+}
 
 /** The seller application: four steps that save as they go and pick up where the shop left off. */
 export function SellWizard({
   initial,
   agreementVersion,
-  nonce,
   email,
 }: {
   initial: Shop;
   agreementVersion: string;
-  nonce: string | null;
   email: string | null;
 }) {
   const router = useRouter();
@@ -72,6 +87,8 @@ export function SellWizard({
   const [editTin, setEditTin] = useState(!initial.businessTinMasked);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoProgress, setLogoProgress] = useState<string | null>(null);
+  // Changing a file input's key empties it, so a picked file that was uploaded is not shown again.
+  const [logoInputKey, setLogoInputKey] = useState(0);
 
   // Step 2
   const [files, setFiles] = useState<Partial<Record<KycDocType, File>>>({});
@@ -80,6 +97,7 @@ export function SellWizard({
   );
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [docInputKeys, setDocInputKeys] = useState<Partial<Record<KycDocType, number>>>({});
 
   // Step 3
   const [dispatchLabel, setDispatchLabel] = useState(initial.dispatch?.label ?? "My shop");
@@ -97,7 +115,7 @@ export function SellWizard({
   const [token, setToken] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitProblem, setSubmitProblem] = useState<SubmitProblem | null>(null);
   const submitKey = useRef<string | null>(null);
 
   useEffect(() => {
@@ -112,12 +130,10 @@ export function SellWizard({
     if (cause instanceof ApiError) {
       setNotice({ tone: "danger", text: cause.message, conflict: cause.code === "VERSION_CONFLICT" });
       if (cause.fieldErrors.length) {
-        const found: Record<string, string> = {};
-        for (const item of cause.fieldErrors) {
-          found[item.field] = item.message;
-          found[item.field.split(".")[0]!] ??= item.message;
-        }
+        // Nested names ("payout.destination") are matched to the input they belong to.
+        const found = normalizeFieldErrors(cause.fieldErrors);
         setErrors(found);
+        focusFirstError(found);
       }
     } else if (cause instanceof UploadFileError) {
       setNotice({ tone: "danger", text: cause.message });
@@ -128,6 +144,17 @@ export function SellWizard({
 
   async function reloadShop() {
     setShop(await api<Shop>("/vendor/onboarding"));
+  }
+
+  /** Looks at the saved application again, for example after another screen changed it. */
+  async function refreshShop() {
+    try {
+      await reloadShop();
+      setSubmitProblem(null);
+      setNotice({ tone: "success", text: "Your application is up to date." });
+    } catch (cause) {
+      fail(cause);
+    }
   }
 
   /** Saves part of the application. The shop's current version travels with it so two screens cannot overwrite each other. */
@@ -149,43 +176,32 @@ export function SellWizard({
   function go(next: Step) {
     setNotice(null);
     setErrors({});
+    setSubmitProblem(null);
     setStep(next);
   }
 
   // ---- Step 1 ----
 
+  // A detail that is not saved yet is always open for typing, so a seller can never be left without
+  // a field for it (for example the TIN after switching from Individual to Registered business).
+  const editing = editingFlags(shop, { phone: editPhone, tin: editTin, payout: editPayout });
+
   async function saveShop(event: React.FormEvent) {
     event.preventDefault();
-    const found: Record<string, string> = {};
-    if (shopName.trim().length < 2) found.shopName = "Enter your shop name.";
-    if (slug.length < 3 || !SLUG.test(slug)) found.slug = "Use 3 or more lowercase letters, digits or single dashes, for example glow-by-amina.";
-    if (!neighborhood) found.neighborhood = "Choose the area of Kigali your shop is in.";
-    if (!entityType) found.entityType = "Choose the type of seller.";
-    if (editPhone && !phone.trim()) found.contactPhone = "Enter a phone number customers and BeautyBOX can reach.";
-    if (entityType === "REGISTERED_BUSINESS" && editTin && !/^\d{9}$/.test(tin.replace(/\s+/g, ""))) found.businessTin = "Enter the 9-digit TIN from your tax certificate.";
-    if (bio.length > 600) found.bio = "Keep this under 600 characters.";
+    const input = { shopName, slug, bio, neighborhood, entityType, phone, tin };
+    const found = shopStepErrors(input, editing);
     setErrors(found);
-    const first = Object.keys(found)[0];
-    if (first) {
-      document.getElementById(`sell-${first}`)?.focus();
+    if (Object.keys(found).length) {
+      focusFirstError(found);
       return;
     }
-    const body: Record<string, unknown> = {
-      onboardingStep: 2,
-      shopName: shopName.trim(),
-      slug,
-      bio: bio.trim() || null,
-      neighborhood,
-      entityType,
-    };
-    if (editPhone) body.contactPhone = phone.trim();
-    if (entityType === "REGISTERED_BUSINESS" && editTin) body.businessTin = tin.replace(/\s+/g, "");
-    if (entityType === "INDIVIDUAL" && shop.businessTinMasked) body.businessTin = null;
+    const body = shopStepBody(input, editing, { hasSavedTin: Boolean(shop.businessTinMasked) });
     if (await persist(body)) {
       setPhone("");
       setTin("");
-      setEditPhone(false);
-      setEditTin(false);
+      // Only what was just saved goes back to its masked form.
+      if ("contactPhone" in body) setEditPhone(false);
+      if (typeof body.businessTin === "string") setEditTin(false);
       go(2);
     }
   }
@@ -197,13 +213,14 @@ export function SellWizard({
     try {
       const [prepared] = await prepareUploadFiles([logoFile], (n, m) => setLogoProgress(`Preparing ${n} / ${m}`), { allowPdf: false });
       setLogoProgress("Uploading 1 / 1");
-      const result = await uploadShopLogo(prepared!, `${shopName.trim() || "Shop"} logo`);
+      const result = await uploadShopLogo(prepared!, logoAlt(shopName));
       if (result.rejectReason) {
         setNotice({ tone: "danger", text: result.rejectReason });
         return;
       }
       if (await persist({ onboardingStep: 1, logoUploadId: result.uploadId })) {
         setLogoFile(null);
+        setLogoInputKey((value) => value + 1);
         setNotice({ tone: "success", text: "Logo saved." });
       }
     } catch (cause) {
@@ -249,6 +266,8 @@ export function SellWizard({
           delete next[slot];
           return next;
         });
+        // Empty that slot's file box, so an uploaded file's name is not left showing.
+        setDocInputKeys((current) => ({ ...current, [slot]: (current[slot] ?? 0) + 1 }));
       }
       await reloadShop();
       setNotice({ tone: "success", text: prepared.length === 1 ? "Document uploaded." : "Documents uploaded." });
@@ -288,45 +307,40 @@ export function SellWizard({
 
   async function saveDispatchAndPayout(event: React.FormEvent) {
     event.preventDefault();
-    const found: Record<string, string> = {};
-    const latitude = Number(lat);
-    const longitude = Number(lng);
-    if (dispatchLabel.trim().length < 2) found.label = "Name this place, for example your shop or stockroom.";
-    if (dispatchAddress.trim().length < 5) found.addressText = "Enter the street or landmark riders should go to.";
-    if (!lat.trim() || !Number.isFinite(latitude) || latitude < -2.9 || latitude > -1.0) found.lat = "Enter a latitude inside Rwanda, for example -1.9441.";
-    if (!lng.trim() || !Number.isFinite(longitude) || longitude < 28.8 || longitude > 31.0) found.lng = "Enter a longitude inside Rwanda, for example 30.0619.";
-    if (editPayout) {
-      if (!destination.trim()) found.destination = method === "BANK_TRANSFER" ? "Enter the bank account number." : "Enter the Mobile Money number.";
-      if (holder.trim().length < 2) found.accountHolderName = "Enter the name on the account.";
-    }
+    const input = { label: dispatchLabel, addressText: dispatchAddress, lat, lng, method, destination, holder };
+    const found = dispatchStepErrors(input, editing.payout);
     setErrors(found);
-    const first = Object.keys(found)[0];
-    if (first) {
-      document.getElementById(`sell-${first}`)?.focus();
+    if (Object.keys(found).length) {
+      focusFirstError(found);
       return;
     }
-    const body: Record<string, unknown> = {
-      onboardingStep: 4,
-      dispatch: { label: dispatchLabel.trim(), addressText: dispatchAddress.trim(), lat: latitude, lng: longitude },
-    };
-    if (editPayout) body.payout = { method, destination: destination.trim(), accountHolderName: holder.trim() };
-    if (await persist(body)) {
+    if (await persist(dispatchStepBody(input, editing.payout))) {
       setDestination("");
-      setEditPayout(false);
+      if (editing.payout) setEditPayout(false);
       go(4);
     }
   }
 
   // ---- Step 4 ----
 
+  function showSubmitProblem(problem: SubmitProblem) {
+    setSubmitProblem(problem);
+    window.setTimeout(() => document.getElementById("sell-submit-problem")?.focus(), 0);
+  }
+
+  /**
+   * Sends the application with the e-mailed code. A wrong or used-up code is thrown back so the window
+   * shows it next to the field and keeps the code that was sent; every other outcome closes the window
+   * and is explained on the page, with the one thing that fixes it.
+   */
   async function sendApplication(proof: { challengeId: string; otp: string }) {
     if (!token) {
       setDialogOpen(false);
-      setSubmitError("Complete the security check, then choose Send application.");
+      showSubmitProblem({ kind: "generic", text: "Complete the security check, then choose Send application." });
       return;
     }
     submitKey.current ??= newIdempotencyKey();
-    setSubmitError(null);
+    setSubmitProblem(null);
     try {
       const next = await api<Shop>("/vendor/onboarding/submit", {
         method: "POST",
@@ -345,16 +359,25 @@ export function SellWizard({
       setDialogOpen(false);
       router.refresh();
     } catch (cause) {
-      // The code and the security check are single-use, so every new attempt is a new request.
+      // The security check is single-use and the code cannot be sent twice with one key, so every new attempt is a new request.
       submitKey.current = null;
       setToken(null);
       setResetSignal((value) => value + 1);
+      const code = cause instanceof ApiError ? cause.code : null;
+      // If the answer was lost on the way, or the missing parts changed, the saved application may differ: look again.
+      if (!isDefiniteRejection(cause) || code === "VALIDATION_ERROR") await reloadShop().catch(() => undefined);
+      if (cause instanceof ApiError && cause.status === 401) throw cause;
       setDialogOpen(false);
-      // If the answer was lost on the way, the application may have been received: look again.
-      if (!isDefiniteRejection(cause)) await reloadShop().catch(() => undefined);
-      setSubmitError(
-        `${cause instanceof ApiError ? cause.message : "Something went wrong."} Complete the security check again, then choose Send application.`,
-      );
+      if (code === "OUTSIDE_COVERAGE") {
+        showSubmitProblem({ kind: "coverage", text: "Your dispatch pin is outside our delivery area. Move the pin in step 3, then send your application again." });
+      } else if (code === "VERSION_CONFLICT") {
+        showSubmitProblem({ kind: "conflict", text: "Your application changed on another screen. Reload it to see the latest, then send it again." });
+      } else {
+        showSubmitProblem({
+          kind: "generic",
+          text: `${cause instanceof ApiError ? cause.message : "Something went wrong."} Complete the security check again, then choose Send application.`,
+        });
+      }
     }
   }
 
@@ -433,7 +456,14 @@ export function SellWizard({
           <TextAreaField id="sell-bio" label="About your shop" optional rows={3} value={bio} onChange={(e) => setBio(e.target.value)} error={errors.bio} help="A sentence or two for customers. Up to 600 characters." />
           <div className={styles.field}>
             <label htmlFor="sell-neighborhood" className="label-text u-w-500">Area of Kigali</label>
-            <select id="sell-neighborhood" className={styles.select} value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} aria-invalid={errors.neighborhood ? true : undefined}>
+            <select
+              id="sell-neighborhood"
+              className={styles.select}
+              value={neighborhood}
+              onChange={(e) => setNeighborhood(e.target.value)}
+              aria-invalid={errors.neighborhood ? true : undefined}
+              aria-describedby={errors.neighborhood ? "sell-neighborhood-error" : undefined}
+            >
               <option value="">Choose an area</option>
               {neighborhood && !(KIGALI_SECTORS as readonly string[]).includes(neighborhood) ? <option value={neighborhood}>{neighborhood}</option> : null}
               {KIGALI_SECTORS.map((sector) => (
@@ -442,7 +472,7 @@ export function SellWizard({
                 </option>
               ))}
             </select>
-            {errors.neighborhood ? <p role="alert" className="label-text u-danger">{errors.neighborhood}</p> : null}
+            {errors.neighborhood ? <p id="sell-neighborhood-error" role="alert" className="label-text u-danger">{errors.neighborhood}</p> : null}
           </div>
           <fieldset className={styles.fieldset}>
             <legend className={styles.legend}>Type of seller</legend>
@@ -452,13 +482,13 @@ export function SellWizard({
                 <span>
                   <strong>{ENTITY_TYPE_LABEL[value]}</strong>
                   <br />
-                  <span className="lead">{value === "REGISTERED_BUSINESS" ? "A company or business registered with RDB." : "You sell as yourself with your national ID or passport."}</span>
+                  <span className={styles.lead}>{value === "REGISTERED_BUSINESS" ? "A company or business registered with RDB." : "You sell as yourself with your national ID or passport."}</span>
                 </span>
               </label>
             ))}
             {errors.entityType ? <p role="alert" className="label-text u-danger">{errors.entityType}</p> : null}
           </fieldset>
-          {shop.contactPhoneMasked && !editPhone ? (
+          {shop.contactPhoneMasked && !editing.phone ? (
             <div className={styles.row}>
               <p>
                 Contact phone: <strong>{shop.contactPhoneMasked}</strong>
@@ -471,7 +501,7 @@ export function SellWizard({
             <TextField id="sell-contactPhone" label="Contact phone" type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={errors.contactPhone} help="A Rwanda mobile number, for example 0788 123 456." />
           )}
           {entityType === "REGISTERED_BUSINESS" ? (
-            shop.businessTinMasked && !editTin ? (
+            shop.businessTinMasked && !editing.tin ? (
               <div className={styles.row}>
                 <p>
                   Business TIN: <strong>{shop.businessTinMasked}</strong>
@@ -487,9 +517,10 @@ export function SellWizard({
 
           <fieldset className={styles.fieldset}>
             <legend className={styles.legend}>Shop logo (optional)</legend>
-            <p className="lead">A square picture works best. JPEG, PNG or WebP.</p>
+            <p className={styles.lead}>A square picture works best. JPEG, PNG or WebP.</p>
             {shop.logoUploadId ? <span className={styles.badgeOk}>Logo saved</span> : null}
             <input
+              key={logoInputKey}
               id="sell-logo"
               className={styles.fileInput}
               type="file"
@@ -528,7 +559,7 @@ export function SellWizard({
             </Notice>
           ) : (
             <>
-              <p className="lead">
+              <p className={styles.lead}>
                 {shop.entityType === "REGISTERED_BUSINESS"
                   ? "Upload your business registration certificate and your tax (TIN) certificate."
                   : "Upload a National ID or a passport."}{" "}
@@ -555,8 +586,9 @@ export function SellWizard({
                         {doc ? <span className={BADGE[DOC_STATUS_TONE[doc.status] ?? "plain"]}>{DOC_STATUS_LABEL[doc.status] ?? doc.status}</span> : <span className={styles.badge}>Not uploaded</span>}
                       </div>
                       {doc?.rejectionReason ? <Notice tone="danger" title="This document was not accepted"><p>{doc.rejectionReason}</p><p>Choose a clearer file and upload it again.</p></Notice> : null}
-                      {doc?.artifactPages ? <p className="lead">{doc.artifactPages === 1 ? "1 page" : `${doc.artifactPages} pages`} stored</p> : null}
+                      {doc?.artifactPages ? <p className={styles.lead}>{doc.artifactPages === 1 ? "1 page" : `${doc.artifactPages} pages`} stored</p> : null}
                       <input
+                        key={`${slot}-${docInputKeys[slot] ?? 0}`}
                         id={`sell-doc-${slot}`}
                         className={styles.fileInput}
                         type="file"
@@ -604,7 +636,7 @@ export function SellWizard({
         <form className={styles.stack} onSubmit={saveDispatchAndPayout} noValidate aria-label="Dispatch and payout">
           <fieldset className={styles.fieldset}>
             <legend className={styles.legend}>Where we collect your orders</legend>
-            <p className="lead">Riders collect your orders here and deliver across Kigali. Put the pin exactly where the parcel is handed over.</p>
+            <p className={styles.lead}>Riders collect your orders here and deliver across Kigali. Put the pin exactly where the parcel is handed over.</p>
             <TextField id="sell-label" label="Name of this place" value={dispatchLabel} onChange={(e) => setDispatchLabel(e.target.value)} error={errors.label} />
             <TextField id="sell-addressText" label="Street or landmark" autoComplete="street-address" value={dispatchAddress} onChange={(e) => setDispatchAddress(e.target.value)} error={errors.addressText} />
             <div className={styles.twoUp}>
@@ -621,7 +653,7 @@ export function SellWizard({
 
           <fieldset className={styles.fieldset}>
             <legend className={styles.legend}>How we pay you</legend>
-            {shop.payout && !editPayout ? (
+            {shop.payout && !editing.payout ? (
               <div className={styles.stack}>
                 <p>
                   <strong>{PAYOUT_METHOD_LABEL[shop.payout.method]}</strong> to {shop.payout.destinationMasked}, in the name of {shop.payout.accountHolderName}.
@@ -681,9 +713,9 @@ export function SellWizard({
                     {MISSING_STEP[key] && MISSING_STEP[key] !== 4 ? (
                       <>
                         {" "}
-                        <button type="button" className="label-text" onClick={() => go(MISSING_STEP[key] as Step)}>
+                        <Button variant="quiet" onClick={() => go(MISSING_STEP[key] as Step)}>
                           Fix in step {MISSING_STEP[key]}
-                        </button>
+                        </Button>
                       </>
                     ) : null}
                   </li>
@@ -710,9 +742,28 @@ export function SellWizard({
             <span>I have read and I accept the BeautyBOX Seller Agreement (version {agreementVersion}).</span>
           </label>
 
-          <TurnstileWidget action="vendor_onboarding" onToken={setToken} nonce={nonce} resetSignal={resetSignal} />
+          <TurnstileWidget action="vendor_onboarding" onToken={setToken} resetSignal={resetSignal} />
 
-          {submitError ? <Notice tone="danger" role="alert" title={submitError} /> : null}
+          {submitProblem ? (
+            <Notice
+              tone="danger"
+              role="alert"
+              id="sell-submit-problem"
+              tabIndex={-1}
+              title={submitProblem.text}
+              actions={
+                submitProblem.kind === "coverage" ? (
+                  <Button variant="secondary" onClick={() => go(3)}>
+                    Edit dispatch pin in step 3
+                  </Button>
+                ) : submitProblem.kind === "conflict" ? (
+                  <Button variant="secondary" onClick={() => void refreshShop()}>
+                    Reload application
+                  </Button>
+                ) : null
+              }
+            />
+          ) : null}
 
           <div className={styles.actions}>
             <Button variant="secondary" onClick={() => go(3)}>
@@ -720,7 +771,7 @@ export function SellWizard({
             </Button>
             <Button
               onClick={() => {
-                setSubmitError(null);
+                setSubmitProblem(null);
                 setDialogOpen(true);
               }}
               disabled={gaps.length > 0 || !agreed || !token}
@@ -729,7 +780,7 @@ export function SellWizard({
             </Button>
           </div>
           {gaps.length === 0 && (!agreed || !token) ? (
-            <p className="label-text lead" role="status">
+            <p className={`label-text ${styles.lead}`} role="status">
               {!agreed ? "Accept the seller agreement" : "Complete the security check"} to send your application.
             </p>
           ) : null}
@@ -739,7 +790,7 @@ export function SellWizard({
         </div>
       ) : null}
 
-      <StepUpDialog open={dialogOpen} onOpenChange={setDialogOpen} email={email} onConfirm={sendApplication} />
+      <StepUpDialog open={dialogOpen} onOpenChange={setDialogOpen} email={email} version={shop.version} checkReady={Boolean(token)} onConfirm={sendApplication} />
     </div>
   );
 }

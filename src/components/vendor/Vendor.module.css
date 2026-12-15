@@ -5,6 +5,7 @@
 .page {
   min-height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   justify-items: center;
   gap: var(--space-5);
@@ -22,6 +23,7 @@
   max-width: 440px;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   padding: var(--space-6) var(--space-5);
   background: var(--color-surface);
@@ -52,6 +54,16 @@
 
 .lead {
   color: var(--color-muted);
+}
+
+/* A link or text button that stands on its own line: a 44 px target, with room to tap. */
+.actionLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  font-weight: 600;
+  text-underline-offset: 3px;
 }
 
 .stack {
@@ -93,6 +105,7 @@
 
 .fieldset {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
   margin: 0;
@@ -272,7 +285,11 @@
   background: var(--color-canvas);
   font-size: var(--type-label-size);
   font-weight: 600;
-  white-space: nowrap;
+  /* A long status ("Two-step verification is not set up") wraps inside its container instead of
+     pushing a 320 px screen sideways. */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .badgeOk {

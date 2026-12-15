@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { loadTurnstileScript } from "@/lib/turnstile-script";
 import styles from "./Vendor.module.css";
 
 // The "are you a person?" check that guards vendor sign-up and the application's submission.
 //
 // Real mode (NEXT_PUBLIC_TURNSTILE_SITE_KEY is set): loads Cloudflare's script and shows its
 // challenge. The page's Content-Security-Policy uses 'strict-dynamic', which makes browsers
-// ignore the host allow-list and trust only scripts that carry this response's nonce, so the
-// injected <script> takes that nonce (passed from the server, or read from a script the
-// framework already placed on the page).
+// ignore the host allow-list and trust only scripts that carry the nonce of the page on screen, so
+// the injected <script> takes the nonce of a script the framework already placed on the page (see
+// lib/turnstile-script). The nonce is never passed down from the server: after a soft navigation it
+// could be one request newer than the page, and the browser would refuse the script.
 //
 // Test mode (no site key, local development and automated tests): no network call is made. The
 // check completes by itself with the fixed token the fake verifier accepts, and the buttons let
@@ -18,44 +20,9 @@ import styles from "./Vendor.module.css";
 
 export type TurnstileAction = "vendor_signup" | "vendor_onboarding";
 
-type TurnstileApi = {
-  render: (container: HTMLElement, options: Record<string, unknown>) => string;
-  reset: (widgetId?: string) => void;
-  remove: (widgetId?: string) => void;
-};
-
-declare global {
-  interface Window {
-    turnstile?: TurnstileApi;
-  }
-}
-
-const SCRIPT_URL = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 const TEST_TOKEN = "test-pass";
 
 type Status = "loading" | "ready" | "done" | "expired" | "error";
-
-let scriptPromise: Promise<TurnstileApi> | null = null;
-
-function loadScript(nonce: string | null): Promise<TurnstileApi> {
-  if (window.turnstile) return Promise.resolve(window.turnstile);
-  scriptPromise ??= new Promise<TurnstileApi>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = SCRIPT_URL;
-    script.async = true;
-    script.defer = true;
-    const activeNonce = nonce || document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce || "";
-    if (activeNonce) script.nonce = activeNonce;
-    script.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile missing")));
-    script.onerror = () => reject(new Error("turnstile blocked"));
-    document.head.appendChild(script);
-  }).catch((error) => {
-    // Let the next attempt inject the script again.
-    scriptPromise = null;
-    throw error;
-  });
-  return scriptPromise;
-}
 
 const MESSAGE: Record<Status, string> = {
   loading: "Loading the security check…",
@@ -68,20 +35,17 @@ const MESSAGE: Record<Status, string> = {
 export function TurnstileWidget({
   action,
   onToken,
-  nonce = null,
   resetSignal = 0,
 }: {
   action: TurnstileAction;
   /** Called with the one-use token, or null when it is used up, expires or fails. */
   onToken: (token: string | null) => void;
-  /** The response's script nonce, from the x-nonce header on the server. */
-  nonce?: string | null;
   /** Change this number to throw away a used token and show a fresh check. */
   resetSignal?: number;
 }) {
   const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
   return siteKey ? (
-    <CloudflareCheck siteKey={siteKey} action={action} onToken={onToken} nonce={nonce} resetSignal={resetSignal} />
+    <CloudflareCheck siteKey={siteKey} action={action} onToken={onToken} resetSignal={resetSignal} />
   ) : (
     <TestCheck onToken={onToken} resetSignal={resetSignal} />
   );
@@ -148,13 +112,11 @@ function CloudflareCheck({
   siteKey,
   action,
   onToken,
-  nonce,
   resetSignal,
 }: {
   siteKey: string;
   action: TurnstileAction;
   onToken: (token: string | null) => void;
-  nonce: string | null;
   resetSignal: number;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -170,13 +132,16 @@ function CloudflareCheck({
     let active = true;
     const target = container.current;
     if (!target) return;
-    loadScript(nonce)
+    loadTurnstileScript()
       .then((turnstile) => {
         if (!active || !container.current) return;
         if (widgetId.current) turnstile.remove(widgetId.current);
         widgetId.current = turnstile.render(container.current, {
           sitekey: siteKey,
           action,
+          // The full-width check needs about 300 px; on a phone the card leaves less than that, so a
+          // narrow screen gets the compact check, which fits 320 px.
+          size: window.matchMedia("(max-width: 420px)").matches ? "compact" : "flexible",
           callback: (token: string) => {
             setStatus("done");
             report.current(token);
@@ -206,7 +171,7 @@ function CloudflareCheck({
       if (widgetId.current && window.turnstile) window.turnstile.remove(widgetId.current);
       widgetId.current = null;
     };
-  }, [siteKey, action, nonce, attempt]);
+  }, [siteKey, action, attempt]);
 
   // A used token is thrown away and a fresh check shown.
   useEffect(() => {

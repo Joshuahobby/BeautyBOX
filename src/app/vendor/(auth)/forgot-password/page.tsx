@@ -64,7 +64,7 @@ export default function VendorForgotPasswordPage() {
           </Notice>
         ) : (
           <>
-            <p className="lead">Enter the email address of your seller account. We will email you a link to choose a new password.</p>
+            <p className={styles.lead}>Enter the email address of your seller account. We will email you a link to choose a new password.</p>
             {error ? <Notice tone="danger" title={error} role="alert" /> : null}
             <TextField id="vendor-reset-email" label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
             <Button type="submit" full busy={busy} busyLabel="Sending">

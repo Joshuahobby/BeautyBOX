@@ -20,8 +20,11 @@ async function putBytes(uploadUrl: string, file: File): Promise<void> {
     throw new ApiError(0, "NETWORK", "The file could not be uploaded. Check your connection and try again.");
   }
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
-    throw new ApiError(response.status, body.code ?? "INTERNAL_ERROR", body.message ?? "The file could not be uploaded.");
+    // Only our own server's wording is shown. A storage provider's error text, from another address,
+    // is never put in front of a seller.
+    const ours = new URL(uploadUrl, window.location.origin).origin === window.location.origin;
+    const body = ours ? ((await response.json().catch(() => ({}))) as { code?: string; message?: string }) : {};
+    throw new ApiError(response.status, body.code ?? "INTERNAL_ERROR", body.message ?? "The file could not be uploaded. Try again.");
   }
 }
 

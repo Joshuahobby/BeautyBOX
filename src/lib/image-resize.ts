@@ -8,6 +8,9 @@
 export const MAX_EDGE = 1600;
 export const JPEG_QUALITY = 0.86;
 export const MAX_UPLOAD_BYTES = 10_000_000;
+// What the server accepts for a picture it decodes (the same limits as media and KYC uploads).
+export const MAX_SOURCE_EDGE = 10_000;
+export const MAX_SOURCE_PIXELS = 40_000_000;
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 const TOO_LARGE = "Files must be 10 MB or smaller.";
@@ -31,7 +34,14 @@ function decode(file: File): Promise<{ width: number; height: number; source: HT
   const objectUrl = URL.createObjectURL(file);
   return new Promise<{ width: number; height: number; source: HTMLImageElement }>((resolve, reject) => {
     const image = new Image();
-    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight, source: image });
+    image.onload = () => {
+      // A picture that reports no size cannot be prepared safely.
+      if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+        reject(new UploadFileError("This picture could not be read. Choose another file."));
+        return;
+      }
+      resolve({ width: image.naturalWidth, height: image.naturalHeight, source: image });
+    };
     image.onerror = () => reject(new UploadFileError("This picture could not be read. Choose another file."));
     image.src = objectUrl;
   }).finally(() => {
@@ -50,12 +60,17 @@ function encode(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+const withinServerLimits = (width: number, height: number) =>
+  width <= MAX_SOURCE_EDGE && height <= MAX_SOURCE_EDGE && width * height <= MAX_SOURCE_PIXELS;
+
 const jpegName = (name: string) => `${name.replace(/\.[^./\\]+$/, "") || "photo"}.jpg`;
 
 /**
  * Returns the file to upload: a PDF as it is (PDFs are never decoded here), a picture within
  * 1600 pixels and 10 MB as it is, and any other picture scaled so its longest edge is 1600
- * pixels and saved as a JPEG. The original is kept when the new copy would not be smaller.
+ * pixels and saved as a JPEG. The original is kept when the new copy would not be smaller, but only
+ * if the original is also within the pixel limits the server enforces: a small file that is huge
+ * in pixels would be refused there, so the scaled copy is used instead.
  */
 export async function prepareUploadFile(file: File, options: PrepareOptions = {}): Promise<File> {
   const allowPdf = options.allowPdf !== false;
@@ -83,7 +98,7 @@ export async function prepareUploadFile(file: File, options: PrepareOptions = {}
   context.drawImage(source, 0, 0, canvas.width, canvas.height);
   const blob = await encode(canvas);
 
-  if (blob.size >= file.size && file.size <= MAX_UPLOAD_BYTES) return file;
+  if (blob.size >= file.size && file.size <= MAX_UPLOAD_BYTES && withinServerLimits(width, height)) return file;
   if (blob.size > MAX_UPLOAD_BYTES) throw new UploadFileError(TOO_LARGE);
   return new File([blob], jpegName(file.name), { type: "image/jpeg", lastModified: Date.now() });
 }

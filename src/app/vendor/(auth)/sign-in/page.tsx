@@ -63,7 +63,7 @@ export default function VendorSignInPage() {
   return (
     <VendorAuthFrame title="Seller sign in">
       <form className={styles.stack} onSubmit={submit} noValidate>
-        <p className="lead">Sign in to continue your shop application or manage your shop.</p>
+        <p className={styles.lead}>Sign in to continue your shop application or manage your shop.</p>
         {resetDone ? <Notice tone="success" title={PASSWORD_RESET_NOTICE} role="status" /> : null}
         {error ? <Notice tone="danger" title={error} role="alert" /> : null}
         <TextField id="vendor-email" label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
