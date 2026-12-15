@@ -51,17 +51,17 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
   - Never put a secret in Git, chat, logs, PR text or commit messages.
   - To check that a key is present, test its pattern; never print it.
   - The founder creates and pastes keys themselves.
-- **Phase 2 deployment targets (DR-153, planned for M0 Task 2).** After the split, `main` uses `.env.prod.local` for `PRODUCTION` with `npm run prod:migrate` and `npm run prod:env-push`. The `staging` branch uses `.env.staging.local` for isolated `STAGING` with `npm run staging:migrate` and `npm run staging:env-push`. Use `.env.prod.local` to avoid Next.js auto-loading `.env.production.local` ahead of `.env.local` during local production builds and Playwright tests. Never store live credentials in an auto-loaded file. Verify the profile and database before using these scripts.
+- **Phase 2 deployment targets (DR-153, M0 Task 2).** After the split, `main` uses `.env.prod.local` for `PRODUCTION` with `npm run prod:migrate` and `npm run prod:env-push -- --confirm PRODUCTION`. The `staging` branch uses `.env.staging.local` for isolated `STAGING` with `npm run staging:migrate` and `npm run staging:env-push -- --target production --confirm STAGING`. Use `.env.prod.local` to avoid Next.js auto-loading `.env.production.local` ahead of `.env.local` during local production builds and Playwright tests. Never store live credentials in an auto-loaded file. Verify the profile and database before using these scripts.
 - **Until the split is verified, treat the existing staging target as live.** Merging to `main` deploys to the Vercel production target, including `staging.beautyboxmarket.com`.
-  - The hosted database serves the live shop (deployment profile `PRODUCTION`; `.env.staging.local` says `APP_ENV=production`). Apply a branch's new migration to it **before** merging, with `npm run hosted:migrate` (DR-114):
-    - first run it without options: read-only, it checks every applied migration against this checkout and lists what is pending;
-    - then `npm run hosted:migrate -- --apply --confirm PRODUCTION`. Each migration runs in its own transaction with short lock and statement timeouts; a failure rolls it back and stops.
+  - The hosted database serves the live shop (deployment profile `PRODUCTION`; `.env.staging.local` says `APP_ENV=production`). Apply a branch's new migration to it **before** merging, with `npm run hosted:migrate -- --legacy-prod-staging-file` (DR-114):
+    - first run it without `--apply`: read-only, it checks every applied migration against this checkout and lists what is pending;
+    - then `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION`. Each migration runs in its own transaction with short lock and statement timeouts; a failure rolls it back and stops.
     - Run it from a checkout of that branch, updated from `main`: it stops if the database has a migration this checkout lacks, and it applies **every** pending migration, so never run it from a branch with unrelated unmerged migrations, such as PR #3's `20261101000000`.
     - A migration must be additive and compatible with the build that is live (DR-037), and must not need to run outside a transaction.
   - Never run `npm run staging:bootstrap` against the hosted database: it resets the runtime role and records a `STAGING` profile with demo data. It now refuses a `PRODUCTION` profile.
   - After a deploy, confirm the live build with the `X-Beautybox-Revision` header.
 - **Legacy production settings before the split only:**
-  - Before `npm run staging:env-push -- --target production`, validate `.env.staging.local` by loading `serverEnv()` with that file. A setting that fails validation stops staging from starting.
+  - Before `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION`, validate `.env.staging.local` by loading `serverEnv()` with that file. A setting that fails validation stops staging from starting.
   - Then redeploy: `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
 - **Hosted operating settings** change only through Staff â†’ Settings, which versions and audits them. The one direct SQL change so far (staging settings version 2, DR-060) was founder-approved. Do not repeat it without approval.
 - **Founder decisions:** never open public checkout or live payments, open the launch list, switch off the access wall, or create production resources without the founder's explicit decision (RELEASE-CHECKLIST G5).

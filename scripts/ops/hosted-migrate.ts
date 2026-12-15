@@ -23,9 +23,8 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { parseArgs } from "node:util";
-import { OpsError, resolveHostedMigrateTarget, assertAppTarget } from "../lib/ops-target";
-import { envValue, readEnvFile } from "../lib/env-file";
+import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseProfile, OpsError, resolveHostedMigrateTarget, assertAppTarget } from "../lib/ops-target";
+import { envValue } from "../lib/env-file";
 
 const MIGRATIONS = path.resolve("prisma", "migrations");
 
@@ -45,7 +44,7 @@ function localMigrations() {
 }
 
 async function main() {
-  const { values } = parseArgs({
+  const { values } = parseOpsArgs({
     options: {
       "env-file": { type: "string" },
       confirm: { type: "string" },
@@ -59,7 +58,7 @@ async function main() {
     legacyProdStagingFile: values["legacy-prod-staging-file"],
   };
   const resolved = resolveHostedMigrateTarget(options);
-  const file = readEnvFile(resolved.defaultEnvFile);
+  const file = readOpsSettings(resolved.defaultEnvFile);
   assertAppTarget(resolved.target, envValue(file, "APP_ENV"), envValue(file, "APP_ORIGIN"));
   const owner = resolved.ownerUrlKeys.map((key) => envValue(file, key)).find(Boolean);
   const ca = envValue(file, "DATABASE_SSL_CA");
@@ -80,7 +79,7 @@ async function main() {
   try {
     const profile = await client.query<{ environment: string }>("SELECT environment FROM commerce.deployment_profile WHERE id = 1");
     const environment = profile.rows[0]?.environment ?? "UNKNOWN";
-    if (environment !== resolved.target) throw new OpsError("Database deployment profile does not match " + resolved.target);
+    assertDatabaseProfile(resolved.target, environment);
     say("deployment profile " + environment);
 
     const recorded = await client.query<{ migration_name: string; checksum: string; finished_at: Date | null; rolled_back_at: Date | null }>(
@@ -136,8 +135,7 @@ async function main() {
         say(`applied ${m.name}`);
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
-        const code = (error as { code?: string }).code ?? "UNKNOWN";
-        say(`STOP: ${m.name} failed (database code ${code}) and was rolled back completely; nothing after it ran`);
+        say(`STOP: ${m.name} ${opsFailure(error)} and was rolled back completely; nothing after it ran`);
         process.exitCode = 1;
         return;
       }
@@ -148,7 +146,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  // pg errors can contain the connection string: print only a code or a fixed message.
-  say("failed: " + (error instanceof OpsError ? error.message : "check arguments, settings file and database connection"));
+  // Only OpsError messages and validated codes are safe. Never log raw pg errors.
+  say(opsFailure(error));
   process.exit(1);
 });

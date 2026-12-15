@@ -1,8 +1,14 @@
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  assertAppTarget,
+  assertDatabaseProfile,
+  assertDatabaseUrlNotOwner,
+  opsFailure,
   assertVercelPushTargetSafe,
   resolveHostedMigrateTarget,
 } from "../../scripts/lib/ops-target";
@@ -47,7 +53,9 @@ describe("hosted migrations", () => {
       envFilePath: "C:\\repo\\.ENV.STAGING.LOCAL",
       confirm: "PRODUCTION",
     };
-    expect(() => resolveHostedMigrateTarget(old)).toThrow();
+    expect(() => resolveHostedMigrateTarget(old)).toThrow(
+      /--confirm must match the settings file target STAGING/,
+    );
     expect(
       resolveHostedMigrateTarget({ ...old, legacyProdStagingFile: true })
         .target,
@@ -57,7 +65,7 @@ describe("hosted migrations", () => {
         envFilePath: prod.envFilePath,
         confirm: "STAGING",
       }),
-    ).toThrow();
+    ).toThrow(/--confirm must match the settings file target PRODUCTION/);
   });
 });
 
@@ -73,17 +81,46 @@ describe("Vercel settings", () => {
   });
 
   it.each([
-    { ...staging, appOrigin: prod.appOrigin },
-    { ...staging, confirm: prod.confirm },
-    { ...staging, appEnv: prod.appEnv },
-    { ...prod, confirm: undefined },
-    { ...prod, confirm: staging.confirm },
-    { ...prod, appOrigin: staging.appOrigin },
-    { ...prod, envFilePath: staging.envFilePath },
-    { ...prod, appEnv: undefined },
-    { ...staging, appOrigin: undefined },
-  ])("rejects mismatched or missing settings %#", (input) => {
-    expect(() => assertVercelPushTargetSafe(input)).toThrow();
+    [
+      { ...staging, appOrigin: prod.appOrigin },
+      /APP_ENV and APP_ORIGIN must match STAGING/,
+    ],
+    [
+      { ...staging, confirm: prod.confirm },
+      /--confirm must match the settings file target STAGING/,
+    ],
+    [
+      { ...staging, appEnv: prod.appEnv },
+      /APP_ENV and APP_ORIGIN must match STAGING/,
+    ],
+    [{ ...prod, confirm: undefined }, /require --confirm PRODUCTION/],
+    [
+      { ...prod, confirm: undefined, dryRun: true },
+      /require --confirm PRODUCTION/,
+    ],
+    [{ ...staging, confirm: undefined }, /require --confirm STAGING/],
+    [
+      { ...prod, confirm: staging.confirm },
+      /--confirm must match the settings file target PRODUCTION/,
+    ],
+    [
+      { ...prod, appOrigin: staging.appOrigin },
+      /APP_ENV and APP_ORIGIN must match PRODUCTION/,
+    ],
+    [
+      { ...prod, envFilePath: staging.envFilePath },
+      /--confirm must match the settings file target STAGING/,
+    ],
+    [
+      { ...prod, appEnv: undefined },
+      /APP_ENV and APP_ORIGIN must match PRODUCTION/,
+    ],
+    [
+      { ...staging, appOrigin: undefined },
+      /APP_ENV and APP_ORIGIN must match STAGING/,
+    ],
+  ] as const)("rejects mismatched or missing settings %#", (input, reason) => {
+    expect(() => assertVercelPushTargetSafe(input)).toThrow(reason);
   });
 
   it.each([
@@ -98,7 +135,7 @@ describe("Vercel settings", () => {
         ...prod,
         keysPresent: ["DATABASE_URL", key],
       }),
-    ).toThrow();
+    ).toThrow(/raw database credentials cannot be pushed/);
   });
 });
 
@@ -157,3 +194,124 @@ it.each([
     expect(result.status).toBe(1);
   },
 );
+
+it("limits legacy mode to the staging file", () => {
+  const options = { ...prod, legacyProdStagingFile: true };
+  expect(() => resolveHostedMigrateTarget(options)).toThrow(
+    /legacy-prod-staging-file requires .env.staging.local/,
+  );
+  expect(() => assertVercelPushTargetSafe(options)).toThrow(
+    /legacy-prod-staging-file requires .env.staging.local/,
+  );
+});
+
+it("checks the application and database independently before migrating", () => {
+  assertAppTarget("STAGING", staging.appEnv, staging.appOrigin);
+  assertDatabaseProfile("PRODUCTION", "PRODUCTION");
+  expect(() =>
+    assertAppTarget("STAGING", staging.appEnv, prod.appOrigin),
+  ).toThrow(/APP_ENV and APP_ORIGIN must match STAGING/);
+  expect(() => assertDatabaseProfile("STAGING", "PRODUCTION")).toThrow(
+    /deployment profile does not match STAGING/,
+  );
+  expect(() => assertDatabaseProfile("PRODUCTION", undefined)).toThrow(
+    /deployment profile does not match PRODUCTION/,
+  );
+});
+
+const owner = "postgres://admin:owner-marker@example.invalid/db";
+it.each([
+  owner,
+  "postgres://POSTGRES@example.invalid/db",
+  "postgres://Postgres.ref@example.invalid/db",
+  "postgres://%70ostgres@example.invalid/db",
+])("rejects owner credentials %#", (url) => {
+  expect(() => assertDatabaseUrlNotOwner(" " + url, [owner + " "])).toThrow(
+    /^DATABASE_URL must use a runtime role$/,
+  );
+});
+
+it("only reports short diagnostic codes", () => {
+  for (const code of ["28P01", "42P01", "ETIMEDOUT", "ECONNREFUSED"]) {
+    expect(opsFailure({ code, message: owner })).toBe("failed (" + code + ")");
+  }
+  for (const code of [owner, "X".repeat(31), 123, undefined]) {
+    expect(opsFailure({ code, message: owner })).toBe("failed");
+  }
+});
+
+function offline(script: string, args: string[], settings?: string) {
+  const cwd = mkdtempSync(join(tmpdir(), "bb-ops-"));
+  try {
+    if (settings) writeFileSync(join(cwd, staging.envFilePath), settings);
+    // No Vercel project link or executable in the fixture, even on regression.
+    const result = spawnSync(
+      process.execPath,
+      [
+        createRequire(import.meta.url).resolve("tsx/cli"),
+        "--",
+        resolve("scripts/ops", script + ".ts"),
+        ...args,
+      ],
+      { cwd, encoding: "utf8", env: { ...process.env, PATH: cwd } },
+    );
+    const output = result.stdout + result.stderr;
+    expect(output).not.toMatch(
+      /owner-marker|runtime-marker|OWNER_DATABASE_URL|MIGRATION_DATABASE_URL|example\.invalid/,
+    );
+    return { status: result.status, output };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+it.each(["hosted-migrate", "vercel-env-push"])(
+  "reports safe argument and file errors for %s",
+  (script) => {
+    const flags = script === "vercel-env-push" ? ["--dry-run"] : [];
+    expect(offline(script, [...flags, "--aply=owner-marker"])).toEqual({
+      status: 1,
+      output: expect.stringContaining("unknown option: --aply"),
+    });
+    expect(offline(script, flags)).toEqual({
+      status: 1,
+      output: expect.stringContaining(
+        "settings file not found: .env.staging.local",
+      ),
+    });
+  },
+);
+
+const settings = [
+  "APP_ENV=staging",
+  "APP_ORIGIN=" + staging.appOrigin,
+  "STAGING_OWNER_DATABASE_URL=" + owner,
+].join("\n");
+it("allows an unconfirmed staging preview only", () => {
+  const file =
+    settings +
+    "\nDATABASE_URL=postgres://runtime:runtime-marker@example.invalid/db";
+  expect(offline("vercel-env-push", [], file)).toEqual({
+    status: 1,
+    output: expect.stringContaining("require --confirm STAGING"),
+  });
+  expect(offline("vercel-env-push", ["--dry-run"], file)).toEqual({
+    status: 0,
+    output: expect.stringMatching(/would set .*DATABASE_URL/),
+  });
+});
+
+it.each([
+  "PRODUCTION_OWNER_DATABASE_URL",
+  "STAGING_OWNER_DATABASE_URL",
+  "MIGRATION_DATABASE_URL",
+])("refuses a runtime copy of %s before preview", (key) => {
+  const file =
+    settings.replace("STAGING_OWNER_DATABASE_URL", key) +
+    "\nDATABASE_URL=" +
+    owner;
+  expect(offline("vercel-env-push", ["--dry-run"], file)).toEqual({
+    status: 1,
+    output: expect.stringContaining("DATABASE_URL must use a runtime role"),
+  });
+});

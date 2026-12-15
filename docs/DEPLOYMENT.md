@@ -1,6 +1,6 @@
 # BeautyBOX deployment
 
-## Production and isolated staging ? 15 December 2026 (DR-153)
+## Production and isolated staging — 15 December 2026 (DR-153)
 
 **Until the split is verified, treat the existing staging hostname and settings file as live.** Never run staging bootstrap against the live database. The commands below supersede the historical deployment instructions further down.
 
@@ -12,6 +12,8 @@
 Use the matching example as a checklist. Preserve the live keys and verify the production project before repurposing any staging file. Use separate credentials, a separate database and sandbox payments for isolated staging. Never put hosted credentials in files Next.js loads automatically. In particular, a production build loads `.env.production.local` before `.env.local`.
 
 ### Hosted migrations
+
+Prepare a fresh isolated staging database with `npm run staging:bootstrap` before `npm run staging:migrate` can read `commerce.deployment_profile`.
 
 1. Refresh the release branch and verify the intended database independently. Use the matching owner key (`PRODUCTION_OWNER_DATABASE_URL` or `STAGING_OWNER_DATABASE_URL`) and the database CA certificate. Production also accepts the old staging key as a fallback. The script checks the file, app environment, origin and database profile before proceeding.
 2. Run `npm run staging:migrate` or `npm run prod:migrate` read-only. For M0, check that the planned additive migration `20261215000000_phase2_m0_foundation` is present in the release checkout. Stop if any pending migration is unrelated.
@@ -27,7 +29,7 @@ Check the linked project in `.vercel/project.json` and validate the file with `s
 - Isolated staging uses `npm run staging:env-push -- --target production --confirm STAGING --dry-run`.
 - Only while the old staging file holds live settings, use `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION --dry-run`.
 
-Review the names and lengths. Owner URLs, migration credentials and raw runtime passwords stay local. Remove `--dry-run` only for an authorized push. Blank settings are skipped, so check for stale values separately. Redeploy the verified project and check `X-Beautybox-Revision` on each host.
+Only an isolated staging dry run can omit confirmation. For a staging write, keep `--confirm STAGING`. Review the names and lengths. Owner URLs, migration credentials and raw runtime passwords stay local. Remove `--dry-run` only for an authorized push. Blank settings are skipped, so check for stale values separately. Redeploy the verified project and check `X-Beautybox-Revision` on each host.
 
 # Historical deployment notes (DR-044)
 
@@ -93,8 +95,8 @@ Rollback: the previous build ignores the table and charges regular prices, so re
 
 The distance-band change adds **no migration**: it reuses the existing `distance_metres` columns on quotes and orders, and `prisma migrate diff` is empty. Staging keeps `ROUTING_PROVIDER=fake` until the founder switches it; bands need no Google key and no billing account, and make no provider calls. Do these steps **in this order**, because merging to `main` deploys:
 
-1. From a checkout of the bands branch, set `ROUTING_PROVIDER=bands` in `.env.staging.local` (never committed). Validate it first: `npm run staging:env-push -- --dry-run --target production` prints what would be sent.
-2. Push and redeploy: `npm run staging:env-push -- --target production`, then `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
+1. From a checkout of the bands branch, set `ROUTING_PROVIDER=bands` in `.env.staging.local` (never committed). Validate it first: `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION --dry-run` prints what would be sent.
+2. Push and redeploy: `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION`, then `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
 3. Check that `/` still shows the wall without the access code, and, behind the code, that a checkout to a pin within 20 km of Silverback Mall shows the band and fee ("Straight-line delivery from Silverback Mall · Band 0-2 km · RWF 1,500") before payment, and that Staff → Orders shows the distance and band on an order awaiting payment and offers "Override delivery fee".
 
 Rollback: set `ROUTING_PROVIDER=fake`, push and redeploy; stored distances and fees on quotes and orders are unchanged.
@@ -105,7 +107,7 @@ The order e-mail change adds migration `20261124000000_order_recipient_email`, a
 
 1. Before merging, apply the migration to staging: `npm run staging:bootstrap` (it uses the owner connection in `.env.staging.local`). The migration only adds two nullable columns.
 2. Merge. With `EMAIL_PROVIDER` unset, staging keeps working and sends no e-mail.
-3. In Resend, create an API key with **sending access** for `beautyboxmarket.com` only. Put it in `.env.staging.local` yourself as `RESEND_API_KEY=` (never in chat or Git), and set `EMAIL_PROVIDER=resend` and `EMAIL_REPLY_TO=care@beautyboxmarket.com`. Then run `npm run staging:env-push -- --target production` (the Vercel project's production target is staging; the key is sent as a sensitive value) and redeploy.
+3. In Resend, create an API key with **sending access** for `beautyboxmarket.com` only. Put it in `.env.staging.local` yourself as `RESEND_API_KEY=` (never in chat or Git), and set `EMAIL_PROVIDER=resend` and `EMAIL_REPLY_TO=care@beautyboxmarket.com`. Then run `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION` (the pre-split project serves the live shop and receives the key as a sensitive value) and redeploy.
 4. On staging, place a sandbox order using your own e-mail address. The confirmation should arrive from `orders@beautyboxmarket.com`, and its link should open the order once.
 
 Staging sends real e-mails, so only use addresses you control. Replies to `care@beautyboxmarket.com` arrive in the Resend inbox "BeautyBOX customer care".
@@ -143,7 +145,7 @@ Rollback: the previous build already skips missing demo slugs defensively, so re
 
 ## 1. Code on GitHub
 
-The repository is pushed from this folder (`beautybox-app`) to `Joshuahobby/BeautyBOX`, branch `main`. Settings files (every `.env*` except the three templates), `.local/`, `.vercel/` and build output are ignored by Git (`.gitignore`) and by Vercel uploads (`.vercelignore`). Commits are authored as the GitHub account, which Vercel's Hobby plan requires for private repositories.
+The repository is pushed from this folder (`beautybox-app`) to `Joshuahobby/BeautyBOX`, branch `main`. Git ignores `.env*` except the three templates. Vercel CLI uploads exclude `.env` and `.env.*` except `.env.example` and `.env.staging.example`. Both ignore `.local/`, `.vercel/` and build output. Commits are authored as the GitHub account, which Vercel's Hobby plan requires for private repositories.
 
 ## 2. The staging settings file
 
@@ -176,10 +178,10 @@ On this machine, in this folder:
 
 1. `vercel login` (once; sign in with GitHub as `Joshuahobby`).
 2. In this folder: `vercel link` → create a new project named `beautybox` in your personal (Hobby) scope, directory `./`. This creates `.vercel/project.json` (ignored by Git).
-3. Send the settings (production environment of this project = the staging site). Secrets are stored as Vercel "Secret" values; owner credentials are never sent:
+3. Verify the linked project. For the pre-split live file only, use the following command. For a dedicated isolated staging project, use the STAGING command under [Vercel settings](#vercel-settings). Owner credentials stay local.
 
    ```bash
-   npm run staging:env-push -- --target production
+   npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION
    ```
 
    Add `--dry-run` first to see the names and lengths that would be sent.
@@ -224,7 +226,7 @@ The sign-up form stays hidden until all of these are done:
 2. Choose the contact address shown in it and in the confirmation message (for example `hello@beautyboxmarket.com`, once that mailbox works).
 3. Confirm with your adviser what Rwanda's data-protection law (Law No 058/2021) requires before collecting: registration with NCSA as a controller, and authorization for storing the details outside Rwanda (the database is in Ireland).
 
-Then in `.env.staging.local` set `LAUNCH_LIST=open` and `LAUNCH_LIST_CONTACT_EMAIL=<address>`, run `npm run staging:env-push -- --target production` and redeploy.
+Then in `.env.staging.local` set `LAUNCH_LIST=open` and `LAUNCH_LIST_CONTACT_EMAIL=<address>`, run `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION` and redeploy.
 
 Working with the list (it holds personal data; run on this machine only):
 
@@ -237,7 +239,7 @@ npm run launch-list -- count
 ## Routine changes
 
 - **New code** follows the DR-153 hosted migration steps above.
-- **Change the access code** (signs everyone out): `npm run staging:access-code`, `npm run staging:env-push -- --target production`, redeploy.
+- **Change the access code** (signs everyone out): `npm run staging:access-code`, `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION`, redeploy.
 - **Turn the wall off or on**: `SITE_GATE` in the file, push, redeploy. Keep it on until launch.
 - **Undo a bad deployment**: Vercel → Deployments → the previous one → **Instant Rollback**.
 - **Take the site down**: Vercel → Settings → Domains → remove the domains (or pause the project).
