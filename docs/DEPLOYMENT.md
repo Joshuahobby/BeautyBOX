@@ -13,14 +13,15 @@ Use the matching example as a checklist. Preserve the live keys and verify the p
 
 ### Hosted migrations
 
-Prepare a fresh isolated staging database with `npm run staging:bootstrap` before `npm run staging:migrate` can read `commerce.deployment_profile`.
+Verify the database and profile before each command. Check the release checkout includes `20261215000000_phase2_m0_foundation`. Stop if the read-only plan lists unrelated migrations. Each apply runs **all** pending migrations, one transaction per migration. Repeat the read-only check after each apply.
 
-1. Refresh the release branch and verify the intended database independently. Use the matching owner key (`PRODUCTION_OWNER_DATABASE_URL` or `STAGING_OWNER_DATABASE_URL`) and the database CA certificate. Production also accepts the old staging key as a fallback. The script checks the file, app environment, origin and database profile before proceeding.
-2. Run `npm run staging:migrate` or `npm run prod:migrate` read-only. For M0, check that the planned additive migration `20261215000000_phase2_m0_foundation` is present in the release checkout. Stop if any pending migration is unrelated.
-3. Once authorized, run `npm run staging:migrate -- --apply --confirm STAGING` on isolated staging first. Before merging to main, use `npm run prod:migrate -- --apply --confirm PRODUCTION` for the approved production rollout. Each command applies **all** pending migrations, one transaction per migration. Repeat the read-only check. Leave the additive schema in place on rollback.
+- **Before the split is verified**, the old `.env.staging.local` targets live `PRODUCTION`. Run `npm run hosted:migrate -- --legacy-prod-staging-file` read-only, then `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` once authorized. Never bootstrap this database.
+- **After the split (DR-153)**, use isolated `STAGING` first. Bootstrap a fresh isolated database with `npm run staging:bootstrap` so the migration tool can read `commerce.deployment_profile`. Run `npm run staging:migrate` read-only, then `npm run staging:migrate -- --apply --confirm STAGING` once authorized. After staging verification, run `npm run prod:migrate` read-only, then `npm run prod:migrate -- --apply --confirm PRODUCTION` once authorized.
 
-- **M0 migration window and rollback (`20261215000000_phase2_m0_foundation`):** the single transaction briefly locks live tables (`sellers`, `dispatch_locations`, `products`, `media_uploads`, `orders`, `fulfillments`, and `settings_versions`). Apply it during a quiet window and allow one retry if the `5s` `lock_timeout` fires. Rolling back to the prior Phase 1 build leaves the additive schema in place and safely resets marketplace switches to `false` on the next settings save; re-backfill `orders.primary_seller_id` before M3b drops legacy constraints.
-- **Pre-merge live catalog sanity query (M0):** before merging M0 to `main`, verify read-only that the query below returns `0` so live published catalog items are unaffected by `isSellerSellable()`:
+Use the applicable path above with the matching owner key (`PRODUCTION_OWNER_DATABASE_URL` or `STAGING_OWNER_DATABASE_URL`) and database CA certificate. Production also accepts the old staging key as a fallback. The script checks the file, app environment, origin and database profile.
+
+- **M0 migration window and rollback (`20261215000000_phase2_m0_foundation`):** the single transaction briefly locks live tables (`sellers`, `dispatch_locations`, `products`, `media_uploads`, `orders`, `fulfillments`, `settings_versions` and `staff_members`). The new foreign keys take a `SHARE ROW EXCLUSIVE` lock on `staff_members`. Apply it during a quiet window and allow one retry if the `5s` `lock_timeout` fires. Leave the additive schema in place on rollback. Phase 1 ignores the new columns, which allow nulls or have safe defaults, so no behavior change is expected before merge. A full previous-build rollback test remains open. Phase 1 settings saves default marketplace switches to `false`. Both Phase 1 and M0 leave `orders.primary_seller_id` null on new orders until M2 dual-write. Repeat the backfill before M3b drops legacy constraints.
+- **After applying M0 to production and before merging to `main`**, run this read-only catalog check on `PRODUCTION`. The migration adds `is_paused`, `status` and `type`. Require `COUNT(*) = 0`. If any published products would be hidden by `isSellerSellable()`, stop and investigate before merging.
 
   ```sql
   SELECT COUNT(*) FROM commerce.products p
@@ -28,8 +29,6 @@ Prepare a fresh isolated staging database with `npm run staging:bootstrap` befor
   WHERE p.publish_state = 'PUBLISHED'
     AND (s.id IS NULL OR NOT (s.is_active AND NOT s.is_paused AND s.status = 'APPROVED' AND s.type = 'FIRST_PARTY'));
   ```
-
-For the old live file only, run `npm run hosted:migrate -- --legacy-prod-staging-file` read-only. An authorized apply also requires `--apply --confirm PRODUCTION`. Without the legacy flag the default file targets STAGING. The override still requires production app settings and a PRODUCTION database profile.
 
 ### Vercel settings
 
