@@ -1,5 +1,9 @@
 # Test evidence
 
+## Phase 2 M0 Task 1 review fixes - 15 December 2026
+
+Source `2be4723d4e0fd2f6be0a094e865467073c0aaf37` with local documentation changes. `npm run verify` exited 0. Tokens, contract v1.2, 64 image sources and 192 variants, typecheck, lint and all 397 unit tests in 52 files passed. `Select-String` across AGENTS.md, GLOSSARY.md and docs found no local thread or file links and no obsolete production template references. The four mentions of the reserved production filename warn against it or require rejection. Browser, integration, hosted and remote CI checks were outside this local documentation review. Task 2 still needs to implement and test the environment split.
+
 ## Shopper PWA implementation — 14 December 2026
 
 Source `dfaeb5dff320cf984b01e25b41be38cc41e7b5ff` (`feat/shopper-pwa` working changes, matching `origin/main` at `dfaeb5d`). All checks below used the isolated local PostgreSQL 16 test cluster (`127.0.0.1:54329`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/push transports, and a throwaway in-memory ECDH key pair.

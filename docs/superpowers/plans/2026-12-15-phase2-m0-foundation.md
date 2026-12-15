@@ -4,7 +4,7 @@
 
 **Goal:** Synchronize the workspace with `origin/main` (`5f3437b`), isolate Production vs Staging environment tooling, record approved Phase 2 decisions (`DR-145`–`DR-153`), ship additive `EXPAND` foundation schema (`M0`/`M1` base columns & tables), deploy live-compatible multi-seller visibility guards and composite `(orderId, sequence)` fulfillment readers/writers, and align delivery promise safeguards (`"Same-day delivery in Kigali"`) with zero disruption to live `beautyboxmarket.com`.
 
-**Architecture:** All changes preserve `beautyboxmarket.com` Phase 1 behavior behind `marketplaceEnabled=false` and `vendorSignupEnabled=false` while upgrading the live codebase so future `CONTRACT` migrations (`M1` dropping single-seller uniqueness, `M3b` dropping `fulfillments_order_id_key`) remain 100% rollback-compatible (`DR-037`). Environment separation splits `.env.production.local` (`PRODUCTION`) from `.env.staging.local` (`STAGING`) fail-closed before an isolated Staging Supabase/Vercel environment is provisioned.
+**Architecture:** All changes preserve `beautyboxmarket.com` Phase 1 behavior behind `marketplaceEnabled=false` and `vendorSignupEnabled=false` while upgrading the live codebase so future `CONTRACT` migrations (`M1` dropping single-seller uniqueness, `M3b` dropping `fulfillments_order_id_key`) remain 100% rollback-compatible (`DR-037`). Environment separation splits `.env.prod.local` (`PRODUCTION`) from `.env.staging.local` (`STAGING`) fail-closed before an isolated Staging Supabase/Vercel environment is provisioned.
 
 **Tech Stack:** Next.js 16.4.6, React 19.3.1, TypeScript 6.0.3, Prisma 7.10.1 (`@prisma/adapter-pg`), PostgreSQL 16 (local/CI) / Supabase PostgreSQL 17 (hosted), Vitest 4.1.12, Playwright 1.64.1, Windows PowerShell / Node 22.
 
@@ -42,10 +42,10 @@
 | `GLOSSARY.md` *(create)* | Authoritative BeautyBOX Phase 2 domain vocabulary (`Seller`, `Vendor`, `Shop`, `Supplier`, `VendorOrder`, `Rider Pickup Code`, returns split) | 1 |
 | `docs/agents/domain.md` *(modify)* | Point agents cleanly to root `GLOSSARY.md` and `DR-145`+ multi-vendor terminology | 1 |
 | `docs/DECISION-LOG.md` *(modify)* | Record approved Phase 2 decisions `DR-145`–`DR-153` (`15 December 2026`) | 1 |
-| `AGENTS.md` *(modify)* | Bump next decision to `DR-154`, clarify `.env.production.local` vs `.env.staging.local` & `staging` branch deploy rules | 1 |
+| `AGENTS.md` *(modify)* | Bump next decision to `DR-154`, clarify `.env.prod.local` vs `.env.staging.local` & `staging` branch deploy rules | 1 |
 | `.github/workflows/quality.yml` *(modify)* | Trigger `Build, data and browser checks` CI on both `main` and `staging` branches | 1 |
 | `docs/RELEASE-CHECKLIST.md` *(modify)* | Add Phase 2 gate checklist (`P2-G0`–`P2-G4`) and M0 migration compatibility entry | 1, 7 |
-| `.env.production.example` *(create)* & `.gitignore` *(modify)* | Template for live `.env.production.local` keeping secrets gitignored (`!.env.production.example`) | 2 |
+| `.env.prod.example` *(create)* & `.gitignore` *(modify)* | Template for live `.env.prod.local` keeping secrets gitignored (`!.env.prod.example`) | 2 |
 | `scripts/lib/ops-target.ts` *(create)* | Pure target resolution & safety validation (`resolveHostedMigrateTarget`, `assertVercelPushTargetSafe`) | 2 |
 | `scripts/ops/hosted-migrate.ts` & `scripts/ops/vercel-env-push.ts` & `package.json` & `docs/DEPLOYMENT.md` *(modify)* | Support explicit `--target-env production \| staging` separation + `prod:migrate`, `staging:migrate`, `prod:env-push` scripts | 2 |
 | `tests/unit/ops-env-safety.test.ts` *(create)* | Unit tests pinning Review Focus #3 | 2 |
@@ -100,11 +100,11 @@ Add 9 concise rows in existing table format:
 - `DR-150` (`15 December 2026`): **Same-Day Kigali Promise & Cutoff (`F2`).** Align `deliveryPromise` and static safeguards to `"Same-day delivery in Kigali"` in M0; lock `16:30` Kigali cutoff + `60 min` shop-closing buffer for M3b multi-vendor same-day delivery.
 - `DR-151` (`15 December 2026`): **Auth Separation, Step-Up Security & Optional Vendor MFA (`F4`).** Keep Staff on strictly separate emails within one hardened Supabase Auth project per env via strict `amr` checks (`password + totp` for Staff; `password` or `google` for Vendor blocking Shopper Email OTP), session/epoch-bound Step-Up OTP, and isolated `/vendor/sw.js`.
 - `DR-152` (`15 December 2026`): **Shopper Accounts, Verified Reviews & Neza 2.0.** Keep guest checkout (`DR-090`); add Google/Email OTP `/login`, `/account`, `/orders`, explicit order claiming, split `ProductReview` + `VendorShopReview`, and public-projected Neza 2.0.
-- `DR-153` (`15 December 2026`): **Staging vs Production Split & `DR-037` Milestone Sequencing.** Separate `.env.production.local` vs `.env.staging.local` cleanly; split Phase 2 delivery into `M0, M1, M2, M3a, M3b, M3c, M4` with pre-compatibility code live before every `CONTRACT` drop.
+- `DR-153` (`15 December 2026`): **Staging vs Production Split & `DR-037` Milestone Sequencing.** Separate `.env.prod.local` vs `.env.staging.local` cleanly; split Phase 2 delivery into `M0, M1, M2, M3a, M3b, M3c, M4` with pre-compatibility code live before every `CONTRACT` drop.
 
 - [ ] **Step 4: Sync `AGENTS.md`, `.github/workflows/quality.yml`, and `docs/RELEASE-CHECKLIST.md`**
 
-- Update `AGENTS.md` Numbering line to `DR-154` (preserving reserved `DR-048`, `DR-049`, `CC-23` note) and `CC-49`; update deployment section noting `.env.production.local` targets `PRODUCTION` (`main`) while `.env.staging.local` targets isolated `STAGING` (`staging`).
+- Update `AGENTS.md` Numbering line to `DR-154` (preserving reserved `DR-048`, `DR-049`, `CC-23` note) and `CC-49`; update deployment section noting `.env.prod.local` targets `PRODUCTION` (`main`) while `.env.staging.local` targets isolated `STAGING` (`staging`).
 - Update `.github/workflows/quality.yml` triggers so `pull_request` and `push` run for `branches: [main, staging]`.
 - Add a **`## Phase 2 – Multi-Vendor Marketplace Gates (P2-G0 to P2-G4)`** table to `docs/RELEASE-CHECKLIST.md` tracking `P2-G0` (M0 compat + Staging split), `P2-G1` (M1 external gates: RRA tax/EBM review, NCSA notice update, Staging/Auth/Resend/Turnstile + M1 IDOR gate), `P2-G2` (M2 isolated `/vendor/sw.js` + moderation), `P2-G3` (M3a/b pawaPay/BNR marketplace confirmation + M3 financial suite), and `P2-G4` (M4 shopper care + real device checks).
 
@@ -120,10 +120,10 @@ Expected: Clean commit on synced branch; zero unintended edits.
 
 ---
 
-### Task 2: Split `.env.production.local` vs `.env.staging.local` Safely (`ops-env-safety`)
+### Task 2: Split `.env.prod.local` vs `.env.staging.local` Safely (`ops-env-safety`)
 
 **Files:**
-- Create: `.env.production.example`
+- Create: `.env.prod.example`
 - Create: `scripts/lib/ops-target.ts`
 - Create: `tests/unit/ops-env-safety.test.ts`
 - Modify: `.gitignore`
@@ -141,9 +141,10 @@ Expected: Clean commit on synced branch; zero unintended edits.
 - [ ] **Step 1: Write the failing unit tests in `tests/unit/ops-env-safety.test.ts`**
 
 Write tests covering `Review Focus #3`:
-1. `resolveHostedMigrateTarget({ envFilePath: ".env.production.local" })` expects `target: "PRODUCTION"` and checks `PRODUCTION_OWNER_DATABASE_URL` before `STAGING_OWNER_DATABASE_URL`.
+1. `resolveHostedMigrateTarget({ envFilePath: ".env.prod.local" })` expects `target: "PRODUCTION"` and checks `PRODUCTION_OWNER_DATABASE_URL` before `STAGING_OWNER_DATABASE_URL`.
 2. `resolveHostedMigrateTarget({ envFilePath: ".env.staging.local" })` expects `target: "STAGING"` and refuses `--confirm PRODUCTION` unless explicit `--legacy-prod-staging-file` opt-in is passed (preventing accidental live DB writes once Staging separates!).
-3. `assertVercelPushTargetSafe()` allows `APP_ENV=staging` + `APP_ORIGIN=https://staging.beautyboxmarket.com` with `confirm: "STAGING"` (supporting a dedicated Staging Vercel project's `production` target slot!), refuses `APP_ENV=staging` when `APP_ORIGIN` is `https://beautyboxmarket.com` or `confirm === "PRODUCTION"`, refuses `.env.production.local` unless `confirm === "PRODUCTION"`, and refuses any owner URL key (`PRODUCTION_OWNER_DATABASE_URL`, `STAGING_OWNER_DATABASE_URL`, `MIGRATION_DATABASE_URL`) in `keysPresent`.
+3. `assertVercelPushTargetSafe()` allows `APP_ENV=staging` + `APP_ORIGIN=https://staging.beautyboxmarket.com` with `confirm: "STAGING"` (supporting a dedicated Staging Vercel project's `production` target slot!), refuses `APP_ENV=staging` when `APP_ORIGIN` is `https://beautyboxmarket.com` or `confirm === "PRODUCTION"`, refuses `.env.prod.local` unless `confirm === "PRODUCTION"`, and refuses any owner URL key (`PRODUCTION_OWNER_DATABASE_URL`, `STAGING_OWNER_DATABASE_URL`, `MIGRATION_DATABASE_URL`) in `keysPresent`.
+4. Add parameterized unit tests requiring both `resolveHostedMigrateTarget` and `assertVercelPushTargetSafe` to reject Next.js auto-loaded filenames even with matching confirmation or the legacy override. Cover `.env`, `.env.local`, `.env.production`, `.env.production.local`, `.env.development*` and `.env.test*`, including the base and `.local` variants for development and test.
 
 - [ ] **Step 2: Run unit test to verify failure**
 
@@ -152,28 +153,29 @@ Expected: FAIL with module not found (`scripts/lib/ops-target.ts`).
 
 - [ ] **Step 3: Implement `scripts/lib/ops-target.ts`, templates, and wire `hosted-migrate.ts` + `vercel-env-push.ts`**
 
-- Create `.env.production.example` (mirroring live `APP_ENV=production`, `APP_ORIGIN=https://beautyboxmarket.com`, `PRODUCTION_OWNER_DATABASE_URL=` with zero secrets, `PAWAPAY_MODE=production`, `SITE_GATE=off`) and add `!.env.production.example` cleanly in `.gitignore` alongside `!.env.staging.example`. Notice `.gitignore:26` has `.env*` after line 16 — place `!.env.production.example` and `!.env.staging.example` *after* `.env*` (verify `git check-ignore -v .env.production.example` says *not ignored* while `.env.production.local` IS ignored!).
+- Enforce the filename checks in both helpers before loading credentials or contacting a provider.
+- Create `.env.prod.example` (mirroring live `APP_ENV=production`, `APP_ORIGIN=https://beautyboxmarket.com`, `PRODUCTION_OWNER_DATABASE_URL=` with zero secrets, `PAWAPAY_MODE=production`, `SITE_GATE=off`) and add `!.env.prod.example` cleanly in `.gitignore` alongside `!.env.staging.example`. Notice `.gitignore:26` has `.env*` after line 16 — place `!.env.prod.example` and `!.env.staging.example` *after* `.env*` (verify `git check-ignore -v .env.prod.example` says *not ignored* while `.env.prod.local` IS ignored!).
 - Update `.env.staging.example` header note so it cleanly documents `APP_ENV=staging`, `APP_ORIGIN=https://staging.beautyboxmarket.com`, `PAWAPAY_MODE=sandbox`.
 - Implement `scripts/lib/ops-target.ts` with `resolveHostedMigrateTarget` and `assertVercelPushTargetSafe`, plus clean errors without ever printing secrets.
 - Update `scripts/ops/hosted-migrate.ts` (`readEnvFile`, reading `PRODUCTION_OWNER_DATABASE_URL` or `STAGING_OWNER_DATABASE_URL`, validating `--confirm` matches DB `commerce.deployment_profile` AND refuses `.env.staging.local` if its DB says `PRODUCTION` unless `--legacy-prod-staging-file` is passed, preventing silent cross-env mistakes once isolated Staging exists).
 - Update `scripts/ops/vercel-env-push.ts` (`NEVER` set includes `PRODUCTION_OWNER_DATABASE_URL` and `PRODUCTION_RUNTIME_DB_PASSWORD`, parses optional `--confirm PRODUCTION|STAGING` & `--legacy-prod-staging-file`, calls `assertVercelPushTargetSafe`).
-- Add npm scripts in `package.json`: `"prod:migrate": "tsx scripts/ops/hosted-migrate.ts --env-file .env.production.local"`, `"staging:migrate": "tsx scripts/ops/hosted-migrate.ts --env-file .env.staging.local"`, `"prod:env-push": "tsx scripts/ops/vercel-env-push.ts --env-file .env.production.local --target production"`.
-- Update `docs/DEPLOYMENT.md` to document `.env.production.local` vs `.env.staging.local` and list M0 migration `20261215000000_phase2_m0_foundation`.
+- Add npm scripts in `package.json`: `"prod:migrate": "tsx scripts/ops/hosted-migrate.ts --env-file .env.prod.local"`, `"staging:migrate": "tsx scripts/ops/hosted-migrate.ts --env-file .env.staging.local"`, `"prod:env-push": "tsx scripts/ops/vercel-env-push.ts --env-file .env.prod.local --target production"`.
+- Update `docs/DEPLOYMENT.md` to document `.env.prod.local` vs `.env.staging.local` and list M0 migration `20261215000000_phase2_m0_foundation`.
 
 - [ ] **Step 4: Run unit test and gitignore check to verify pass**
 
 Run:
 ```powershell
 npx vitest run --project unit tests/unit/ops-env-safety.test.ts
-git check-ignore -v .env.production.local .env.staging.local
-git check-ignore .env.production.example .env.staging.example
+git check-ignore -v .env.prod.local .env.staging.local
+git check-ignore .env.prod.example .env.staging.example
 ```
 Expected: `ops-env-safety.test.ts` PASS (3/3+); `.env.*.local` ignored (`LASTEXITCODE=0`); `.env.*.example` NOT ignored (`LASTEXITCODE=1`).
 
 - [ ] **Step 5: Commit**
 
 ```powershell
-git add .gitignore .env.production.example .env.staging.example scripts/lib/ops-target.ts scripts/ops/hosted-migrate.ts scripts/ops/vercel-env-push.ts package.json docs/DEPLOYMENT.md tests/unit/ops-env-safety.test.ts
+git add .gitignore .env.prod.example .env.staging.example scripts/lib/ops-target.ts scripts/ops/hosted-migrate.ts scripts/ops/vercel-env-push.ts package.json docs/DEPLOYMENT.md tests/unit/ops-env-safety.test.ts
 git commit -m "ops: split production and staging env safety checks (DR-153)"
 ```
 

@@ -115,12 +115,12 @@ These are account settings, so I have not changed them without your go-ahead. St
 
 ## Phase 2 – Multi-Vendor Marketplace Gates (P2-G0 to P2-G4)
 
-As of 15 December 2026, marketplace access and Vendor signup remain off by default. Each gate requires evidence before release.
+As of 15 December 2026, marketplace access and Vendor signup flags are added off by default in M0. Each gate requires evidence before release.
 
 | Gate | Status | Milestone and evidence required |
 | --- | --- | --- |
-| P2-G0 | 🟡 In progress | M0. Verify additive migrations with the previous build under DR-037 and confirm staging is isolated from production. |
+| P2-G0 | 🟡 In progress | M0. Verify additive migrations with the previous build under DR-037, confirm Phase 1 and Shopper PWA regression checks pass, and confirm staging is isolated from production. |
 | P2-G1 | ⬜ Pending | M1. Complete RRA tax and EBM review, update the NCSA notice, verify staging Auth, Resend and Turnstile, and pass cross-tenant object access (IDOR) tests. |
 | P2-G2 | ⬜ Pending | M2. Verify that `/vendor/sw.js` stays within Vendor scope and test catalogue moderation. |
-| P2-G3 | ⬜ Pending | M3a and M3b. Obtain pawaPay and BNR marketplace confirmation. Pass the M3 financial suite covering collections, refunds, ledger holds and payouts before release. |
-| P2-G4 | ⬜ Pending | M4. Verify shopper care, account access, reviews and Neza on real devices. |
+| P2-G3 | ⬜ Pending | M3a and M3b. Obtain pawaPay and BNR marketplace confirmation, confirm Vercel Pro and the DR-083 refund float, and pass the M3 financial suite covering collections, refunds, ledger holds and payouts before release. |
+| P2-G4 | ⬜ Pending | M3c and M4. For M3c, pass the Neza 2.0 adversarial indirect-injection, cross-shop price attribution and assistant-history privacy suite in English and French. For M4, verify shopper care, account access, order claiming and split verified reviews on real devices. |

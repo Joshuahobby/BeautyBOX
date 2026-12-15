@@ -47,11 +47,11 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
   - pawaPay **sandbox** only. Never call production pawaPay or move real money.
   - No real SMS; SMS is a phase after launch (DR-057).
   - Real e-mail goes only from staging, and only to addresses the founder controls.
-- **Secrets** live only in `.env.local`, `.env.production.local` and `.env.staging.local`, which the founder holds and which are ignored by Git.
+- **Secrets** live only in `.env.local`, `.env.prod.local` and `.env.staging.local`, which the founder holds and which are ignored by Git.
   - Never put a secret in Git, chat, logs, PR text or commit messages.
   - To check that a key is present, test its pattern; never print it.
   - The founder creates and pastes keys themselves.
-- **Phase 2 deployment targets (DR-153, planned for M0 Task 2).** After the split, `main` uses `.env.production.local` for `PRODUCTION` with `npm run prod:migrate` and `npm run prod:env-push`. The `staging` branch uses `.env.staging.local` for isolated `STAGING` with `npm run staging:migrate` and `npm run staging:env-push`. Verify the profile and database before using these scripts.
+- **Phase 2 deployment targets (DR-153, planned for M0 Task 2).** After the split, `main` uses `.env.prod.local` for `PRODUCTION` with `npm run prod:migrate` and `npm run prod:env-push`. The `staging` branch uses `.env.staging.local` for isolated `STAGING` with `npm run staging:migrate` and `npm run staging:env-push`. Use `.env.prod.local` to avoid Next.js auto-loading `.env.production.local` ahead of `.env.local` during local production builds and Playwright tests. Never store live credentials in an auto-loaded file. Verify the profile and database before using these scripts.
 - **Until the split is verified, treat the existing staging target as live.** Merging to `main` deploys to the Vercel production target, including `staging.beautyboxmarket.com`.
   - The hosted database serves the live shop (deployment profile `PRODUCTION`; `.env.staging.local` says `APP_ENV=production`). Apply a branch's new migration to it **before** merging, with `npm run hosted:migrate` (DR-114):
     - first run it without options: read-only, it checks every applied migration against this checkout and lists what is pending;
