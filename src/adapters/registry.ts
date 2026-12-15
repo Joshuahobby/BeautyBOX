@@ -1,5 +1,6 @@
 import "server-only";
 import { serverEnv } from "@/server/env";
+import { FakeAuthAdminAdapter, SupabaseAuthAdminAdapter, type AuthAdminAdapter } from "./auth/admin";
 import type { PaymentAdapter } from "./payments/types";
 import type { PlacesAdapter, RoutingAdapter } from "./routing/types";
 import type { SmsAdapter } from "./sms/types";
@@ -27,6 +28,7 @@ import { DomainError } from "@/modules/shared/errors";
 // their gates. Selecting one that is not implemented fails closed.
 
 type Overrides = {
+  authAdmin?: AuthAdminAdapter;
   payments?: PaymentAdapter;
   routing?: RoutingAdapter;
   places?: PlacesAdapter;
@@ -37,6 +39,16 @@ type Overrides = {
 };
 let overrides: Overrides = {};
 const cache: Overrides = {};
+
+export function authAdminAdapter(): AuthAdminAdapter {
+  if (overrides.authAdmin) return overrides.authAdmin;
+  const env = serverEnv();
+  if (env.APP_ENV === "test") return (cache.authAdmin ??= new FakeAuthAdminAdapter());
+  if (env.STAFF_AUTH_PROVIDER !== "supabase" || !env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "Account management is unavailable.");
+  }
+  return (cache.authAdmin ??= new SupabaseAuthAdminAdapter(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY));
+}
 
 function buildPayment(): PaymentAdapter {
   const env = serverEnv();

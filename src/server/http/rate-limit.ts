@@ -8,6 +8,10 @@ import { DomainError } from "@/modules/shared/errors";
 // adding Redis (handoff Architecture). Identifiers are stored only as keyed hashes.
 
 export const LIMITS = {
+  vendorSignup: { limit: 5, windowSeconds: 1800 },
+  vendorStepUpIssue: { limit: 5, windowSeconds: 1800 },
+  vendorStepUpVerify: { limit: 15, windowSeconds: 3600 },
+  vendorKycUpload: { limit: 20, windowSeconds: 600 },
   nezaChat: { limit: 30, windowSeconds: 600 }, // chat messages per guest session (DR-114)
   nezaEvents: { limit: 120, windowSeconds: 600 },
   session: { limit: 30, windowSeconds: 600 },

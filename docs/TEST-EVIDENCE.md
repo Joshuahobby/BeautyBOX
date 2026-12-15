@@ -1,5 +1,15 @@
 # Test evidence
 
+## Phase 2 Milestone 1 vendor verification and email — 15 December 2026
+
+Tested local changes on `644809fdfa26452e868b9710cc070a1da9c3751f` with staged source tree `f8a4889abc263342527cdb3f0b91346d47bada6d` before these documentation edits. Both database connections targeted `127.0.0.1:55346/beautybox_test`. Started the initialized cluster with `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` after a refused connection.
+
+- `npm run test:integration -- tests/integration/phase2-m1-step-up-and-mfa.test.ts` initially failed to import the missing Auth Admin module. Final run passed 20/20 with no warnings. Covered independent attempt commits, altered bindings, replay, concurrent requests, reset and retry, rate limits, stale recipients and worker outcomes.
+- `npm run test:integration -- tests/integration/order-email.test.ts tests/integration/orders-refunds-access.test.ts tests/integration/payments.test.ts tests/integration/review-regressions.test.ts tests/integration/media-publication.test.ts tests/integration/vendor-identity.test.ts` passed 62/62. One `pg` warning reported overlapping queries on a client.
+- `npm run test:unit` passed 614/614 in 56 files. `npm run typecheck`, `npm run lint` and `git diff --cached --check` passed.
+
+Only synthetic data and injected provider responses were used. The SDK test verifies request construction. Hosted Supabase session revocation, email confirmation and real delivery remain unverified because external calls were excluded. This server-only task targeted the listed suites. No full integration run, browser tests, device checks or deployment.
+
 ## Phase 2 Milestone 0 (Foundation, Staging Isolation & DR-037 Live Prep) — 15 December 2026
 
 Pre-M0 upstream base `5f3437b`. Tested source `132228f6795d52de871bccd63996124b7a3394d3` on `t3/3c2e6746` includes Tasks 1–6 (`ad4b667` through `0efede4`) and Task 7 polish (`132228f`). Documentation followed in `a5d4767` and this documentation-only correction. All checks below ran locally against the isolated PostgreSQL 16 test cluster (`127.0.0.1:55346`, `LOCAL_PG_PORT=55346`, 19 migrations applied including `20261215000000_phase2_m0_foundation`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/SMS/push transports, local media storage, a throwaway in-memory ECDH key pair, and headless Chromium (`chromium_headless_shell-1248`). No hosted database or external provider was contacted.

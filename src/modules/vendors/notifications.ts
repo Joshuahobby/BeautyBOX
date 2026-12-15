@@ -1,0 +1,118 @@
+import "server-only";
+import { emailAdapter } from "@/adapters/registry";
+import type { EmailSendResult } from "@/adapters/email/types";
+import type { VendorNotification } from "@/generated/prisma/client";
+import { backoffSeconds, enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
+import { currentSettings } from "@/modules/settings/settings";
+import { now } from "@/modules/shared/clock";
+import { decryptField, encryptField } from "@/server/crypto";
+import { db, type Tx } from "@/server/db";
+import { serverEnv } from "@/server/env";
+
+const templates = {
+  VENDOR_ONBOARDING_SUBMITTED: ["Application received", "We received your shop application. We will email you after review."],
+  VENDOR_APPROVED: ["Shop approved", "We approved your shop application. Sign in to your vendor account for next steps."],
+  VENDOR_REJECTED: ["Shop application update", "We could not approve your application. Sign in to review the feedback."],
+  VENDOR_SUSPENDED: ["Shop suspended", "Your shop has been suspended. Please contact BeautyBOX support."],
+  VENDOR_RESUMED: ["Shop reinstated", "Your shop suspension has been lifted."],
+  VENDOR_MFA_RESET: ["Two-step verification reset", "Your vendor account is in recovery. Contact BeautyBOX support immediately if you did not request this reset."],
+} as const;
+
+type Intent = { sellerId: string; recipientEmail: string; dedupeKey: string } & (
+  | { eventType: keyof typeof templates }
+  | { eventType: "VENDOR_STEP_UP_OTP"; challengeId: string; otp: string }
+);
+
+export async function enqueueVendorNotification(tx: Tx, input: Intent) {
+  const { sellerId, recipientEmail, eventType, dedupeKey } = input;
+  const payload = input.eventType === "VENDOR_STEP_UP_OTP"
+    ? { challengeId: input.challengeId, encryptedOtp: encryptField(input.otp) }
+    : {};
+  await tx.vendorNotification.createMany({
+    data: [{ sellerId, recipientEmail, eventType, dedupeKey, payload }], skipDuplicates: true,
+  });
+  const { id } = await tx.vendorNotification.findUniqueOrThrow({
+    where: { dedupeKey, sellerId, eventType, recipientEmail }, select: { id: true },
+  });
+  await enqueueJob(tx, { type: "VENDOR_NOTIFICATION_SEND", uniqueIntentKey: "vendor-email:" + id, entityId: id });
+  return id;
+}
+
+async function render(row: VendorNotification) {
+  if (row.eventType !== "VENDOR_STEP_UP_OTP") {
+    if (!Object.hasOwn(templates, row.eventType)) return null;
+    return templates[row.eventType as keyof typeof templates];
+  }
+  const { challengeId, encryptedOtp } = row.payload as { challengeId: string; encryptedOtp: string };
+  if (!challengeId || !encryptedOtp) return null;
+  // The worker may have been offline during a credential or address change.
+  const [challenge] = await db().$queryRaw<{ id: string }[]>`
+    SELECT c.id FROM commerce.step_up_challenges c
+    JOIN commerce.seller_memberships m ON m.seller_id = c.seller_id
+      AND m.auth_user_id = c.actor_auth_user_id AND m.credential_epoch = c.credential_epoch
+    WHERE c.id = ${challengeId}::uuid AND c.seller_id = ${row.sellerId}::uuid
+      AND c.consumed_at IS NULL AND c.attempts < 5 AND c.expires_at > ${now()}
+      AND m.is_active AND m.mfa_state <> 'RECOVERY_PENDING' AND m.email = ${row.recipientEmail}`;
+  if (!challenge) return null;
+  return ["Your verification code", `Your BeautyBOX verification code is ${decryptField(encryptedOtp)}. It expires 10 minutes after you requested it. Never share this code.`] as const;
+}
+
+const review: JobOutcome = { kind: "NEEDS_REVIEW", errorCode: "SEND_OUTCOME_UNKNOWN" };
+const done: JobOutcome = { kind: "DONE" };
+
+export async function handleVendorNotificationSend(job: ClaimedJob): Promise<JobOutcome> {
+  const store = db().vendorNotification;
+  const id = job.entityId;
+  const row = await store.findUnique({ where: { id } });
+  if (!row || row.state === "SENT") return done;
+  if (row.state === "UNKNOWN") return review;
+  if (row.state === "FAILED") return { kind: "NEEDS_REVIEW", errorCode: row.failedReason ?? "EMAIL_FAILED" };
+  const sending = { id, state: "SENDING" };
+  const unknown = async () => {
+    await store.updateMany({
+      where: sending, data: { state: "UNKNOWN", failedReason: "SEND_OUTCOME_UNKNOWN", payload: {} },
+    });
+    return review;
+  };
+  // A reclaimed lease cannot tell whether the previous worker handed off the message.
+  if (row.state === "SENDING") return unknown();
+
+  const adapter = emailAdapter();
+  const disabled = adapter.provider === "DISABLED" ||
+    (serverEnv().APP_ENV === "production" && adapter.provider !== "RESEND") ||
+    !(await currentSettings()).notificationsEnabled;
+  const message = disabled ? null : await render(row);
+  if (!message) {
+    const failedReason = disabled ? "EMAIL_DISABLED" : "MESSAGE_UNAVAILABLE";
+    await store.updateMany({ where: { id, state: "QUEUED" }, data: { state: "FAILED", failedReason, payload: {} } });
+    return done;
+  }
+  const claim = await store.updateMany({ where: { id, state: "QUEUED" }, data: { state: "SENDING" } });
+  if (!claim.count) return review;
+
+  const [subject, text] = message;
+  let result: EmailSendResult;
+  try {
+    result = await adapter.sendTransactional({
+      messageIntentId: id, idempotencyKey: `${id}:${job.attempts}`, to: row.recipientEmail,
+      subject: "BeautyBOX - " + subject, text, html: `<p>${text}</p>`,
+    });
+  } catch {
+    return unknown();
+  }
+  if (result.kind === "UNKNOWN") return unknown();
+  if (result.kind === "ACCEPTED") {
+    const settled = await store.updateMany({
+      where: sending, data: { state: "SENT", sentAt: now(), payload: {}, failedReason: null },
+    });
+    return settled.count ? done : review;
+  }
+  const retry = job.attempts < 3;
+  const settled = await store.updateMany({
+    where: sending, data: retry ? { state: "QUEUED" } : { state: "FAILED", failedReason: "EMAIL_FAILED", payload: {} },
+  });
+  if (!settled.count) return review;
+  return retry
+    ? { kind: "RETRY", afterSeconds: backoffSeconds(job.attempts, 30, 600), errorCode: "EMAIL_FAILED" }
+    : { kind: "NEEDS_REVIEW", errorCode: "EMAIL_FAILED" };
+}

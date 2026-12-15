@@ -12,6 +12,7 @@ import {
   handleReservationExpiry,
 } from "@/modules/payments/handlers";
 import { handleNotificationSend } from "@/modules/notifications/handler";
+import { handleVendorNotificationSend } from "@/modules/vendors/notifications";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
 import { handleMediaPublicSync } from "@/modules/media/publication";
 import { logEvent } from "@/server/log";
@@ -29,6 +30,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   PROVIDER_EVENT_APPLY: handleProviderEventApply,
   RESERVATION_EXPIRY: handleReservationExpiry,
   NOTIFICATION_SEND: handleNotificationSend,
+  VENDOR_NOTIFICATION_SEND: handleVendorNotificationSend,
   PUSH_SEND: handlePushSend,
   REFUND_SUBMIT: handleRefundSubmit,
   REFUND_CHECK: handleRefundCheck,
