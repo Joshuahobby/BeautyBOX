@@ -1644,7 +1644,7 @@ contract.paths["/vendor/kyc/{docId}/finalize"] = {
   post: vendorOperation({
     operationId: "finalizeVendorKycDocument",
     summary: "CC-49: check the quarantined document and prepare it for staff review",
-    description: "Rejects active content, polyglots, corrupt files and unsafe sizes with 422 and a reason. PDFs are flattened to images in an isolated service. Calling it again returns the same result.",
+    description: "Rejects active content, polyglots, corrupt files and unsafe sizes with 422 and a reason. PDFs are flattened to images in an isolated service. Calling it again returns the same result. Once the application is submitted, or after a decision other than a rejection, a file that is still being processed cannot be added: 409 ACTION_NOT_ALLOWED.",
     parameters: [vendorId("docId"), ...vendorIdempotency],
     response: vendorRef("VendorKycFinalizeResult"),
   }),
@@ -1667,7 +1667,7 @@ Object.assign(schemas.Settings.properties, {
 const staffVendorStatus = { type: "string", enum: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] };
 const staffVendorRoles = (...roles) => ({ "x-required-roles": roles });
 const staffVendorOperation = (roles, spec) => ({ ...vendorOperation({ ...spec, security: [{ StaffSession: [] }] }), ...staffVendorRoles(...roles) });
-const staffVendorReason = { type: "string", minLength: 1, maxLength: 500, description: "Trimmed; recorded in the audit trail." };
+const staffVendorReason = { type: "string", minLength: 1, maxLength: 500, description: "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words." };
 const staffVendorSummaryProperties = {
   sellerId: { type: "string", format: "uuid" },
   shopName: { type: "string" },
@@ -1756,6 +1756,7 @@ Object.assign(schemas, {
     type: "object",
     additionalProperties: false,
     required: ["expectedVersion", "reason"],
+    anyOf: [{ required: ["commissionBpsOverride"] }, { required: ["trustedAutoPublish"] }],
     description: "At least one of commissionBpsOverride and trustedAutoPublish must be present (422 otherwise). A left-out field keeps its value; a null commissionBpsOverride returns to the platform rate.",
     properties: {
       expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
@@ -1794,7 +1795,7 @@ Object.assign(schemas, {
 });
 const staffVendorQuery = [
   { name: "status", in: "query", required: false, schema: staffVendorStatus },
-  { name: "q", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 100 }, description: "Matches part of the shop name, shop address or contact e-mail." },
+  { name: "q", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 100 }, description: "Matches part of the shop name, slug or contact e-mail." },
   { $ref: "#/components/parameters/Cursor" },
   { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50 } },
 ];
@@ -1844,7 +1845,7 @@ contract.paths["/staff/vendors/{sellerId}/mfa-reset"] = {
     operationId: "resetStaffVendorMfa",
     summary: "CC-49: reset a vendor owner's two-step verification",
     description:
-      "ADMIN only. Puts the owner into recovery, holds payouts, ends open codes and asks the sign-in provider to remove factors and sessions. If the provider cannot be reached the account stays blocked and the answer is 503 PROVIDER_UNAVAILABLE; repeating the request, with the same Idempotency-Key, finishes the revocation. A finished request is replayed without a second reset.",
+      "ADMIN only. Puts the owner into recovery, holds payouts, ends open codes and asks the sign-in provider to remove factors and sessions. If the provider cannot be reached the account stays blocked and the answer is 503 PROVIDER_UNAVAILABLE; repeating the request, with the same Idempotency-Key, finishes the revocation. A finished request is replayed without a second reset. A second request with the same key while the first is still running, or with the same key and a different reason, is 409 IDEMPOTENCY_CONFLICT and does not reach the provider.",
     parameters: [vendorId("sellerId"), ...vendorIdempotency],
     body: vendorRef("StaffVendorMfaResetInput"),
     response: vendorRef("StaffVendorMfaResetResult"),

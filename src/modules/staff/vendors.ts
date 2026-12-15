@@ -7,11 +7,12 @@ import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publicat
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
+import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
-import { resetVendorMfaByAdmin } from "@/modules/vendors/mfa";
+import { lockAndMarkVendorMfaRecovery, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import { decryptField, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
@@ -27,6 +28,8 @@ import { logEvent } from "@/server/log";
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const last4 = (digits: string) => "•••••" + digits.slice(-4);
 const SYNC_NOW_LIMIT = 50;
+/** An unfinished reset older than this is treated as abandoned and may be taken over. */
+const PENDING_RESET_WINDOW_MS = 60_000;
 const REVIEWABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED", "REJECTED"] as const;
 const USABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED"] as const;
 /** Every reviewed page is served as a PNG, whatever the vendor uploaded. */
@@ -233,6 +236,7 @@ export async function applyVendorDecision(
   if (!isUuid(sellerId)) throw notFound();
   const reason = input.reason.trim();
   if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the decision.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  assertSafeStaffReason(reason);
   let syncKeys: string[] = [];
   await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
@@ -241,6 +245,10 @@ export async function applyVendorDecision(
       requestHash: requestHash("staffVendorDecision", { sellerId, ...input }),
     });
     if (claim.kind === "REPLAY") return;
+    // Shared with the settings editor's exclusive lock on the same key, taken before the seller row
+    // (the editor never locks sellers), so the marketplace switch cannot flip between the settings
+    // read below and this commit.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('settings_versions'))`;
     const seller = await lockThirdParty(tx, sellerId);
     if (seller.version !== input.expectedVersion) {
       throw new DomainError("VERSION_CONFLICT", "This shop changed since you opened it. Reload to see the current state.");
@@ -255,7 +263,9 @@ export async function applyVendorDecision(
 
     if (input.decision === "APPROVE") {
       // Re-checked here, so evidence that changed after the screen loaded cannot be approved.
-      const documents = await tx.sellerKycDocument.findMany({ where: { sellerId, status: { in: [...USABLE_DOCUMENTS] } } });
+      // Only documents staff could open: the same filter as the detail screen.
+      const openable = { reviewedStorageKey: { not: null }, artifactPages: { not: null }, artifactDigestSha256: { not: null } };
+      const documents = await tx.sellerKycDocument.findMany({ where: { sellerId, status: { in: [...USABLE_DOCUMENTS] }, ...openable } });
       const location = await tx.dispatchLocation.count({ where: { sellerId, isActive: true } });
       const missing = approvalGaps(seller, documents, location > 0);
       if (missing.length > 0) {
@@ -266,7 +276,7 @@ export async function applyVendorDecision(
         throw new DomainError("VALIDATION_ERROR", "This application is not complete enough to approve.", { fieldErrors });
       }
       const approved = await tx.sellerKycDocument.updateMany({
-        where: { sellerId, status: "REVIEW_READY" }, data: { status: "APPROVED", ...review },
+        where: { sellerId, status: "REVIEW_READY", ...openable }, data: { status: "APPROVED", ...review },
       });
       documentCount = approved.count;
       await tx.dispatchLocation.updateMany({
@@ -325,6 +335,7 @@ export async function updateVendorCommercial(
   if (!isUuid(sellerId)) throw notFound();
   const reason = input.reason.trim();
   if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the change.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  assertSafeStaffReason(reason);
   if (input.commissionBpsOverride === undefined && input.trustedAutoPublish === undefined) {
     throw new DomainError("VALIDATION_ERROR", "Change at least one commercial setting.", {
       fieldErrors: [{ field: "commissionBpsOverride", message: "Change at least one commercial setting." }],
@@ -360,10 +371,11 @@ export async function updateVendorCommercial(
 // ---- Two-step verification reset ---------------------------------------------------------------
 
 /**
- * Admin reset of a vendor's two-step verification. The database step commits first and the provider
- * is asked to revoke afterwards, so a provider failure leaves the account blocked and retryable. The
- * idempotency record is therefore written only after the revocation succeeded: a failed attempt can be
- * retried under the same key, and a finished one is replayed without a second reset.
+ * Admin reset of a vendor's two-step verification. The request key is claimed in the same transaction
+ * that moves the account into recovery, serialised per shop, so a second request with the key (or a
+ * different reason) is refused before it can touch the provider. The provider is asked to revoke
+ * afterwards, outside any transaction: success completes the key, a failure marks it retryable and the
+ * account stays blocked.
  */
 export async function resetVendorMfa(
   staff: StaffIdentity,
@@ -376,22 +388,51 @@ export async function resetVendorMfa(
   if (!isUuid(sellerId)) throw notFound();
   const reason = input.reason.trim();
   if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the reset.", { fieldErrors: [{ field: "reason", message: "Required." }] });
+  assertSafeStaffReason(reason);
   const scope = `staff:${staff.staffId}:vendor-mfa-reset:${sellerId}`;
   const hash = requestHash("staffVendorMfaReset", { sellerId, reason });
+  const keyHash = sha256Hex(idempotencyKey);
   const result = { sellerId, mfaState: "RECOVERY_PENDING" as const };
 
-  const prior = await db().idempotencyRecord.findUnique({ where: { scope_keyHash: { scope, keyHash: sha256Hex(idempotencyKey) } } });
-  if (prior) {
-    if (prior.requestHash !== hash) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key was already used for a different request.");
-    if (prior.responseStatus == null) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
-    return result;
-  }
-  await resetVendorMfaByAdmin(staff, sellerId, { requestId, reason });
-  await transaction(async (tx) => {
-    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
-    if (claim.kind === "NEW") {
-      await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+  // Phase 1 (one transaction, serialised per shop): own the key, then mark recovery. Two requests can
+  // never both reach the provider, and a request that conflicts writes no retry audit.
+  const claimed = await transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"vendor-mfa-reset:" + sellerId}))`;
+    const existing = await tx.idempotencyRecord.findUnique({ where: { scope_keyHash: { scope, keyHash } } });
+    if (existing) {
+      if (existing.requestHash !== hash) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key was already used for a different request.");
+      if (existing.responseStatus === 200) return { kind: "REPLAY" as const };
+      const fresh = now().getTime() - existing.createdAt.getTime() < PENDING_RESET_WINDOW_MS;
+      if (existing.responseStatus == null && fresh) {
+        throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+      }
+      if (existing.responseStatus != null && existing.responseStatus !== 503) {
+        throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key cannot be used again.");
+      }
+      // A failed provider call (503), or work abandoned long enough ago: take the key over and retry.
+      await tx.idempotencyRecord.update({ where: { id: existing.id }, data: { responseStatus: null, createdAt: now() } });
+      const authUserId = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
+      return { kind: "REVOKE" as const, recordId: existing.id, authUserId };
     }
+    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
+    if (claim.kind !== "NEW") throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+    await tx.idempotencyRecord.update({ where: { id: claim.recordId }, data: { resourceType: "seller", resourceId: sellerId } });
+    const authUserId = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
+    return { kind: "REVOKE" as const, recordId: claim.recordId, authUserId };
+  });
+  if (claimed.kind === "REPLAY") return result;
+
+  // Phase 2 (outside any transaction): provider I/O. Only success completes the key.
+  try {
+    await revokeVendorMfaAtProvider(claimed.authUserId);
+  } catch (error) {
+    await db().idempotencyRecord
+      .update({ where: { id: claimed.recordId }, data: { resourceType: "seller", resourceId: sellerId, responseStatus: 503 } })
+      .catch(() => undefined);
+    throw error;
+  }
+  await db().idempotencyRecord.update({
+    where: { id: claimed.recordId }, data: { resourceType: "seller", resourceId: sellerId, responseStatus: 200 },
   });
   return result;
 }
@@ -408,7 +449,7 @@ async function assertKycReader(staff: StaffIdentity, sellerId: string, docId: st
 export async function getStaffVendorKycMeta(staff: StaffIdentity, sellerId: string, docId: string) {
   await assertKycReader(staff, sellerId, docId);
   const doc = await db().sellerKycDocument.findFirst({ where: { id: docId, sellerId } });
-  if (!doc?.reviewedStorageKey || !doc.artifactPages || doc.status === "QUARANTINED" || doc.status === "PURGED") throw notFound();
+  if (!doc?.reviewedStorageKey || !doc.artifactPages || !(REVIEWABLE_DOCUMENTS as readonly string[]).includes(doc.status)) throw notFound();
   return {
     docId: doc.id,
     sellerId: doc.sellerId,

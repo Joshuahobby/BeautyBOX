@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
 import { payRequestInput, recipientSchema, pointSchema } from "./schemas";
 
 // Strict runtime schemas for staff requests (docs/api: ProductDraftInput, inventory and
@@ -343,7 +344,12 @@ export const staffRequoteInput = z.strictObject({ expectedVersion: z.number().in
 // ---- Staff vendor review (CC-49) -------------------------------------------------------------
 
 const SELLER_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] as const;
-const staffReason = z.string().trim().min(1).max(500);
+const staffReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((value) => !hasSensitiveIdentifier(value), { message: SENSITIVE_REASON_MESSAGE });
 
 export const staffVendorQuery = z.strictObject({
   status: z.enum(SELLER_STATUSES).optional(),

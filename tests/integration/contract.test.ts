@@ -1677,9 +1677,18 @@ describe("API contract conformance (v1.1)", () => {
     expect(reset.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
     await call(staffVendorMfa.POST, "POST", `/staff/vendors/${shop.seller.id}/mfa-reset`, { staff: admin, status: 404, params: { sellerId: shop.seller.id }, body: { reason: "No" } });
 
-    // The two vendor switches are part of the staff settings contract.
+    // The two vendor switches are part of the staff settings contract: read, then written back through PUT.
     const settingsView = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
     expect(settingsView.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
+    const { version: settingsVersion, publicationBlocks: _blocks, ...editableSettings } = settingsView.body;
+    const closedSignup = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: settingsVersion, settings: { ...editableSettings, vendorSignupEnabled: false }, reason: "Close vendor sign-up" },
+    });
+    expect(closedSignup.body).toMatchObject({ vendorSignupEnabled: false, marketplaceEnabled: false, quoteTtlSeconds: editableSettings.quoteTtlSeconds });
+    const reopenedSignup = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: closedSignup.body.version, settings: { ...editableSettings, vendorSignupEnabled: true }, reason: "Open vendor sign-up" },
+    });
+    expect(reopenedSignup.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false, quoteTtlSeconds: editableSettings.quoteTtlSeconds });
     expectConformance();
   });
 

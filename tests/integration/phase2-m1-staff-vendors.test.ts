@@ -4,20 +4,28 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
 import { kycStorage, mediaStorage, setAdaptersForTests } from "@/adapters/registry";
+import type { LocalMediaStorage } from "@/adapters/storage/local";
 import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
+import { runDueJobs } from "@/modules/jobs/worker";
 import { currentSettings } from "@/modules/settings/settings";
-import { kycArtifactDigest } from "@/modules/vendors/kyc";
-import { encryptField } from "@/server/crypto";
-import { db } from "@/server/db";
+import { DomainError } from "@/modules/shared/errors";
+import { applyVendorDecision, resetVendorMfa, updateVendorCommercial } from "@/modules/staff/vendors";
+import type { StaffIdentity } from "@/modules/staff/identity";
+import { requireEligibleVendorContext } from "@/modules/vendors/identity";
+import { createKycUploadIntent, finalizeKycDocument, kycArtifactDigest, uploadLocalKycQuarantine } from "@/modules/vendors/kyc";
+import { resetVendorMfaByAdmin } from "@/modules/vendors/mfa";
+import { issueVendorOnboardingStepUp, submitVendorOnboarding } from "@/modules/vendors/onboarding";
+import { decryptField, encryptField } from "@/server/crypto";
+import { db, transaction } from "@/server/db";
 import { maskPhone } from "@/modules/shared/phone";
-import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
+import { AGREEMENT_VERSION, vendorSubmitInput } from "@/server/http/vendor-schemas";
 import * as listRoute from "@/app/api/v1/staff/vendors/route";
 import * as detailRoute from "@/app/api/v1/staff/vendors/[sellerId]/route";
 import * as decisionRoute from "@/app/api/v1/staff/vendors/[sellerId]/decision/route";
 import * as kycRoute from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
 import * as mfaRoute from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
 import * as settingsRoute from "@/app/api/v1/staff/settings/route";
-import { resetDatabase } from "./harness";
+import { advanceSeconds, ownerQuery, resetDatabase } from "./harness";
 
 // Staff vendor review console (Phase 2 M1, Task 6): queue, detail, decisions, commercial overrides,
 // two-step reset, identity-document reads and the vendor-related settings switches. Everything runs
@@ -30,6 +38,7 @@ type CallOptions = { as?: string; body?: unknown; params?: Record<string, string
 const origin = () => process.env.APP_ORIGIN!;
 const tokenKey = () => `test-${randomUUID()}`;
 let authAdmin: FakeAuthAdminAdapter;
+const turnstile = { verify: async ({ token }: { token: string }) => token === "test-pass" };
 
 async function call(handler: unknown, method: string, path: string, opts: CallOptions = {}) {
   const headers: Record<string, string> = {};
@@ -145,7 +154,7 @@ beforeEach(async () => {
   firstParty = base.seller;
   await createCategory({ slug: "skincare", title: "Skincare" });
   authAdmin = new FakeAuthAdminAdapter();
-  setAdaptersForTests({ authAdmin });
+  setAdaptersForTests({ authAdmin, turnstile });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -413,6 +422,25 @@ describe("decisions", () => {
     expect(await seller(vendor.seller.id)).toMatchObject({ status: "PENDING_APPROVAL", version: 1 });
   });
 
+  it("refuses a missing Origin or Idempotency-Key on every staff vendor write", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const writes: [unknown, string, string, Record<string, unknown>][] = [
+      [decisionRoute.POST, "POST", `/staff/vendors/${sellerId}/decision`, { expectedVersion: 1, decision: "SUSPEND", reason: "Complaint." }],
+      [detailRoute.PATCH, "PATCH", `/staff/vendors/${sellerId}`, { expectedVersion: 1, reason: "Terms.", trustedAutoPublish: true }],
+      [mfaRoute.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { reason: "Lost authenticator." }],
+    ];
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions");
+    for (const [handler, method, path, body] of writes) {
+      expect((await call(handler, method, path, { as: admin, params: { sellerId }, body, origin: false })).status, path + " origin").toBe(403);
+      expect((await call(handler, method, path, { as: admin, params: { sellerId }, body, key: null })).status, path + " key").toBe(400);
+    }
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await seller(sellerId)).toMatchObject({ status: "APPROVED", version: 1, trustedAutoPublish: false });
+    expect(await db().auditEvent.count({ where: { entityId: sellerId } })).toBe(0);
+  });
+
   it("serialises two decisions for the same version so exactly one wins", async () => {
     const vendor = await seedVendor();
     const ops = await staff("OPERATIONS");
@@ -494,12 +522,22 @@ describe("public photo copies follow seller visibility", () => {
     expect(same.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
     expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
 
-    const flipped = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
-      as: admin, body: { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true }, reason: "Open the marketplace" },
-    });
+    const flipKey = tokenKey();
+    const flipBody = { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true }, reason: "Open the marketplace" };
+    const flipped = await call(settingsRoute.PUT, "PUT", "/staff/settings", { as: admin, body: flipBody, key: flipKey });
     expect(flipped.status).toBe(200);
     expect(flipped.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
     expect(await syncKeys()).toEqual([photo.storageKey]);
+    // The audit trail records both switches before and after.
+    const flipAudit = await db().auditEvent.findFirstOrThrow({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } });
+    expect(flipAudit.beforeSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
+    expect(flipAudit.afterSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
+    // Replaying the same request neither writes a new version nor queues the photos twice.
+    const flipReplay = await call(settingsRoute.PUT, "PUT", "/staff/settings", { as: admin, body: flipBody, key: flipKey });
+    expect(flipReplay.status).toBe(200);
+    expect(flipReplay.body).toMatchObject({ marketplaceEnabled: true, version: flipped.body.version });
+    expect(await syncKeys()).toEqual([photo.storageKey]);
+    expect(await db().auditEvent.count({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } })).toBe(1);
 
     // Writing the same value again is not a change.
     await call(settingsRoute.PUT, "PUT", "/staff/settings", {
@@ -517,7 +555,7 @@ describe("public photo copies follow seller visibility", () => {
 
   it("keeps both switches when an older client leaves them out", async () => {
     const admin = await staff("ADMIN");
-    await setSettings({ marketplaceEnabled: true, vendorSignupEnabled: true });
+    await setSettings({ marketplaceEnabled: true, vendorSignupEnabled: true, sameDayCutoffKigali: "15:00", defaultCommissionBps: 1200 });
     const current = (await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin })).body;
     const { version: _v, publicationBlocks: _p, marketplaceEnabled: _m, vendorSignupEnabled: _s, ...legacy } = current;
     const saved = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
@@ -527,7 +565,12 @@ describe("public photo copies follow seller visibility", () => {
     expect(saved.body).toMatchObject({ marketplaceEnabled: true, vendorSignupEnabled: true });
     const latest = await db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } });
     expect(latest).toMatchObject({ marketplaceEnabled: true, vendorSignupEnabled: true });
-    expect(latest.sameDayCutoffKigali).toBe("16:30");
+    // Columns this editor does not send must survive the new settings row.
+    expect(latest.sameDayCutoffKigali).toBe("15:00");
+    expect(latest.defaultCommissionBps).toBe(1200);
+    const audited = await db().auditEvent.findFirstOrThrow({ where: { action: "SETTINGS_UPDATED", reason: "Older editor" } });
+    expect(audited.beforeSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
+    expect(audited.afterSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
     expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
     const bad = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
       as: admin, body: { expectedVersion: saved.body.version, settings: { ...legacy, marketplaceEnabled: "yes" }, reason: "Bad" },
@@ -625,7 +668,7 @@ describe("two-step reset", () => {
     expect((await reset(sellerId, admin, tokenKey(), { reason: "x", extra: 1 })).status).toBe(422);
   });
 
-  it("keeps a provider failure retryable under the same key and records the key only after revocation succeeds", async () => {
+  it("keeps a provider failure retryable under the same key and completes the key only after revocation succeeds", async () => {
     const vendor = await seedVendor({ status: "APPROVED" });
     const sellerId = vendor.seller.id;
     const admin = await staff("ADMIN");
@@ -635,10 +678,13 @@ describe("two-step reset", () => {
     expect(failed.status).toBe(503);
     expect(failed.body.code).toBe("PROVIDER_UNAVAILABLE");
     expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
-    expect(await db().idempotencyRecord.count({ where: { scope: { contains: "vendor-mfa-reset" } } })).toBe(0);
+    // The key is held by the failed attempt but marked retryable, never completed.
+    const records = await db().idempotencyRecord.findMany({ where: { scope: { contains: "vendor-mfa-reset" } } });
+    expect(records.map((record) => record.responseStatus)).toEqual([503]);
 
     const retried = await reset(sellerId, admin, key);
     expect(retried.status).toBe(200);
+    expect((await db().idempotencyRecord.findMany({ where: { scope: { contains: "vendor-mfa-reset" } } })).map((record) => record.responseStatus)).toEqual([200]);
     expect(revoke).toHaveBeenCalledTimes(2);
     expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityType: "SellerMembership" } })).toBe(1);
     expect((await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).credentialEpoch).toBe(2);
@@ -695,7 +741,17 @@ describe("identity documents", () => {
     expect((await readDoc(sellerId, doc.id, "?meta=true", ops)).status).toBe(200);
     expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_VIEWED" } })).toBe(0);
 
-    for (const page of ["0", "11", "abc", "1.5", "-1"]) expect((await readDoc(sellerId, doc.id, `?page=${page}`, ops)).status, page).toBe(422);
+    for (const page of ["0", "11", "abc", "1.5", "-1"]) {
+      const bad = await readDoc(sellerId, doc.id, `?page=${page}`, ops);
+      expect(bad.status, page).toBe(422);
+      expect(bad.body.fieldErrors.map((e: { field: string }) => e.field), page).toEqual(["page"]);
+    }
+    const badMeta = await readDoc(sellerId, doc.id, "?meta=0", ops);
+    expect(badMeta.status).toBe(422);
+    expect(badMeta.body.fieldErrors.map((e: { field: string }) => e.field)).toEqual(["meta"]);
+    const unknown = await readDoc(sellerId, doc.id, "?other=1", ops);
+    expect(unknown.status).toBe(422);
+    expect(unknown.body.fieldErrors.map((e: { field: string }) => e.field)).toEqual(["other"]);
     expect((await readDoc(sellerId, doc.id, "?page=3", ops)).status).toBe(404);
     expect((await readDoc(sellerId, randomUUID(), "?meta=1", ops)).status).toBe(404);
 
@@ -708,5 +764,324 @@ describe("identity documents", () => {
     }
     const rejected = await seedDoc(sellerId, "RDB_CERTIFICATE", "REJECTED");
     expect((await readDoc(sellerId, rejected.id, "?meta=1", ops)).body.status).toBe("REJECTED");
+  });
+
+  it("does not serve a superseded document, although its pages are still stored until the purge", async () => {
+    const vendor = await seedVendor({ docs: [] });
+    const sellerId = vendor.seller.id;
+    const ops = await staff("OPERATIONS");
+    const old = await seedDoc(sellerId, "NATIONAL_ID", "REVIEW_READY", 2);
+    const current = await seedDoc(sellerId, "NATIONAL_ID", "REVIEW_READY");
+    // What a later upload of the same type does to the earlier file.
+    await db().sellerKycDocument.update({ where: { id: old.id }, data: { status: "SUPERSEDED" } });
+    expect(await kycStorage().readReviewed(`${old.reviewedStorageKey}/p1.png`)).not.toBeNull();
+
+    expect((await readDoc(sellerId, old.id, "?meta=1", ops)).status).toBe(404);
+    expect((await readDoc(sellerId, old.id, "", ops)).status).toBe(404);
+    expect((await readDoc(sellerId, old.id, "?page=2", ops)).status).toBe(404);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_VIEWED", entityId: old.id } })).toBe(0);
+
+    const detail = await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: ops, params: { sellerId } });
+    expect((detail.body.kycDocuments as { docId: string }[]).map((doc) => doc.docId)).toEqual([current.id]);
+    expect((await readDoc(sellerId, current.id, "", ops)).status).toBe(200);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_VIEWED", entityId: current.id } })).toBe(1);
+  });
+});
+
+describe("two-step reset under concurrency", () => {
+  const reset = (sellerId: string, as: string, key: string, reason = "Lost authenticator.") =>
+    call(mfaRoute.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { as, params: { sellerId }, body: { reason }, key });
+  const retryAudits = async (sellerId: string) => {
+    const owner = await db().sellerMembership.findFirstOrThrow({ where: { sellerId } });
+    return db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityId: owner.id } });
+  };
+
+  /** A revocation that stays in flight until released. */
+  function blockedRevocation() {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => gate);
+    return { revoke, release };
+  }
+
+  it("answers a second request with the same key and reason while the first is revoking, without a second revocation", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const { revoke, release } = blockedRevocation();
+    const key = tokenKey();
+
+    const first = reset(sellerId, admin, key);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    const second = await reset(sellerId, admin, key);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await retryAudits(sellerId)).toBe(0);
+
+    release();
+    const done = await first;
+    expect(done.status).toBe(200);
+    expect(done.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
+    const replay = await reset(sellerId, admin, key);
+    expect(replay.status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await retryAudits(sellerId)).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_RESET" } })).toBe(1);
+    expect((await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).credentialEpoch).toBe(2);
+  });
+
+  it("answers the same key with a different reason as a conflict without reaching the provider or the audit trail", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const { revoke, release } = blockedRevocation();
+    const key = tokenKey();
+
+    const first = reset(sellerId, admin, key);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    const other = await reset(sellerId, admin, key, "A different reason.");
+    expect(other.status).toBe(409);
+    expect(other.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await retryAudits(sellerId)).toBe(0);
+    expect(await db().auditEvent.count({ where: { reason: "A different reason." } })).toBe(0);
+    release();
+    expect((await first).status).toBe(200);
+  });
+
+  it("lets a provider failure be retried under the same key, then replays the finished request", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockRejectedValueOnce(new Error("provider down"));
+    const key = tokenKey();
+    expect((await reset(sellerId, admin, key)).status).toBe(503);
+    expect((await reset(sellerId, admin, key)).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect((await reset(sellerId, admin, key)).status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect(await retryAudits(sellerId)).toBe(1);
+  });
+
+  it("takes over an attempt that was abandoned without finishing", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const { revoke, release } = blockedRevocation();
+    const key = tokenKey();
+    const first = reset(sellerId, admin, key);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    advanceSeconds(120);
+    // Nothing has finished the key for two minutes: a new request may finish the job.
+    const takeover = await reset(sellerId, admin, key);
+    expect(takeover.status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    release();
+    await first;
+  });
+});
+
+describe("sensitive identifiers in staff reasons", () => {
+  const unsafe = ["0788123456", "123456789", "v1.abcdef123456", "quarantine/01234567-89ab"];
+  const staffIdentity = (): StaffIdentity => ({
+    staffId: randomUUID(), authUserId: randomUUID(), role: "ADMIN", roleVersion: 1, displayName: "Admin", email: "admin@example.test",
+  });
+
+  it("refuses them in reject, suspend, commercial and reset requests and stores nothing", async () => {
+    const pending = await seedVendor();
+    const live = await seedVendor({ status: "APPROVED" });
+    const admin = await staff("ADMIN");
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions");
+    for (const text of unsafe) {
+      const reason = `Owner said ${text} on the call`;
+      const results = [
+        await decide(pending.seller.id, { expectedVersion: 1, decision: "REJECT", reason }, admin),
+        await decide(live.seller.id, { expectedVersion: 1, decision: "SUSPEND", reason }, admin),
+        await call(detailRoute.PATCH, "PATCH", `/staff/vendors/${live.seller.id}`, {
+          as: admin, params: { sellerId: live.seller.id }, body: { expectedVersion: 1, reason, trustedAutoPublish: true },
+        }),
+        await call(mfaRoute.POST, "POST", `/staff/vendors/${live.seller.id}/mfa-reset`, {
+          as: admin, params: { sellerId: live.seller.id }, body: { reason },
+        }),
+      ];
+      for (const result of results) {
+        expect(result.status, text).toBe(422);
+        expect(result.body.fieldErrors.map((e: { field: string }) => e.field), text).toContain("reason");
+        expect(JSON.stringify(result.body), text).not.toContain(text);
+      }
+    }
+    expect(await seller(pending.seller.id)).toMatchObject({ status: "PENDING_APPROVAL", reviewNote: null, version: 1 });
+    expect(await seller(live.seller.id)).toMatchObject({ status: "APPROVED", pauseReason: null, trustedAutoPublish: false, version: 1 });
+    expect((await db().sellerKycDocument.findMany({ where: { sellerId: pending.seller.id } })).map((doc) => [doc.status, doc.rejectionReason]))
+      .toEqual([["REVIEW_READY", null], ["REVIEW_READY", null]]);
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId: live.seller.id } })).toMatchObject({ mfaState: "VERIFIED_REQUIRED", credentialEpoch: 1 });
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await db().auditEvent.count()).toBe(0);
+    expect(await db().sellerKycDocument.count({ where: { rejectionReason: { not: null } } })).toBe(0);
+  });
+
+  it("refuses them in the domain functions too, for callers that skip the request schemas", async () => {
+    const pending = await seedVendor();
+    const live = await seedVendor({ status: "APPROVED" });
+    const staffMember = staffIdentity();
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions");
+    const reason = "Owner said 0788123456";
+    const expect422 = async (promise: Promise<unknown>) => {
+      const error = await promise.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DomainError);
+      expect(error).toMatchObject({ code: "VALIDATION_ERROR", httpStatus: 422, fieldErrors: [{ field: "reason" }] });
+    };
+    await expect422(applyVendorDecision(staffMember, pending.seller.id, { expectedVersion: 1, decision: "REJECT", reason }, tokenKey(), null));
+    await expect422(updateVendorCommercial(staffMember, live.seller.id, { expectedVersion: 1, reason, trustedAutoPublish: true }, tokenKey(), null));
+    await expect422(resetVendorMfa(staffMember, live.seller.id, { reason }, tokenKey(), randomUUID()));
+    await expect422(resetVendorMfaByAdmin(staffMember, live.seller.id, { reason, requestId: randomUUID() }));
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await seller(pending.seller.id)).toMatchObject({ status: "PENDING_APPROVAL", reviewNote: null, version: 1 });
+    expect(await db().auditEvent.count()).toBe(0);
+    expect(await db().idempotencyRecord.count()).toBe(0);
+  });
+
+  it("still accepts a normal reason that mentions a date or an amount", async () => {
+    const vendor = await seedVendor();
+    const reason = "Resubmit the certificate dated after 2026-12-15, with fees of 12,500 RWF shown.";
+    const rejected = await decide(vendor.seller.id, { expectedVersion: 1, decision: "REJECT", reason }, await staff("OPERATIONS"));
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.reviewNote).toBe(reason);
+    expect(await seller(vendor.seller.id)).toMatchObject({ status: "REJECTED", reviewNote: reason });
+  });
+});
+
+describe("a document that finishes processing after the application was submitted", () => {
+  const meta = { remoteIp: "203.0.113.7", requestId: null };
+  const vendorCtx = (authUserId: string) =>
+    requireEligibleVendorContext(
+      { cookies: { getAll: () => [] }, headers: new Headers({ "x-test-vendor": `${authUserId}:aal2` }) },
+      { allowDraft: true, allowPending: true },
+    );
+
+  async function submitInput(ctx: Awaited<ReturnType<typeof vendorCtx>>) {
+    const { challengeId } = await issueVendorOnboardingStepUp(ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    const message = await db().vendorNotification.findFirstOrThrow({
+      where: { eventType: "VENDOR_STEP_UP_OTP", payload: { path: ["challengeId"], equals: challengeId } },
+    });
+    const { version } = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
+    return vendorSubmitInput.parse({
+      expectedVersion: version, challengeId, otp: decryptField((message.payload as { encryptedOtp: string }).encryptedOtp),
+      turnstileToken: "test-pass", agreementVersion: AGREEMENT_VERSION, agreementAccepted: true,
+    });
+  }
+
+  it("is refused, leaves the submitted evidence alone and cannot be approved by staff", async () => {
+    const vendor = await seedVendor({ status: "DRAFT" });
+    const sellerId = vendor.seller.id;
+    const ctx = await vendorCtx(vendor.authUserId);
+    const reviewed = vendor.docs.map((doc) => doc.id).sort();
+
+    // A replacement certificate is uploaded; its PDF conversion is slow.
+    const pdf = Buffer.from("%PDF-1.7\nsynthetic");
+    const { docId } = await createKycUploadIntent(ctx, { docType: "RDB_CERTIFICATE", mimeType: "application/pdf", sizeBytes: pdf.length }, randomUUID(), null);
+    await uploadLocalKycQuarantine(ctx, docId, pdf, "application/pdf");
+    let release!: () => void;
+    let started!: () => void;
+    const hasStarted = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const page = await png("navy");
+    setAdaptersForTests({ authAdmin, turnstile, pdfFlattener: { flattenPdf: async () => { started(); await gate; return [page]; } } });
+    const late = finalizeKycDocument(ctx, docId, null).then(() => null, (error: unknown) => error);
+    await hasStarted;
+
+    // Meanwhile the vendor submits the application with the evidence that was already reviewable.
+    const submitted = await submitVendorOnboarding(ctx, await submitInput(ctx), randomUUID(), meta);
+    expect(submitted.status).toBe("PENDING_APPROVAL");
+    release();
+
+    expect(await late).toMatchObject({ code: "ACTION_NOT_ALLOWED", httpStatus: 409 });
+    const lateDoc = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: docId } });
+    expect(lateDoc).toMatchObject({ status: "SUPERSEDED", artifactPages: 1 });
+    expect(await kycStorage().readReviewed(`${lateDoc.reviewedStorageKey}/p1.png`)).not.toBeNull();
+    const ready = await db().sellerKycDocument.findMany({ where: { sellerId, status: "REVIEW_READY" } });
+    expect(ready.map((doc) => doc.id).sort()).toEqual(reviewed);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_PROMOTED", entityId: docId } })).toBe(0);
+    const purge = await jobs("KYC_PURGE");
+    expect(purge.map((job) => [job.entityId, (job.payload as { reason: string }).reason])).toEqual([[docId, "SUPERSEDED"]]);
+    // A retry only sees the settled document.
+    await expect(finalizeKycDocument(ctx, docId, null)).resolves.toMatchObject({ status: "SUPERSEDED" });
+
+    // Staff approve exactly what was submitted; the late file is neither listed nor readable.
+    const ops = await staff("OPERATIONS");
+    const detail = await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: ops, params: { sellerId } });
+    expect((detail.body.kycDocuments as { docId: string }[]).map((doc) => doc.docId).sort()).toEqual(reviewed);
+    expect((await call(kycRoute.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}?meta=1`, { as: ops, params: { sellerId, docId } })).status).toBe(404);
+    const approved = await decide(sellerId, { expectedVersion: detail.body.version, decision: "APPROVE", reason: "Documents match." }, ops);
+    expect(approved.status).toBe(200);
+    const after = await db().sellerKycDocument.findMany({ where: { sellerId } });
+    expect(after.filter((doc) => doc.status === "APPROVED").map((doc) => doc.id).sort()).toEqual(reviewed);
+    expect(after.find((doc) => doc.id === docId)!.status).toBe("SUPERSEDED");
+
+    // After 30 days the purge job removes every page the late file wrote.
+    advanceSeconds(30 * 86_400 + 60);
+    await runDueJobs({ batchSize: 20, maxRuntimeMs: 5000 });
+    expect(await kycStorage().readReviewed(`${lateDoc.reviewedStorageKey}/p1.png`)).toBeNull();
+  });
+});
+
+describe("a suspension and the marketplace switch", () => {
+  it("are serialised, so the public photo copy matches the final state", async () => {
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const { product } = await createProduct({
+      sellerId: vendor.seller.id, locationId: location.id, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare",
+      slug: `race-${randomUUID().slice(0, 6)}`, title: "Race", variants: [{ sku: `race-${randomUUID().slice(0, 6)}`, priceRwf: 5000, lots: [] }],
+    });
+    const storageKey = `products/${randomUUID()}.webp`;
+    await mediaStorage().putPrivate(storageKey, await sharp({ create: { width: 800, height: 800, channels: 3, background: "teal" } }).webp().toBuffer(), "image/webp");
+    await db().productMedia.create({ data: { productId: product.id, storageKey, alt: "front", width: 800, height: 800, reviewState: "APPROVED" } });
+    const publicCopy = () => (mediaStorage() as LocalMediaStorage).isPublic(storageKey);
+    const admin = await staff("ADMIN");
+    const sellerId = vendor.seller.id;
+    const current = (await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin })).body;
+    const { version, publicationBlocks: _blocks, ...editable } = current;
+    expect(await publicCopy()).toBe(false);
+
+    const advisory = async (granted: boolean, mode?: string) =>
+      Number((await ownerQuery(
+        "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND granted = $1" + (mode ? " AND mode = $2" : ""),
+        mode ? [granted, mode] : [granted],
+      )).rows[0].n);
+
+    // Hold the shop's row so the suspension is mid-flight (it already holds the shared settings lock).
+    let lockedResolve!: () => void;
+    let releaseRow!: () => void;
+    const locked = new Promise<void>((resolve) => { lockedResolve = resolve; });
+    const rowGate = new Promise<void>((resolve) => { releaseRow = resolve; });
+    const holding = transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${sellerId}::uuid FOR UPDATE`;
+      lockedResolve();
+      await rowGate;
+    });
+    await locked;
+    const suspension = decide(sellerId, { expectedVersion: 1, decision: "SUSPEND", reason: "Counterfeit complaint." }, admin);
+    await vi.waitFor(async () => expect(await advisory(true, "ShareLock")).toBe(1));
+
+    const activation = call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: version, settings: { ...editable, marketplaceEnabled: true }, reason: "Open the marketplace" },
+    });
+    await vi.waitFor(async () => expect(await advisory(false)).toBe(1));
+    // The switch waits for the suspension instead of publishing the photos of a shop about to be suspended.
+    const first = await Promise.race([
+      activation.then(() => "activation"), suspension.then(() => "suspension"), new Promise<string>((resolve) => setTimeout(() => resolve("neither"), 300)),
+    ]);
+    expect(first).toBe("neither");
+
+    releaseRow();
+    await holding;
+    const [suspended, activated] = await Promise.all([suspension, activation]);
+    expect(suspended.status).toBe(200);
+    expect(activated.status).toBe(200);
+    expect(activated.body.marketplaceEnabled).toBe(true);
+    expect(await seller(sellerId)).toMatchObject({ status: "SUSPENDED", isPaused: true });
+    await runDueJobs({ batchSize: 50, maxRuntimeMs: 5000 });
+    expect(await publicCopy()).toBe(false);
   });
 });

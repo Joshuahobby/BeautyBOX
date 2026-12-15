@@ -392,6 +392,9 @@ export async function submitVendorOnboarding(
   await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
+    // Seller row first, like staff decisions and document promotion, so a late document promotion
+    // cannot slip in between the readiness check above and this submission.
+    await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${seller.id}::uuid FOR UPDATE`;
     await verifyAndConsumeStepUpChallenge(tx, ctx, { ...binding, proof });
     const at = now();
     const rejectedBefore = seller.status === "REJECTED";

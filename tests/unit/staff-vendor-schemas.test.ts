@@ -1,0 +1,113 @@
+import Ajv2020 from "ajv/dist/2020";
+import addFormats from "ajv-formats";
+import { describe, expect, it } from "vitest";
+import contract from "../../docs/api/API-Contract-v1.2.openapi.json";
+import {
+  staffVendorCommercialInput, staffVendorDecisionInput, staffVendorKycQuery, staffVendorMfaResetInput, staffVendorQuery,
+} from "@/server/http/staff-schemas";
+import { hasSensitiveIdentifier } from "@/modules/shared/sensitive-text";
+
+describe("staff vendor request schemas", () => {
+  it("accepts a decision with a trimmed reason and refuses unknown fields and decisions", () => {
+    const ok = staffVendorDecisionInput.parse({ expectedVersion: 3, decision: "REJECT", reason: "  Certificate is unreadable.  " });
+    expect(ok.reason).toBe("Certificate is unreadable.");
+    for (const bad of [
+      { expectedVersion: 3, decision: "CLOSE", reason: "x" },
+      { expectedVersion: 0, decision: "APPROVE", reason: "x" },
+      { expectedVersion: 3, decision: "APPROVE", reason: "   " },
+      { expectedVersion: 3, decision: "APPROVE", reason: "x".repeat(501) },
+      { expectedVersion: 3, decision: "APPROVE", reason: "x", status: "APPROVED" },
+      { decision: "APPROVE", reason: "x" },
+    ]) expect(staffVendorDecisionInput.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it("needs at least one commercial field and allows either or both", () => {
+    const base = { expectedVersion: 1, reason: "Founding partner." };
+    expect(staffVendorCommercialInput.safeParse(base).success).toBe(false);
+    expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: 800 }).success).toBe(true);
+    expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: null }).success).toBe(true);
+    expect(staffVendorCommercialInput.safeParse({ ...base, trustedAutoPublish: false }).success).toBe(true);
+    expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: 0, trustedAutoPublish: true }).success).toBe(true);
+    for (const commissionBpsOverride of [-1, 5001, 12.5]) {
+      expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride }).success, String(commissionBpsOverride)).toBe(false);
+    }
+    expect(staffVendorCommercialInput.safeParse({ ...base, trustedAutoPublish: true, extra: 1 }).success).toBe(false);
+  });
+
+  it("validates the reset body, the queue query and the document query", () => {
+    expect(staffVendorMfaResetInput.safeParse({ reason: "Lost authenticator." }).success).toBe(true);
+    expect(staffVendorMfaResetInput.safeParse({ reason: " " }).success).toBe(false);
+    expect(staffVendorMfaResetInput.safeParse({ reason: "x", extra: 1 }).success).toBe(false);
+
+    expect(staffVendorQuery.safeParse({ status: "PENDING_APPROVAL", q: "amina", limit: "10" }).success).toBe(true);
+    for (const bad of [{ status: "BOGUS" }, { limit: "0" }, { limit: "51" }, { cursor: "nope" }, { page: "1" }]) {
+      expect(staffVendorQuery.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+
+    expect(staffVendorKycQuery.safeParse({}).success).toBe(true);
+    expect(staffVendorKycQuery.safeParse({ meta: "1" }).success).toBe(true);
+    expect(staffVendorKycQuery.safeParse({ meta: "true", page: "10" }).success).toBe(true);
+    for (const bad of [{ meta: "0" }, { meta: "yes" }, { page: "0" }, { page: "11" }, { page: "1.5" }, { page: "-1" }, { other: "1" }]) {
+      expect(staffVendorKycQuery.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe("published contract for the commercial update", () => {
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  addFormats(ajv);
+  const valid = ajv.compile({ $ref: "#/components/schemas/StaffVendorCommercialInput", components: contract.components });
+
+  it("requires at least one commercial field, like the runtime schema", () => {
+    const base = { expectedVersion: 1, reason: "Founding partner." };
+    expect(valid(base)).toBe(false);
+    expect(valid({ ...base, commissionBpsOverride: null })).toBe(true);
+    expect(valid({ ...base, trustedAutoPublish: false })).toBe(true);
+    expect(valid({ ...base, commissionBpsOverride: 800, trustedAutoPublish: true })).toBe(true);
+    expect(valid({ ...base, commissionBpsOverride: 5001 })).toBe(false);
+  });
+});
+
+describe("sensitive identifiers in staff reasons", () => {
+  const blocked = [
+    "Called +250788123456 to confirm",
+    "Called +250 788 123 456 to confirm",
+    "Owner phone 0788123456",
+    "Owner phone 0788 123 456",
+    "TIN is 123456789",
+    "TIN is 123 456 789",
+    "TIN is 123-456-789",
+    "National ID 1199880012345678",
+    "Account 00112233445566",
+    "Copied v1.abcdef123456 from the row",
+    "See quarantine/01234567-89ab for the file",
+    "See reviewed/0123abcd-89ab-4cde-8fab-0123456789ab/p1.png",
+    "See PRODUCTS/0123abcd-89ab for the photo",
+  ];
+  const allowed = [
+    "Certificate is unreadable.",
+    "Resubmit after 2026-12-15.",
+    "Dated 2026-12-15 and signed",
+    "Commission 800 bps agreed for 2026",
+    "Order totalled 12,500 RWF",
+    "Seen on 15/12/2026",
+    "Looks like a v1.0 draft",
+  ];
+
+  it.each(blocked)("blocks %s", (text) => {
+    expect(hasSensitiveIdentifier(text)).toBe(true);
+    for (const schema of [
+      staffVendorDecisionInput.safeParse({ expectedVersion: 1, decision: "REJECT", reason: text }),
+      staffVendorCommercialInput.safeParse({ expectedVersion: 1, reason: text, trustedAutoPublish: true }),
+      staffVendorMfaResetInput.safeParse({ reason: text }),
+    ]) {
+      expect(schema.success).toBe(false);
+      expect(schema.error!.issues[0]!.path).toEqual(["reason"]);
+    }
+  });
+
+  it.each(allowed)("allows %s", (text) => {
+    expect(hasSensitiveIdentifier(text)).toBe(false);
+    expect(staffVendorDecisionInput.safeParse({ expectedVersion: 1, decision: "REJECT", reason: text }).success).toBe(true);
+  });
+});

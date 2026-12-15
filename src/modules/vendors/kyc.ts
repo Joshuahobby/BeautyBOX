@@ -5,7 +5,7 @@ import { z } from "zod";
 import { MAX_PAGE_BYTES, MAX_PDF_PAGES, PNG_MAGIC } from "@/adapters/pdf/types";
 import { kycStorage, pdfFlattenerAdapter } from "@/adapters/registry";
 import type { KycStorage } from "@/adapters/storage/kyc-types";
-import type { SellerKycDocument } from "@/generated/prisma/client";
+import type { KycDocStatus, SellerKycDocument } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -253,6 +253,10 @@ async function reject(storage: KycStorage, ctx: VendorContext, doc: SellerKycDoc
   return settled(storage, current);
 }
 
+const EDITABLE_SELLER_STATUSES = ["DRAFT", "REJECTED"];
+const isEditable = (status: string) => EDITABLE_SELLER_STATUSES.includes(status);
+const lockedApplication = () => new DomainError("ACTION_NOT_ALLOWED", "This application can no longer be edited.");
+
 /** A previous attempt may have written this exact page before its connection failed. */
 async function putOrVerify(storage: KycStorage, key: string, page: Buffer) {
   try {
@@ -274,6 +278,9 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   const doc = await ownDocument(ctx, docId);
   const storage = kycStorage();
   if (doc.status !== "QUARANTINED") return settled(storage, doc);
+  // A submitted application is frozen for review. Checked again under the seller lock before promotion.
+  const owner = await db().seller.findUniqueOrThrow({ where: { id: doc.sellerId }, select: { status: true } });
+  if (!isEditable(owner.status)) throw lockedApplication();
   if (!doc.quarantineStorageKey) throw new DomainError("ACTION_NOT_ALLOWED", "This upload has no file.");
   const bytes = await storage.readQuarantine(doc.quarantineStorageKey);
   if (!bytes) throw new DomainError("VALIDATION_ERROR", "Upload the file before finishing.");
@@ -304,13 +311,27 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   for (const [index, page] of pages.entries()) await putOrVerify(storage, prefix + "/p" + (index + 1) + ".png", page);
 
   const promoted = await transaction(async (tx) => {
+    // Lock order everywhere: the seller row first, then the per-document-type advisory lock. Submission
+    // and staff decisions take the seller row too, so a promotion cannot land inside a review.
+    const [lockedSeller] = await tx.$queryRaw<{ status: string }[]>`
+      SELECT status::text AS status FROM commerce.sellers WHERE id = ${doc.sellerId}::uuid FOR UPDATE`;
     // One promotion per seller and document type at a time, so exactly one stays current.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:kyc:" + doc.sellerId + ":" + doc.docType}))`;
+    if (!lockedSeller || !isEditable(lockedSeller.status)) {
+      // Too late: the application was submitted or decided while this file was processed. Retire only
+      // this file; the purge job removes every page already written, even if storage fails right now.
+      const retired = await tx.sellerKycDocument.updateMany({
+        where: { id: doc.id, status: "QUARANTINED", reviewedStorageKey: prefix, artifactDigestSha256: digest },
+        data: { status: "SUPERSEDED", artifactPages: pages.length },
+      });
+      if (retired.count === 1) await enqueueKycPurge(tx, { docId: doc.id, reason: "SUPERSEDED" });
+      return "STALE_SELLER" as const;
+    }
     const changed = await tx.sellerKycDocument.updateMany({
       where: { id: doc.id, status: "QUARANTINED", reviewedStorageKey: prefix, artifactDigestSha256: digest },
       data: { status: "REVIEW_READY", artifactPages: pages.length },
     });
-    if (changed.count !== 1) return false;
+    if (changed.count !== 1) return "LOST" as const;
     const older = await tx.sellerKycDocument.findMany({
       where: { sellerId: doc.sellerId, docType: doc.docType, status: "REVIEW_READY", id: { not: doc.id } },
       select: { id: true },
@@ -323,10 +344,11 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller_kyc_document", entityId: doc.id,
       action: "VENDOR_KYC_PROMOTED", after: { pages: pages.length, digest, superseded: older.length }, requestId,
     });
-    return true;
+    return "PROMOTED" as const;
   });
+  if (promoted === "STALE_SELLER") throw lockedApplication();
   const current = await db().sellerKycDocument.findUniqueOrThrow({ where: { id: doc.id } });
-  if (!promoted && current.reviewedStorageKey !== prefix) {
+  if (promoted === "LOST" && current.reviewedStorageKey !== prefix) {
     // Someone else settled this document without these pages: nothing references them.
     for (let page = 1; page <= pages.length; page++) {
       await storage.deleteReviewed(prefix + "/p" + page + ".png").catch(() => undefined);
@@ -334,6 +356,9 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
   }
   return settled(storage, current);
 }
+
+/** Only evidence staff can act on is readable. Superseded, quarantined and purged files are not. */
+const READABLE_KYC_STATUSES = new Set<KycDocStatus>(["REVIEW_READY", "APPROVED", "REJECTED"]);
 
 /** Staff read of one verified page. Every page is re-hashed on every read. */
 export async function readReviewedKycArtifact(staff: StaffIdentity, sellerId: string, docId: string, page: number) {
@@ -343,7 +368,7 @@ export async function readReviewedKycArtifact(staff: StaffIdentity, sellerId: st
     : null;
   if (
     !doc?.reviewedStorageKey || !doc.artifactDigestSha256 || !doc.artifactPages ||
-    doc.status === "QUARANTINED" || doc.status === "PURGED" ||
+    !READABLE_KYC_STATUSES.has(doc.status) ||
     !Number.isInteger(page) || page < 1 || page > doc.artifactPages
   ) throw notFound();
 
