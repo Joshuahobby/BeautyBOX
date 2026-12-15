@@ -1,4 +1,35 @@
-# Staging deployment on beautyboxmarket.com (DR-044)
+# BeautyBOX deployment
+
+## Production and isolated staging ? 15 December 2026 (DR-153)
+
+**Until the split is verified, treat the existing staging hostname and settings file as live.** Never run staging bootstrap against the live database. The commands below supersede the historical deployment instructions further down.
+
+| Branch | Founder-held file | APP_ENV | APP_ORIGIN | Database profile |
+| --- | --- | --- | --- | --- |
+| main | `.env.prod.local` | production | https://beautyboxmarket.com | PRODUCTION |
+| staging | `.env.staging.local` | staging | https://staging.beautyboxmarket.com | STAGING |
+
+Use the matching example as a checklist. Preserve the live keys and verify the production project before repurposing any staging file. Use separate credentials, a separate database and sandbox payments for isolated staging. Never put hosted credentials in files Next.js loads automatically. In particular, a production build loads `.env.production.local` before `.env.local`.
+
+### Hosted migrations
+
+1. Refresh the release branch and verify the intended database independently. Use the matching owner key (`PRODUCTION_OWNER_DATABASE_URL` or `STAGING_OWNER_DATABASE_URL`) and the database CA certificate. Production also accepts the old staging key as a fallback. The script checks the file, app environment, origin and database profile before proceeding.
+2. Run `npm run staging:migrate` or `npm run prod:migrate` read-only. For M0, check that the planned additive migration `20261215000000_phase2_m0_foundation` is present in the release checkout. Stop if any pending migration is unrelated.
+3. Once authorized, run `npm run staging:migrate -- --apply --confirm STAGING` on isolated staging first. Before merging to main, use `npm run prod:migrate -- --apply --confirm PRODUCTION` for the approved production rollout. Each command applies **all** pending migrations, one transaction per migration. Repeat the read-only check. Leave the additive schema in place on rollback.
+
+For the old live file only, run `npm run hosted:migrate -- --legacy-prod-staging-file` read-only. An authorized apply also requires `--apply --confirm PRODUCTION`. Without the legacy flag the default file targets STAGING. The override still requires production app settings and a PRODUCTION database profile.
+
+### Vercel settings
+
+Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.
+
+- Production uses `npm run prod:env-push -- --confirm PRODUCTION --dry-run`.
+- Isolated staging uses `npm run staging:env-push -- --target production --confirm STAGING --dry-run`.
+- Only while the old staging file holds live settings, use `npm run staging:env-push -- --target production --legacy-prod-staging-file --confirm PRODUCTION --dry-run`.
+
+Review the names and lengths. Owner URLs, migration credentials and raw runtime passwords stay local. Remove `--dry-run` only for an authorized push. Blank settings are skipped, so check for stale values separately. Redeploy the verified project and check `X-Beautybox-Revision` on each host.
+
+# Historical deployment notes (DR-044)
 
 ## Access wall disabled and launch cleanups on `beautyboxmarket.com` — 7 December 2026 (DR-098)
 
@@ -112,13 +143,13 @@ Rollback: the previous build already skips missing demo slugs defensively, so re
 
 ## 1. Code on GitHub
 
-The repository is pushed from this folder (`beautybox-app`) to `Joshuahobby/BeautyBOX`, branch `main`. Settings files (every `.env*` except the two templates), `.local/`, `.vercel/` and build output are ignored by Git (`.gitignore`) and by Vercel uploads (`.vercelignore`). Commits are authored as the GitHub account, which Vercel's Hobby plan requires for private repositories.
+The repository is pushed from this folder (`beautybox-app`) to `Joshuahobby/BeautyBOX`, branch `main`. Settings files (every `.env*` except the three templates), `.local/`, `.vercel/` and build output are ignored by Git (`.gitignore`) and by Vercel uploads (`.vercelignore`). Commits are authored as the GitHub account, which Vercel's Hobby plan requires for private repositories.
 
 ## 2. The staging settings file
 
 On this machine, in this folder:
 
-1. Copy `.env.staging.example` to `.env.staging.local` (never committed or uploaded), set `STAGING_OWNER_DATABASE_URL` to the **Session pooler** address from Supabase → **Connect**, without the password (user `postgres.<project-ref>`, port 5432; for this project `postgresql://postgres.nhvkszbbqiqtbtbuewyw@aws-0-eu-west-1.pooler.supabase.com:5432/postgres`), then fill in the rest with `npm run staging:bootstrap -- --prepare --copy-from .env.local`. That copies the pawaPay sandbox token and signing key and the Supabase keys from `.env.local`, generates the staging-only secrets, writes `DATABASE_URL`, and lists what is still missing. (Done on 2026-10-25.) The scripts limit the file to your Windows account. Once it is complete, keep a copy in your password manager: `DATA_ENCRYPTION_KEY` cannot be read back from Vercel, and without it the encrypted launch list and payer numbers cannot be read. Your existing `.env.local` (local development, with the shared Supabase secret key and the pawaPay sandbox token) keeps the folder's permissions, which let other local Windows accounts read it; to limit it to your account, run `icacls .env.local /inheritance:r /grant:r "%USERNAME%:F" "*S-1-5-18:F"` in Command Prompt (tools that run under other accounts, such as a sandboxed coding assistant, then cannot read it).
+1. Copy `.env.staging.example` to `.env.staging.local` (never committed or uploaded), set `STAGING_OWNER_DATABASE_URL` to the **Session pooler** address from Supabase → **Connect**, without the password (user `postgres.<project-ref>`, port 5432), then fill in the rest with `npm run staging:bootstrap -- --prepare --copy-from .env.local`. That copies the pawaPay sandbox token and signing key and the Supabase keys from `.env.local`, generates the staging-only secrets, writes `DATABASE_URL`, and lists what is still missing. (Done on 2026-10-25.) The scripts limit the file to your Windows account. Once it is complete, keep a copy in your password manager: `DATA_ENCRYPTION_KEY` cannot be read back from Vercel, and without it the encrypted launch list and payer numbers cannot be read. Your existing `.env.local` (local development, with the shared Supabase secret key and the pawaPay sandbox token) keeps the folder's permissions, which let other local Windows accounts read it; to limit it to your account, run `icacls .env.local /inheritance:r /grant:r "%USERNAME%:F" "*S-1-5-18:F"` in Command Prompt (tools that run under other accounts, such as a sandboxed coding assistant, then cannot read it).
 2. **Database password.** The set-up in step 5 asks for it at a hidden prompt and saves it in the file (it is only for the set-up scripts and never sent to Vercel). If you don't know it, reset it under Supabase → **Database → Settings**; nothing else uses it.
 3. **Database certificate.** Supabase → **Database → Settings → SSL Configuration → Download certificate**. Step 5 stores it for you with `--ca-file`.
 4. **Access code.** Choose a code (at least 10 characters) and type it twice at the hidden prompt; only a scrypt verifier is stored:
@@ -205,7 +236,7 @@ npm run launch-list -- count
 
 ## Routine changes
 
-- **New code**: push to `main`. Database changes (new migrations) are applied from this machine first: `npm run staging:bootstrap` (it runs `prisma migrate deploy` as the owner), then push.
+- **New code** follows the DR-153 hosted migration steps above.
 - **Change the access code** (signs everyone out): `npm run staging:access-code`, `npm run staging:env-push -- --target production`, redeploy.
 - **Turn the wall off or on**: `SITE_GATE` in the file, push, redeploy. Keep it on until launch.
 - **Undo a bad deployment**: Vercel → Deployments → the previous one → **Instant Rollback**.
@@ -219,7 +250,7 @@ Migration `20261208000000_order_archive` adds nullable `commerce.orders.archived
 
 Migration `20261211000000_neza_pilot` (DR-108) is additive. It adds `neza_enabled` (default `false`), `neza_profile`, `neza_currency` and `neza_allowance_micros` (nullable, with non-negative and format checks) to `commerce.settings_versions`, and creates `commerce.neza_months`, `commerce.neza_reservations` and `commerce.neza_daily_counters` with non-negative and allowlist checks, a unique turn key and runtime SELECT/INSERT/UPDATE grants (no DELETE). Every existing settings version reads as Neza disabled. Older builds ignore the columns and tables; leave them in place on rollback. Apply it to staging from a checkout containing only the migrations intended for that deployment, following the staging bootstrap instructions, and do not run bootstrap from a branch containing unrelated unmerged migrations. Applying it does not enable Neza: enabling, the processor profile and the monthly allowance are founder decisions made through Staff Settings.
 
-Migration `20261213000000_neza_chat_events` (DR-114) only widens the allowlist check on `commerce.neza_daily_counters.event` to add the chat events (`MESSAGE_ANSWERED`, `MESSAGE_FIXED`, `MESSAGE_UNAVAILABLE`, `ORDER_CHECK`, `PERSON_OPEN`); every earlier event stays valid, so the previous build keeps working after it is applied. It was applied to the hosted database on 13 December 2026 (see TEST-EVIDENCE). Note: `.env.staging.local` now points at the live shop (`APP_ENV=production`). There, migrations go through `npm run hosted:migrate` (read-only first, then `-- --apply --confirm PRODUCTION`); `npm run staging:bootstrap` refuses a `PRODUCTION` profile, because it would reset the runtime role and record `STAGING` with demo data. Without it the new build still answers, but its counters are dropped (logged as `neza.metric_dropped`).
+Migration `20261213000000_neza_chat_events` (DR-114) only widens the allowlist check on `commerce.neza_daily_counters.event` to add the chat events (`MESSAGE_ANSWERED`, `MESSAGE_FIXED`, `MESSAGE_UNAVAILABLE`, `ORDER_CHECK`, `PERSON_OPEN`); every earlier event stays valid, so the previous build keeps working after it is applied. It was applied to the hosted database on 13 December 2026 (see TEST-EVIDENCE). Note: `.env.staging.local` now points at the live shop (`APP_ENV=production`). Follow the DR-153 migration steps above. `npm run staging:bootstrap` refuses a `PRODUCTION` profile, because it would reset the runtime role and record `STAGING` with demo data. Without it the new build still answers, but its counters are dropped (logged as `neza.metric_dropped`).
 
 ## Shopper PWA migration and staging steps
 
@@ -227,5 +258,5 @@ Migration `20261213000000_neza_chat_events` (DR-114) only widens the allowlist c
 
 1. For acceptance use a separate HTTPS origin, isolated database and fake or sandbox providers. Confirm the deployment profile and database identity independently. The current staging hostname shares the live shop database. Never run `staging:bootstrap` on it. Do not copy production keys to the test environment.
 2. Apply `20261214000000_shopper_pwa` in isolation. It adds five false-by-default columns to `commerce.settings_versions`, adds `PUSH_SEND` to `commerce."JobType"` and creates `commerce.push_enrollments` and `commerce.push_deliveries`. It grants the runtime role read, insert and update on those two tables. The migration creates no jobs, credentials or subscriptions.
-3. Before any authorized merge, refresh the branch against `origin/main` and run `npm run hosted:migrate` read-only. Check every pending migration against the merge contents. Once authorized for that database, use `npm run hosted:migrate -- --apply --confirm PRODUCTION` and rerun the read-only check before merging. This applies every pending migration. Stop if anything unrelated is present.
+3. Before any authorized merge, refresh the branch against `origin/main` and follow the DR-153 read-only production check above. Check every pending migration against the merge contents. Once authorized for that database, follow the corresponding DR-153 apply procedure and rerun the read-only check before merging. This applies every pending migration. Stop if anything unrelated is present.
 4. Keep every Mobile App setting off during deployment. Verify the served revision using `X-Beautybox-Revision` separately on each host. Follow the [shopper PWA runbook](SHOPPER-PWA.md) for controlled testing, release and rollback. The previous application at `dfaeb5d` understands the earlier schema and job types. Disable push and finish or stop its jobs with the new worker before reverting application code. Leave the additive schema in place.
