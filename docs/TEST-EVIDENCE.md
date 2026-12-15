@@ -1,5 +1,21 @@
 # Test evidence
 
+## Phase 2 Milestone 1 vendor identity documents — 15 December 2026
+
+Task 4 began on `4bb5452`. Commits `de7007c` and `84ac1aa` added the pipeline and purge recovery. The retry changes in `3c03ebd` were tested locally on `9fea2be` with concurrent onboarding work in the checkout. Both test connections used `127.0.0.1:55346/beautybox_test`.
+
+- `npm run test:integration -- tests/integration/phase2-m1-kyc-pipeline.test.ts` failed first on the missing module, then all 11 cases failed with the temporary stubs. The initial implementation passed 11 cases and the purge fix passed 13. Three additional cases failed on the retry path and flattener output before the final change. All 16 then passed, including worker execution, physical file deletion, restricted staff access, digest verification and safe recovery from an interrupted write.
+- `npm run test:unit -- tests/unit/kyc-adapters.test.ts tests/unit/env.test.ts tests/unit/env-email.test.ts tests/unit/env-pawapay.test.ts tests/unit/env-sms.test.ts tests/unit/env-staging.test.ts tests/unit/storage-adapters.test.ts` passed all 45 tests in the shared checkout, including concurrent storage adapter tests. `npm run typecheck`, `npm run lint` and `git diff --check` passed.
+- Local synthetic files and simulated provider responses only. The task excluded hosted Supabase, real PDF conversion and deployment. Browser testing belongs to the subsequent UI work.
+
+## Phase 2 Milestone 1 KYC storage and PDF adapter checks — 15 December 2026
+
+Tested the KYC pipeline from `bcdc6bd` with the retry changes subsequently committed as `3c03ebd` and the local adapter changes in this commit. The final adapter and test file Git blob IDs start with `ae99a41` and `1e0279d`.
+
+- `npm run test:unit -- tests/unit/kyc-adapters.test.ts` initially had 6 passes and 1 failure. An HTTP 400 response with “Object not found” raised `kyc_read_failed`. After the fix, `npm run test:unit -- tests/unit/kyc-adapters.test.ts tests/unit/env.test.ts tests/unit/env-staging.test.ts tests/unit/storage-adapters.test.ts` passed all 29 tests. Simulated responses covered missing objects, missing buckets, access errors, malformed upload targets and PDF rejection codes.
+- The first integration run could not connect to local PostgreSQL. After `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start`, `npm run test:integration -- tests/integration/phase2-m1-kyc-pipeline.test.ts` passed all 16 tests on `127.0.0.1:55346/beautybox_test` with local storage. These included immutable retries, digest verification across pages, staff permissions, response headers and actual purge worker execution.
+- `npm run typecheck`, `npm run lint` and `git diff --check` passed. This focused server check excluded browser tests and the full suite. The local-only scope excluded hosted databases, real provider calls and deployment.
+
 ## Phase 2 Milestone 1 vendor MFA recovery — 15 December 2026
 
 Tested local changes on `d8142d1f1230c2a92f71e3276eafebf6d21e395d` with staged source tree `d7181fa464025d9f7ad388374dadf79d6961a73d` before documentation edits. Both test connections used `127.0.0.1:55346/beautybox_test`. After the first connection was refused, `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` started the existing cluster.

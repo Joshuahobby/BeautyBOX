@@ -89,6 +89,40 @@ it("rejects unbounded, malformed, oversized and non-PNG responses, and redacts r
   await expect(timeout.flattenPdf(input)).rejects.toThrow("TIMEOUT");
 });
 
+it("only propagates recognized PDF rejection codes from non-success responses", async () => {
+  for (const code of ["TOO_MANY_PAGES", "ENCRYPTED_PDF", "INVALID_PDF", "TIMEOUT", "UNEXPECTED"]) {
+    const adapter = new HttpPdfFlattenerAdapter(url, "synthetic", async () =>
+      Response.json({ code, message: "private provider text" }, { status: 422 }));
+    await expect(adapter.flattenPdf(input)).rejects.toMatchObject({
+      message: code === "UNEXPECTED" ? "UNAVAILABLE" : code,
+    });
+  }
+});
+
+it("distinguishes missing KYC objects from bucket and access failures", async () => {
+  const ids = randomUUID() + "/" + randomUUID();
+  const reply = (status: number, body: object) => new SupabaseKycStorage(
+    "https://example.supabase.co", "synthetic", "kyc-quarantine", "kyc-reviewed",
+    async () => Response.json(body, { status }),
+  );
+  await expect(reply(200, {}).quarantineUploadTarget("quarantine/" + ids)).rejects.toThrow("kyc_upload_target_failed");
+  for (const storage of [
+    reply(400, { statusCode: "404", message: "Missing" }),
+    reply(400, { message: "Object not found" }),
+    reply(404, { message: "Missing" }),
+  ]) {
+    await expect(storage.readQuarantine("quarantine/" + ids)).resolves.toBeNull();
+    await expect(storage.readReviewed("reviewed/" + ids + "/p1.png")).resolves.toBeNull();
+  }
+  for (const storage of [
+    reply(400, { message: "Bucket not found" }),
+    reply(404, { code: "NoSuchBucket", message: "Bucket not found" }),
+    reply(403, { message: "Denied" }),
+  ]) {
+    await expect(storage.readQuarantine("quarantine/" + ids)).rejects.toThrow("kyc_read_failed");
+  }
+});
+
 it("uses separate private buckets and never issues signed targets for reviewed keys", async () => {
   const requests: Request[] = [];
   const storage = new SupabaseKycStorage("https://example.supabase.co", "synthetic", "kyc-quarantine", "kyc-reviewed",

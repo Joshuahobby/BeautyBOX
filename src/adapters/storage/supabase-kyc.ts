@@ -29,7 +29,7 @@ export class SupabaseKycStorage implements KycStorage {
 
   async quarantineUploadTarget(key: string) {
     const { data, error } = await this.bucket("quarantine", key).createSignedUploadUrl(key, { upsert: false });
-    if (error) throw new Error("kyc_upload_target_failed");
+    if (error || !data?.signedUrl) throw new Error("kyc_upload_target_failed");
     return data.signedUrl;
   }
 
@@ -47,7 +47,12 @@ export class SupabaseKycStorage implements KycStorage {
     const { data, error } = await this.bucket(area, key).download(key);
     if (error) {
       const details = error as { code?: string; status?: number; statusCode?: string };
-      if (details.code === "NoSuchKey" || details.status === 404 || details.statusCode === "404") return null;
+      // Supabase can return HTTP 400 for a missing object. A missing bucket
+      // is a configuration failure and must not look like an absent upload.
+      const missingBucket = details.code === "NoSuchBucket" || /^bucket not found$/i.test(error.message);
+      const missingObject = details.code === "NoSuchKey" || details.status === 404 ||
+        (details.status === 400 && (details.statusCode === "404" || /^object not found$/i.test(error.message)));
+      if (missingObject && !missingBucket) return null;
       throw new Error("kyc_read_failed");
     }
     return Buffer.from(await data.arrayBuffer());
