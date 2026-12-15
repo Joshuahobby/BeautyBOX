@@ -112,3 +112,15 @@ These are account settings, so I have not changed them without your go-ahead. St
 - ⬜ Storage objects are backed up separately from the database (database backups do not include them); rehearse restoring a photo.
 - 🟡 Clean up abandoned uploads: built and tested locally (DR-046): the job runner deletes raw uploads 2 h 10 min after their intent expired. Live on staging once migration 20261030000000 is applied and this build is deployed. Finalized photos that never get used on a product are still kept; that needs a retention rule.
 - ⬜ Decide the takedown window: a removed photo can stay visible for up to 10 minutes (`PUBLIC_PHOTO_CACHE_SECONDS`) because the CDN and browsers cache it; Supabase's Smart CDN (paid plans) purges on delete.
+
+## Phase 2 – Multi-Vendor Marketplace Gates (P2-G0 to P2-G4)
+
+As of 15 December 2026, marketplace access and Vendor signup remain off by default. Each gate requires evidence before release.
+
+| Gate | Status | Milestone and evidence required |
+| --- | --- | --- |
+| P2-G0 | 🟡 In progress | M0. Verify additive migrations with the previous build under DR-037 and confirm staging is isolated from production. |
+| P2-G1 | ⬜ Pending | M1. Complete RRA tax and EBM review, update the NCSA notice, verify staging Auth, Resend and Turnstile, and pass cross-tenant object access (IDOR) tests. |
+| P2-G2 | ⬜ Pending | M2. Verify that `/vendor/sw.js` stays within Vendor scope and test catalogue moderation. |
+| P2-G3 | ⬜ Pending | M3a and M3b. Obtain pawaPay and BNR marketplace confirmation. Pass the M3 financial suite covering collections, refunds, ledger holds and payouts before release. |
+| P2-G4 | ⬜ Pending | M4. Verify shopper care, account access, reviews and Neza on real devices. |

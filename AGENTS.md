@@ -1,4 +1,4 @@
-﻿# BeautyBOX: instructions for coding agents
+# BeautyBOX: instructions for coding agents
 
 BeautyBOX Phase 1 is a Rwanda beauty shop: guest checkout, RWF, pawaPay mobile money and Kigali delivery from one shop. The founder decides scope and release. Agents implement, verify and keep the documentation true.
 
@@ -38,7 +38,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 - **`docs/RELEASE-CHECKLIST.md`:** update a gate's row when its status changes.
 - **A new migration:** list it in the RELEASE-CHECKLIST migration item and in the staging steps of `docs/DEPLOYMENT.md`.
 - **Wording:** plain English. Write dates as absolute dates (for example "24 November 2026"), never "today".
-- **Numbering:** the next decision is **DR-145**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-49**; CC-23 is reserved for PR #3.
+- **Numbering:** the next decision is **DR-154**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-49**; CC-23 is reserved for PR #3.
 
 ## Safety rules
 
@@ -47,11 +47,12 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
   - pawaPay **sandbox** only. Never call production pawaPay or move real money.
   - No real SMS; SMS is a phase after launch (DR-057).
   - Real e-mail goes only from staging, and only to addresses the founder controls.
-- **Secrets** live only in `.env.local` and `.env.staging.local`, which the founder holds and which are ignored by Git.
+- **Secrets** live only in `.env.local`, `.env.production.local` and `.env.staging.local`, which the founder holds and which are ignored by Git.
   - Never put a secret in Git, chat, logs, PR text or commit messages.
   - To check that a key is present, test its pattern; never print it.
   - The founder creates and pastes keys themselves.
-- **Merging to `main` deploys staging** (Vercel production target = `staging.beautyboxmarket.com`).
+- **Phase 2 deployment targets (DR-153, planned for M0 Task 2).** After the split, `main` uses `.env.production.local` for `PRODUCTION` with `npm run prod:migrate` and `npm run prod:env-push`. The `staging` branch uses `.env.staging.local` for isolated `STAGING` with `npm run staging:migrate` and `npm run staging:env-push`. Verify the profile and database before using these scripts.
+- **Until the split is verified, treat the existing staging target as live.** Merging to `main` deploys to the Vercel production target, including `staging.beautyboxmarket.com`.
   - The hosted database serves the live shop (deployment profile `PRODUCTION`; `.env.staging.local` says `APP_ENV=production`). Apply a branch's new migration to it **before** merging, with `npm run hosted:migrate` (DR-114):
     - first run it without options: read-only, it checks every applied migration against this checkout and lists what is pending;
     - then `npm run hosted:migrate -- --apply --confirm PRODUCTION`. Each migration runs in its own transaction with short lock and statement timeouts; a failure rolls it back and stops.
@@ -59,13 +60,13 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
     - A migration must be additive and compatible with the build that is live (DR-037), and must not need to run outside a transaction.
   - Never run `npm run staging:bootstrap` against the hosted database: it resets the runtime role and records a `STAGING` profile with demo data. It now refuses a `PRODUCTION` profile.
   - After a deploy, confirm the live build with the `X-Beautybox-Revision` header.
-- **Staging settings:**
+- **Legacy production settings before the split only:**
   - Before `npm run staging:env-push -- --target production`, validate `.env.staging.local` by loading `serverEnv()` with that file. A setting that fails validation stops staging from starting.
   - Then redeploy: `npx vercel redeploy https://staging.beautyboxmarket.com --target production`.
 - **Hosted operating settings** change only through Staff â†’ Settings, which versions and audits them. The one direct SQL change so far (staging settings version 2, DR-060) was founder-approved. Do not repeat it without approval.
 - **Founder decisions:** never open public checkout or live payments, open the launch list, switch off the access wall, or create production resources without the founder's explicit decision (RELEASE-CHECKLIST G5).
 - **Pull requests:**
-  - CI ("Build, data and browser checks") runs only on PRs into `main`.
+  - CI ("Build, data and browser checks") runs on pushes and PRs targeting `main` or `staging`.
   - Keep PRs as drafts until CI passes, then merge with **Create a merge commit**.
   - Browser tests must assert on visible elements, `.filter({ visible: true })`: React streaming briefly renders hidden duplicates, which caused CI flakes in runs 45151009162, 45291924231 and 45362920532.
 
