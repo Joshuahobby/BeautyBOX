@@ -35,11 +35,24 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* A link or error that scrolls into view stops below the sticky header, not under it. */
+  scroll-padding-block-start: calc(var(--header-height, 64px) + 1rem);
+}
+
+html,
+body {
+  /* A pull or fling at the end of a page does not drag the whole phone screen with it. */
+  overscroll-behavior-y: contain;
 }
 
 body {
   margin: 0;
   min-height: 100dvh;
+  /* Keeps content clear of a notch, the rounded corners and the home bar in every browser,
+     not only an installed app. The inset is 0 on screens without them. */
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--color-canvas);
   color: var(--color-text);
   font-family: var(--font-ui);
@@ -300,7 +313,13 @@ hr.rule {
   }
 }
 
-/* Phone keyboards should not trigger focus zoom. Keep content and order numbers selectable. */
+/* Phone keyboards should not trigger focus zoom (iOS Safari zooms any field under 16 px).
+   Content and order numbers stay selectable. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"], [type="radio"]), select, textarea {
+    font-size: max(16px, 1rem) !important;
+  }
+}
 @media (pointer: coarse) {
   input:not([type="checkbox"], [type="radio"]), select, textarea {
     font-size: max(16px, 1rem) !important;
@@ -315,10 +334,4 @@ button, [role="button"] {
 }
 button:active:not(:disabled), [role="button"]:active {
   filter: brightness(.92);
-}
-@media (display-mode: standalone) {
-  body {
-    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
 }

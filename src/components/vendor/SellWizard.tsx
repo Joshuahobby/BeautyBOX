@@ -1,0 +1,745 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { Button, ButtonLink } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
+import { TextAreaField, TextField } from "@/components/ui/TextField";
+import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
+import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
+import { uploadKycDocument, uploadShopLogo, type KycDocType } from "@/lib/vendor-upload";
+import type { VendorOnboardingState } from "@/modules/vendors/onboarding";
+import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, ENTITY_TYPE_LABEL, KIGALI_SECTORS, missingLabel, MISSING_STEP, PAYOUT_METHOD_LABEL } from "./labels";
+import { StepUpDialog } from "./StepUpDialog";
+import { TurnstileWidget } from "./TurnstileWidget";
+import styles from "./Vendor.module.css";
+
+type Shop = VendorOnboardingState;
+type Step = 1 | 2 | 3 | 4;
+type Entity = "REGISTERED_BUSINESS" | "INDIVIDUAL";
+type PayoutMethod = "MTN_MOMO_RWA" | "AIRTEL_RWA" | "BANK_TRANSFER";
+
+const STEP_NAMES: Record<Step, string> = { 1: "Your shop", 2: "Documents", 3: "Dispatch and payout", 4: "Review and send" };
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const KIGALI_CENTRE = { lat: "-1.9441", lng: "30.0619" };
+const FILE_TYPES = "image/jpeg,image/png,image/webp,application/pdf";
+const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
+
+const clampStep = (value: number): Step => (value >= 4 ? 4 : value <= 1 ? 1 : (value as Step));
+const slugFrom = (name: string) =>
+  name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+
+type Notice_ = { tone: "success" | "danger" | "warning"; text: string; conflict?: boolean };
+
+/** The seller application: four steps that save as they go and pick up where the shop left off. */
+export function SellWizard({
+  initial,
+  agreementVersion,
+  nonce,
+  email,
+}: {
+  initial: Shop;
+  agreementVersion: string;
+  nonce: string | null;
+  email: string | null;
+}) {
+  const router = useRouter();
+  const [shop, setShop] = useState<Shop>(initial);
+  const [step, setStep] = useState<Step>(clampStep(initial.onboardingStep));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<Notice_ | null>(null);
+  const [saving, setSaving] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const firstRender = useRef(true);
+
+  // Step 1
+  const [shopName, setShopName] = useState(initial.shopName);
+  const [slug, setSlug] = useState(initial.slug ?? "");
+  const [slugTouched, setSlugTouched] = useState(Boolean(initial.slug));
+  const [bio, setBio] = useState(initial.bio ?? "");
+  const [neighborhood, setNeighborhood] = useState(initial.neighborhood ?? "");
+  const [entityType, setEntityType] = useState<Entity | "">(initial.entityType ?? "");
+  const [phone, setPhone] = useState("");
+  const [editPhone, setEditPhone] = useState(!initial.contactPhoneMasked);
+  const [tin, setTin] = useState("");
+  const [editTin, setEditTin] = useState(!initial.businessTinMasked);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoProgress, setLogoProgress] = useState<string | null>(null);
+
+  // Step 2
+  const [files, setFiles] = useState<Partial<Record<KycDocType, File>>>({});
+  const [idType, setIdType] = useState<"NATIONAL_ID" | "PASSPORT">(
+    initial.documents.some((doc) => doc.docType === "PASSPORT") ? "PASSPORT" : "NATIONAL_ID",
+  );
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  // Step 3
+  const [dispatchLabel, setDispatchLabel] = useState(initial.dispatch?.label ?? "My shop");
+  const [dispatchAddress, setDispatchAddress] = useState(initial.dispatch?.addressText ?? "");
+  const [lat, setLat] = useState(initial.dispatch ? String(initial.dispatch.lat) : KIGALI_CENTRE.lat);
+  const [lng, setLng] = useState(initial.dispatch ? String(initial.dispatch.lng) : KIGALI_CENTRE.lng);
+  const [locating, setLocating] = useState(false);
+  const [editPayout, setEditPayout] = useState(!initial.payout);
+  const [method, setMethod] = useState<PayoutMethod>(initial.payout?.method ?? "MTN_MOMO_RWA");
+  const [destination, setDestination] = useState("");
+  const [holder, setHolder] = useState(initial.payout?.accountHolderName ?? "");
+
+  // Step 4
+  const [agreed, setAgreed] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [resetSignal, setResetSignal] = useState(0);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const submitKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    heading.current?.focus();
+  }, [step]);
+
+  const fail = (cause: unknown) => {
+    if (cause instanceof ApiError) {
+      setNotice({ tone: "danger", text: cause.message, conflict: cause.code === "VERSION_CONFLICT" });
+      if (cause.fieldErrors.length) {
+        const found: Record<string, string> = {};
+        for (const item of cause.fieldErrors) {
+          found[item.field] = item.message;
+          found[item.field.split(".")[0]!] ??= item.message;
+        }
+        setErrors(found);
+      }
+    } else if (cause instanceof UploadFileError) {
+      setNotice({ tone: "danger", text: cause.message });
+    } else {
+      setNotice({ tone: "danger", text: "Something went wrong. Please try again." });
+    }
+  };
+
+  async function reloadShop() {
+    setShop(await api<Shop>("/vendor/onboarding"));
+  }
+
+  /** Saves part of the application. The shop's current version travels with it so two screens cannot overwrite each other. */
+  async function persist(body: Record<string, unknown>): Promise<boolean> {
+    setSaving(true);
+    setNotice(null);
+    setErrors({});
+    try {
+      setShop(await api<Shop>("/vendor/onboarding", { method: "PUT", body: { expectedVersion: shop.version, ...body } }));
+      return true;
+    } catch (cause) {
+      fail(cause);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function go(next: Step) {
+    setNotice(null);
+    setErrors({});
+    setStep(next);
+  }
+
+  // ---- Step 1 ----
+
+  async function saveShop(event: React.FormEvent) {
+    event.preventDefault();
+    const found: Record<string, string> = {};
+    if (shopName.trim().length < 2) found.shopName = "Enter your shop name.";
+    if (slug.length < 3 || !SLUG.test(slug)) found.slug = "Use 3 or more lowercase letters, digits or single dashes, for example glow-by-amina.";
+    if (!neighborhood) found.neighborhood = "Choose the area of Kigali your shop is in.";
+    if (!entityType) found.entityType = "Choose the type of seller.";
+    if (editPhone && !phone.trim()) found.contactPhone = "Enter a phone number customers and BeautyBOX can reach.";
+    if (entityType === "REGISTERED_BUSINESS" && editTin && !/^\d{9}$/.test(tin.replace(/\s+/g, ""))) found.businessTin = "Enter the 9-digit TIN from your tax certificate.";
+    if (bio.length > 600) found.bio = "Keep this under 600 characters.";
+    setErrors(found);
+    const first = Object.keys(found)[0];
+    if (first) {
+      document.getElementById(`sell-${first}`)?.focus();
+      return;
+    }
+    const body: Record<string, unknown> = {
+      onboardingStep: 2,
+      shopName: shopName.trim(),
+      slug,
+      bio: bio.trim() || null,
+      neighborhood,
+      entityType,
+    };
+    if (editPhone) body.contactPhone = phone.trim();
+    if (entityType === "REGISTERED_BUSINESS" && editTin) body.businessTin = tin.replace(/\s+/g, "");
+    if (entityType === "INDIVIDUAL" && shop.businessTinMasked) body.businessTin = null;
+    if (await persist(body)) {
+      setPhone("");
+      setTin("");
+      setEditPhone(false);
+      setEditTin(false);
+      go(2);
+    }
+  }
+
+  async function uploadLogo() {
+    if (!logoFile) return;
+    setNotice(null);
+    setLogoProgress(null);
+    try {
+      const [prepared] = await prepareUploadFiles([logoFile], (n, m) => setLogoProgress(`Preparing ${n} / ${m}`), { allowPdf: false });
+      setLogoProgress("Uploading 1 / 1");
+      const result = await uploadShopLogo(prepared!, `${shopName.trim() || "Shop"} logo`);
+      if (result.rejectReason) {
+        setNotice({ tone: "danger", text: result.rejectReason });
+        return;
+      }
+      if (await persist({ onboardingStep: 1, logoUploadId: result.uploadId })) {
+        setLogoFile(null);
+        setNotice({ tone: "success", text: "Logo saved." });
+      }
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      setLogoProgress(null);
+    }
+  }
+
+  // ---- Step 2 ----
+
+  const requiredSlots: KycDocType[] =
+    shop.entityType === "REGISTERED_BUSINESS" ? ["RDB_CERTIFICATE", "TIN_CERTIFICATE"] : shop.entityType === "INDIVIDUAL" ? [idType] : [];
+
+  const docFor = (docType: KycDocType) => shop.documents.find((doc) => doc.docType === docType);
+
+  async function uploadDocuments() {
+    const picked = requiredSlots.filter((slot) => files[slot]).map((slot) => ({ slot, file: files[slot]! }));
+    if (picked.length === 0) {
+      setNotice({ tone: "warning", text: "Choose a file for each document first." });
+      return;
+    }
+    setUploading(true);
+    setNotice(null);
+    try {
+      // One picture at a time: small phones run out of memory when several large photos are handled together.
+      const prepared = await prepareUploadFiles(
+        picked.map((item) => item.file),
+        (n, m) => setUploadProgress(`Preparing ${n} / ${m}`),
+      );
+      for (let index = 0; index < prepared.length; index++) {
+        setUploadProgress(`Uploading ${index + 1} / ${prepared.length}`);
+        const { slot } = picked[index]!;
+        try {
+          await uploadKycDocument(slot, prepared[index]!);
+        } catch (cause) {
+          await reloadShop().catch(() => undefined);
+          setNotice({ tone: "danger", text: `${DOC_TYPE_LABEL[slot]}: ${cause instanceof Error ? cause.message : "the upload did not work."}` });
+          return;
+        }
+        setFiles((current) => {
+          const next = { ...current };
+          delete next[slot];
+          return next;
+        });
+      }
+      await reloadShop();
+      setNotice({ tone: "success", text: prepared.length === 1 ? "Document uploaded." : "Documents uploaded." });
+    } catch (cause) {
+      fail(cause);
+    } finally {
+      setUploading(false);
+      setUploadProgress(null);
+    }
+  }
+
+  async function continueFromDocuments() {
+    if (await persist({ onboardingStep: 3 })) go(3);
+  }
+
+  // ---- Step 3 ----
+
+  function useMyLocation() {
+    if (!navigator.geolocation) {
+      setNotice({ tone: "warning", text: "This phone cannot share its location. Type the map pin instead." });
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLat(position.coords.latitude.toFixed(6));
+        setLng(position.coords.longitude.toFixed(6));
+        setLocating(false);
+      },
+      () => {
+        setLocating(false);
+        setNotice({ tone: "warning", text: "We could not get your location. Type the map pin instead." });
+      },
+      { enableHighAccuracy: true, timeout: 10_000 },
+    );
+  }
+
+  async function saveDispatchAndPayout(event: React.FormEvent) {
+    event.preventDefault();
+    const found: Record<string, string> = {};
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    if (dispatchLabel.trim().length < 2) found.label = "Name this place, for example your shop or stockroom.";
+    if (dispatchAddress.trim().length < 5) found.addressText = "Enter the street or landmark riders should go to.";
+    if (!lat.trim() || !Number.isFinite(latitude) || latitude < -2.9 || latitude > -1.0) found.lat = "Enter a latitude inside Rwanda, for example -1.9441.";
+    if (!lng.trim() || !Number.isFinite(longitude) || longitude < 28.8 || longitude > 31.0) found.lng = "Enter a longitude inside Rwanda, for example 30.0619.";
+    if (editPayout) {
+      if (!destination.trim()) found.destination = method === "BANK_TRANSFER" ? "Enter the bank account number." : "Enter the Mobile Money number.";
+      if (holder.trim().length < 2) found.accountHolderName = "Enter the name on the account.";
+    }
+    setErrors(found);
+    const first = Object.keys(found)[0];
+    if (first) {
+      document.getElementById(`sell-${first}`)?.focus();
+      return;
+    }
+    const body: Record<string, unknown> = {
+      onboardingStep: 4,
+      dispatch: { label: dispatchLabel.trim(), addressText: dispatchAddress.trim(), lat: latitude, lng: longitude },
+    };
+    if (editPayout) body.payout = { method, destination: destination.trim(), accountHolderName: holder.trim() };
+    if (await persist(body)) {
+      setDestination("");
+      setEditPayout(false);
+      go(4);
+    }
+  }
+
+  // ---- Step 4 ----
+
+  async function sendApplication(proof: { challengeId: string; otp: string }) {
+    if (!token) {
+      setDialogOpen(false);
+      setSubmitError("Complete the security check, then choose Send application.");
+      return;
+    }
+    submitKey.current ??= newIdempotencyKey();
+    setSubmitError(null);
+    try {
+      const next = await api<Shop>("/vendor/onboarding/submit", {
+        method: "POST",
+        idempotencyKey: submitKey.current,
+        body: {
+          expectedVersion: shop.version,
+          challengeId: proof.challengeId,
+          otp: proof.otp,
+          turnstileToken: token,
+          agreementVersion,
+          agreementAccepted: true,
+        },
+      });
+      submitKey.current = null;
+      setShop(next);
+      setDialogOpen(false);
+      router.refresh();
+    } catch (cause) {
+      // The code and the security check are single-use, so every new attempt is a new request.
+      submitKey.current = null;
+      setToken(null);
+      setResetSignal((value) => value + 1);
+      setDialogOpen(false);
+      // If the answer was lost on the way, the application may have been received: look again.
+      if (!isDefiniteRejection(cause)) await reloadShop().catch(() => undefined);
+      setSubmitError(
+        `${cause instanceof ApiError ? cause.message : "Something went wrong."} Complete the security check again, then choose Send application.`,
+      );
+    }
+  }
+
+  if (shop.status === "PENDING_APPROVAL") {
+    return (
+      <div className={styles.stack}>
+        <Notice tone="success" role="status" title="Your application has been sent">
+          <p>BeautyBOX will review it and email you with the decision. You can follow it from your seller workspace.</p>
+        </Notice>
+        <div>
+          <ButtonLink href="/vendor">Open your seller workspace</ButtonLink>
+        </div>
+      </div>
+    );
+  }
+
+  const gaps = shop.readiness.missing;
+
+  return (
+    <div className={styles.stack}>
+      {shop.status === "REJECTED" ? (
+        <Notice tone="warning" title="BeautyBOX asked for changes" role="status">
+          <p>{shop.reviewNote ?? "Update your application, then send it again."}</p>
+        </Notice>
+      ) : null}
+
+      <ol className={styles.steps} aria-label="Application steps">
+        {([1, 2, 3, 4] as const).map((n) => (
+          <li key={n} className={`${styles.step} ${n === step ? styles.stepCurrent : n < step ? styles.stepDone : ""}`} aria-current={n === step ? "step" : undefined}>
+            <span className={styles.stepNumber}>{n < step ? <Check size={16} aria-hidden="true" /> : n}</span>
+            <span className={styles.stepLabel}>{STEP_NAMES[n]}</span>
+          </li>
+        ))}
+      </ol>
+
+      <h2 className={`${styles.stepHeading} section-title`} tabIndex={-1} ref={heading}>
+        Step {step} of 4: {STEP_NAMES[step]}
+      </h2>
+
+      {notice ? (
+        <Notice
+          tone={notice.tone}
+          title={notice.text}
+          role={notice.tone === "danger" ? "alert" : "status"}
+          actions={notice.conflict ? <Button variant="secondary" onClick={() => window.location.reload()}>Load the latest version</Button> : null}
+        />
+      ) : null}
+
+      {step === 1 ? (
+        <form className={styles.stack} onSubmit={saveShop} noValidate aria-label="Your shop">
+          <TextField
+            id="sell-shopName"
+            label="Shop name"
+            autoComplete="organization"
+            value={shopName}
+            onChange={(e) => {
+              setShopName(e.target.value);
+              if (!slugTouched) setSlug(slugFrom(e.target.value));
+            }}
+            error={errors.shopName}
+          />
+          <TextField
+            id="sell-slug"
+            label="Shop web link"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={slug}
+            onChange={(e) => {
+              setSlugTouched(true);
+              setSlug(e.target.value.toLowerCase());
+            }}
+            error={errors.slug}
+            help="This is how customers find your shop. Letters, digits and dashes only."
+          />
+          <TextAreaField id="sell-bio" label="About your shop" optional rows={3} value={bio} onChange={(e) => setBio(e.target.value)} error={errors.bio} help="A sentence or two for customers. Up to 600 characters." />
+          <div className={styles.field}>
+            <label htmlFor="sell-neighborhood" className="label-text u-w-500">Area of Kigali</label>
+            <select id="sell-neighborhood" className={styles.select} value={neighborhood} onChange={(e) => setNeighborhood(e.target.value)} aria-invalid={errors.neighborhood ? true : undefined}>
+              <option value="">Choose an area</option>
+              {neighborhood && !(KIGALI_SECTORS as readonly string[]).includes(neighborhood) ? <option value={neighborhood}>{neighborhood}</option> : null}
+              {KIGALI_SECTORS.map((sector) => (
+                <option key={sector} value={sector}>
+                  {sector}
+                </option>
+              ))}
+            </select>
+            {errors.neighborhood ? <p role="alert" className="label-text u-danger">{errors.neighborhood}</p> : null}
+          </div>
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>Type of seller</legend>
+            {(["REGISTERED_BUSINESS", "INDIVIDUAL"] as const).map((value) => (
+              <label key={value} className={styles.choice}>
+                <input type="radio" name="entityType" id={value === "REGISTERED_BUSINESS" ? "sell-entityType" : undefined} checked={entityType === value} onChange={() => setEntityType(value)} />
+                <span>
+                  <strong>{ENTITY_TYPE_LABEL[value]}</strong>
+                  <br />
+                  <span className="lead">{value === "REGISTERED_BUSINESS" ? "A company or business registered with RDB." : "You sell as yourself with your national ID or passport."}</span>
+                </span>
+              </label>
+            ))}
+            {errors.entityType ? <p role="alert" className="label-text u-danger">{errors.entityType}</p> : null}
+          </fieldset>
+          {shop.contactPhoneMasked && !editPhone ? (
+            <div className={styles.row}>
+              <p>
+                Contact phone: <strong>{shop.contactPhoneMasked}</strong>
+              </p>
+              <Button variant="secondary" onClick={() => setEditPhone(true)}>
+                Change phone
+              </Button>
+            </div>
+          ) : (
+            <TextField id="sell-contactPhone" label="Contact phone" type="tel" autoComplete="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={errors.contactPhone} help="A Rwanda mobile number, for example 0788 123 456." />
+          )}
+          {entityType === "REGISTERED_BUSINESS" ? (
+            shop.businessTinMasked && !editTin ? (
+              <div className={styles.row}>
+                <p>
+                  Business TIN: <strong>{shop.businessTinMasked}</strong>
+                </p>
+                <Button variant="secondary" onClick={() => setEditTin(true)}>
+                  Change TIN
+                </Button>
+              </div>
+            ) : (
+              <TextField id="sell-businessTin" label="Business TIN" inputMode="numeric" value={tin} onChange={(e) => setTin(e.target.value)} error={errors.businessTin} help="The 9 digits on your tax certificate." />
+            )
+          ) : null}
+
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>Shop logo (optional)</legend>
+            <p className="lead">A square picture works best. JPEG, PNG or WebP.</p>
+            {shop.logoUploadId ? <span className={styles.badgeOk}>Logo saved</span> : null}
+            <input
+              id="sell-logo"
+              className={styles.fileInput}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              aria-label="Choose a logo picture"
+              onChange={(e) => setLogoFile(e.target.files?.[0] ?? null)}
+            />
+            <div className={styles.row}>
+              <Button variant="secondary" onClick={() => void uploadLogo()} disabled={!logoFile || saving || Boolean(logoProgress)}>
+                Upload logo
+              </Button>
+              {logoProgress ? (
+                <span className={styles.progressText} role="status">
+                  {logoProgress}
+                </span>
+              ) : null}
+            </div>
+          </fieldset>
+
+          <div className={styles.actions}>
+            <Button type="submit" busy={saving} busyLabel="Saving">
+              Save and continue <ChevronRight size={18} aria-hidden="true" />
+            </Button>
+          </div>
+        </form>
+      ) : null}
+
+      {step === 2 ? (
+        <div className={styles.stack}>
+          {!shop.entityType ? (
+            <Notice tone="warning" title="Choose the type of seller first">
+              <p>The documents we need depend on whether you sell as a business or as yourself.</p>
+              <Button variant="secondary" onClick={() => go(1)}>
+                Go to step 1
+              </Button>
+            </Notice>
+          ) : (
+            <>
+              <p className="lead">
+                {shop.entityType === "REGISTERED_BUSINESS"
+                  ? "Upload your business registration certificate and your tax (TIN) certificate."
+                  : "Upload a National ID or a passport."}{" "}
+                Photos and PDFs are accepted, up to 10 MB each. Only BeautyBOX reviewers see them.
+              </p>
+              {shop.entityType === "INDIVIDUAL" ? (
+                <fieldset className={styles.fieldset}>
+                  <legend className={styles.legend}>Which document will you upload?</legend>
+                  {(["NATIONAL_ID", "PASSPORT"] as const).map((value) => (
+                    <label key={value} className={styles.choice}>
+                      <input type="radio" name="idType" checked={idType === value} onChange={() => setIdType(value)} />
+                      <span>{DOC_TYPE_LABEL[value]}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              ) : null}
+              <ul className={styles.docList}>
+                {requiredSlots.map((slot) => {
+                  const doc = docFor(slot);
+                  return (
+                    <li key={slot} className={styles.docCard}>
+                      <div className={styles.docHead}>
+                        <strong>{DOC_TYPE_LABEL[slot]}</strong>
+                        {doc ? <span className={BADGE[DOC_STATUS_TONE[doc.status] ?? "plain"]}>{DOC_STATUS_LABEL[doc.status] ?? doc.status}</span> : <span className={styles.badge}>Not uploaded</span>}
+                      </div>
+                      {doc?.rejectionReason ? <Notice tone="danger" title="This document was not accepted"><p>{doc.rejectionReason}</p><p>Choose a clearer file and upload it again.</p></Notice> : null}
+                      {doc?.artifactPages ? <p className="lead">{doc.artifactPages === 1 ? "1 page" : `${doc.artifactPages} pages`} stored</p> : null}
+                      <input
+                        id={`sell-doc-${slot}`}
+                        className={styles.fileInput}
+                        type="file"
+                        accept={FILE_TYPES}
+                        aria-label={`Choose a file for ${DOC_TYPE_LABEL[slot]}`}
+                        disabled={uploading}
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0];
+                          setFiles((current) => {
+                            const next = { ...current };
+                            if (picked) next[slot] = picked;
+                            else delete next[slot];
+                            return next;
+                          });
+                        }}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className={styles.row}>
+                <Button variant="secondary" onClick={() => void uploadDocuments()} busy={uploading} busyLabel="Working" disabled={requiredSlots.length === 0}>
+                  Upload selected documents
+                </Button>
+                {uploadProgress ? (
+                  <span className={styles.progressText} role="status" aria-live="polite">
+                    {uploadProgress}
+                  </span>
+                ) : null}
+              </div>
+            </>
+          )}
+          <div className={styles.actions}>
+            <Button variant="secondary" onClick={() => go(1)} disabled={uploading}>
+              <ChevronLeft size={18} aria-hidden="true" /> Back
+            </Button>
+            <Button onClick={() => void continueFromDocuments()} busy={saving} busyLabel="Saving" disabled={uploading}>
+              Continue <ChevronRight size={18} aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {step === 3 ? (
+        <form className={styles.stack} onSubmit={saveDispatchAndPayout} noValidate aria-label="Dispatch and payout">
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>Where we collect your orders</legend>
+            <p className="lead">Riders collect your orders here and deliver across Kigali. Put the pin exactly where the parcel is handed over.</p>
+            <TextField id="sell-label" label="Name of this place" value={dispatchLabel} onChange={(e) => setDispatchLabel(e.target.value)} error={errors.label} />
+            <TextField id="sell-addressText" label="Street or landmark" autoComplete="street-address" value={dispatchAddress} onChange={(e) => setDispatchAddress(e.target.value)} error={errors.addressText} />
+            <div className={styles.twoUp}>
+              <TextField id="sell-lat" label="Map pin: latitude" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} error={errors.lat} help="Central Kigali is about -1.9441." />
+              <TextField id="sell-lng" label="Map pin: longitude" inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} error={errors.lng} help="Central Kigali is about 30.0619." />
+            </div>
+            <div>
+              <Button variant="secondary" onClick={useMyLocation} busy={locating} busyLabel="Finding your location">
+                <MapPin size={18} aria-hidden="true" /> Use my current location
+              </Button>
+            </div>
+            {errors.dispatch ? <p role="alert" className="label-text u-danger">{errors.dispatch}</p> : null}
+          </fieldset>
+
+          <fieldset className={styles.fieldset}>
+            <legend className={styles.legend}>How we pay you</legend>
+            {shop.payout && !editPayout ? (
+              <div className={styles.stack}>
+                <p>
+                  <strong>{PAYOUT_METHOD_LABEL[shop.payout.method]}</strong> to {shop.payout.destinationMasked}, in the name of {shop.payout.accountHolderName}.
+                </p>
+                <div>
+                  <Button variant="secondary" onClick={() => setEditPayout(true)}>
+                    Change payout details
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className={styles.field}>
+                  <label htmlFor="sell-method" className="label-text u-w-500">Payout method</label>
+                  <select id="sell-method" className={styles.select} value={method} onChange={(e) => setMethod(e.target.value as PayoutMethod)}>
+                    {(Object.keys(PAYOUT_METHOD_LABEL) as PayoutMethod[]).map((value) => (
+                      <option key={value} value={value}>
+                        {PAYOUT_METHOD_LABEL[value]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <TextField
+                  id="sell-destination"
+                  label={method === "BANK_TRANSFER" ? "Bank account number" : "Mobile Money number"}
+                  inputMode={method === "BANK_TRANSFER" ? "text" : "tel"}
+                  value={destination}
+                  onChange={(e) => setDestination(e.target.value)}
+                  error={errors.destination}
+                  help={method === "BANK_TRANSFER" ? "Letters and digits only, 6 to 34 characters." : "A Rwanda mobile number registered for Mobile Money."}
+                />
+                <TextField id="sell-accountHolderName" label="Name on the account" autoComplete="name" value={holder} onChange={(e) => setHolder(e.target.value)} error={errors.accountHolderName} />
+                {errors.payout ? <p role="alert" className="label-text u-danger">{errors.payout}</p> : null}
+              </>
+            )}
+          </fieldset>
+
+          <div className={styles.actions}>
+            <Button variant="secondary" onClick={() => go(2)}>
+              <ChevronLeft size={18} aria-hidden="true" /> Back
+            </Button>
+            <Button type="submit" busy={saving} busyLabel="Saving">
+              Save and continue <ChevronRight size={18} aria-hidden="true" />
+            </Button>
+          </div>
+        </form>
+      ) : null}
+
+      {step === 4 ? (
+        <div className={styles.stack}>
+          {gaps.length > 0 ? (
+            <Notice tone="warning" title="A few things are still missing" role="status">
+              <ul className={styles.list}>
+                {gaps.map((key) => (
+                  <li key={key}>
+                    {missingLabel(key)}
+                    {MISSING_STEP[key] && MISSING_STEP[key] !== 4 ? (
+                      <>
+                        {" "}
+                        <button type="button" className="label-text" onClick={() => go(MISSING_STEP[key] as Step)}>
+                          Fix in step {MISSING_STEP[key]}
+                        </button>
+                      </>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </Notice>
+          ) : (
+            <Notice tone="success" title="Everything we need is in place" role="status" />
+          )}
+
+          <dl className={styles.facts}>
+            <div><dt>Shop</dt><dd>{shop.shopName}</dd></div>
+            <div><dt>Shop web link</dt><dd>{shop.slug ?? "Not chosen yet"}</dd></div>
+            <div><dt>Area</dt><dd>{shop.neighborhood ?? "Not chosen yet"}</dd></div>
+            <div><dt>Type of seller</dt><dd>{shop.entityType ? ENTITY_TYPE_LABEL[shop.entityType] : "Not chosen yet"}</dd></div>
+            <div><dt>Phone</dt><dd>{shop.contactPhoneMasked ?? "Not set"}</dd></div>
+            <div><dt>Dispatch location</dt><dd>{shop.dispatch ? `${shop.dispatch.label}, ${shop.dispatch.addressText}` : "Not set"}</dd></div>
+            <div><dt>Payout</dt><dd>{shop.payout ? `${PAYOUT_METHOD_LABEL[shop.payout.method]} to ${shop.payout.destinationMasked}` : "Not set"}</dd></div>
+            <div><dt>Documents</dt><dd>{shop.documents.filter((d) => d.status === "REVIEW_READY" || d.status === "APPROVED").length} ready</dd></div>
+          </dl>
+
+          <label className={styles.choice}>
+            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+            <span>I have read and I accept the BeautyBOX Seller Agreement (version {agreementVersion}).</span>
+          </label>
+
+          <TurnstileWidget action="vendor_onboarding" onToken={setToken} nonce={nonce} resetSignal={resetSignal} />
+
+          {submitError ? <Notice tone="danger" role="alert" title={submitError} /> : null}
+
+          <div className={styles.actions}>
+            <Button variant="secondary" onClick={() => go(3)}>
+              <ChevronLeft size={18} aria-hidden="true" /> Back
+            </Button>
+            <Button
+              onClick={() => {
+                setSubmitError(null);
+                setDialogOpen(true);
+              }}
+              disabled={gaps.length > 0 || !agreed || !token}
+            >
+              Send application
+            </Button>
+          </div>
+          {gaps.length === 0 && (!agreed || !token) ? (
+            <p className="label-text lead" role="status">
+              {!agreed ? "Accept the seller agreement" : "Complete the security check"} to send your application.
+            </p>
+          ) : null}
+          <p className="label-text">
+            You can leave and come back: we keep your progress. <Link href="/vendor">Go to your seller workspace</Link>
+          </p>
+        </div>
+      ) : null}
+
+      <StepUpDialog open={dialogOpen} onOpenChange={setDialogOpen} email={email} onConfirm={sendApplication} />
+    </div>
+  );
+}

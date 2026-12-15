@@ -88,6 +88,7 @@ export function SettingsEditor({
     nezaEnabled: settings.nezaEnabled ?? false,
     nezaProfile: settings.nezaProfile ?? "",
     nezaAllowance: microsToAmount(settings.nezaAllowanceMicros ?? null),
+    vendorSignupEnabled: settings.vendorSignupEnabled ?? false,
     reason: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -140,6 +141,8 @@ export function SettingsEditor({
       // The billing currency always follows the selected profile.
       nezaCurrency: f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? settings.nezaCurrency ?? null) : null,
       nezaAllowanceMicros: allowance,
+      // The marketplace switch is not sent: it stays off until third-party listings are built.
+      vendorSignupEnabled: f.vendorSignupEnabled,
       parcelLimits: { maxItems: num(f.maxItems), maxWeightGrams: f.maxWeightGrams ? num(f.maxWeightGrams) : null, allowedClasses: ["STANDARD"] },
       quoteTtlSeconds: num(f.quoteTtlSeconds),
       originApproved: f.originApproved,
@@ -183,7 +186,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "vendorSignupEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -295,6 +298,16 @@ export function SettingsEditor({
           error={errors.nezaAllowanceMicros ?? errors.nezaCurrency}
           help="Per UTC calendar month, in the profile's billing currency. Leave empty or enter 0 to hide Neza. When the month's allowance is used up, Neza points shoppers to the team until the next month."
         />
+      </fieldset>
+
+      <fieldset id="settings-sellers" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
+        <legend className="u-w-600">Seller applications</legend>
+        {check("vendorSignupEnabled", "Open seller applications on the Sell page (/sell)")}
+        <p className="label-text muted">When this is off, new sellers cannot create an account. Sellers who already started an application can still sign in and finish it.</p>
+        <label className={styles.row}>
+          <input type="checkbox" checked={settings.marketplaceEnabled ?? false} disabled readOnly /> Seller products visible to shoppers
+        </label>
+        <p className="label-text muted">This stays off until seller listings are ready. It cannot be changed here yet.</p>
       </fieldset>
 
       {canEdit ? (

@@ -1,0 +1,268 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  JPEG_QUALITY,
+  MAX_EDGE,
+  MAX_UPLOAD_BYTES,
+  UploadFileError,
+  prepareUploadFile,
+  prepareUploadFiles,
+} from "@/lib/image-resize";
+
+// The unit project runs in plain Node, so the browser pieces the resizer relies on (Image,
+// object URLs, a canvas) are replaced with small recorders.
+
+type Dimensions = { width: number; height: number };
+
+type World = {
+  dimensions: Map<string, Dimensions>;
+  failing: Set<string>;
+  created: string[];
+  revoked: string[];
+  decodeLog: string[];
+  active: number;
+  maxActive: number;
+  canvases: { width: number; height: number; type?: string; quality?: number; drawn: boolean }[];
+  encodedBytes: number;
+};
+
+let world: World;
+
+function fileOf(name: string, type: string, bytes: number) {
+  return new File([new Uint8Array(bytes)], name, { type });
+}
+
+function install() {
+  world = {
+    dimensions: new Map(),
+    failing: new Set(),
+    created: [],
+    revoked: [],
+    decodeLog: [],
+    active: 0,
+    maxActive: 0,
+    canvases: [],
+    encodedBytes: 1_000,
+  };
+
+  vi.stubGlobal(
+    "URL",
+    Object.assign(URL, {
+      createObjectURL: vi.fn((file: File) => {
+        const url = `blob:${file.name}`;
+        world.created.push(url);
+        return url;
+      }),
+      revokeObjectURL: vi.fn((url: string) => {
+        world.revoked.push(url);
+      }),
+    }),
+  );
+
+  class FakeImage {
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    naturalWidth = 0;
+    naturalHeight = 0;
+    private current = "";
+    set src(url: string) {
+      this.current = url;
+      world.active += 1;
+      world.maxActive = Math.max(world.maxActive, world.active);
+      world.decodeLog.push(`start:${url}`);
+      setTimeout(() => {
+        world.active -= 1;
+        world.decodeLog.push(`end:${url}`);
+        const size = world.dimensions.get(url);
+        if (world.failing.has(url) || !size) {
+          this.onerror?.();
+          return;
+        }
+        this.naturalWidth = size.width;
+        this.naturalHeight = size.height;
+        this.onload?.();
+      }, 0);
+    }
+    get src() {
+      return this.current;
+    }
+  }
+  vi.stubGlobal("Image", FakeImage);
+
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => {
+      if (tag !== "canvas") throw new Error("only canvas is expected");
+      const record = { width: 0, height: 0, type: undefined as string | undefined, quality: undefined as number | undefined, drawn: false };
+      world.canvases.push(record);
+      return {
+        set width(value: number) {
+          record.width = value;
+        },
+        get width() {
+          return record.width;
+        },
+        set height(value: number) {
+          record.height = value;
+        },
+        get height() {
+          return record.height;
+        },
+        getContext: () => ({
+          drawImage: () => {
+            record.drawn = true;
+          },
+        }),
+        toBlob: (callback: (blob: Blob | null) => void, type?: string, quality?: number) => {
+          record.type = type;
+          record.quality = quality;
+          callback(new Blob([new Uint8Array(world.encodedBytes)], { type }));
+        },
+      };
+    },
+  });
+}
+
+beforeEach(install);
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("limits", () => {
+  it("keeps the agreed constants", () => {
+    expect(MAX_EDGE).toBe(1600);
+    expect(JPEG_QUALITY).toBe(0.86);
+    expect(MAX_UPLOAD_BYTES).toBe(10_000_000);
+  });
+});
+
+describe("prepareUploadFile validation", () => {
+  it("rejects an empty file in plain words", async () => {
+    await expect(prepareUploadFile(fileOf("empty.jpg", "image/jpeg", 0))).rejects.toThrowError(UploadFileError);
+    await expect(prepareUploadFile(fileOf("empty.jpg", "image/jpeg", 0))).rejects.toThrow(/empty/i);
+  });
+
+  it("rejects a file type the server does not accept", async () => {
+    await expect(prepareUploadFile(fileOf("notes.gif", "image/gif", 10))).rejects.toThrow(/JPEG, PNG, WebP or PDF/);
+    await expect(prepareUploadFile(fileOf("notes.txt", "", 10))).rejects.toThrow(/JPEG, PNG, WebP or PDF/);
+  });
+
+  it("can restrict a call to images only (shop logo)", async () => {
+    await expect(prepareUploadFile(fileOf("scan.pdf", "application/pdf", 10), { allowPdf: false })).rejects.toThrow(/JPEG, PNG or WebP/);
+  });
+});
+
+describe("PDFs bypass the canvas", () => {
+  it("returns a PDF at or under 10 MB untouched without decoding it", async () => {
+    const pdf = fileOf("rdb.pdf", "application/pdf", 10_000_000);
+    const result = await prepareUploadFile(pdf);
+    expect(result).toBe(pdf);
+    expect(world.created).toEqual([]);
+    expect(world.canvases).toEqual([]);
+    expect(world.decodeLog).toEqual([]);
+  });
+
+  it("refuses a PDF over 10 MB with a plain message and never decodes it", async () => {
+    const pdf = fileOf("big.pdf", "application/pdf", 10_000_001);
+    await expect(prepareUploadFile(pdf)).rejects.toThrow("Files must be 10 MB or smaller.");
+    expect(world.created).toEqual([]);
+    expect(world.canvases).toEqual([]);
+  });
+});
+
+describe("image resizing", () => {
+  it("scales a wide photo so its longest edge is 1600 and exports JPEG at 0.86", async () => {
+    world.dimensions.set("blob:wide.png", { width: 3200, height: 1600 });
+    const original = fileOf("wide.png", "image/png", 5_000);
+    const result = await prepareUploadFile(original);
+    expect(world.canvases).toHaveLength(1);
+    expect(world.canvases[0]).toMatchObject({ width: 1600, height: 800, type: "image/jpeg", quality: 0.86, drawn: true });
+    // The re-encoded copy (1,000 bytes) is smaller than the original (5,000 bytes), so it wins.
+    expect(result).not.toBe(original);
+    expect(result.type).toBe("image/jpeg");
+    expect(result.name).toBe("wide.jpg");
+    expect(result.size).toBe(1_000);
+  });
+
+  it("scales a tall photo on its height", async () => {
+    world.dimensions.set("blob:tall.jpg", { width: 900, height: 2400 });
+    await prepareUploadFile(fileOf("tall.jpg", "image/jpeg", 9_000));
+    expect(world.canvases[0]).toMatchObject({ width: 600, height: 1600 });
+  });
+
+  it("returns the original when the re-encoded copy is not smaller", async () => {
+    world.dimensions.set("blob:crisp.jpg", { width: 4000, height: 3000 });
+    world.encodedBytes = 5_000;
+    const original = fileOf("crisp.jpg", "image/jpeg", 5_000);
+    expect(await prepareUploadFile(original)).toBe(original);
+  });
+
+  it("returns a photo that is already within 1600 pixels and 10 MB without re-encoding it", async () => {
+    world.dimensions.set("blob:small.webp", { width: 1600, height: 1200 });
+    const original = fileOf("small.webp", "image/webp", 3_000);
+    expect(await prepareUploadFile(original)).toBe(original);
+    expect(world.canvases).toEqual([]);
+  });
+
+  it("fails clearly when even the re-encoded copy is over 10 MB", async () => {
+    world.dimensions.set("blob:huge.png", { width: 5000, height: 5000 });
+    world.encodedBytes = 10_000_001;
+    await expect(prepareUploadFile(fileOf("huge.png", "image/png", 10_000_001))).rejects.toThrow("Files must be 10 MB or smaller.");
+  });
+
+  it("uses the smaller re-encoded copy when the original is over 10 MB", async () => {
+    world.dimensions.set("blob:raw.png", { width: 6000, height: 4000 });
+    world.encodedBytes = 900_000;
+    const result = await prepareUploadFile(fileOf("raw.png", "image/png", 12_000_000));
+    expect(result.size).toBe(900_000);
+    expect(result.type).toBe("image/jpeg");
+  });
+});
+
+describe("object URL clean-up", () => {
+  it("revokes the object URL after a successful decode", async () => {
+    world.dimensions.set("blob:ok.png", { width: 2000, height: 1000 });
+    await prepareUploadFile(fileOf("ok.png", "image/png", 4_000));
+    expect(world.created).toEqual(["blob:ok.png"]);
+    expect(world.revoked).toEqual(["blob:ok.png"]);
+  });
+
+  it("revokes the object URL even when the image cannot be decoded", async () => {
+    world.failing.add("blob:broken.jpg");
+    await expect(prepareUploadFile(fileOf("broken.jpg", "image/jpeg", 4_000))).rejects.toThrow(/could not be read/i);
+    expect(world.revoked).toEqual(["blob:broken.jpg"]);
+  });
+});
+
+describe("prepareUploadFiles runs one file at a time", () => {
+  it("decodes strictly in order, never two at once, and reports N / M", async () => {
+    for (const name of ["a.png", "b.png", "c.png"]) world.dimensions.set(`blob:${name}`, { width: 2400, height: 1200 });
+    const files = ["a.png", "b.png", "c.png"].map((name) => fileOf(name, "image/png", 4_000));
+    const progress: [number, number][] = [];
+    const result = await prepareUploadFiles(files, (done, total) => progress.push([done, total]));
+    expect(result.map((file) => file.name)).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
+    expect(progress).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    expect(world.maxActive).toBe(1);
+    expect(world.decodeLog).toEqual([
+      "start:blob:a.png", "end:blob:a.png",
+      "start:blob:b.png", "end:blob:b.png",
+      "start:blob:c.png", "end:blob:c.png",
+    ]);
+  });
+
+  it("stops at the first bad file and does not touch the rest", async () => {
+    world.dimensions.set("blob:one.png", { width: 2400, height: 1200 });
+    world.failing.add("blob:two.png");
+    world.dimensions.set("blob:three.png", { width: 2400, height: 1200 });
+    const files = ["one.png", "two.png", "three.png"].map((name) => fileOf(name, "image/png", 4_000));
+    await expect(prepareUploadFiles(files)).rejects.toThrowError(UploadFileError);
+    expect(world.created).toEqual(["blob:one.png", "blob:two.png"]);
+    expect(world.revoked).toEqual(["blob:one.png", "blob:two.png"]);
+  });
+
+  it("handles an empty list", async () => {
+    expect(await prepareUploadFiles([])).toEqual([]);
+  });
+});

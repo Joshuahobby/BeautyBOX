@@ -23,7 +23,11 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
   private readonly admin;
   private readonly auth;
 
-  constructor(url: string, secret: string, transport: typeof fetch = fetch) {
+  private readonly appOrigin: string | undefined;
+
+  /** `appOrigin` is where confirmation links lead back to; without it the provider's default applies. */
+  constructor(url: string, secret: string, transport: typeof fetch = fetch, appOrigin?: string) {
+    this.appOrigin = appOrigin;
     this.auth = createClient(url, secret, {
       global: { fetch: transport },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -39,7 +43,11 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
   }
 
   async sendSignupConfirmation(email: string) {
-    const { error } = await this.auth.resend({ type: "signup", email });
+    const { error } = await this.auth.resend({
+      type: "signup",
+      email,
+      ...(this.appOrigin ? { options: { emailRedirectTo: `${this.appOrigin.replace(/\/+$/, "")}/vendor` } } : {}),
+    });
     if (error) throw unavailable();
   }
 

@@ -55,7 +55,7 @@ export function authAdminAdapter(): AuthAdminAdapter {
   if (env.STAFF_AUTH_PROVIDER !== "supabase" || !env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
     throw new DomainError("PROVIDER_UNAVAILABLE", "Account management is unavailable.");
   }
-  return (cache.authAdmin ??= new SupabaseAuthAdminAdapter(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY));
+  return (cache.authAdmin ??= new SupabaseAuthAdminAdapter(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY, fetch, env.APP_ORIGIN));
 }
 
 function buildPayment(): PaymentAdapter {
