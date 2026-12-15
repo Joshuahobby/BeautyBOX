@@ -1133,4 +1133,66 @@ describe("abandoned identity evidence", () => {
     expect(await row(replacement.docId)).toMatchObject({ status: "PURGED", reviewedStorageKey: null });
     expect(await kycStorage().readReviewed(pageKey)).toBeNull();
   });
+
+  it("rechecks readiness under the seller lock so abandoned-doc cleanup mid-submission cannot leave a shop stuck in PENDING_APPROVAL", async () => {
+    await setSwitches({ vendorSignupEnabled: true });
+
+    // Case A: 30-day draft passes pre-Turnstile readiness, then abandoned-doc sweep retires docs while Turnstile runs.
+    const vendorA = await signUp();
+    const docsA = await completeDraft(vendorA);
+    const rdbRowA = await row(docsA.rdb.docId);
+    const tinRowA = await row(docsA.tin.docId);
+    const touchedA = new Date(
+      Math.max((await seller(vendorA.sellerId)).updatedAt.getTime(), rdbRowA.createdAt.getTime(), tinRowA.createdAt.getTime()),
+    );
+    advanceTo(new Date(touchedA.getTime() + 30 * day * 1000 + 1000));
+    const bodyA = await prepareSubmit(vendorA);
+    const beforeVersionA = (await seller(vendorA.sellerId)).version;
+
+    let reached!: () => void;
+    let releaseTurnstile!: () => void;
+    const hasReached = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseTurnstile = resolve; });
+    turnstile.verify.mockImplementationOnce(async ({ token }: { token: string }) => {
+      reached();
+      await gate;
+      return token === "test-pass";
+    });
+
+    const submittingA = call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: vendorA.aal1, body: bodyA });
+    try {
+      await hasReached;
+      expect(await retireAbandonedKyc()).toBe(2);
+    } finally {
+      releaseTurnstile();
+    }
+    const resA = await submittingA;
+    expect(resA.status).toBe(422);
+    expect(resA.body.code).toBe("VALIDATION_ERROR");
+    expect((resA.body.fieldErrors as { field: string }[]).map((e) => e.field)).toEqual(
+      expect.arrayContaining(["documents.RDB_CERTIFICATE", "documents.TIN_CERTIFICATE"]),
+    );
+    expect(await seller(vendorA.sellerId)).toMatchObject({ status: "DRAFT", version: beforeVersionA });
+    expect((await db().stepUpChallenge.findUniqueOrThrow({ where: { id: bodyA.challengeId } })).consumedAt).toBeNull();
+    expect(await db().dispatchLocation.count({ where: { sellerId: vendorA.sellerId } })).toBe(0);
+    expect(await db().vendorNotification.count({ where: { sellerId: vendorA.sellerId, eventType: "VENDOR_ONBOARDING_SUBMITTED" } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { entityId: vendorA.sellerId, action: "VENDOR_ONBOARDING_SUBMITTED" } })).toBe(0);
+
+    // Case B: reverse order — submission locks and transitions first, then sweep leaves submitted evidence untouched.
+    const vendorB = await signUp();
+    const docsB = await completeDraft(vendorB);
+    const rdbRowB = await row(docsB.rdb.docId);
+    const tinRowB = await row(docsB.tin.docId);
+    const touchedB = new Date(
+      Math.max((await seller(vendorB.sellerId)).updatedAt.getTime(), rdbRowB.createdAt.getTime(), tinRowB.createdAt.getTime()),
+    );
+    advanceTo(new Date(touchedB.getTime() + 30 * day * 1000 + 1000));
+    const resB = await submitApplication(vendorB);
+    expect(resB.status).toBe(200);
+    expect(resB.body).toMatchObject({ status: "PENDING_APPROVAL" });
+    expect(await retireAbandonedKyc()).toBe(0);
+    expect(await seller(vendorB.sellerId)).toMatchObject({ status: "PENDING_APPROVAL" });
+    expect(await row(docsB.rdb.docId)).toMatchObject({ status: "REVIEW_READY" });
+    expect(await row(docsB.tin.docId)).toMatchObject({ status: "REVIEW_READY" });
+  });
 });

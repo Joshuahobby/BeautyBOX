@@ -10,7 +10,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { maskPhone } from "@/modules/shared/phone";
 import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
-import { db, transaction } from "@/server/db";
+import { db, transaction, type Db } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
@@ -124,8 +124,8 @@ function asDispatch(value: Prisma.JsonValue | null): Dispatch | null {
 
 const rank = (status: string) => (status === "APPROVED" ? 0 : status === "REVIEW_READY" ? 1 : 2);
 
-async function currentDocuments(sellerId: string): Promise<SellerKycDocument[]> {
-  const rows = await db().sellerKycDocument.findMany({
+async function currentDocuments(sellerId: string, client: Pick<Db, "sellerKycDocument"> = db()): Promise<SellerKycDocument[]> {
+  const rows = await client.sellerKycDocument.findMany({
     where: { sellerId, status: { notIn: ["PURGED", "SUPERSEDED"] } }, orderBy: { createdAt: "desc" },
   });
   // One entry per document type: a usable file beats a newer pending or rejected one.
@@ -399,6 +399,14 @@ export async function submitVendorOnboarding(
     // readiness check above and this submission.
     await verifyAndConsumeStepUpChallenge(tx, ctx, { ...binding, proof });
     await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${seller.id}::uuid FOR UPDATE`;
+    const lockedSeller = await tx.seller.findUniqueOrThrow({ where: { id: seller.id } });
+    if (lockedSeller.version !== seller.version || !EDITABLE.includes(lockedSeller.status as (typeof EDITABLE)[number])) {
+      throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+    }
+    const freshReady = readiness(lockedSeller, await currentDocuments(seller.id, tx));
+    if (!freshReady.complete) {
+      throw new DomainError("VALIDATION_ERROR", "Complete the missing parts of your application.", { fieldErrors: fieldErrorsFor(freshReady.missing) });
+    }
     const at = now();
     const rejectedBefore = seller.status === "REJECTED";
     const updated = await tx.seller.updateMany({
