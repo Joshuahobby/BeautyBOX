@@ -6,6 +6,8 @@ export type VerifiedStaffClaims = {
   aal: "aal1" | "aal2";
   sessionId: string | null;
   readonly amrMethods: readonly string[];
+  readonly passwordVerifiedAt?: Date | null;
+  readonly totpVerifiedAt?: Date | null;
 };
 
 export type AuthInput = { cookies: CookieAccess; headers: Headers };

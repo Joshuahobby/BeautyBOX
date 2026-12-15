@@ -69,7 +69,29 @@ describe("verified session methods", () => {
     } } });
     await expect(verifier.verify(auth("staff", "aal1"))).resolves.toMatchObject({ sessionId: "session", amrMethods: ["password", "totp"] });
     getClaims.mockResolvedValueOnce({ data: { claims: { sub: uid, aal: "aal2" } } });
-    await expect(verifier.verify(auth("staff", "aal2"))).resolves.toMatchObject({ amrMethods: [] });
+    await expect(verifier.verify(auth("staff", "aal2"))).resolves.toMatchObject({
+      amrMethods: [], passwordVerifiedAt: null, totpVerifiedAt: null,
+    });
+  });
+
+  it("keeps the latest valid Unix timestamp for each signed factor independently", async () => {
+    const verifier = new SupabaseStaffVerifier("https://auth.example", "public");
+    const verify = (amr: unknown[]) => {
+      getClaims.mockResolvedValueOnce({ data: { claims: { sub: uid, aal: "aal2", amr } } });
+      return verifier.verify(auth("vendor", "aal2"));
+    };
+    const invalid = [
+      { method: "password", timestamp: "1800000010" }, { method: "totp", timestamp: Infinity },
+      { method: "totp", timestamp: Number.MAX_VALUE }, { method: "password", timestamp: NaN },
+    ];
+    await expect(verify(invalid)).resolves.toMatchObject({ passwordVerifiedAt: null, totpVerifiedAt: null });
+    await expect(verify([
+      { method: " PASSWORD ", timestamp: 1800000002 }, { method: "password", timestamp: 1800000001 },
+      { method: "totp", timestamp: 1800000003 }, { method: "TOTP", timestamp: 1800000004 },
+      ...invalid,
+    ])).resolves.toMatchObject({
+      passwordVerifiedAt: new Date(1800000002000), totpVerifiedAt: new Date(1800000004000),
+    });
   });
 
   it.each(["aal2", "aal2:password,totp"])("allows staff with both factors via %s", async (methods) => {

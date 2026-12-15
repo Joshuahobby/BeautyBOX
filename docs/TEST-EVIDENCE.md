@@ -1,5 +1,13 @@
 # Test evidence
 
+## Phase 2 Milestone 1 vendor MFA recovery — 15 December 2026
+
+Tested local changes on `d8142d1f1230c2a92f71e3276eafebf6d21e395d` with staged source tree `d7181fa464025d9f7ad388374dadf79d6961a73d` before documentation edits. Both test connections used `127.0.0.1:55346/beautybox_test`. After the first connection was refused, `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` started the existing cluster.
+
+- `npm run test:integration -- tests/integration/phase2-m1-step-up-and-mfa.test.ts tests/integration/vendor-identity.test.ts` reproduced three failures before the service changes. All 28 tests passed afterward. Ordinary access stayed blocked during recovery. Both factors had to be newer than the reset. Retries preserved the reset time, repeated enrollment made no further changes and pre-existing holds survived recovery.
+- `npm run test:unit -- tests/unit/turnstile-and-auth-amr.test.ts` reproduced two failures before the verifier changes. All 44 tests passed afterward, including invalid and duplicate timestamps in simulated Supabase claims.
+- `npm run typecheck`, `npm run lint` and `git diff --check` passed. Only the requested suites ran. No browser checks ran because this change covers server services. The local-only scope excluded live Supabase revocation, hosted data, real email and deployment.
+
 ## Phase 2 Milestone 1 vendor verification and email — 15 December 2026
 
 Tested local changes on `644809fdfa26452e868b9710cc070a1da9c3751f` with staged source tree `f8a4889abc263342527cdb3f0b91346d47bada6d` before these documentation edits. Both database connections targeted `127.0.0.1:55346/beautybox_test`. Started the initialized cluster with `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` after a refused connection.

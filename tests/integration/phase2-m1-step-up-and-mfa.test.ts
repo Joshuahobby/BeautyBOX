@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter, SupabaseAuthAdminAdapter } from "@/adapters/auth/admin";
 import { DisabledEmailAdapter, FakeEmailAdapter } from "@/adapters/email/fake";
-import { setAdaptersForTests } from "@/adapters/registry";
+import * as registry from "@/adapters/registry";
 import { seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { runDueJobs } from "@/modules/jobs/worker";
 import { now } from "@/modules/shared/clock";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { requireEligibleVendorContext, type VendorContext } from "@/modules/vendors/identity";
+import { requireEligibleVendorContext, resolveVendor, type VendorContext } from "@/modules/vendors/identity";
 import { markVendorMfaVerified, resetVendorMfaByAdmin } from "@/modules/vendors/mfa";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import {
@@ -26,11 +26,15 @@ let ctx: VendorContext;
 let authAdmin: FakeAuthAdminAdapter;
 let email: FakeEmailAdapter;
 
-function context(id: string, session = "first", aal = "aal2") {
-  return requireEligibleVendorContext({
+function vendorAuth(id: string, session = "first", aal = "aal2") {
+  return {
     cookies: { getAll: () => [] },
     headers: new Headers({ "x-test-vendor": id + ":" + aal, "x-test-vendor-session": session }),
-  });
+  };
+}
+
+function context(id: string, session?: string, aal?: string) {
+  return requireEligibleVendorContext(vendorAuth(id, session, aal));
 }
 
 beforeEach(async () => {
@@ -38,7 +42,7 @@ beforeEach(async () => {
   await seedBaseConfiguration();
   authAdmin = new FakeAuthAdminAdapter();
   email = new FakeEmailAdapter({ persist: false });
-  setAdaptersForTests({ authAdmin, email });
+  registry.setAdaptersForTests({ authAdmin, email });
   const address = "owner@example.test";
   const { authUserId } = await authAdmin.createVendorUser({ email: address, password: randomUUID() });
   await db().sellerMembership.create({ data: {
@@ -50,7 +54,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  setAdaptersForTests({});
+  registry.setAdaptersForTests({});
 });
 
 const work = () => runDueJobs({ batchSize: 10, maxRuntimeMs: 5000 });
@@ -243,6 +247,75 @@ it("requires TOTP, restricts reset to admin and revokes open challenges and sess
   expect(email.sent.length).toBe(1);
 });
 
+it("admits only fresh password and TOTP proof for recovery and rechecks both at completion", async () => {
+  advanceSeconds(60);
+  const beforeReset = now();
+  advanceSeconds(2);
+  await resetVendorMfaByAdmin(staff, ctx.sellerId, reset);
+  const { updatedAt } = await db().sellerMembership.findFirstOrThrow();
+  expect(updatedAt.getTime()).toBeGreaterThan(beforeReset.getTime());
+  advanceSeconds(5);
+  const auth = vendorAuth(ctx.authUserId, "fresh");
+  const recovery = { allowRecoveryEnrollment: true };
+  await expect(resolveVendor(auth)).resolves.toEqual({ kind: "MFA_REQUIRED" });
+  await expect(requireEligibleVendorContext(auth)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  for (const methods of ["aal1:password,totp", "aal2:password", "aal2:totp"]) {
+    await expect(resolveVendor(vendorAuth(ctx.authUserId, "weak", methods), recovery))
+      .resolves.toEqual({ kind: "MFA_REQUIRED" });
+  }
+  for (const time of [beforeReset.toISOString(), String(updatedAt.getTime()), "invalid"]) {
+    auth.headers.set("x-test-vendor-auth-at", time);
+    await expect(requireEligibleVendorContext(auth, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  }
+  auth.headers.delete("x-test-vendor-auth-at");
+  const fresh = await requireEligibleVendorContext(auth, recovery);
+  expect(fresh.mfaState).toBe("RECOVERY_PENDING");
+  for (const stale of [
+    { passwordVerifiedAt: beforeReset }, { totpVerifiedAt: updatedAt },
+    { passwordVerifiedAt: null }, { totpVerifiedAt: null },
+  ]) {
+    await expect(markVendorMfaVerified({ ...fresh, ...stale }, randomUUID())).rejects.toMatchObject({ code: "FORBIDDEN" });
+  }
+  expect(await db().sellerMembership.findFirstOrThrow()).toMatchObject({ mfaState: "RECOVERY_PENDING" });
+  await markVendorMfaVerified(fresh, randomUUID());
+  await expect(context(ctx.authUserId)).resolves.toMatchObject({ mfaState: "VERIFIED_REQUIRED" });
+});
+
+it("releases only the current reset's hold and makes repeated enrollment a no-op", async () => {
+  await markVendorMfaVerified(ctx, randomUUID());
+  await markVendorMfaVerified(ctx, randomUUID());
+  expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_VERIFIED" } })).toBe(1);
+  const where = { id: ctx.sellerId };
+  for (const preExisting of [false, true]) {
+    if (preExisting) await db().seller.update({ where, data: { payoutHoldActive: true } });
+    await resetVendorMfaByAdmin(staff, ctx.sellerId, reset);
+    advanceSeconds(2);
+    const fresh = await requireEligibleVendorContext(vendorAuth(ctx.authUserId), { allowRecoveryEnrollment: true });
+    expect(await db().auditEvent.findFirstOrThrow({ where: {
+      action: "VENDOR_MFA_RESET", afterSummary: { path: ["credentialEpoch"], equals: fresh.credentialEpoch },
+    } })).toMatchObject({
+      beforeSummary: { payoutHoldActive: preExisting }, afterSummary: { holdAddedByMfaReset: !preExisting },
+    });
+    const requestId = randomUUID();
+    await markVendorMfaVerified(fresh, requestId);
+    const recovered = await db().sellerMembership.findFirstOrThrow();
+    expect(recovered.mfaState).toBe("VERIFIED_REQUIRED");
+    await markVendorMfaVerified(fresh, randomUUID());
+    expect(await db().sellerMembership.findFirstOrThrow()).toEqual(recovered);
+    expect((await db().seller.findUniqueOrThrow({ where })).payoutHoldActive).toBe(preExisting);
+    expect(await db().auditEvent.findFirstOrThrow({ where: { requestId, action: "VENDOR_MFA_RECOVERED" } }))
+      .toMatchObject({ afterSummary: { mfaState: "VERIFIED_REQUIRED", payoutHoldCleared: !preExisting } });
+  }
+  expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_RECOVERED" } })).toBe(2);
+});
+
+it("commits the lock and hold even if the admin adapter cannot be constructed", async () => {
+  vi.spyOn(registry, "authAdminAdapter").mockImplementationOnce(() => { throw new Error("configuration"); });
+  await expect(resetVendorMfaByAdmin(staff, ctx.sellerId, reset)).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  expect(await db().sellerMembership.findFirstOrThrow({ include: { seller: true } }))
+    .toMatchObject({ mfaState: "RECOVERY_PENDING", seller: { payoutHoldActive: true } });
+});
+
 it("backs off on a definite refusal and retries successfully", async () => {
   await issue();
   vi.spyOn(email, "sendTransactional").mockResolvedValueOnce({ kind: "FAILED", code: "REJECTED" });
@@ -272,7 +345,10 @@ it("blocks access on partial revocation and retries without a second reset notic
   vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockRejectedValueOnce(new Error("offline"));
   await expect(resetVendorMfaByAdmin(staff, ctx.sellerId, reset)).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   await expect(context(ctx.authUserId)).rejects.toMatchObject({ httpStatus: 403 });
+  const pending = await db().sellerMembership.findFirstOrThrow();
+  advanceSeconds(60);
   await resetVendorMfaByAdmin(staff, ctx.sellerId, reset);
+  expect(await db().sellerMembership.findFirstOrThrow()).toEqual(pending);
   expect(authAdmin.revoked.has(ctx.authUserId)).toBe(true);
   expect((await db().sellerMembership.findFirstOrThrow()).credentialEpoch).toBe(ctx.credentialEpoch + 1);
   expect(await db().vendorNotification.count()).toBe(1);
@@ -315,7 +391,7 @@ it.each(["UNKNOWN", "crash", "lost lease"])("freezes %s for review without resen
 
 it("uses FAILED when delivery is disabled", async () => {
   await issue();
-  setAdaptersForTests({ email: new DisabledEmailAdapter() });
+  registry.setAdaptersForTests({ email: new DisabledEmailAdapter() });
   await work();
   expect(await notification()).toMatchObject({ state: "FAILED", failedReason: "EMAIL_DISABLED" });
 });

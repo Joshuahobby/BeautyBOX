@@ -6,11 +6,22 @@ import type { CookieAccess, StaffIdentityVerifier, VerifiedStaffClaims } from ".
 // verified with getClaims() (signature checked against the project's signing keys),
 // never trusted from getSession(). Missing or malformed AMR grants no methods.
 
-function methods(amr: unknown): string[] {
-  if (!Array.isArray(amr)) return [];
-  return amr.flatMap((entry) =>
-    typeof entry?.method === "string" && entry.method.trim() ? [entry.method.trim().toLowerCase()] : [],
-  );
+function authenticationMethods(amr: unknown) {
+  const amrMethods: string[] = [];
+  let passwordVerifiedAt: Date | null = null;
+  let totpVerifiedAt: Date | null = null;
+  for (const entry of Array.isArray(amr) ? amr : []) {
+    if (typeof entry?.method !== "string") continue;
+    const method = entry.method.trim().toLowerCase();
+    if (!method) continue;
+    amrMethods.push(method);
+    if (!Number.isFinite(entry.timestamp)) continue;
+    const at = new Date(entry.timestamp * 1000);
+    if (!Number.isFinite(at.getTime())) continue;
+    if (method === "password" && (!passwordVerifiedAt || at > passwordVerifiedAt)) passwordVerifiedAt = at;
+    if (method === "totp" && (!totpVerifiedAt || at > totpVerifiedAt)) totpVerifiedAt = at;
+  }
+  return { amrMethods, passwordVerifiedAt, totpVerifiedAt };
 }
 
 export class SupabaseStaffVerifier implements StaffIdentityVerifier {
@@ -39,7 +50,7 @@ export class SupabaseStaffVerifier implements StaffIdentityVerifier {
       authUserId: claims.sub,
       aal: claims.aal === "aal2" ? "aal2" : "aal1",
       sessionId: typeof claims.session_id === "string" && claims.session_id.trim() ? claims.session_id : null,
-      amrMethods: methods(claims.amr),
+      ...authenticationMethods(claims.amr),
     };
   }
 }

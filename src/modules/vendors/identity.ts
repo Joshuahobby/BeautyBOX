@@ -22,6 +22,8 @@ export type VendorContext = Readonly<{
   credentialEpoch: number;
   aal: VerifiedStaffClaims["aal"];
   amrMethods: readonly string[];
+  passwordVerifiedAt: Date | null;
+  totpVerifiedAt: Date | null;
   ipHash: string;
   userAgentHash: string;
 }>;
@@ -29,6 +31,8 @@ export type VendorContext = Readonly<{
 export type VendorAccessOptions = {
   allowDraft?: boolean;
   allowPending?: boolean;
+  /** Only the MFA enrollment endpoint may opt in. */
+  allowRecoveryEnrollment?: boolean;
   ip?: string;
   userAgent?: string;
 };
@@ -65,20 +69,33 @@ function eligible(status: SellerStatus, active: boolean, opts: VendorAccessOptio
   }
 }
 
+export function hasVendorMfa(claims: VerifiedStaffClaims, resetAt?: Date): boolean {
+  if (claims.aal !== "aal2" || !claims.amrMethods.includes("password") || !claims.amrMethods.includes("totp")) return false;
+  if (!resetAt) return true;
+  return claims.passwordVerifiedAt != null && claims.totpVerifiedAt != null &&
+    claims.passwordVerifiedAt.getTime() > resetAt.getTime() && claims.totpVerifiedAt.getTime() > resetAt.getTime();
+}
+
 export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions = {}): Promise<VendorAuthState> {
   const claims = await vendorVerifier()?.verify(auth);
-  if (!claims?.sessionId || !claims.amrMethods.includes("password")) return { kind: "SIGNED_OUT" };
+  if (!claims?.sessionId) return { kind: "SIGNED_OUT" };
 
   const member = await db().sellerMembership.findUnique({
     where: { authUserId: claims.authUserId },
     include: { seller: { select: { type: true, status: true, slug: true, isActive: true } } },
   });
+  if (!claims.amrMethods.includes("password")) {
+    return { kind: member?.mfaState === "RECOVERY_PENDING" ? "MFA_REQUIRED" : "SIGNED_OUT" };
+  }
   if (!member?.isActive || member.seller.type !== "THIRD_PARTY") return { kind: "FORBIDDEN" };
   if (await db().staffMember.findFirst({ where: identityMatch(member), select: { id: true } })) {
     return { kind: "FORBIDDEN" };
   }
-  if (member.mfaState === "RECOVERY_PENDING" ||
-      (member.mfaState === "VERIFIED_REQUIRED" && (claims.aal !== "aal2" || !claims.amrMethods.includes("totp")))) {
+  if (member.mfaState === "RECOVERY_PENDING" &&
+      (opts.allowRecoveryEnrollment !== true || !hasVendorMfa(claims, member.updatedAt))) {
+    return { kind: "MFA_REQUIRED" };
+  }
+  if (member.mfaState === "VERIFIED_REQUIRED" && !hasVendorMfa(claims)) {
     return { kind: "MFA_REQUIRED" };
   }
   const { status, slug, isActive } = member.seller;
@@ -100,6 +117,8 @@ export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions =
       credentialEpoch: member.credentialEpoch,
       aal: claims.aal,
       amrMethods: claims.amrMethods,
+      passwordVerifiedAt: claims.passwordVerifiedAt ?? null,
+      totpVerifiedAt: claims.totpVerifiedAt ?? null,
       ipHash: sha256Hex(`${secret}:ip:${opts.ip ?? ""}`),
       userAgentHash: sha256Hex(`${secret}:ua:${opts.userAgent ?? ""}`),
     },

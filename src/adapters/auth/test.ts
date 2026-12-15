@@ -1,4 +1,5 @@
 import "server-only";
+import { now } from "@/modules/shared/clock";
 import { serverEnv } from "@/server/env";
 import type { AuthInput, StaffIdentityVerifier, VerifiedStaffClaims } from "./types";
 
@@ -37,6 +38,14 @@ export class TestVendorVerifier implements StaffIdentityVerifier {
       input.cookies.getAll().find((cookie) => cookie.name === TEST_VENDOR_COOKIE)?.value;
     const claims = testClaims(raw);
     if (!claims) return null;
-    return { ...claims, sessionId: input.headers.get("x-test-vendor-session") ?? `test:${claims.authUserId}` };
+    const timestamp = input.headers.get("x-test-vendor-auth-at");
+    const at = timestamp === null ? now() : new Date(/^-?\d+$/.test(timestamp) ? Number(timestamp) : timestamp);
+    const verifiedAt = Number.isFinite(at.getTime()) ? at : null;
+    return {
+      ...claims,
+      sessionId: input.headers.get("x-test-vendor-session") ?? `test:${claims.authUserId}`,
+      passwordVerifiedAt: claims.amrMethods.includes("password") ? verifiedAt : null,
+      totpVerifiedAt: claims.amrMethods.includes("totp") ? verifiedAt : null,
+    };
   }
 }

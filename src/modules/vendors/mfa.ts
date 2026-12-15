@@ -6,25 +6,56 @@ import { DomainError, notFound } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { transaction } from "@/server/db";
-import type { VendorContext } from "./identity";
+import { hasVendorMfa, type VendorContext } from "./identity";
 import { enqueueVendorNotification } from "./notifications";
 
 export async function markVendorMfaVerified(ctx: VendorContext, requestId: string) {
-  if (ctx.aal !== "aal2" || !ctx.amrMethods.includes("password") || !ctx.amrMethods.includes("totp")) {
+  if (!hasVendorMfa(ctx)) {
     throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.");
   }
   return transaction(async (tx) => {
-    const member = await tx.sellerMembership.updateMany({
-      where: {
-        id: ctx.membershipId, sellerId: ctx.sellerId, authUserId: ctx.authUserId,
-        isActive: true, credentialEpoch: ctx.credentialEpoch, mfaState: "OPTIONAL",
-      },
+    const where = {
+      id: ctx.membershipId, sellerId: ctx.sellerId, authUserId: ctx.authUserId,
+      isActive: true, credentialEpoch: ctx.credentialEpoch,
+    };
+    const owner = await tx.sellerMembership.findUnique({ where });
+    if (!owner) throw new DomainError("FORBIDDEN", "This account cannot complete enrollment.");
+    if (owner.mfaState === "VERIFIED_REQUIRED") return;
+    const recovering = owner.mfaState === "RECOVERY_PENDING";
+    if (recovering && !hasVendorMfa(ctx, owner.updatedAt)) {
+      throw new DomainError("FORBIDDEN", "Sign in and verify both factors again after the reset.");
+    }
+    const changed = await tx.sellerMembership.updateMany({
+      where: { ...where, version: owner.version, mfaState: owner.mfaState },
       data: { mfaState: "VERIFIED_REQUIRED", version: { increment: 1 } },
     });
-    if (!member.count) throw new DomainError("FORBIDDEN", "This account cannot complete enrollment.");
+    if (!changed.count) throw new DomainError("VERSION_CONFLICT", "The vendor account has changed.");
+
+    let payoutHoldCleared = false;
+    if (recovering) {
+      // Missing or legacy reset evidence must leave the hold in place.
+      const resetAddedHold = await tx.auditEvent.findFirst({
+        where: {
+          entityType: "SellerMembership", entityId: owner.id, action: "VENDOR_MFA_RESET",
+          AND: [
+            { afterSummary: { path: ["credentialEpoch"], equals: owner.credentialEpoch } },
+            { afterSummary: { path: ["holdAddedByMfaReset"], equals: true } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (resetAddedHold) {
+        const released = await tx.seller.updateMany({
+          where: { id: owner.sellerId, payoutHoldActive: true },
+          data: { payoutHoldActive: false, version: { increment: 1 } },
+        });
+        payoutHoldCleared = released.count === 1;
+      }
+    }
     await audit(tx, {
-      actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "SellerMembership", entityId: ctx.membershipId,
-      action: "VENDOR_MFA_VERIFIED", requestId, after: { mfaState: "VERIFIED_REQUIRED" },
+      actor: { type: "VENDOR", id: owner.id }, entityType: "SellerMembership", entityId: owner.id,
+      action: recovering ? "VENDOR_MFA_RECOVERED" : "VENDOR_MFA_VERIFIED", requestId,
+      after: { mfaState: "VERIFIED_REQUIRED", ...(recovering ? { payoutHoldCleared } : {}) },
     });
   });
 }
@@ -34,13 +65,14 @@ export async function resetVendorMfaByAdmin(
 ) {
   if (!can(staff.role, "staff.manage")) throw new DomainError("FORBIDDEN", "Only admins can reset two-step verification.");
   if (!input.reason.trim()) throw new DomainError("VALIDATION_ERROR", "Give a reason for the reset.");
-  const admin = authAdminAdapter();
   const authUserId = await transaction(async (tx) => {
     const owner = await tx.sellerMembership.findFirst({
       where: { sellerId, role: "OWNER", isActive: true, seller: { type: "THIRD_PARTY" } },
+      include: { seller: { select: { type: true, payoutHoldActive: true } } },
     });
     if (!owner) throw notFound();
     if (owner.mfaState === "RECOVERY_PENDING") {
+      // A membership write would move the @updatedAt recovery cutoff.
       await audit(tx, {
         actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
         action: "VENDOR_MFA_REVOCATION_RETRY", reason: input.reason, requestId: input.requestId,
@@ -49,10 +81,14 @@ export async function resetVendorMfaByAdmin(
     }
     const changed = await tx.sellerMembership.updateMany({
       where: { id: owner.id, version: owner.version, credentialEpoch: owner.credentialEpoch },
-      data: { mfaState: "RECOVERY_PENDING", credentialEpoch: { increment: 1 }, version: { increment: 1 } },
+      data: { mfaState: "RECOVERY_PENDING", updatedAt: now(), credentialEpoch: { increment: 1 }, version: { increment: 1 } },
     });
     if (!changed.count) throw new DomainError("VERSION_CONFLICT", "The vendor account has changed.");
-    await tx.seller.update({ where: { id: sellerId }, data: { payoutHoldActive: true, version: { increment: 1 } } });
+    const held = await tx.seller.updateMany({
+      where: { id: sellerId, payoutHoldActive: owner.seller.payoutHoldActive },
+      data: { payoutHoldActive: true, version: { increment: 1 } },
+    });
+    if (!held.count) throw new DomainError("VERSION_CONFLICT", "The vendor payout hold has changed.");
     await tx.stepUpChallenge.updateMany({
       where: { sellerId, actorAuthUserId: owner.authUserId, consumedAt: null },
       data: { consumedAt: now() },
@@ -61,8 +97,11 @@ export async function resetVendorMfaByAdmin(
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
       action: "VENDOR_MFA_RESET", reason: input.reason, requestId: input.requestId,
-      before: { mfaState: owner.mfaState, credentialEpoch: owner.credentialEpoch },
-      after: { mfaState: "RECOVERY_PENDING", credentialEpoch: epoch, payoutHoldActive: true },
+      before: { mfaState: owner.mfaState, credentialEpoch: owner.credentialEpoch, payoutHoldActive: owner.seller.payoutHoldActive },
+      after: {
+        mfaState: "RECOVERY_PENDING", credentialEpoch: epoch, payoutHoldActive: true,
+        holdAddedByMfaReset: !owner.seller.payoutHoldActive,
+      },
     });
     await enqueueVendorNotification(tx, {
       eventType: "VENDOR_MFA_RESET", sellerId, recipientEmail: owner.email,
@@ -73,7 +112,7 @@ export async function resetVendorMfaByAdmin(
   // Block access first. A partial provider failure must never leave an account
   // accessible with a removed factor. Staff can retry the revocation.
   try {
-    await admin.revokeUserMfaAndSessions(authUserId);
+    await authAdminAdapter().revokeUserMfaAndSessions(authUserId);
   } catch {
     throw new DomainError("PROVIDER_UNAVAILABLE", "Vendor access is blocked. Retry the session reset.");
   }
