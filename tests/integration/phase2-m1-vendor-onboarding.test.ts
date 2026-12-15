@@ -229,8 +229,7 @@ describe("signup gating", () => {
     expect(await db().seller.count({ where: { type: "THIRD_PARTY" } })).toBe(1);
   });
 
-  it("rolls back and removes the provider account if the persona check fails inside the transaction", async () => {
-    // The auth user id belongs to staff although the e-mail address is new: only the in-transaction check sees it.
+  it("does not delete a staff member auth user when signup collides with staff on authUserId", async () => {
     const authUserId = randomUUID();
     await db().staffMember.create({ data: { authUserId, email: "other@example.test", displayName: "Staff", role: "SUPPORT" } });
     const remove = vi.fn(async () => undefined);
@@ -242,9 +241,45 @@ describe("signup gating", () => {
       },
     });
     await expect(registerVendorAccount(signupInput(), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
-    expect(remove).toHaveBeenCalledWith(authUserId);
+    expect(remove).not.toHaveBeenCalled();
     expect(await db().sellerMembership.count()).toBe(0);
     expect(await db().seller.count({ where: { type: "THIRD_PARTY" } })).toBe(0);
+  });
+
+  it("removes a fresh provider user when a concurrent email race rolls back the signup transaction, and fails closed on lookup error", async () => {
+    const existingEmail = emailFor();
+    await db().staffMember.create({ data: { authUserId: randomUUID(), email: existingEmail, displayName: "Staff", role: "SUPPORT" } });
+    const freshAuthId = randomUUID();
+    const remove = vi.fn(async () => undefined);
+    setAdaptersForTests({
+      turnstile,
+      authAdmin: {
+        createVendorUser: async () => ({ authUserId: freshAuthId }), revokeUserMfaAndSessions: async () => undefined,
+        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove,
+      },
+    });
+    // Bypass the pre-check via a race between check and transaction: mock the pre-check miss on first staffMember.findFirst.
+    const spy = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);
+    await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    expect(remove).toHaveBeenCalledWith(freshAuthId);
+    spy.mockRestore();
+
+    // Transient DB error in compensation lookup fails closed: provider user is NOT deleted.
+    remove.mockClear();
+    const fresh2 = randomUUID();
+    setAdaptersForTests({
+      turnstile,
+      authAdmin: {
+        createVendorUser: async () => ({ authUserId: fresh2 }), revokeUserMfaAndSessions: async () => undefined,
+        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove,
+      },
+    });
+    const spy2 = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);
+    const findUniqueSpy = vi.spyOn(db().sellerMembership, "findUnique").mockRejectedValueOnce(new Error("connection lost"));
+    await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    expect(remove).not.toHaveBeenCalled();
+    spy2.mockRestore();
+    findUniqueSpy.mockRestore();
   });
 
   it("limits attempts per address and per e-mail", async () => {
@@ -442,7 +477,7 @@ describe("step-up and submission", () => {
   it("names every missing part and spends no code on an incomplete application", async () => {
     const { ctx } = await newVendor();
     const input = await submitInput(ctx);
-    const error = await submitVendorOnboarding(ctx, input, meta).catch((e) => e);
+    const error = await submitVendorOnboarding(ctx, input, randomUUID(), meta).catch((e) => e);
     expect(error).toMatchObject({ code: "VALIDATION_ERROR", httpStatus: 422 });
     expect(error.fieldErrors.map((f: { field: string }) => f.field)).toEqual(
       expect.arrayContaining(["slug", "entityType", "contactPhone", "dispatch", "payout"]),
@@ -460,27 +495,27 @@ describe("step-up and submission", () => {
     await kycDoc(business.sellerId, business.authUserId, "TIN_CERTIFICATE", "QUARANTINED");
     await kycDoc(business.sellerId, business.authUserId, "TIN_CERTIFICATE", "SUPERSEDED");
     await kycDoc(business.sellerId, business.authUserId, "NATIONAL_ID");
-    const error = await submitVendorOnboarding(business.ctx, await submitInput(business.ctx), meta).catch((e) => e);
+    const error = await submitVendorOnboarding(business.ctx, await submitInput(business.ctx), randomUUID(), meta).catch((e) => e);
     expect(error.fieldErrors).toEqual([expect.objectContaining({ field: "documents.TIN_CERTIFICATE" })]);
 
     const person = await readyVendor({ entity: "INDIVIDUAL", patch: { slug: "solo-seller", businessTin: null } });
     await ownerQuery("DELETE FROM commerce.seller_kyc_documents WHERE seller_id = $1", [person.sellerId]);
-    const missing = await submitVendorOnboarding(person.ctx, await submitInput(person.ctx), meta).catch((e) => e);
+    const missing = await submitVendorOnboarding(person.ctx, await submitInput(person.ctx), randomUUID(), meta).catch((e) => e);
     expect(missing.fieldErrors).toEqual([expect.objectContaining({ field: "documents.IDENTITY" })]);
     await kycDoc(person.sellerId, person.authUserId, "PASSPORT");
     advanceSeconds(61);
-    expect((await submitVendorOnboarding(person.ctx, await submitInput(person.ctx), meta)).status).toBe("PENDING_APPROVAL");
+    expect((await submitVendorOnboarding(person.ctx, await submitInput(person.ctx), randomUUID(), meta)).status).toBe("PENDING_APPROVAL");
   });
 
   it("requires a TIN for a registered business", async () => {
     const vendor = await readyVendor({ patch: { businessTin: null } });
-    const error = await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), meta).catch((e) => e);
+    const error = await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta).catch((e) => e);
     expect(error.fieldErrors).toEqual([expect.objectContaining({ field: "businessTin" })]);
   });
 
   it("refuses a dispatch pin outside the active coverage before spending a code", async () => {
     const vendor = await readyVendor({ patch: { dispatch: { label: "Far", addressText: "Huye town, Southern Province", lat: -2.6, lng: 29.74 } } });
-    const error = await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), meta).catch((e) => e);
+    const error = await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta).catch((e) => e);
     expect(error).toMatchObject({ code: "OUTSIDE_COVERAGE", httpStatus: 422 });
     expect((await db().stepUpChallenge.findFirstOrThrow()).attempts).toBe(0);
     expect(await db().dispatchLocation.count({ where: { sellerId: vendor.sellerId } })).toBe(0);
@@ -489,7 +524,7 @@ describe("step-up and submission", () => {
   it("checks Turnstile for vendor_onboarding before the code is tried", async () => {
     const vendor = await readyVendor();
     const input = await submitInput(vendor.ctx, { turnstileToken: "bad" });
-    await expect(submitVendorOnboarding(vendor.ctx, input, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(turnstile.verify).toHaveBeenCalledWith({ token: "bad", expectedAction: "vendor_onboarding", remoteIp: "203.0.113.7" });
     expect((await db().stepUpChallenge.findFirstOrThrow()).attempts).toBe(0);
   });
@@ -497,7 +532,7 @@ describe("step-up and submission", () => {
   it("submits for review: moves to pending, records the agreement, creates the one dispatch location and queues the e-mail", async () => {
     const vendor = await readyVendor();
     const input = await submitInput(vendor.ctx);
-    const state = await submitVendorOnboarding(vendor.ctx, input, meta);
+    const state = await submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta);
     expect(state).toMatchObject({
       status: "PENDING_APPROVAL", resubmitCount: 0, onboardingStep: 4, agreement: { version: AGREEMENT_VERSION },
     });
@@ -525,14 +560,14 @@ describe("step-up and submission", () => {
     const trail = JSON.stringify(await db().auditEvent.findMany());
     expect(trail).toContain("VENDOR_ONBOARDING_SUBMITTED");
     for (const secret of ["788123456", "788123457", "123456789", vendor.ctx.email]) expect(trail).not.toContain(secret);
-    await expect(submitVendorOnboarding(vendor.ctx, input, meta)).rejects.toMatchObject({ httpStatus: expect.any(Number) });
+    await expect(submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta)).rejects.toMatchObject({ httpStatus: expect.any(Number) });
   });
 
   it("denies a wrong code, counts the attempt and leaves the application as a draft", async () => {
     const vendor = await readyVendor();
     const input = await submitInput(vendor.ctx);
     const wrong = input.otp === "000000" ? "111111" : "000000";
-    await expect(submitVendorOnboarding(vendor.ctx, { ...input, otp: wrong }, meta)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(submitVendorOnboarding(vendor.ctx, { ...input, otp: wrong }, randomUUID(), meta)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect((await db().stepUpChallenge.findUniqueOrThrow({ where: { id: input.challengeId } })).attempts).toBe(1);
     expect((await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } })).status).toBe("DRAFT");
     expect(await db().dispatchLocation.count({ where: { sellerId: vendor.sellerId } })).toBe(0);
@@ -543,8 +578,8 @@ describe("step-up and submission", () => {
     const input = await submitInput(vendor.ctx);
     await save(vendor.ctx, { bio: "Changed after the code was sent." }, 4);
     const seller = await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } });
-    await expect(submitVendorOnboarding(vendor.ctx, input, meta)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
-    await expect(submitVendorOnboarding(vendor.ctx, { ...input, expectedVersion: seller.version }, meta))
+    await expect(submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    await expect(submitVendorOnboarding(vendor.ctx, { ...input, expectedVersion: seller.version }, randomUUID(), meta))
       .rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect((await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } })).status).toBe("DRAFT");
   });
@@ -552,7 +587,10 @@ describe("step-up and submission", () => {
   it("lets only one of two simultaneous submissions through", async () => {
     const vendor = await readyVendor();
     const input = await submitInput(vendor.ctx);
-    const results = await Promise.allSettled([submitVendorOnboarding(vendor.ctx, input, meta), submitVendorOnboarding(vendor.ctx, input, meta)]);
+    const results = await Promise.allSettled([
+      submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta),
+      submitVendorOnboarding(vendor.ctx, input, randomUUID(), meta),
+    ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_ONBOARDING_SUBMITTED" } })).toBe(1);
     expect(await db().dispatchLocation.count({ where: { sellerId: vendor.sellerId } })).toBe(1);
@@ -560,12 +598,12 @@ describe("step-up and submission", () => {
 
   it("resubmits after a rejection, counting it and updating the same dispatch location", async () => {
     const vendor = await readyVendor();
-    await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), meta);
+    await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta);
     await db().seller.update({ where: { id: vendor.sellerId }, data: { status: "REJECTED", reviewNote: "Fix the pin." } });
     const ctx = await contextFor(vendor.authUserId);
     await save(ctx, { dispatch: { label: "Moved studio", addressText: "KN 5 Rd, Nyarugenge, Kigali", lat: -1.97, lng: 30.06 } }, 4);
     advanceSeconds(61);
-    const state = await submitVendorOnboarding(ctx, await submitInput(ctx), meta);
+    const state = await submitVendorOnboarding(ctx, await submitInput(ctx), randomUUID(), meta);
     expect(state).toMatchObject({ status: "PENDING_APPROVAL", resubmitCount: 1 });
     const locations = await db().dispatchLocation.findMany({ where: { sellerId: vendor.sellerId } });
     expect(locations).toHaveLength(1);
@@ -575,7 +613,7 @@ describe("step-up and submission", () => {
 
   it("does not accept a second submission while waiting for review", async () => {
     const vendor = await readyVendor();
-    await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), meta);
+    await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta);
     const pending = await contextFor(vendor.authUserId);
     advanceSeconds(61);
     await expect(issueVendorOnboardingStepUp(pending, { action: "VENDOR_ONBOARDING_SUBMIT" })).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
@@ -726,9 +764,23 @@ describe("HTTP routes", () => {
       expect((await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body: { ...body, ...extra } })).status).toBe(422);
     }
     expect((await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: null })).status).toBe(400);
-    const submitted = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body });
+    const submitKey = `submit-${randomUUID()}`;
+    turnstile.verify.mockClear();
+    const submitted = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: submitKey });
     expect(submitted.status).toBe(200);
     expect(submitted.body).toMatchObject({ status: "PENDING_APPROVAL" });
+    // Retry after dropped response with the same Idempotency-Key + payload replays 200 without re-invoking Turnstile or burning OTP.
+    const replayed = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: submitKey });
+    expect(replayed.status).toBe(200);
+    expect(replayed.body).toEqual(submitted.body);
+    expect(turnstile.verify).toHaveBeenCalledTimes(1);
+    // Same Idempotency-Key with a different payload conflicts (409), while a fresh key on an already pending seller returns 409 ACTION_NOT_ALLOWED.
+    const conflict = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body: { ...body, otp: "999999" }, key: submitKey });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    const freshAfterSubmit = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body });
+    expect(freshAfterSubmit.status).toBe(409);
+    expect(freshAfterSubmit.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
     // Waiting for review: read-only.
     expect((await call(onboardingRoute.GET, "GET", "/vendor/onboarding", { vendor: aal2 })).body.status).toBe("PENDING_APPROVAL");
     expect((await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", { vendor: aal2, body: { expectedVersion: 99, onboardingStep: 1, shopName: "Nope" } })).status).toBe(403);

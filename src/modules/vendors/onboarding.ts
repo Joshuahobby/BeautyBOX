@@ -9,7 +9,7 @@ import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { maskPhone } from "@/modules/shared/phone";
-import { canonicalJson, decryptField, encryptField, hashToken } from "@/server/crypto";
+import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
 import { db, transaction } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
@@ -76,10 +76,22 @@ export async function registerVendorAccount(
       return seller.id;
     });
   } catch (error) {
-    // The shop was not saved: remove the provider user so the address can be used again. Never
-    // delete a user that already has a membership.
-    const claimed = await db().sellerMembership.findUnique({ where: { authUserId }, select: { id: true } }).catch(() => null);
-    if (!claimed) await admin.deleteUnregisteredUser(authUserId).catch(() => logEvent("error", "vendor_signup_compensation_failed", {}));
+    // The shop was not saved: remove the provider user only when BOTH membership tables
+    // cleanly confirm no account owns authUserId. Fail closed on lookup error.
+    let owned = true;
+    try {
+      const vendorOwner = await db().sellerMembership.findUnique({ where: { authUserId }, select: { id: true } });
+      if (!vendorOwner) {
+        const staffOwner = await db().staffMember.findUnique({ where: { authUserId }, select: { id: true } });
+        owned = Boolean(staffOwner);
+      }
+    } catch {
+      logEvent("error", "vendor_signup_compensation_lookup_failed", {});
+      owned = true;
+    }
+    if (!owned) {
+      await admin.deleteUnregisteredUser(authUserId).catch(() => logEvent("error", "vendor_signup_compensation_failed", {}));
+    }
     throw error;
   }
 
@@ -323,8 +335,24 @@ function fieldErrorsFor(missing: string[]): FieldError[] {
 export async function submitVendorOnboarding(
   ctx: VendorContext,
   input: VendorSubmitInput,
+  idempotencyKey: string,
   meta: { remoteIp: string; requestId: string | null },
 ): Promise<VendorOnboardingState> {
+  const scope = `vendor:${ctx.sellerId}:onboarding-submit`;
+  const hash = hashToken("vendor-onboarding-submit\n" + canonicalJson(input));
+  const prior = await db().idempotencyRecord.findUnique({
+    where: { scope_keyHash: { scope, keyHash: sha256Hex(idempotencyKey) } },
+  });
+  if (prior) {
+    if (prior.requestHash !== hash) {
+      throw new DomainError("IDEMPOTENCY_CONFLICT", "This request key was already used for a different request.");
+    }
+    if (!prior.resourceType || !prior.resourceId || prior.responseStatus == null) {
+      throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+    }
+    return getVendorOnboarding(ctx);
+  }
+
   await rateLimit("vendorSubmit", ctx.sellerId);
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
   if (seller.type !== "THIRD_PARTY") throw new DomainError("FORBIDDEN", "This shop cannot be submitted.");
@@ -354,6 +382,8 @@ export async function submitVendorOnboarding(
   const proof = await verifyStepUpChallenge(ctx, { ...binding, otp: input.otp });
 
   await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
+    if (claim.kind === "REPLAY") return;
     await verifyAndConsumeStepUpChallenge(tx, ctx, { ...binding, proof });
     const at = now();
     const rejectedBefore = seller.status === "REJECTED";
@@ -383,6 +413,7 @@ export async function submitVendorOnboarding(
       sellerId: seller.id, recipientEmail: ctx.email, eventType: "VENDOR_ONBOARDING_SUBMITTED",
       dedupeKey: `vendor-onboarding-submitted:${seller.id}:${seller.version + 1}`,
     });
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: seller.id, responseStatus: 200 });
   });
   return getVendorOnboarding(ctx);
 }

@@ -11,11 +11,11 @@ export const dynamic = "force-dynamic";
 // proof is never accepted from the request: the code is verified by the server in this call.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
-  validateIdempotencyKey(idempotencyKeyFrom(request));
+  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true, allowPending: true });
+  const idempotencyKey = validateIdempotencyKey(idempotencyKeyFrom(request));
   const body = await readJson(request, vendorSubmitInput);
   return jsonResponse(
-    await submitVendorOnboarding(vendor, body, { remoteIp: clientAddress(request), requestId: ctx.requestId }),
+    await submitVendorOnboarding(vendor, body, idempotencyKey, { remoteIp: clientAddress(request), requestId: ctx.requestId }),
     { requestId: ctx.requestId },
   );
 });
