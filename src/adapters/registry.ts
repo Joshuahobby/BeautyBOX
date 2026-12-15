@@ -18,6 +18,12 @@ import path from "node:path";
 import type { MediaStorage } from "./storage/types";
 import { LocalMediaStorage } from "./storage/local";
 import { SupabaseMediaStorage } from "./storage/supabase";
+import type { KycStorage } from "./storage/kyc-types";
+import { LocalKycStorage } from "./storage/local-kyc";
+import { SupabaseKycStorage } from "./storage/supabase-kyc";
+import type { PdfFlattenerAdapter } from "./pdf/types";
+import { FakePdfFlattenerAdapter } from "./pdf/fake";
+import { HttpPdfFlattenerAdapter } from "./pdf/http";
 import type { TurnstileVerifier } from "./turnstile/types";
 import { FakeTurnstileVerifier } from "./turnstile/fake";
 import { CloudflareTurnstileVerifier } from "./turnstile/cloudflare";
@@ -35,6 +41,8 @@ type Overrides = {
   sms?: SmsAdapter;
   email?: EmailAdapter;
   media?: MediaStorage;
+  kyc?: KycStorage;
+  pdfFlattener?: PdfFlattenerAdapter;
   turnstile?: TurnstileVerifier;
 };
 let overrides: Overrides = {};
@@ -147,6 +155,27 @@ export const emailAdapter = () =>
   overrides.email ?? (cache.email ??= buildEmail());
 export const mediaStorage = () =>
   overrides.media ?? (cache.media ??= buildMedia());
+
+export function kycStorage(): KycStorage {
+  if (overrides.kyc) return overrides.kyc;
+  const env = serverEnv();
+  return (cache.kyc ??= env.MEDIA_STORAGE === "local"
+    ? new LocalKycStorage(path.resolve(process.cwd(), ".local", "media", env.APP_ENV, "kyc"), env.APP_ORIGIN)
+    : new SupabaseKycStorage(env.NEXT_PUBLIC_SUPABASE_URL!, env.SUPABASE_SECRET_KEY!,
+        env.SUPABASE_KYC_QUARANTINE_BUCKET, env.SUPABASE_KYC_REVIEWED_BUCKET));
+}
+
+export function pdfFlattenerAdapter(): PdfFlattenerAdapter {
+  if (overrides.pdfFlattener) return overrides.pdfFlattener;
+  const env = serverEnv();
+  if (env.PDF_FLATTENER_PROVIDER === "http") {
+    return new HttpPdfFlattenerAdapter(env.PDF_FLATTENER_URL!, env.PDF_FLATTENER_SECRET!);
+  }
+  if (env.APP_ENV === "production") {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "PDF processing is unavailable.");
+  }
+  return new FakePdfFlattenerAdapter();
+}
 
 export function turnstileAdapter(): TurnstileVerifier {
   if (overrides.turnstile) return overrides.turnstile;

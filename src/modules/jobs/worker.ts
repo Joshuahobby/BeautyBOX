@@ -15,6 +15,7 @@ import { handleNotificationSend } from "@/modules/notifications/handler";
 import { handleVendorNotificationSend } from "@/modules/vendors/notifications";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
 import { handleMediaPublicSync } from "@/modules/media/publication";
+import { handleKycPurge } from "@/modules/vendors/kyc-purge";
 import { logEvent } from "@/server/log";
 
 // Bounded worker: claims a batch of due jobs, runs each handler outside any lock, and
@@ -35,6 +36,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   REFUND_SUBMIT: handleRefundSubmit,
   REFUND_CHECK: handleRefundCheck,
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
+  KYC_PURGE: handleKycPurge,
 };
 
 /** Contract WorkerResult: claimed / completed / retryDue / needsReview. */

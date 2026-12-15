@@ -113,6 +113,9 @@ const schema = z
     NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY: unsetIfEmpty(z.string()),
     GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: bool.default(false),
     TURNSTILE_PROVIDER: z.enum(["fake", "cloudflare"]).default("fake"),
+    PDF_FLATTENER_PROVIDER: z.enum(["fake", "http"]).default("fake"),
+    PDF_FLATTENER_URL: unsetIfEmpty(z.url({ protocol: /^https$/ })),
+    PDF_FLATTENER_SECRET: unsetIfEmpty(z.string().trim()),
     TURNSTILE_SECRET_KEY: unsetIfEmpty(z.string().trim()),
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: unsetIfEmpty(z.string().trim()),
     // Staff and vendor identity. The test provider exists only for automated tests.
@@ -125,6 +128,8 @@ const schema = z
     // Product photos and private evidence: local files for development, Supabase Storage
     // otherwise (DR-041). Bucket names default to the ones created in the dev project.
     MEDIA_STORAGE: z.enum(["local", "supabase"]).default("local"),
+    SUPABASE_KYC_QUARANTINE_BUCKET: z.string().regex(/^[a-z0-9-]{3,63}$/).default("kyc-quarantine"),
+    SUPABASE_KYC_REVIEWED_BUCKET: z.string().regex(/^[a-z0-9-]{3,63}$/).default("kyc-reviewed"),
     // Optional public base for product photos, e.g. a CDN in front of the public bucket.
     NEXT_PUBLIC_MEDIA_BASE_URL: z.preprocess(
       (v) => (v === "" ? undefined : v),
@@ -213,6 +218,16 @@ const schema = z
         "NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY",
         "use a separate browser-restricted Embed key, not the server Routes key",
       );
+    }
+    if (env.PDF_FLATTENER_PROVIDER === "http") {
+      for (const key of ["PDF_FLATTENER_URL", "PDF_FLATTENER_SECRET"] as const) {
+        if (!env[key]) problem(key, "required when PDF_FLATTENER_PROVIDER=http");
+      }
+    }
+    const mediaBuckets = [env.SUPABASE_PRIVATE_MEDIA_BUCKET, env.SUPABASE_PUBLIC_MEDIA_BUCKET];
+    for (const key of ["SUPABASE_KYC_QUARANTINE_BUCKET", "SUPABASE_KYC_REVIEWED_BUCKET"] as const) {
+      if (mediaBuckets.includes(env[key])) problem(key, "KYC requires separate private buckets");
+      mediaBuckets.push(env[key]);
     }
     if (env.TURNSTILE_PROVIDER === "cloudflare") {
       for (const key of ["TURNSTILE_SECRET_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY"] as const) {
