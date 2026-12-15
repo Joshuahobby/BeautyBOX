@@ -13,7 +13,7 @@ import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
-import { lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
+import { isCurrentMfaRecovery, lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import { decryptField, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
@@ -300,7 +300,7 @@ export async function applyVendorDecision(
     }
 
     const nextVersion = seller.version + 1;
-    const updated = await tx.seller.update({ where: { id: sellerId }, data: { ...data, version: { increment: 1 } } });
+    const updated = await tx.seller.update({ where: { id: sellerId }, data: { ...data, updatedAt: at, version: { increment: 1 } } });
     // Shoppers see a shop's photos only while the shop is sellable (and the marketplace is open).
     if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) syncKeys = await queuePhotoSync(tx, sellerId);
 
@@ -406,6 +406,25 @@ export async function resetVendorMfa(
   const result = { sellerId, mfaState: "RECOVERY_PENDING" as const };
   const claimTokenFor = (ownerId: string, epoch: number) => `${ownerId}:${epoch}:${randomUUID()}`;
 
+  // One epoch has one revocation in flight. A second key (or admin) is turned away while it is recent; once it
+  // is old enough to count as abandoned it is retired, so the stalled attempt can never record a result.
+  const settleCompetingResets = async (tx: Tx, recovery: { ownerId: string; epoch: number }, currentRecordId: string) => {
+    const others = await tx.idempotencyRecord.findMany({
+      where: {
+        resourceType: "seller_mfa_reset", resourceId: { startsWith: `${recovery.ownerId}:${recovery.epoch}:` },
+        responseStatus: null, id: { not: currentRecordId },
+      },
+      select: { id: true, resourceId: true, createdAt: true },
+    });
+    const recentSince = now().getTime() - PENDING_RESET_WINDOW_MS;
+    if (others.some((other) => other.createdAt.getTime() > recentSince)) {
+      throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+    }
+    for (const other of others) {
+      await tx.idempotencyRecord.updateMany({ where: { id: other.id, responseStatus: null, resourceId: other.resourceId }, data: { responseStatus: 409 } });
+    }
+  };
+
   type Phase1Outcome =
     | { kind: "REPLAY" }
     | { kind: "SUPERSEDED" }
@@ -447,6 +466,7 @@ export async function resetVendorMfa(
             if (retired.count !== 1) throw new TakeoverLostError();
             return { kind: "SUPERSEDED" };
           }
+          await settleCompetingResets(tx, recovery, existing.id);
           const claimToken = claimTokenFor(recovery.ownerId, recovery.epoch);
           const taken = await tx.idempotencyRecord.updateMany({
             where: expectedWhere,
@@ -459,8 +479,11 @@ export async function resetVendorMfa(
         if (claim.kind !== "NEW") throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
         const recovery = await lockAndMarkVendorMfaRecovery(tx, staff, sellerId, { requestId, reason });
         if (recovery.kind !== "REVOKE") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
+        await settleCompetingResets(tx, recovery, claim.recordId);
         const claimToken = claimTokenFor(recovery.ownerId, recovery.epoch);
-        await tx.idempotencyRecord.update({ where: { id: claim.recordId }, data: { resourceType: "seller_mfa_reset", resourceId: claimToken } });
+        await tx.idempotencyRecord.update({
+          where: { id: claim.recordId }, data: { resourceType: "seller_mfa_reset", resourceId: claimToken, createdAt: now() },
+        });
         return { kind: "REVOKE", recordId: claim.recordId, claimToken, authUserId: recovery.authUserId, ownerId: recovery.ownerId, epoch: recovery.epoch };
       });
       break;
@@ -487,17 +510,33 @@ export async function resetVendorMfa(
     throw error;
   }
   // The key completes and the revocation is recorded together: until then the owner cannot recover, and
-  // only sign-ins after this record count as proof of the new factors. A taken-over attempt records nothing.
-  await transaction(async (tx) => {
+  // only sign-ins after this record count as proof of the new factors. An attempt that was taken over, or
+  // whose recovery has ended (the owner recovered or a newer reset opened another epoch), records nothing.
+  // No row lock here: Phase 1 takes the shop's locks, and a plain read keeps this from queueing behind it.
+  const completion = await transaction(async (tx): Promise<"OK" | "TAKEN_OVER" | "SUPERSEDED"> => {
+    if (!(await isCurrentMfaRecovery(tx, revokeClaim.ownerId, revokeClaim.epoch))) {
+      await tx.idempotencyRecord.updateMany({
+        where: { id: revokeClaim.recordId, responseStatus: null, resourceId: revokeClaim.claimToken }, data: { responseStatus: 409 },
+      });
+      return "SUPERSEDED";
+    }
     const finished = await tx.idempotencyRecord.updateMany({
       where: { id: revokeClaim.recordId, responseStatus: null, resourceId: revokeClaim.claimToken },
       data: { responseStatus: 200 },
     });
-    if (finished.count !== 1) return;
+    if (finished.count !== 1) return "TAKEN_OVER";
     await recordVendorMfaRevoked(tx, {
       staffId: staff.staffId, ownerId: revokeClaim.ownerId, epoch: revokeClaim.epoch, requestId,
     });
+    return "OK";
   });
+  if (completion === "SUPERSEDED") throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
+  if (completion === "TAKEN_OVER") {
+    // Another attempt owns the key now. Report success only if it has finished.
+    const current = await db().idempotencyRecord.findUnique({ where: { id: revokeClaim.recordId }, select: { responseStatus: true } });
+    if (current?.responseStatus === 409) throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
+    if (current?.responseStatus !== 200) throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
+  }
   return result;
 }
 

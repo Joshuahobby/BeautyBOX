@@ -9,7 +9,8 @@ import type { LocalMediaStorage } from "@/adapters/storage/local";
 import { createProduct } from "@/modules/dev/fixtures";
 import { productPhotoAccess } from "@/modules/media/publication";
 import { now } from "@/modules/shared/clock";
-import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
+import { KYC_INTENT_REPLAY_SECONDS } from "@/modules/vendors/kyc";
+import { ABANDONED_PURGE_DELAY_SECONDS, retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
 import { decryptField } from "@/server/crypto";
 import { db, transaction } from "@/server/db";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
@@ -878,6 +879,23 @@ describe("abandoned identity evidence", () => {
     advanceSeconds(seconds);
   };
   const row = (id: string) => db().sellerKycDocument.findUniqueOrThrow({ where: { id } });
+  /**
+   * Retired evidence keeps its stored objects while a signed upload URL or an in-flight finalization may still
+   * write to them: the purge job is armed for exactly the delay after retirement, and a worker run before then removes nothing.
+   */
+  async function expectRetiredAndWaiting(docId: string, quarantineKey: string | null, retiredAt: Date) {
+    const doc = await row(docId);
+    expect(doc.status).toBe("SUPERSEDED");
+    const job = await db().outboxJob.findFirstOrThrow({ where: { type: "KYC_PURGE", entityId: docId } });
+    expect(job.dueAt.getTime()).toBeGreaterThanOrEqual(retiredAt.getTime() + ABANDONED_PURGE_DELAY_SECONDS * 1000);
+    expect(job.dueAt.getTime()).toBeLessThanOrEqual(now().getTime() + ABANDONED_PURGE_DELAY_SECONDS * 1000);
+    await drainJobs();
+    const after = await row(docId);
+    expect(after.status, "not purged before the delay").toBe("SUPERSEDED");
+    expect(after.quarantineStorageKey).toBe(doc.quarantineStorageKey);
+    expect(after.reviewedStorageKey).toBe(doc.reviewedStorageKey);
+    if (quarantineKey) expect(await kycStorage().readQuarantine(quarantineKey)).not.toBeNull();
+  }
 
   it("removes an unfinished upload after 24 hours and an untouched draft's documents after 30 days, but never live work", async () => {
     await setSwitches({ vendorSignupEnabled: true });
@@ -908,8 +926,16 @@ describe("abandoned identity evidence", () => {
     expect(await kycStorage().readQuarantine(unfinishedRow.quarantineStorageKey!)).not.toBeNull();
 
     advanceTo(new Date(unfinishedRow.createdAt.getTime() + 24 * 3600 * 1000 + 1000));
+    const retiredAt = now();
     expect(await retireAbandonedKyc()).toBe(1);
     expect(await retireAbandonedKyc(), "idempotent").toBe(0);
+    // Retired, but the signed upload URL may still be live: nothing is deleted until it cannot be used.
+    await expectRetiredAndWaiting(unfinished.docId, unfinishedRow.quarantineStorageKey!, retiredAt);
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS - 5);
+    await drainJobs();
+    expect((await row(unfinished.docId)).status, "still waiting 5 s before the delay ends").toBe("SUPERSEDED");
+    expect(await kycStorage().readQuarantine(unfinishedRow.quarantineStorageKey!)).not.toBeNull();
+    advanceSeconds(6);
     await drainJobs();
     expect(await row(unfinished.docId)).toMatchObject({ status: "PURGED", quarantineStorageKey: null });
     expect(await kycStorage().readQuarantine(unfinishedRow.quarantineStorageKey!)).toBeNull();
@@ -921,14 +947,23 @@ describe("abandoned identity evidence", () => {
     // The finished document of a draft nobody has touched for 30 days goes too (and the young upload, now old).
     const touched = new Date(Math.max((await seller(vendor.sellerId)).updatedAt.getTime(), finishedRow.createdAt.getTime()));
     advanceTo(new Date(touched.getTime() + 30 * day * 1000 - 5000));
+    const youngRetiredAt = now();
     expect(await retireAbandonedKyc()).toBe(1);
-    await drainJobs();
-    expect((await row(young.docId)).status).toBe("PURGED");
+    await expectRetiredAndWaiting(young.docId, youngRow.quarantineStorageKey!, youngRetiredAt);
     expect((await row(finished.docId)).status).toBe("REVIEW_READY");
     expect(await kycStorage().readReviewed(pageKey)).not.toBeNull();
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
+    await drainJobs();
+    expect((await row(young.docId)).status).toBe("PURGED");
+    expect(await kycStorage().readQuarantine(youngRow.quarantineStorageKey!)).toBeNull();
 
-    advanceTo(new Date(touched.getTime() + 30 * day * 1000 + 1000));
+    // The delay carried the clock past the 30 days: the draft's reviewable pages are retired now, and removed after their own delay.
+    expect((await row(finished.docId)).status).toBe("REVIEW_READY");
+    const finishedRetiredAt = now();
     expect(await retireAbandonedKyc()).toBe(1);
+    await expectRetiredAndWaiting(finished.docId, null, finishedRetiredAt);
+    expect(await kycStorage().readReviewed(pageKey)).not.toBeNull();
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
     await drainJobs();
     expect(await row(finished.docId)).toMatchObject({ status: "PURGED", reviewedStorageKey: null });
     expect(await kycStorage().readReviewed(pageKey)).toBeNull();
@@ -941,7 +976,7 @@ describe("abandoned identity evidence", () => {
     }
   });
 
-  it("retires at once an upload stranded on a shop that can no longer finish it, and refuses bytes for it", async () => {
+  it("retires at once an upload stranded on a shop that can no longer finish it, refuses bytes for it and removes it after the signed-URL window", async () => {
     await setSwitches({ vendorSignupEnabled: true });
     const { vendor } = await onboardPending();
     await approve(vendor.sellerId);
@@ -964,10 +999,121 @@ describe("abandoned identity evidence", () => {
     const finalize = await call(kycFinalize.POST, "POST", `/vendor/kyc/${id}/finalize`, { vendor: vendor.aal1, params: { docId: id }, body: {} });
     expect(finalize.status).toBe(409);
 
+    const retiredAt = now();
     expect(await retireAbandonedKyc()).toBe(1);
+    await expectRetiredAndWaiting(id, key, retiredAt);
+    expect(await kycStorage().readQuarantine(key)).toEqual(earlier);
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
     await drainJobs();
     expect(await row(id)).toMatchObject({ status: "PURGED", quarantineStorageKey: null });
     expect(await kycStorage().readQuarantine(key)).toBeNull();
     expect(await db().sellerKycDocument.count({ where: { sellerId: vendor.sellerId, status: "APPROVED" } })).toBe(2);
+  });
+
+  it("refuses a replayed upload intent once it is too old to hand out a fresh signed URL", async () => {
+    await setSwitches({ vendorSignupEnabled: true });
+    const vendor = await signUp();
+    const intentKey = tokenKey();
+    const body = { docType: "NATIONAL_ID", mimeType: "image/png", sizeBytes: 100 };
+    const send = () => call(kycIntents.POST, "POST", "/vendor/kyc/upload-intents", { vendor: vendor.aal1, key: intentKey, body });
+    const first = await send();
+    expect(first.status).toBe(200);
+    expect(first.body.uploadUrl).toEqual(expect.any(String));
+    const docId = first.body.docId as string;
+
+    advanceSeconds(KYC_INTENT_REPLAY_SECONDS - 60);
+    const replay = await send();
+    expect(replay.status).toBe(200);
+    expect(replay.body.docId).toBe(docId);
+    expect(replay.body.uploadUrl).toEqual(expect.any(String));
+
+    advanceSeconds(61);
+    const expired = await send();
+    expect(expired.status).toBe(409);
+    expect(expired.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(JSON.stringify(expired.body)).not.toMatch(/uploadUrl|\/content|quarantine/);
+    expect(await db().sellerKycDocument.count({ where: { sellerId: vendor.sellerId } })).toBe(1);
+    // Starting over with a new key still works.
+    expect((await call(kycIntents.POST, "POST", "/vendor/kyc/upload-intents", { vendor: vendor.aal1, body })).status).toBe(200);
+    expect(await db().sellerKycDocument.count({ where: { sellerId: vendor.sellerId } })).toBe(2);
+  });
+
+  it("fails an in-flight finalization closed when the abandoned-upload sweep retires it, and leaves no object behind after the delay", async () => {
+    await setSwitches({ vendorSignupEnabled: true });
+    const vendor = await signUp();
+    expect((await putDraft(vendor, { ...draftPatch, slug: "racing-shop" }, 2)).status).toBe(200);
+    const bytes = await png("maroon");
+    const params = await startKycUpload(vendor, "NATIONAL_ID", bytes);
+    const started = await row(params.docId);
+    const storage = kycStorage();
+    const put = storage.putReviewedImmutable.bind(storage);
+    let reached!: () => void;
+    let release!: () => void;
+    const hasReached = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(storage, "putReviewedImmutable").mockImplementation(async (...args) => { reached(); await gate; return put(...args); });
+    const finalize = call(kycFinalize.POST, "POST", `/vendor/kyc/${params.docId}/finalize`, { vendor: vendor.aal1, params, body: {} });
+    await hasReached;
+    const reserved = await row(params.docId);
+    expect(reserved).toMatchObject({ status: "QUARANTINED", reviewedStorageKey: `reviewed/${vendor.sellerId}/${params.docId}`, artifactPages: null });
+
+    // The sweep runs while the pages are being written, and the worker runs right behind it.
+    advanceTo(new Date(started.createdAt.getTime() + 24 * 3600 * 1000 + 1000));
+    expect(await retireAbandonedKyc()).toBe(1);
+    await drainJobs();
+    const retired = await row(params.docId);
+    expect(retired, "the purge must not run while the finalization can still write").toMatchObject({
+      status: "SUPERSEDED", reviewedStorageKey: reserved.reviewedStorageKey, quarantineStorageKey: started.quarantineStorageKey,
+    });
+
+    release();
+    const late = await finalize;
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(JSON.stringify(late.body)).not.toMatch(/"status":"(SUPERSEDED|PURGED)"|artifactPages/);
+    const pageKey = `${reserved.reviewedStorageKey}/p1.png`;
+    expect(await storage.readReviewed(pageKey), "the late write landed, and the purge still owns it").not.toBeNull();
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_KYC_PROMOTED", entityId: params.docId } })).toBe(0);
+
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
+    await drainJobs();
+    expect(await row(params.docId)).toMatchObject({ status: "PURGED", reviewedStorageKey: null, quarantineStorageKey: null });
+    expect(await storage.readReviewed(pageKey)).toBeNull();
+    expect(await storage.readQuarantine(started.quarantineStorageKey!)).toBeNull();
+  });
+
+  it("retires and removes a replacement left on a rejected shop for 30 days, but not a day sooner", async () => {
+    await setSwitches({ vendorSignupEnabled: true });
+    const { vendor } = await onboardPending();
+    const rejection = await decide(vendor.sellerId, { expectedVersion: (await seller(vendor.sellerId)).version, decision: "REJECT", reason: "Photos unreadable." }, await staff("OPERATIONS"));
+    expect(rejection.status).toBe(200);
+    const rejected = await seller(vendor.sellerId);
+    expect(rejected.status).toBe("REJECTED");
+    // Staff decisions use the application clock like every other write that the 30-day rule reads.
+    expect(rejected.updatedAt.getTime()).toBe(rejected.reviewedAt!.getTime());
+
+    const replacement = await uploadKyc(vendor, "TIN_CERTIFICATE", await png("silver"));
+    const replacementRow = await row(replacement.docId);
+    expect(replacementRow.status).toBe("REVIEW_READY");
+    const pageKey = `${replacementRow.reviewedStorageKey}/p1.png`;
+    expect(await kycStorage().readReviewed(pageKey)).not.toBeNull();
+    const touched = new Date(Math.max((await seller(vendor.sellerId)).updatedAt.getTime(), replacementRow.createdAt.getTime()));
+
+    advanceTo(new Date(touched.getTime() + 29 * day * 1000));
+    expect(await retireAbandonedKyc()).toBe(0);
+    advanceTo(new Date(touched.getTime() + 30 * day * 1000 - 5000));
+    expect(await retireAbandonedKyc()).toBe(0);
+    expect((await row(replacement.docId)).status).toBe("REVIEW_READY");
+    expect(await kycStorage().readReviewed(pageKey)).not.toBeNull();
+
+    advanceTo(new Date(touched.getTime() + 30 * day * 1000 + 1000));
+    const retiredAt = now();
+    expect(await retireAbandonedKyc()).toBe(1);
+    await expectRetiredAndWaiting(replacement.docId, null, retiredAt);
+    expect(await kycStorage().readReviewed(pageKey)).not.toBeNull();
+    advanceSeconds(ABANDONED_PURGE_DELAY_SECONDS + 1);
+    await drainJobs();
+    expect(await row(replacement.docId)).toMatchObject({ status: "PURGED", reviewedStorageKey: null });
+    expect(await kycStorage().readReviewed(pageKey)).toBeNull();
   });
 });

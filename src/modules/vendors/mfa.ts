@@ -7,7 +7,7 @@ import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { db, transaction, type Tx } from "@/server/db";
-import { hasFreshVendorMfa, VENDOR_MFA_REVOKED_ACTION, type VendorContext } from "./identity";
+import { hasFreshVendorMfa, mfaRevocationCutoff, VENDOR_MFA_REVOKED_ACTION, type VendorContext } from "./identity";
 import { enqueueVendorNotification } from "./notifications";
 
 /** Records, in the caller's transaction, that the provider has revoked this credential epoch's factors and sessions. */
@@ -19,6 +19,16 @@ export async function recordVendorMfaRevoked(
     action: VENDOR_MFA_REVOKED_ACTION, requestId: input.requestId,
     after: { credentialEpoch: input.epoch, revokedAt: now().toISOString() },
   });
+}
+
+/**
+ * Whether this owner is still in the recovery (credential epoch) that a provider revocation started for.
+ * A revocation that finishes after the owner recovered, or after another reset opened a newer epoch, must
+ * record nothing: it would revoke the factors the owner has enrolled since, or mark the wrong epoch revoked.
+ */
+export async function isCurrentMfaRecovery(tx: Pick<Tx, "sellerMembership">, ownerId: string, epoch: number) {
+  const owner = await tx.sellerMembership.findUnique({ where: { id: ownerId }, select: { mfaState: true, credentialEpoch: true } });
+  return owner?.mfaState === "RECOVERY_PENDING" && owner.credentialEpoch === epoch;
 }
 
 export async function markVendorMfaVerified(ctx: VendorContext, requestId: string) {
@@ -86,10 +96,13 @@ export type MfaRecovery =
  * The database half of an admin reset: moves the owner into recovery, holds payouts, voids open
  * step-up challenges, audits and queues the notice. Runs inside the caller's transaction and returns
  * the provider user whose factors and sessions must then be revoked, with the owner and credential
- * epoch this recovery belongs to. Calling it again while recovery is pending only records a retry.
+ * epoch this recovery belongs to. Calling it again while the same epoch's revocation is still unfinished
+ * only records a retry. Once that epoch's revocation has been recorded, a fresh reset opens a new epoch
+ * (the owner may have signed in and enrolled factors since), so the owner is locked out again until the
+ * provider has revoked that epoch too.
  *
  * `expectedRecovery` binds a retry to the recovery it started: if the owner has since recovered, been
- * reset again or changed, nothing is written and the result is SUPERSEDED.
+ * reset again, or that epoch's revocation was already recorded, nothing is written and the result is SUPERSEDED.
  *
  * Lock order for every vendor and staff transaction: settings_versions, vendor-mfa-reset:<seller>,
  * seller_memberships, sellers, beautybox:kyc:<seller>:<type>, then documents, challenges and locations.
@@ -119,13 +132,30 @@ export async function lockAndMarkVendorMfaRecovery(
   ) {
     return { kind: "SUPERSEDED" };
   }
-  if (owner.mfaState === "RECOVERY_PENDING") {
-    // A membership write would move the @updatedAt recovery cutoff.
-    await audit(tx, {
-      actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
-      action: "VENDOR_MFA_REVOCATION_RETRY", reason: input.reason, requestId: input.requestId,
+  const recoveringAgain = owner.mfaState === "RECOVERY_PENDING";
+  if (recoveringAgain) {
+    // The revocation record, not the membership row, is what opens recovery, so a retry changes no state.
+    if ((await mfaRevocationCutoff(tx, owner.id, owner.credentialEpoch)) === null) {
+      await audit(tx, {
+        actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
+        action: "VENDOR_MFA_REVOCATION_RETRY", reason: input.reason, requestId: input.requestId,
+      });
+      return { kind: "REVOKE", authUserId: owner.authUserId, ownerId: owner.id, epoch: owner.credentialEpoch };
+    }
+    // This epoch is already revoked: a retry bound to it is finished, a fresh reset starts the next epoch.
+    if (expectedRecovery) return { kind: "SUPERSEDED" };
+  }
+  // The reset that put the shop on hold keeps ownership of that hold through every later reset of the recovery.
+  let holdAddedByMfaReset = !owner.seller.payoutHoldActive;
+  if (recoveringAgain && owner.seller.payoutHoldActive) {
+    const prior = await tx.auditEvent.findFirst({
+      where: {
+        entityType: "SellerMembership", entityId: owner.id, action: "VENDOR_MFA_RESET",
+        afterSummary: { path: ["credentialEpoch"], equals: owner.credentialEpoch },
+      },
+      select: { afterSummary: true },
     });
-    return { kind: "REVOKE", authUserId: owner.authUserId, ownerId: owner.id, epoch: owner.credentialEpoch };
+    holdAddedByMfaReset = (prior?.afterSummary as { holdAddedByMfaReset?: unknown } | null)?.holdAddedByMfaReset === true;
   }
   const changed = await tx.sellerMembership.updateMany({
     where: { id: owner.id, version: owner.version, credentialEpoch: owner.credentialEpoch },
@@ -148,7 +178,7 @@ export async function lockAndMarkVendorMfaRecovery(
     before: { mfaState: owner.mfaState, credentialEpoch: owner.credentialEpoch, payoutHoldActive: owner.seller.payoutHoldActive },
     after: {
       mfaState: "RECOVERY_PENDING", credentialEpoch: epoch, payoutHoldActive: true,
-      holdAddedByMfaReset: !owner.seller.payoutHoldActive,
+      holdAddedByMfaReset,
     },
   });
   await enqueueVendorNotification(tx, {
@@ -179,9 +209,14 @@ export async function resetVendorMfaByAdmin(
   // Staff can retry the revocation.
   await revokeVendorMfaAtProvider(recovery.authUserId);
   // Only now may the owner recover: sign-ins from before this moment never count.
-  await transaction((tx) => recordVendorMfaRevoked(tx, {
-    staffId: staff.staffId, ownerId: recovery.ownerId, epoch: recovery.epoch, requestId: input.requestId,
-  }));
+  await transaction(async (tx) => {
+    if (!(await isCurrentMfaRecovery(tx, recovery.ownerId, recovery.epoch))) {
+      throw new DomainError("ACTION_NOT_ALLOWED", "This recovery attempt has already been superseded.");
+    }
+    await recordVendorMfaRevoked(tx, {
+      staffId: staff.staffId, ownerId: recovery.ownerId, epoch: recovery.epoch, requestId: input.requestId,
+    });
+  });
 }
 
 /** The vendor's stored two-step state, and whether this session already carries both factors. */

@@ -17,7 +17,7 @@ import { db, transaction } from "@/server/db";
 import { rateLimit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 import type { VendorContext } from "./identity";
-import { enqueueKycPurge } from "./kyc-purge";
+import { ABANDONED_PURGE_DELAY_SECONDS, ABANDONED_QUARANTINE_SECONDS, enqueueKycPurge } from "./kyc-purge";
 
 // Vendor identity evidence. An upload lands in the quarantine bucket, is decoded and
 // re-encoded server-side into clean PNG pages, and only those pages are written (once,
@@ -26,6 +26,8 @@ import { enqueueKycPurge } from "./kyc-purge";
 // it returns is treated as untrusted image input again.
 
 export const MAX_KYC_BYTES = 10_000_000;
+/** A replayed upload intent hands out a fresh signed URL only this long, so it cannot outlive the abandoned-upload retirement. */
+export const KYC_INTENT_REPLAY_SECONDS = ABANDONED_QUARANTINE_SECONDS - ABANDONED_PURGE_DELAY_SECONDS;
 const MIN_EDGE = 300;
 const MAX_EDGE = 10_000;
 const MAX_PIXELS = 40_000_000;
@@ -114,10 +116,14 @@ export async function createKycUploadIntent(
       requestHash: requestHash("createKycUploadIntent", input),
     });
     if (claim.kind === "REPLAY") {
-      // A replay gets a target only while the document still waits for its file.
+      // A replay gets a target only while the document still waits for its file, and only while a fresh
+      // signed URL cannot outlive the sweep that retires an abandoned upload.
       const existing = await tx.sellerKycDocument.findUnique({ where: { id: claim.resourceId } });
       if (!existing || existing.status !== "QUARANTINED" || !existing.quarantineStorageKey) {
         throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished. Start a new upload.");
+      }
+      if (now().getTime() - existing.createdAt.getTime() >= KYC_INTENT_REPLAY_SECONDS * 1000) {
+        throw new DomainError("ACTION_NOT_ALLOWED", "This upload has expired. Start a new upload.");
       }
       return { docId: existing.id, quarantineStorageKey: existing.quarantineStorageKey };
     }
@@ -372,6 +378,9 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
       await storage.deleteReviewed(prefix + "/p" + page + ".png").catch(() => undefined);
     }
   }
+  // Retired while this call was writing its pages (submission or the abandoned-upload sweep): fail closed.
+  // Any page already written stays referenced by the row and is removed by its purge job.
+  if (promoted === "LOST" && (current.status === "SUPERSEDED" || current.status === "PURGED")) throw lockedApplication();
   return settled(storage, current);
 }
 

@@ -354,6 +354,20 @@ it("blocks access on partial revocation and retries without a second reset notic
   expect(await db().vendorNotification.count()).toBe(1);
 });
 
+it("records no revocation when the recovery it started has ended while the provider was still revoking", async () => {
+  let finish!: () => void;
+  const stalled = new Promise<void>((resolve) => { finish = resolve; });
+  const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => stalled);
+  const pending = resetVendorMfaByAdmin(staff, ctx.sellerId, reset).then(() => null, (error: unknown) => error);
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+  await db().sellerMembership.update({ where: { id: ctx.membershipId }, data: { mfaState: "VERIFIED_REQUIRED" } });
+  const audits = await db().auditEvent.count();
+  finish();
+  expect(await pending).toMatchObject({ code: "ACTION_NOT_ALLOWED", httpStatus: 409 });
+  expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED" } })).toBe(0);
+  expect(await db().auditEvent.count()).toBe(audits);
+});
+
 it("sends admin requests for the owner only, without auto-confirming an unverified address", async () => {
   const ids = [randomUUID(), randomUUID()];
   const requests: string[] = [];

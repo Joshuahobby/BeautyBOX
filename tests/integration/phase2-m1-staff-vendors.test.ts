@@ -1412,6 +1412,180 @@ describe("two-step reset ownership", () => {
     expect((await reset(sellerId, admin, key)).status).toBe(200);
     expect(revoke).toHaveBeenCalledTimes(1);
   });
+
+  const secondAdmin = async () => {
+    const authUserId = randomUUID();
+    await db().staffMember.create({ data: { authUserId, email: `admin2-${authUserId.slice(0, 6)}@example.test`, displayName: "Second admin", role: "ADMIN" } });
+    return `${authUserId}:aal2`;
+  };
+  const signedIn = (authUserId: string, session: string) => {
+    const auth = vendorAuth(authUserId, session);
+    auth.headers.set("x-test-vendor-auth-at", String(now().getTime()));
+    return auth;
+  };
+  const revokedFor = (ownerId: string, epoch: number) =>
+    db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED", entityType: "SellerMembership", entityId: ownerId, afterSummary: { path: ["credentialEpoch"], equals: epoch } } });
+
+  it.each([false, true])("starts a new epoch when a second reset follows a finished revocation, so a session between the two cannot recover (existing hold: %s)", async (existingHold) => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    if (existingHold) await db().seller.update({ where: { id: sellerId }, data: { payoutHoldActive: true } });
+    let fail!: () => void;
+    const stalled = new Promise<void>((_, reject) => { fail = () => reject(new Error("provider down")); });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions");
+    const recovery = { allowRecoveryEnrollment: true };
+    const owner = () => db().sellerMembership.findFirstOrThrow({ where: { sellerId } });
+
+    // Reset 1 finishes: epoch 2 is revoked, and the owner signs in again but has not yet enrolled.
+    expect((await reset(sellerId, admin, tokenKey())).status).toBe(200);
+    const { id: ownerId } = await owner();
+    expect(await owner()).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
+    expect(await revokedFor(ownerId, 2)).toBe(1);
+    advanceSeconds(2);
+    const between = signedIn(vendor.authUserId, "between-resets");
+    const betweenCtx = await requireEligibleVendorContext(between, recovery);
+    expect(betweenCtx).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 2 });
+
+    // Reset 2 (a lost device or a suspected compromise during recovery) opens a new epoch at once.
+    advanceSeconds(2);
+    const key = tokenKey();
+    revoke.mockImplementationOnce(() => stalled);
+    const second = reset(sellerId, admin, key);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
+    expect(await owner()).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 3 });
+    expect(await revokedFor(ownerId, 3)).toBe(0);
+    expect((await seller(sellerId)).payoutHoldActive).toBe(true);
+    // While the second revocation is running, the session from between the resets proves nothing.
+    await expect(requireEligibleVendorContext(between, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(markVendorMfaVerified(betweenCtx, randomUUID())).rejects.toMatchObject({ code: "FORBIDDEN" });
+    advanceSeconds(2);
+    await expect(requireEligibleVendorContext(signedIn(vendor.authUserId, "during-second"), recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // It fails at the provider: still closed, still no record for epoch 3.
+    fail();
+    expect((await second).status).toBe(503);
+    expect(await revokedFor(ownerId, 3)).toBe(0);
+    await expect(requireEligibleVendorContext(between, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await owner()).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 3 });
+
+    // The retry under the same key finishes epoch 3; the same two proofs are still older than the revocation.
+    advanceSeconds(2);
+    expect((await reset(sellerId, admin, key)).status).toBe(200);
+    expect(await revokedFor(ownerId, 3)).toBe(1);
+    expect(await owner()).toMatchObject({ mfaState: "RECOVERY_PENDING", credentialEpoch: 3 });
+    await expect(requireEligibleVendorContext(between, recovery)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    advanceSeconds(2);
+    const fresh = await requireEligibleVendorContext(signedIn(vendor.authUserId, "after-second"), recovery);
+    expect(fresh.credentialEpoch).toBe(3);
+    await markVendorMfaVerified(fresh, randomUUID());
+    expect(await owner()).toMatchObject({ mfaState: "VERIFIED_REQUIRED", credentialEpoch: 3 });
+    // The hold belongs to whoever added it first: the reset's own hold goes, a hold the shop already had stays.
+    expect((await seller(sellerId)).payoutHoldActive).toBe(existingHold);
+    const resets = await db().auditEvent.findMany({ where: { action: "VENDOR_MFA_RESET", entityId: ownerId } });
+    expect(resets.map((event) => (event.afterSummary as { credentialEpoch: number; holdAddedByMfaReset: boolean }))
+      .sort((a, b) => a.credentialEpoch - b.credentialEpoch)).toEqual([
+      expect.objectContaining({ credentialEpoch: 2, holdAddedByMfaReset: !existingHold }),
+      expect.objectContaining({ credentialEpoch: 3, holdAddedByMfaReset: !existingHold }),
+    ]);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_RECOVERED", entityId: ownerId } })).toBe(1);
+    expect(await db().vendorNotification.count({ where: { sellerId, eventType: "VENDOR_MFA_RESET" } })).toBe(2);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY", entityId: ownerId } })).toBe(1);
+  });
+
+  it("lets only one reset reach the provider for an epoch, then retires the stalled one so it can neither succeed nor record a revocation after recovery", async () => {
+    const vendor = await seedVendor({ status: "APPROVED" });
+    const sellerId = vendor.seller.id;
+    const adminA = await staff("ADMIN");
+    const adminB = await secondAdmin();
+    let finish!: () => void;
+    const stalled = new Promise<void>((resolve) => { finish = resolve; });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementationOnce(() => stalled);
+    const keyA = tokenKey();
+    const keyB = tokenKey();
+
+    const first = reset(sellerId, adminA, keyA);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    const { id: ownerId } = await db().sellerMembership.findFirstOrThrow({ where: { sellerId } });
+    // A different key (and a different admin) cannot join an epoch whose revocation is running.
+    for (const [as, key] of [[adminB, keyB], [adminA, tokenKey()]] as const) {
+      const refused = await reset(sellerId, as, key);
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    }
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOCATION_RETRY" } })).toBe(0);
+    expect((await records()).map((record) => record.responseStatus)).toEqual([null]);
+
+    // Two minutes on, the first attempt counts as abandoned: the other key takes over and retires it.
+    advanceSeconds(120);
+    const taken = await reset(sellerId, adminB, keyB);
+    expect(taken.status).toBe(200);
+    expect(revoke).toHaveBeenCalledTimes(2);
+    expect((await records()).map((record) => record.responseStatus).sort()).toEqual([200, 409]);
+    expect(await revokedFor(ownerId, 2)).toBe(1);
+    expect((await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).credentialEpoch).toBe(2);
+
+    // The owner recovers.
+    advanceSeconds(2);
+    const fresh = await requireEligibleVendorContext(signedIn(vendor.authUserId, "recovered"), { allowRecoveryEnrollment: true });
+    await markVendorMfaVerified(fresh, randomUUID());
+    const recovered = await db().sellerMembership.findFirstOrThrow({ where: { sellerId } });
+    expect(recovered).toMatchObject({ mfaState: "VERIFIED_REQUIRED", credentialEpoch: 2 });
+    const audits = await db().auditEvent.count();
+
+    // The stalled first attempt wakes up: it is refused and records nothing.
+    finish();
+    const late = await first;
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(await revokedFor(ownerId, 2)).toBe(1);
+    expect(await db().auditEvent.count()).toBe(audits);
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).toEqual(recovered);
+    expect((await records()).map((record) => record.responseStatus).sort()).toEqual([200, 409]);
+  });
+
+  it("does not report success to a replaced attempt whose successor is still revoking or failed", async () => {
+    const admin = await staff("ADMIN");
+    const gates: { finish: () => void; fail: () => void }[] = [];
+    const provider = () => new Promise<void>((resolve, reject) => { gates.push({ finish: resolve, fail: () => reject(new Error("provider down")) }); });
+    const revoke = vi.spyOn(authAdmin, "revokeUserMfaAndSessions").mockImplementation(provider);
+
+    // Shop 1: B replaced A and is still revoking when A's provider call finishes.
+    const one = await seedVendor({ status: "APPROVED" });
+    const keyOne = tokenKey();
+    const attemptA = reset(one.seller.id, admin, keyOne);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
+    advanceSeconds(120);
+    const attemptB = reset(one.seller.id, admin, keyOne);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
+    gates[0]!.finish();
+    const lateA = await attemptA;
+    expect(lateA.status).toBe(409);
+    expect(lateA.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    const ownerOne = (await db().sellerMembership.findFirstOrThrow({ where: { sellerId: one.seller.id } })).id;
+    expect(await revokedFor(ownerOne, 2)).toBe(0);
+    gates[1]!.finish();
+    expect((await attemptB).status).toBe(200);
+    expect(await revokedFor(ownerOne, 2)).toBe(1);
+
+    // Shop 2: B replaced A and failed at the provider before A's call finished.
+    const two = await seedVendor({ status: "APPROVED" });
+    const keyTwo = tokenKey();
+    const attemptC = reset(two.seller.id, admin, keyTwo);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(3));
+    advanceSeconds(120);
+    const attemptD = reset(two.seller.id, admin, keyTwo);
+    await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(4));
+    gates[3]!.fail();
+    expect((await attemptD).status).toBe(503);
+    gates[2]!.finish();
+    const lateC = await attemptC;
+    expect(lateC.status).toBe(409);
+    expect(lateC.body.code).toBe("IDEMPOTENCY_CONFLICT");
+    const ownerTwo = (await db().sellerMembership.findFirstOrThrow({ where: { sellerId: two.seller.id } })).id;
+    expect(await revokedFor(ownerTwo, 2)).toBe(0);
+  });
 });
 
 describe("a suspension and the marketplace switch", () => {

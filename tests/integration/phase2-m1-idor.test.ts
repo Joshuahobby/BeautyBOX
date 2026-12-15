@@ -604,7 +604,7 @@ describe("disjoint personas", () => {
       expect((await recover(vendor, duringRevocation)).status).toBe(403);
       expect((await readOnboarding(vendor, vendor.aal2, { headers: duringRevocation })).status).toBe(403);
       expect(await state(vendor)).toMatchObject({ membership: { mfaState: "RECOVERY_PENDING" }, seller: { payoutHoldActive: true } });
-      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED", entityId: vendor.sellerId } })).toBe(0);
+      expect(await db().auditEvent.count({ where: { action: "VENDOR_MFA_REVOKED", entityId: (await state(vendor)).membership.id } })).toBe(0);
 
       finish();
       expect((await inflight).status).toBe(200);
