@@ -14,8 +14,9 @@ const NON_ASCII_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/g;
 const RWANDA_PHONE_LENGTHS = [9, 10, 12, 14] as const;
 /** Nine or more digits, allowing single spaces, dots or Unicode dashes: TINs, national IDs, account numbers. */
 const DIGIT_RUN = /(?<!\d)(?:\d[\s.\p{Pd}]?){8,}\d(?!\d)/u;
-/** Calendar dates and clock times are ordinary words in a reason: they are set aside before the digit checks. */
-const CALENDAR_DATE = /\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g;
+/** Calendar dates and clock times are ordinary words in a reason: they are masked before DIGIT_RUN only. */
+const ISO_DATE = /(?<![\d.-])(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\d-])(?!\.\d)/g;
+const DMY_DATE = /(?<![\d.-])(?:0[1-9]|[12]\d|3[01])([./-])(?:0[1-9]|1[0-2])\1(?:19|20)\d{2}(?![\d-])(?!\.\d)/g;
 const CLOCK_TIME = /\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/g;
 /** Field-encryption ciphertext. */
 const CIPHERTEXT = /\bv1\.[A-Za-z0-9_-]{10,}/;
@@ -32,15 +33,15 @@ function normalizeForScan(text: string): string {
   });
 }
 
-function containsRwandaMobile(text: string, normalized: string, words: string): boolean {
+function containsRwandaMobile(text: string, normalized: string): boolean {
   const finderTexts = normalized === text ? [text] : [text, normalized];
   for (const candidate of finderTexts) {
     if (findPhoneNumbersInText(candidate, "RW").some((match) => normalizeRwandaMobile(match.number.number).ok)) {
       return true;
     }
   }
-  // Scan bounded overlapping digit windows per separator span so adjacent counts cannot swallow a valid phone number.
-  for (const [span] of words.matchAll(PHONE_SPAN)) {
+  // Scan unmasked normalized spans so a date tail cannot mask away phone digits, using overlapping windows per span.
+  for (const [span] of normalized.matchAll(PHONE_SPAN)) {
     const digits = span.replace(/\D/g, "");
     if (digits.length < 9) continue;
     for (let start = 0; start <= digits.length - 9; start++) {
@@ -59,9 +60,13 @@ export function hasSensitiveIdentifier(text: string): boolean {
   if (CIPHERTEXT.test(text) || STORAGE_KEY.test(text) || CIPHERTEXT.test(normalized) || STORAGE_KEY.test(normalized)) {
     return true;
   }
-  // Replaced by a separator, so a date or time cannot merge with a nearby number into one identifier.
-  const words = normalized.replace(CALENDAR_DATE, " | ").replace(CLOCK_TIME, " | ");
-  return DIGIT_RUN.test(words) || containsRwandaMobile(text, normalized, words);
+  if (containsRwandaMobile(text, normalized)) return true;
+  // Replaced by a separator, so a standalone date or time cannot merge with a nearby number into DIGIT_RUN.
+  const words = normalized
+    .replace(ISO_DATE, " | ")
+    .replace(DMY_DATE, " | ")
+    .replace(CLOCK_TIME, " | ");
+  return DIGIT_RUN.test(words);
 }
 
 /** Domain-level twin of the schema check, for callers that do not go through the request schemas. */
