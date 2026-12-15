@@ -21,18 +21,18 @@ const DMY_SLASH_SRC = "(?:0[1-9]|[12]\\d|3[01])/(?:0[1-9]|1[0-2])/(?:19|20)\\d{2
 const DMY_DASH_SRC = "(?:0[1-9]|[12]\\d|3[01])-(?:0[1-9]|1[0-2])-(?:19|20)\\d{2}";
 const DATE_BODY = `(?:${ISO_DATE_SRC}|${DMY_DOT_SRC}|${DMY_SLASH_SRC}|${DMY_DASH_SRC})`;
 const IDENTIFIER_LABEL =
-  /\b(?:tin|tax(?:\s+(?:id|no\.?|number))?|nid|national\s+id|id(?:\s+(?:no\.?|number))?|passport|account(?:\s+(?:no\.?|number))?|acct|iban|phone|mobile|tel|wallet|momo)(?:\s+(?:is|was))?\b[\s:#\p{Pd}]*$/iu;
+  /\b(?:tin|tax|nid|national\s+id|id|passport|account|acct|iban|phone|mobile|tel|wallet|momo)\b\.?(?:\s+(?:id|no|number)\b\.?)?(?:\s+(?:is|was)\b)?[\s:#\p{Pd}]*$/iu;
 /** Split only the range dash between two complete standalone dates (e.g. "2026-12-17 – 2026-12-19"). */
 const DATE_RANGE = new RegExp(
   `(?<![\\d.\\p{Pd}])(${DATE_BODY})(?:\\s+[\\p{Pd}]\\s+|\\s*[\\u2013\\u2014]\\s*)(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
   "gu",
 );
-/** Split only whitespace between a standalone unlabelled date and a small trailing count word (e.g. "15.12.2026 2 times"). */
+/** Split only whitespace between a standalone unlabelled date and a small trailing count (e.g. "15.12.2026 2 times" or "15.12.2026 2x"). */
 const DATE_THEN_COUNT = new RegExp(
-  `(?<![\\d.\\p{Pd}])(${DATE_BODY})\\s+(?=\\d{1,2}\\s+\\p{L})`,
+  `(?<![\\d.\\p{Pd}])(${DATE_BODY})\\s+(?=\\d{1,2}(?:\\s+\\p{L}+|[xX\\u00D7](?=\\s|$|[.,;!?])))`,
   "gu",
 );
-const CLOCK_TIME = /\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/g;
+const CLOCK_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/g;
 /** Field-encryption ciphertext. */
 const CIPHERTEXT = /\bv1\.[A-Za-z0-9_-]{10,}/;
 /** Storage keys of identity documents, branding and product media. */
