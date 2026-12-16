@@ -7,6 +7,7 @@ import { kigaliToday, currentSettings } from "@/modules/settings/settings";
 import { commitReservation, lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
+import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 
 // Application of VERIFIED provider outcomes (handoff Data-and-State-Model "Apply
 // verified success" and "Expiry and uncertain outcomes"). Callers must have verified
@@ -32,7 +33,7 @@ export type SuccessResult =
 
 const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
 
-/** Lock order: checkout -> order -> attempt (-> reservation -> lots), as in start-payment. */
+/** Lock order (DR-011): checkout -> order -> vendor_orders -> attempt (-> reservation -> lots), as in start-payment. */
 async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   const ref = await tx.paymentAttempt.findUniqueOrThrow({
     where: { id: attemptId },
@@ -40,6 +41,7 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   });
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.order.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.orderId}::uuid FOR UPDATE`;
+  await lockVendorOrders(tx, ref.orderId);
   await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attemptId}::uuid FOR UPDATE`;
   const attempt = await tx.paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
   const order = await tx.order.findUniqueOrThrow({ where: { id: ref.orderId } });
@@ -92,6 +94,7 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
           where: { id: order.id },
           data: { state: "ON_HOLD", holdReason: "PAYMENT_REVIEW", paymentState: "EXCEPTION", version: { increment: 1 } },
         });
+        await syncFirstPartySlices(tx, order.id);
       } else {
         await tx.order.update({ where: { id: order.id }, data: { paymentState: "EXCEPTION", version: { increment: 1 } } });
       }
@@ -188,6 +191,7 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
         ? { state: "PAID", paymentState: "PAID", paidAt: at, holdReason: null, version: { increment: 1 } }
         : { state: "ON_HOLD", holdReason: "STOCK_UNAVAILABLE", paymentState: "PAID", paidAt: at, version: { increment: 1 } },
     });
+    await syncFirstPartySlices(tx, order.id);
     if (!allocated) {
       await openRefundCase(tx, {
         orderId: order.id,

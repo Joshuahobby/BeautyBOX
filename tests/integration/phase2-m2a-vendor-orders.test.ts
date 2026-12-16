@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
-import { db } from "@/server/db";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { db, transaction } from "@/server/db";
+import { createProduct } from "@/modules/dev/fixtures";
+import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
+import { firstPartySliceState, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
+import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { PHONES, addToCart, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
+import { PHONES, addToCart, advanceSeconds, drainJobs, expectDomainError, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M2a: every order snapshot revision gets one FIRST_PARTY Vendor Order slice,
-// and older revisions' slices are marked superseded, never rewritten.
+// older revisions' slices are marked superseded, never rewritten, and the current slice
+// mirrors the order's state in DR-011 lock order (orders -> vendor_orders -> payment_attempts).
 
 let shop: Shop;
 
@@ -134,5 +139,218 @@ describe("first-party slices on every snapshot revision", () => {
     const order = await db().order.findFirstOrThrow();
     expect(order.snapshotRevision).toBe(1);
     expect((await slicesFor(order.id)).map((s) => s.supersededAt)).toEqual([null]);
+  });
+});
+
+async function staffMember(): Promise<StaffIdentity> {
+  const authUserId = randomUUID();
+  const m = await db().staffMember.create({ data: { authUserId, email: `ops-${authUserId.slice(0, 6)}@example.test`, displayName: "Slice Ops", role: "OPERATIONS" } });
+  return { staffId: m.id, authUserId, role: m.role, displayName: m.displayName, email: m.email, roleVersion: m.roleVersion };
+}
+
+async function command(actor: StaffIdentity, orderId: string, cmd: Omit<OrderCommand, "expectedVersion"> & Record<string, unknown>) {
+  const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  await applyOrderCommand(actor, orderId, { ...cmd, expectedVersion: order.version } as OrderCommand, key(), null);
+}
+
+/** The current revision's slice, asserted to mirror the order's state. */
+async function mirroredSlice(orderId: string) {
+  const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  const current = await db().vendorOrder.findMany({ where: { orderId, supersededAt: null } });
+  expect(current).toHaveLength(1);
+  expect(current[0]!.snapshotRevision).toBe(order.snapshotRevision);
+  expect(current[0]!.state).toBe(firstPartySliceState(order));
+  return { order, slice: current[0]! };
+}
+
+async function paidOrder() {
+  const customer = await newCustomer();
+  await addToCart(customer, shop.cleanser.id, 1);
+  const { attemptId } = await pay(customer, await readyCheckout(customer));
+  await drainJobs();
+  await settleAndDrain();
+  const order = await orderForAttempt(attemptId);
+  expect(order.state).toBe("PAID");
+  return order;
+}
+
+describe("first-party slices mirror the order state", () => {
+  it("payment success moves the slice to ACCEPTED with accepted_at", async () => {
+    const order = await paidOrder();
+    const { slice } = await mirroredSlice(order.id);
+    expect(slice).toMatchObject({ state: "ACCEPTED", version: 2 });
+    expect(slice.acceptedAt).not.toBeNull();
+    // Accepted in the same transaction that recorded the payment, never before it.
+    expect(slice.acceptedAt!.getTime()).toBeGreaterThanOrEqual(order.paidAt!.getTime());
+    expect(slice.acceptedAt!.getTime() - order.paidAt!.getTime()).toBeLessThan(5_000);
+  });
+
+  it("a stock shortfall at payment puts the slice ON_HOLD", async () => {
+    await resetDatabase();
+    shop = await seedShop({ reservationTtlSeconds: 60 });
+    const slow = await newCustomer();
+    await addToCart(slow, shop.last.id, 1);
+    const ready = await readyCheckout(slow);
+    const { attemptId } = await pay(slow, ready, { phone: PHONES.neverSettles });
+    await drainJobs();
+    advanceSeconds(61);
+    await drainJobs(); // the last unit is released while the payment is unresolved
+    const fast = await newCustomer();
+    await addToCart(fast, shop.last.id, 1);
+    await pay(fast, await readyCheckout(fast));
+    await drainJobs();
+    await settleAndDrain(); // the fast buyer pays and takes the unit
+
+    expect(await applyVerifiedSuccess(attemptId, { amountRwf: ready.total, currency: "RWF", providerTransactionId: "late", providerStatus: "COMPLETED", evidenceRef: "late" })).toBe("ON_HOLD");
+    const { order, slice } = await mirroredSlice((await orderForAttempt(attemptId)).id);
+    expect(order.holdReason).toBe("STOCK_UNAVAILABLE");
+    expect(slice.state).toBe("ON_HOLD");
+    expect(slice.acceptedAt).toBeNull();
+  });
+
+  it("resuming preparation after a hold returns the slice to ACCEPTED", async () => {
+    const ops = await staffMember();
+    const order = await paidOrder();
+    const acceptedAt = (await mirroredSlice(order.id)).slice.acceptedAt;
+    await command(ops, order.id, { action: "HOLD", reason: "Check the parcel" });
+    expect((await mirroredSlice(order.id)).slice.state).toBe("ON_HOLD");
+    await command(ops, order.id, { action: "START_PREPARATION", reason: "Parcel checked" });
+    const { order: resumed, slice } = await mirroredSlice(order.id);
+    expect(resumed.state).toBe("PREPARING");
+    expect(slice.state).toBe("ACCEPTED");
+    // accepted_at records the first acceptance only.
+    expect(slice.acceptedAt).toEqual(acceptedAt);
+  });
+
+  it("an amount mismatch puts the slice ON_HOLD", async () => {
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    const { attemptId } = await pay(customer, await readyCheckout(customer), { phone: PHONES.mismatch });
+    await drainJobs();
+    await settleAndDrain();
+    const { order, slice } = await mirroredSlice((await orderForAttempt(attemptId)).id);
+    expect(order).toMatchObject({ state: "ON_HOLD", holdReason: "PAYMENT_REVIEW" });
+    expect(slice).toMatchObject({ state: "ON_HOLD", acceptedAt: null });
+  });
+
+  it("hand-over, delivery and cancellation mirror to IN_TRANSIT, DELIVERED and CANCELLED_BEFORE_PICKUP", async () => {
+    const ops = await staffMember();
+    const delivered = await paidOrder();
+    await command(ops, delivered.id, { action: "START_PREPARATION", reason: "Packed" });
+    expect((await mirroredSlice(delivered.id)).slice.state).toBe("ACCEPTED");
+    await command(ops, delivered.id, { action: "ASSIGN_RIDER", reason: "Rider booked", riderReference: "RIDER-7" });
+    expect((await mirroredSlice(delivered.id)).slice.state).toBe("ACCEPTED");
+    await command(ops, delivered.id, { action: "HAND_OVER", reason: "Collected", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
+    expect((await mirroredSlice(delivered.id)).slice.state).toBe("IN_TRANSIT");
+    await command(ops, delivered.id, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+    expect((await mirroredSlice(delivered.id)).slice).toMatchObject({ state: "DELIVERED", version: 4 });
+
+    // Cancelled after payment.
+    const paidThenCancelled = await paidOrder();
+    await command(ops, paidThenCancelled.id, { action: "CANCEL", reason: "Customer asked" });
+    expect((await mirroredSlice(paidThenCancelled.id)).slice.state).toBe("CANCELLED_BEFORE_PICKUP");
+
+    // Cancelled before payment; the late success is refunded and the slice stays cancelled.
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    const { attemptId } = await pay(customer, await readyCheckout(customer));
+    await drainJobs();
+    const unpaid = await orderForAttempt(attemptId);
+    expect(unpaid.state).toBe("AWAITING_PAYMENT");
+    await command(ops, unpaid.id, { action: "CANCEL", reason: "Customer changed mind" });
+    expect((await mirroredSlice(unpaid.id)).slice).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", acceptedAt: null });
+    await settleAndDrain();
+    expect(await db().paymentReceipt.count({ where: { orderId: unpaid.id, disposition: "AFTER_CANCELLATION" } })).toBe(1);
+    expect((await mirroredSlice(unpaid.id)).slice).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", acceptedAt: null, version: 2 });
+  });
+
+  it("superseded slices are never touched by sync", async () => {
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    await failedPayment(customer);
+    const { attemptId } = await pay(customer, await readyCheckout(customer));
+    const [before] = await db().vendorOrder.findMany({ where: { snapshotRevision: 1 } });
+    expect(before).toMatchObject({ state: "AWAITING_PAYMENT", version: 2 });
+    expect(before!.supersededAt).not.toBeNull();
+
+    await drainJobs();
+    await settleAndDrain();
+    const { order, slice } = await mirroredSlice((await orderForAttempt(attemptId)).id);
+    expect(order.snapshotRevision).toBe(2);
+    expect(slice.state).toBe("ACCEPTED");
+    // Sync is idempotent and leaves the superseded revision exactly as it was.
+    await transaction((tx) => syncFirstPartySlices(tx, order.id));
+    await transaction((tx) => syncFirstPartySlices(tx, order.id));
+    expect(await db().vendorOrder.findUniqueOrThrow({ where: { id: before!.id } })).toEqual(before);
+    expect((await mirroredSlice(order.id)).slice).toEqual(slice);
+  });
+
+  it("refuses to move a delivered slice back and writes nothing", async () => {
+    const order = await paidOrder();
+    await ownerQuery(`UPDATE commerce.vendor_orders SET state = 'DELIVERED' WHERE order_id = $1`, [order.id]);
+    const before = await db().vendorOrder.findFirstOrThrow({ where: { orderId: order.id } });
+    await expectDomainError(transaction((tx) => syncFirstPartySlices(tx, order.id)), "ACTION_NOT_ALLOWED");
+    expect(await db().vendorOrder.findFirstOrThrow({ where: { orderId: order.id } })).toEqual(before);
+  });
+});
+
+describe("DR-011 lock order under contention", () => {
+  /** Sees every transaction the application aborts, even those transaction() retries on its own. */
+  function watchAbortedTransactions() {
+    const client = db();
+    const aborted: string[] = [];
+    const original = client.$transaction.bind(client) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(client, "$transaction").mockImplementation(((...args: unknown[]) =>
+      original(...args).catch((error: unknown) => {
+        const text = `${(error as Error)?.message ?? ""} ${JSON.stringify((error as { meta?: unknown })?.meta ?? {})}`;
+        if (/40P01|deadlock detected/i.test(text)) aborted.push(text);
+        throw error;
+      })) as never);
+    return { aborted, restore: () => spy.mockRestore() };
+  }
+
+  it("concurrent payment success and staff hold never deadlock", async () => {
+    const ops = await staffMember();
+    const serum = await createProduct({
+      sellerId: shop.seller.id, locationId: shop.location.id, dataOrigin: "SYNTHETIC_DEMO", brand: "Test Brand", description: "Test product",
+      categorySlug: "skincare", slug: "race-serum", title: "Race Serum",
+      variants: [{ sku: "T-RACE", priceRwf: 10000, lots: [{ quantity: 30 }] }],
+    });
+    const variantId = serum.variants[0]!.id;
+    const watch = watchAbortedTransactions();
+    const holds = { won: 0, lost: 0 };
+    try {
+      for (let i = 0; i < 25; i++) {
+        const customer = await newCustomer();
+        await addToCart(customer, variantId, 1);
+        const ready = await readyCheckout(customer);
+        const { attemptId } = await pay(customer, ready);
+        const order = await orderForAttempt(attemptId);
+        const success = () => applyVerifiedSuccess(attemptId, { amountRwf: ready.total, currency: "RWF", providerTransactionId: `race-${i}`, providerStatus: "COMPLETED", evidenceRef: `race-${i}` });
+        // The hold is valid only after the payment: it expects the version the payment writes.
+        const hold = () => applyOrderCommand(ops, order.id, { action: "HOLD", expectedVersion: order.version + 1, reason: "Check the parcel" }, key(), null);
+        const [paid, held] = i % 2 === 0 ? await Promise.allSettled([success(), hold()]) : (await Promise.allSettled([hold(), success()])).reverse();
+
+        for (const result of [paid, held]) {
+          if (result!.status === "rejected") expect(JSON.stringify({ message: String(result!.reason), meta: (result!.reason as { meta?: unknown }).meta ?? null })).not.toMatch(/40P01|deadlock/i);
+        }
+        expect(paid).toMatchObject({ status: "fulfilled", value: "APPLIED" });
+        if (held!.status === "rejected") {
+          expect((held!.reason as { code?: string }).code).toBe("VERSION_CONFLICT");
+          holds.lost++;
+        } else {
+          holds.won++;
+        }
+        const { order: after, slice } = await mirroredSlice(order.id);
+        expect(after.state).toBe(held!.status === "fulfilled" ? "ON_HOLD" : "PAID");
+        expect(slice.acceptedAt).not.toBeNull();
+      }
+    } finally {
+      watch.restore();
+    }
+    expect(watch.aborted).toEqual([]);
+    // Alternating who starts first exercises both arrival orders: hold after payment, and hold refused before it.
+    expect(holds.won).toBeGreaterThan(0);
+    expect(holds.lost).toBeGreaterThan(0);
   });
 });

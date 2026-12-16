@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db, transaction } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { assertFixturesAllowed } from "@/modules/dev/fixtures";
-import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
+import { syncFirstPartySlices, writeRevisionSlices } from "@/modules/orders/vendor-orders";
 
 // Preview-only synthetic orders. Never connects to a remote host or sends a payment.
 async function main() {
@@ -124,6 +124,8 @@ async function main() {
         snapshotRevision: 1,
         orderSellerId: location.sellerId,
       });
+      // The cancelled demo orders' slices follow them to CANCELLED_BEFORE_PICKUP.
+      await syncFirstPartySlices(tx, order.id);
       created++;
     }
     return created;

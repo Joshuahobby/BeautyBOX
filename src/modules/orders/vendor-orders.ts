@@ -1,4 +1,5 @@
 import "server-only";
+import type { Order, VendorOrderState } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
@@ -78,4 +79,86 @@ export async function writeRevisionSlices(
       updatedAt: at,
     })),
   });
+}
+
+/**
+ * DR-156: the state a FIRST_PARTY slice takes for its order's state. BeautyBOX accepts its
+ * own paid orders at once (managed in /staff/orders), so a first-party slice never waits in
+ * PAID_PENDING_ACCEPT, and a rider hand-over goes straight to IN_TRANSIT.
+ */
+export function firstPartySliceState(order: Pick<Order, "state">): VendorOrderState {
+  switch (order.state) {
+    case "AWAITING_PAYMENT":
+      return "AWAITING_PAYMENT";
+    case "PAID":
+    case "PREPARING":
+      return "ACCEPTED";
+    case "ON_HOLD":
+      return "ON_HOLD";
+    case "DISPATCHED":
+      return "IN_TRANSIT";
+    case "DELIVERED":
+      return "DELIVERED";
+    case "CANCELLED":
+      return "CANCELLED_BEFORE_PICKUP";
+  }
+}
+
+// Spec §4.3.D: AWAITING_PAYMENT -> PAID_PENDING_ACCEPT -> ACCEPTED -> READY_FOR_PICKUP ->
+// PICKED_UP -> IN_TRANSIT -> DELIVERED, with CANCELLED_BEFORE_PICKUP and ON_HOLD off the
+// path before pickup. First-party slices skip PAID_PENDING_ACCEPT and the pickup states.
+// DELIVERED and CANCELLED_BEFORE_PICKUP are final.
+const SLICE_MOVES: Record<VendorOrderState, readonly VendorOrderState[]> = {
+  AWAITING_PAYMENT: ["PAID_PENDING_ACCEPT", "ACCEPTED", "ON_HOLD", "CANCELLED_BEFORE_PICKUP"],
+  PAID_PENDING_ACCEPT: ["ACCEPTED", "ON_HOLD", "CANCELLED_BEFORE_PICKUP"],
+  ACCEPTED: ["READY_FOR_PICKUP", "IN_TRANSIT", "ON_HOLD", "CANCELLED_BEFORE_PICKUP"],
+  READY_FOR_PICKUP: ["PICKED_UP", "ON_HOLD", "CANCELLED_BEFORE_PICKUP"],
+  PICKED_UP: ["IN_TRANSIT"],
+  IN_TRANSIT: ["DELIVERED"],
+  ON_HOLD: ["ACCEPTED", "CANCELLED_BEFORE_PICKUP"],
+  DELIVERED: [],
+  CANCELLED_BEFORE_PICKUP: [],
+};
+
+export function canMoveSlice(from: VendorOrderState, to: VendorOrderState): boolean {
+  return SLICE_MOVES[from].includes(to);
+}
+
+/**
+ * DR-011 position of vendor_orders: after the order row, before payment attempts. Locks
+ * every slice of the order, in id order, so concurrent writers queue the same way.
+ */
+export async function lockVendorOrders(tx: Tx, orderId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM commerce.vendor_orders WHERE order_id = ${orderId}::uuid ORDER BY id FOR UPDATE`;
+}
+
+/**
+ * Brings the current revision's FIRST_PARTY slices to firstPartySliceState(order). Call it
+ * after every write of order.state, in the same transaction, with the order and its slices
+ * locked (lockVendorOrders). Superseded slices are never touched. Idempotent: a slice
+ * already in the mapped state is left as it is, so a later backfill can reuse it.
+ */
+export async function syncFirstPartySlices(tx: Tx, orderId: string): Promise<void> {
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true } });
+  const target = firstPartySliceState(order);
+  const stale = await tx.vendorOrder.findMany({
+    where: { orderId, supersededAt: null, sellerType: "FIRST_PARTY", state: { not: target } },
+    orderBy: { id: "asc" },
+  });
+  if (stale.length === 0) return;
+  if (stale.some((slice) => !canMoveSlice(slice.state, target))) {
+    throw new DomainError("ACTION_NOT_ALLOWED", "This order's shop record has already moved on and cannot change back. Reload to see its current state.");
+  }
+  const at = now();
+  for (const slice of stale) {
+    await tx.vendorOrder.update({
+      where: { id: slice.id },
+      data: {
+        state: target,
+        ...(target === "ACCEPTED" && slice.acceptedAt === null ? { acceptedAt: at } : {}),
+        version: { increment: 1 },
+        updatedAt: at,
+      },
+    });
+  }
 }
