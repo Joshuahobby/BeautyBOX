@@ -1,0 +1,490 @@
+.page,
+.panel {
+  --rose: #ffc2af;
+  --ink: #0e090c;
+  background: var(--ink);
+  color: #fff6ef;
+  color-scheme: dark;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+}
+
+.panel {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: center;
+  isolation: isolate;
+  overflow: clip;
+}
+
+/* Let the halo fade out behind the standalone header. */
+.page > .panel {
+  overflow: visible;
+}
+
+/* Continue the backdrop into the root layout's safe-area padding. */
+:global(body):has(> .page) {
+  background: #0e090c;
+}
+
+.header a,
+.links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--control-min-hit-target);
+  color: inherit;
+  text-decoration: none;
+}
+
+.header :focus-visible,
+.panel :focus-visible {
+  outline-color: var(--rose);
+  outline-offset: 5px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px clamp(20px, 2vw, 32px);
+  padding: clamp(20px, 3.5svh, 44px) clamp(20px, 3.5vw, 64px) 0;
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.brand {
+  margin-inline-end: auto;
+}
+
+.brand svg {
+  width: 31px;
+  height: auto;
+}
+
+.help {
+  border: 1px solid #fce2d994;
+  border-radius: 99px;
+  padding-inline: 21px 17px;
+}
+
+.content {
+  text-align: center;
+  padding-block: clamp(40px, 7svh, 90px) clamp(24px, 4svh, 54px);
+}
+
+.scene {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.scene::before,
+.scene::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.scene::before {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: url("../design/not-found/orbits.svg") center / contain no-repeat;
+  mask-image: linear-gradient(
+    transparent calc(50% - 26svh),
+    black calc(50% - 15svh)
+  );
+}
+
+.scene::after {
+  width: 110%;
+  height: 240%;
+  background: radial-gradient(
+    ellipse closest-side,
+    #70263380,
+    #50202e52 47%,
+    transparent
+  );
+  z-index: -2;
+}
+
+.scene img {
+  height: auto;
+  pointer-events: none;
+}
+
+.digits {
+  width: min(41%, 61svh, 672px);
+  aspect-ratio: 2;
+  font:
+    600 min(22vw, 26svh) / 1 var(--font-editorial),
+    Georgia,
+    serif;
+  color: var(--rose);
+}
+
+.shine {
+  display: none;
+}
+
+.lipstick,
+.compact {
+  position: absolute;
+  width: min(10%, 16svh, 176px);
+}
+
+.lipstick {
+  right: 76%;
+  top: 46%;
+}
+
+.compact {
+  left: 76%;
+  bottom: 42%;
+}
+
+.content h1 {
+  font:
+    500 clamp(2.25rem, 3.6vw, 3.5rem) / 1.15 var(--font-editorial),
+    Georgia,
+    serif;
+  letter-spacing: -0.045em;
+  margin: clamp(22px, 3.4svh, 42px) 16px 0;
+}
+
+.content p {
+  margin: 12px auto 0;
+  padding-inline: 20px;
+  color: #dfcbcd;
+  font-size: clamp(1rem, 1.18vw, 1.125rem);
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px clamp(22px, 3vw, 48px);
+  margin: clamp(22px, 3.5svh, 44px) 20px 0;
+}
+
+.links a {
+  width: clamp(10.75rem, 14vw, 13.375rem);
+  max-width: 100%;
+  justify-content: space-between;
+  padding-block: 8px;
+  border-bottom: 1px solid #eed6cdad;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  letter-spacing: 0.085em;
+  text-transform: uppercase;
+}
+
+.links svg {
+  flex: none;
+  stroke-width: 1.5;
+  transition: transform 220ms var(--motion-ease-out);
+}
+
+.footer {
+  display: grid;
+  justify-items: center;
+  min-height: 52px;
+  margin-block-end: clamp(22px, 5svh, 64px);
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  background: none;
+  border: 0;
+  padding: 4px 10px;
+  cursor: pointer;
+  color: #e7cbc5;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.trigger svg {
+  width: 44px;
+  color: var(--rose);
+}
+
+.progress {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  stroke-width: 2;
+}
+
+.scene[data-ready] {
+  cursor: pointer;
+}
+
+.scene i {
+  position: absolute;
+  width: clamp(12px, 1.65vw, 26px);
+  aspect-ratio: 1;
+  background: #ffe2c6;
+  clip-path: polygon(
+    50% 0,
+    59% 39%,
+    90% 50%,
+    59% 59%,
+    50% 100%,
+    41% 59%,
+    10% 50%,
+    41% 39%
+  );
+  pointer-events: none;
+}
+
+.scene i:nth-child(even) {
+  background: var(--rose);
+  border-radius: 50%;
+  clip-path: none;
+  width: 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scene img,
+  .shine,
+  .scene::after {
+    transition: transform 280ms var(--motion-ease-out);
+  }
+
+  .scene[data-charging] img,
+  .scene[data-charging] .shine,
+  .scene[data-charging]::after {
+    transition: transform 760ms ease-in-out;
+  }
+
+  .scene[data-charging] .digits,
+  .scene[data-charging] .shine {
+    transform: scale(0.95);
+  }
+
+  .scene[data-charging] .lipstick {
+    transform: translateX(25%) rotate(15deg);
+  }
+
+  .scene[data-charging] .compact {
+    transform: translateX(-25%) rotate(-15deg);
+  }
+
+  .scene[data-charging]::after {
+    transform: scale(1.4);
+  }
+
+  /* A strip of light follows the surface of the same transparent sculpture. */
+  .scene[data-ready] .shine {
+    display: block;
+    position: absolute;
+    pointer-events: none;
+    height: 100%;
+    aspect-ratio: 2;
+    mask: url("../design/not-found/404.webp") center / contain no-repeat;
+  }
+
+  .shine::before {
+    content: "";
+    display: block;
+    height: 100%;
+    background: linear-gradient(
+      110deg,
+      transparent 30%,
+      #fff3d686 48%,
+      transparent 60%
+    );
+    transform: translateX(-100%);
+  }
+
+  .scene[data-charging] .shine::before {
+    animation: glint 760ms ease-in-out;
+  }
+}
+
+@keyframes glint {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.trigger[hidden] {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .links a:hover,
+  .track:hover,
+  .trigger:hover {
+    color: var(--rose);
+    border-color: currentColor;
+  }
+
+  .help:hover {
+    color: var(--ink);
+    background: var(--rose);
+    border-color: var(--rose);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .links a:hover svg {
+    transform: translateX(3px);
+  }
+
+  .scene::before {
+    transition: rotate 700ms var(--motion-ease-out);
+  }
+
+  .scene[data-ready]:hover::before {
+    rotate: -2deg;
+  }
+
+  .scene:hover .shine::before {
+    animation: glint 900ms ease-in-out;
+  }
+}
+
+@media (max-width: 900px) {
+  .digits {
+    width: min(52vw, 62svh);
+  }
+
+  .lipstick {
+    right: 81%;
+  }
+
+  .compact {
+    left: 81%;
+  }
+
+  .scene::before {
+    width: 122%;
+  }
+}
+
+@media (max-width: 640px) {
+  .header {
+    font-size: 0.875rem;
+    gap: 12px;
+  }
+
+  .header .brand {
+    gap: 7px;
+  }
+
+  .brand svg {
+    width: 26px;
+  }
+
+  .brand > span {
+    font-size: 20px;
+  }
+
+  .header .help {
+    padding-inline: 14px 11px;
+    gap: 6px;
+  }
+
+  .links {
+    margin-inline: 14px;
+    column-gap: 16px;
+  }
+
+  .links a {
+    width: min(44%, 166px);
+    min-width: fit-content;
+    gap: 6px;
+    letter-spacing: 0.055em;
+    font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 640px) and (min-height: 521px) and (orientation: portrait) {
+  .scene::before {
+    width: 175%;
+    transform: rotate(-12deg);
+  }
+
+  .scene::after {
+    width: 165%;
+  }
+
+  .digits {
+    width: min(69vw, 59svh);
+  }
+
+  .lipstick,
+  .compact {
+    width: min(18vw, 13svh);
+  }
+
+  .lipstick {
+    right: 81%;
+    top: 82%;
+  }
+
+  .compact {
+    left: 80%;
+    bottom: 88%;
+  }
+
+  .content {
+    padding-block-start: max(60px, 11svh);
+  }
+
+  .content h1 {
+    margin-top: max(42px, 6svh);
+  }
+
+  .content p {
+    max-width: 24rem;
+  }
+}
+
+@media (max-height: 520px) {
+  .header {
+    padding-block-start: 8px;
+  }
+
+  .content {
+    padding-block: 8px 2px;
+  }
+
+  .digits {
+    width: min(54vw, 48svh);
+  }
+
+  .content h1 {
+    font-size: 1.875rem;
+  }
+
+  .content h1,
+  .content p,
+  .links {
+    margin-block-start: 8px;
+  }
+
+  .footer {
+    margin-block-end: 2px;
+  }
+}
+
+@media (max-width: 359px) {
+  .header .track {
+    display: none;
+  }
+}

@@ -605,7 +605,10 @@ export const en = {
       "We couldn't reach BeautyBOX. Check your connection and try again.",
     rateLimited: "Too many attempts. Please wait a moment and try again.",
     notFoundTitle: "Page not found",
-    notFoundBody: "The page you're looking for isn't available.",
+    notFoundBody: "The link may be out of date, or the page may have moved.",
+    backHome: "Back to home",
+    trackOrder: "Track order",
+    holdToSparkle: "Hold to sparkle",
     tryAgain: "Try again",
   },
   a11y: {
