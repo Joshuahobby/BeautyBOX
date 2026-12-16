@@ -28,6 +28,18 @@ The integration result is the same as the M1 build on its own schema (518 passed
 | `npm run test:e2e -- tests/e2e/purchase.spec.ts tests/e2e/csp.spec.ts` | 0 | 12 passed (7 checkout, 5 CSP), 1.5 min |
 | `git diff --check` | 0 | No whitespace errors |
 
+**Final review fixes, 16 December 2026.** Source: `c4777c5` on `t3/phase2-m2` (`origin/main` still at `52be72f`, 0 commits behind). The fixes: every verified payment outcome that writes the order now brings the current slice in step (review I1, DR-156); the contention test counts only backends blocked behind its barrier and always cleans up (M3); the runtime grant test inserts, locks and updates as the runtime role (M4); new unique-key and refusal-code cases; the demo seed takes only first-party variants. The I1 test failed on all three outcomes (late success, mismatch, failure) before the fix, with the slice still `AWAITING_PAYMENT`, and passes after it. With the runtime role's `INSERT` grant revoked by hand in `beautybox_test`, the new grant test failed with `42501`; the grant was restored at once.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` (at `c4777c5`) | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 918/918 unit tests in 74 files |
+| `npm run build` | 0 | Production build, no warnings |
+| `npm run test:integration` | 0 | 552 passed, 8 skipped; 47 files passed, 2 skipped (427 s) |
+| `npx vitest run --project integration` on the two M2a files (at `c4777c5`) | 0 | 24 passed |
+| `git diff --check` | 0 | No whitespace errors |
+
+The full integration run and the build used the working tree that became `c4777c5`; during the integration run only a code comment in `vendor-orders.ts` and the documentation changed. The browser tests and `npm run audit:optional` were not rerun for these fixes: they change no page, request or provider call. The demo seed was not run again: its change is covered by the typecheck only.
+
 **Not run, and why:**
 
 - The hosted apply of the M2a migration and its two post-apply checks: an operator step with the founder's authorization ([runbook](DEPLOYMENT.md#phase-2-milestone-2a-order-slices-16-december-2026)). No hosted database was read or written in this work.
