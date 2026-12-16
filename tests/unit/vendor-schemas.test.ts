@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import {
@@ -7,7 +7,11 @@ import {
   vendorKycIntentInput,
   vendorMediaFinalizeInput,
   vendorMediaIntentInput,
+  vendorAppConfigResult,
   vendorOnboardingDraftInput,
+  vendorPushEnrollInput,
+  vendorPushResult,
+  vendorPushRevokeInput,
   vendorSignupInput,
   vendorStepUpIssueInput,
   vendorSubmitInput,
@@ -189,5 +193,38 @@ describe("submit, step-up, media and KYC schemas", () => {
     for (const patch of [{ docType: "OTHER" }, { mimeType: "image/gif" }, { sizeBytes: 10_000_001 }, { status: "APPROVED" }]) {
       expect(vendorKycIntentInput.safeParse({ ...intent, ...patch }).success).toBe(false);
     }
+  });
+});
+
+describe("seller push schemas (CC-51)", () => {
+  const subscription = () => ({
+    endpoint: "https://fcm.googleapis.com/fcm/send/" + randomUUID(),
+    keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
+  });
+
+  it("accepts a browser subscription and nothing else", () => {
+    expect(vendorPushEnrollInput.safeParse({ subscription: subscription() }).success).toBe(true);
+    // The seller always comes from the session; an unknown push service or extra field is refused.
+    for (const body of [
+      { subscription: subscription(), sellerId: randomUUID() },
+      { subscription: { ...subscription(), endpoint: "https://push.example.test/abc" } },
+      { subscription: { ...subscription(), endpoint: "http://fcm.googleapis.com/fcm/send/abc" } },
+      { subscription: { ...subscription(), expirationTime: null } },
+      { subscription: { ...subscription(), keys: { auth: "short", p256dh: "short" } } },
+    ]) {
+      expect(vendorPushEnrollInput.safeParse(body).success).toBe(false);
+    }
+  });
+
+  it("revokes by an allowed endpoint only", () => {
+    expect(vendorPushRevokeInput.safeParse({ endpoint: subscription().endpoint }).success).toBe(true);
+    expect(vendorPushRevokeInput.safeParse({ endpoint: "https://evil.example.test/x" }).success).toBe(false);
+    expect(vendorPushRevokeInput.safeParse({ endpoint: subscription().endpoint, membershipId: randomUUID() }).success).toBe(false);
+  });
+
+  it("describes the zero-PII responses exactly", () => {
+    expect(vendorPushResult.safeParse({ enrolled: true }).success).toBe(true);
+    expect(vendorAppConfigResult.safeParse({ pushKey: null, support: { whatsapp: null, phone: null } }).success).toBe(true);
+    expect(vendorAppConfigResult.safeParse({ pushKey: null, support: { whatsapp: null, phone: null, email: "a@b.test" } }).success).toBe(false);
   });
 });

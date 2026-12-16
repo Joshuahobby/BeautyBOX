@@ -1,6 +1,7 @@
 import { z } from "@/lib/validation";
 import { CLOCK, DAYS } from "@/lib/weekly-hours";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
+import { allowedEndpoint, pushSubscription } from "@/modules/notifications/push-subscription";
 
 // Request bodies for /api/v1/vendor (CC-49). Every object is strict: a field the vendor may
 // not set (status, commission, trust flags, seller id, review note, storage keys, proofs...)
@@ -146,3 +147,18 @@ export const vendorKycIntentInput = z.strictObject({
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
 });
+
+// Seller push (Phase 2 M2b; contract CC-51). The device is the browser's Web Push subscription; the
+// seller always comes from the session. Revoking needs only the endpoint the browser still holds.
+export const vendorPushEnrollInput = z.strictObject({ subscription: pushSubscription });
+export type VendorPushEnrollInput = z.infer<typeof vendorPushEnrollInput>;
+export const vendorPushRevokeInput = z.strictObject({ endpoint: z.string().max(2048).refine(allowedEndpoint) });
+export type VendorPushRevokeInput = z.infer<typeof vendorPushRevokeInput>;
+/** Response of POST (true) and DELETE (false) /vendor/push. */
+export const vendorPushResult = z.strictObject({ enrolled: z.boolean() });
+/** Response of GET /vendor/app: zero personal data. The push key only while seller push is on. */
+export const vendorAppConfigResult = z.strictObject({
+  pushKey: z.string().nullable(),
+  support: z.strictObject({ whatsapp: z.string().nullable(), phone: z.string().nullable() }),
+});
+export type VendorAppConfig = z.infer<typeof vendorAppConfigResult>;

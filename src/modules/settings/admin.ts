@@ -76,10 +76,12 @@ export type SettingsView = MobileFlags & {
   // CC-49 (Phase 2 M1): vendor sign-up and the marketplace. Both are off until staff switch them on.
   vendorSignupEnabled: boolean;
   marketplaceEnabled: boolean;
+  // CC-51 (Phase 2 M2b): seller app notifications. Off until the physical-phone check passes.
+  vendorPushEnabled: boolean;
 };
 
 type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros";
-type VendorField = "vendorSignupEnabled" | "marketplaceEnabled";
+type VendorField = "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled";
 
 export type SettingsInput = Omit<
   SettingsView,
@@ -229,6 +231,7 @@ export function settingsView(ctx: OperatingContext): SettingsView {
       ctx.settings.nezaAllowanceMicros === null ? null : Number(ctx.settings.nezaAllowanceMicros),
     vendorSignupEnabled: ctx.settings.vendorSignupEnabled,
     marketplaceEnabled: ctx.settings.marketplaceEnabled,
+    vendorPushEnabled: ctx.settings.vendorPushEnabled,
   };
 }
 
@@ -509,6 +512,7 @@ export async function updateSettings(
         // CC-49: an older editor that leaves these out never overwrites them.
         vendorSignupEnabled: s.vendorSignupEnabled ?? ctx.settings.vendorSignupEnabled,
         marketplaceEnabled: s.marketplaceEnabled ?? ctx.settings.marketplaceEnabled,
+        vendorPushEnabled: s.vendorPushEnabled ?? ctx.settings.vendorPushEnabled,
         dataOrigin: "VERIFIED",
         reason,
         createdByStaffId: staff.staffId,

@@ -89,6 +89,7 @@ export function SettingsEditor({
     nezaProfile: settings.nezaProfile ?? "",
     nezaAllowance: microsToAmount(settings.nezaAllowanceMicros ?? null),
     vendorSignupEnabled: settings.vendorSignupEnabled ?? false,
+    vendorPushEnabled: settings.vendorPushEnabled ?? false,
     reason: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -143,6 +144,7 @@ export function SettingsEditor({
       nezaAllowanceMicros: allowance,
       // The marketplace switch is not sent: it stays off until third-party listings are built.
       vendorSignupEnabled: f.vendorSignupEnabled,
+      vendorPushEnabled: f.vendorPushEnabled,
       parcelLimits: { maxItems: num(f.maxItems), maxWeightGrams: f.maxWeightGrams ? num(f.maxWeightGrams) : null, allowedClasses: ["STANDARD"] },
       quoteTtlSeconds: num(f.quoteTtlSeconds),
       originApproved: f.originApproved,
@@ -186,7 +188,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "vendorSignupEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -308,6 +310,8 @@ export function SettingsEditor({
           <input type="checkbox" checked={settings.marketplaceEnabled ?? false} disabled readOnly /> Seller products visible to shoppers
         </label>
         <p className="label-text muted">This stays off until seller listings are ready. It cannot be changed here yet.</p>
+        {check("vendorPushEnabled", "Seller app notifications")}
+        <p className="label-text muted">Lets sellers turn on alerts in the seller app on their phone. Alerts never show names, numbers or amounts. Keep this off until a test on a real phone has passed.</p>
       </fieldset>
 
       {canEdit ? (

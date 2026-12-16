@@ -1990,6 +1990,18 @@ contract.info.version = "1.2.14";
 contract.info.description +=
   "\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.";
 
+// CC-51 (Phase 2 M2b), first part: the seller push switch in Settings. GET and PUT /staff/settings
+// return it from Task 3 on, and the Settings schema allows no other properties. The seller push
+// endpoints (/vendor/app, /vendor/push), the CONTRACT-CHANGES entry and the 1.2.15 version follow
+// in M2b Task 8.
+Object.assign(schemas.Settings.properties, {
+  vendorPushEnabled: {
+    type: "boolean",
+    description:
+      "CC-51: let sellers turn on alerts in the seller app (/vendor). Off by default; independent of the shopper app switches. Optional on update; left out, the current value is kept.",
+  },
+});
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

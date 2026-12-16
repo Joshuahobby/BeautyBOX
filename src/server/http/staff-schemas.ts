@@ -324,6 +324,8 @@ export const settingsInput = z.strictObject({
   // value is kept, so an older settings editor never closes or opens either by accident.
   vendorSignupEnabled: z.boolean().optional(),
   marketplaceEnabled: z.boolean().optional(),
+  // CC-51: seller app notifications. Optional; left out, the current value is kept.
+  vendorPushEnabled: z.boolean().optional(),
 });
 
 export const settingsUpdateInput = z.strictObject({

@@ -10521,6 +10521,10 @@
           "marketplaceEnabled": {
             "type": "boolean",
             "description": "CC-49: show approved third-party shops and their products to shoppers. Off by default. Optional on update; left out, the current value is kept. Changing it re-checks the public copy of every approved third-party product photo. CC-50: PUT /staff/settings refuses to turn it on (422) until seller shops can be shown to shoppers (Milestone 3b)."
+          },
+          "vendorPushEnabled": {
+            "type": "boolean",
+            "description": "CC-51: let sellers turn on alerts in the seller app (/vendor). Off by default; independent of the shopper app switches. Optional on update; left out, the current value is kept."
           }
         },
         "required": [

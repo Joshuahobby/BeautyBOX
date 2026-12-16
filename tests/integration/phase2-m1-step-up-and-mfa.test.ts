@@ -418,6 +418,9 @@ it("deduplicates application and shop status emails", async () => {
     await enqueue();
     await enqueue();
   }
-  expect((await work()).completed).toBe(5);
+  // M2b: each notice also has one seller push job (seller push is off here, so it finishes with nothing sent).
+  expect((await work()).completed).toBe(10);
+  expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } })).toBe(5);
+  expect(await db().outboxJob.count({ where: { type: "VENDOR_PUSH_SEND" } })).toBe(5);
   expect(new Set(email.sent.map((m) => m.subject)).size).toBe(5);
 });

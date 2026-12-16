@@ -8,6 +8,7 @@ import { now } from "@/modules/shared/clock";
 import { decryptField, encryptField } from "@/server/crypto";
 import { db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
+import { isVendorPushEvent, vendorPushJobKey } from "./push";
 
 const templates = {
   VENDOR_ONBOARDING_SUBMITTED: ["Application received", "We received your shop application. We will email you after review."],
@@ -51,6 +52,8 @@ export async function enqueueVendorNotification(tx: Tx, input: Intent) {
     where: { dedupeKey, sellerId, eventType, recipientEmail }, select: { id: true },
   });
   await enqueueJob(tx, { type: "VENDOR_NOTIFICATION_SEND", uniqueIntentKey: jobKey(id), entityId: id });
+  // Seller push only for the approved, zero-PII events: never a step-up code or an MFA reset.
+  if (isVendorPushEvent(eventType)) await enqueueJob(tx, { type: "VENDOR_PUSH_SEND", uniqueIntentKey: vendorPushJobKey(id), entityId: id });
   return id;
 }
 

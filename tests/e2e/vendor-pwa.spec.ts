@@ -259,3 +259,46 @@ test("offline navigation shows the offline screen", async ({ page, context, requ
     await settings(request, { supportPhone: before.supportPhone ?? null }, "Restore the support phone after the seller offline check");
   }
 });
+
+test("the seller app never asks for alerts on page load and never stores its config", async ({ page, context }) => {
+  // Count every permission request and push subscription the page makes by itself.
+  await page.addInitScript(() => {
+    const counts = { permission: 0, subscribe: 0 };
+    (window as unknown as { __alertAsks: typeof counts }).__alertAsks = counts;
+    if ("Notification" in window) {
+      const ask = Notification.requestPermission.bind(Notification);
+      Notification.requestPermission = ((...args: Parameters<typeof Notification.requestPermission>) => {
+        counts.permission++;
+        return ask(...args);
+      }) as typeof Notification.requestPermission;
+    }
+    if ("PushManager" in window) {
+      const subscribe = PushManager.prototype.subscribe;
+      PushManager.prototype.subscribe = function (...args: Parameters<PushManager["subscribe"]>) {
+        counts.subscribe++;
+        return subscribe.apply(this, args);
+      };
+    }
+  });
+  const email = await signInSeller(context);
+  await page.goto("/vendor");
+  await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
+  await vendorWorkerReady(page);
+  const config = await page.evaluate(async () => {
+    const response = await fetch("/api/v1/vendor/app", { headers: { accept: "application/json" } });
+    return { status: response.status, cache: response.headers.get("cache-control"), body: await response.json() };
+  });
+  expect(config.status).toBe(200);
+  expect(config.cache).toContain("no-store");
+  // Zero personal data: the push key (off by default) and the public business contact only.
+  expect(Object.keys(config.body).sort()).toEqual(["pushKey", "support"]);
+  expect(Object.keys(config.body.support).sort()).toEqual(["phone", "whatsapp"]);
+  expect(config.body.pushKey).toBeNull();
+  expect(JSON.stringify(config.body)).not.toContain(email);
+  await page.reload();
+  await vendorWorkerReady(page);
+  expect(await page.evaluate(() => (window as unknown as { __alertAsks: unknown }).__alertAsks)).toEqual({ permission: 0, subscribe: 0 });
+  for (const [name, urls] of Object.entries(await cacheEntries(page))) {
+    if (name.startsWith("bb-vendor-")) for (const url of urls) expect(new URL(url).pathname.startsWith("/api/"), url).toBe(false);
+  }
+});

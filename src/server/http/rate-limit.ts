@@ -16,6 +16,7 @@ export const LIMITS = {
   vendorMediaUpload: { limit: 30, windowSeconds: 600 },
   vendorOnboarding: { limit: 60, windowSeconds: 600 },
   vendorSubmit: { limit: 10, windowSeconds: 3600 },
+  vendorPush: { limit: 20, windowSeconds: 600 }, // seller device enrol and revoke, per member
   nezaChat: { limit: 30, windowSeconds: 600 }, // chat messages per guest session (DR-114)
   nezaEvents: { limit: 120, windowSeconds: 600 },
   session: { limit: 30, windowSeconds: 600 },
