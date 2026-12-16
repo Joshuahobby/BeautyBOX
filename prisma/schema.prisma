@@ -363,6 +363,10 @@ enum JobType {
   MEDIA_PUBLIC_SYNC
   VENDOR_NOTIFICATION_SEND
   KYC_PURGE
+  VENDOR_PUSH_SEND
+  MEDIA_PUBLIC_SYNC_BATCH
+  VENDOR_ORDER_SLA_CHECK
+  VENDOR_PAYOUT_EXECUTE
 
   @@schema("commerce")
 }
@@ -513,6 +517,7 @@ model Seller {
   kycDocuments        SellerKycDocument[]
   stepUpChallenges    StepUpChallenge[]
   vendorNotifications VendorNotification[]
+  vendorOrders        VendorOrder[]
   mediaUploads        MediaUpload[]
   reviewedByStaff     StaffMember?         @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
@@ -1125,6 +1130,7 @@ model Order {
   operations       Operation[]
   notifications    Notification[]
   pushEnrollments  PushEnrollment[]
+  vendorOrders      VendorOrder[]
 
   @@index([primarySellerId])
   @@index([state, createdAt])
@@ -1133,6 +1139,48 @@ model Order {
   @@schema("commerce")
 }
 
+enum VendorOrderState {
+  AWAITING_PAYMENT
+  PAID_PENDING_ACCEPT
+  ACCEPTED
+  READY_FOR_PICKUP
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED_BEFORE_PICKUP
+  ON_HOLD
+
+  @@schema("commerce")
+}
+
+/// One seller's slice of one order revision. First-party slices mirror the order state.
+model VendorOrder {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId          String           @map("order_id") @db.Uuid
+  snapshotRevision Int              @map("snapshot_revision")
+  sellerId         String           @map("seller_id") @db.Uuid
+  sellerType       SellerType       @map("seller_type")
+  sliceIndex       Int              @map("slice_index")
+  reference        String           @unique
+  state            VendorOrderState @default(AWAITING_PAYMENT)
+  subtotalRwf      BigInt           @map("subtotal_rwf")
+  lineCount        Int              @map("line_count")
+  slaDeadlineAt    DateTime?        @map("sla_deadline_at") @db.Timestamptz(3)
+  acceptedAt       DateTime?        @map("accepted_at") @db.Timestamptz(3)
+  supersededAt     DateTime?        @map("superseded_at") @db.Timestamptz(3)
+  version          Int              @default(1)
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, snapshotRevision, sellerId])
+  @@unique([orderId, snapshotRevision, sliceIndex])
+  @@index([sellerId, state, createdAt(sort: Desc), id])
+  @@map("vendor_orders")
+  @@schema("commerce")
+}
 /// Immutable price/product snapshot. A new payment intent after a verified failure
 /// writes a new snapshot revision; earlier revisions stay as history.
 model OrderLine {
