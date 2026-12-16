@@ -633,8 +633,9 @@ model VendorPushEnrollment {
   sellerId        String    @map("seller_id") @db.Uuid
   membershipId    String    @map("membership_id") @db.Uuid
   deviceHash      String    @map("device_hash")
-  /// Authenticated ciphertext of the push subscription.
-  subscription    String
+  /// Authenticated ciphertext of the push subscription. Cleared on revocation or a gone endpoint;
+  /// a CHECK requires it while the enrolment is active.
+  subscription    String?
   userAgentFamily String?   @map("user_agent_family")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   lastSeenAt      DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)

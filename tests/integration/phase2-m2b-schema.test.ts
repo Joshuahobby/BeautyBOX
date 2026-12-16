@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { beforeEach, describe, expect, it } from "vitest";
 import { encryptField } from "@/server/crypto";
@@ -145,10 +146,31 @@ it("lets the runtime record a gone endpoint and revoke its enrolment", async () 
   );
   expect(delivery.rows).toEqual([{ state: "GONE", http_status: 410 }]);
   const enrollment = await sql.query(
-    `UPDATE commerce.vendor_push_enrollments SET revoked_at = now()
-     WHERE id = $1 AND revoked_at IS NULL RETURNING revoked_at`, [device],
+    `UPDATE commerce.vendor_push_enrollments SET revoked_at = now(), subscription = NULL
+     WHERE id = $1 AND revoked_at IS NULL RETURNING revoked_at, subscription`, [device],
   );
-  expect(enrollment.rows).toEqual([{ revoked_at: expect.any(Date) }]);
+  expect(enrollment.rows).toEqual([{ revoked_at: expect.any(Date), subscription: null }]);
+});
+
+it("requires a subscription while an enrolment is active", async () => {
+  const { sellerId, membershipId } = await vendor();
+  const device = await enroll(sellerId, membershipId);
+  const insertWithout = (revoked: boolean) => sql.query(
+    `INSERT INTO commerce.vendor_push_enrollments (seller_id, membership_id, device_hash, subscription, revoked_at)
+     VALUES ($1, $2, $3, NULL, $4)`, [sellerId, membershipId, "D".repeat(43), revoked ? new Date() : null],
+  );
+  const violation = { code: "23514", constraint: "vendor_push_enrollments_active_subscription" };
+  await sql.query("SAVEPOINT active_subscription");
+  await expect(sql.query(
+    "UPDATE commerce.vendor_push_enrollments SET subscription = NULL WHERE id = $1", [device],
+  )).rejects.toMatchObject(violation);
+  await sql.query("ROLLBACK TO SAVEPOINT active_subscription");
+  await expect(insertWithout(false)).rejects.toMatchObject(violation);
+  await sql.query("ROLLBACK TO SAVEPOINT active_subscription");
+  await insertWithout(true);
+  await expect(sql.query(
+    "UPDATE commerce.vendor_push_enrollments SET revoked_at = NULL WHERE device_hash = $1", ["D".repeat(43)],
+  )).rejects.toMatchObject(violation);
 });
 
 it("vendor_push_enabled defaults to false on a new settings version", async () => {
@@ -174,6 +196,44 @@ it("defaults an omitted sign-up method to PASSWORD and permits only PASSWORD, GO
     expect((await setMethod(method)).rows).toEqual([{ signup_method: method }]);
   }
   await expect(setMethod("OTP")).rejects.toMatchObject({ code: "23514", constraint: "seller_memberships_signup_method" });
+});
+
+it("fills memberships that existed before the migration with PASSWORD", async () => {
+  // Replay the migration's own sign-up method block as the schema owner, so a broken or
+  // deleted statement fails here. Everything happens in a transaction that is rolled back.
+  const migration = readFileSync("prisma/migrations/20261216100000_phase2_m2b_vendor_push/migration.sql", "utf8");
+  const block = migration.match(/-- Begin sign-up method([\s\S]*?)-- End sign-up method/);
+  expect(block).toBeTruthy();
+  const owner = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+  await owner.connect();
+  try {
+    await owner.query("BEGIN");
+    await owner.query("SET LOCAL lock_timeout = '5s'");
+    await owner.query("ALTER TABLE commerce.seller_memberships DROP COLUMN signup_method");
+    const sellerId = randomUUID();
+    await owner.query(
+      `INSERT INTO commerce.sellers (id, name, type, is_active) VALUES ($1, 'Pre-M2b vendor', 'THIRD_PARTY', true)`,
+      [sellerId],
+    );
+    await owner.query(
+      `INSERT INTO commerce.seller_memberships (seller_id, auth_user_id, email, display_name)
+       VALUES ($1, gen_random_uuid(), 'first@example.invalid', 'First'), ($1, gen_random_uuid(), 'second@example.invalid', 'Second')`,
+      [sellerId],
+    );
+    await owner.query(block![1]!);
+    const existing = await owner.query(
+      "SELECT signup_method FROM commerce.seller_memberships WHERE seller_id = $1", [sellerId],
+    );
+    expect(existing.rows).toEqual([{ signup_method: "PASSWORD" }, { signup_method: "PASSWORD" }]);
+    const column = await owner.query(
+      `SELECT is_nullable, column_default FROM information_schema.columns
+       WHERE table_schema = 'commerce' AND table_name = 'seller_memberships' AND column_name = 'signup_method'`,
+    );
+    expect(column.rows).toEqual([{ is_nullable: "YES", column_default: "'PASSWORD'::text" }]);
+  } finally {
+    await owner.query("ROLLBACK");
+    await owner.end();
+  }
 });
 
 describe("runtime role cannot delete or truncate", () => {

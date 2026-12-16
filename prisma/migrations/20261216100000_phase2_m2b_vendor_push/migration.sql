@@ -3,10 +3,13 @@ ALTER TABLE commerce.settings_versions
   ADD COLUMN vendor_push_enabled boolean NOT NULL DEFAULT false;
 
 -- Existing sellers signed up with a password. A linked identity never opts them in.
+-- The constant default fills every existing row with PASSWORD (no table rewrite).
+-- Begin sign-up method
 ALTER TABLE commerce.seller_memberships
   ADD COLUMN signup_method text DEFAULT 'PASSWORD',
   ADD CONSTRAINT seller_memberships_signup_method
     CHECK (signup_method IS NULL OR signup_method IN ('PASSWORD', 'GOOGLE'));
+-- End sign-up method
 
 -- Composite keys make the seller part of every link, including both ends of
 -- a delivery. An ownership change must never move an existing subscription.
@@ -20,13 +23,16 @@ CREATE TABLE commerce.vendor_push_enrollments (
   seller_id uuid NOT NULL REFERENCES commerce.sellers (id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   membership_id uuid NOT NULL,
   device_hash text NOT NULL,
-  subscription text NOT NULL,
+  -- Ciphertext. Cleared when the enrolment is revoked or the endpoint is gone.
+  subscription text,
   user_agent_family text,
   created_at timestamptz(3) NOT NULL DEFAULT now(),
   last_seen_at timestamptz(3) NOT NULL DEFAULT now(),
   revoked_at timestamptz(3),
   CONSTRAINT vendor_push_enrollments_device_hash_format
     CHECK (device_hash COLLATE "C" ~ '^[A-Za-z0-9_-]{43}$'),
+  CONSTRAINT vendor_push_enrollments_active_subscription
+    CHECK (revoked_at IS NOT NULL OR subscription IS NOT NULL),
   FOREIGN KEY (membership_id, seller_id)
     REFERENCES commerce.seller_memberships (id, seller_id) ON DELETE RESTRICT ON UPDATE RESTRICT,
   UNIQUE (id, seller_id),
