@@ -124,7 +124,7 @@ test("registers /vendor/sw.js with scope /vendor", async ({ page, request }) => 
 });
 
 test("shopper rollback leaves the vendor worker registered", async ({ page, request }) => {
-  await settings(request, { pwaInstall: true }, "Synthetic seller app isolation check");
+  const before = await settings(request, { pwaInstall: true }, "Synthetic seller app isolation check");
   try {
     await page.goto("/");
     await page.waitForFunction(
@@ -156,7 +156,7 @@ test("shopper rollback leaves the vendor worker registered", async ({ page, requ
     await page.goto("/vendor/sign-in");
     await vendorWorkerReady(page);
   } finally {
-    await settings(request, { pwaInstall: false }, "Close the synthetic seller app isolation check");
+    await settings(request, { pwaInstall: before.pwaInstall ?? false }, "Restore the shopper install switch after the seller app isolation check");
   }
 });
 
@@ -216,6 +216,8 @@ test("offline navigation shows the offline screen", async ({ page, context, requ
     await context.setOffline(true);
     await page.reload();
     await expect(heading(page, "No internet connection.")).toBeVisible();
+    // No pull-to-refresh on the offline screen: the root scroller contains overscroll.
+    expect(await page.evaluate(() => getComputedStyle(document.scrollingElement!).overscrollBehaviorY)).toBe("contain");
     const text = await page.evaluate(() => document.body.innerText);
     expect(text.replace(/\s+/g, " ")).toContain(OFFLINE_SENTENCE);
     expect(text).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
@@ -236,21 +238,24 @@ test("offline navigation shows the offline screen", async ({ page, context, requ
     await context.setOffline(false);
     await retry.click({ timeout: 2_000 }).catch(() => {});
     await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
-  } finally {
-    await settings(request, { supportPhone: before.supportPhone ?? null }, "Restore the support phone after the seller offline check");
-  }
 
-  // With no phone in settings, the worker forgets it and the offline screen shows no contact links.
-  await page.goto("/vendor");
-  await vendorWorkerReady(page);
-  if (!before.supportPhone) {
+    // With no phone in settings, the worker forgets it and the offline screen shows no contact links.
+    await settings(request, { supportPhone: null }, "Remove the synthetic support phone for the seller offline check");
+    await page.goto("/vendor");
+    await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
+    await vendorWorkerReady(page);
     await expect
       .poll(async () => Object.values(await cacheEntries(page)).flat().filter((url) => url.endsWith(".contact")).length)
       .toBe(0);
     await context.setOffline(true);
     await page.reload();
     await expect(heading(page, "No internet connection.")).toBeVisible();
+    await expect(button(page, "Try again")).toBeVisible();
     await expect(page.getByRole("link").filter({ visible: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.body.innerHTML)).not.toMatch(/wa\.me|tel:/);
     await context.setOffline(false);
+  } finally {
+    await context.setOffline(false);
+    await settings(request, { supportPhone: before.supportPhone ?? null }, "Restore the support phone after the seller offline check");
   }
 });

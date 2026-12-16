@@ -2,6 +2,7 @@
 import {
   VENDOR_CACHE_PREFIX,
   VENDOR_SHELL_PREFIX,
+  vendorContactMessage,
   vendorOfflineHtml,
   vendorRequestKind,
   vendorSupportPhone,
@@ -88,13 +89,12 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  const source = event.source;
-  if (!source || !("url" in source) || new URL(source.url).origin !== self.location.origin) return;
-  // Shopper messages such as BB_DISABLE are ignored: the seller app is never unregistered here.
-  if (event.data?.type !== "BB_VENDOR_CONTACT") return;
-  const phone = event.data.phone === null ? null : vendorSupportPhone(event.data.phone);
-  if (event.data.phone !== null && !phone) return;
-  event.waitUntil(caches.open(cacheName).then((cache) => storePhone(cache, phone)));
+  // Only a seller window may set or clear the phone. Shopper messages such as BB_DISABLE are
+  // ignored: the seller app is never unregistered here.
+  const source = event.source && "url" in event.source ? event.source : null;
+  const update = vendorContactMessage(source, self.location.origin, event.data);
+  if (!update) return;
+  event.waitUntil(caches.open(cacheName).then((cache) => storePhone(cache, update.phone)));
 });
 
 async function offline() {

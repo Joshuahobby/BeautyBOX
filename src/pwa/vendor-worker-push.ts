@@ -1,19 +1,20 @@
 /// <reference lib="webworker" />
-import { inVendorScope, VENDOR_SCOPE, vendorPath, vendorPushMessage } from "./vendor-policy";
+import { approvedVendorPush, approvedVendorPushPath } from "./vendor-push-copy";
 
-// Seller push (zero-PII): a title, a body and a /vendor path. Anything else in a payload is ignored,
-// and a tap opens only a page inside the seller app, which re-checks the seller's access itself.
+// Seller push (zero-PII). Only an approved entry's fixed title, body and path are ever shown; any
+// other payload shows one fixed generic notice, never its own text. A tap never navigates an open
+// window (that could discard a form in progress): it focuses a window already at the path, or
+// opens a new one. The seller page re-checks the seller's access itself.
 
 export async function handleVendorPush(event: PushEvent, worker: ServiceWorkerGlobalScope) {
-  if (!event.data) return;
-  let payload: unknown;
+  let payload: unknown = null;
   try {
-    payload = event.data.json();
+    payload = event.data?.json() ?? null;
   } catch {
-    return;
+    payload = null;
   }
-  const message = vendorPushMessage(payload);
-  if (!message) return;
+  // Every push shows a notification (browsers require it); unknown ones get the generic copy.
+  const message = approvedVendorPush(payload);
   await worker.registration.showNotification(message.title, {
     body: message.body,
     icon: "/pwa/icon-192.png",
@@ -24,19 +25,19 @@ export async function handleVendorPush(event: PushEvent, worker: ServiceWorkerGl
 
 export async function openVendorPush(event: NotificationEvent, worker: ServiceWorkerGlobalScope) {
   event.notification.close();
-  const target = new URL(vendorPath(event.notification.data?.path) ?? VENDOR_SCOPE, worker.location.origin).href;
+  const path = approvedVendorPushPath(event.notification.data?.path);
+  const target = new URL(path, worker.location.origin);
   const windows = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
-  const open = windows.find((client) => {
+  const same = windows.find((client) => {
     const url = new URL(client.url);
-    return url.origin === worker.location.origin && inVendorScope(url.pathname);
+    return url.origin === target.origin && url.pathname === target.pathname;
   });
-  if (open) {
+  if (same) {
     try {
-      // Only a window this worker controls can be moved; otherwise a new one opens below.
-      await open.navigate(target);
-      await open.focus();
+      await same.focus();
       return;
     } catch {}
   }
-  await worker.clients.openWindow(target);
+  // openWindow resolves to null when the browser does not hand back the new window.
+  await worker.clients.openWindow(target.href).catch(() => null);
 }

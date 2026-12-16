@@ -44,31 +44,27 @@ export function vendorSupportPhone(value: unknown): string | null {
   return /^\+?\d{8,15}$/.test(compact) ? compact : null;
 }
 
-/** A same-origin path inside the seller app (path and query only), or null. */
-export function vendorPath(value: unknown): string | null {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
-  if (/[\u0000-\u001f\s]/.test(value)) return null;
+export type VendorContactSender = { url: string; type?: string } | null | undefined;
+
+/**
+ * The support-contact update a client sent, or null to ignore it. Only a same-origin window whose
+ * page is inside the seller app (exactly /vendor or under /vendor/) may set or remove the phone;
+ * shopper, staff, look-alike and foreign senders are ignored. phone null means "forget it".
+ */
+export function vendorContactMessage(source: VendorContactSender, origin: string, data: unknown): { phone: string | null } | null {
+  if (!source || source.type !== "window" || typeof source.url !== "string") return null;
   let url: URL;
   try {
-    url = new URL(value, "https://vendor.invalid");
+    url = new URL(source.url);
   } catch {
     return null;
   }
-  if (url.origin !== "https://vendor.invalid" || !inVendorScope(url.pathname)) return null;
-  return url.pathname + url.search;
-}
-
-export type VendorPushMessage = { title: string; body: string; path: string };
-
-/** A push carries a title, a body and a /vendor path only; anything else in the payload is ignored. */
-export function vendorPushMessage(value: unknown): VendorPushMessage | null {
-  if (!value || typeof value !== "object") return null;
-  const { title, body, path } = value as Record<string, unknown>;
-  if (typeof title !== "string" || typeof body !== "string") return null;
-  const cleanTitle = title.trim();
-  const cleanBody = body.trim();
-  if (!cleanTitle || cleanTitle.length > 120 || cleanBody.length > 500) return null;
-  return { title: cleanTitle, body: cleanBody, path: vendorPath(path) ?? VENDOR_SCOPE };
+  if (url.origin !== origin || !inVendorScope(url.pathname)) return null;
+  if (!data || typeof data !== "object" || (data as { type?: unknown }).type !== "BB_VENDOR_CONTACT") return null;
+  const raw = (data as { phone?: unknown }).phone;
+  if (raw === null) return { phone: null };
+  const phone = vendorSupportPhone(raw);
+  return phone ? { phone } : null;
 }
 
 /**

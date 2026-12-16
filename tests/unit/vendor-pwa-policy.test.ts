@@ -7,11 +7,11 @@ import {
   VENDOR_WORKER_PATH,
   inVendorScope,
   vendorOfflineHtml,
-  vendorPath,
-  vendorPushMessage,
+  vendorContactMessage,
   vendorRequestKind,
   vendorSupportPhone,
 } from "@/pwa/vendor-policy";
+import { approvedVendorPush, approvedVendorPushPath, VENDOR_PUSH_COPY, VENDOR_PUSH_GENERIC } from "@/pwa/vendor-push-copy";
 import { handleVendorPush, openVendorPush } from "@/pwa/vendor-worker-push";
 
 // The seller app's worker (/vendor/sw.js, scope /vendor) is isolated from the shopper app: it
@@ -131,93 +131,196 @@ describe("vendor worker request policy", () => {
   });
 });
 
-describe("vendor push", () => {
-  it("opens only paths inside the seller app", () => {
-    expect(vendorPath("/vendor")).toBe("/vendor");
-    expect(vendorPath("/vendor/orders")).toBe("/vendor/orders");
-    expect(vendorPath("/vendor/orders?tab=new")).toBe("/vendor/orders?tab=new");
-    for (const value of [
-      "/vendorx",
-      "/vendor-foo/orders",
-      "/vendor/../staff",
-      "/vendor/%2e%2e/staff",
-      "//evil.example/vendor",
-      "/\\evil.example/vendor",
-      "https://evil.example/vendor",
-      "javascript:alert(1)",
-      "vendor/orders",
-      "/staff/orders",
-      "",
+describe("vendor support-contact messages", () => {
+  const set = { type: "BB_VENDOR_CONTACT", phone: "+250 788 000 111" };
+  const clear = { type: "BB_VENDOR_CONTACT", phone: null };
+  const sender = (path: string, type = "window", from = origin) => ({ url: from + path, type });
+
+  it("accepts updates and removal only from seller windows", () => {
+    for (const path of ["/vendor", "/vendor/", "/vendor/settings", "/vendor/sign-in?next=/vendor"]) {
+      expect(vendorContactMessage(sender(path), origin, set), path).toEqual({ phone: "+250788000111" });
+      expect(vendorContactMessage(sender(path), origin, clear), path).toEqual({ phone: null });
+    }
+  });
+
+  it("ignores shopper, staff, look-alike, foreign and non-window senders and bad values", () => {
+    for (const source of [
+      sender("/"),
+      sender("/shop"),
+      sender("/sell"),
+      sender("/staff/settings"),
+      sender("/vendorx"),
+      sender("/vendor-foo/settings"),
+      sender("/vendor", "window", "https://evil.example"),
+      sender("/vendor", "worker"),
+      sender("/vendor", "sharedworker"),
+      { url: "not a url", type: "window" },
       null,
-      42,
+      undefined,
     ])
-      expect(vendorPath(value), String(value)).toBeNull();
+      expect(vendorContactMessage(source, origin, set), JSON.stringify(source)).toBeNull();
+    for (const data of [
+      { type: "BB_DISABLE" },
+      { type: "BB_VENDOR_CONTACT", phone: "seller@example.test" },
+      { type: "BB_VENDOR_CONTACT", phone: "1234" },
+      { type: "BB_VENDOR_CONTACT" },
+      null,
+      "BB_VENDOR_CONTACT",
+    ])
+      expect(vendorContactMessage(sender("/vendor"), origin, data), JSON.stringify(data)).toBeNull();
   });
+});
 
-  it("shows only a title, a body and a /vendor path, and falls back to /vendor", () => {
-    expect(vendorPushMessage({ title: "New order", body: "Open your orders.", path: "/vendor/orders", email: "x@example.test" })).toEqual({
-      title: "New order",
-      body: "Open your orders.",
-      path: "/vendor/orders",
-    });
-    expect(vendorPushMessage({ title: "Shop approved", body: "You can start selling.", path: "https://evil.example/" })).toEqual({
-      title: "Shop approved",
-      body: "You can start selling.",
-      path: "/vendor",
-    });
-    for (const value of [null, "text", {}, { title: "", body: "x", path: "/vendor" }, { title: "x", body: 3 }, { title: "x".repeat(121), body: "x" }, { title: "x", body: "x".repeat(501) }])
-      expect(vendorPushMessage(value), JSON.stringify(value)).toBeNull();
-  });
-
-  it("the worker shows the notification and opens the seller app on a tap", async () => {
+describe("vendor push", () => {
+  const leaks = ["seller@example.test", "123456", "+250788000111", "RWF 25,000", "BB-20261216-0042"];
+  const recorder = () => {
     const showNotification = vi.fn();
-    const openWindow = vi.fn();
     const worker = {
       registration: { showNotification },
-      clients: { openWindow, matchAll: vi.fn(async () => []) },
+      clients: { openWindow: vi.fn(), matchAll: vi.fn(async () => []) },
       location: { origin },
     } as unknown as ServiceWorkerGlobalScope;
-    const push = (payload: unknown) =>
-      handleVendorPush({ data: { json: () => payload } } as unknown as PushEvent, worker);
-    await push({ kind: "PAYMENT", orderId: "x" });
-    await push("not json shape");
-    await handleVendorPush({ data: { json: () => { throw new Error("bad"); } } } as unknown as PushEvent, worker);
-    await handleVendorPush({ data: null } as unknown as PushEvent, worker);
-    expect(showNotification).not.toHaveBeenCalled();
-    await push({ title: "Shop approved", body: "You can start selling.", path: "/vendor/orders", phone: "+250788000111" });
-    expect(showNotification).toHaveBeenCalledExactlyOnceWith("Shop approved", {
-      body: "You can start selling.",
+    const push = (payload: unknown) => handleVendorPush({ data: { json: () => payload } } as unknown as PushEvent, worker);
+    return { showNotification, push, worker };
+  };
+  const generic = {
+    body: VENDOR_PUSH_GENERIC.body,
+    icon: "/pwa/icon-192.png",
+    lang: "en",
+    data: { path: "/vendor" },
+  };
+
+  it("lists only approved seller events with fixed copy and fixed /vendor paths", () => {
+    expect(Object.keys(VENDOR_PUSH_COPY).sort()).toEqual(
+      ["VENDOR_APPROVED", "VENDOR_ONBOARDING_SUBMITTED", "VENDOR_REJECTED", "VENDOR_RESUMED", "VENDOR_SUSPENDED"],
+    );
+    expect(Object.keys(VENDOR_PUSH_COPY)).not.toContain("VENDOR_STEP_UP_OTP");
+    expect(Object.keys(VENDOR_PUSH_COPY)).not.toContain("VENDOR_MFA_RESET");
+    // The copy reuses the seller e-mail's subject and first sentence for the same event.
+    const source = readFileSync("src/modules/vendors/notifications.ts", "utf8");
+    for (const [event, copy] of Object.entries(VENDOR_PUSH_COPY)) {
+      const template = new RegExp(`${event}: \\["([^"]+)", "([^"]+)"\\]`).exec(source);
+      expect(template, event).not.toBeNull();
+      expect(copy.title, event).toBe(template![1]);
+      expect(template![2]!.startsWith(copy.body), event).toBe(true);
+      expect(copy.body, event).toMatch(/^[^.]+\.$/);
+      expect(copy.path, event).toBe("/vendor");
+      expect(inVendorScope(copy.path)).toBe(true);
+    }
+  });
+
+  it("shows an approved entry exactly and nothing from the payload itself", async () => {
+    const { showNotification, push } = recorder();
+    const approved = VENDOR_PUSH_COPY.VENDOR_APPROVED;
+    await push({ ...approved, email: "seller@example.test", orderId: "BB-1" });
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(approved.title, {
+      body: approved.body,
       icon: "/pwa/icon-192.png",
       lang: "en",
-      data: { path: "/vendor/orders" },
+      data: { path: "/vendor" },
     });
+  });
+
+  it("personal data in the title, body or path never reaches the notification", async () => {
+    const { showNotification, push } = recorder();
+    const base = VENDOR_PUSH_COPY.VENDOR_APPROVED;
+    const payloads: unknown[] = [];
+    for (const leak of leaks) {
+      payloads.push(
+        { ...base, title: leak },
+        { ...base, title: `${base.title} ${leak}` },
+        { ...base, body: leak },
+        { ...base, body: `${base.body} ${leak}` },
+        { ...base, path: `/vendor/${encodeURIComponent(leak)}` },
+        { ...base, path: `/vendor?ref=${encodeURIComponent(leak)}` },
+        { title: leak, body: leak, path: `/vendor?code=${encodeURIComponent(leak)}` },
+      );
+    }
+    payloads.push({ ...base, path: "/vendor/" }, { ...base, path: "/vendorx" }, { ...base, path: "https://evil.example/vendor" }, "text", null, 42);
+    for (const payload of payloads) await push(payload);
+    expect(showNotification).toHaveBeenCalledTimes(payloads.length);
+    for (const call of showNotification.mock.calls) expect(call).toEqual([VENDOR_PUSH_GENERIC.title, generic]);
+    const shown = JSON.stringify(showNotification.mock.calls);
+    for (const leak of leaks) {
+      expect(shown).not.toContain(leak);
+      expect(shown).not.toContain(encodeURIComponent(leak));
+    }
+  });
+
+  it("an empty or unreadable push shows the generic notice", async () => {
+    const { showNotification, worker } = recorder();
+    await handleVendorPush({ data: null } as unknown as PushEvent, worker);
+    await handleVendorPush({ data: { json: () => { throw new Error("bad"); } } } as unknown as PushEvent, worker);
+    expect(showNotification.mock.calls).toEqual([
+      [VENDOR_PUSH_GENERIC.title, generic],
+      [VENDOR_PUSH_GENERIC.title, generic],
+    ]);
+  });
+
+  const tapWith = (windows: unknown[], openResult: unknown = {}) => {
+    const openWindow = vi.fn(async () => openResult);
+    const worker = {
+      clients: { openWindow, matchAll: vi.fn(async () => windows) },
+      location: { origin },
+    } as unknown as ServiceWorkerGlobalScope;
     const close = vi.fn();
     const tap = (path: unknown) =>
       openVendorPush({ notification: { close, data: { path } } } as unknown as NotificationEvent, worker);
-    await tap("/vendor/orders");
-    expect(openWindow).toHaveBeenLastCalledWith(origin + "/vendor/orders");
-    await tap("/vendorx");
+    return { openWindow, close, tap };
+  };
+  const windowAt = (url: string) => ({ url, navigate: vi.fn(async () => null), focus: vi.fn(async () => undefined) });
+
+  it("never navigates an open window: other or stale pages stay as they are and a new window opens", async () => {
+    const form = windowAt(origin + "/vendor/mfa");
+    const sell = windowAt(origin + "/sell");
+    const stale = windowAt(origin + "/vendor?step=2");
+    const lookalike = windowAt(origin + "/vendorx");
+    const foreign = windowAt("https://evil.example/vendor");
+    const { openWindow, close, tap } = tapWith([form, sell, lookalike, foreign]);
+    await tap("/vendor");
     expect(openWindow).toHaveBeenLastCalledWith(origin + "/vendor");
-    await tap("https://evil.example/vendor");
-    expect(openWindow).toHaveBeenLastCalledWith(origin + "/vendor");
-    expect(close).toHaveBeenCalledTimes(3);
+    for (const client of [form, sell, lookalike, foreign]) {
+      expect(client.navigate).not.toHaveBeenCalled();
+      expect(client.focus).not.toHaveBeenCalled();
+    }
+    // Untrusted click data falls back to /vendor; a window already there is focused, not reloaded.
+    const again = tapWith([form, stale]);
+    await again.tap("https://evil.example/vendor");
+    expect(stale.focus).toHaveBeenCalledTimes(1);
+    expect(stale.navigate).not.toHaveBeenCalled();
+    expect(form.navigate).not.toHaveBeenCalled();
+    expect(again.openWindow).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("focuses an open seller window instead of opening another", async () => {
-    const navigate = vi.fn(async () => undefined);
-    const focus = vi.fn(async () => undefined);
-    const openWindow = vi.fn();
-    const client = { url: origin + "/vendor/settings", navigate, focus };
-    const shop = { url: origin + "/vendorx", navigate: vi.fn(), focus: vi.fn() };
-    const worker = {
-      clients: { openWindow, matchAll: vi.fn(async () => [shop, client]) },
+  it("focuses a window exactly at the target path without reloading it", async () => {
+    const home = windowAt(origin + "/vendor");
+    const { openWindow, tap } = tapWith([windowAt(origin + "/vendor/settings"), home]);
+    await tap("/vendor");
+    expect(home.focus).toHaveBeenCalledTimes(1);
+    expect(home.navigate).not.toHaveBeenCalled();
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("opens a window when focus fails, and a null or failed openWindow does not throw", async () => {
+    const home = { ...windowAt(origin + "/vendor"), focus: vi.fn(async () => { throw new Error("not allowed"); }) };
+    const first = tapWith([home], null);
+    await expect(first.tap("/vendor")).resolves.toBeUndefined();
+    expect(first.openWindow).toHaveBeenCalledWith(origin + "/vendor");
+    const failing = {
+      clients: { openWindow: vi.fn(async () => { throw new Error("blocked"); }), matchAll: vi.fn(async () => []) },
       location: { origin },
     } as unknown as ServiceWorkerGlobalScope;
-    await openVendorPush({ notification: { close: vi.fn(), data: { path: "/vendor/orders" } } } as unknown as NotificationEvent, worker);
-    expect(navigate).toHaveBeenCalledWith(origin + "/vendor/orders");
-    expect(focus).toHaveBeenCalled();
-    expect(shop.navigate).not.toHaveBeenCalled();
-    expect(openWindow).not.toHaveBeenCalled();
+    await expect(
+      openVendorPush({ notification: { close: vi.fn(), data: { path: "/vendor" } } } as unknown as NotificationEvent, failing),
+    ).resolves.toBeUndefined();
+  });
+
+  it("opens only approved paths", () => {
+    expect(approvedVendorPushPath("/vendor")).toBe("/vendor");
+    for (const value of ["/vendorx", "/vendor/../staff", "//evil.example/vendor", "https://evil.example/vendor", "/vendor?ref=BB-1", "/vendor/orders", null, 42])
+      expect(approvedVendorPushPath(value), String(value)).toBe("/vendor");
+    expect(approvedVendorPush({ ...VENDOR_PUSH_COPY.VENDOR_SUSPENDED })).toEqual(VENDOR_PUSH_COPY.VENDOR_SUSPENDED);
   });
 });
 
