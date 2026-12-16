@@ -33,7 +33,12 @@ export type SuccessResult =
 
 const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
 
-/** Lock order (DR-011): checkout -> order -> vendor_orders -> attempt (-> reservation -> lots), as in start-payment. */
+/**
+ * Lock order (DR-011): checkout -> order -> vendor_orders -> attempt (-> reservation -> lots), as in start-payment.
+ * Every branch below that writes the order row, including the payment-state-only writes, then
+ * calls syncFirstPartySlices under these locks, so a slice the M1 build left behind during a
+ * rollback is repaired by the next verified outcome (DR-156).
+ */
 async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   const ref = await tx.paymentAttempt.findUniqueOrThrow({
     where: { id: attemptId },
@@ -94,10 +99,10 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
           where: { id: order.id },
           data: { state: "ON_HOLD", holdReason: "PAYMENT_REVIEW", paymentState: "EXCEPTION", version: { increment: 1 } },
         });
-        await syncFirstPartySlices(tx, order.id);
       } else {
         await tx.order.update({ where: { id: order.id }, data: { paymentState: "EXCEPTION", version: { increment: 1 } } });
       }
+      await syncFirstPartySlices(tx, order.id);
       if (checkout.state === "PAYMENT_PENDING") await tx.checkout.update({ where: { id: checkout.id }, data: { state: "CONVERTED" } });
       await audit(tx, {
         actor: PROVIDER_ACTOR,
@@ -148,6 +153,8 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
       await releaseIfActive(tx, attempt.id, order.id, "Order cancelled before payment was verified");
       await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: "Payment verified after the order was cancelled" });
       await tx.order.update({ where: { id: order.id }, data: { paymentState: "PAID", version: { increment: 1 } } });
+      // Repairs a slice the M1 build left behind when it cancelled the order (review I1).
+      await syncFirstPartySlices(tx, order.id);
       await closeCheckout(tx, checkout.id, checkout.state);
       await audit(tx, { actor: PROVIDER_ACTOR, entityType: "order", entityId: order.id, action: "PAYMENT_AFTER_CANCELLATION", after: { receiptId: receipt.id } });
       return "AFTER_CANCELLATION";
@@ -244,6 +251,7 @@ export async function applyVerifiedFailure(
     const receipts = await tx.paymentReceipt.count({ where: { orderId: order.id } });
     if (receipts === 0 && order.paymentState === "PENDING") {
       await tx.order.update({ where: { id: order.id }, data: { paymentState: "UNPAID", version: { increment: 1 } } });
+      await syncFirstPartySlices(tx, order.id);
     }
     // Only a verified failure reopens the path to a new attempt, and only after a new review.
     if (checkout.state === "PAYMENT_PENDING") {

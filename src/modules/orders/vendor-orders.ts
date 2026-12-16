@@ -135,10 +135,10 @@ export async function lockVendorOrders(tx: Tx, orderId: string): Promise<void> {
 
 /**
  * Brings the current revision's FIRST_PARTY slices to firstPartySliceState(order). Call it
- * after every write of order.state, in the same transaction, with the order and its slices
- * locked (lockVendorOrders). Only slices of the order's own snapshot revision that are not
- * superseded are touched: the M1 build can write a new revision without marking the older
- * slices superseded. Idempotent, so a later backfill can reuse it.
+ * after every write of the order row (a state change or a payment-state-only change), in the
+ * same transaction, with the order and its slices locked (lockVendorOrders). Only slices of
+ * the order's own snapshot revision that are not superseded are touched: the M1 build can
+ * write a new revision without marking the older slices superseded. Idempotent, so a later backfill can reuse it.
  *
  * DR-156 (ruling R6): while marketplaceEnabled is false, first-party slices are shadow data
  * and never veto an order transition. A slice that lags behind (for example after an M1-build
