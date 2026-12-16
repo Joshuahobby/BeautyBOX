@@ -12,6 +12,8 @@ import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
 import {
   dispatchStepBody,
   dispatchStepErrors,
+  documentsStepBody,
+  documentsStepErrors,
   editingFlags,
   effectiveGaps,
   firstErrorField,
@@ -24,14 +26,20 @@ import {
   resolveSubmitRejection,
   shopStepBody,
   shopStepErrors,
+  slugFrom,
   type Entity,
   type OnboardingFormValues,
   type PayoutMethod,
   type SubmitProblem,
 } from "@/lib/vendor-onboarding-form";
 import { uploadKycDocument, uploadShopLogo, type KycDocType } from "@/lib/vendor-upload";
+import { draftKey, restoreDraft, serializeDraft, type SellerDraft } from "@/lib/seller-draft";
+import type { SellerAgreement } from "@/lib/seller-agreement";
+import { customForm, describeHours, type HoursChoice } from "@/lib/weekly-hours";
 import type { VendorOnboardingState } from "@/modules/vendors/onboarding";
 import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, ENTITY_TYPE_LABEL, KIGALI_SECTORS, missingLabel, PAYOUT_METHOD_LABEL } from "./labels";
+import { OpeningHoursFields } from "./OpeningHoursFields";
+import { SellerAgreementPanel } from "./SellerAgreementPanel";
 import { StepUpDialog } from "./StepUpDialog";
 import { TurnstileWidget } from "./TurnstileWidget";
 import styles from "./Vendor.module.css";
@@ -44,13 +52,6 @@ const FILE_TYPES = "image/jpeg,image/png,image/webp,application/pdf";
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
 const clampStep = (value: number): Step => (value >= 4 ? 4 : value <= 1 ? 1 : (value as Step));
-const slugFrom = (name: string) =>
-  name
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
 
 type Notice_ = { tone: "success" | "danger" | "warning"; text: string; conflict?: boolean };
 
@@ -63,11 +64,17 @@ function focusFirstError(errors: Record<string, string>) {
 /** The seller application: four steps that save as they go and pick up where the shop left off. */
 export function SellWizard({
   initial,
+  sellerId,
   agreementVersion,
+  agreement,
   email,
 }: {
   initial: Shop;
+  /** Names the copy kept on this device, so another seller on a shared phone never sees it. */
+  sellerId: string;
   agreementVersion: string;
+  /** The published text, or null while there is none: nothing can be accepted or sent then. */
+  agreement: SellerAgreement | null;
   email: string | null;
 }) {
   const router = useRouter();
@@ -85,6 +92,7 @@ export function SellWizard({
   const [shopName, setShopName] = useState(start.shopName);
   const [slug, setSlug] = useState(start.slug);
   const [slugTouched, setSlugTouched] = useState(start.slugTouched);
+  const [slugOpen, setSlugOpen] = useState(false);
   const [bio, setBio] = useState(start.bio);
   const [neighborhood, setNeighborhood] = useState(start.neighborhood);
   const [entityType, setEntityType] = useState<Entity | "">(start.entityType);
@@ -100,6 +108,7 @@ export function SellWizard({
   // Step 2
   const [files, setFiles] = useState<Partial<Record<KycDocType, File>>>({});
   const [idType, setIdType] = useState<"NATIONAL_ID" | "PASSPORT">(start.idType);
+  const [kycHolderName, setKycHolderName] = useState(start.kycHolderName);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [docInputKeys, setDocInputKeys] = useState<Partial<Record<KycDocType, number>>>({});
@@ -109,6 +118,8 @@ export function SellWizard({
   const [dispatchAddress, setDispatchAddress] = useState(start.addressText);
   const [lat, setLat] = useState(start.lat);
   const [lng, setLng] = useState(start.lng);
+  const [hoursChoice, setHoursChoice] = useState<HoursChoice | "">(start.hoursChoice);
+  const [customHours, setCustomHours] = useState(start.customHours);
   const [locating, setLocating] = useState(false);
   const [editPayout, setEditPayout] = useState(start.editPayout);
   const [method, setMethod] = useState<PayoutMethod>(start.payoutMethod);
@@ -131,6 +142,50 @@ export function SellWizard({
     shopRef.current = shop;
   }, [shop]);
 
+  // What was typed but not saved yet comes back after a reload; see lib/seller-draft for the fields.
+  const [draftRead, setDraftRead] = useState(false);
+  useEffect(() => {
+    // Read after the first paint: the server cannot see this device's storage.
+    const timer = window.setTimeout(() => {
+      let kept: SellerDraft | null = null;
+      try {
+        kept = restoreDraft(window.localStorage.getItem(draftKey(sellerId)), initial.version, Date.now());
+      } catch {
+        // Private browsing can refuse storage; the saved application is still shown.
+      }
+      if (kept) {
+        setShopName(kept.shopName);
+        setSlug(kept.slug);
+        setSlugTouched(kept.slugTouched);
+        setBio(kept.bio);
+        setNeighborhood(kept.neighborhood);
+        setEntityType(kept.entityType);
+        setDispatchLabel(kept.label);
+        setHoursChoice(kept.hoursChoice);
+        setCustomHours(kept.customHours);
+        setMethod(kept.payoutMethod);
+      }
+      setDraftRead(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [sellerId, initial.version]);
+
+  useEffect(() => {
+    if (!draftRead) return;
+    const timer = window.setTimeout(() => {
+      try {
+        if (shop.status === "PENDING_APPROVAL") window.localStorage.removeItem(draftKey(sellerId));
+        else {
+          const values = { shopName, slug, slugTouched, bio, neighborhood, entityType, label: dispatchLabel, hoursChoice, customHours, payoutMethod: method };
+          window.localStorage.setItem(draftKey(sellerId), serializeDraft(values, shop.version, Date.now()));
+        }
+      } catch {
+        // A full or refused storage only means there is no copy.
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [draftRead, sellerId, shop.status, shop.version, shopName, slug, slugTouched, bio, neighborhood, entityType, dispatchLabel, hoursChoice, customHours, method]);
+
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
@@ -145,6 +200,7 @@ export function SellWizard({
       if (cause.fieldErrors.length) {
         // Nested names ("payout.destination") are matched to the input they belong to.
         const found = normalizeFieldErrors(cause.fieldErrors);
+        if (found.slug) setSlugOpen(true);
         setErrors(found);
         focusFirstError(found);
       }
@@ -170,6 +226,9 @@ export function SellWizard({
     setLogoFile(null);
     setLogoInputKey((value) => value + 1);
     setIdType(values.idType);
+    setKycHolderName(values.kycHolderName);
+    setHoursChoice(values.hoursChoice);
+    setCustomHours(values.customHours ?? customForm(null));
     setDispatchLabel(values.label);
     setDispatchAddress(values.addressText);
     setLat(values.lat);
@@ -240,6 +299,7 @@ export function SellWizard({
     setNotice(null);
     setErrors({});
     setSubmitProblem(null);
+    if (focusId === "sell-slug") setSlugOpen(true);
     setStep(next);
     if (focusId) window.setTimeout(() => document.getElementById(focusId)?.focus(), 0);
   }
@@ -254,6 +314,7 @@ export function SellWizard({
     event.preventDefault();
     const input = { shopName, slug, bio, neighborhood, entityType, phone, tin };
     const found = shopStepErrors(input, editing);
+    if (found.slug) setSlugOpen(true);
     setErrors(found);
     if (Object.keys(found).length) {
       focusFirstError(found);
@@ -344,7 +405,13 @@ export function SellWizard({
   }
 
   async function continueFromDocuments() {
-    if (await persist({ onboardingStep: 3 })) go(3);
+    const found = documentsStepErrors({ kycHolderName });
+    setErrors(found);
+    if (Object.keys(found).length) {
+      focusFirstError(found);
+      return;
+    }
+    if (await persist(documentsStepBody({ kycHolderName }))) go(3);
   }
 
   // ---- Step 3 ----
@@ -371,7 +438,7 @@ export function SellWizard({
 
   async function saveDispatchAndPayout(event: React.FormEvent) {
     event.preventDefault();
-    const input = { label: dispatchLabel, addressText: dispatchAddress, lat, lng, method, destination, holder };
+    const input = { label: dispatchLabel, addressText: dispatchAddress, lat, lng, hoursChoice, customHours, method, destination, holder };
     const found = dispatchStepErrors(input, editing.payout);
     setErrors(found);
     if (Object.keys(found).length) {
@@ -467,6 +534,11 @@ export function SellWizard({
       {shop.status === "REJECTED" ? (
         <Notice tone="warning" title="BeautyBOX asked for changes" role="status">
           <p>{shop.reviewNote ?? "Update your application, then send it again."}</p>
+          <div>
+            <Button variant="secondary" onClick={() => go(1, "sell-shopName")}>
+              Update and resubmit
+            </Button>
+          </div>
         </Notice>
       ) : null}
 
@@ -505,20 +577,41 @@ export function SellWizard({
             }}
             error={errors.shopName}
           />
-          <TextField
-            id="sell-slug"
-            label="Shop web link"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={slug}
-            onChange={(e) => {
-              setSlugTouched(true);
-              setSlug(e.target.value.toLowerCase());
-            }}
-            error={errors.slug}
-            help="This is how customers find your shop. Letters, digits and dashes only."
-          />
+          <div className={styles.field}>
+            <p className="label-text u-w-500">Your shop web link</p>
+            <p className={styles.linkPreview} id="sell-link-preview">
+              beautyboxmarket.com/shops/{slug || "your-shop-name"}
+            </p>
+            {slugOpen || errors.slug ? null : (
+              <div>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSlugOpen(true);
+                    window.setTimeout(() => document.getElementById("sell-slug")?.focus(), 0);
+                  }}
+                >
+                  Edit shop link
+                </Button>
+              </div>
+            )}
+          </div>
+          {slugOpen || errors.slug ? (
+            <TextField
+              id="sell-slug"
+              label="Shop web link"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={slug}
+              onChange={(e) => {
+                setSlugTouched(true);
+                setSlug(e.target.value.toLowerCase());
+              }}
+              error={errors.slug}
+              help="This is how customers find your shop. Letters, digits and dashes only."
+            />
+          ) : null}
           <TextAreaField id="sell-bio" label="About your shop" optional rows={3} value={bio} onChange={(e) => setBio(e.target.value)} error={errors.bio} help="A sentence or two for customers. Up to 600 characters." />
           <div className={styles.field}>
             <label htmlFor="sell-neighborhood" className="label-text u-w-500">Area of Kigali</label>
@@ -631,6 +724,15 @@ export function SellWizard({
                   : "Upload a National ID or a passport."}{" "}
                 Photos and PDFs are accepted, up to 10 MB each. Only BeautyBOX reviewers see them.
               </p>
+              <TextField
+                id="sell-kycHolderName"
+                label={shop.entityType === "INDIVIDUAL" ? "Full name on your ID" : "Business name on your RDB certificate"}
+                autoComplete={shop.entityType === "INDIVIDUAL" ? "name" : "organization"}
+                value={kycHolderName}
+                onChange={(e) => setKycHolderName(e.target.value)}
+                error={errors.kycHolderName}
+                help="Write it exactly as it appears. BeautyBOX compares it with the name on your payout account."
+              />
               {shop.entityType === "INDIVIDUAL" ? (
                 <fieldset className={styles.fieldset}>
                   <legend className={styles.legend}>Which document will you upload?</legend>
@@ -704,7 +806,7 @@ export function SellWizard({
             <legend className={styles.legend}>Where we collect your orders</legend>
             <p className={styles.lead}>Riders collect your orders here and deliver across Kigali. Put the pin exactly where the parcel is handed over.</p>
             <TextField id="sell-label" label="Name of this place" value={dispatchLabel} onChange={(e) => setDispatchLabel(e.target.value)} error={errors.label} />
-            <TextField id="sell-addressText" label="Street or landmark" autoComplete="street-address" value={dispatchAddress} onChange={(e) => setDispatchAddress(e.target.value)} error={errors.addressText} />
+            <TextField id="sell-addressText" label="Street or landmark" autoComplete="street-address" placeholder="CHIC Building, 2nd floor, shop 214" value={dispatchAddress} onChange={(e) => setDispatchAddress(e.target.value)} error={errors.addressText} />
             <div className={styles.twoUp}>
               <TextField id="sell-lat" label="Map pin: latitude" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} error={errors.lat} help="Central Kigali is about -1.9441." />
               <TextField id="sell-lng" label="Map pin: longitude" inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} error={errors.lng} help="Central Kigali is about 30.0619." />
@@ -716,6 +818,14 @@ export function SellWizard({
             </div>
             {errors.dispatch ? <p role="alert" className="label-text u-danger">{errors.dispatch}</p> : null}
           </fieldset>
+
+          <OpeningHoursFields
+            choice={hoursChoice}
+            custom={customHours}
+            errors={errors}
+            onChoice={setHoursChoice}
+            onCustom={setCustomHours}
+          />
 
           <fieldset className={styles.fieldset}>
             <legend className={styles.legend}>How we pay you</legend>
@@ -751,7 +861,15 @@ export function SellWizard({
                   error={errors.destination}
                   help={method === "BANK_TRANSFER" ? "Letters and digits only, 6 to 34 characters." : "A Rwanda mobile number registered for Mobile Money."}
                 />
-                <TextField id="sell-accountHolderName" label="Name on the account" autoComplete="name" value={holder} onChange={(e) => setHolder(e.target.value)} error={errors.accountHolderName} />
+                <TextField
+                  id="sell-accountHolderName"
+                  label="Name on the account"
+                  autoComplete="name"
+                  value={holder}
+                  onChange={(e) => setHolder(e.target.value)}
+                  error={errors.accountHolderName}
+                  help="Must match the name on your National ID or RDB certificate so payouts are not delayed."
+                />
                 {errors.payout ? <p role="alert" className="label-text u-danger">{errors.payout}</p> : null}
               </>
             )}
@@ -801,17 +919,16 @@ export function SellWizard({
             <div><dt>Area</dt><dd>{shop.neighborhood ?? "Not chosen yet"}</dd></div>
             <div><dt>Type of seller</dt><dd>{shop.entityType ? ENTITY_TYPE_LABEL[shop.entityType] : "Not chosen yet"}</dd></div>
             <div><dt>Phone</dt><dd>{shop.contactPhoneMasked ?? "Not set"}</dd></div>
+            <div><dt>Name on your document</dt><dd>{shop.kycHolderName ?? "Not set"}</dd></div>
             <div><dt>Dispatch location</dt><dd>{shop.dispatch ? `${shop.dispatch.label}, ${shop.dispatch.addressText}` : "Not set"}</dd></div>
+            <div><dt>Opening hours</dt><dd>{shop.dispatch?.hours ? describeHours(shop.dispatch.hours) : "Not set"}</dd></div>
             <div><dt>Payout</dt><dd>{shop.payout ? `${PAYOUT_METHOD_LABEL[shop.payout.method]} to ${shop.payout.destinationMasked}` : "Not set"}</dd></div>
             <div><dt>Documents</dt><dd>{shop.documents.filter((d) => d.status === "REVIEW_READY" || d.status === "APPROVED").length} ready</dd></div>
           </dl>
 
-          <label className={styles.choice}>
-            <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-            <span>I have read and I accept the BeautyBOX Seller Agreement (version {agreementVersion}).</span>
-          </label>
+          <SellerAgreementPanel agreement={agreement} agreed={agreed} onAgreedChange={setAgreed} />
 
-          <TurnstileWidget action="vendor_onboarding" onToken={setToken} resetSignal={resetSignal} />
+          {agreement ? <TurnstileWidget action="vendor_onboarding" onToken={setToken} resetSignal={resetSignal} /> : null}
 
           {submitProblem ? (
             <Notice
@@ -843,12 +960,12 @@ export function SellWizard({
                 setSubmitProblem(null);
                 setDialogOpen(true);
               }}
-              disabled={gaps.length > 0 || !agreed || !token}
+              disabled={!agreement || gaps.length > 0 || !agreed || !token}
             >
               Send application
             </Button>
           </div>
-          {gaps.length === 0 && (!agreed || !token) ? (
+          {agreement && gaps.length === 0 && (!agreed || !token) ? (
             <p className={`label-text ${styles.lead}`} role="status">
               {!agreed ? "Accept the seller agreement" : "Complete the security check"} to send your application.
             </p>

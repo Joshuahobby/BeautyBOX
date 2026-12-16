@@ -21,9 +21,16 @@ export function envValue(file: EnvFile, name: string): string | undefined {
   return value === "" ? undefined : value;
 }
 
-/** Every setting name assigned in the file, once each and in file order. Never the values. */
+/**
+ * Every setting name assigned in the file, once each and in file order. Never the values. A name in
+ * any case, or written with "export", is reported as written, so a line that will not be read is seen.
+ */
 export function envNames(file: EnvFile): string[] {
-  return [...new Set(file.lines.flatMap((line) => /^\s*([A-Z0-9_]+)\s*=/.exec(line)?.[1] ?? []))];
+  const names = file.lines.flatMap((line) => {
+    const m = /^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    return m ? [m[1] ? `export ${m[2]}` : m[2]!] : [];
+  });
+  return [...new Set(names)];
 }
 
 /** Sets values (replacing every earlier line for each name) and writes the file. */

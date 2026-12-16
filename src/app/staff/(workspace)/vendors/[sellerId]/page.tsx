@@ -4,6 +4,8 @@ import { ActionDialog } from "@/components/staff/ActionDialog";
 import { VendorCommercialDialog, VendorKycDocuments } from "@/components/staff/VendorDetailClient";
 import { Notice } from "@/components/ui/Notice";
 import { ENTITY_TYPE_LABEL, missingLabel, PAYOUT_METHOD_LABEL, percentFromBasisPoints, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
+import { approvalDocuments } from "@/lib/vendor-review";
+import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
@@ -29,6 +31,10 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const canConfigure = can(role, "vendors.configureCommercial");
   const canResetMfa = can(role, "staff.manage");
   const gaps = detail.readiness.missing.map(missingLabel);
+  const approveWarnings = [
+    gaps.length ? `Still missing: ${gaps.join(", ")}.` : "",
+    detail.holderNameMismatch ? "The name on the documents and the name on the payout account are different." : "",
+  ].filter(Boolean);
   const decision = (value: "APPROVE" | "REJECT" | "SUSPEND" | "RESUME") => ({
     endpoint: `/staff/vendors/${detail.sellerId}/decision`,
     staticBody: { expectedVersion: detail.version, decision: value },
@@ -72,6 +78,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <div><dt>Contact phone</dt><dd>{detail.contactPhoneMasked ?? "Not set"}</dd></div>
           <div><dt>Business TIN</dt><dd>{detail.businessTinMasked ?? "Not set"}</dd></div>
           <div><dt>Dispatch location</dt><dd>{detail.dispatch ? `${detail.dispatch.label}, ${detail.dispatch.addressText}` : "Not set"}</dd></div>
+          <div><dt>Opening hours</dt><dd>{detail.dispatch?.hours ? describeHours(detail.dispatch.hours) : "Not set"}</dd></div>
           <div><dt>Payout</dt><dd>{detail.payout ? `${PAYOUT_METHOD_LABEL[detail.payout.method] ?? "Payout"} to ${detail.payout.destinationMasked}, ${detail.payout.accountHolderName}` : "Not set"}</dd></div>
           <div>
             <dt>Seller agreement</dt>
@@ -82,6 +89,19 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <div><dt>New products</dt><dd>{detail.trustedAutoPublish ? "Go live without a review" : "Reviewed by BeautyBOX first"}</dd></div>
         </dl>
         {detail.bio ? <p>{detail.bio}</p> : null}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="vendor-names">
+        <h2 id="vendor-names">Names to compare</h2>
+        {detail.holderNameMismatch ? (
+          <Notice tone="warning" title="These two names are different" role="status">
+            <p>Check the documents before approving. A payout to an account in another name can be delayed or go to the wrong person.</p>
+          </Notice>
+        ) : null}
+        <dl className={styles.facts}>
+          <div><dt>Name on ID or RDB certificate</dt><dd>{detail.kycHolderName ?? "Not set"}</dd></div>
+          <div><dt>Name on the payout account</dt><dd>{detail.payout?.accountHolderName ?? "Not set"}</dd></div>
+        </dl>
       </section>
 
       <section className={styles.panel} aria-labelledby="vendor-readiness">
@@ -122,8 +142,9 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
                 triggerVariant="primary"
                 title={`Approve ${detail.shopName}`}
                 summary={["The seller is told by email and can start adding products."]}
-                warning={gaps.length ? `Still missing: ${gaps.join(", ")}.` : undefined}
-                {...decision("APPROVE")}
+                warning={approveWarnings.join(" ") || undefined}
+                endpoint={`/staff/vendors/${detail.sellerId}/decision`}
+                staticBody={{ expectedVersion: detail.version, decision: "APPROVE", documents: approvalDocuments(detail.kycDocuments) }}
                 fields={[{ name: "reason", label: "Reason", kind: "textarea" }]}
                 confirmLabel="Approve shop"
               />

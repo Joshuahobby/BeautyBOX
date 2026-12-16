@@ -474,6 +474,7 @@ model Seller {
   entityType                    SellerEntityType? @map("entity_type")
   bio                           String?
   neighborhood                  String?
+  kycHolderName                 String?           @map("kyc_holder_name")
   logoStorageKey                String?           @map("logo_storage_key")
   bannerStorageKey              String?           @map("banner_storage_key")
   isPaused                      Boolean           @default(false) @map("is_paused")

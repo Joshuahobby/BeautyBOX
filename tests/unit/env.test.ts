@@ -103,3 +103,12 @@ describe("routing provider selection", () => {
     expect(problems()).toMatch(/fake routing is forbidden in production/);
   });
 });
+
+describe("synthetic Seller Agreement", () => {
+  it("is only ever accepted by a test run", () => {
+    configure({ SELLER_AGREEMENT_TEST_FILE: "tests/fixtures/seller-agreement.synthetic.json" });
+    expect(problems()).toContain("SELLER_AGREEMENT_TEST_FILE: a synthetic agreement is only allowed when APP_ENV=test");
+    configure({ APP_ENV: "test", SELLER_AGREEMENT_TEST_FILE: "tests/fixtures/seller-agreement.synthetic.json" });
+    expect(problems()).toBe("");
+  });
+});

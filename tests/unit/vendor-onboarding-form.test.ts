@@ -6,6 +6,8 @@ import {
   checkStepUpSubmit,
   dispatchStepBody,
   dispatchStepErrors,
+  documentsStepBody,
+  documentsStepErrors,
   editingFlags,
   effectiveGaps,
   firstErrorField,
@@ -19,10 +21,12 @@ import {
   reusableChallenge,
   shopStepBody,
   shopStepErrors,
+  slugFrom,
   stepUpFocusTarget,
   stepUpSendingMessage,
   type SavedShopFields,
 } from "@/lib/vendor-onboarding-form";
+import { customForm, HOURS_PRESETS } from "@/lib/weekly-hours";
 
 const base = {
   shopName: "Glow by Amina",
@@ -87,14 +91,14 @@ describe("step 1: your shop", () => {
 });
 
 describe("step 3: dispatch and payout", () => {
-  const dispatch = { label: "My shop", addressText: "KG 7 Ave", lat: "-1.9441", lng: "30.0619" };
+  const dispatch = { label: "My shop", addressText: "KG 7 Ave", lat: "-1.9441", lng: "30.0619", hoursChoice: "MON_SAT" as const, customHours: customForm(null) };
 
   it("accepts a complete place and builds the body", () => {
     const payout = { method: "MTN_MOMO_RWA" as const, destination: " 0788123456 ", holder: " Amina Uwase " };
     expect(dispatchStepErrors({ ...dispatch, ...payout }, true)).toEqual({});
     expect(dispatchStepBody({ ...dispatch, ...payout }, true)).toEqual({
       onboardingStep: 4,
-      dispatch: { label: "My shop", addressText: "KG 7 Ave", lat: -1.9441, lng: 30.0619 },
+      dispatch: { label: "My shop", addressText: "KG 7 Ave", lat: -1.9441, lng: 30.0619, hours: HOURS_PRESETS.MON_SAT.hours },
       payout: { method: "MTN_MOMO_RWA", destination: "0788123456", accountHolderName: "Amina Uwase" },
     });
   });
@@ -105,8 +109,12 @@ describe("step 3: dispatch and payout", () => {
   });
 
   it("reports each problem against its own field", () => {
-    const errors = dispatchStepErrors({ label: "", addressText: "x", lat: "10", lng: "", method: "BANK_TRANSFER", destination: "", holder: "" }, true);
-    expect(Object.keys(errors)).toEqual(["label", "addressText", "lat", "lng", "destination", "accountHolderName"]);
+    const errors = dispatchStepErrors(
+      { label: "", addressText: "x", lat: "10", lng: "", hoursChoice: "", customHours: customForm(null), method: "BANK_TRANSFER", destination: "", holder: "" },
+      true,
+    );
+    expect(Object.keys(errors)).toEqual(["label", "addressText", "lat", "lng", "hours", "destination", "accountHolderName"]);
+    expect(firstErrorField({ "hours-tue": "x", destination: "y" })).toBe("hours-tue");
     expect(errors.destination).toMatch(/bank/i);
   });
 });
@@ -184,8 +192,9 @@ const savedShop: SavedShop = {
   entityType: "REGISTERED_BUSINESS" as const,
   contactPhoneMasked: "+250 78* *** *56",
   businessTinMasked: "*****6789",
-  dispatch: { label: "My shop", addressText: "KG 7 Ave, the old address", lat: -1.95, lng: 30.06 },
+  dispatch: { label: "My shop", addressText: "KG 7 Ave, the old address", lat: -1.95, lng: 30.06, hours: HOURS_PRESETS.EVERY_DAY.hours },
   payout: { method: "MTN_MOMO_RWA" as const, accountHolderName: "Amina Uwase" },
+  kycHolderName: "Amina Uwase Ltd",
   documents: [],
   readiness: { complete: false, missing: ["documents.RDB_CERTIFICATE"] },
 };
@@ -208,9 +217,11 @@ describe("reloading the saved application replaces the whole draft at once", () 
       addressText: "KG 7 Ave, the old address",
       lat: "-1.95",
       lng: "30.06",
+      hoursChoice: "EVERY_DAY",
       payoutMethod: "MTN_MOMO_RWA",
       destination: "",
       accountHolderName: "Amina Uwase",
+      kycHolderName: "Amina Uwase Ltd",
       editPayout: false,
       idType: "NATIONAL_ID",
       agreed: false,
@@ -228,6 +239,7 @@ describe("reloading the saved application replaces the whole draft at once", () 
       businessTinMasked: null,
       dispatch: null,
       payout: null,
+      kycHolderName: null,
     });
     expect(empty).toMatchObject({
       slug: "",
@@ -241,9 +253,12 @@ describe("reloading the saved application replaces the whole draft at once", () 
       addressText: "",
       lat: KIGALI_CENTRE.lat,
       lng: KIGALI_CENTRE.lng,
+      // No hours are assumed: the seller picks them in one tap.
+      hoursChoice: "",
       payoutMethod: "MTN_MOMO_RWA",
       editPayout: true,
       accountHolderName: "",
+      kycHolderName: "",
     });
   });
 
@@ -260,7 +275,7 @@ describe("reloading the saved application replaces the whole draft at once", () 
       version: 5,
       shopName: "Glow by Amina Beauty",
       businessTinMasked: null,
-      dispatch: { label: "Stockroom", addressText: "KG 11 Ave 3, corrected", lat: -1.9501, lng: 30.0702 },
+      dispatch: { label: "Stockroom", addressText: "KG 11 Ave 3, corrected", lat: -1.9501, lng: 30.0702, hours: HOURS_PRESETS.MON_SAT.hours },
     };
     const reloaded = reloadSnapshot(version5);
 
@@ -277,13 +292,17 @@ describe("reloading the saved application replaces the whole draft at once", () 
         addressText: reloaded.form.addressText,
         lat: reloaded.form.lat,
         lng: reloaded.form.lng,
+        hoursChoice: reloaded.form.hoursChoice,
+        customHours: reloaded.form.customHours,
         method: reloaded.form.payoutMethod,
         destination: reloaded.form.destination,
         holder: reloaded.form.accountHolderName,
       },
       editing.payout,
     );
-    expect(dispatchBody.dispatch).toEqual({ label: "Stockroom", addressText: "KG 11 Ave 3, corrected", lat: -1.9501, lng: 30.0702 });
+    expect(dispatchBody.dispatch).toEqual({
+      label: "Stockroom", addressText: "KG 11 Ave 3, corrected", lat: -1.9501, lng: 30.0702, hours: HOURS_PRESETS.MON_SAT.hours,
+    });
 
     // Step 1 as well: the shop name is the newer one and a TIN cleared elsewhere can be entered again.
     expect(reloaded.form.shopName).toBe("Glow by Amina Beauty");
@@ -443,10 +462,55 @@ describe("step 4 when the server says something is missing", () => {
   });
 });
 
-it("says the code is on its way, not that it has already arrived", () => {
+it("words the code window so it stays true from the moment of asking until the code expires", () => {
   const text = stepUpSendingMessage("amina@example.test");
-  expect(text).toContain("We are emailing a 6-digit code to amina@example.test.");
-  expect(text).toContain("It can take up to a minute to arrive.");
-  expect(text).not.toMatch(/we emailed|we sent/i);
-  expect(stepUpSendingMessage(null)).toContain("We are emailing a 6-digit code.");
+  expect(text).toBe(
+    "Your 6-digit code goes to amina@example.test. It can take up to a minute to arrive. Nothing yet? Check your spam folder, or choose Send a new code.",
+  );
+  // No "now sending" that goes stale, and no claim that it has arrived.
+  expect(text).not.toMatch(/we are emailing|we are sending|we emailed|we sent/i);
+  expect(stepUpSendingMessage(null)).toContain("Your 6-digit code goes to your email.");
+});
+
+it("does not tell a seller to try again when the Seller Agreement is not published yet", () => {
+  const failure = {
+    status: 409, code: "PUBLICATION_BLOCKED",
+    message: "The Seller Agreement is being finalised. Applications open once it is published.",
+    fieldErrors: [{ field: "agreement", message: "The Seller Agreement is being finalised. Applications open once it is published." }],
+  };
+  expect(resolveSubmitRejection({ failure, idType: "NATIONAL_ID", refreshed: true }).problem).toEqual({
+    kind: "generic", text: failure.message, repairs: [],
+  });
+});
+
+describe("step 2: the name on the seller's ID or certificate", () => {
+  it("asks for the name before the seller moves on", () => {
+    expect(documentsStepErrors({ kycHolderName: " " }).kycHolderName).toBe("Enter the name exactly as it is written on your document.");
+    expect(documentsStepErrors({ kycHolderName: "x".repeat(101) }).kycHolderName).toBeTruthy();
+    expect(documentsStepErrors({ kycHolderName: "Amina Uwase" })).toEqual({});
+  });
+
+  it("saves the trimmed name and moves to step 3", () => {
+    expect(documentsStepBody({ kycHolderName: "  Amina Uwase " })).toEqual({ onboardingStep: 3, kycHolderName: "Amina Uwase" });
+  });
+
+  it("takes the seller back to the name when it is the missing item", () => {
+    const result = resolveSubmitRejection({
+      failure: { status: 422, code: "VALIDATION_ERROR", message: "m", fieldErrors: [{ field: "kycHolderName", message: "x" }] },
+      idType: "NATIONAL_ID",
+      refreshed: true,
+    });
+    expect(result.problem.repairs).toEqual([{ key: "kycHolderName", label: "Name on your document", step: 2, targetId: "sell-kycHolderName" }]);
+    expect(firstErrorField({ kycHolderName: "x", label: "y" })).toBe("kycHolderName");
+  });
+});
+
+describe("the shop web link made from the shop name", () => {
+  it("drops accents instead of turning them into dashes", () => {
+    expect(slugFrom("Élise Beauté")).toBe("elise-beaute");
+    expect(slugFrom("  Glow by Amina! ")).toBe("glow-by-amina");
+    expect(slugFrom("a".repeat(80))).toHaveLength(60);
+    // Cutting at the limit never leaves a dash at the end, which the server would refuse.
+    expect(slugFrom(`${"a".repeat(59)} b`)).toBe("a".repeat(59));
+  });
 });

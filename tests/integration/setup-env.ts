@@ -12,3 +12,5 @@ for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
 if (process.env.APP_ENV !== "test" || !/beautybox_test/.test(process.env.DATABASE_URL ?? "")) {
   throw new Error("Integration tests require APP_ENV=test and the beautybox_test database");
 }
+// The real Seller Agreement is not published yet, so tests accept a synthetic one (APP_ENV=test only).
+process.env.SELLER_AGREEMENT_TEST_FILE = "tests/fixtures/seller-agreement.synthetic.json";

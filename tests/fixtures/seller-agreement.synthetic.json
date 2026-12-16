@@ -1,0 +1,13 @@
+{
+  "version": "2026-12-v1",
+  "title": "Synthetic test agreement (not the BeautyBOX Seller Agreement)",
+  "sections": [
+    {
+      "heading": "Test text only",
+      "paragraphs": [
+        "This is made-up text so that automated tests can accept an agreement. It has no legal meaning.",
+        "The BeautyBOX Seller Agreement has not been written or reviewed yet."
+      ]
+    }
+  ]
+}

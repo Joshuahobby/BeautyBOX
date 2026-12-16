@@ -1,3 +1,4 @@
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { NextRequest } from "next/server";
@@ -8,6 +9,8 @@ import { kycStorage, mediaStorage, setAdaptersForTests } from "@/adapters/regist
 import type { LocalMediaStorage } from "@/adapters/storage/local";
 import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { runDueJobs } from "@/modules/jobs/worker";
+import { updateSettings } from "@/modules/settings/admin";
+import type { SettingsInput } from "@/modules/settings/admin";
 import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { applyVendorDecision, resetVendorMfa, updateVendorCommercial } from "@/modules/staff/vendors";
@@ -71,6 +74,12 @@ async function staff(role: Role) {
   return header;
 }
 
+async function adminIdentity(): Promise<StaffIdentity> {
+  const authUserId = (await staff("ADMIN")).split(":")[0]!;
+  const row = await db().staffMember.findFirstOrThrow({ where: { authUserId } });
+  return { staffId: row.id, authUserId, role: "ADMIN", roleVersion: row.roleVersion, displayName: row.displayName, email: row.email };
+}
+
 const PHONE = "+250788123456";
 const TIN = "123456789";
 const PAYOUT = "+250788123457";
@@ -104,14 +113,14 @@ async function seedVendor(over: SeedOptions = {}) {
   const entity = over.entity === undefined ? "REGISTERED_BUSINESS" : over.entity;
   const seller = await db().seller.create({
     data: {
-      name: `Amina Beauty ${tag}`, type: "THIRD_PARTY", status: (over.status ?? "PENDING_APPROVAL") as never, isActive: true, isPaused: over.isPaused ?? false,
+      name: `Amina Beauty ${tag}`, kycHolderName: "Amina Uwase", type: "THIRD_PARTY", status: (over.status ?? "PENDING_APPROVAL") as never, isActive: true, isPaused: over.isPaused ?? false,
       slug: `amina-${tag}`, neighborhood: "Remera", entityType: entity, bio: "Skincare made in Kigali.",
       contactEmail: `vendor-${tag}@example.test`, contactPhoneEncrypted: encryptField(PHONE), contactPhoneMasked: maskPhone(PHONE),
       businessTinEncrypted: entity === "REGISTERED_BUSINESS" ? encryptField(TIN) : null,
       ...(over.payout === false ? {} : {
         payoutMethod: "MTN_MOMO_RWA", payoutDestinationEncrypted: encryptField(PAYOUT), payoutDestinationMasked: maskPhone(PAYOUT), payoutAccountHolderName: "Amina Uwase",
       }),
-      draftDispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 },
+      draftDispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
       ...(over.agreement === false ? {} : { agreementVersion: AGREEMENT_VERSION, agreementAcceptedAt: new Date() }),
       lastSubmittedAt: new Date(), onboardingStep: 4,
       memberships: { create: { authUserId, email: `owner-${tag}@example.test`, displayName: "Amina", role: "OWNER", mfaState: "VERIFIED_REQUIRED" } },
@@ -141,8 +150,18 @@ async function setSettings(patch: Record<string, unknown>) {
   });
 }
 
-const decide = (sellerId: string, body: Record<string, unknown>, as?: string, key?: string | null) =>
+const decideRaw = (sellerId: string, body: Record<string, unknown>, as?: string, key?: string | null) =>
   call(decisionRoute.POST, "POST", `/staff/vendors/${sellerId}/decision`, { as, params: { sellerId }, body, key });
+/** The documents a reviewer has on screen: an approval names them with the digest of what was shown. */
+async function shownDocuments(sellerId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(sellerId)) return [];
+  const rows = await db().sellerKycDocument.findMany({
+    where: { sellerId, status: { in: ["REVIEW_READY", "APPROVED"] }, artifactDigestSha256: { not: null } }, orderBy: { createdAt: "asc" },
+  });
+  return rows.map((row) => ({ docId: row.id, sha256: row.artifactDigestSha256! }));
+}
+const decide = async (sellerId: string, body: Record<string, unknown>, as?: string, key?: string | null) =>
+  decideRaw(sellerId, body.decision === "APPROVE" ? { documents: await shownDocuments(sellerId), ...body } : body, as, key);
 const seller = (id: string) => db().seller.findUniqueOrThrow({ where: { id } });
 const jobs = (type: string) => db().outboxJob.findMany({ where: { type: type as never } });
 const everything = async () => JSON.stringify(await db().auditEvent.findMany());
@@ -546,26 +565,22 @@ describe("public photo copies follow seller visibility", () => {
     expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
 
     const flipKey = tokenKey();
-    const flipBody = { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true }, reason: "Open the marketplace" };
-    const flipped = await call(settingsRoute.PUT, "PUT", "/staff/settings", { as: admin, body: flipBody, key: flipKey });
-    expect(flipped.status).toBe(200);
-    expect(flipped.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
+    const flipBody = { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true } as unknown as SettingsInput, reason: "Open the marketplace" };
+    const identity = await adminIdentity();
+    const flipped = await updateSettings(identity, flipBody, flipKey, null);
+    expect(flipped).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
     expect(await syncKeys()).toEqual([photo.storageKey]);
     // The audit trail records both switches before and after.
     const flipAudit = await db().auditEvent.findFirstOrThrow({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } });
     expect(flipAudit.beforeSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
     expect(flipAudit.afterSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
     // Replaying the same request neither writes a new version nor queues the photos twice.
-    const flipReplay = await call(settingsRoute.PUT, "PUT", "/staff/settings", { as: admin, body: flipBody, key: flipKey });
-    expect(flipReplay.status).toBe(200);
-    expect(flipReplay.body).toMatchObject({ marketplaceEnabled: true, version: flipped.body.version });
+    expect(await updateSettings(identity, flipBody, flipKey, null)).toMatchObject({ marketplaceEnabled: true, version: flipped.version });
     expect(await syncKeys()).toEqual([photo.storageKey]);
     expect(await db().auditEvent.count({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } })).toBe(1);
 
     // Writing the same value again is not a change.
-    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
-      as: admin, body: { expectedVersion: flipped.body.version, settings: { ...editable, marketplaceEnabled: true }, reason: "Unchanged" },
-    });
+    await updateSettings(identity, { expectedVersion: flipped.version, settings: { ...editable, marketplaceEnabled: true } as unknown as SettingsInput, reason: "Unchanged" }, tokenKey(), null);
     expect(await syncKeys()).toEqual([photo.storageKey]);
 
     // Closing it queues the same photos again so the public copies can be taken away.
@@ -1754,9 +1769,9 @@ describe("a suspension and the marketplace switch", () => {
     const suspension = decide(sellerId, { expectedVersion: 1, decision: "SUSPEND", reason: "Counterfeit complaint." }, admin);
     await vi.waitFor(async () => expect(await advisory(true, "ShareLock")).toBe(1));
 
-    const activation = call(settingsRoute.PUT, "PUT", "/staff/settings", {
-      as: admin, body: { expectedVersion: version, settings: { ...editable, marketplaceEnabled: true }, reason: "Open the marketplace" },
-    });
+    const activation = updateSettings(
+      await adminIdentity(), { expectedVersion: version, settings: { ...editable, marketplaceEnabled: true } as unknown as SettingsInput, reason: "Open the marketplace" }, tokenKey(), null,
+    );
     await vi.waitFor(async () => expect(await advisory(false)).toBe(1));
     // The switch waits for the suspension instead of publishing the photos of a shop about to be suspended.
     const first = await Promise.race([
@@ -1768,10 +1783,103 @@ describe("a suspension and the marketplace switch", () => {
     await holding;
     const [suspended, activated] = await Promise.all([suspension, activation]);
     expect(suspended.status).toBe(200);
-    expect(activated.status).toBe(200);
-    expect(activated.body.marketplaceEnabled).toBe(true);
+    expect(activated.marketplaceEnabled).toBe(true);
     expect(await seller(sellerId)).toMatchObject({ status: "SUSPENDED", isPaused: true });
     await runDueJobs({ batchSize: 50, maxRuntimeMs: 5000 });
     expect(await publicCopy()).toBe(false);
+  });
+});
+
+describe("opening hours in review", () => {
+  it("shows the seller's hours and will not approve a dispatch point saved without them", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const detail = () => call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: admin, params: { sellerId } });
+    expect((await detail()).body.dispatch.hours).toEqual(HOURS_PRESETS.MON_SAT.hours);
+
+    await db().seller.update({
+      where: { id: sellerId }, data: { draftDispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 } },
+    });
+    expect((await detail()).body).toMatchObject({ dispatch: { hours: null }, readiness: { complete: false, missing: ["dispatchHours"] } });
+    expect((await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "Try" }, admin)).status).toBe(422);
+    expect((await seller(sellerId)).status).toBe("PENDING_APPROVAL");
+  });
+});
+
+describe("the marketplace switch before shoppers can see seller shops", () => {
+  it("cannot be turned on over the API", async () => {
+    const admin = await staff("ADMIN");
+    const current = (await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin })).body;
+    const { version, publicationBlocks: _blocks, ...editable } = current;
+    const refused = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      as: admin, body: { expectedVersion: version, settings: { ...editable, marketplaceEnabled: true }, reason: "Open early" },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.fieldErrors).toEqual([
+      { field: "settings.marketplaceEnabled", message: "Showing seller shops to shoppers is not available yet." },
+    ]);
+    expect((await currentSettings()).marketplaceEnabled).toBe(false);
+    expect((await currentSettings()).version).toBe(version);
+  });
+});
+
+describe("an approval is bound to the documents the reviewer saw", () => {
+  const approval = { expectedVersion: 1, decision: "APPROVE", reason: "Documents match." };
+
+  it("shows each document's digest and uploaded size", async () => {
+    const vendor = await seedVendor();
+    const admin = await staff("ADMIN");
+    const detail = await call(detailRoute.GET, "GET", `/staff/vendors/${vendor.seller.id}`, { as: admin, params: { sellerId: vendor.seller.id } });
+    expect(detail.body.kycDocuments.map((doc: { docId: string; sha256: string; sizeBytes: number }) => [doc.docId, doc.sha256, doc.sizeBytes]))
+      .toEqual(vendor.docs.map((doc) => [doc.id, doc.artifactDigestSha256, doc.sizeBytes]));
+  });
+
+  it("refuses an approval that names no documents, other digests or only some of them", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const admin = await staff("ADMIN");
+    const shown = await shownDocuments(sellerId);
+
+    const none = await decideRaw(sellerId, approval, admin);
+    expect(none.status).toBe(422);
+    expect(none.body.fieldErrors).toMatchObject([{ field: "documents" }]);
+    for (const documents of [
+      shown.slice(1),
+      shown.map((doc, i) => (i === 0 ? { ...doc, sha256: "b".repeat(64) } : doc)),
+      [...shown, { docId: randomUUID(), sha256: "c".repeat(64) }],
+      [shown[0]!, shown[0]!],
+    ]) {
+      const result = await decideRaw(sellerId, { ...approval, documents }, admin);
+      expect(result.status).toBe(409);
+      expect(result.body.code).toBe("VERSION_CONFLICT");
+    }
+    expect((await seller(sellerId)).status).toBe("PENDING_APPROVAL");
+    expect((await db().sellerKycDocument.findMany({ where: { sellerId } })).map((doc) => doc.status)).toEqual(["REVIEW_READY", "REVIEW_READY"]);
+
+    expect((await decideRaw(sellerId, { ...approval, documents: [...shown].reverse() }, admin)).status).toBe(200);
+  });
+
+  it("refuses when a page set was replaced after the screen loaded, even at the same version", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const shown = await shownDocuments(sellerId);
+    await db().sellerKycDocument.update({ where: { id: vendor.docs[0]!.id }, data: { artifactDigestSha256: "d".repeat(64) } });
+    const result = await decideRaw(sellerId, { ...approval, documents: shown }, await staff("ADMIN"));
+    expect(result.status).toBe(409);
+    expect((await seller(sellerId)).status).toBe("PENDING_APPROVAL");
+  });
+});
+
+describe("the two holder names", () => {
+  it("are returned side by side with a flag when they differ", async () => {
+    const vendor = await seedVendor();
+    const sellerId = vendor.seller.id;
+    const detail = async () => (await call(detailRoute.GET, "GET", `/staff/vendors/${sellerId}`, { as: await staff("ADMIN"), params: { sellerId } })).body;
+    expect(await detail()).toMatchObject({ kycHolderName: "Amina Uwase", holderNameMismatch: false });
+    await db().seller.update({ where: { id: sellerId }, data: { kycHolderName: "Grace Mukamana" } });
+    expect(await detail()).toMatchObject({ kycHolderName: "Grace Mukamana", holderNameMismatch: true });
+    await db().seller.update({ where: { id: sellerId }, data: { kycHolderName: null } });
+    expect((await detail()).readiness.missing).toEqual(["kycHolderName"]);
   });
 });

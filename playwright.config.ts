@@ -59,6 +59,9 @@ export default defineConfig({
       // Nothing is sent: the fake adapter writes to devsim.email_messages, where the vendor
       // onboarding spec reads the e-mailed step-up code (the default is "disabled").
       EMAIL_PROVIDER: "fake",
+      // No reviewed Seller Agreement is published yet, so a real server refuses applications. The
+      // onboarding journey publishes a synthetic one; the server accepts it only when APP_ENV=test.
+      SELLER_AGREEMENT_TEST_FILE: "tests/fixtures/seller-agreement.synthetic.json",
       VAPID_SUBJECT: "mailto:synthetic@example.test",
       VAPID_PUBLIC_KEY: testPair.getPublicKey().toString("base64url"),
       VAPID_PRIVATE_KEY: testPair.getPrivateKey().toString("base64url"),

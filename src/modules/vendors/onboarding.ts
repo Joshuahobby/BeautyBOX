@@ -15,10 +15,13 @@ import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
 import { logEvent } from "@/server/log";
+import { AGREEMENT_NOT_PUBLISHED } from "@/lib/seller-agreement";
+import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
+import { publishedAgreement } from "./agreement";
 import { assertVendorIdentityAvailable, type VendorContext } from "./identity";
 import { enqueueKycPurge } from "./kyc-purge";
 import { enqueueVendorNotification } from "./notifications";
-import { issueStepUpChallenge, verifyAndConsumeStepUpChallenge, verifyStepUpChallenge } from "./step-up";
+import { getActiveStepUpChallenge, issueStepUpChallenge, verifyAndConsumeStepUpChallenge, verifyStepUpChallenge } from "./step-up";
 
 // Vendor sign-up and shop application (Phase 2 M1). The shop is always the one in the signed-in
 // membership (VendorContext): nothing in a request names or selects a seller. Phone, TIN and
@@ -31,7 +34,8 @@ const CANNOT_REGISTER = "This account cannot be registered as a vendor.";
 
 type SignupInput = { email: string; password: string; displayName: string; turnstileToken: string };
 type PayoutMethod = "MTN_MOMO_RWA" | "AIRTEL_RWA" | "BANK_TRANSFER";
-type Dispatch = { label: string; addressText: string; lat: number; lng: number };
+// A place saved before hours were collected has none; the seller is asked for them before sending.
+type Dispatch = { label: string; addressText: string; lat: number; lng: number; hours: WeeklyHours | null };
 
 // ---- Sign-up ---------------------------------------------------------------------------------
 
@@ -39,11 +43,12 @@ export async function registerVendorAccount(
   input: SignupInput,
   meta: { remoteIp: string; requestId: string | null },
 ): Promise<{ authUserId: string; sellerId: string; emailConfirmationRequired: boolean }> {
+  // Limited before anything is read, so the closed endpoint cannot be called without end.
+  await rateLimit("vendorSignup", "ip:" + meta.remoteIp);
   // Closed until staff switch it on. Nothing below runs (no provider call, no Turnstile call) before this.
   if (!(await currentSettings()).vendorSignupEnabled) {
     throw new DomainError("FORBIDDEN", "Vendor sign-up is not open yet.");
   }
-  await rateLimit("vendorSignup", "ip:" + meta.remoteIp);
   await rateLimit("vendorSignup", "email:" + input.email);
   const human = await turnstileAdapter().verify({ token: input.turnstileToken, expectedAction: "vendor_signup", remoteIp: meta.remoteIp });
   if (!human) throw new DomainError("FORBIDDEN", "We could not verify that you are not a robot. Please try again.");
@@ -117,9 +122,9 @@ const last4 = (digits: string) => "•••••" + digits.slice(-4);
 
 function asDispatch(value: Prisma.JsonValue | null): Dispatch | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { label, addressText, lat, lng } = value as Record<string, unknown>;
+  const { label, addressText, lat, lng, hours } = value as Record<string, unknown>;
   if (typeof label !== "string" || typeof addressText !== "string" || typeof lat !== "number" || typeof lng !== "number") return null;
-  return { label, addressText, lat, lng };
+  return { label, addressText, lat, lng, hours: parseHours(hours) };
 }
 
 const rank = (status: string) => (status === "APPROVED" ? 0 : status === "REVIEW_READY" ? 1 : 2);
@@ -143,7 +148,10 @@ function readiness(seller: Seller, documents: SellerKycDocument[]) {
   if (!seller.neighborhood) missing.push("neighborhood");
   if (!seller.entityType) missing.push("entityType");
   if (!seller.contactPhoneEncrypted) missing.push("contactPhone");
-  if (!asDispatch(seller.draftDispatch)) missing.push("dispatch");
+  if (!seller.kycHolderName) missing.push("kycHolderName");
+  const place = asDispatch(seller.draftDispatch);
+  if (!place) missing.push("dispatch");
+  else if (!place.hours) missing.push("dispatchHours");
   if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutAccountHolderName) missing.push("payout");
   const usable = new Set(documents.filter((d) => d.status === "REVIEW_READY" || d.status === "APPROVED").map((d) => d.docType));
   if (seller.entityType === "REGISTERED_BUSINESS") {
@@ -172,6 +180,7 @@ function view(seller: Seller, documents: SellerKycDocument[]) {
     entityType: seller.entityType,
     contactEmail: seller.contactEmail,
     contactPhoneMasked: seller.contactPhoneMasked,
+    kycHolderName: seller.kycHolderName,
     businessTinMasked: seller.businessTinEncrypted ? last4(decryptField(seller.businessTinEncrypted)) : null,
     payout: payoutReady
       ? { method: seller.payoutMethod as PayoutMethod, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
@@ -244,6 +253,7 @@ export async function saveVendorOnboardingDraft(
     if (input.bio !== undefined) { data.bio = input.bio === "" ? null : input.bio; touch("bio"); }
     if (input.neighborhood !== undefined) { data.neighborhood = input.neighborhood; touch("neighborhood"); }
     if (input.entityType !== undefined) { data.entityType = input.entityType; touch("entityType"); }
+    if (input.kycHolderName !== undefined) { data.kycHolderName = input.kycHolderName; touch("kycHolderName"); }
     if (input.contactPhone !== undefined) {
       data.contactPhoneEncrypted = encryptField(input.contactPhone);
       data.contactPhoneMasked = maskPhone(input.contactPhone);
@@ -256,7 +266,7 @@ export async function saveVendorOnboardingDraft(
     if (input.dispatch !== undefined) {
       data.draftDispatch = {
         label: input.dispatch.label, addressText: input.dispatch.addressText,
-        lat: round6(input.dispatch.lat), lng: round6(input.dispatch.lng),
+        lat: round6(input.dispatch.lat), lng: round6(input.dispatch.lng), hours: input.dispatch.hours,
       };
       touch("dispatch");
     }
@@ -334,6 +344,24 @@ function fieldErrorsFor(missing: string[]): FieldError[] {
   return missing.map((field) => ({ field, message: text(field) }));
 }
 
+/**
+ * The code that is already open for this draft, so a reloaded screen can use it instead of saying
+ * there is none. It says which challenge and until when; the code itself is never returned.
+ */
+export async function findVendorOnboardingStepUp(ctx: VendorContext, action: typeof SUBMIT_ACTION) {
+  await rateLimit("vendorStepUpStatus", ctx.authUserId);
+  const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { version: true, status: true } });
+  if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) return { challenge: null };
+  const latest = await db().stepUpChallenge.findFirst({
+    where: { sellerId: ctx.sellerId, actorAuthUserId: ctx.authUserId, action, expectedVersion: seller.version, consumedAt: null },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  // The shared check: same session and credentials, not expired, not locked by wrong guesses.
+  const open = latest ? await getActiveStepUpChallenge(ctx, latest.id) : null;
+  return { challenge: open ? { challengeId: open.challengeId, expiresAt: open.expiresAt, version: seller.version } : null };
+}
+
 export async function submitVendorOnboarding(
   ctx: VendorContext,
   input: VendorSubmitInput,
@@ -361,6 +389,13 @@ export async function submitVendorOnboarding(
       throw new DomainError("IDEMPOTENCY_CONFLICT", "This request is already being processed. Please retry.");
     }
     return getVendorOnboarding(ctx);
+  }
+
+  // Nobody can accept a text that does not exist: refused before anything is counted or spent.
+  if (!publishedAgreement()) {
+    throw new DomainError("PUBLICATION_BLOCKED", AGREEMENT_NOT_PUBLISHED, {
+      fieldErrors: [{ field: "agreement", message: AGREEMENT_NOT_PUBLISHED }],
+    });
   }
 
   await rateLimit("vendorSubmit", ctx.sellerId);
@@ -427,7 +462,7 @@ export async function submitVendorOnboarding(
       if (retired.count === 1) await enqueueKycPurge(tx, { docId: id, reason: "SUPERSEDED" });
     }
     const location = {
-      label: dispatch.label, addressText: dispatch.addressText, lat: dispatch.lat, lng: dispatch.lng,
+      label: dispatch.label, addressText: dispatch.addressText, lat: dispatch.lat, lng: dispatch.lng, hours: dispatch.hours!,
       isActive: true, approvalState: "PROPOSED" as const, dataOrigin: "VERIFIED" as const, parcelRules: { maxTotalUnits: 20 },
     };
     const existing = await tx.dispatchLocation.findFirst({ where: { sellerId: seller.id }, orderBy: { createdAt: "asc" }, select: { id: true } });

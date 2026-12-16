@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import {
   AGREEMENT_VERSION,
   RESERVED_SLUGS,
@@ -107,7 +108,10 @@ describe("onboarding draft schema", () => {
   it("restricts the entity type and the dispatch pin to Rwanda", () => {
     expect(vendorOnboardingDraftInput.safeParse({ ...draft, entityType: "REGISTERED_BUSINESS" }).success).toBe(true);
     expect(vendorOnboardingDraftInput.safeParse({ ...draft, entityType: "PARTNERSHIP" }).success).toBe(false);
-    const dispatch = { label: "Remera studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 };
+    const place = { label: "Remera studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 };
+    // A dispatch point always says when riders can collect.
+    expect(vendorOnboardingDraftInput.safeParse({ ...draft, dispatch: place }).success).toBe(false);
+    const dispatch = { ...place, hours: HOURS_PRESETS.MON_SAT.hours };
     expect(vendorOnboardingDraftInput.parse({ ...draft, dispatch }).dispatch).toMatchObject({ lat: -1.95, lng: 30.1 });
     for (const point of [{ lat: -0.5, lng: 30.1 }, { lat: -3.5, lng: 30.1 }, { lat: -1.95, lng: 28 }, { lat: -1.95, lng: 32 }]) {
       expect(vendorOnboardingDraftInput.safeParse({ ...draft, dispatch: { ...dispatch, ...point } }).success).toBe(false);

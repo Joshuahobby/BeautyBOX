@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeautyBOX Phase 1 application API",
-    "version": "1.2.13",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings."
+    "version": "1.2.14",
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready."
   },
   "servers": [
     {
@@ -6566,7 +6566,7 @@
       "post": {
         "operationId": "submitVendorOnboarding",
         "summary": "CC-49: submit the application for staff review",
-        "description": "Needs a code from POST /vendor/step-up issued for this exact draft version, a Turnstile token for the action vendor_onboarding and acceptance of agreement 2026-12-v1. An incomplete draft is 422 with the missing sections as field errors and no code is spent; a pin outside delivery coverage is 422 OUTSIDE_COVERAGE. On success the shop moves to PENDING_APPROVAL (a REJECTED shop counts a resubmission), its one dispatch location is created or updated for review and a confirmation e-mail is queued.",
+        "description": "Needs a code from POST /vendor/step-up issued for this exact draft version, a Turnstile token for the action vendor_onboarding and acceptance of agreement 2026-12-v1. An incomplete draft is 422 with the missing sections as field errors and no code is spent; a pin outside delivery coverage is 422 OUTSIDE_COVERAGE. On success the shop moves to PENDING_APPROVAL (a REJECTED shop counts a resubmission), its one dispatch location is created or updated for review and a confirmation e-mail is queued. CC-50: while no reviewed Seller Agreement text is published for that version, the answer is 409 PUBLICATION_BLOCKED and nothing changes. The dispatch hours and the name on the ID or certificate are also required.",
         "security": [
           {
             "VendorSession": []
@@ -7494,6 +7494,53 @@
           "ADMIN",
           "OPERATIONS"
         ]
+      }
+    },
+    "/vendor/step-up/active": {
+      "get": {
+        "operationId": "getVendorActiveStepUp",
+        "summary": "CC-50: the one-time code that is still open for the signed-in vendor, without the code",
+        "description": "Lets the screen ask for the code already sent after a reload. Answers a challenge only when it belongs to this vendor and session, is for the current draft version, is unused, unexpired and not locked; otherwise null. Never returns the code and never sends one. Rate limited (429).",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "VENDOR_ONBOARDING_SUBMIT"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorActiveStepUp"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -10473,7 +10520,7 @@
           },
           "marketplaceEnabled": {
             "type": "boolean",
-            "description": "CC-49: show approved third-party shops and their products to shoppers. Off by default. Optional on update; left out, the current value is kept. Changing it re-checks the public copy of every approved third-party product photo."
+            "description": "CC-49: show approved third-party shops and their products to shoppers. Off by default. Optional on update; left out, the current value is kept. Changing it re-checks the public copy of every approved third-party product photo. CC-50: PUT /staff/settings refuses to turn it on (422) until seller shops can be shown to shoppers (Milestone 3b)."
           }
         },
         "required": [
@@ -12623,7 +12670,8 @@
               "label",
               "addressText",
               "lat",
-              "lng"
+              "lng",
+              "hours"
             ],
             "properties": {
               "label": {
@@ -12645,6 +12693,9 @@
                 "type": "number",
                 "minimum": 28.8,
                 "maximum": 31
+              },
+              "hours": {
+                "$ref": "#/components/schemas/WeeklyHours"
               }
             }
           },
@@ -12693,6 +12744,12 @@
             ],
             "format": "uuid",
             "description": "A finalized SHOP_BRANDING upload of this shop."
+          },
+          "kycHolderName": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 100,
+            "description": "CC-50: the name as written on the National ID, passport or RDB certificate."
           }
         }
       },
@@ -12720,7 +12777,8 @@
           "bannerUploadId",
           "agreement",
           "documents",
-          "readiness"
+          "readiness",
+          "kycHolderName"
         ],
         "properties": {
           "status": {
@@ -12861,7 +12919,8 @@
                   "label",
                   "addressText",
                   "lat",
-                  "lng"
+                  "lng",
+                  "hours"
                 ],
                 "properties": {
                   "label": {
@@ -12875,6 +12934,16 @@
                   },
                   "lng": {
                     "type": "number"
+                  },
+                  "hours": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WeeklyHours"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -12943,6 +13012,13 @@
                 "description": "Names of the sections still needed, such as slug, payout or documents.TIN_CERTIFICATE."
               }
             }
+          },
+          "kycHolderName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CC-50: the name on the seller's ID or certificate, as they typed it."
           }
         }
       },
@@ -13462,7 +13538,9 @@
           "mimeType",
           "reviewedAt",
           "rejectionReason",
-          "artifactPath"
+          "artifactPath",
+          "sha256",
+          "sizeBytes"
         ],
         "properties": {
           "docId": {
@@ -13514,6 +13592,17 @@
           "artifactPath": {
             "type": "string",
             "description": "Path of GET /staff/vendors/{sellerId}/kyc/{docId}; add ?page=N for another page."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "CC-50: digest of the reviewed pages. Sent back with an approval."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000000,
+            "description": "CC-50: size of the file the seller uploaded."
           }
         }
       },
@@ -13548,7 +13637,9 @@
           "agreement",
           "readiness",
           "canViewKyc",
-          "kycDocuments"
+          "kycDocuments",
+          "kycHolderName",
+          "holderNameMismatch"
         ],
         "properties": {
           "sellerId": {
@@ -13729,7 +13820,8 @@
                   "label",
                   "addressText",
                   "lat",
-                  "lng"
+                  "lng",
+                  "hours"
                 ],
                 "properties": {
                   "label": {
@@ -13743,6 +13835,16 @@
                   },
                   "lng": {
                     "type": "number"
+                  },
+                  "hours": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WeeklyHours"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -13802,6 +13904,17 @@
             "items": {
               "$ref": "#/components/schemas/StaffVendorKycDocument"
             }
+          },
+          "kycHolderName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CC-50: the name on the seller's ID or certificate, as they typed it."
+          },
+          "holderNameMismatch": {
+            "type": "boolean",
+            "description": "CC-50: true when both names are present and are not the same words, ignoring case, accents, punctuation and order."
           }
         }
       },
@@ -13833,6 +13946,29 @@
             "minLength": 1,
             "maxLength": 500,
             "description": "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          },
+          "documents": {
+            "type": "array",
+            "maxItems": 10,
+            "description": "CC-50: needed for APPROVE (422 without it). The documents shown to the reviewer, each with its sha256 from StaffVendorDetail. 409 VERSION_CONFLICT when the current documents differ.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "docId",
+                "sha256"
+              ],
+              "properties": {
+                "docId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
           }
         }
       },
@@ -13977,6 +14113,252 @@
             "type": [
               "string",
               "null"
+            ]
+          }
+        }
+      },
+      "WeeklyHours": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "timezone",
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
+        ],
+        "description": "CC-50: weekly opening hours at the dispatch point in Kigali time. A closed day is null; at least one day is open.",
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "enum": [
+              "Africa/Kigali"
+            ]
+          },
+          "mon": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "tue": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "wed": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "thu": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "fri": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "sat": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          },
+          "sun": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "opens",
+                  "closes"
+                ],
+                "properties": {
+                  "opens": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+                  },
+                  "closes": {
+                    "type": "string",
+                    "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                    "description": "Later than opens."
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "VendorActiveStepUp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "challengeId",
+                  "expiresAt",
+                  "version"
+                ],
+                "properties": {
+                  "challengeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991,
+                    "description": "The draft version the code is for."
+                  }
+                }
+              }
             ]
           }
         }

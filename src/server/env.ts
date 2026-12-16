@@ -163,6 +163,9 @@ const schema = z
           "comma-separated lower-case host names",
         ),
     ),
+    // A synthetic Seller Agreement for automated tests only; the real text is published in code
+    // (src/modules/vendors/agreement.ts) once the founder and counsel approve it.
+    SELLER_AGREEMENT_TEST_FILE: unsetIfEmpty(z.string()),
     // Launch e-mail list (DR-045): closed until the founder opens it; the privacy contact is required then.
     LAUNCH_LIST: z.enum(["closed", "open"]).default("closed"),
     LAUNCH_LIST_CONTACT_EMAIL: unsetIfEmpty(z.email()),
@@ -233,6 +236,9 @@ const schema = z
       for (const key of ["TURNSTILE_SECRET_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY"] as const) {
         if (!env[key]) problem(key, "required when TURNSTILE_PROVIDER=cloudflare");
       }
+    }
+    if (env.SELLER_AGREEMENT_TEST_FILE && env.APP_ENV !== "test") {
+      problem("SELLER_AGREEMENT_TEST_FILE", "a synthetic agreement is only allowed when APP_ENV=test");
     }
     if (env.STAFF_AUTH_PROVIDER === "test" && env.APP_ENV !== "test") {
       problem(

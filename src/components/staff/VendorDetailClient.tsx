@@ -9,6 +9,7 @@ import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL } from "@/components/vendor/labels";
 import { buildCommercialBody, commercialIsStale, openCommercialForm, type CommercialOpening } from "@/lib/vendor-commercial-dialog";
+import { formatFileSize } from "@/lib/vendor-review";
 import { announceStaff } from "./StaffAnnouncer";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
@@ -18,6 +19,7 @@ type KycDocument = {
   docType: string;
   status: string;
   artifactPages: number;
+  sizeBytes: number;
   rejectionReason: string | null;
 };
 
@@ -45,7 +47,7 @@ export function VendorKycDocuments({ sellerId, documents }: { sellerId: string; 
               <span className={BADGE[DOC_STATUS_TONE[doc.status] ?? "plain"]}>{DOC_STATUS_LABEL[doc.status] ?? doc.status}</span>
             </div>
             {doc.rejectionReason ? <p>Reason it was not accepted: {doc.rejectionReason}</p> : null}
-            <p className="label-text">Opening a page is recorded in the audit trail.</p>
+            <p className="label-text">Uploaded file: {formatFileSize(doc.sizeBytes)}. Opening a page is recorded in the audit trail.</p>
             <div className={styles.pages} role="group" aria-label={`Pages of ${DOC_TYPE_LABEL[doc.docType] ?? "document"}`}>
               {pages.map((page) => (
                 <Button

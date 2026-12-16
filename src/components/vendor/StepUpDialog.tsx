@@ -26,7 +26,8 @@ import styles from "./Vendor.module.css";
  *
  * The code that was sent is kept while the application stays the same and the code has not
  * expired, even when the window is closed and opened again. The server waits a minute between
- * codes but allows five tries on one code, so a mistyped digit must not cost a new code.
+ * codes but allows five tries on one code, so a mistyped digit must not cost a new code. After a
+ * reload or an evicted tab the server is asked which code is still open before a new one.
  *
  * A code that cannot be used is never left in place: it is cleared before a replacement is asked
  * for and again the moment it expires, so a failed replacement request leaves nothing to send.
@@ -71,6 +72,20 @@ export function StepUpDialog({
     setChallenge(null);
   }
 
+  /** The code already open for this draft, if the server can say. Not knowing is the same as none. */
+  async function openChallenge(): Promise<StepUpChallenge | null> {
+    try {
+      return (await api<{ challenge: StepUpChallenge | null }>("/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT")).challenge;
+    } catch {
+      return null;
+    }
+  }
+
+  async function newChallenge(): Promise<StepUpChallenge> {
+    const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    return { challengeId: sent.challengeId, expiresAt: sent.expiresAt, version };
+  }
+
   /** Asks for a code. A resend by choice keeps the earlier code only while it can still be used. */
   async function issue(explicitResend: boolean) {
     if (issuingNow.current) return;
@@ -84,8 +99,9 @@ export function StepUpDialog({
     kept.current = held;
     setChallenge(held);
     try {
-      const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
-      const next = { challengeId: sent.challengeId, expiresAt: sent.expiresAt, version };
+      // A reload forgets the code that was sent; a resend by choice always asks for a new one.
+      const found = explicitResend ? null : reusableChallenge(await openChallenge(), version, Date.now());
+      const next = found ?? (await newChallenge());
       kept.current = next;
       setChallenge(next);
     } catch (cause) {
@@ -197,13 +213,16 @@ export function StepUpDialog({
         <Dialog.Overlay className={styles.dialogOverlay} />
         <Dialog.Content className={styles.dialog} aria-describedby="step-up-description">
           <Dialog.Title className="section-title">Confirm it is you</Dialog.Title>
-          <p id="step-up-description">
-            {active
-              ? `${stepUpSendingMessage(email)} Enter it to send your application. The code only works for the application as it is now.`
-              : issuing
-                ? "We are sending you a 6-digit code by email."
-                : "There is no code to use yet. Choose Send a new code."}
-          </p>
+          <div id="step-up-description">
+            {active ? (
+              <>
+                <p>Enter the code to send your application. It only works for the application as it is now.</p>
+                <p>{stepUpSendingMessage(email)}</p>
+              </>
+            ) : (
+              <p>{issuing ? "Getting your 6-digit code." : "There is no code to use yet. Choose Send a new code."}</p>
+            )}
+          </div>
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
           {active && !checkReady ? (
             <Notice tone="warning" title="Complete the security check again" role="status">

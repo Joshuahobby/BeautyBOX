@@ -1,3 +1,4 @@
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { NextRequest } from "next/server";
@@ -14,6 +15,7 @@ import { ABANDONED_PURGE_DELAY_SECONDS, retireAbandonedKyc } from "@/modules/ven
 import { decryptField } from "@/server/crypto";
 import { db, transaction } from "@/server/db";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
+import { updateSettings, type SettingsInput } from "@/modules/settings/admin";
 import * as signupRoute from "@/app/api/v1/vendor/signup/route";
 import * as onboardingRoute from "@/app/api/v1/vendor/onboarding/route";
 import * as submitRoute from "@/app/api/v1/vendor/onboarding/submit/route";
@@ -103,11 +105,21 @@ async function staff(role: Role) {
 
 const readSettings = async () => (await call(staffSettings.GET, "GET", "/staff/settings", { staff: await staff("ADMIN") })).body;
 
-/** Changes the vendor-related switches the way staff do: through the audited settings endpoint. */
+/**
+ * Changes the vendor-related switches the way staff do: through the audited settings endpoint. The
+ * endpoint refuses to show seller shops to shoppers until M3b, so that one change uses the settings
+ * module behind it, which is audited the same way.
+ */
 async function setSwitches(patch: Record<string, unknown>) {
   const admin = await staff("ADMIN");
   const current = await readSettings();
   const { version, publicationBlocks: _blocks, ...editable } = current;
+  if ({ ...editable, ...patch }.marketplaceEnabled) {
+    const authUserId = admin.split(":")[0]!;
+    const row = await db().staffMember.findFirstOrThrow({ where: { authUserId } });
+    const identity = { staffId: row.id, authUserId, role: row.role, roleVersion: row.roleVersion, displayName: row.displayName, email: row.email };
+    return updateSettings(identity, { expectedVersion: version, settings: { ...editable, ...patch } as unknown as SettingsInput, reason: "Test switches" }, `test-${randomUUID()}`, null);
+  }
   const saved = await call(staffSettings.PUT, "PUT", "/staff/settings", {
     staff: admin, body: { expectedVersion: version, settings: { ...editable, ...patch }, reason: "Test switches" },
   });
@@ -133,7 +145,8 @@ async function signUp(over: Record<string, unknown> = {}): Promise<Vendor> {
 const draftPatch = {
   shopName: "Amina Beauty", slug: "amina-beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
   entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
-  dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 },
+  dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
+  kycHolderName: "Amina Uwase",
   payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Amina Uwase" },
 };
 
@@ -237,8 +250,14 @@ async function onboardPending(over: { slug?: string; vendor?: Vendor } = {}) {
   return { vendor, rdb, tin };
 }
 
-const decide = (sellerId: string, body: Record<string, unknown>, as?: string) =>
-  call(staffDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: as, params: { sellerId }, body });
+/** An approval names the documents on the reviewer's screen with the digest of what was shown. */
+async function decide(sellerId: string, body: Record<string, unknown>, as?: string) {
+  const shown = body.decision !== "APPROVE" ? [] : await db().sellerKycDocument.findMany({
+    where: { sellerId, status: { in: ["REVIEW_READY", "APPROVED"] }, artifactDigestSha256: { not: null } }, orderBy: { createdAt: "asc" },
+  });
+  const documents = body.decision === "APPROVE" ? { documents: shown.map((doc) => ({ docId: doc.id, sha256: doc.artifactDigestSha256! })) } : {};
+  return call(staffDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: as, params: { sellerId }, body: { ...documents, ...body } });
+}
 const seller = (id: string) => db().seller.findUniqueOrThrow({ where: { id } });
 const jobsOf = (type: string) => db().outboxJob.findMany({ where: { type: type as never } });
 const mailbox = (address: string) =>

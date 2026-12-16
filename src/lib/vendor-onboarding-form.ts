@@ -3,6 +3,8 @@
 // cases that went wrong (a TIN that could not be saved, server messages that never reached their
 // field) are covered by tests.
 
+import { choiceOf, customForm, hoursFromForm, type CustomHoursForm, type HoursChoice, type WeeklyHours, DAYS } from "./weekly-hours";
+
 export type Entity = "REGISTERED_BUSINESS" | "INDIVIDUAL";
 export type PayoutMethod = "MTN_MOMO_RWA" | "AIRTEL_RWA" | "BANK_TRANSFER";
 
@@ -42,7 +44,7 @@ export type ShopStepInput = {
 export function shopStepErrors(input: ShopStepInput, editing: EditingFlags): Record<string, string> {
   const found: Record<string, string> = {};
   if (input.shopName.trim().length < 2) found.shopName = "Enter your shop name.";
-  if (input.slug.length < 3 || input.slug.length > SLUG_MAX || !SLUG.test(input.slug)) {
+  if (!slugIsValid(input.slug)) {
     found.slug = `Use 3 to ${SLUG_MAX} lowercase letters, digits or single dashes, for example glow-by-amina.`;
   }
   if (!input.neighborhood) found.neighborhood = "Choose the area of Kigali your shop is in.";
@@ -71,10 +73,37 @@ export function shopStepBody(input: ShopStepInput, editing: EditingFlags, saved:
   return body;
 }
 
+/** The web link suggested from the shop name. Accents are dropped ("Élise" gives "elise"). */
+export function slugFrom(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, SLUG_MAX)
+    .replace(/-+$/, "");
+}
+
+/** Whether a link can be saved as it is. */
+export const slugIsValid = (slug: string) => slug.length >= 3 && slug.length <= SLUG_MAX && SLUG.test(slug);
+
 /** The description the server stores with the logo: never longer than it accepts. */
 export function logoAlt(shopName: string): string {
   const name = shopName.trim() || "Shop";
   return `${name.slice(0, ALT_MAX - " logo".length)} logo`;
+}
+
+// ---- Step 2 -----------------------------------------------------------------------------------
+
+/** The name on the National ID or RDB certificate, which BeautyBOX compares with the payout name. */
+export function documentsStepErrors(input: { kycHolderName: string }): Record<string, string> {
+  const length = input.kycHolderName.trim().length;
+  return length < 2 || length > 100 ? { kycHolderName: "Enter the name exactly as it is written on your document." } : {};
+}
+
+export function documentsStepBody(input: { kycHolderName: string }): Record<string, unknown> {
+  return { onboardingStep: 3, kycHolderName: input.kycHolderName.trim() };
 }
 
 // ---- Step 3 -----------------------------------------------------------------------------------
@@ -84,6 +113,8 @@ export type DispatchStepInput = {
   addressText: string;
   lat: string;
   lng: string;
+  hoursChoice: HoursChoice | "";
+  customHours: CustomHoursForm;
   method: PayoutMethod;
   destination: string;
   holder: string;
@@ -97,6 +128,8 @@ export function dispatchStepErrors(input: DispatchStepInput, editingPayout: bool
   if (input.addressText.trim().length < 5) found.addressText = "Enter the street or landmark riders should go to.";
   if (!input.lat.trim() || !Number.isFinite(latitude) || latitude < -2.9 || latitude > -1.0) found.lat = "Enter a latitude inside Rwanda, for example -1.9441.";
   if (!input.lng.trim() || !Number.isFinite(longitude) || longitude < 28.8 || longitude > 31.0) found.lng = "Enter a longitude inside Rwanda, for example 30.0619.";
+  const week = hoursFromForm(input.hoursChoice, input.customHours);
+  if (!week.ok) Object.assign(found, week.errors);
   if (editingPayout) {
     if (!input.destination.trim()) found.destination = input.method === "BANK_TRANSFER" ? "Enter the bank account number." : "Enter the Mobile Money number.";
     if (input.holder.trim().length < 2) found.accountHolderName = "Enter the name on the account.";
@@ -105,9 +138,14 @@ export function dispatchStepErrors(input: DispatchStepInput, editingPayout: bool
 }
 
 export function dispatchStepBody(input: DispatchStepInput, editingPayout: boolean): Record<string, unknown> {
+  const week = hoursFromForm(input.hoursChoice, input.customHours);
   const body: Record<string, unknown> = {
     onboardingStep: 4,
-    dispatch: { label: input.label.trim(), addressText: input.addressText.trim(), lat: Number(input.lat), lng: Number(input.lng) },
+    // dispatchStepErrors has already refused an unfinished choice of hours.
+    dispatch: {
+      label: input.label.trim(), addressText: input.addressText.trim(), lat: Number(input.lat), lng: Number(input.lng),
+      ...(week.ok ? { hours: week.hours } : {}),
+    },
   };
   if (editingPayout) body.payout = { method: input.method, destination: input.destination.trim(), accountHolderName: input.holder.trim() };
   return body;
@@ -135,7 +173,8 @@ export function normalizeFieldErrors(items: readonly { field: string; message: s
 // The order a person reads the application in; the first message in this order gets the focus.
 const FIELD_ORDER = [
   "shopName", "slug", "bio", "neighborhood", "entityType", "contactPhone", "businessTin",
-  "label", "addressText", "lat", "lng", "destination", "accountHolderName",
+  "kycHolderName",
+  "label", "addressText", "lat", "lng", "hours", ...DAYS.map((day) => `hours-${day}` as const), "destination", "accountHolderName",
 ] as const;
 
 export function firstErrorField(errors: Record<string, string>): string | undefined {
@@ -170,9 +209,10 @@ export type SavedShopFields = {
   entityType: Entity | null;
   contactPhoneMasked: string | null;
   businessTinMasked: string | null;
-  dispatch: { label: string; addressText: string; lat: number; lng: number } | null;
+  dispatch: { label: string; addressText: string; lat: number; lng: number; hours: WeeklyHours | null } | null;
   payout: { method: PayoutMethod; accountHolderName: string } | null;
   documents: readonly { docType: string }[];
+  kycHolderName: string | null;
 };
 
 /** Everything a seller can type or pick in the application: one value per control. */
@@ -191,11 +231,14 @@ export type OnboardingFormValues = {
   addressText: string;
   lat: string;
   lng: string;
+  hoursChoice: HoursChoice | "";
+  customHours: CustomHoursForm;
   payoutMethod: PayoutMethod;
   destination: string;
   accountHolderName: string;
   editPayout: boolean;
   idType: "NATIONAL_ID" | "PASSPORT";
+  kycHolderName: string;
   agreed: boolean;
 };
 
@@ -221,11 +264,14 @@ export function hydrateOnboardingForm(shop: SavedShopFields): OnboardingFormValu
     addressText: shop.dispatch?.addressText ?? "",
     lat: shop.dispatch ? String(shop.dispatch.lat) : KIGALI_CENTRE.lat,
     lng: shop.dispatch ? String(shop.dispatch.lng) : KIGALI_CENTRE.lng,
+    hoursChoice: choiceOf(shop.dispatch?.hours ?? null),
+    customHours: customForm(shop.dispatch?.hours ?? null),
     payoutMethod: shop.payout?.method ?? "MTN_MOMO_RWA",
     destination: "",
     accountHolderName: shop.payout?.accountHolderName ?? "",
     editPayout: !shop.payout,
     idType: shop.documents.some((doc) => doc.docType === "PASSPORT") ? "PASSPORT" : "NATIONAL_ID",
+    kycHolderName: shop.kycHolderName ?? "",
     agreed: false,
   };
 }
@@ -254,9 +300,12 @@ export function mergeDocumentRefresh<T extends { version: number; status: string
 // ---- The e-mailed code: expiry and what is usable ------------------------------------------------
 
 export const STEP_UP_CODE_EXPIRED = "This code has expired. Choose Send a new code.";
-/** The send starts after the server's reply, so the page says the code is on its way, not that it arrived. */
+/**
+ * The send starts after the server's reply and the window can be reopened minutes later, so the
+ * words claim neither that it is still sending nor that it has arrived.
+ */
 export const stepUpSendingMessage = (email: string | null) =>
-  `We are emailing a 6-digit code${email ? ` to ${email}` : ""}. It can take up to a minute to arrive.`;
+  `Your 6-digit code goes to ${email ?? "your email"}. It can take up to a minute to arrive. Nothing yet? Check your spam folder, or choose Send a new code.`;
 export const STEP_UP_CHECK_AGAIN =
   "The security check is used up each time you try. Close this window, complete the check again, then choose Send application. If the code no longer works, choose Send a new code.";
 
@@ -305,10 +354,12 @@ const REPAIR: Record<string, { step: 1 | 2 | 3; targetId: (idType: string) => st
   entityType: { step: 1, targetId: () => "sell-entityType" },
   contactPhone: { step: 1, targetId: () => "sell-contactPhone" },
   businessTin: { step: 1, targetId: () => "sell-businessTin" },
+  kycHolderName: { step: 2, targetId: () => "sell-kycHolderName" },
   "documents.RDB_CERTIFICATE": { step: 2, targetId: () => "sell-doc-RDB_CERTIFICATE" },
   "documents.TIN_CERTIFICATE": { step: 2, targetId: () => "sell-doc-TIN_CERTIFICATE" },
   "documents.IDENTITY": { step: 2, targetId: (idType) => `sell-doc-${idType}` },
   dispatch: { step: 3, targetId: () => "sell-label" },
+  dispatchHours: { step: 3, targetId: () => "sell-hours" },
   payout: { step: 3, targetId: () => "sell-method" },
 };
 
@@ -318,10 +369,12 @@ const REPAIR_LABEL: Record<string, string> = {
   entityType: "Type of seller",
   contactPhone: "Contact phone number",
   businessTin: "Business TIN",
+  kycHolderName: "Name on your document",
   "documents.RDB_CERTIFICATE": "Business registration certificate",
   "documents.TIN_CERTIFICATE": "Tax (TIN) certificate",
   "documents.IDENTITY": "National ID or passport",
   dispatch: "Dispatch location",
+  dispatchHours: "Opening hours",
   payout: "Payout details",
 };
 
@@ -354,6 +407,8 @@ export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: 
     const repair = repairFor(item.field, idType);
     if (repair && !repairs.some((existing) => existing.key === repair.key)) repairs.push(repair);
   }
+  // Nothing the seller does can change this, so no "try again" follows it.
+  if (failure.code === "PUBLICATION_BLOCKED") return { problem: { kind: "generic", text: failure.message, repairs: [] }, unverifiedGaps: [] };
   if (failure.code === "OUTSIDE_COVERAGE") {
     return { problem: { kind: "coverage", text: "Your dispatch pin is outside our delivery area. Move the pin in step 3, then send your application again.", repairs: [] }, unverifiedGaps: [] };
   }

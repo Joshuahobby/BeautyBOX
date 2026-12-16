@@ -1,6 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Prisma, Seller, SellerKycDocument, SellerStatus } from "@/generated/prisma/client";
+import { holderNamesDiffer } from "@/lib/holder-name";
+import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { isSellerSellable } from "@/modules/inventory/eligibility";
@@ -90,13 +92,13 @@ export async function listStaffVendors(staff: StaffIdentity, query: StaffVendorQ
 
 // ---- Detail ------------------------------------------------------------------------------------
 
-type Dispatch = { label: string; addressText: string; lat: number; lng: number };
+type Dispatch = { label: string; addressText: string; lat: number; lng: number; hours: WeeklyHours | null };
 
 function asDispatch(value: Prisma.JsonValue | null): Dispatch | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { label, addressText, lat, lng } = value as Record<string, unknown>;
+  const { label, addressText, lat, lng, hours } = value as Record<string, unknown>;
   if (typeof label !== "string" || typeof addressText !== "string" || typeof lat !== "number" || typeof lng !== "number") return null;
-  return { label, addressText, lat, lng };
+  return { label, addressText, lat, lng, hours: parseHours(hours) };
 }
 
 /** What an approval needs. Checked again inside the decision transaction. */
@@ -106,7 +108,10 @@ function approvalGaps(seller: Seller, documents: Pick<SellerKycDocument, "docTyp
   if (!seller.neighborhood) missing.push("neighborhood");
   if (!seller.entityType) missing.push("entityType");
   if (!seller.contactPhoneEncrypted) missing.push("contactPhone");
-  if (!asDispatch(seller.draftDispatch) || !hasLocation) missing.push("dispatch");
+  if (!seller.kycHolderName) missing.push("kycHolderName");
+  const place = asDispatch(seller.draftDispatch);
+  if (!place || !hasLocation) missing.push("dispatch");
+  else if (!place.hours) missing.push("dispatchHours");
   if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutAccountHolderName) missing.push("payout");
   const usable = new Set(
     documents.filter((doc) => (USABLE_DOCUMENTS as readonly string[]).includes(doc.status)).map((doc) => doc.docType),
@@ -133,6 +138,20 @@ function currentDocuments(rows: SellerKycDocument[]): SellerKycDocument[] {
   return [...best.values()].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 }
 
+/** An approval names the documents on the reviewer's screen; anything else was not looked at. */
+function assertDocumentsAsShown(sent: StaffVendorDecisionInput["documents"], current: SellerKycDocument[]) {
+  if (!sent) {
+    throw new DomainError("VALIDATION_ERROR", "Open the shop again and review its documents before approving.", {
+      fieldErrors: [{ field: "documents", message: "Name the documents you reviewed." }],
+    });
+  }
+  const wanted = current.map((doc) => `${doc.id}:${doc.artifactDigestSha256}`).sort();
+  const given = sent.map((doc) => `${doc.docId}:${doc.sha256}`).sort();
+  if (wanted.join() !== given.join()) {
+    throw new DomainError("VERSION_CONFLICT", "The documents changed since you opened this shop. Reload and review them again.");
+  }
+}
+
 async function findThirdParty(sellerId: string): Promise<Seller> {
   const seller = isUuid(sellerId) ? await db().seller.findFirst({ where: { id: sellerId, type: "THIRD_PARTY" } }) : null;
   if (!seller) throw notFound();
@@ -145,7 +164,10 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
   const canViewKyc = can(staff.role, "vendors.readKyc");
   const documents = await db().sellerKycDocument.findMany({
     // Only documents staff can actually open. A file refused at upload never produced pages.
-    where: { sellerId: seller.id, status: { in: [...REVIEWABLE_DOCUMENTS] }, reviewedStorageKey: { not: null }, artifactPages: { not: null } },
+    where: {
+      sellerId: seller.id, status: { in: [...REVIEWABLE_DOCUMENTS] },
+      reviewedStorageKey: { not: null }, artifactPages: { not: null }, artifactDigestSha256: { not: null },
+    },
     orderBy: { createdAt: "asc" },
   });
   const hasLocation = (await db().dispatchLocation.count({ where: { sellerId: seller.id, isActive: true } })) > 0;
@@ -162,6 +184,8 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
       ? { method: seller.payoutMethod!, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
       : null,
     dispatch: asDispatch(seller.draftDispatch),
+    kycHolderName: seller.kycHolderName,
+    holderNameMismatch: holderNamesDiffer(seller.kycHolderName, seller.payoutAccountHolderName),
     agreement:
       seller.agreementVersion && seller.agreementAcceptedAt
         ? { version: seller.agreementVersion, acceptedAt: seller.agreementAcceptedAt.toISOString() }
@@ -174,6 +198,10 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
           docType: doc.docType,
           status: doc.status,
           artifactPages: doc.artifactPages!,
+          // Sent back with an approval, so only what was on the screen can be approved.
+          sha256: doc.artifactDigestSha256!,
+          // The size of the file the seller uploaded, shown before a page is opened.
+          sizeBytes: doc.sizeBytes,
           mimeType: PAGE_MIME_TYPE,
           reviewedAt: doc.reviewedAt?.toISOString() ?? null,
           rejectionReason: doc.status === "REJECTED" ? doc.rejectionReason : null,
@@ -277,8 +305,10 @@ export async function applyVendorDecision(
         }));
         throw new DomainError("VALIDATION_ERROR", "This application is not complete enough to approve.", { fieldErrors });
       }
+      assertDocumentsAsShown(input.documents, currentDocuments(documents));
       const approved = await tx.sellerKycDocument.updateMany({
-        where: { sellerId, status: "REVIEW_READY", ...openable }, data: { status: "APPROVED", ...review },
+        where: { id: { in: input.documents!.map((doc) => doc.docId) }, sellerId, status: "REVIEW_READY", ...openable },
+        data: { status: "APPROVED", ...review },
       });
       documentCount = approved.count;
       await tx.dispatchLocation.updateMany({

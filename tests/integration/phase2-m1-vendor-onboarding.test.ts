@@ -1,3 +1,4 @@
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { NextRequest } from "next/server";
@@ -18,6 +19,7 @@ import {
 } from "@/modules/vendors/onboarding";
 import { decryptField } from "@/server/crypto";
 import { db } from "@/server/db";
+import { resetServerEnvForTests } from "@/server/env";
 import {
   AGREEMENT_VERSION, vendorOnboardingDraftInput, vendorSignupInput, vendorSubmitInput,
 } from "@/server/http/vendor-schemas";
@@ -25,6 +27,7 @@ import * as signupRoute from "@/app/api/v1/vendor/signup/route";
 import * as onboardingRoute from "@/app/api/v1/vendor/onboarding/route";
 import * as submitRoute from "@/app/api/v1/vendor/onboarding/submit/route";
 import * as stepUpRoute from "@/app/api/v1/vendor/step-up/route";
+import * as activeStepUpRoute from "@/app/api/v1/vendor/step-up/active/route";
 import * as mfaRoute from "@/app/api/v1/vendor/mfa/route";
 import * as kycIntents from "@/app/api/v1/vendor/kyc/upload-intents/route";
 import * as kycContent from "@/app/api/v1/vendor/kyc/[docId]/content/route";
@@ -104,9 +107,9 @@ async function newVendor(over: Record<string, unknown> = {}) {
 }
 
 const draftPatch = {
-  shopName: "Amina Beauty", slug: "amina-beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
+  kycHolderName: "Amina Uwase", shopName: "Amina Beauty", slug: "amina-beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
   entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
-  dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 },
+  dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
   payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Amina Uwase" },
 };
 
@@ -341,7 +344,7 @@ describe("onboarding draft", () => {
     expect(state).toMatchObject({
       contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: "•••••6789",
       payout: { method: "MTN_MOMO_RWA", destinationMasked: "+250 7•• ••• 457", accountHolderName: "Amina Uwase" },
-      dispatch: { label: "Amina studio", lat: -1.95, lng: 30.1 }, version: 2, onboardingStep: 3,
+      dispatch: { label: "Amina studio", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours }, version: 2, onboardingStep: 3,
     });
     const serialized = JSON.stringify(state);
     for (const secret of ["0788", "788123456", "788123457", "123456789", "v1.", row.contactPhoneEncrypted!, row.businessTinEncrypted!]) {
@@ -530,7 +533,7 @@ describe("step-up and submission", () => {
   });
 
   it("refuses a dispatch pin outside the active coverage before spending a code", async () => {
-    const vendor = await readyVendor({ patch: { dispatch: { label: "Far", addressText: "Huye town, Southern Province", lat: -2.6, lng: 29.74 } } });
+    const vendor = await readyVendor({ patch: { dispatch: { label: "Far", addressText: "Huye town, Southern Province", lat: -2.6, lng: 29.74, hours: HOURS_PRESETS.MON_SAT.hours } } });
     const error = await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta).catch((e) => e);
     expect(error).toMatchObject({ code: "OUTSIDE_COVERAGE", httpStatus: 422 });
     expect((await db().stepUpChallenge.findFirstOrThrow()).attempts).toBe(0);
@@ -617,7 +620,7 @@ describe("step-up and submission", () => {
     await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), randomUUID(), meta);
     await db().seller.update({ where: { id: vendor.sellerId }, data: { status: "REJECTED", reviewNote: "Fix the pin." } });
     const ctx = await contextFor(vendor.authUserId);
-    await save(ctx, { dispatch: { label: "Moved studio", addressText: "KN 5 Rd, Nyarugenge, Kigali", lat: -1.97, lng: 30.06 } }, 4);
+    await save(ctx, { dispatch: { label: "Moved studio", addressText: "KN 5 Rd, Nyarugenge, Kigali", lat: -1.97, lng: 30.06, hours: HOURS_PRESETS.MON_SAT.hours } }, 4);
     advanceSeconds(61);
     const state = await submitVendorOnboarding(ctx, await submitInput(ctx), randomUUID(), meta);
     expect(state).toMatchObject({ status: "PENDING_APPROVAL", resubmitCount: 1 });
@@ -927,5 +930,161 @@ describe("step-up code delivery", () => {
     expect((await request(vendor.authUserId)).status).toBe(503);
     await customerMessages(true);
     expect((await request(vendor.authUserId)).status).toBe(200);
+  });
+});
+
+describe("Seller Agreement publication", () => {
+  const published = process.env.SELLER_AGREEMENT_TEST_FILE!;
+  afterEach(() => {
+    process.env.SELLER_AGREEMENT_TEST_FILE = published;
+    resetServerEnvForTests();
+  });
+
+  it("refuses to send an application until the agreement text is published, and spends nothing", async () => {
+    const vendor = await readyVendor();
+    const input = await submitInput(vendor.ctx);
+    delete process.env.SELLER_AGREEMENT_TEST_FILE;
+    resetServerEnvForTests();
+    turnstile.verify.mockClear();
+
+    await expect(submitVendorOnboarding(vendor.ctx, input, tokenKey(), meta)).rejects.toMatchObject({
+      code: "PUBLICATION_BLOCKED",
+      httpStatus: 409,
+      message: "The Seller Agreement is being finalised. Applications open once it is published.",
+    });
+    expect(turnstile.verify).not.toHaveBeenCalled();
+    expect(await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } })).toMatchObject({ status: "DRAFT", agreementVersion: null });
+    expect(await db().stepUpChallenge.count({ where: { sellerId: vendor.sellerId, consumedAt: null, attempts: 0 } })).toBe(1);
+
+    // Publishing the text opens the same application, with the same unspent code.
+    process.env.SELLER_AGREEMENT_TEST_FILE = published;
+    resetServerEnvForTests();
+    await expect(submitVendorOnboarding(vendor.ctx, input, tokenKey(), meta)).resolves.toMatchObject({ status: "PENDING_APPROVAL" });
+  });
+});
+
+describe("finding the code that is already on its way (GET /vendor/step-up/active)", () => {
+  const path = "/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT";
+  const ask = (vendor: string | undefined, url = path) => call(activeStepUpRoute.GET, "GET", url, { vendor });
+  const as = (authUserId: string) => `${authUserId}:aal1`;
+
+  it("names the open challenge of this application and never the code", async () => {
+    const vendor = await readyVendor();
+    const none = await ask(as(vendor.authUserId));
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({ challenge: null });
+
+    const issued = await issueVendorOnboardingStepUp(vendor.ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    const state = await getVendorOnboarding(vendor.ctx);
+    const found = await ask(as(vendor.authUserId));
+    expect(found.body).toEqual({
+      challenge: { challengeId: issued.challengeId, expiresAt: issued.expiresAt, version: state.version },
+    });
+    expect(found.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("gives another vendor nothing, and nobody without a session", async () => {
+    const vendor = await readyVendor();
+    await issueVendorOnboardingStepUp(vendor.ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    const other = await newVendor();
+    expect((await ask(as(other.authUserId))).body).toEqual({ challenge: null });
+    expect((await ask(undefined)).status).toBe(401);
+    expect((await ask(as(vendor.authUserId), "/vendor/step-up/active")).status).toBe(422);
+    expect((await ask(as(vendor.authUserId), `${path}&sellerId=${vendor.sellerId}`)).status).toBe(422);
+  });
+
+  it("forgets a code that expired, was used up, or belongs to an older version of the application", async () => {
+    const vendor = await readyVendor();
+    await issueVendorOnboardingStepUp(vendor.ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    await save(vendor.ctx, { bio: "A new description." }, 4);
+    expect((await ask(as(vendor.authUserId))).body).toEqual({ challenge: null });
+
+    advanceSeconds(61);
+    const second = await issueVendorOnboardingStepUp(vendor.ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    await db().stepUpChallenge.update({ where: { id: second.challengeId }, data: { attempts: 5 } });
+    expect((await ask(as(vendor.authUserId))).body).toEqual({ challenge: null });
+
+    advanceSeconds(61);
+    await issueVendorOnboardingStepUp(vendor.ctx, { action: "VENDOR_ONBOARDING_SUBMIT" });
+    expect((await ask(as(vendor.authUserId))).body.challenge).not.toBeNull();
+    advanceSeconds(601);
+    expect((await ask(as(vendor.authUserId))).body).toEqual({ challenge: null });
+  });
+
+  it("limits how often it can be asked", async () => {
+    startFreshRateLimitWindow();
+    const vendor = await newVendor();
+    for (let i = 0; i < 60; i++) expect((await ask(as(vendor.authUserId))).status).toBe(200);
+    expect((await ask(as(vendor.authUserId))).status).toBe(429);
+  });
+});
+
+describe("opening hours at the dispatch point", () => {
+  const place = { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 };
+  const parse = (dispatch: Record<string, unknown>) =>
+    vendorOnboardingDraftInput.safeParse({ expectedVersion: 1, onboardingStep: 4, dispatch }).success;
+
+  it("requires a valid Kigali week with every dispatch point", () => {
+    const week = HOURS_PRESETS.MON_SAT.hours;
+    expect(parse({ ...place, hours: week })).toBe(true);
+    expect(parse(place)).toBe(false);
+    expect(parse({ ...place, hours: { ...week, timezone: "UTC" } })).toBe(false);
+    expect(parse({ ...place, hours: { ...week, mon: { opens: "19:00", closes: "08:00" } } })).toBe(false);
+    expect(parse({ ...place, hours: { ...week, mon: { opens: "8am", closes: "19:00" } } })).toBe(false);
+    expect(parse({ ...place, hours: { ...week, mon: null, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null } })).toBe(false);
+  });
+
+  it("reads the hours back and records them on the shop's dispatch location", async () => {
+    const vendor = await readyVendor({ patch: { dispatch: { ...place, hours: HOURS_PRESETS.EVERY_DAY.hours } } });
+    expect((await getVendorOnboarding(vendor.ctx)).dispatch?.hours).toEqual(HOURS_PRESETS.EVERY_DAY.hours);
+    await submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), tokenKey(), meta);
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.sellerId } });
+    expect(location.hours).toEqual(HOURS_PRESETS.EVERY_DAY.hours);
+  });
+
+  it("asks for the hours of a place saved without them, and does not send it", async () => {
+    const vendor = await readyVendor();
+    const input = await submitInput(vendor.ctx);
+    await db().seller.update({ where: { id: vendor.sellerId }, data: { draftDispatch: place } });
+    const state = await getVendorOnboarding(vendor.ctx);
+    expect(state.dispatch).toEqual({ ...place, hours: null });
+    expect(state.readiness.missing).toEqual(["dispatchHours"]);
+    await expect(submitVendorOnboarding(vendor.ctx, input, tokenKey(), meta)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+});
+
+describe("the name on the seller's ID or certificate", () => {
+  it("is asked for, read back and required before sending", async () => {
+    const vendor = await readyVendor({ patch: { kycHolderName: "Amina Mukamana" } });
+    expect((await getVendorOnboarding(vendor.ctx)).kycHolderName).toBe("Amina Mukamana");
+
+    await db().seller.update({ where: { id: vendor.sellerId }, data: { kycHolderName: null } });
+    const state = await getVendorOnboarding(vendor.ctx);
+    expect(state.readiness.missing).toEqual(["kycHolderName"]);
+    await expect(submitVendorOnboarding(vendor.ctx, await submitInput(vendor.ctx), tokenKey(), meta)).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+
+  it("must be a real name", () => {
+    const parse = (kycHolderName: unknown) => vendorOnboardingDraftInput.safeParse({ expectedVersion: 1, onboardingStep: 3, kycHolderName }).success;
+    expect(parse("Amina Uwase")).toBe(true);
+    expect(parse(" A ")).toBe(false);
+    expect(parse("x".repeat(101))).toBe(false);
+  });
+});
+
+describe("sign-up while applications are closed", () => {
+  it("is limited per address before anything is read", async () => {
+    startFreshRateLimitWindow(1800);
+    const settings = await currentSettings();
+    await db().settingsVersion.create({
+      data: {
+        ...settings, id: randomUUID(), version: settings.version + 1, createdAt: new Date(),
+        supportContact: settings.supportContact ?? undefined, vendorSignupEnabled: false, reason: "Close",
+      },
+    });
+    for (let i = 0; i < 5; i++) await expect(registerVendorAccount(signupInput(), meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(registerVendorAccount(signupInput(), meta)).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });
 });

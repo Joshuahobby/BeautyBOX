@@ -12,6 +12,7 @@ import {
   assertVercelPushTargetSafe,
   resolveHostedMigrateTarget,
 } from "../../scripts/lib/ops-target";
+import { envNames, envValue } from "../../scripts/lib/env-file";
 
 const staging = {
   envFilePath: ".env.staging.local",
@@ -398,4 +399,18 @@ it("names, without their values, settings it does not know and therefore does no
   expect(warning).not.toContain("RUNTIME_DB_PASSWORD");
   expect(warning).not.toContain("COMMENTED_OUT");
   expect(output).not.toMatch(/marker-value/);
+});
+
+describe("settings the env push does not know", () => {
+  const file = {
+    path: ".env.test",
+    lines: ["# note=1", "APP_ENV=production", "resend_api_key=secret-value", "export TURNSTILE_SECRET_KEY=other-value", "Mixed_Case = x", "not a setting"],
+  };
+
+  it("are all named, in any case and with export, and never with their values", () => {
+    expect(envNames(file)).toEqual(["APP_ENV", "resend_api_key", "export TURNSTILE_SECRET_KEY", "Mixed_Case"]);
+    expect(envNames(file).join(" ")).not.toMatch(/secret-value|other-value/);
+    // Reading a known setting is unchanged: a lower-case or exported line does not set it.
+    expect(envValue(file, "TURNSTILE_SECRET_KEY")).toBeUndefined();
+  });
 });

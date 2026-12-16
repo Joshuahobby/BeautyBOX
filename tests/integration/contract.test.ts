@@ -1,3 +1,4 @@
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,6 +97,7 @@ import * as vendorSignup from "@/app/api/v1/vendor/signup/route";
 import * as vendorOnboarding from "@/app/api/v1/vendor/onboarding/route";
 import * as vendorSubmit from "@/app/api/v1/vendor/onboarding/submit/route";
 import * as vendorStepUp from "@/app/api/v1/vendor/step-up/route";
+import * as vendorStepUpActive from "@/app/api/v1/vendor/step-up/active/route";
 import * as vendorMfa from "@/app/api/v1/vendor/mfa/route";
 import * as vendorKycIntents from "@/app/api/v1/vendor/kyc/upload-intents/route";
 import * as vendorKycContent from "@/app/api/v1/vendor/kyc/[docId]/content/route";
@@ -1591,7 +1593,8 @@ describe("API contract conformance (v1.1)", () => {
       vendor, body: {
         expectedVersion: 1, onboardingStep: 4, shopName: "Contract Vendor Shop", slug: "contract-vendor", bio: "Synthetic shop.",
         neighborhood: "Remera", entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
-        dispatch: { label: "Contract studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1 },
+        dispatch: { label: "Contract studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
+        kycHolderName: "Amina Uwase",
         payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Contract Owner" },
         logoUploadId: uploadId,
       },
@@ -1616,7 +1619,10 @@ describe("API contract conformance (v1.1)", () => {
     const unsendable = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 503, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
     expect(unsendable.body.code).toBe("PROVIDER_UNAVAILABLE");
     setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const active = () => call(vendorStepUpActive.GET, "GET", "/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT", { vendor: aal2 });
     const issued = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    expect((await active()).body).toMatchObject({ challenge: { challengeId: issued.body.challengeId, version: 2 } });
+    await call(vendorStepUpActive.GET, "GET", "/vendor/step-up/active?action=SOMETHING_ELSE", { vendor: aal2, status: 422 });
     await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 422, body: { action: "SOMETHING_ELSE" } });
     const message = await db().vendorNotification.findFirstOrThrow({
       where: { eventType: "VENDOR_STEP_UP_OTP", payload: { path: ["challengeId"], equals: issued.body.challengeId as string } },
@@ -1669,7 +1675,8 @@ describe("API contract conformance (v1.1)", () => {
       staff: admin, params: { sellerId }, body: { expectedVersion: detail.body.version, reason: "Founding partner.", commissionBpsOverride: 800, trustedAutoPublish: true },
     });
     expect(commercial.body).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true });
-    const decisionBody = { expectedVersion: commercial.body.version, decision: "APPROVE", reason: "Documents match." };
+    const documents = (detail.body.kycDocuments as { docId: string; sha256: string }[]).map(({ docId, sha256 }) => ({ docId, sha256 }));
+    const decisionBody = { expectedVersion: commercial.body.version, decision: "APPROVE", reason: "Documents match.", documents };
     await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: finance, status: 403, params: { sellerId }, body: decisionBody });
     await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, status: 409, params: { sellerId }, body: { ...decisionBody, expectedVersion: 99 } });
     const approved = await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, params: { sellerId }, body: decisionBody });

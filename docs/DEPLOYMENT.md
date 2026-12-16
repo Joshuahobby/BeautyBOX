@@ -44,7 +44,7 @@ What it changes:
 
 - adds the job types `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE`;
 - drops the unique indexes `sellers_one_active` and `dispatch_locations_one_active` (one active dispatch location per seller is still enforced);
-- adds four onboarding columns to `commerce.sellers` and `artifact_pages` to `commerce.seller_kyc_documents`;
+- adds five onboarding columns to `commerce.sellers` (including `kyc_holder_name`, the name on the ID or certificate) and `artifact_pages` to `commerce.seller_kyc_documents`;
 - adds format checks for the shop web link, onboarding step, resubmission count, document page count, same-day cutoff and vendor notification state and channel;
 - takes `TRUNCATE` on the marketplace tables away from the runtime role.
 
@@ -63,6 +63,10 @@ Before the hosted apply:
    ```
 
 Apply it with the hosted migration runbook above. Run each command read-only first and check that the plan lists only `20261215120000_phase2_m1_vendor_onboarding`; stop on anything else.
+
+The new checks take a brief exclusive lock on `commerce.sellers` and `commerce.settings_versions`. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires: a failed apply rolls back and changes nothing.
+
+The M1 migration file changed on 16 December 2026, before any hosted apply. A local database that applied the earlier file must be rebuilt (`npm run setup:local -- --reset` recreates the development and test databases from empty).
 
 | Target | Read-only plan | Apply, once authorized |
 | --- | --- | --- |
@@ -102,7 +106,7 @@ Set these up on isolated staging before anyone tries `/sell` there. None has bee
 4. **Push the settings.** Fill in the eight variables from steps 1 to 3 in `.env.staging.local`; `scripts/ops/vercel-env-push.ts` sends them. It warns, by name only, about any setting in the file that it does not know and therefore does not send. Read that warning in the dry run. Without the variables, staging runs the simulated providers: Turnstile accepts the test token and every PDF becomes a blank page. Production refuses the simulated providers.
 5. **Supabase Auth (founder).** Turn "Confirm email" on. Check the "Confirm signup" and "Reset password" e-mail templates, and add the redirect URLs `https://staging.beautyboxmarket.com/vendor` and `https://staging.beautyboxmarket.com/vendor/reset-password`. Keep TOTP enabled. Configure custom SMTP: the built-in sender is rate-limited and only reaches members of the Supabase team.
 6. **Verification codes and notices.** Set `EMAIL_PROVIDER=resend` with `RESEND_API_KEY`, and turn "Customer messages" on in Staff → Settings. With it off, or with no e-mail provider, the app refuses a code request with `503 PROVIDER_UNAVAILABLE` and says that nothing was sent. Seller notices raised meanwhile are marked failed and are not sent later. A code is sent straight after the request; a send that fails is retried by the job scheduler, so staging needs one calling `/api/v1/internal/jobs/run` every minute. Use only addresses the founder controls.
-7. **Open applications** in Staff → Settings only for a rehearsal. `marketplaceEnabled` stays locked off.
+7. **Open applications** in Staff → Settings only for a rehearsal. `marketplaceEnabled` stays locked off. Sign-up and the first three steps can be rehearsed, but sending an application is refused until the Seller Agreement text is published. `SELLER_AGREEMENT_TEST_FILE` is for automated tests only: the settings check rejects it unless `APP_ENV=test`.
 8. **Access wall.** While `SITE_GATE=on`, `/sell`, `/vendor` and `/api/v1/vendor/**` need the pre-launch access code. Where the wall is off, as on the live shop, those pages are public and `vendorSignupEnabled` is what keeps applications closed. Opening them to outside sellers is a founder decision.
 9. **Account recovery.** Rehearse vendor MFA recovery on staging: a staff member starts it, the seller's sessions are revoked, the seller registers a new factor, and vendor access stays blocked until that is done. This has not been run against real Supabase Auth.
 

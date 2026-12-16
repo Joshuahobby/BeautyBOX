@@ -8,6 +8,7 @@ import { SellWizard } from "@/components/vendor/SellWizard";
 import { VendorSignOutButton } from "@/components/vendor/VendorShellClient";
 import styles from "@/components/vendor/Vendor.module.css";
 import { currentSettings } from "@/modules/settings/settings";
+import { publishedAgreement } from "@/modules/vendors/agreement";
 import { resolveVendor } from "@/modules/vendors/identity";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
@@ -36,7 +37,13 @@ export default async function SellPage() {
     const shop = await getVendorOnboarding(auth.vendor);
     body =
       shop.status === "DRAFT" || shop.status === "REJECTED" || shop.status === "PENDING_APPROVAL" ? (
-        <SellWizard initial={shop} agreementVersion={AGREEMENT_VERSION} email={auth.vendor.email} />
+        <SellWizard
+          initial={shop}
+          sellerId={auth.vendor.sellerId}
+          agreementVersion={AGREEMENT_VERSION}
+          agreement={publishedAgreement()}
+          email={auth.vendor.email}
+        />
       ) : (
         <div className={styles.stack}>
           <Notice title="You already have a seller account" role="status">

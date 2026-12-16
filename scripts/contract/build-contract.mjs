@@ -1875,6 +1875,121 @@ contract.info.version = "1.2.13";
 contract.info.description +=
   "\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.";
 
+// CC-50 (Phase 2 M1 final fixes): the dispatch point's opening hours, the name on the seller's ID or
+// certificate, finding an open step-up code again, and what a staff approval is bound to. CC-49 has
+// not been released, so these fields are required from its first release.
+const vendorDayHours = {
+  anyOf: [
+    { type: "null" },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["opens", "closes"],
+      properties: {
+        opens: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        closes: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: "Later than opens." },
+      },
+    },
+  ],
+};
+const vendorDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+schemas.WeeklyHours = {
+  type: "object",
+  additionalProperties: false,
+  required: ["timezone", ...vendorDays],
+  description: "CC-50: weekly opening hours at the dispatch point in Kigali time. A closed day is null; at least one day is open.",
+  properties: {
+    timezone: { type: "string", enum: ["Africa/Kigali"] },
+    ...Object.fromEntries(vendorDays.map((day) => [day, structuredClone(vendorDayHours)])),
+  },
+};
+const draftDispatch = schemas.VendorOnboardingDraftInput.properties.dispatch;
+draftDispatch.required.push("hours");
+draftDispatch.properties.hours = vendorRef("WeeklyHours");
+schemas.VendorOnboardingDraftInput.properties.kycHolderName = {
+  type: "string",
+  minLength: 2,
+  maxLength: 100,
+  description: "CC-50: the name as written on the National ID, passport or RDB certificate.",
+};
+const holderName = { type: ["string", "null"], description: "CC-50: the name on the seller's ID or certificate, as they typed it." };
+schemas.VendorOnboardingState.required.push("kycHolderName");
+schemas.VendorOnboardingState.properties.kycHolderName = holderName;
+for (const state of [schemas.VendorOnboardingState, schemas.StaffVendorDetail]) {
+  const dispatch = state.properties.dispatch.anyOf.find((item) => item.type === "object");
+  dispatch.required.push("hours");
+  dispatch.properties.hours = { anyOf: [vendorRef("WeeklyHours"), { type: "null" }] };
+}
+schemas.StaffVendorDetail.required.push("kycHolderName", "holderNameMismatch");
+schemas.StaffVendorDetail.properties.kycHolderName = holderName;
+schemas.StaffVendorDetail.properties.holderNameMismatch = {
+  type: "boolean",
+  description: "CC-50: true when both names are present and are not the same words, ignoring case, accents, punctuation and order.",
+};
+schemas.StaffVendorKycDocument.required.push("sha256", "sizeBytes");
+schemas.StaffVendorKycDocument.properties.sha256 = {
+  type: "string",
+  pattern: "^[0-9a-f]{64}$",
+  description: "CC-50: digest of the reviewed pages. Sent back with an approval.",
+};
+schemas.StaffVendorKycDocument.properties.sizeBytes = {
+  type: "integer",
+  minimum: 1,
+  maximum: 10000000,
+  description: "CC-50: size of the file the seller uploaded.",
+};
+schemas.StaffVendorDecisionInput.properties.documents = {
+  type: "array",
+  maxItems: 10,
+  description:
+    "CC-50: needed for APPROVE (422 without it). The documents shown to the reviewer, each with its sha256 from StaffVendorDetail. 409 VERSION_CONFLICT when the current documents differ.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "sha256"],
+    properties: { docId: { type: "string", format: "uuid" }, sha256: { type: "string", pattern: "^[0-9a-f]{64}$" } },
+  },
+};
+schemas.VendorActiveStepUp = {
+  type: "object",
+  additionalProperties: false,
+  required: ["challenge"],
+  properties: {
+    challenge: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["challengeId", "expiresAt", "version"],
+          properties: {
+            challengeId: { type: "string", format: "uuid" },
+            expiresAt: { type: "string", format: "date-time" },
+            version: { type: "integer", minimum: 1, maximum: 9007199254740991, description: "The draft version the code is for." },
+          },
+        },
+      ],
+    },
+  },
+};
+contract.paths["/vendor/step-up/active"] = {
+  get: vendorOperation({
+    operationId: "getVendorActiveStepUp",
+    summary: "CC-50: the one-time code that is still open for the signed-in vendor, without the code",
+    description:
+      "Lets the screen ask for the code already sent after a reload. Answers a challenge only when it belongs to this vendor and session, is for the current draft version, is unused, unexpired and not locked; otherwise null. Never returns the code and never sends one. Rate limited (429).",
+    parameters: [{ name: "action", in: "query", required: true, schema: { type: "string", enum: ["VENDOR_ONBOARDING_SUBMIT"] } }],
+    response: vendorRef("VendorActiveStepUp"),
+  }),
+};
+contract.paths["/vendor/onboarding/submit"].post.description +=
+  " CC-50: while no reviewed Seller Agreement text is published for that version, the answer is 409 PUBLICATION_BLOCKED and nothing changes. The dispatch hours and the name on the ID or certificate are also required.";
+schemas.Settings.properties.marketplaceEnabled.description +=
+  " CC-50: PUT /staff/settings refuses to turn it on (422) until seller shops can be shown to shoppers (Milestone 3b).";
+contract.info.version = "1.2.14";
+contract.info.description +=
+  "\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

@@ -11,6 +11,9 @@ ALTER TABLE "commerce"."sellers"
   ADD COLUMN "resubmit_count" INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN "last_submitted_at" TIMESTAMPTZ(3),
   ADD COLUMN "draft_dispatch" JSONB,
+  -- The name on the seller's ID or certificate, compared with the payout account holder.
+  ADD COLUMN "kyc_holder_name" TEXT,
+  ADD CONSTRAINT sellers_kyc_holder_name CHECK (kyc_holder_name IS NULL OR char_length(kyc_holder_name) BETWEEN 2 AND 100),
   ADD CONSTRAINT sellers_slug_format CHECK (
     slug IS NULL OR (char_length(slug) BETWEEN 3 AND 60 AND slug ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$')
   ),

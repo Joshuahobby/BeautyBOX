@@ -362,6 +362,8 @@ export const staffVendorDecisionInput = z.strictObject({
   expectedVersion: safeInt(1),
   decision: z.enum(["APPROVE", "REJECT", "SUSPEND", "RESUME"]),
   reason: staffReason,
+  // Required to APPROVE: each document on the reviewer's screen and the digest of its pages.
+  documents: z.array(z.strictObject({ docId: z.uuid(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })).max(10).optional(),
 });
 export type StaffVendorDecisionInput = z.infer<typeof staffVendorDecisionInput>;
 

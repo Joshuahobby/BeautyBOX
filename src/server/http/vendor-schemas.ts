@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { CLOCK, DAYS } from "@/lib/weekly-hours";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
 
 // Request bodies for /api/v1/vendor (CC-49). Every object is strict: a field the vendor may
@@ -63,12 +64,26 @@ const tin = z
   .transform((value) => value.replace(/\s+/g, ""))
   .pipe(z.string().regex(/^\d{9}$/));
 
+const clock = z.string().regex(CLOCK, "Use a time such as 08:00.");
+/** One day at the dispatch point; null means closed. */
+const openingDay = z
+  .strictObject({ opens: clock, closes: clock })
+  .refine((day) => day.opens < day.closes, { message: "Closing time must be after opening time.", path: ["closes"] })
+  .nullable();
+const weeklyHours = z
+  .strictObject({
+    timezone: z.literal("Africa/Kigali"),
+    mon: openingDay, tue: openingDay, wed: openingDay, thu: openingDay, fri: openingDay, sat: openingDay, sun: openingDay,
+  })
+  .refine((week) => DAYS.some((day) => week[day]), "Choose at least one day you are open.");
+
 const dispatch = z.strictObject({
   label: z.string().trim().min(2).max(80),
   addressText: z.string().trim().min(5).max(240),
   // Rwanda's bounding box. The service area itself is checked against the active tariff at submit.
   lat: z.number().min(-2.9).max(-1.0),
   lng: z.number().min(28.8).max(31.0),
+  hours: weeklyHours,
 });
 
 const payoutBase = { accountHolderName: z.string().trim().min(2).max(100) };
@@ -96,6 +111,8 @@ export const vendorOnboardingDraftInput = z.strictObject({
   neighborhood: z.string().trim().min(2).max(80).optional(),
   entityType: z.enum(["REGISTERED_BUSINESS", "INDIVIDUAL"]).optional(),
   contactPhone: rwandaPhone.optional(),
+  // As written on the National ID, passport or RDB certificate.
+  kycHolderName: z.string().trim().min(2).max(100).optional(),
   businessTin: tin.nullable().optional(),
   dispatch: dispatch.optional(),
   payout: payout.optional(),
