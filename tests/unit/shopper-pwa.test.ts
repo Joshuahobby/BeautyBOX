@@ -101,6 +101,11 @@ describe("Shopper app policy", () => {
       "/api/v1/cart",
       "/api/v1/neza/chat",
       "/api/v1/catalog/products",
+      "/vendor",
+      "/vendor/settings",
+      "/vendor/sw.js",
+      "/api/v1/vendor/onboarding",
+      "/sell",
     ]) {
       expect(storefront(path)).toBe(false);
       expect(staticAsset(new URL(path, origin), origin)).toBe(false);
