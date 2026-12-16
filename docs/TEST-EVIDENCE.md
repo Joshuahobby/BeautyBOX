@@ -1,5 +1,36 @@
 # Test evidence
 
+## Phase 2 Milestone 2a hosted migration — 16 December 2026
+
+On the founder's authorization, the M2a migration `20261216000000_phase2_m2a_vendor_orders` was applied to the hosted database that serves the live shop, before PR #99 merges. Source: `6d8a8da` on `t3/phase2-m2`, which is up to date with `origin/main` at `52be72f`. The operator ran the commands below from this checkout and read the founder's `.env.staging.local` from the main checkout with `--env-file`; no value was printed. The DR-037 compatibility check of the live build against the M2a schema is in the [M2a entry below](#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026).
+
+**Before the apply.**
+
+- Live revision: `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 52be72f074043670c3b0112904727d66c3652451`, the build the DR-037 check covered.
+- `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local` (read-only): deployment profile `PRODUCTION`; 20 applied; 1 pending, `20261216000000_phase2_m2a_vendor_orders`. No unrelated migration was pending.
+
+**The apply.** `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local --apply --confirm PRODUCTION` printed `applied 20261216000000_phase2_m2a_vendor_orders`.
+
+**After the apply.** Read-only queries inside a `READ ONLY` transaction, counts only:
+
+| Check | Result |
+| --- | --- |
+| Deployment profile `PRODUCTION` | 1 row |
+| Orders with an empty `primary_seller_id` | 0 |
+| Rows in `commerce.vendor_orders` (expected 0 before the M2a deploy) | 0 |
+| Orders (reference) | 10 |
+| Trigger `orders_fill_primary_seller` present | 1 |
+| The four new `JobType` values present | 4 |
+
+The read-only plan, run again: 21 applied, 0 pending. `https://beautyboxmarket.com` and `https://beautyboxmarket.com/api/v1/catalog/products` both answered 200 after the apply.
+
+Not run, and why:
+
+- PR #99 is not merged: it waits for GitHub Actions. The M2a build is not deployed, so nothing writes to `commerce.vendor_orders` yet.
+- The post-deploy `X-Beautybox-Revision` check on both shop hosts: it can only happen after the merge deploys.
+- No signed-in hosted check and no live checkout were run after the apply; the only post-apply checks were the two public requests above.
+- Isolated `STAGING` has no database yet, so the migration was not applied there.
+
 ## Phase 2 Milestone 2a: order slices and forward job types — 16 December 2026
 
 Source: `dd1fcf507e5bb05bec77458a2345eb56e7e37cb7` on `t3/phase2-m2`, cut from `origin/main` at `52be72f` (0 commits behind when this ran). The runs on the branch used that commit plus the uncommitted documentation changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1, against PostgreSQL 16 at `127.0.0.1:55346`, with synthetic data and simulated providers. No integration run overlapped a browser run.

@@ -112,7 +112,7 @@ Set these up on isolated staging before anyone tries `/sell` there. None has bee
 
 ### Phase 2 Milestone 2a: order slices (16 December 2026)
 
-M2a adds migration `20261216000000_phase2_m2a_vendor_orders` (DR-155 to DR-158). The M2a build writes to the new table on every checkout, so apply the migration **before** merging M2a to `main`. It is not applied to any hosted database yet. Nothing changes for shoppers or staff, and `marketplaceEnabled` stays off.
+M2a adds migration `20261216000000_phase2_m2a_vendor_orders` (DR-155 to DR-158). The M2a build writes to the new table on every checkout, so apply the migration **before** merging M2a to `main`. **It was applied to the hosted (`PRODUCTION`) database on 16 December 2026, before the merge**; the steps below are marked with what was done, and stay as the instructions for other targets such as isolated staging ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2a-hosted-migration--16-december-2026)). Nothing changes for shoppers or staff, and `marketplaceEnabled` stays off.
 
 What it changes:
 
@@ -124,8 +124,8 @@ It adds no foreign key from `order_lines` to `vendor_orders` and writes no slice
 
 Before the hosted apply:
 
-1. Check DR-037 compatibility: run the live build's integration, checkout and shopper app checks locally against a database with the M2a migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 16 December 2026 for `52be72f`** (the M1 merge), with the results in [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026). If the live build is different when you apply, repeat the check for that revision first.
-2. Run the read-only plan from a checkout of the M2a branch, updated from `main`. It must report 20 applied and list **only** `20261216000000_phase2_m2a_vendor_orders` as pending. Stop on anything else.
+1. Check DR-037 compatibility: run the live build's integration, checkout and shopper app checks locally against a database with the M2a migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 16 December 2026 for `52be72f`** (the M1 merge), with the results in [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026). If the live build is different when you apply, repeat the check for that revision first. **On 16 December 2026, before the hosted apply, both shop hosts still answered `52be72f074043670c3b0112904727d66c3652451`.**
+2. Run the read-only plan from a checkout of the M2a branch, updated from `main`. It must report 20 applied and list **only** `20261216000000_phase2_m2a_vendor_orders` as pending. Stop on anything else. **Done on 16 December 2026 from `6d8a8da` (up to date with `origin/main` `52be72f`): profile `PRODUCTION`, 20 applied, 1 pending, that migration.**
 
 | Target | Read-only plan | Apply, once authorized |
 | --- | --- | --- |
@@ -135,14 +135,16 @@ Before the hosted apply:
 
 The migration runs in one transaction. The trigger, the backfill and the new foreign keys take brief locks on `commerce.orders` and `commerce.sellers`, so a checkout that starts at that moment waits. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires: a failed apply rolls back and changes nothing.
 
-After the apply, before merging, run these read-only checks on the same database:
+**Applied on 16 December 2026** with the `PRODUCTION` row above: `applied 20261216000000_phase2_m2a_vendor_orders`.
+
+After the apply, before merging, run these read-only checks on the same database (**done on 16 December 2026, in a `READ ONLY` transaction: both returned 0, the profile was `PRODUCTION`, `orders` held 10 rows, the trigger `orders_fill_primary_seller` was present and all four new job types were present**):
 
 ```sql
 SELECT count(*) FROM commerce.orders WHERE primary_seller_id IS NULL;  -- must be 0
 SELECT count(*) FROM commerce.vendor_orders;                           -- must be 0 before the M2a deploy
 ```
 
-Then repeat the read-only plan: 21 applied, 0 pending. A non-zero `vendor_orders` count before the deploy means something other than the M2a build is writing slices: stop and investigate. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts; from then on each new checkout adds one slice per order revision.
+Then repeat the read-only plan: 21 applied, 0 pending (**done on 16 December 2026**). A non-zero `vendor_orders` count before the deploy means something other than the M2a build is writing slices: stop and investigate. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts; from then on each new checkout adds one slice per order revision.
 
 **Rollback.** Leave the schema in place. The M1 build ignores the table, the trigger and the new job types, and the trigger keeps `primary_seller_id` filled for orders the M1 build creates. Orders created or retried by the M1 build after a rollback have no slice for that revision until M3a's backfill. Back on M2a, a state change to such an order finds no slice for its revision and changes nothing, and a new payment attempt that writes a new revision gets its slice as usual. A slice that fell behind its order during a rollback is set to match it by the next M2a write of that order row, under the locks that write already holds:
 
