@@ -1,5 +1,24 @@
 # Test evidence
 
+## 404 pages on the live shop — 17 December 2026
+
+PR #100 merged as `0b66566` and PR #101 as `18e9a80`, both with merge commits after GitHub Actions passed: run 49922268542 for #100, and run 49929014702 for #101, started with `workflow_dispatch` because CI does not run on a PR into a feature branch. After Vercel reported the `18e9a80` deployment successful, `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 18e9a804ec9629e0ad59f068073c9a6a325887fa`. Earlier, between the two merges, both hosts served `0b66566`, and `/no-such-page` returned 404.
+
+**Status codes,** page loads with `Sec-Fetch-Dest: document`, against `https://beautyboxmarket.com`:
+
+| Address | Status | Title |
+| --- | --- | --- |
+| `/no-such-page`, `/products/no-such-product`, `/help/no-such-topic`, `/help/constructor` | 404 | Page not found \| BeautyBOX |
+| `/`, `/shop`, `/help`, `/help/terms` | 200 | their own titles |
+| `/products/adidas-active-endurance-72h-antiperspirant-deo-roll-on-50ml`, the first product from `/api/v1/catalog/products` | 200 | the product's title |
+| `/products/no-such-product` as a router fetch (`RSC: 1`, `Sec-Fetch-Dest: empty`) | 200 | not rewritten, as DR-159 intends |
+
+**Browser checks** (Playwright Chromium, read-only): `/no-such-page` and `/products/no-such-product` at 390 × 844 with touch and at 1440 × 900 each had status 404 and one `main`. All three illustrations had loaded, there was no horizontal overflow, the sparkle control answered the keyboard, and Shop products opened `/shop` with its Products heading. No page errors, console errors (other than the document's own 404) or CSP violations were recorded. Without JavaScript at 320 × 568, `/products/no-such-product` returned 404 and showed the page, with Back to home linking to `/`.
+
+**Preview deployments.** On the PR #100 preview, every page failed with React error #441. The runtime log showed `Invalid server configuration` (`APP_ENV`, `APP_ORIGIN`, `DATABASE_URL` and other values undefined), because the Vercel project sets every environment variable for Production only. The CSP also blocks the preview toolbar (`feedback.js` inline styles and the `vercel.live` frame). Instead, the page was checked on a phone against the local production build of PR #101's code over the home network, with the test database and synthetic data.
+
+Not run: no checkout, no signed-in check, and no timing of the proxy's product lookup.
+
 ## Missing products and help topics answer 404 — 17 December 2026
 
 Source: branch `fix/missing-item-404`, stacked on `design/shopper-404` at `14258fe` (PR #100), which is on `04e7f70` (`origin/main`). The runs used the same files as the commit that adds this entry. Nothing was deployed. They ran locally on Windows with Node 22.23.1 and Next.js 16.4.6, in the same temporary copy and test profile as the 404 page entry below (PostgreSQL at `127.0.0.1:55476`, synthetic data, fake providers). Before the runs, all tracked source, test and configuration files matched the checkout byte for byte. The copy leaves out only documentation, `promo/` and the CI workflow.
