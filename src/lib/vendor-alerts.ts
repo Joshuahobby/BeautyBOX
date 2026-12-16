@@ -53,7 +53,7 @@ function serialize(subscription: PushSubscription) {
 /**
  * What this browser shows now. It reads the permission; it never asks for it. "on" only when the
  * browser holds a subscription made with the current key AND the server confirms an active
- * enrolment of exactly that subscription for the signed-in member (PUT /vendor/push), so a phone
+ * enrolment of exactly that subscription for the signed-in member (POST /vendor/push/status), so a phone
  * moved to another member, a revoked enrolment or a replaced key reads "off" and offers the button.
  */
 export async function vendorAlertsState(pushKey: string): Promise<VendorAlertsState> {
@@ -62,7 +62,7 @@ export async function vendorAlertsState(pushKey: string): Promise<VendorAlertsSt
   if (Notification.permission !== "granted") return "off";
   const subscription = await (await sellerRegistration())?.pushManager.getSubscription();
   if (!subscription || !sameKey(subscription.options.applicationServerKey, decodeKey(pushKey))) return "off";
-  const { enrolled } = await api<{ enrolled: boolean }>("/vendor/push", { method: "PUT", body: { subscription: serialize(subscription) } });
+  const { enrolled } = await api<{ enrolled: boolean }>("/vendor/push/status", { method: "POST", body: { subscription: serialize(subscription) } });
   return enrolled ? "on" : "off";
 }
 

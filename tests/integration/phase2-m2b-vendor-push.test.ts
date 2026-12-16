@@ -10,16 +10,18 @@ import { rescheduleJob } from "@/modules/jobs/outbox";
 import { LEASE_SECONDS, runDueJobs } from "@/modules/jobs/worker";
 import { encryptField, hashToken } from "@/server/crypto";
 import { LIMITS } from "@/server/http/rate-limit";
-import { now } from "@/modules/shared/clock";
+import { now, setClockForTests } from "@/modules/shared/clock";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import {
   MAX_VENDOR_DEVICES_PER_MEMBER, MAX_VENDOR_PUSH_DEVICES, VENDOR_PUSH_CONCURRENCY, VENDOR_PUSH_EVENTS,
   setVendorPushSendTimeoutForTests, vendorPushWorstCaseMs,
 } from "@/modules/vendors/push";
 import { VENDOR_PUSH_COPY } from "@/pwa/vendor-push-copy";
+import * as database from "@/server/db";
 import { db, transaction } from "@/server/db";
 import * as signupRoute from "@/app/api/v1/vendor/signup/route";
 import * as pushRoute from "@/app/api/v1/vendor/push/route";
+import * as pushStatusRoute from "@/app/api/v1/vendor/push/status/route";
 import * as appRoute from "@/app/api/v1/vendor/app/route";
 import * as staffSettings from "@/app/api/v1/staff/settings/route";
 import { advanceSeconds, drainJobs, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
@@ -103,7 +105,7 @@ const enrol = (vendor: Vendor, subscription = device(), key?: string) =>
 const revoke = (vendor: Vendor, endpoint: string) =>
   call(pushRoute.DELETE, "DELETE", "/vendor/push", { vendor: vendor.session, body: { endpoint } });
 const check = (vendor: Vendor, subscription: ReturnType<typeof device>) =>
-  call(pushRoute.PUT, "PUT", "/vendor/push", { vendor: vendor.session, body: { subscription } });
+  call(pushStatusRoute.POST, "POST", "/vendor/push/status", { vendor: vendor.session, body: { subscription }, key: null });
 
 /** Extra active members of a seller, each with `perMember` browsers enrolled directly (oldest first). */
 async function seedDevices(vendor: Vendor, members: number, perMember: number) {
@@ -333,6 +335,90 @@ describe("seller push enrolment and sending", () => {
     );
   });
 
+  it(`concurrent enrolments of one member never leave more than ${MAX_VENDOR_DEVICES_PER_MEMBER} active`, async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    for (let i = 0; i < MAX_VENDOR_DEVICES_PER_MEMBER - 1; i++) {
+      advanceSeconds(1);
+      expect((await enrol(A)).status).toBe(200);
+    }
+    advanceSeconds(1);
+    const subs = Array.from({ length: 6 }, () => device());
+    const statuses = (await Promise.all(subs.map((sub) => enrol(A, sub)))).map((response) => response.status);
+    expect(statuses).toEqual(subs.map(() => 200));
+    const rows = await enrolments(A);
+    expect(rows).toHaveLength(MAX_VENDOR_DEVICES_PER_MEMBER - 1 + subs.length);
+    expect(rows.filter((row) => row.revokedAt === null)).toHaveLength(MAX_VENDOR_DEVICES_PER_MEMBER);
+    // Every stopped browser is audited once, with the cap as the reason.
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_PUSH_REVOKED" } }))
+      .toBe(rows.length - MAX_VENDOR_DEVICES_PER_MEMBER);
+  });
+
+  it("a re-enrolled browser seen at the same moment as the others is kept, and the cap still holds", async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const at = now();
+    const restore = setClockForTests(() => at); // every enrolment below has the same lastSeenAt
+    try {
+      const subs = Array.from({ length: MAX_VENDOR_DEVICES_PER_MEMBER + 1 }, () => device());
+      for (const sub of subs.slice(0, MAX_VENDOR_DEVICES_PER_MEMBER)) expect((await enrol(A, sub)).status).toBe(200);
+      expect((await revoke(A, subs[0]!.endpoint)).status).toBe(200);
+      expect((await enrol(A, subs[MAX_VENDOR_DEVICES_PER_MEMBER]!)).status).toBe(200);
+      // The oldest row comes back with a tied lastSeenAt: it stays, and one other stops.
+      expect((await enrol(A, subs[0]!)).status).toBe(200);
+      const rows = await enrolments(A);
+      const active = rows.filter((row) => row.revokedAt === null);
+      expect(active).toHaveLength(MAX_VENDOR_DEVICES_PER_MEMBER);
+      expect(active.map((row) => row.id)).toContain(rows[0]!.id);
+    } finally {
+      restore();
+    }
+  });
+
+  it("a database error in one send lane stops the others, and nothing is still sending when the job returns", async () => {
+    const send = fakePush();
+    await configure({ vendorPushEnabled: true });
+    await seedDevices(A, 6, MAX_VENDOR_DEVICES_PER_MEMBER);
+    let inFlight = 0;
+    let first = true;
+    // The first send answers at once, and recording its outcome (the next transaction) fails as a
+    // database error would; the other sends are still in flight.
+    let failNextTransaction = false;
+    const realTransaction = database.transaction;
+    vi.spyOn(database, "transaction").mockImplementation(((work: Parameters<typeof realTransaction>[0]) => {
+      if (!failNextTransaction) return realTransaction(work);
+      failNextTransaction = false;
+      return Promise.reject(new Error("simulated database error"));
+    }) as typeof realTransaction);
+    send.mockImplementation(async () => {
+      inFlight++;
+      try {
+        if (first) {
+          first = false;
+          failNextTransaction = true;
+          return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return true;
+      } finally {
+        inFlight--;
+      }
+    });
+    const notificationId = await notify(A, "VENDOR_APPROVED");
+    const result = await runDueJobs({ batchSize: 1, maxRuntimeMs: 30_000, onlyJobId: await pushJobId(notificationId) });
+    // The sends already running finished before the handler returned; no lane started another.
+    expect(inFlight).toBe(0);
+    expect(send).toHaveBeenCalledTimes(VENDOR_PUSH_CONCURRENCY);
+    expect(result).toMatchObject({ claimed: 1, retryDue: 1 });
+    expect((await pushJobs())[0]).toMatchObject({ state: "RETRY_DUE", lastErrorCode: "HANDLER_ERROR" });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(send).toHaveBeenCalledTimes(VENDOR_PUSH_CONCURRENCY);
+    // Ten claims: nine SENT, and the one whose outcome could not be recorded stays "unknown" (FAILED, no
+    // status), so the retry never sends it again.
+    const rows = await db().vendorPushDelivery.findMany({ where: { notificationIntentId: notificationId } });
+    expect(rows.map((row) => `${row.state}:${row.httpStatus}`).sort()).toEqual(["FAILED:null", ...Array(VENDOR_PUSH_CONCURRENCY - 1).fill("SENT:null")]);
+  });
+
   it("a notice reaches at most the handler's device cap, most recently seen first", async () => {
     const send = fakePush();
     await configure({ vendorPushEnabled: true });
@@ -428,7 +514,17 @@ describe("seller push enrolment and sending", () => {
     await revoke(B, sub.endpoint);
     expect((await check(B, sub)).body).toEqual({ enrolled: false });
     // A staff session cannot ask.
-    expect([401, 403]).toContain((await call(pushRoute.PUT, "PUT", "/vendor/push", { staff: await staff("ADMIN"), body: { subscription: sub } })).status);
+    expect([401, 403]).toContain((await call(pushStatusRoute.POST, "POST", "/vendor/push/status", { staff: await staff("ADMIN"), body: { subscription: sub } })).status);
+    // A cross-site request is refused.
+    const crossSite = await pushStatusRoute.POST(
+      new NextRequest(`${origin()}/api/v1/vendor/push/status`, {
+        method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json", "x-test-vendor": A.session }, body: JSON.stringify({ subscription: sub }),
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(crossSite.status).toBe(403);
+    // The check is a POST of its own; /vendor/push has no PUT.
+    expect("PUT" in pushRoute).toBe(false);
   });
 
   it.each([404, 410])("a gone endpoint (%i) revokes the enrolment", async (statusCode) => {
@@ -463,15 +559,16 @@ describe("seller push enrolment and sending", () => {
     expect(await db().vendorPushDelivery.count({ where: { notificationIntentId: notificationId } })).toBe(2);
   });
 
-  it("retries a temporary failure, then sends once", async () => {
+  it.each([503, 429, 408])("retries a temporary failure (%i) without stopping the enrolment, then sends once", async (statusCode) => {
     const send = fakePush();
     await configure({ vendorPushEnabled: true });
     await enrol(A);
-    send.mockRejectedValueOnce(Object.assign(new Error("busy"), { statusCode: 503 }));
+    send.mockRejectedValueOnce(Object.assign(new Error("busy"), { statusCode }));
     const notificationId = await notify(A, "VENDOR_APPROVED");
     await drainJobs();
     expect((await pushJobs())[0]).toMatchObject({ state: "RETRY_DUE", lastErrorCode: "PUSH_TEMPORARY" });
-    expect(await db().vendorPushDelivery.findFirst({ where: { notificationIntentId: notificationId } })).toMatchObject({ state: "FAILED", httpStatus: 503 });
+    expect(await db().vendorPushDelivery.findFirst({ where: { notificationIntentId: notificationId } })).toMatchObject({ state: "FAILED", httpStatus: statusCode });
+    expect((await enrolments(A))[0]).toMatchObject({ revokedAt: null, subscription: expect.any(String) });
     advanceSeconds(120);
     await drainJobs();
     expect(send).toHaveBeenCalledTimes(2);

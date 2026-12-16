@@ -72,6 +72,11 @@ export async function enrollVendorDevice(
   // Keyed: the subscription keys must not be guessable from the idempotency table.
   const hash = hashToken("vendor-push-enroll\n" + canonicalJson(input));
   await transaction(async (tx) => {
+    // One enrolment of a member at a time, so the device cap below always counts the committed rows
+    // (two browsers enrolling at once must not both see room). The membership row is the lock, taken
+    // first, as step-up and MFA do; nothing here locks a seller row, so the seller → membership order
+    // used elsewhere is kept.
+    await tx.$executeRaw`SELECT id FROM commerce.seller_memberships WHERE id = ${ctx.membershipId}::uuid FOR UPDATE`;
     const claim = await claimIdempotencyKey(tx, { scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:push-enroll`, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
     const at = now();
@@ -86,11 +91,11 @@ export async function enrollVendorDevice(
     // A browser belongs to one seller member at a time, so a shared phone never gets two sellers'
     // alerts. Another member's enrolment of this endpoint moves here only when it holds the same
     // browser secret (keys.auth): knowing someone's endpoint URL alone cannot stop their alerts.
-    const others = await tx.vendorPushEnrollment.findMany({
+    const elsewhere = await tx.vendorPushEnrollment.findMany({
       where: { deviceHash, revokedAt: null, NOT: { membershipId: ctx.membershipId } },
       select: { id: true, subscription: true },
     });
-    await stop(others.filter((row) => storedSubscription(row.subscription)?.keys.auth === input.subscription.keys.auth).map((row) => row.id), "MOVED");
+    await stop(elsewhere.filter((row) => storedSubscription(row.subscription)?.keys.auth === input.subscription.keys.auth).map((row) => row.id), "MOVED");
     // One row per member and browser. Re-enrolling sets the new subscription and clears revokedAt in
     // the same update, as the active-subscription CHECK requires.
     const row = await tx.vendorPushEnrollment.upsert({
@@ -100,13 +105,14 @@ export async function enrollVendorDevice(
       select: { id: true },
     });
     await audit(tx, { actor, entityType: "vendor_push_enrollment", entityId: row.id, action: "VENDOR_PUSH_ENROLLED", requestId });
-    // R-H8: at most MAX_VENDOR_DEVICES_PER_MEMBER active browsers; the least recently seen stop first.
-    const active = await tx.vendorPushEnrollment.findMany({
-      where: { membershipId: ctx.membershipId, revokedAt: null },
+    // R-H8: at most MAX_VENDOR_DEVICES_PER_MEMBER active browsers. The one enrolling now always stays;
+    // of the others, the least recently seen stop first, ties broken by creation time, then by id.
+    const others = await tx.vendorPushEnrollment.findMany({
+      where: { membershipId: ctx.membershipId, revokedAt: null, NOT: { id: row.id } },
       select: { id: true },
       orderBy: [{ lastSeenAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     });
-    await stop(active.slice(MAX_VENDOR_DEVICES_PER_MEMBER).map((r) => r.id).filter((id) => id !== row.id), "DEVICE_LIMIT");
+    await stop(others.slice(MAX_VENDOR_DEVICES_PER_MEMBER - 1).map((r) => r.id), "DEVICE_LIMIT");
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_push_enrollment", resourceId: row.id, responseStatus: 200 });
   });
   return { enrolled: true };
@@ -160,7 +166,8 @@ export function setVendorPushSendTimeoutForTests(ms: number) {
 }
 
 type Attempt = "SENT" | "SKIPPED" | "GONE" | "RETRY" | "REJECTED" | "UNKNOWN" | "INVALID";
-const RETRYABLE = (status: number) => status === 429 || status >= 500;
+/** Temporary: 408 (the push service timed out), 429 (slow down) and 5xx. Sent again on a later attempt, never revoked. */
+const RETRYABLE = (status: number) => status === 408 || status === 429 || status >= 500;
 const MAX_ATTEMPTS = 3;
 
 function statusOf(error: unknown): number | undefined {
@@ -188,7 +195,7 @@ async function sendWithin(subscription: PushSubscriptionInput, payload: string, 
  * Claims the send to one enrolment before leaving the database, so a re-run never sends twice. A new
  * delivery row is inserted (ON CONFLICT DO NOTHING) as FAILED with no status, meaning "handed to the
  * push service, outcome not yet known"; the outcome replaces it. When the row already exists, only a
- * temporary failure (429 or 5xx) is sent again, once per attempt; otherwise its earlier outcome is
+ * temporary failure (408, 429 or 5xx) is sent again, once per attempt; otherwise its earlier outcome is
  * reported and nothing is sent: SENT or GONE as done, FAILED with no status as unknown (a worker
  * stopped mid-send), FAILED with another status as rejected.
  */
@@ -202,7 +209,7 @@ async function claimDelivery(sellerId: string, enrollmentId: string, notificatio
   const [again] = await db().$queryRaw<{ id: string }[]>`
     UPDATE commerce.vendor_push_deliveries SET http_status = NULL
      WHERE enrollment_id = ${enrollmentId}::uuid AND notification_intent_id = ${notificationId}::uuid
-       AND seller_id = ${sellerId}::uuid AND state = 'FAILED' AND (http_status = 429 OR http_status >= 500)
+       AND seller_id = ${sellerId}::uuid AND state = 'FAILED' AND (http_status IN (408, 429) OR http_status >= 500)
     RETURNING id`;
   if (again) return again;
   const earlier = await db().vendorPushDelivery.findFirst({
@@ -236,12 +243,12 @@ async function deliver(
     await record("FAILED", null, { id: enrollment.id });
     return "INVALID";
   }
+  let sent: boolean;
   try {
-    const sent = await sendWithin(subscription, payload, credentials);
-    // false: the adapter does not send in this environment (APP_ENV=test), so nothing left the server.
-    await record(sent ? "SENT" : "FAILED", null);
-    return sent ? "SENT" : "SKIPPED";
+    sent = await sendWithin(subscription, payload, credentials);
   } catch (error) {
+    // Only the send's own failure is classified here; a database error while recording is thrown to
+    // the handler (see inPool), never mistaken for an unknown send outcome.
     if (error instanceof SendTimeout) {
       // The request may still reach the browser: at most once, so never resent; an operator looks.
       await record("FAILED", null);
@@ -262,23 +269,37 @@ async function deliver(
       return job.attempts < MAX_ATTEMPTS ? "RETRY" : "REJECTED";
     }
     // Any other 4xx (400, 401, 403, 413…) is permanent for this subscription: stop it, so it is never
-    // tried again (a VAPID key change, a malformed or forged endpoint).
+    // tried again (a VAPID key change, a malformed or forged endpoint). 404/410 are gone, 408/429 temporary.
     await record("FAILED", status, { id: enrollment.id });
     return "REJECTED";
   }
+  // false: the adapter does not send in this environment (APP_ENV=test), so nothing left the server.
+  await record(sent ? "SENT" : "FAILED", null);
+  return sent ? "SENT" : "SKIPPED";
 }
 
-/** Runs `task` over `items` with at most `limit` in flight, keeping the order of results. */
+/**
+ * Runs `task` over `items` with at most `limit` in flight, keeping the order of results. When one task
+ * throws (a database error), no lane starts another item; the tasks already running finish (each send
+ * is bounded by the send timeout), and only then is the first error thrown. So nothing is still
+ * sending once the handler has returned, and a later retry of the job never overlaps this run.
+ */
 async function inPool<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
+  let failure: { error: unknown } | null = null;
   const lane = async () => {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const i = next++;
-      results[i] = await task(items[i]!);
+      try {
+        results[i] = await task(items[i]!);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  if (failure) throw (failure as { error: unknown }).error;
   return results;
 }
 
