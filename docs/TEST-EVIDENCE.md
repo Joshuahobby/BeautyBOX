@@ -1,5 +1,11 @@
 # Test evidence
 
+## Phase 2 Milestone 1 final re-review and agreement summary version — 16 December 2026
+
+The independent re-review of `1ec57a3..41a9cc4` (its report is kept locally, outside Git) found the branch ready for its pull request: 0 Critical, 0 Important, 8 Minor. On `41a9cc4` it re-ran `npm run verify` (902/902 unit tests), `npm run test:integration` (518 passed, 8 skipped), `npm run build`, `npm run audit:optional` (0 provider requests), `npm run contract:check`, `git diff --check` and `npm run test:e2e` (203 passed, 13 skipped, 1 failed: `shopper-pwa.spec.ts:717`, [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).
+
+Follow-up for its findings N1 and N2: `AGREEMENT_SUMMARY_VERSION` ties the step 4 summary to `AGREEMENT_VERSION`. The new `tests/unit/seller-agreement-version.test.ts` fails if the two differ. PROGRESS and the P2-G1 row now name the summary as part of the legal review, and server-side saving of unfinished `/sell` steps is recorded as moved to M2. On this change, `npm run verify` passed with 904/904 unit tests in 72 files. Integration and browser tests were not re-run, because the only code change is one constant and its unit test.
+
 ## Phase 2 Milestone 1 final review fixes — 16 December 2026
 
 Source: `2df8d16e1fcfb0ed0cbad7a68cbe7005e6d54957` on `t3/3c2e6746`. The runs below used that commit's tree before it was committed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.

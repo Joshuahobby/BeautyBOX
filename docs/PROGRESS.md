@@ -192,7 +192,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 | Blocker | Owner |
 | --- | --- |
 | **Most urgent:** no record confirms that the M0 migration is on the hosted database, although M0 merged on 15 December 2026 and its build reads the new columns | Founder or operator |
-| Seller Agreement text needs founder + legal (RRA/EBM) review; `vendorSignupEnabled` stays off until it ships with its `AGREEMENT_VERSION` | Founder (text), then engineering (publishing it) |
+| Seller Agreement text and its four-point summary on step 4 need founder + legal (RRA/EBM) review; `vendorSignupEnabled` stays off until it ships with its `AGREEMENT_VERSION` | Founder (text), then engineering (publishing it) |
 | M1 has no PR or CI run yet | Engineering |
 | The live build is untested against the M1 migration (DR-037), and the migration is not applied | Engineering, then founder or operator |
 | No isolated staging, document storage, Turnstile keys or PDF flattener | Founder |
@@ -204,10 +204,10 @@ Next actions, in this order.
 3. **Engineering.** Test the live build against the M1 migration (DR-037), then **founder/operator** applies `20261215120000_phase2_m1_vendor_onboarding` before the merge: [runbook](DEPLOYMENT.md#phase-2-milestone-1-vendor-onboarding-15-december-2026).
 4. **Founder.** Provision isolated staging and its services: two private document buckets, Turnstile keys, a PDF flattener, Supabase Auth templates and redirect URLs, and Resend. Then push the settings with `npm run staging:env-push` ([staging prerequisites](DEPLOYMENT.md#staging-prerequisites-for-m1)).
 5. **Engineering and founder.** Verify vendor MFA recovery and session revocation on isolated staging: the seller's sessions end, a new factor must be registered, and vendor access stays blocked until then. Also verify on staging: Supabase `amr` claims, storage overwrite behaviour, the real flattener and Turnstile, e-mail delivery, and physical Android and iPhone checks.
-6. **Founder.** Write the Seller Agreement and have it reviewed (RRA tax and EBM), update the NCSA privacy notice and get data protection officer sign-off before an external pilot. Decide the access wall for seller pages. Engineering then publishes the agreement text under its `AGREEMENT_VERSION` in `src/modules/vendors/agreement.ts`.
+6. **Founder.** Write the Seller Agreement and have it reviewed (RRA tax and EBM), update the NCSA privacy notice and get data protection officer sign-off before an external pilot. Decide the access wall for seller pages. The summary on step 4 (`AGREEMENT_SUMMARY` in `src/lib/seller-agreement.ts`) is part of what is reviewed: several of its figures are configurable defaults. Engineering then publishes the agreement text under its `AGREEMENT_VERSION` in `src/modules/vendors/agreement.ts` and updates `AGREEMENT_SUMMARY_VERSION` to match; a unit test fails until both agree.
 7. **Engineering.** Then start M2.
 
-Smaller follow-ups from review: a lifecycle rule for abandoned document uploads; refuse the simulated Turnstile on staging; a staff action to queue parked jobs again after a rollback.
+Smaller follow-ups from review: a debounced server save of unfinished `/sell` steps (spec §7.1; today only "Save and continue" writes to the server, plus a non-secret copy on the device) moves to M2 with the product composer; a lifecycle rule for abandoned document uploads; refuse the simulated Turnstile on staging; a staff action to queue parked jobs again after a rollback.
 
 **Phase 2 Marketplace (M0 — 15 December 2026).** Follow these steps for `P2-G0`. [PR #97](https://github.com/Joshuahobby/BeautyBOX/pull/97) merged M0 into `main` on 15 December 2026, so steps 0 to 2, written as pre-merge checks, are now checks to confirm or complete at once.
 

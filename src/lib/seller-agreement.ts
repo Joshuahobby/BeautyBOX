@@ -6,6 +6,13 @@ export type SellerAgreement = { version: string; title: string; sections: { head
 export const AGREEMENT_NOT_PUBLISHED = "The Seller Agreement is being finalised. Applications open once it is published.";
 
 /**
+ * The agreement version this summary was written for. The founder and counsel approve the summary together
+ * with the full text, so a new AGREEMENT_VERSION needs this summary re-checked and this value updated;
+ * tests/unit/seller-agreement-version.test.ts fails until it is.
+ */
+export const AGREEMENT_SUMMARY_VERSION = "2026-12-v1";
+
+/**
  * The main points, from the founder-approved Phase 2 design (DR-147 to DR-149). A summary only: it is
  * not the agreement, and it cannot be accepted on its own.
  */
