@@ -36,7 +36,7 @@ Use the applicable path above with the matching owner key (`PRODUCTION_OWNER_DAT
 
 ### Phase 2 Milestone 1: vendor onboarding (15 December 2026)
 
-M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. No hosted database has been changed for M1.
+M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. **Applied to the hosted `PRODUCTION` database on 16 December 2026**, after steps 1 to 3 below passed ([evidence](TEST-EVIDENCE.md#phase-2-milestone-1-hosted-migration--16-december-2026)). The read-only plan now shows 20 applied and 0 pending. Isolated staging does not exist yet; apply it there when it is created.
 
 **Merging M1 opens new public pages on the live shop.** The live shop has had no access wall since 7 December 2026 (DR-098). Once M1 is on `main`, anyone can open `/sell`, which shows "Seller applications are closed for now" while `vendorSignupEnabled` is off, and `/vendor/sign-in` with its password and second-factor pages. No one can apply until the founder opens applications.
 
@@ -50,8 +50,8 @@ What it changes:
 
 Before the hosted apply:
 
-1. Confirm that the M0 migration is applied. PR #97 merged M0 into `main` on 15 December 2026; this record does not confirm the hosted apply or the M0 catalog check. If `20261215000000_phase2_m0_foundation` is still pending, complete Steps 0–2 above first.
-2. Check DR-037 compatibility: run the live build's integration, checkout and PWA checks locally against a database with the M1 migration applied. Read the live build from `X-Beautybox-Revision`. **This has not been run.** One test is expected to fail if the live build is M0 (`6a225a5`): `preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments` in `tests/integration/phase2-m0-schema.test.ts`. It requires the unique indexes `sellers_one_active` and `dispatch_locations_one_active`, and M1 drops both on purpose so that there can be more than one seller. Treat any other failure as a compatibility problem.
+1. Confirm that the M0 migration is applied. PR #97 merged M0 into `main` on 15 December 2026; this record does not confirm the hosted apply or the M0 catalog check. If `20261215000000_phase2_m0_foundation` is still pending, complete Steps 0–2 above first. **Done on 16 December 2026:** M0 was already applied, and the catalog check returned 0.
+2. Check DR-037 compatibility: run the live build's integration, checkout and PWA checks locally against a database with the M1 migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 16 December 2026 for `6a225a5`:** integration had 325 passed and only the expected failure below; checkout and shopper app had 22 of 22 passed. One test is expected to fail if the live build is M0 (`6a225a5`): `preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments` in `tests/integration/phase2-m0-schema.test.ts`. It requires the unique indexes `sellers_one_active` and `dispatch_locations_one_active`, and M1 drops both on purpose so that there can be more than one seller. Treat any other failure as a compatibility problem.
 3. Run these read-only queries on the target database. Both must return no rows, or the migration rolls back:
 
    ```sql

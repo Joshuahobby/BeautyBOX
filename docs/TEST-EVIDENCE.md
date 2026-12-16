@@ -1,5 +1,37 @@
 # Test evidence
 
+## Phase 2 Milestone 1 hosted migration — 16 December 2026
+
+On the founder's request, the M1 migration `20261215120000_phase2_m1_vendor_onboarding` was applied to the hosted database that serves the live shop, before PR #98 merges. Migration files came from `t3/3c2e6746` at `218cd29`, which contains every commit on `main` (0 commits behind `origin/main` at `6a225a5`). The founder's `.env.staging.local` was read from the main checkout with `--env-file`; no value was printed.
+
+**Before the apply.**
+
+- Live revision: `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 6a225a5158241655c69a5f878bfde3a9043d0ffd` (M0).
+- `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local` (read-only): deployment profile `PRODUCTION`; 19 applied; 1 pending, `20261215120000_phase2_m1_vendor_onboarding`. **This confirms that the M0 migration `20261215000000_phase2_m0_foundation` was already applied.** No unrelated migration was pending.
+- Read-only queries inside a `READ ONLY` transaction, which reported counts only:
+  - the profile is `PRODUCTION`;
+  - the M0 catalog check (published products hidden by `isSellerSellable()`) returned **0**, with 74 published products;
+  - the M1 checks (sellers with a bad slug; settings versions with a bad same-day cutoff) both returned **0**;
+  - there is 1 seller.
+
+**DR-037 compatibility of the live build `6a225a5` with the M1 schema.** A scratch checkout of `6a225a5` with its own `npm ci` and generated Prisma Client ran locally on Windows with Node 22.23.1, against PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`. That database recorded 20 of 20 migrations finished, and every checksum matched `218cd29`'s files, including the final M1 file. Synthetic data and simulated providers only; the two runs did not overlap.
+
+| Command (in the `6a225a5` checkout) | Exit | Result |
+| --- | --- | --- |
+| `npm run test:integration` | 1 | 325 passed, 8 skipped, **1 failed**; 35 files passed, 2 skipped, 1 failed (314.6 s) |
+| `npx playwright test tests/e2e/purchase.spec.ts tests/e2e/shopper-pwa.spec.ts` | 0 | 22 passed (7 checkout, 15 shopper app), 2.6 min |
+
+The one failure is the expected one, named in the [M1 runbook](DEPLOYMENT.md#phase-2-milestone-1-vendor-onboarding-15-december-2026): `preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments` in `tests/integration/phase2-m0-schema.test.ts`. It looks for `sellers_one_active`, which M1 drops on purpose. No other test failed. This time `shopper-pwa.spec.ts:717` (#96) passed on Windows.
+
+**The apply.** `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local --apply --confirm PRODUCTION`: profile `PRODUCTION`, `applied 20261215120000_phase2_m1_vendor_onboarding`, no lock timeout and no retry. The read-only re-run afterwards reported 20 applied, 0 pending. `https://beautyboxmarket.com/` and `GET /api/v1/catalog/products?limit=1` then answered 200 on revision `6a225a5`.
+
+Not run, and why:
+
+- The M1 build is not deployed: PR #98 has not merged.
+- The live Staff → Settings `deliveryPromise` update (DR-150) and isolated `STAGING` are separate work.
+- No signed-in hosted check was run after the apply; the only post-apply checks were the two public requests above.
+- Live checkout was not exercised after the apply.
+
 ## Phase 2 Milestone 1 final re-review and agreement summary version — 16 December 2026
 
 The independent re-review of `1ec57a3..41a9cc4` (its report is kept locally, outside Git) found the branch ready for its pull request: 0 Critical, 0 Important, 8 Minor. On `41a9cc4` it re-ran `npm run verify` (902/902 unit tests), `npm run test:integration` (518 passed, 8 skipped), `npm run build`, `npm run audit:optional` (0 provider requests), `npm run contract:check`, `git diff --check` and `npm run test:e2e` (203 passed, 13 skipped, 1 failed: `shopper-pwa.spec.ts:717`, [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).
