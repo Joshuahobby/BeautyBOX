@@ -56,6 +56,45 @@ test("a missing product has the same way home with reduced motion", async ({
   await expect(page).toHaveURL("/");
 });
 
+test("a missing product or help topic answers 404 and leaves without errors", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  for (const address of ["/products/no-such-product", "/help/no-such-topic"]) {
+    const response = await page.goto(address);
+    expect(response?.status()).toBe(404);
+    await expect(page).toHaveTitle("Page not found | BeautyBOX");
+    await expect(page.getByRole("main").filter({ visible: true })).toHaveCount(1);
+    await link(page, "Shop products").click();
+    await expect(page).toHaveURL("/shop");
+    await expect(
+      page
+        .getByRole("heading", { level: 1, name: "Products" })
+        .filter({ visible: true }),
+    ).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test("following a link to a missing product still shows the way back", async ({
+  page,
+}) => {
+  await page.goto("/help");
+  await page.evaluate(() =>
+    (
+      window as unknown as { next: { router: { push(href: string): void } } }
+    ).next.router.push("/products/no-such-product"),
+  );
+  await expect(page).toHaveURL("/products/no-such-product");
+  await expect(
+    page
+      .getByRole("heading", { level: 1, name: "Page not found" })
+      .filter({ visible: true }),
+  ).toBeVisible();
+  await expect(link(page, "Back to home")).toBeVisible();
+});
+
 test("visiting the catalogue does not preload the missing-page artwork", async ({
   page,
 }) => {
@@ -109,5 +148,18 @@ test.describe("without JavaScript", () => {
     await expectNoHorizontalScroll(page);
     await link(page, "Shop products").click();
     await expect(page).toHaveURL("/shop");
+  });
+
+  test("a missing product returns 404 instead of the loading screen", async ({
+    page,
+  }) => {
+    const response = await page.goto("/products/no-such-product");
+    expect(response?.status()).toBe(404);
+    await expect(
+      page
+        .getByRole("heading", { level: 1, name: "Page not found" })
+        .filter({ visible: true }),
+    ).toBeVisible();
+    await expect(link(page, "Back to home")).toHaveAttribute("href", "/");
   });
 });

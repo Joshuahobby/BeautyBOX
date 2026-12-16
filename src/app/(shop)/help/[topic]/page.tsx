@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Notice } from "@/components/ui/Notice";
-import { POLICIES, type PolicyTopic } from "@/content/policies";
+import { policyFor } from "@/content/policies";
 import { messages } from "@/messages";
 import { currentSettings } from "@/modules/settings/settings";
 import { serverEnv } from "@/server/env";
@@ -19,15 +19,15 @@ export async function generateMetadata({
 }: {
   params: Params;
 }): Promise<Metadata> {
-  const policy = POLICIES[(await params).topic as PolicyTopic];
+  const policy = policyFor((await params).topic);
   return { title: policy?.title ?? messages.errors.notFoundTitle };
 }
 
 // U15: policies. Drafts are clearly labelled outside production; in production an
 // unapproved policy is not presented as published (checkout stays closed anyway).
 export default async function PolicyPage({ params }: { params: Params }) {
-  const topic = (await params).topic as PolicyTopic;
-  const policy = POLICIES[topic];
+  const topic = (await params).topic;
+  const policy = policyFor(topic);
   if (!policy) notFound();
   const settings = await currentSettings().catch(() => null);
   const approved = settings?.policiesApproved === true;
