@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db, transaction } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { assertFixturesAllowed } from "@/modules/dev/fixtures";
+import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
 
 // Preview-only synthetic orders. Never connects to a remote host or sends a payment.
 async function main() {
@@ -32,7 +33,8 @@ async function main() {
   const count = await transaction(async (tx) => {
     let created = 0;
     for (let i = 0; i < 8; i++) {
-      const reference = `BB-DEMO-${String(i + 1).padStart(2, "0")}`;
+      // Order reference alphabet only (no 0/O, 1/I/L, U): vendor_orders checks the format.
+      const reference = `BB-DEMX-PRV${"23456789"[i]}`;
       if (await tx.order.findUnique({ where: { reference } })) continue;
       const variant = variants[i % variants.length]!;
       const expiresAt = new Date(Date.now() + 86400000);
@@ -71,7 +73,7 @@ async function main() {
       });
       const quantity = (i % 3) + 1;
       const productsRwf = variant.priceRwf * BigInt(quantity);
-      await tx.order.create({
+      const order = await tx.order.create({
         data: {
           reference,
           sellerId: location.sellerId,
@@ -115,6 +117,12 @@ async function main() {
             },
           },
         },
+      });
+      await writeRevisionSlices(tx, {
+        orderId: order.id,
+        orderReference: reference,
+        snapshotRevision: 1,
+        orderSellerId: location.sellerId,
       });
       created++;
     }

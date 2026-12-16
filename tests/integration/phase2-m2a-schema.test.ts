@@ -25,6 +25,9 @@ async function paidOrder() {
   const started = await pay(session, ready);
   const { rows } = await ownerQuery(`SELECT o.id, o.seller_id, o.primary_seller_id FROM commerce.orders o
      JOIN commerce.payment_attempts a ON a.order_id = o.id WHERE a.id = $1`, [started.attemptId]);
+  // Checkout already wrote this order's slice (Task 2); start from no slices so these
+  // tests exercise the table's own constraints with hand-written rows.
+  await ownerQuery(`DELETE FROM commerce.vendor_orders WHERE order_id = $1`, [rows[0].id]);
   return { shop, order: rows[0] as { id: string; seller_id: string; primary_seller_id: string | null } };
 }
 

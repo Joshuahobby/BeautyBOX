@@ -14,6 +14,7 @@ import { lockAndPlanTakes, reserveTakes } from "@/modules/inventory/stock";
 import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
+import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
 import { enabledPaymentMethods } from "./methods";
@@ -24,8 +25,8 @@ import { paymentProviderCode } from "./provider";
 // and frozen in ONE database transaction; the provider is called afterwards, outside
 // any lock, by the durable outbox job created here.
 //
-// Lock order used across the payment code: checkout -> cart -> order -> attempt ->
-// reservation -> lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
+// Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
+// attempt -> reservation -> lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
 
 export type PayRequest = {
   expectedRevision: number;
@@ -258,6 +259,7 @@ async function upsertOrderSnapshot(
       data: {
         reference: newOrderReference(),
         sellerId: ctx.location.sellerId,
+        primarySellerId: ctx.location.sellerId,
         checkoutId: checkout.id,
         guestSessionId: input.session.id,
         snapshotRevision: 1,
@@ -297,6 +299,13 @@ async function upsertOrderSnapshot(
       },
     });
   }
+  // Phase 2 M2a: this revision's Vendor Order slices; earlier revisions' slices are superseded.
+  await writeRevisionSlices(tx, {
+    orderId: order.id,
+    orderReference: order.reference,
+    snapshotRevision: order.snapshotRevision,
+    orderSellerId: ctx.location.sellerId,
+  });
   return order;
 }
 
