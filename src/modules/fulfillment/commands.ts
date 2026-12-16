@@ -10,6 +10,7 @@ import { applyLotDelta } from "@/modules/inventory/stock";
 import { lockReservationForAttempt, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
+import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { can } from "@/modules/staff/capabilities";
 import { validateRecipient } from "@/modules/checkout/checkout";
 import { resolveOperations } from "@/modules/operations/operations";
@@ -50,9 +51,10 @@ function occurred(iso: string): Date {
 async function lockOrder(tx: Tx, orderId: string): Promise<Order> {
   const ref = await tx.order.findUnique({ where: { id: orderId }, select: { checkoutId: true } });
   if (!ref) throw notFound();
-  // Same lock order as payments: checkout -> order.
+  // Same lock order as payments (DR-011): checkout -> order -> vendor_orders (-> attempts in cancelOrder).
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+  await lockVendorOrders(tx, orderId);
   return tx.order.findUniqueOrThrow({ where: { id: orderId } });
 }
 
@@ -321,6 +323,8 @@ export async function applyOrderCommand(
       }
     }
 
+    // Every command that changed order.state (including cancelOrder) is mirrored here.
+    await syncFirstPartySlices(tx, order.id);
     await audit(tx, { actor, entityType: "order", entityId: order.id, action: `ORDER_${command.action}`, before, after, reason, requestId });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "order", resourceId: order.id, responseStatus: 200 });
   });

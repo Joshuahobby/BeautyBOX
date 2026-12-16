@@ -36,9 +36,9 @@ Use the applicable path above with the matching owner key (`PRODUCTION_OWNER_DAT
 
 ### Phase 2 Milestone 1: vendor onboarding (15 December 2026)
 
-M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. **Applied to the hosted `PRODUCTION` database on 16 December 2026**, after steps 1 to 3 below passed ([evidence](TEST-EVIDENCE.md#phase-2-milestone-1-hosted-migration--16-december-2026)). The read-only plan now shows 20 applied and 0 pending. Isolated staging does not exist yet; apply it there when it is created.
+M1 adds migration `20261215120000_phase2_m1_vendor_onboarding`. The M1 build needs it, so apply it **before** merging M1 to `main`. **Applied to the hosted `PRODUCTION` database on 16 December 2026**, after steps 1 to 3 below passed ([evidence](TEST-EVIDENCE.md#phase-2-milestone-1-hosted-migration--16-december-2026)). The read-only plan now shows 20 applied and 0 pending. Isolated staging does not exist yet; apply it there when it is created. **[PR #98](https://github.com/Joshuahobby/BeautyBOX/pull/98) merged on 16 December 2026 (merge commit `52be72f`), and both shop hosts answered `X-Beautybox-Revision: 52be72f` that day.**
 
-**Merging M1 opens new public pages on the live shop.** The live shop has had no access wall since 7 December 2026 (DR-098). Once M1 is on `main`, anyone can open `/sell`, which shows "Seller applications are closed for now" while `vendorSignupEnabled` is off, and `/vendor/sign-in` with its password and second-factor pages. No one can apply until the founder opens applications.
+**Merging M1 opened new public pages on the live shop.** The live shop has had no access wall since 7 December 2026 (DR-098). Now that M1 is on `main`, anyone can open `/sell`, which shows "Seller applications are closed for now" while `vendorSignupEnabled` is off, and `/vendor/sign-in` with its password and second-factor pages. No one can apply until the founder opens applications.
 
 What it changes:
 
@@ -109,6 +109,49 @@ Set these up on isolated staging before anyone tries `/sell` there. None has bee
 7. **Open applications** in Staff → Settings only for a rehearsal. `marketplaceEnabled` stays locked off. Sign-up and the first three steps can be rehearsed, but sending an application is refused until the Seller Agreement text is published. `SELLER_AGREEMENT_TEST_FILE` is for automated tests only: the settings check rejects it unless `APP_ENV=test`.
 8. **Access wall.** While `SITE_GATE=on`, `/sell`, `/vendor` and `/api/v1/vendor/**` need the pre-launch access code. Where the wall is off, as on the live shop, those pages are public and `vendorSignupEnabled` is what keeps applications closed. Opening them to outside sellers is a founder decision.
 9. **Account recovery.** Rehearse vendor MFA recovery on staging: a staff member starts it, the seller's sessions are revoked, the seller registers a new factor, and vendor access stays blocked until that is done. This has not been run against real Supabase Auth.
+
+### Phase 2 Milestone 2a: order slices (16 December 2026)
+
+M2a adds migration `20261216000000_phase2_m2a_vendor_orders` (DR-155 to DR-158). The M2a build writes to the new table on every checkout, so apply the migration **before** merging M2a to `main`. **It was applied to the hosted (`PRODUCTION`) database on 16 December 2026, before the merge**; the steps below are marked with what was done, and stay as the instructions for other targets such as isolated staging ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2a-hosted-migration--16-december-2026)). Nothing changes for shoppers or staff, and `marketplaceEnabled` stays off.
+
+What it changes:
+
+- adds the table `commerce.vendor_orders` (one first-party slice per order revision), its enum `VendorOrderState`, its checks and indexes, and `SELECT, INSERT, UPDATE` on it for the runtime role (DR-009);
+- adds the `BEFORE INSERT` trigger `orders_fill_primary_seller` on `commerce.orders`, which copies `seller_id` into an empty `primary_seller_id`, and backfills existing orders once;
+- adds the job types `VENDOR_PUSH_SEND`, `MEDIA_PUBLIC_SYNC_BATCH`, `VENDOR_ORDER_SLA_CHECK` and `VENDOR_PAYOUT_EXECUTE`. Nothing enqueues them yet.
+
+It adds no foreign key from `order_lines` to `vendor_orders` and writes no slices for existing orders; both are M3a work.
+
+Before the hosted apply:
+
+1. Check DR-037 compatibility: run the live build's integration, checkout and shopper app checks locally against a database with the M2a migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 16 December 2026 for `52be72f`** (the M1 merge), with the results in [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026). If the live build is different when you apply, repeat the check for that revision first. **On 16 December 2026, before the hosted apply, both shop hosts still answered `52be72f074043670c3b0112904727d66c3652451`.**
+2. Run the read-only plan from a checkout of the M2a branch, updated from `main`. It must report 20 applied and list **only** `20261216000000_phase2_m2a_vendor_orders` as pending. Stop on anything else. **Done on 16 December 2026 from `6d8a8da` (up to date with `origin/main` `52be72f`): profile `PRODUCTION`, 20 applied, 1 pending, that migration.**
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+The migration runs in one transaction. The trigger, the backfill and the new foreign keys take brief locks on `commerce.orders` and `commerce.sellers`, so a checkout that starts at that moment waits. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires: a failed apply rolls back and changes nothing.
+
+**Applied on 16 December 2026** with the `PRODUCTION` row above: `applied 20261216000000_phase2_m2a_vendor_orders`.
+
+After the apply, before merging, run these read-only checks on the same database (**done on 16 December 2026, in a `READ ONLY` transaction: both returned 0, the profile was `PRODUCTION`, `orders` held 10 rows, the trigger `orders_fill_primary_seller` was present and all four new job types were present**):
+
+```sql
+SELECT count(*) FROM commerce.orders WHERE primary_seller_id IS NULL;  -- must be 0
+SELECT count(*) FROM commerce.vendor_orders;                           -- must be 0 before the M2a deploy
+```
+
+Then repeat the read-only plan: 21 applied, 0 pending (**done on 16 December 2026**). A non-zero `vendor_orders` count before the deploy means something other than the M2a build is writing slices: stop and investigate. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts; from then on each new checkout adds one slice per order revision.
+
+**Rollback.** Leave the schema in place. The M1 build ignores the table, the trigger and the new job types, and the trigger keeps `primary_seller_id` filled for orders the M1 build creates. Orders created or retried by the M1 build after a rollback have no slice for that revision until M3a's backfill. Back on M2a, a state change to such an order finds no slice for its revision and changes nothing, and a new payment attempt that writes a new revision gets its slice as usual. A slice that fell behind its order during a rollback is set to match it by the next M2a write of that order row, under the locks that write already holds:
+
+- every staff order command, including cancellation and commands that change no state;
+- every verified payment outcome that writes the order: a success (paid, on hold or after cancellation), an amount mismatch, and a verified failure that marks the order unpaid. A late payment for an order the M1 build cancelled therefore leaves its slice `CANCELLED_BEFORE_PICKUP`, with the same receipt and refund case as before.
+
+When the slice table does not allow that direct move, the change is also recorded as `VENDOR_ORDER_SLICE_RECONCILED` in the audit log (DR-156); an allowed move is not audited. Nothing else repairs a slice: not a repeated payment outcome, a failure after a success, an extra or superseded collection on an order that needs no change, a reservation expiry, a refund or a private-link change. A slice that lags behind and is reached by none of the writes above stays as it is: M3a's reconciliation must compare every current slice with its order, not only add the missing ones. No job of the four new types exists, so a rollback parks nothing.
 
 ### Vercel settings
 

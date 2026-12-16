@@ -7,6 +7,7 @@ import { kigaliToday, currentSettings } from "@/modules/settings/settings";
 import { commitReservation, lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
+import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 
 // Application of VERIFIED provider outcomes (handoff Data-and-State-Model "Apply
 // verified success" and "Expiry and uncertain outcomes"). Callers must have verified
@@ -32,7 +33,12 @@ export type SuccessResult =
 
 const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
 
-/** Lock order: checkout -> order -> attempt (-> reservation -> lots), as in start-payment. */
+/**
+ * Lock order (DR-011): checkout -> order -> vendor_orders -> attempt (-> reservation -> lots), as in start-payment.
+ * Every branch below that writes the order row, including the payment-state-only writes, then
+ * calls syncFirstPartySlices under these locks, so a slice the M1 build left behind during a
+ * rollback is repaired by the next verified outcome (DR-156).
+ */
 async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   const ref = await tx.paymentAttempt.findUniqueOrThrow({
     where: { id: attemptId },
@@ -40,6 +46,7 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   });
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.order.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.orderId}::uuid FOR UPDATE`;
+  await lockVendorOrders(tx, ref.orderId);
   await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attemptId}::uuid FOR UPDATE`;
   const attempt = await tx.paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
   const order = await tx.order.findUniqueOrThrow({ where: { id: ref.orderId } });
@@ -95,6 +102,7 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
       } else {
         await tx.order.update({ where: { id: order.id }, data: { paymentState: "EXCEPTION", version: { increment: 1 } } });
       }
+      await syncFirstPartySlices(tx, order.id);
       if (checkout.state === "PAYMENT_PENDING") await tx.checkout.update({ where: { id: checkout.id }, data: { state: "CONVERTED" } });
       await audit(tx, {
         actor: PROVIDER_ACTOR,
@@ -145,6 +153,8 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
       await releaseIfActive(tx, attempt.id, order.id, "Order cancelled before payment was verified");
       await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: "Payment verified after the order was cancelled" });
       await tx.order.update({ where: { id: order.id }, data: { paymentState: "PAID", version: { increment: 1 } } });
+      // Repairs a slice the M1 build left behind when it cancelled the order (review I1).
+      await syncFirstPartySlices(tx, order.id);
       await closeCheckout(tx, checkout.id, checkout.state);
       await audit(tx, { actor: PROVIDER_ACTOR, entityType: "order", entityId: order.id, action: "PAYMENT_AFTER_CANCELLATION", after: { receiptId: receipt.id } });
       return "AFTER_CANCELLATION";
@@ -188,6 +198,7 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
         ? { state: "PAID", paymentState: "PAID", paidAt: at, holdReason: null, version: { increment: 1 } }
         : { state: "ON_HOLD", holdReason: "STOCK_UNAVAILABLE", paymentState: "PAID", paidAt: at, version: { increment: 1 } },
     });
+    await syncFirstPartySlices(tx, order.id);
     if (!allocated) {
       await openRefundCase(tx, {
         orderId: order.id,
@@ -240,6 +251,7 @@ export async function applyVerifiedFailure(
     const receipts = await tx.paymentReceipt.count({ where: { orderId: order.id } });
     if (receipts === 0 && order.paymentState === "PENDING") {
       await tx.order.update({ where: { id: order.id }, data: { paymentState: "UNPAID", version: { increment: 1 } } });
+      await syncFirstPartySlices(tx, order.id);
     }
     // Only a verified failure reopens the path to a new attempt, and only after a new review.
     if (checkout.state === "PAYMENT_PENDING") {

@@ -1,6 +1,8 @@
 import "server-only";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
+import { DEFERRED_JOB_TYPES } from "@/modules/jobs/deferred";
 import { UNRESOLVED_REVIEW_AFTER_SECONDS } from "@/modules/payments/handlers";
 
 // Operational summary for monitoring and alerting (I13). Counts and ages only: no order
@@ -31,11 +33,16 @@ export async function opsSummary() {
   const at = now();
   const client = db();
   // Sequential on purpose: small counts, one pooled connection, no burst on the database.
-  const dueJobs = await client.outboxJob.count({ where: { state: { in: ["READY", "RETRY_DUE"] }, dueAt: { lte: at } } });
-  const oldestDue = await client.outboxJob.findFirst({ where: { state: { in: ["READY", "RETRY_DUE"] }, dueAt: { lte: at } }, orderBy: { dueAt: "asc" }, select: { dueAt: true } });
+  // Jobs with a deferring handler wait on purpose (deferred.ts), so they are not a backlog.
+  // The same exclusion covers review and lease counts: a deferred-type row parked in review
+  // by a rolled-back real handler, or left leased by an interrupted worker, is not an alarm.
+  const notDeferred: Prisma.OutboxJobWhereInput = { type: { notIn: [...DEFERRED_JOB_TYPES] } };
+  const dueWhere: Prisma.OutboxJobWhereInput = { ...notDeferred, state: { in: ["READY", "RETRY_DUE"] }, dueAt: { lte: at } };
+  const dueJobs = await client.outboxJob.count({ where: dueWhere });
+  const oldestDue = await client.outboxJob.findFirst({ where: dueWhere, orderBy: { dueAt: "asc" }, select: { dueAt: true } });
   const recentCutoff = new Date(at.getTime() - RECENT_ALERT_SECONDS * 1000);
-  const needsReview = await client.outboxJob.count({ where: { state: "NEEDS_REVIEW", updatedAt: { gte: recentCutoff } } });
-  const staleLeases = await client.outboxJob.count({ where: { state: "LEASED", leaseUntil: { lt: at } } });
+  const needsReview = await client.outboxJob.count({ where: { ...notDeferred, state: "NEEDS_REVIEW", updatedAt: { gte: recentCutoff } } });
+  const staleLeases = await client.outboxJob.count({ where: { ...notDeferred, state: "LEASED", leaseUntil: { lt: at } } });
   const unresolved = await client.paymentAttempt.count({ where: { state: { in: ["CREATED", "PENDING"] } } });
   const unresolvedLong = await client.paymentAttempt.count({
     where: { state: { in: ["CREATED", "PENDING"] }, createdAt: { lt: new Date(at.getTime() - UNRESOLVED_REVIEW_AFTER_SECONDS * 1000) } },
