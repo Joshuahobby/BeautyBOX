@@ -7,7 +7,7 @@ import { firstPartySliceState, syncFirstPartySlices } from "@/modules/orders/ven
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
 import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { PHONES, addToCart, advanceSeconds, drainJobs, expectDomainError, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
+import { PHONES, addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M2a: every order snapshot revision gets one FIRST_PARTY Vendor Order slice,
 // older revisions' slices are marked superseded, never rewritten, and the current slice
@@ -285,31 +285,96 @@ describe("first-party slices mirror the order state", () => {
     expect((await mirroredSlice(order.id)).slice).toEqual(slice);
   });
 
-  it("refuses to move a delivered slice back and writes nothing", async () => {
+  it("reconciles a slice that cannot move there directly and records it in the audit log", async () => {
     const order = await paidOrder();
+    const { slice: accepted } = await mirroredSlice(order.id);
     await ownerQuery(`UPDATE commerce.vendor_orders SET state = 'DELIVERED' WHERE order_id = $1`, [order.id]);
-    const before = await db().vendorOrder.findFirstOrThrow({ where: { orderId: order.id } });
-    await expectDomainError(transaction((tx) => syncFirstPartySlices(tx, order.id)), "ACTION_NOT_ALLOWED");
-    expect(await db().vendorOrder.findFirstOrThrow({ where: { orderId: order.id } })).toEqual(before);
+
+    // DELIVERED -> ACCEPTED is not a slice move, but the order is authoritative (ruling R6).
+    await transaction((tx) => syncFirstPartySlices(tx, order.id));
+    await transaction((tx) => syncFirstPartySlices(tx, order.id));
+    const { slice } = await mirroredSlice(order.id);
+    expect(slice).toMatchObject({ state: "ACCEPTED", acceptedAt: accepted.acceptedAt, version: accepted.version + 1 });
+    const entries = await db().auditEvent.findMany({ where: { action: "VENDOR_ORDER_SLICE_RECONCILED" } });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      actorType: "SYSTEM",
+      entityType: "vendor_order",
+      entityId: slice.id,
+      beforeSummary: { orderId: order.id, sliceId: slice.id, state: "DELIVERED" },
+      afterSummary: { orderId: order.id, sliceId: slice.id, state: "ACCEPTED" },
+    });
+  });
+
+  it("rollback: delivery after an M1-build hand-over still succeeds and brings the slice along", async () => {
+    const ops = await staffMember();
+    const order = await paidOrder();
+    await command(ops, order.id, { action: "START_PREPARATION", reason: "Packed" });
+    await command(ops, order.id, { action: "ASSIGN_RIDER", reason: "Rider booked", riderReference: "RIDER-7" });
+    const { slice: accepted } = await mirroredSlice(order.id);
+    expect(accepted.state).toBe("ACCEPTED");
+
+    // The M1 build hands over without knowing about slices: only the order and fulfilment move.
+    await ownerQuery(`UPDATE commerce.orders SET state = 'DISPATCHED', version = version + 1 WHERE id = $1`, [order.id]);
+    await ownerQuery(`UPDATE commerce.fulfillments SET state = 'COLLECTED', collected_at = now(), version = version + 1 WHERE order_id = $1`, [order.id]);
+    expect((await db().vendorOrder.findUniqueOrThrow({ where: { id: accepted.id } })).state).toBe("ACCEPTED");
+
+    await command(ops, order.id, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+    const { order: delivered, slice } = await mirroredSlice(order.id);
+    expect(delivered.state).toBe("DELIVERED");
+    expect(slice).toMatchObject({ id: accepted.id, state: "DELIVERED", acceptedAt: accepted.acceptedAt });
+    const entries = await db().auditEvent.findMany({ where: { action: "VENDOR_ORDER_SLICE_RECONCILED" } });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      entityId: accepted.id,
+      beforeSummary: { orderId: order.id, sliceId: accepted.id, state: "ACCEPTED" },
+      afterSummary: { orderId: order.id, sliceId: accepted.id, state: "DELIVERED" },
+    });
+  });
+
+  it("rollback: a payment for an M1-build revision never rewrites the older revision's unmarked slice", async () => {
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    await failedPayment(customer);
+    const { attemptId } = await pay(customer, await readyCheckout(customer));
+    const orderId = (await orderForAttempt(attemptId)).id;
+    // The M1 build writes revision 2 without a slice and without marking revision 1 superseded.
+    await ownerQuery(`DELETE FROM commerce.vendor_orders WHERE order_id = $1 AND snapshot_revision = 2`, [orderId]);
+    await ownerQuery(`UPDATE commerce.vendor_orders SET superseded_at = NULL, version = 1 WHERE order_id = $1 AND snapshot_revision = 1`, [orderId]);
+    const row = () => ownerQuery(`SELECT * FROM commerce.vendor_orders WHERE order_id = $1`, [orderId]).then((r) => r.rows);
+    const before = await row();
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({ snapshot_revision: 1, state: "AWAITING_PAYMENT", superseded_at: null });
+
+    await drainJobs();
+    await settleAndDrain();
+    const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    expect(order).toMatchObject({ state: "PAID", snapshotRevision: 2 });
+    expect(await row()).toEqual(before);
   });
 });
 
 describe("DR-011 lock order under contention", () => {
-  /** Sees every transaction the application aborts, even those transaction() retries on its own. */
+  /**
+   * Sees every transaction the application aborts, even those transaction() retries on its
+   * own: deadlocks (40P01), serialization failures (40001) and Prisma write conflicts (P2034).
+   */
   function watchAbortedTransactions() {
     const client = db();
     const aborted: string[] = [];
     const original = client.$transaction.bind(client) as (...args: unknown[]) => Promise<unknown>;
     const spy = vi.spyOn(client, "$transaction").mockImplementation(((...args: unknown[]) =>
       original(...args).catch((error: unknown) => {
-        const text = `${(error as Error)?.message ?? ""} ${JSON.stringify((error as { meta?: unknown })?.meta ?? {})}`;
-        if (/40P01|deadlock detected/i.test(text)) aborted.push(text);
+        const e = error as { message?: string; code?: unknown; meta?: unknown };
+        const text = `${String(e?.code ?? "")} ${e?.message ?? ""} ${JSON.stringify(e?.meta ?? {})}`;
+        if (/P2034|40P01|40001|deadlock detected|could not serialize|write conflict/i.test(text)) aborted.push(text);
         throw error;
       })) as never);
     return { aborted, restore: () => spy.mockRestore() };
   }
+  const waitingLocks = async () => Number((await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n);
 
-  it("concurrent payment success and staff hold never deadlock", async () => {
+  it("concurrent payment success and staff hold never deadlock, whichever reaches the locks first", async () => {
     const ops = await staffMember();
     const serum = await createProduct({
       sellerId: shop.seller.id, locationId: shop.location.id, dataOrigin: "SYNTHETIC_DEMO", brand: "Test Brand", description: "Test product",
@@ -318,9 +383,9 @@ describe("DR-011 lock order under contention", () => {
     });
     const variantId = serum.variants[0]!.id;
     const watch = watchAbortedTransactions();
-    const holds = { won: 0, lost: 0 };
     try {
       for (let i = 0; i < 25; i++) {
+        const paymentFirst = i % 2 === 0;
         const customer = await newCustomer();
         await addToCart(customer, variantId, 1);
         const ready = await readyCheckout(customer);
@@ -329,28 +394,45 @@ describe("DR-011 lock order under contention", () => {
         const success = () => applyVerifiedSuccess(attemptId, { amountRwf: ready.total, currency: "RWF", providerTransactionId: `race-${i}`, providerStatus: "COMPLETED", evidenceRef: `race-${i}` });
         // The hold is valid only after the payment: it expects the version the payment writes.
         const hold = () => applyOrderCommand(ops, order.id, { action: "HOLD", expectedVersion: order.version + 1, reason: "Check the parcel" }, key(), null);
-        const [paid, held] = i % 2 === 0 ? await Promise.allSettled([success(), hold()]) : (await Promise.allSettled([hold(), success()])).reverse();
 
-        for (const result of [paid, held]) {
-          if (result!.status === "rejected") expect(JSON.stringify({ message: String(result!.reason), meta: (result!.reason as { meta?: unknown }).meta ?? null })).not.toMatch(/40P01|deadlock/i);
+        // Hold the checkout row (the first DR-011 lock) so both transactions queue on it in a
+        // known order, then let them run against each other.
+        let held!: () => void;
+        let release!: () => void;
+        const holding = new Promise<void>((resolve) => { held = resolve; });
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const barrier = transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${order.checkoutId}::uuid FOR UPDATE`;
+          held();
+          await gate;
+        });
+        await holding;
+        const settle = <T,>(p: Promise<T>) => p.then((value) => ({ status: "fulfilled" as const, value }), (reason: unknown) => ({ status: "rejected" as const, reason }));
+        const starts = paymentFirst ? [success, hold] : [hold, success];
+        const pending: Promise<{ status: "fulfilled"; value: unknown } | { status: "rejected"; reason: unknown }>[] = [];
+        for (const [index, start] of starts.entries()) {
+          pending.push(settle(start() as Promise<unknown>));
+          await vi.waitFor(async () => expect(await waitingLocks()).toBeGreaterThanOrEqual(index + 1), { timeout: 5000 });
         }
-        expect(paid).toMatchObject({ status: "fulfilled", value: "APPLIED" });
-        if (held!.status === "rejected") {
-          expect((held!.reason as { code?: string }).code).toBe("VERSION_CONFLICT");
-          holds.lost++;
+        release();
+        await barrier;
+        const results = await Promise.all(pending);
+        const [paid, held2] = paymentFirst ? results : [results[1]!, results[0]!];
+
+        expect(paid).toEqual({ status: "fulfilled", value: "APPLIED" });
+        if (paymentFirst) {
+          expect(held2).toMatchObject({ status: "fulfilled" });
         } else {
-          holds.won++;
+          expect(held2).toMatchObject({ status: "rejected", reason: { code: "VERSION_CONFLICT" } });
         }
         const { order: after, slice } = await mirroredSlice(order.id);
-        expect(after.state).toBe(held!.status === "fulfilled" ? "ON_HOLD" : "PAID");
+        expect(after.state).toBe(paymentFirst ? "ON_HOLD" : "PAID");
+        expect(slice.state).toBe(paymentFirst ? "ON_HOLD" : "ACCEPTED");
         expect(slice.acceptedAt).not.toBeNull();
       }
     } finally {
       watch.restore();
     }
     expect(watch.aborted).toEqual([]);
-    // Alternating who starts first exercises both arrival orders: hold after payment, and hold refused before it.
-    expect(holds.won).toBeGreaterThan(0);
-    expect(holds.lost).toBeGreaterThan(0);
   });
 });

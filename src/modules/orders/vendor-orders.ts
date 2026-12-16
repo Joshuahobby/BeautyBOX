@@ -3,6 +3,7 @@ import type { Order, VendorOrderState } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
+import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 
 // Vendor Order slices (Phase 2 M2a, spec §4.2 M2 and §4.3.D). Each order snapshot revision
 // is split into one slice per seller in commerce.vendor_orders. A new revision marks the
@@ -135,30 +136,40 @@ export async function lockVendorOrders(tx: Tx, orderId: string): Promise<void> {
 /**
  * Brings the current revision's FIRST_PARTY slices to firstPartySliceState(order). Call it
  * after every write of order.state, in the same transaction, with the order and its slices
- * locked (lockVendorOrders). Superseded slices are never touched. Idempotent: a slice
- * already in the mapped state is left as it is, so a later backfill can reuse it.
+ * locked (lockVendorOrders). Only slices of the order's own snapshot revision that are not
+ * superseded are touched: the M1 build can write a new revision without marking the older
+ * slices superseded. Idempotent, so a later backfill can reuse it.
+ *
+ * DR-156 (ruling R6): while marketplaceEnabled is false, first-party slices are shadow data
+ * and never veto an order transition. A slice that lags behind (for example after an M1-build
+ * hand-over during a rollback) is set straight to the mapped state, and a move that
+ * canMoveSlice would refuse is recorded in the audit log instead of failing the command.
  */
 export async function syncFirstPartySlices(tx: Tx, orderId: string): Promise<void> {
-  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true } });
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true, snapshotRevision: true } });
   const target = firstPartySliceState(order);
-  const stale = await tx.vendorOrder.findMany({
-    where: { orderId, supersededAt: null, sellerType: "FIRST_PARTY", state: { not: target } },
+  const slices = await tx.vendorOrder.findMany({
+    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "FIRST_PARTY" },
     orderBy: { id: "asc" },
   });
-  if (stale.length === 0) return;
-  if (stale.some((slice) => !canMoveSlice(slice.state, target))) {
-    throw new DomainError("ACTION_NOT_ALLOWED", "This order's shop record has already moved on and cannot change back. Reload to see its current state.");
-  }
   const at = now();
-  for (const slice of stale) {
+  for (const slice of slices) {
+    const missingAcceptedAt = target === "ACCEPTED" && slice.acceptedAt === null;
+    if (slice.state === target && !missingAcceptedAt) continue;
     await tx.vendorOrder.update({
       where: { id: slice.id },
-      data: {
-        state: target,
-        ...(target === "ACCEPTED" && slice.acceptedAt === null ? { acceptedAt: at } : {}),
-        version: { increment: 1 },
-        updatedAt: at,
-      },
+      data: { state: target, ...(missingAcceptedAt ? { acceptedAt: at } : {}), version: { increment: 1 }, updatedAt: at },
     });
+    if (slice.state !== target && !canMoveSlice(slice.state, target)) {
+      await audit(tx, {
+        actor: SYSTEM_ACTOR,
+        entityType: "vendor_order",
+        entityId: slice.id,
+        action: "VENDOR_ORDER_SLICE_RECONCILED",
+        before: { orderId, sliceId: slice.id, state: slice.state },
+        after: { orderId, sliceId: slice.id, state: target },
+        reason: "The first-party slice did not match its order and was set to match it.",
+      });
+    }
   }
 }
