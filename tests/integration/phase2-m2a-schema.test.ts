@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, expect, it } from "vitest";
 import { db, type Tx } from "@/server/db";
 import { addToCart, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop } from "./harness";
@@ -75,6 +76,7 @@ it("rejects malformed slices", async () => {
   const { order } = await paidOrder();
   const check = (name: string) => ({ code: "23514", constraint: name });
   await expect(insertSlice(order.id, order.seller_id, { slice_index: 0 })).rejects.toMatchObject(check("vendor_orders_slice_index_positive"));
+  await expect(insertSlice(order.id, order.seller_id, { snapshot_revision: 0 })).rejects.toMatchObject(check("vendor_orders_revision_positive"));
   await expect(insertSlice(order.id, order.seller_id, { subtotal_rwf: -1 })).rejects.toMatchObject(check("vendor_orders_subtotal_nonnegative"));
   await expect(insertSlice(order.id, order.seller_id, { line_count: 0 })).rejects.toMatchObject(check("vendor_orders_line_count_positive"));
   await expect(insertSlice(order.id, order.seller_id, { reference: "BB-1234-ABCD-R0-1" })).rejects.toMatchObject(check("vendor_orders_reference_format"));
@@ -83,6 +85,7 @@ it("rejects malformed slices", async () => {
   await expect(insertSlice(order.id, order.seller_id)).resolves.toBeDefined();
   await expect(insertSlice(order.id, order.seller_id, { slice_index: 2, reference: "BB-2345-ABCD-R1-2" })).rejects.toMatchObject({
     code: "23505",
+    constraint: "vendor_orders_order_id_snapshot_revision_seller_id_key",
   });
 });
 
@@ -126,7 +129,11 @@ it("backfill leaves no null primary seller", async () => {
   expect(order.primary_seller_id).toBe(order.seller_id);
   // The trigger only fires on insert, so an update can recreate the pre-migration null.
   await ownerQuery(`UPDATE commerce.orders SET primary_seller_id = NULL WHERE id = $1`, [order.id]);
-  await ownerQuery(`UPDATE commerce.orders SET primary_seller_id = seller_id WHERE primary_seller_id IS NULL`);
+  // Replay the migration's own backfill block, so a broken or deleted statement fails here.
+  const migration = readFileSync("prisma/migrations/20261216000000_phase2_m2a_vendor_orders/migration.sql", "utf8");
+  const backfill = migration.match(/-- Begin backfill([\s\S]*?)-- End backfill/);
+  expect(backfill).toBeTruthy();
+  await ownerQuery(backfill![1]!);
   const { rows } = await ownerQuery(`SELECT count(*)::int AS n FROM commerce.orders WHERE primary_seller_id IS NULL`);
   expect(rows[0].n).toBe(0);
 });
