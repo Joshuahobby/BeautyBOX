@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { JobType } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
 import { DEFERRED_JOB_TYPES, deferredHandler } from "./deferred";
-import { claimDueJobs, settleJob, type ClaimedJob, type JobOutcome } from "./outbox";
+import { claimDueJobs, deferredClaimLimit, settleJob, type ClaimedJob, type JobOutcome } from "./outbox";
 import {
   handlePaymentCheck,
   handlePaymentInitiate,
@@ -76,12 +76,18 @@ export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: numbe
   }
   const result: WorkerResult = { claimed: 0, completed: 0, retryDue: 0, needsReview: 0 };
   let lostLease = 0;
+  // Deferred-type rows get a bounded share of the whole run, after live jobs (see claimDueJobs).
+  let deferredBudget = deferredClaimLimit(input.batchSize);
   while (now().getTime() - started < input.maxRuntimeMs) {
     const remaining = input.batchSize - result.claimed;
     if (remaining <= 0) break;
-    const jobs = await claimDueJobs({ batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId, deferredTypes: DEFERRED_JOB_TYPES });
+    const jobs = await claimDueJobs({
+      batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId,
+      deferredTypes: DEFERRED_JOB_TYPES, deferredLimit: deferredBudget,
+    });
     if (jobs.length === 0) break;
     result.claimed += jobs.length;
+    deferredBudget -= jobs.filter((job) => DEFERRED_JOB_TYPES.includes(job.type)).length;
     for (const job of jobs) {
       const outcome = await runOne(job);
       const settled = await settleJob(job, outcome, neverExhausts(job.type) ? Number.MAX_SAFE_INTEGER : 50);
