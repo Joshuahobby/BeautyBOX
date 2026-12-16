@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { randomUUID } from "node:crypto";
 import type { JobType } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
+import { DEFERRED_JOB_TYPES, deferredHandler } from "./deferred";
 import { claimDueJobs, settleJob, type ClaimedJob, type JobOutcome } from "./outbox";
 import {
   handlePaymentCheck,
@@ -38,6 +39,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
   KYC_PURGE: handleKycPurge,
 };
+for (const type of DEFERRED_JOB_TYPES) HANDLERS[type] = deferredHandler();
 
 /** Contract WorkerResult: claimed / completed / retryDue / needsReview. */
 export type WorkerResult = { claimed: number; completed: number; retryDue: number; needsReview: number };
@@ -46,7 +48,12 @@ export type WorkerResult = { claimed: number; completed: number; retryDue: numbe
 // or refund must keep being reconciled, and an approved refund must keep trying to reach
 // the provider (it may be waiting behind another refund for the same deposit), at a
 // capped cadence, until resolved.
-const NEVER_EXHAUST: ReadonlySet<JobType> = new Set(["PAYMENT_CHECK", "REFUND_CHECK", "REFUND_SUBMIT"]);
+// Deferring handlers (see deferred.ts) also never exhaust: they keep the job parked until
+// the real handler ships.
+const NEVER_EXHAUST: ReadonlySet<JobType> = new Set<JobType>(["PAYMENT_CHECK", "REFUND_CHECK", "REFUND_SUBMIT", ...DEFERRED_JOB_TYPES]);
+
+/** Every job type with a registered handler. A test keeps this equal to the Prisma enum. */
+export const handledJobTypes = (): readonly JobType[] => Object.keys(HANDLERS) as JobType[];
 
 export const LEASE_SECONDS = 60;
 
