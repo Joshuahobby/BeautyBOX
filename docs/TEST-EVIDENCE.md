@@ -1,5 +1,33 @@
 # Test evidence
 
+## Phase 2 Milestone 1 final review fixes — 16 December 2026
+
+Source: `2df8d16e1fcfb0ed0cbad7a68cbe7005e6d54957` on `t3/3c2e6746`. The runs below used that commit's tree before it was committed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+What changed: the findings I1, I2 (except seller Google sign-in) and M1 to M7 of the final Milestone 1 review; contract CC-50; a new column `sellers.kyc_holder_name` in the unapplied M1 migration.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 902/902 unit tests in 71 files |
+| `npm run test:integration` | 0 | 518 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run build` | 0 | Production build, no warnings |
+| `npm run audit:optional` | 0 | Read-only preflight; hosted checks still need their own rehearsal |
+| `npm run contract:check` | 0 | Contract matches its builder |
+| `npm run test:e2e` | 1 | 203 passed, 13 skipped, 1 failed: `shopper-pwa.spec.ts:717`, the known Windows-only test ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)). The five onboarding tests and the CSP tests pass |
+| `git diff --check` | 0 | No whitespace errors |
+
+The Playwright and integration set-ups publish a synthetic Seller Agreement with `SELLER_AGREEMENT_TEST_FILE`, which the settings check accepts only when `APP_ENV=test`. No browser run covers the unpublished state; a markup test (`seller-agreement-panel.test.ts`) and the integration test of the refusal do.
+
+Failing tests first: recorded for the agreement refusal, the open-code lookup, the code-window wording, the opening hours, the holder-name form field, the local draft copy and link accents, the review helpers, the environment-key warning and the narrow time fields. **Not recorded:** the integration tests for approval bound to documents, the marketplace switch, the sign-up rate limit and the server side of the holder name were written before the code but were not run while still failing; the screen changes and their browser steps were written together; the agreement markup test was written after the component.
+
+**Not run, and why:**
+
+- Physical Android and iPhone checks, a screen reader and 200% zoom: no device in this work.
+- The hosted database, Supabase, Vercel, Resend, Turnstile and the PDF flattener: not provisioned or out of scope. The changed M1 migration has not been applied to any hosted database.
+- The live build against the M1 migration (DR-037): still open.
+- GitHub Actions: nothing was pushed.
+- The opt-in external integration and browser tests (8 and 13 skipped): their credentials are not set.
+
 ## Phase 2 Milestone 1 review fixes — 16 December 2026
 
 Source: `a02b43bf9b7a0119d798bee836201676bc99226b` on `t3/3c2e6746`, plus the changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
