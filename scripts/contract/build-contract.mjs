@@ -1220,6 +1220,776 @@ contract.info.version = "1.2.12";
 contract.info.description +=
   "\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.";
 
+// CC-49 (Phase 2 M1, DR-154 onward): vendor sign-up, onboarding, branding and identity-document uploads,
+// step-up codes and two-step verification status, then the staff review console (/staff/vendors/**)
+// and the vendor switches in Settings.
+contract.components.securitySchemes.VendorSession = {
+  type: "apiKey",
+  in: "cookie",
+  name: "bb_vendor",
+  description:
+    "CC-49: logical vendor session; the actual Supabase SSR cookie transport is mapped during implementation. Requires an active seller membership that is disjoint from staff. Once two-step verification is enrolled (VERIFIED_REQUIRED) the session must carry both password and TOTP.",
+};
+const vendorErrors = {
+  description: "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+  content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+};
+const vendorRef = (name) => ({ $ref: `#/components/schemas/${name}` });
+const vendorIdempotency = [{ $ref: "#/components/parameters/IdempotencyKey" }];
+const vendorId = (name) => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } });
+const vendorJson = (schema) => ({ "application/json": { schema } });
+const vendorOperation = ({ operationId, summary, description, security, parameters, body, content, status = "200", responseDescription = "Success", response }) => ({
+  operationId,
+  summary,
+  description,
+  security: security ?? [{ VendorSession: [] }],
+  ...(parameters ? { parameters } : {}),
+  ...(body || content ? { requestBody: { required: true, content: content ?? vendorJson(body) } } : {}),
+  responses: {
+    [status]: { description: responseDescription, content: vendorJson(response) },
+    default: vendorErrors,
+  },
+});
+const vendorEntityType = { type: "string", enum: ["REGISTERED_BUSINESS", "INDIVIDUAL"] };
+const vendorDocTypes = ["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"];
+const vendorSlug = {
+  type: "string",
+  minLength: 3,
+  maxLength: 60,
+  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+  description:
+    "Lower-case shop address. Not one of: shop, staff, vendor, sell, api, media, admin, beautybox, help, cart, checkout, orders, payment, order-access, launching-soon, and not used by another shop.",
+};
+const vendorMobile = {
+  type: "string",
+  minLength: 1,
+  maxLength: 30,
+  description: "A Rwanda mobile number in local or international form. Stored encrypted, in +2507XXXXXXXX form.",
+};
+Object.assign(schemas, {
+  VendorSignupInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["email", "password", "displayName", "turnstileToken"],
+    properties: {
+      email: { type: "string", format: "email", maxLength: 254 },
+      password: { type: "string", minLength: 12, maxLength: 72, description: "At least 12 characters (72 bytes at most), with a letter and a digit." },
+      displayName: { type: "string", minLength: 2, maxLength: 80 },
+      turnstileToken: { type: "string", minLength: 1, maxLength: 2048, description: "Cloudflare Turnstile token for the action vendor_signup." },
+    },
+  },
+  VendorSignupResult: {
+    type: "object",
+    additionalProperties: false,
+    required: ["status", "emailConfirmationRequired"],
+    properties: {
+      status: { type: "string", enum: ["DRAFT"] },
+      emailConfirmationRequired: { type: "boolean", description: "True when the vendor must confirm the e-mail address before signing in." },
+    },
+  },
+  VendorOnboardingDraftInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "onboardingStep"],
+    description:
+      "One saved section of the application. Every field except the version and step is optional; a left-out field keeps its value. Null clears bio, TIN, logo or banner. Status, seller, commission, trust and pause fields are never accepted (422).",
+    properties: {
+      expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      onboardingStep: { type: "integer", minimum: 1, maximum: 4, description: "The step being saved. The furthest step reached is kept." },
+      shopName: { type: "string", minLength: 2, maxLength: 80 },
+      slug: vendorSlug,
+      bio: { type: ["string", "null"], maxLength: 600 },
+      neighborhood: { type: "string", minLength: 2, maxLength: 80 },
+      entityType: vendorEntityType,
+      contactPhone: vendorMobile,
+      businessTin: { type: ["string", "null"], maxLength: 20, description: "Nine-digit Rwanda TIN. Stored encrypted; reads return only the last four digits." },
+      dispatch: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "addressText", "lat", "lng"],
+        properties: {
+          label: { type: "string", minLength: 2, maxLength: 80 },
+          addressText: { type: "string", minLength: 5, maxLength: 240 },
+          lat: { type: "number", minimum: -2.9, maximum: -1.0 },
+          lng: { type: "number", minimum: 28.8, maximum: 31.0 },
+        },
+      },
+      payout: {
+        type: "object",
+        additionalProperties: false,
+        required: ["method", "destination", "accountHolderName"],
+        properties: {
+          method: { type: "string", enum: ["MTN_MOMO_RWA", "AIRTEL_RWA", "BANK_TRANSFER"] },
+          destination: { type: "string", minLength: 6, maxLength: 40, description: "A Rwanda mobile number for mobile money, or an account number for a bank transfer. Stored encrypted." },
+          accountHolderName: { type: "string", minLength: 2, maxLength: 100 },
+        },
+      },
+      logoUploadId: { type: ["string", "null"], format: "uuid", description: "A finalized SHOP_BRANDING upload of this shop." },
+      bannerUploadId: { type: ["string", "null"], format: "uuid", description: "A finalized SHOP_BRANDING upload of this shop." },
+    },
+  },
+  VendorOnboardingState: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "status", "onboardingStep", "resubmitCount", "version", "lastSubmittedAt", "reviewNote", "shopName", "slug", "bio",
+      "neighborhood", "entityType", "contactEmail", "contactPhoneMasked", "businessTinMasked", "payout", "dispatch",
+      "logoUploadId", "bannerUploadId", "agreement", "documents", "readiness",
+    ],
+    properties: {
+      status: { type: "string", enum: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] },
+      onboardingStep: { type: "integer", minimum: 1, maximum: 4 },
+      resubmitCount: { type: "integer", minimum: 0 },
+      version: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      lastSubmittedAt: { type: ["string", "null"], format: "date-time" },
+      reviewNote: { type: ["string", "null"], description: "Staff feedback; present only while the application is REJECTED." },
+      shopName: { type: "string" },
+      slug: { type: ["string", "null"] },
+      bio: { type: ["string", "null"] },
+      neighborhood: { type: ["string", "null"] },
+      entityType: { anyOf: [vendorEntityType, { type: "null" }] },
+      contactEmail: { type: ["string", "null"] },
+      contactPhoneMasked: { type: ["string", "null"], description: "For example +250 7•• ••• 456. The full number is never returned." },
+      businessTinMasked: { type: ["string", "null"], description: "Last four digits only." },
+      payout: {
+        anyOf: [
+          { type: "null" },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["method", "destinationMasked", "accountHolderName"],
+            properties: {
+              method: { type: "string", enum: ["MTN_MOMO_RWA", "AIRTEL_RWA", "BANK_TRANSFER"] },
+              destinationMasked: { type: "string" },
+              accountHolderName: { type: "string" },
+            },
+          },
+        ],
+      },
+      dispatch: {
+        anyOf: [
+          { type: "null" },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["label", "addressText", "lat", "lng"],
+            properties: {
+              label: { type: "string" },
+              addressText: { type: "string" },
+              lat: { type: "number" },
+              lng: { type: "number" },
+            },
+          },
+        ],
+      },
+      logoUploadId: { type: ["string", "null"], format: "uuid" },
+      bannerUploadId: { type: ["string", "null"], format: "uuid" },
+      agreement: {
+        anyOf: [
+          { type: "null" },
+          {
+            type: "object",
+            additionalProperties: false,
+            required: ["version", "acceptedAt"],
+            properties: { version: { type: "string" }, acceptedAt: { type: "string", format: "date-time" } },
+          },
+        ],
+      },
+      documents: { type: "array", items: vendorRef("VendorKycDocument") },
+      readiness: {
+        type: "object",
+        additionalProperties: false,
+        required: ["complete", "missing"],
+        properties: {
+          complete: { type: "boolean" },
+          missing: { type: "array", items: { type: "string" }, description: "Names of the sections still needed, such as slug, payout or documents.TIN_CERTIFICATE." },
+        },
+      },
+    },
+  },
+  VendorSubmitInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "challengeId", "otp", "turnstileToken", "agreementVersion", "agreementAccepted"],
+    properties: {
+      expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991, description: "The draft version the code was issued for." },
+      challengeId: { type: "string", format: "uuid" },
+      otp: { type: "string", pattern: "^[0-9]{6}$" },
+      turnstileToken: { type: "string", minLength: 1, maxLength: 2048, description: "Cloudflare Turnstile token for the action vendor_onboarding." },
+      agreementVersion: { type: "string", enum: ["2026-12-v1"] },
+      agreementAccepted: { type: "boolean", enum: [true] },
+    },
+  },
+  VendorStepUpIssueInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["action"],
+    properties: { action: { type: "string", enum: ["VENDOR_ONBOARDING_SUBMIT"] } },
+  },
+  VendorStepUpChallenge: {
+    type: "object",
+    additionalProperties: false,
+    required: ["challengeId", "expiresAt"],
+    properties: { challengeId: { type: "string", format: "uuid" }, expiresAt: { type: "string", format: "date-time" } },
+  },
+  VendorKycUploadIntentInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docType", "mimeType", "sizeBytes"],
+    properties: {
+      docType: { type: "string", enum: vendorDocTypes },
+      mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp", "application/pdf"] },
+      sizeBytes: { type: "integer", minimum: 1, maximum: 10000000 },
+    },
+  },
+  VendorKycUploadIntent: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "uploadUrl"],
+    properties: { docId: { type: "string", format: "uuid" }, uploadUrl: { type: "string", format: "uri" } },
+  },
+  VendorKycDocument: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "docType", "status", "artifactPages", "rejectionReason"],
+    properties: {
+      docId: { type: "string", format: "uuid" },
+      docType: { type: "string", enum: vendorDocTypes },
+      status: { type: "string", enum: ["QUARANTINED", "REVIEW_READY", "APPROVED", "REJECTED", "SUPERSEDED", "PURGED"] },
+      artifactPages: { type: ["integer", "null"], minimum: 1, maximum: 10 },
+      rejectionReason: { type: ["string", "null"] },
+    },
+  },
+  VendorKycFinalizeResult: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "docType", "status", "artifactPages"],
+    properties: {
+      docId: { type: "string", format: "uuid" },
+      docType: { type: "string", enum: vendorDocTypes },
+      status: { type: "string", enum: ["REVIEW_READY", "APPROVED", "SUPERSEDED"] },
+      artifactPages: { type: ["integer", "null"], minimum: 1, maximum: 10 },
+    },
+  },
+  VendorMediaIntentInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["purpose", "mimeType", "sizeBytes"],
+    properties: {
+      purpose: { type: "string", enum: ["SHOP_BRANDING"] },
+      mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] },
+      sizeBytes: { type: "integer", minimum: 1, maximum: 10000000 },
+    },
+  },
+  VendorMediaIntent: {
+    type: "object",
+    additionalProperties: false,
+    required: ["uploadId", "uploadUrl", "expiresAt"],
+    properties: {
+      uploadId: { type: "string", format: "uuid" },
+      uploadUrl: { type: "string", format: "uri" },
+      expiresAt: { type: "string", format: "date-time" },
+    },
+  },
+  VendorMediaFinalizeInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["alt"],
+    properties: { alt: { type: "string", maxLength: 240 } },
+  },
+  VendorMediaResult: {
+    type: "object",
+    additionalProperties: false,
+    required: ["uploadId", "state", "width", "height", "rejectReason"],
+    properties: {
+      uploadId: { type: "string", format: "uuid" },
+      state: { type: "string", enum: ["FINALIZED", "REJECTED"] },
+      width: { type: ["integer", "null"], minimum: 1, maximum: 9007199254740991 },
+      height: { type: ["integer", "null"], minimum: 1, maximum: 9007199254740991 },
+      rejectReason: { type: ["string", "null"] },
+    },
+  },
+  VendorMfaStatus: {
+    type: "object",
+    additionalProperties: false,
+    required: ["mfaState", "sessionVerified"],
+    properties: {
+      mfaState: { type: "string", enum: ["OPTIONAL", "VERIFIED_REQUIRED", "RECOVERY_PENDING"] },
+      sessionVerified: { type: "boolean", description: "True when this session carries both password and TOTP." },
+    },
+  },
+});
+const vendorImageBody = {
+  "image/jpeg": { schema: { type: "string", format: "binary" } },
+  "image/png": { schema: { type: "string", format: "binary" } },
+  "image/webp": { schema: { type: "string", format: "binary" } },
+};
+contract.paths["/vendor/signup"] = {
+  post: vendorOperation({
+    operationId: "createVendorAccount",
+    summary: "CC-49: open a vendor account and an empty shop application",
+    description:
+      "Closed (403 FORBIDDEN) until staff switch vendor sign-up on. Needs a valid Turnstile token for the action vendor_signup and is limited per address and per e-mail. An e-mail or sign-in identity that staff or another vendor already uses is refused with the same 409 ACTION_NOT_ALLOWED. The new shop starts as a DRAFT third-party seller with one OWNER membership. Local test authentication also sets a test session cookie.",
+    security: [],
+    body: vendorRef("VendorSignupInput"),
+    status: "201",
+    responseDescription: "Account created",
+    response: vendorRef("VendorSignupResult"),
+  }),
+};
+contract.paths["/vendor/onboarding"] = {
+  get: vendorOperation({
+    operationId: "getVendorOnboarding",
+    summary: "CC-49: the signed-in vendor's own application, with personal data masked",
+    description:
+      "The shop is always the signed-in vendor's own; no identifier is accepted in the path, query, header or body. Phone, TIN and payout number come back masked or as last digits only.",
+    response: vendorRef("VendorOnboardingState"),
+  }),
+  put: vendorOperation({
+    operationId: "saveVendorOnboardingDraft",
+    summary: "CC-49: save one section of the application (DRAFT or REJECTED only)",
+    description:
+      "Versioned (409 VERSION_CONFLICT on a stale expectedVersion) and idempotent. Unknown or privileged fields are refused (422). A shop address already used by another shop, a branding upload that is not this shop's finalized SHOP_BRANDING upload, or an unknown field is a 422 with field errors. Phone, TIN and payout number are stored encrypted.",
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorOnboardingDraftInput"),
+    response: vendorRef("VendorOnboardingState"),
+  }),
+};
+contract.paths["/vendor/onboarding/submit"] = {
+  post: vendorOperation({
+    operationId: "submitVendorOnboarding",
+    summary: "CC-49: submit the application for staff review",
+    description:
+      "Needs a code from POST /vendor/step-up issued for this exact draft version, a Turnstile token for the action vendor_onboarding and acceptance of agreement 2026-12-v1. An incomplete draft is 422 with the missing sections as field errors and no code is spent; a pin outside delivery coverage is 422 OUTSIDE_COVERAGE. On success the shop moves to PENDING_APPROVAL (a REJECTED shop counts a resubmission), its one dispatch location is created or updated for review and a confirmation e-mail is queued.",
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorSubmitInput"),
+    response: vendorRef("VendorOnboardingState"),
+  }),
+};
+contract.paths["/vendor/step-up"] = {
+  post: vendorOperation({
+    operationId: "issueVendorStepUp",
+    summary: "CC-49: e-mail a one-time code that confirms a sensitive action",
+    description:
+      "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes.",
+    body: vendorRef("VendorStepUpIssueInput"),
+    response: vendorRef("VendorStepUpChallenge"),
+  }),
+};
+contract.paths["/vendor/mfa"] = {
+  get: vendorOperation({
+    operationId: "getVendorMfa",
+    summary: "CC-49: two-step verification state of the signed-in vendor",
+    response: vendorRef("VendorMfaStatus"),
+  }),
+  post: vendorOperation({
+    operationId: "markVendorMfaVerified",
+    summary: "CC-49: record that this session proved password and TOTP",
+    description:
+      "403 FORBIDDEN unless the session carries both factors (and, in recovery after a staff reset, both were proven after the reset). From then on every vendor request needs both.",
+    response: vendorRef("VendorMfaStatus"),
+  }),
+};
+contract.paths["/vendor/media/upload-intents"] = {
+  post: vendorOperation({
+    operationId: "createVendorMediaUploadIntent",
+    summary: "CC-49: issue an upload target for a shop logo or banner",
+    description: "The server chooses the storage location and key. JPEG, PNG and WebP up to 10 MB; never SVG. Branding stays private until a later publication step.",
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorMediaIntentInput"),
+    response: vendorRef("VendorMediaIntent"),
+  }),
+};
+contract.paths["/vendor/media/{uploadId}/content"] = {
+  put: vendorOperation({
+    operationId: "uploadVendorMediaContent",
+    summary: "CC-49: upload bytes for a branding intent (local storage target)",
+    description: "Only the vendor shop that created the intent; another shop's upload is 404. Content-Type and size must match the intent. Hosted storage uses a signed URL instead.",
+    parameters: [vendorId("uploadId")],
+    content: vendorImageBody,
+    response: { type: "object", additionalProperties: false, required: ["uploadId", "received"], properties: { uploadId: { type: "string", format: "uuid" }, received: { type: "boolean" } } },
+  }),
+};
+contract.paths["/vendor/media/{uploadId}/finalize"] = {
+  post: vendorOperation({
+    operationId: "finalizeVendorMedia",
+    summary: "CC-49: validate the uploaded branding image and keep a safe derivative",
+    description: "Decodes the bytes, checks type and size, strips metadata and stores one WebP derivative. A bad file is answered with state REJECTED and a reason. Calling it again returns the same result.",
+    parameters: [vendorId("uploadId"), ...vendorIdempotency],
+    body: vendorRef("VendorMediaFinalizeInput"),
+    response: vendorRef("VendorMediaResult"),
+  }),
+};
+contract.paths["/vendor/kyc/upload-intents"] = {
+  post: vendorOperation({
+    operationId: "createVendorKycUploadIntent",
+    summary: "CC-49: issue a quarantined upload target for an identity document",
+    description: "JPEG, PNG, WebP or PDF up to 10 MB. The server makes the storage key. Documents are never served back to the vendor.",
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorKycUploadIntentInput"),
+    response: vendorRef("VendorKycUploadIntent"),
+  }),
+};
+contract.paths["/vendor/kyc/{docId}/content"] = {
+  put: vendorOperation({
+    operationId: "uploadVendorKycContent",
+    summary: "CC-49: upload document bytes into quarantine (local storage target)",
+    description: "Only the shop that created the intent; another shop's document is 404. Content-Type and size must match the intent.",
+    parameters: [vendorId("docId")],
+    content: { ...vendorImageBody, "application/pdf": { schema: { type: "string", format: "binary" } } },
+    response: { type: "object", additionalProperties: false, required: ["docId", "received"], properties: { docId: { type: "string", format: "uuid" }, received: { type: "boolean" } } },
+  }),
+};
+contract.paths["/vendor/kyc/{docId}/finalize"] = {
+  post: vendorOperation({
+    operationId: "finalizeVendorKycDocument",
+    summary: "CC-49: check the quarantined document and prepare it for staff review",
+    description: "Rejects active content, polyglots, corrupt files and unsafe sizes with 422 and a reason. PDFs are flattened to images in an isolated service. Calling it again returns the same result. Once the application is submitted, or after a decision other than a rejection, a file that is still being processed cannot be added: 409 ACTION_NOT_ALLOWED.",
+    parameters: [vendorId("docId"), ...vendorIdempotency],
+    response: vendorRef("VendorKycFinalizeResult"),
+  }),
+};
+
+// CC-49, staff side: the vendor review console and the two vendor switches in Settings. Nothing above is
+// changed or removed.
+Object.assign(schemas.Settings.properties, {
+  vendorSignupEnabled: {
+    type: "boolean",
+    description:
+      "CC-49: let new vendors open an account at POST /vendor/signup. Off by default. Optional on update; left out, the current value is kept.",
+  },
+  marketplaceEnabled: {
+    type: "boolean",
+    description:
+      "CC-49: show approved third-party shops and their products to shoppers. Off by default. Optional on update; left out, the current value is kept. Changing it re-checks the public copy of every approved third-party product photo.",
+  },
+});
+const staffVendorStatus = { type: "string", enum: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] };
+const staffVendorRoles = (...roles) => ({ "x-required-roles": roles });
+const staffVendorOperation = (roles, spec) => ({ ...vendorOperation({ ...spec, security: [{ StaffSession: [] }] }), ...staffVendorRoles(...roles) });
+const staffVendorReason = { type: "string", minLength: 1, maxLength: 500, description: "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words." };
+const staffVendorSummaryProperties = {
+  sellerId: { type: "string", format: "uuid" },
+  shopName: { type: "string" },
+  slug: { type: ["string", "null"] },
+  status: staffVendorStatus,
+  isPaused: { type: "boolean" },
+  entityType: { anyOf: [vendorEntityType, { type: "null" }] },
+  neighborhood: { type: ["string", "null"] },
+  contactEmail: { type: ["string", "null"] },
+  onboardingStep: { type: "integer", minimum: 1, maximum: 4 },
+  resubmitCount: { type: "integer", minimum: 0 },
+  lastSubmittedAt: { type: ["string", "null"], format: "date-time" },
+  reviewedAt: { type: ["string", "null"], format: "date-time" },
+  commissionBpsOverride: { type: ["integer", "null"], minimum: 0, maximum: 5000, description: "Commission in basis points that replaces the platform rate; null means the platform rate." },
+  trustedAutoPublish: { type: "boolean", description: "Products from this shop skip moderation when published." },
+  payoutHoldActive: { type: "boolean" },
+  version: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+  createdAt: { type: "string", format: "date-time" },
+};
+const staffVendorDetailExtras = {
+  bio: { type: ["string", "null"] },
+  pauseReason: { type: ["string", "null"] },
+  reviewNote: { type: ["string", "null"], description: "The reason given when the application was rejected." },
+  contactPhoneMasked: { type: ["string", "null"], description: "For example +250 7•• ••• 456. The full number is never returned." },
+  businessTinMasked: { type: ["string", "null"], description: "Last four digits only." },
+  payout: structuredClone(schemas.VendorOnboardingState.properties.payout),
+  dispatch: structuredClone(schemas.VendorOnboardingState.properties.dispatch),
+  agreement: structuredClone(schemas.VendorOnboardingState.properties.agreement),
+  readiness: {
+    type: "object",
+    additionalProperties: false,
+    required: ["complete", "missing"],
+    properties: {
+      complete: { type: "boolean", description: "True when every requirement for approval is met." },
+      missing: { type: "array", items: { type: "string" }, description: "Names of what approval still needs, such as payout, dispatch, agreement or documents.TIN_CERTIFICATE." },
+    },
+  },
+  canViewKyc: { type: "boolean", description: "False for roles that may not read identity documents; kycDocuments is then empty." },
+  kycDocuments: { type: "array", items: vendorRef("StaffVendorKycDocument") },
+};
+Object.assign(schemas, {
+  StaffVendorSummary: {
+    type: "object",
+    additionalProperties: false,
+    required: Object.keys(staffVendorSummaryProperties),
+    properties: staffVendorSummaryProperties,
+  },
+  StaffVendorPage: {
+    type: "object",
+    additionalProperties: false,
+    required: ["items", "nextCursor"],
+    properties: { items: { type: "array", items: vendorRef("StaffVendorSummary") }, nextCursor: { type: ["string", "null"] } },
+  },
+  StaffVendorKycDocument: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "docType", "status", "artifactPages", "mimeType", "reviewedAt", "rejectionReason", "artifactPath"],
+    properties: {
+      docId: { type: "string", format: "uuid" },
+      docType: { type: "string", enum: vendorDocTypes },
+      status: { type: "string", enum: ["REVIEW_READY", "APPROVED", "REJECTED"] },
+      artifactPages: { type: "integer", minimum: 1, maximum: 10 },
+      mimeType: { type: "string", enum: ["image/png"], description: "How each page is served, whatever the vendor uploaded." },
+      reviewedAt: { type: ["string", "null"], format: "date-time" },
+      rejectionReason: { type: ["string", "null"] },
+      artifactPath: { type: "string", description: "Path of GET /staff/vendors/{sellerId}/kyc/{docId}; add ?page=N for another page." },
+    },
+  },
+  StaffVendorDetail: {
+    type: "object",
+    additionalProperties: false,
+    required: [...Object.keys(staffVendorSummaryProperties), ...Object.keys(staffVendorDetailExtras)],
+    properties: { ...staffVendorSummaryProperties, ...staffVendorDetailExtras },
+  },
+  StaffVendorDecisionInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "decision", "reason"],
+    properties: {
+      expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      decision: { type: "string", enum: ["APPROVE", "REJECT", "SUSPEND", "RESUME"] },
+      reason: staffVendorReason,
+    },
+  },
+  StaffVendorCommercialInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "reason"],
+    anyOf: [{ required: ["commissionBpsOverride"] }, { required: ["trustedAutoPublish"] }],
+    description: "At least one of commissionBpsOverride and trustedAutoPublish must be present (422 otherwise). A left-out field keeps its value; a null commissionBpsOverride returns to the platform rate.",
+    properties: {
+      expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      reason: staffVendorReason,
+      commissionBpsOverride: { type: ["integer", "null"], minimum: 0, maximum: 5000 },
+      trustedAutoPublish: { type: "boolean" },
+    },
+  },
+  StaffVendorMfaResetInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["reason"],
+    properties: { reason: staffVendorReason },
+  },
+  StaffVendorMfaResetResult: {
+    type: "object",
+    additionalProperties: false,
+    required: ["sellerId", "mfaState"],
+    properties: { sellerId: { type: "string", format: "uuid" }, mfaState: { type: "string", enum: ["RECOVERY_PENDING"] } },
+  },
+  StaffVendorKycMeta: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "sellerId", "docType", "status", "artifactPages", "mimeType", "reviewedAt", "rejectionReason"],
+    properties: {
+      docId: { type: "string", format: "uuid" },
+      sellerId: { type: "string", format: "uuid" },
+      docType: { type: "string", enum: vendorDocTypes },
+      status: { type: "string", enum: ["REVIEW_READY", "APPROVED", "REJECTED"] },
+      artifactPages: { type: "integer", minimum: 1, maximum: 10 },
+      mimeType: { type: "string", enum: ["image/png"] },
+      reviewedAt: { type: ["string", "null"], format: "date-time" },
+      rejectionReason: { type: ["string", "null"] },
+    },
+  },
+});
+const staffVendorQuery = [
+  { name: "status", in: "query", required: false, schema: staffVendorStatus },
+  { name: "q", in: "query", required: false, schema: { type: "string", minLength: 1, maxLength: 100 }, description: "Matches part of the shop name, slug or contact e-mail." },
+  { $ref: "#/components/parameters/Cursor" },
+  { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50 } },
+];
+const staffReviewers = ["ADMIN", "OPERATIONS"];
+contract.paths["/staff/vendors"] = {
+  get: staffVendorOperation(["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"], {
+    operationId: "listStaffVendors",
+    summary: "CC-49: the vendor queue (third-party shops only)",
+    description:
+      "Longest-waiting application first; shops that never submitted come last. Summaries carry no phone, TIN, payout or document data. The BeautyBOX seller is never listed. An unknown status or a limit outside 1 to 50 is 422.",
+    parameters: staffVendorQuery,
+    response: vendorRef("StaffVendorPage"),
+  }),
+};
+contract.paths["/staff/vendors/{sellerId}"] = {
+  get: staffVendorOperation(["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"], {
+    operationId: "getStaffVendor",
+    summary: "CC-49: one vendor application or shop, with personal data masked",
+    description:
+      "Phone, TIN and payout number come back masked. Identity-document metadata is included only for ADMIN and OPERATIONS (canViewKyc); FINANCE and SUPPORT receive an empty kycDocuments list. A malformed id, an unknown id and the BeautyBOX seller are all 404.",
+    parameters: [vendorId("sellerId")],
+    response: vendorRef("StaffVendorDetail"),
+  }),
+  patch: staffVendorOperation(["ADMIN"], {
+    operationId: "updateStaffVendorCommercial",
+    summary: "CC-49: set the commission override and trusted publishing",
+    description:
+      "ADMIN only. Versioned (409 VERSION_CONFLICT) and idempotent. The commission override is 0 to 5000 basis points or null for the platform rate. Sending neither field, an unknown field or an out-of-range value is 422. Audited with before and after values.",
+    parameters: [vendorId("sellerId"), ...vendorIdempotency],
+    body: vendorRef("StaffVendorCommercialInput"),
+    response: vendorRef("StaffVendorDetail"),
+  }),
+};
+contract.paths["/staff/vendors/{sellerId}/decision"] = {
+  post: staffVendorOperation(staffReviewers, {
+    operationId: "decideStaffVendor",
+    summary: "CC-49: approve or reject an application, suspend or resume a shop",
+    description:
+      "ADMIN and OPERATIONS. Versioned (409 VERSION_CONFLICT) and idempotent. APPROVE and REJECT apply only to PENDING_APPROVAL; SUSPEND only to APPROVED; RESUME only to SUSPENDED (409 ACTION_NOT_ALLOWED otherwise). APPROVE re-checks that the application is complete and answers 422 with a field error for each gap. APPROVE marks the reviewed documents and the dispatch location approved; REJECT keeps the reason for the vendor and schedules the documents for removal. Each decision e-mails the shop owner. A change in what shoppers can see re-checks the public copy of the shop's approved product photos.",
+    parameters: [vendorId("sellerId"), ...vendorIdempotency],
+    body: vendorRef("StaffVendorDecisionInput"),
+    response: vendorRef("StaffVendorDetail"),
+  }),
+};
+contract.paths["/staff/vendors/{sellerId}/mfa-reset"] = {
+  post: staffVendorOperation(["ADMIN"], {
+    operationId: "resetStaffVendorMfa",
+    summary: "CC-49: reset a vendor owner's two-step verification",
+    description:
+      "ADMIN only. Puts the owner into recovery, holds payouts, ends open codes and asks the sign-in provider to remove factors and sessions. If the provider cannot be reached the account stays blocked and the answer is 503 PROVIDER_UNAVAILABLE; repeating the request, with the same Idempotency-Key, finishes the revocation. A finished request is replayed without a second reset. A second request with the same key while the first is still running, or with the same key and a different reason, is 409 IDEMPOTENCY_CONFLICT and does not reach the provider. A key whose first attempt failed only ever finishes that same recovery: once the owner has recovered or been reset again under another key, repeating the failed key is 409 ACTION_NOT_ALLOWED and changes nothing.",
+    parameters: [vendorId("sellerId"), ...vendorIdempotency],
+    body: vendorRef("StaffVendorMfaResetInput"),
+    response: vendorRef("StaffVendorMfaResetResult"),
+  }),
+};
+contract.paths["/staff/vendors/{sellerId}/kyc/{docId}"] = {
+  get: {
+    ...staffVendorOperation(staffReviewers, {
+      operationId: "getStaffVendorKycDocument",
+      summary: "CC-49: describe an identity document, or read one verified page of it",
+      description:
+        "ADMIN and OPERATIONS. With meta=1 (or true) the answer is JSON. Otherwise it is one page as an image/png (page 1 to 10, default 1; a page outside that range is 422, a page the document does not have is 404). Each page read is integrity-checked, audited and sent with Cache-Control private, no-store, X-Content-Type-Options nosniff and a sandboxing Content-Security-Policy. Quarantined, purged and unknown documents, and documents of another shop, are 404.",
+      parameters: [
+        vendorId("sellerId"),
+        vendorId("docId"),
+        { name: "meta", in: "query", required: false, schema: { type: "string", enum: ["1", "true"] } },
+        { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 10, default: 1 } },
+      ],
+      response: vendorRef("StaffVendorKycMeta"),
+    }),
+  },
+};
+contract.paths["/staff/vendors/{sellerId}/kyc/{docId}"].get.responses["200"].content["image/png"] = {
+  schema: { type: "string", format: "binary" },
+};
+contract.info.version = "1.2.13";
+contract.info.description +=
+  "\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.";
+
+// CC-50 (Phase 2 M1 final fixes): the dispatch point's opening hours, the name on the seller's ID or
+// certificate, finding an open step-up code again, and what a staff approval is bound to. CC-49 has
+// not been released, so these fields are required from its first release.
+const vendorDayHours = {
+  anyOf: [
+    { type: "null" },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["opens", "closes"],
+      properties: {
+        opens: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        closes: { type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: "Later than opens." },
+      },
+    },
+  ],
+};
+const vendorDays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+schemas.WeeklyHours = {
+  type: "object",
+  additionalProperties: false,
+  required: ["timezone", ...vendorDays],
+  description: "CC-50: weekly opening hours at the dispatch point in Kigali time. A closed day is null; at least one day is open.",
+  properties: {
+    timezone: { type: "string", enum: ["Africa/Kigali"] },
+    ...Object.fromEntries(vendorDays.map((day) => [day, structuredClone(vendorDayHours)])),
+  },
+};
+const draftDispatch = schemas.VendorOnboardingDraftInput.properties.dispatch;
+draftDispatch.required.push("hours");
+draftDispatch.properties.hours = vendorRef("WeeklyHours");
+schemas.VendorOnboardingDraftInput.properties.kycHolderName = {
+  type: "string",
+  minLength: 2,
+  maxLength: 100,
+  description: "CC-50: the name as written on the National ID, passport or RDB certificate.",
+};
+const holderName = { type: ["string", "null"], description: "CC-50: the name on the seller's ID or certificate, as they typed it." };
+schemas.VendorOnboardingState.required.push("kycHolderName");
+schemas.VendorOnboardingState.properties.kycHolderName = holderName;
+for (const state of [schemas.VendorOnboardingState, schemas.StaffVendorDetail]) {
+  const dispatch = state.properties.dispatch.anyOf.find((item) => item.type === "object");
+  dispatch.required.push("hours");
+  dispatch.properties.hours = { anyOf: [vendorRef("WeeklyHours"), { type: "null" }] };
+}
+schemas.StaffVendorDetail.required.push("kycHolderName", "holderNameMismatch");
+schemas.StaffVendorDetail.properties.kycHolderName = holderName;
+schemas.StaffVendorDetail.properties.holderNameMismatch = {
+  type: "boolean",
+  description: "CC-50: true when both names are present and are not the same words, ignoring case, accents, punctuation and order.",
+};
+schemas.StaffVendorKycDocument.required.push("sha256", "sizeBytes");
+schemas.StaffVendorKycDocument.properties.sha256 = {
+  type: "string",
+  pattern: "^[0-9a-f]{64}$",
+  description: "CC-50: digest of the reviewed pages. Sent back with an approval.",
+};
+schemas.StaffVendorKycDocument.properties.sizeBytes = {
+  type: "integer",
+  minimum: 1,
+  maximum: 10000000,
+  description: "CC-50: size of the file the seller uploaded.",
+};
+schemas.StaffVendorDecisionInput.properties.documents = {
+  type: "array",
+  maxItems: 10,
+  description:
+    "CC-50: needed for APPROVE (422 without it). The documents shown to the reviewer, each with its sha256 from StaffVendorDetail. 409 VERSION_CONFLICT when the current documents differ.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["docId", "sha256"],
+    properties: { docId: { type: "string", format: "uuid" }, sha256: { type: "string", pattern: "^[0-9a-f]{64}$" } },
+  },
+};
+schemas.VendorActiveStepUp = {
+  type: "object",
+  additionalProperties: false,
+  required: ["challenge"],
+  properties: {
+    challenge: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["challengeId", "expiresAt", "version"],
+          properties: {
+            challengeId: { type: "string", format: "uuid" },
+            expiresAt: { type: "string", format: "date-time" },
+            version: { type: "integer", minimum: 1, maximum: 9007199254740991, description: "The draft version the code is for." },
+          },
+        },
+      ],
+    },
+  },
+};
+contract.paths["/vendor/step-up/active"] = {
+  get: vendorOperation({
+    operationId: "getVendorActiveStepUp",
+    summary: "CC-50: the one-time code that is still open for the signed-in vendor, without the code",
+    description:
+      "Lets the screen ask for the code already sent after a reload. Answers a challenge only when it belongs to this vendor and session, is for the current draft version, is unused, unexpired and not locked; otherwise null. Never returns the code and never sends one. Rate limited (429).",
+    parameters: [{ name: "action", in: "query", required: true, schema: { type: "string", enum: ["VENDOR_ONBOARDING_SUBMIT"] } }],
+    response: vendorRef("VendorActiveStepUp"),
+  }),
+};
+contract.paths["/vendor/onboarding/submit"].post.description +=
+  " CC-50: while no reviewed Seller Agreement text is published for that version, the answer is 409 PUBLICATION_BLOCKED and nothing changes. The dispatch hours and the name on the ID or certificate are also required.";
+schemas.Settings.properties.marketplaceEnabled.description +=
+  " CC-50: PUT /staff/settings refuses to turn it on (422) until seller shops can be shown to shoppers (Milestone 3b).";
+contract.info.version = "1.2.14";
+contract.info.description +=
+  "\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

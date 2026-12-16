@@ -1,16 +1,28 @@
 import "server-only";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { LIMITS } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 import { now } from "@/modules/shared/clock";
 import { LAUNCH_RETENTION_DAYS, purgeLaunchList } from "@/modules/launch/launch-list";
 import { clearSpentStagingUploads } from "@/modules/media/staging-cleanup";
+import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
 
 // Clean-up behind promises made to visitors (DR-045): launch-list sign-ups go at the
 // latest 12 months after the latest sign-up, and the keyed-hash rate-limit counters (which
-// hold a scrambled network address) go soon after their window ends. Run from the scheduled
-// job runner, so it does not depend on an operator remembering it.
+// hold a scrambled network address) go soon after each bucket's own window ends. Run from
+// the scheduled job runner, so it does not depend on an operator remembering it.
 
+const BUCKETS_BY_WINDOW = Array.from(
+  Object.entries(LIMITS).reduce((acc, [bucket, cfg]) => {
+    const existing = acc.get(cfg.windowSeconds) ?? [];
+    existing.push(bucket);
+    acc.set(cfg.windowSeconds, existing);
+    return acc;
+  }, new Map<number, string[]>()),
+  ([windowSeconds, buckets]) => ({ windowSeconds, buckets }),
+);
+const ALL_BUCKETS = Object.keys(LIMITS);
 const LONGEST_WINDOW_SECONDS = Math.max(...Object.values(LIMITS).map((l) => l.windowSeconds));
 
 export type HousekeepingResult = { launchSignupsDeleted: number; rateLimitBucketsDeleted: number };
@@ -18,8 +30,20 @@ export type HousekeepingResult = { launchSignupsDeleted: number; rateLimitBucket
 export async function runHousekeeping(): Promise<HousekeepingResult> {
   const launchSignupsDeleted = await purgeLaunchList(LAUNCH_RETENTION_DAYS);
   // A counter whose window has ended is only ever reset by the next request, so it can go.
-  const cutoff = new Date(now().getTime() - LONGEST_WINDOW_SECONDS * 1000);
-  const rateLimitBucketsDeleted = await db().$executeRaw`DELETE FROM commerce.rate_limit_buckets WHERE window_start < ${cutoff}`;
+  const nowMs = now().getTime();
+  let rateLimitBucketsDeleted = 0;
+  for (const { windowSeconds, buckets } of BUCKETS_BY_WINDOW) {
+    const cutoff = new Date(nowMs - windowSeconds * 1000);
+    rateLimitBucketsDeleted += await db().$executeRaw`
+      DELETE FROM commerce.rate_limit_buckets
+       WHERE split_part(key, ':', 1) IN (${Prisma.join(buckets)})
+         AND window_start < ${cutoff}`;
+  }
+  const longestCutoff = new Date(nowMs - LONGEST_WINDOW_SECONDS * 1000);
+  rateLimitBucketsDeleted += await db().$executeRaw`
+    DELETE FROM commerce.rate_limit_buckets
+     WHERE NOT (split_part(key, ':', 1) IN (${Prisma.join(ALL_BUCKETS)}))
+       AND window_start < ${longestCutoff}`;
   return { launchSignupsDeleted, rateLimitBucketsDeleted };
 }
 
@@ -34,6 +58,13 @@ export async function runHousekeepingSafely(): Promise<void> {
   } catch (error) {
     // Never fails the job run; the next run (a minute later) tries again.
     logEvent("warn", "housekeeping_failed", { error: error instanceof Error ? error.name : "unknown" });
+  }
+  // Database work only (the purge job touches storage), so it belongs here. A failure here never blocks the run.
+  try {
+    const kycRetired = await retireAbandonedKyc();
+    if (kycRetired > 0) logEvent("info", "kyc_abandoned_retired", { count: kycRetired });
+  } catch (error) {
+    logEvent("warn", "kyc_abandoned_retire_failed", { error: error instanceof Error ? error.name : "unknown" });
   }
 }
 

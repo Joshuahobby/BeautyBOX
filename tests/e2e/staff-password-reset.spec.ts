@@ -46,3 +46,10 @@ test("a reset link carried in the fragment is read the same way", async ({ page 
   await expect(page.getByRole("alert").filter({ hasText: "This reset link has expired or was already used." })).toBeVisible();
   expect(new URL(page.url()).hash).toBe("");
 });
+
+test("landing on sign-in after a password reset shows a clear notice and strips the query", async ({ page }) => {
+  await page.goto("/staff/sign-in?reset=1");
+  await expect(page.getByRole("status").filter({ hasText: "Password changed. Sign in with your new password." })).toBeVisible();
+  await expect(page).toHaveURL(/\/staff\/sign-in$/);
+  expect((await new AxeBuilder({ page }).withTags(WCAG).analyze()).violations).toEqual([]);
+});

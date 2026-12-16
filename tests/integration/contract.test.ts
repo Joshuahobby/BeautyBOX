@@ -1,3 +1,4 @@
+import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,6 +10,7 @@ import sharp from "sharp";
 import { db } from "@/server/db";
 import { GUEST_COOKIE } from "@/modules/session/guest-session";
 import { orderCookieName } from "@/modules/orders/access";
+import { DisabledEmailAdapter, FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { FakeSmsAdapter } from "@/adapters/sms/fake";
 import * as categories from "@/app/api/v1/catalog/categories/route";
@@ -86,7 +88,26 @@ import * as launchListRoute from "@/app/api/v1/launch-list/route";
 import * as siteAccessRoute from "@/app/api/v1/site-access/route";
 import * as nezaChat from "@/app/api/v1/neza/chat/route";
 import * as nezaEvents from "@/app/api/v1/neza/events/route";
+import * as staffVendors from "@/app/api/v1/staff/vendors/route";
+import * as staffVendor from "@/app/api/v1/staff/vendors/[sellerId]/route";
+import * as staffVendorDecision from "@/app/api/v1/staff/vendors/[sellerId]/decision/route";
+import * as staffVendorKyc from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
+import * as staffVendorMfa from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
+import * as vendorSignup from "@/app/api/v1/vendor/signup/route";
+import * as vendorOnboarding from "@/app/api/v1/vendor/onboarding/route";
+import * as vendorSubmit from "@/app/api/v1/vendor/onboarding/submit/route";
+import * as vendorStepUp from "@/app/api/v1/vendor/step-up/route";
+import * as vendorStepUpActive from "@/app/api/v1/vendor/step-up/active/route";
+import * as vendorMfa from "@/app/api/v1/vendor/mfa/route";
+import * as vendorKycIntents from "@/app/api/v1/vendor/kyc/upload-intents/route";
+import * as vendorKycContent from "@/app/api/v1/vendor/kyc/[docId]/content/route";
+import * as vendorKycFinalize from "@/app/api/v1/vendor/kyc/[docId]/finalize/route";
+import * as vendorMediaIntents from "@/app/api/v1/vendor/media/upload-intents/route";
+import * as vendorMediaContent from "@/app/api/v1/vendor/media/[uploadId]/content/route";
+import * as vendorMediaFinalize from "@/app/api/v1/vendor/media/[uploadId]/finalize/route";
 import { resetServerEnvForTests } from "@/server/env";
+import { decryptField } from "@/server/crypto";
+import { currentSettings } from "@/modules/settings/settings";
 import { hashAccessCode } from "@/server/site-gate";
 import {
   applyOrderCommand,
@@ -95,6 +116,7 @@ import {
 import {
   DEST_5KM,
   addToCart,
+  advanceSeconds,
   drainJobs,
   newCustomer,
   pay,
@@ -207,6 +229,8 @@ type Opts = {
   status?: number;
   body?: unknown;
   staff?: string;
+  /** TEST-ONLY vendor identity, `<authUserId>:<aal1|aal2>`. */
+  vendor?: string;
   cookies?: Record<string, string>;
   params?: Record<string, string | string[]>;
   raw?: Buffer;
@@ -224,6 +248,7 @@ async function call(
 ) {
   const headers: Record<string, string> = { origin: origin() };
   if (opts.staff) headers["x-test-staff"] = opts.staff;
+  if (opts.vendor) headers["x-test-vendor"] = opts.vendor;
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
   if (opts.cookies && Object.keys(opts.cookies).length)
     headers.cookie = Object.entries(opts.cookies)
@@ -1468,6 +1493,217 @@ describe("API contract conformance (v1.1)", () => {
     const consent = await call(alerts.PUT, "PUT", "/mobile-app/alerts", { cookies, body });
     expect(consent.body).toEqual({ enabled: false });
     await call(alerts.DELETE, "DELETE", "/mobile-app/alerts", { body: subscription });
+    expectConformance();
+  });
+
+  it("vendor sign-up, onboarding, branding and KYC uploads, step-up, MFA and submission conform (CC-49)", async () => {
+    const email = `contract-vendor-${randomUUID().slice(0, 8)}@example.test`;
+    const signup = { email, password: "correct horse 9 staple", displayName: "Contract Vendor", turnstileToken: "test-pass" };
+    await call(vendorSignup.POST, "POST", "/vendor/signup", { status: 403, body: signup });
+    const settings = await currentSettings();
+    await db().settingsVersion.create({
+      data: {
+        ...settings, id: randomUUID(), version: settings.version + 1, createdAt: new Date(),
+        supportContact: settings.supportContact ?? undefined, vendorSignupEnabled: true, reason: "Synthetic vendor contract check",
+      },
+    });
+    await call(vendorSignup.POST, "POST", "/vendor/signup", { status: 403, body: { ...signup, turnstileToken: "wrong" } });
+    await call(vendorSignup.POST, "POST", "/vendor/signup", { status: 422, body: { ...signup, status: "APPROVED" } });
+    const created = await call(vendorSignup.POST, "POST", "/vendor/signup", { status: 201, body: signup });
+    expect(created.body).toEqual({ status: "DRAFT", emailConfirmationRequired: false });
+    const member = await db().sellerMembership.findFirstOrThrow({ where: { email } });
+    const vendor = `${member.authUserId}:aal1`;
+
+    const initial = await call(vendorOnboarding.GET, "GET", "/vendor/onboarding", { vendor });
+    expect(initial.body).toMatchObject({ status: "DRAFT", version: 1, documents: [] });
+    await call(vendorOnboarding.GET, "GET", "/vendor/onboarding", { status: 401 });
+    await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, status: 422, body: { expectedVersion: 1, onboardingStep: 1, status: "APPROVED" },
+    });
+
+    const logo = await sharp({ create: { width: 420, height: 420, channels: 3, background: "teal" } }).png().toBuffer();
+    const mediaIntent = await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: logo.length },
+    });
+    const uploadId = mediaIntent.body.uploadId as string;
+    await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 422, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 5 },
+    });
+    await call(vendorMediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, {
+      vendor, params: { uploadId }, raw: logo, contentType: "image/png",
+    });
+    await call(vendorMediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, {
+      vendor, params: { uploadId }, raw: logo, contentType: "image/jpeg", status: 422,
+    });
+    const finalized = await call(vendorMediaFinalize.POST, "POST", `/vendor/media/${uploadId}/finalize`, {
+      vendor, params: { uploadId }, body: { alt: "Contract logo" },
+    });
+    expect(finalized.body.state).toBe("FINALIZED");
+    await call(vendorMediaFinalize.POST, "POST", `/vendor/media/${randomUUID()}/finalize`, {
+      vendor, params: { uploadId: randomUUID() }, status: 404, body: { alt: "" },
+    });
+
+    for (const docType of ["RDB_CERTIFICATE", "TIN_CERTIFICATE"]) {
+      const intent = await call(vendorKycIntents.POST, "POST", "/vendor/kyc/upload-intents", {
+        vendor, body: { docType, mimeType: "image/png", sizeBytes: logo.length },
+      });
+      const docId = intent.body.docId as string;
+      await call(vendorKycContent.PUT, "PUT", `/vendor/kyc/${docId}/content`, {
+        vendor, params: { docId }, raw: logo, contentType: "image/png",
+      });
+      const reviewed = await call(vendorKycFinalize.POST, "POST", `/vendor/kyc/${docId}/finalize`, {
+        vendor, params: { docId }, body: {},
+      });
+      expect(reviewed.body.status).toBe("REVIEW_READY");
+    }
+    await call(vendorKycIntents.POST, "POST", "/vendor/kyc/upload-intents", {
+      vendor, status: 422, body: { docType: "PASSPORT", mimeType: "image/svg+xml", sizeBytes: 5 },
+    });
+    const badKycIntent = await call(vendorKycIntents.POST, "POST", "/vendor/kyc/upload-intents", {
+      vendor, body: { docType: "PASSPORT", mimeType: "image/png", sizeBytes: 12 },
+    });
+    const badDoc = badKycIntent.body.docId as string;
+    await call(vendorKycContent.PUT, "PUT", `/vendor/kyc/${badDoc}/content`, {
+      vendor, params: { docId: badDoc }, raw: Buffer.from("not-an-img!"), contentType: "image/png", status: 422,
+    });
+    await call(vendorKycContent.PUT, "PUT", `/vendor/kyc/${badDoc}/content`, {
+      vendor, params: { docId: badDoc }, raw: Buffer.alloc(12, 1), contentType: "image/png",
+    });
+    await call(vendorKycFinalize.POST, "POST", `/vendor/kyc/${badDoc}/finalize`, {
+      vendor, params: { docId: badDoc }, status: 422, body: {},
+    });
+
+    // A code is only issued while e-mail can be sent.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const incomplete = await call(vendorStepUp.POST, "POST", "/vendor/step-up", {
+      vendor, body: { action: "VENDOR_ONBOARDING_SUBMIT" },
+    });
+    expect(Object.keys(incomplete.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    await call(vendorSubmit.POST, "POST", "/vendor/onboarding/submit", {
+      vendor, status: 422, body: {
+        expectedVersion: 1, challengeId: incomplete.body.challengeId, otp: "000000", turnstileToken: "test-pass",
+        agreementVersion: "2026-12-v1", agreementAccepted: true,
+      },
+    });
+
+    await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, status: 409, body: { expectedVersion: 9, onboardingStep: 1, shopName: "Stale" },
+    });
+    const draft = await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, body: {
+        expectedVersion: 1, onboardingStep: 4, shopName: "Contract Vendor Shop", slug: "contract-vendor", bio: "Synthetic shop.",
+        neighborhood: "Remera", entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
+        dispatch: { label: "Contract studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
+        kycHolderName: "Amina Uwase",
+        payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Contract Owner" },
+        logoUploadId: uploadId,
+      },
+    });
+    expect(draft.body).toMatchObject({
+      version: 2, contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: "•••••6789", logoUploadId: uploadId,
+    });
+    expect(JSON.stringify(draft.body)).not.toMatch(/788123456|123456789|v1\./);
+    await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, status: 422, body: { expectedVersion: 2, onboardingStep: 4, slug: "admin" },
+    });
+
+    await call(vendorMfa.GET, "GET", "/vendor/mfa", { vendor, body: undefined });
+    await call(vendorMfa.POST, "POST", "/vendor/mfa", { vendor, status: 403, body: {} });
+    const mfa = await call(vendorMfa.POST, "POST", "/vendor/mfa", { vendor: `${member.authUserId}:aal2`, body: {} });
+    expect(mfa.body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });
+
+    advanceSeconds(61);
+    const aal2 = `${member.authUserId}:aal2`;
+    // With no e-mail provider no code can be sent, so none is issued.
+    setAdaptersForTests({ sms, email: new DisabledEmailAdapter() });
+    const unsendable = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 503, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    expect(unsendable.body.code).toBe("PROVIDER_UNAVAILABLE");
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const active = () => call(vendorStepUpActive.GET, "GET", "/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT", { vendor: aal2 });
+    const issued = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    expect((await active()).body).toMatchObject({ challenge: { challengeId: issued.body.challengeId, version: 2 } });
+    await call(vendorStepUpActive.GET, "GET", "/vendor/step-up/active?action=SOMETHING_ELSE", { vendor: aal2, status: 422 });
+    await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: aal2, status: 422, body: { action: "SOMETHING_ELSE" } });
+    const message = await db().vendorNotification.findFirstOrThrow({
+      where: { eventType: "VENDOR_STEP_UP_OTP", payload: { path: ["challengeId"], equals: issued.body.challengeId as string } },
+    });
+    const submitted = await call(vendorSubmit.POST, "POST", "/vendor/onboarding/submit", {
+      vendor: aal2, body: {
+        expectedVersion: 2, challengeId: issued.body.challengeId, turnstileToken: "test-pass",
+        otp: decryptField((message.payload as { encryptedOtp: string }).encryptedOtp),
+        agreementVersion: "2026-12-v1", agreementAccepted: true,
+      },
+    });
+    expect(submitted.body).toMatchObject({ status: "PENDING_APPROVAL", resubmitCount: 0 });
+
+    // Staff review of the same application (CC-49, staff side).
+    const sellerId = member.sellerId;
+    const [admin, ops, finance] = [await staffHeader("ADMIN"), await staffHeader("OPERATIONS"), await staffHeader("FINANCE")];
+    await call(staffVendors.GET, "GET", "/staff/vendors", { status: 401 });
+    const queue = await call(staffVendors.GET, "GET", "/staff/vendors?status=PENDING_APPROVAL&limit=10", { staff: finance });
+    expect((queue.body.items as { sellerId: string }[]).map((item) => item.sellerId)).toEqual([sellerId]);
+    await call(staffVendors.GET, "GET", "/staff/vendors?status=BOGUS", { staff: finance, status: 422 });
+    const blind = await call(staffVendor.GET, "GET", `/staff/vendors/${sellerId}`, { staff: finance, params: { sellerId } });
+    expect(blind.body).toMatchObject({ canViewKyc: false, kycDocuments: [], status: "PENDING_APPROVAL" });
+    const detail = await call(staffVendor.GET, "GET", `/staff/vendors/${sellerId}`, { staff: ops, params: { sellerId } });
+    expect(detail.body).toMatchObject({ canViewKyc: true, readiness: { complete: true, missing: [] }, businessTinMasked: "•••••6789" });
+    expect(JSON.stringify(detail.body)).not.toMatch(/788123456|123456789|788123457|v1\./);
+    const docId = (detail.body.kycDocuments as { docId: string }[])[0]!.docId;
+    await call(staffVendor.GET, "GET", `/staff/vendors/${shop.seller.id}`, { staff: ops, status: 404, params: { sellerId: shop.seller.id } });
+
+    const meta = await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}?meta=1`, { staff: ops, params: { sellerId, docId } });
+    expect(meta.body).toMatchObject({ docId, sellerId, status: "REVIEW_READY", artifactPages: 1 });
+    await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${docId}?meta=1`, { staff: finance, status: 403, params: { sellerId, docId } });
+    await call(staffVendorKyc.GET, "GET", `/staff/vendors/${sellerId}/kyc/${randomUUID()}?meta=1`, { staff: ops, status: 404, params: { sellerId, docId: randomUUID() } });
+    const imageResponse = await (staffVendorKyc.GET as unknown as Handler)(
+      new NextRequest(`${origin()}/api/v1/staff/vendors/${sellerId}/kyc/${docId}`, { headers: { "x-test-staff": ops } }),
+      { params: Promise.resolve({ sellerId, docId }) },
+    );
+    expect(imageResponse.status).toBe(200);
+    expect(imageResponse.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await imageResponse.arrayBuffer()).subarray(1, 4).toString("latin1")).toBe("PNG");
+    const imageContent = contract.paths["/staff/vendors/{sellerId}/kyc/{docId}"]!.get!.responses["200"]!.content!;
+    expect(Object.keys(imageContent).sort()).toEqual(["application/json", "image/png"]);
+
+    await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: ops, status: 403, params: { sellerId }, body: { expectedVersion: 5, reason: "No", trustedAutoPublish: true },
+    });
+    await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: admin, status: 422, params: { sellerId }, body: { expectedVersion: 5, reason: "None" },
+    });
+    const commercial = await call(staffVendor.PATCH, "PATCH", `/staff/vendors/${sellerId}`, {
+      staff: admin, params: { sellerId }, body: { expectedVersion: detail.body.version, reason: "Founding partner.", commissionBpsOverride: 800, trustedAutoPublish: true },
+    });
+    expect(commercial.body).toMatchObject({ commissionBpsOverride: 800, trustedAutoPublish: true });
+    const documents = (detail.body.kycDocuments as { docId: string; sha256: string }[]).map(({ docId, sha256 }) => ({ docId, sha256 }));
+    const decisionBody = { expectedVersion: commercial.body.version, decision: "APPROVE", reason: "Documents match.", documents };
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: finance, status: 403, params: { sellerId }, body: decisionBody });
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, status: 409, params: { sellerId }, body: { ...decisionBody, expectedVersion: 99 } });
+    const approved = await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, params: { sellerId }, body: decisionBody });
+    expect(approved.body).toMatchObject({ status: "APPROVED", kycDocuments: [{ status: "APPROVED" }, { status: "APPROVED" }] });
+    await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, { staff: ops, status: 409, params: { sellerId }, body: { ...decisionBody, expectedVersion: approved.body.version } });
+    const suspended = await call(staffVendorDecision.POST, "POST", `/staff/vendors/${sellerId}/decision`, {
+      staff: admin, params: { sellerId }, body: { expectedVersion: approved.body.version, decision: "SUSPEND", reason: "Complaint." },
+    });
+    expect(suspended.body).toMatchObject({ status: "SUSPENDED", isPaused: true });
+
+    await call(staffVendorMfa.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { staff: ops, status: 403, params: { sellerId }, body: { reason: "No" } });
+    const reset = await call(staffVendorMfa.POST, "POST", `/staff/vendors/${sellerId}/mfa-reset`, { staff: admin, params: { sellerId }, body: { reason: "Lost authenticator." } });
+    expect(reset.body).toEqual({ sellerId, mfaState: "RECOVERY_PENDING" });
+    await call(staffVendorMfa.POST, "POST", `/staff/vendors/${shop.seller.id}/mfa-reset`, { staff: admin, status: 404, params: { sellerId: shop.seller.id }, body: { reason: "No" } });
+
+    // The two vendor switches are part of the staff settings contract: read, then written back through PUT.
+    const settingsView = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    expect(settingsView.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
+    const { version: settingsVersion, publicationBlocks: _blocks, ...editableSettings } = settingsView.body;
+    const closedSignup = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: settingsVersion, settings: { ...editableSettings, vendorSignupEnabled: false }, reason: "Close vendor sign-up" },
+    });
+    expect(closedSignup.body).toMatchObject({ vendorSignupEnabled: false, marketplaceEnabled: false, quoteTtlSeconds: editableSettings.quoteTtlSeconds });
+    const reopenedSignup = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: closedSignup.body.version, settings: { ...editableSettings, vendorSignupEnabled: true }, reason: "Open vendor sign-up" },
+    });
+    expect(reopenedSignup.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false, quoteTtlSeconds: editableSettings.quoteTtlSeconds });
     expectConformance();
   });
 

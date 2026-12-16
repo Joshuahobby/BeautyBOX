@@ -1,5 +1,6 @@
 import "server-only";
 import { serverEnv } from "@/server/env";
+import { FakeAuthAdminAdapter, SupabaseAuthAdminAdapter, type AuthAdminAdapter } from "./auth/admin";
 import type { PaymentAdapter } from "./payments/types";
 import type { PlacesAdapter, RoutingAdapter } from "./routing/types";
 import type { SmsAdapter } from "./sms/types";
@@ -17,21 +18,45 @@ import path from "node:path";
 import type { MediaStorage } from "./storage/types";
 import { LocalMediaStorage } from "./storage/local";
 import { SupabaseMediaStorage } from "./storage/supabase";
+import type { KycStorage } from "./storage/kyc-types";
+import { LocalKycStorage } from "./storage/local-kyc";
+import { SupabaseKycStorage } from "./storage/supabase-kyc";
+import type { PdfFlattenerAdapter } from "./pdf/types";
+import { FakePdfFlattenerAdapter } from "./pdf/fake";
+import { HttpPdfFlattenerAdapter } from "./pdf/http";
+import type { TurnstileVerifier } from "./turnstile/types";
+import { FakeTurnstileVerifier } from "./turnstile/fake";
+import { CloudflareTurnstileVerifier } from "./turnstile/cloudflare";
+import { DomainError } from "@/modules/shared/errors";
 
 // Adapter selection is server configuration only; no request can choose a provider.
 // Real adapters (pawaPay I07, Google I12, Africa's Talking I11) plug in here behind
 // their gates. Selecting one that is not implemented fails closed.
 
 type Overrides = {
+  authAdmin?: AuthAdminAdapter;
   payments?: PaymentAdapter;
   routing?: RoutingAdapter;
   places?: PlacesAdapter;
   sms?: SmsAdapter;
   email?: EmailAdapter;
   media?: MediaStorage;
+  kyc?: KycStorage;
+  pdfFlattener?: PdfFlattenerAdapter;
+  turnstile?: TurnstileVerifier;
 };
 let overrides: Overrides = {};
 const cache: Overrides = {};
+
+export function authAdminAdapter(): AuthAdminAdapter {
+  if (overrides.authAdmin) return overrides.authAdmin;
+  const env = serverEnv();
+  if (env.APP_ENV === "test") return (cache.authAdmin ??= new FakeAuthAdminAdapter());
+  if (env.STAFF_AUTH_PROVIDER !== "supabase" || !env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SECRET_KEY) {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "Account management is unavailable.");
+  }
+  return (cache.authAdmin ??= new SupabaseAuthAdminAdapter(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY, fetch, env.APP_ORIGIN));
+}
 
 function buildPayment(): PaymentAdapter {
   const env = serverEnv();
@@ -130,6 +155,39 @@ export const emailAdapter = () =>
   overrides.email ?? (cache.email ??= buildEmail());
 export const mediaStorage = () =>
   overrides.media ?? (cache.media ??= buildMedia());
+
+export function kycStorage(): KycStorage {
+  if (overrides.kyc) return overrides.kyc;
+  const env = serverEnv();
+  return (cache.kyc ??= env.MEDIA_STORAGE === "local"
+    ? new LocalKycStorage(path.resolve(process.cwd(), ".local", "media", env.APP_ENV, "kyc"), env.APP_ORIGIN)
+    : new SupabaseKycStorage(env.NEXT_PUBLIC_SUPABASE_URL!, env.SUPABASE_SECRET_KEY!,
+        env.SUPABASE_KYC_QUARANTINE_BUCKET, env.SUPABASE_KYC_REVIEWED_BUCKET));
+}
+
+export function pdfFlattenerAdapter(): PdfFlattenerAdapter {
+  if (overrides.pdfFlattener) return overrides.pdfFlattener;
+  const env = serverEnv();
+  if (env.PDF_FLATTENER_PROVIDER === "http") {
+    return new HttpPdfFlattenerAdapter(env.PDF_FLATTENER_URL!, env.PDF_FLATTENER_SECRET!);
+  }
+  if (env.APP_ENV === "production") {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "PDF processing is unavailable.");
+  }
+  return new FakePdfFlattenerAdapter();
+}
+
+export function turnstileAdapter(): TurnstileVerifier {
+  if (overrides.turnstile) return overrides.turnstile;
+  const env = serverEnv();
+  if (env.TURNSTILE_PROVIDER === "cloudflare") {
+    return new CloudflareTurnstileVerifier(env.TURNSTILE_SECRET_KEY!, env.APP_ORIGIN);
+  }
+  if (env.APP_ENV === "production") {
+    throw new DomainError("PROVIDER_UNAVAILABLE", "Turnstile verification is unavailable.");
+  }
+  return new FakeTurnstileVerifier();
+}
 
 /** Test hook: replace adapters (e.g. a fault-injecting payment provider). */
 export function setAdaptersForTests(next: Overrides) {

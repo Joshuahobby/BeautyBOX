@@ -1,0 +1,74 @@
+import Link from "next/link";
+import { Notice } from "@/components/ui/Notice";
+import { ENTITY_TYPE_LABEL, PAYOUT_METHOD_LABEL } from "@/components/vendor/labels";
+import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import styles from "@/components/vendor/Vendor.module.css";
+import { getVendorOnboarding } from "@/modules/vendors/onboarding";
+import { vendorPageAccess } from "@/server/vendor-page";
+
+export const dynamic = "force-dynamic";
+
+export default async function VendorSettingsPage() {
+  const access = await vendorPageAccess({ allowDraft: true, allowPending: true });
+  if (access.kind !== "OK") return <NoVendorAccess />;
+  const shop = await getVendorOnboarding(access.vendor);
+  return (
+    <div className={styles.stack}>
+      <h1 className="page-title">Shop settings</h1>
+      <p className={styles.lead}>Personal details are hidden except the last digits. To change anything after your application is sent, contact BeautyBOX support.</p>
+
+      <section className={styles.fieldset} aria-labelledby="shop-title">
+        <h2 id="shop-title" className="section-title">Shop</h2>
+        <dl className={styles.facts}>
+          <div><dt>Shop name</dt><dd>{shop.shopName}</dd></div>
+          <div><dt>Shop web link</dt><dd>{shop.slug ?? "Not chosen yet"}</dd></div>
+          <div><dt>Area</dt><dd>{shop.neighborhood ?? "Not chosen yet"}</dd></div>
+          <div><dt>Type of seller</dt><dd>{shop.entityType ? ENTITY_TYPE_LABEL[shop.entityType] : "Not chosen yet"}</dd></div>
+        </dl>
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="contact-title">
+        <h2 id="contact-title" className="section-title">Contact</h2>
+        <dl className={styles.facts}>
+          <div><dt>Email</dt><dd>{shop.contactEmail ?? "Not set"}</dd></div>
+          <div><dt>Phone</dt><dd>{shop.contactPhoneMasked ?? "Not set"}</dd></div>
+          <div><dt>Business TIN</dt><dd>{shop.businessTinMasked ?? "Not needed or not set"}</dd></div>
+        </dl>
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="dispatch-title">
+        <h2 id="dispatch-title" className="section-title">Dispatch location</h2>
+        {shop.dispatch ? (
+          <dl className={styles.facts}>
+            <div><dt>Name</dt><dd>{shop.dispatch.label}</dd></div>
+            <div><dt>Address</dt><dd>{shop.dispatch.addressText}</dd></div>
+            <div><dt>Map pin</dt><dd>{shop.dispatch.lat}, {shop.dispatch.lng}</dd></div>
+          </dl>
+        ) : (
+          <p>Not set yet.</p>
+        )}
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="payout-title">
+        <h2 id="payout-title" className="section-title">Payout</h2>
+        {shop.payout ? (
+          <dl className={styles.facts}>
+            <div><dt>Method</dt><dd>{PAYOUT_METHOD_LABEL[shop.payout.method] ?? shop.payout.method}</dd></div>
+            <div><dt>Account</dt><dd>{shop.payout.destinationMasked}</dd></div>
+            <div><dt>Account holder</dt><dd>{shop.payout.accountHolderName}</dd></div>
+          </dl>
+        ) : (
+          <p>Not set yet.</p>
+        )}
+      </section>
+
+      <Notice title="Commission, publishing and payout holds">
+        <p>BeautyBOX sets your commission rate, whether new products are published automatically and any hold on payouts. Contact BeautyBOX support to ask about them.</p>
+      </Notice>
+
+      <p>
+        <Link href="/vendor/mfa" className={styles.actionLink}>Two-step verification</Link>
+      </p>
+    </div>
+  );
+}

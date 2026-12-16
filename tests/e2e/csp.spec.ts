@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures";
+import { adminHeader } from "./helpers";
 
 // Strict style CSP (DR-039). The fixture fails any test that triggers a violation; these
 // tests also prove the policy is the strict one and that dialogs still lock scrolling.
@@ -20,6 +21,9 @@ const PUBLIC_PAGES = [
   "/orders/00000000-0000-0000-0000-000000000000",
   "/payment/00000000-0000-0000-0000-000000000000",
   "/staff/sign-in",
+  // Phase 2 M1: the public seller pages. /sell shows its closed notice until staff open applications.
+  "/sell",
+  "/vendor/sign-in",
   "/no-such-page",
   "/launching-soon",
 ];
@@ -65,7 +69,7 @@ test("server-rendered pages contain no inline style attributes and render withou
     expect(html.match(/<style(?![^>]*\snonce=)[^>]*>/gi) ?? [], `<style> elements without a nonce in ${path}`).toEqual([]);
     // Shop pages render inside <main id="main">; the staff sign-in and root 404 pages have an h1.
     await page.goto(path);
-    await expect(page.locator("#main, h1").first()).toBeVisible();
+    await expect(page.locator("#main, h1").filter({ visible: true }).first()).toBeVisible();
     // Give hydration and client effects a moment so late violations are caught too. A page
     // that keeps the network busy is recorded for diagnosis rather than failing the sweep.
     const settled = await page.waitForLoadState("networkidle", { timeout: 5_000 }).then(
@@ -78,6 +82,36 @@ test("server-rendered pages contain no inline style attributes and render withou
       console.log(`[csp sweep] network still busy on ${note}`);
     }
   }
+});
+
+test("only the seller pages may load Turnstile", async ({ request }) => {
+  for (const path of ["/sell", "/vendor/sign-in"]) {
+    const csp = (await request.get(path)).headers()["content-security-policy"] ?? "";
+    expect(directive(csp, "style-src"), path).not.toContain("'unsafe-inline'");
+    expect(directive(csp, "script-src"), path).toContain("https://challenges.cloudflare.com");
+    expect(directive(csp, "frame-src"), path).toContain("https://challenges.cloudflare.com");
+  }
+  for (const path of ["/", "/staff/sign-in"]) {
+    const csp = (await request.get(path)).headers()["content-security-policy"] ?? "";
+    expect(csp, path).toContain("default-src 'self'");
+    expect(csp, path).not.toContain("challenges.cloudflare.com");
+  }
+});
+
+test("the staff seller queue renders under the strict policy", async ({ page, context, request }) => {
+  const header = await adminHeader();
+  const response = await request.get("/staff/vendors", { headers: { "x-test-staff": header } });
+  const csp = response.headers()["content-security-policy"] ?? "";
+  expect(directive(csp, "style-src")).not.toContain("'unsafe-inline'");
+  expect(csp).not.toContain("challenges.cloudflare.com");
+  const html = await response.text();
+  expect(html).toContain("Seller shops");
+  expect(html.match(/<[a-z][^>]*\sstyle="[^"]*"/gi) ?? [], "inline style attributes in /staff/vendors").toEqual([]);
+  expect(html.match(/<style(?![^>]*\snonce=)[^>]*>/gi) ?? [], "<style> elements without a nonce in /staff/vendors").toEqual([]);
+  await context.setExtraHTTPHeaders({ "x-test-staff": header });
+  await page.goto("/staff/vendors");
+  await expect(page.getByRole("heading", { name: "Seller shops", exact: true }).filter({ visible: true })).toBeVisible();
+  await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
 });
 
 test("a dialog's scroll lock is applied under the strict policy", async ({ page }) => {

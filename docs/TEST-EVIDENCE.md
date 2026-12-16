@@ -1,5 +1,172 @@
 # Test evidence
 
+## Phase 2 Milestone 1 hosted migration — 16 December 2026
+
+On the founder's request, the M1 migration `20261215120000_phase2_m1_vendor_onboarding` was applied to the hosted database that serves the live shop, before PR #98 merges. Migration files came from `t3/3c2e6746` at `218cd29`, which contains every commit on `main` (0 commits behind `origin/main` at `6a225a5`). The founder's `.env.staging.local` was read from the main checkout with `--env-file`; no value was printed.
+
+**Before the apply.**
+
+- Live revision: `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 6a225a5158241655c69a5f878bfde3a9043d0ffd` (M0).
+- `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local` (read-only): deployment profile `PRODUCTION`; 19 applied; 1 pending, `20261215120000_phase2_m1_vendor_onboarding`. **This confirms that the M0 migration `20261215000000_phase2_m0_foundation` was already applied.** No unrelated migration was pending.
+- Read-only queries inside a `READ ONLY` transaction, which reported counts only:
+  - the profile is `PRODUCTION`;
+  - the M0 catalog check (published products hidden by `isSellerSellable()`) returned **0**, with 74 published products;
+  - the M1 checks (sellers with a bad slug; settings versions with a bad same-day cutoff) both returned **0**;
+  - there is 1 seller.
+
+**DR-037 compatibility of the live build `6a225a5` with the M1 schema.** A scratch checkout of `6a225a5` with its own `npm ci` and generated Prisma Client ran locally on Windows with Node 22.23.1, against PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`. That database recorded 20 of 20 migrations finished, and every checksum matched `218cd29`'s files, including the final M1 file. Synthetic data and simulated providers only; the two runs did not overlap.
+
+| Command (in the `6a225a5` checkout) | Exit | Result |
+| --- | --- | --- |
+| `npm run test:integration` | 1 | 325 passed, 8 skipped, **1 failed**; 35 files passed, 2 skipped, 1 failed (314.6 s) |
+| `npx playwright test tests/e2e/purchase.spec.ts tests/e2e/shopper-pwa.spec.ts` | 0 | 22 passed (7 checkout, 15 shopper app), 2.6 min |
+
+The one failure is the expected one, named in the [M1 runbook](DEPLOYMENT.md#phase-2-milestone-1-vendor-onboarding-15-december-2026): `preserves Phase 1 uniqueness alongside per-seller locations and sequenced fulfillments` in `tests/integration/phase2-m0-schema.test.ts`. It looks for `sellers_one_active`, which M1 drops on purpose. No other test failed. This time `shopper-pwa.spec.ts:717` (#96) passed on Windows.
+
+**The apply.** `npm run hosted:migrate -- --legacy-prod-staging-file --env-file <main checkout>/.env.staging.local --apply --confirm PRODUCTION`: profile `PRODUCTION`, `applied 20261215120000_phase2_m1_vendor_onboarding`, no lock timeout and no retry. The read-only re-run afterwards reported 20 applied, 0 pending. `https://beautyboxmarket.com/` and `GET /api/v1/catalog/products?limit=1` then answered 200 on revision `6a225a5`.
+
+Not run, and why:
+
+- The M1 build is not deployed: PR #98 has not merged.
+- The live Staff → Settings `deliveryPromise` update (DR-150) and isolated `STAGING` are separate work.
+- No signed-in hosted check was run after the apply; the only post-apply checks were the two public requests above.
+- Live checkout was not exercised after the apply.
+
+## Phase 2 Milestone 1 final re-review and agreement summary version — 16 December 2026
+
+The independent re-review of `1ec57a3..41a9cc4` (its report is kept locally, outside Git) found the branch ready for its pull request: 0 Critical, 0 Important, 8 Minor. On `41a9cc4` it re-ran `npm run verify` (902/902 unit tests), `npm run test:integration` (518 passed, 8 skipped), `npm run build`, `npm run audit:optional` (0 provider requests), `npm run contract:check`, `git diff --check` and `npm run test:e2e` (203 passed, 13 skipped, 1 failed: `shopper-pwa.spec.ts:717`, [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).
+
+Follow-up for its findings N1 and N2: `AGREEMENT_SUMMARY_VERSION` ties the step 4 summary to `AGREEMENT_VERSION`. The new `tests/unit/seller-agreement-version.test.ts` fails if the two differ. PROGRESS and the P2-G1 row now name the summary as part of the legal review, and server-side saving of unfinished `/sell` steps is recorded as moved to M2. On this change, `npm run verify` passed with 904/904 unit tests in 72 files. Integration and browser tests were not re-run, because the only code change is one constant and its unit test.
+
+GitHub Actions on [PR #98](https://github.com/Joshuahobby/BeautyBOX/pull/98) at `9176e04` (16 December 2026): all 3 checks passed, including "Build, data and browser checks" on Linux, so `shopper-pwa.spec.ts:717` (#96) passed there. Still not run: any hosted service, the live build against the M1 migration, and physical devices.
+
+## Phase 2 Milestone 1 final review fixes — 16 December 2026
+
+Source: `2df8d16e1fcfb0ed0cbad7a68cbe7005e6d54957` on `t3/3c2e6746`. The runs below used that commit's tree before it was committed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+What changed: the findings I1, I2 (except seller Google sign-in) and M1 to M7 of the final Milestone 1 review; contract CC-50; a new column `sellers.kyc_holder_name` in the unapplied M1 migration.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 902/902 unit tests in 71 files |
+| `npm run test:integration` | 0 | 518 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run build` | 0 | Production build, no warnings |
+| `npm run audit:optional` | 0 | Read-only preflight; hosted checks still need their own rehearsal |
+| `npm run contract:check` | 0 | Contract matches its builder |
+| `npm run test:e2e` | 1 | 203 passed, 13 skipped, 1 failed: `shopper-pwa.spec.ts:717`, the known Windows-only test ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)). The five onboarding tests and the CSP tests pass |
+| `git diff --check` | 0 | No whitespace errors |
+
+The Playwright and integration set-ups publish a synthetic Seller Agreement with `SELLER_AGREEMENT_TEST_FILE`, which the settings check accepts only when `APP_ENV=test`. No browser run covers the unpublished state; a markup test (`seller-agreement-panel.test.ts`) and the integration test of the refusal do.
+
+Failing tests first: recorded for the agreement refusal, the open-code lookup, the code-window wording, the opening hours, the holder-name form field, the local draft copy and link accents, the review helpers, the environment-key warning and the narrow time fields. **Not recorded:** the integration tests for approval bound to documents, the marketplace switch, the sign-up rate limit and the server side of the holder name were written before the code but were not run while still failing; the screen changes and their browser steps were written together; the agreement markup test was written after the component.
+
+**Not run, and why:**
+
+- Physical Android and iPhone checks, a screen reader and 200% zoom: no device in this work.
+- The hosted database, Supabase, Vercel, Resend, Turnstile and the PDF flattener: not provisioned or out of scope. The changed M1 migration has not been applied to any hosted database.
+- The live build against the M1 migration (DR-037): still open.
+- GitHub Actions: nothing was pushed.
+- The opt-in external integration and browser tests (8 and 13 skipped): their credentials are not set.
+
+## Phase 2 Milestone 1 review fixes — 16 December 2026
+
+Source: `a02b43bf9b7a0119d798bee836201676bc99226b` on `t3/3c2e6746`, plus the changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+What changed: the environment push sends the eight M1 settings and names any setting it does not send; a code request is refused with `503 PROVIDER_UNAVAILABLE` when e-mail cannot be sent, and a code is sent straight after the request; the onboarding browser test closes seller applications even when a journey fails, and reloads again after step 3.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 879/879 unit tests in 66 files |
+| `npm run test:integration` | 0 | 501 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run build` | 0 | Production build |
+| `npm run test:e2e -- tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/csp.spec.ts` | 0 | 10/10 passed, with no job worker running: the verification code arrives from the send that follows the request |
+| `npm run contract:check` | 0 | Contract matches its builder |
+| `git diff --check` | 0 | No whitespace errors |
+
+Each code change had a failing test first:
+
+- environment push: 2 failed and 54 passed, then 56/56;
+- code delivery: 6 failed and 39 passed, then the focused integration files passed 154/154;
+- new dialog sentence: 1 failed and 37 passed, then 38/38;
+- browser test clean-up: with a failure forced into a journey, the local test database was left with applications open; with the clean-up hook and the same forced failure, it was left with them closed. The forced failure was then removed.
+
+The two SQL statements in the M1 rollback note in [DEPLOYMENT.md](DEPLOYMENT.md#phase-2-milestone-1-vendor-onboarding-15-december-2026) ran against one synthetic parked job on the local test database and were rolled back.
+
+**Not run, and why:**
+
+- The full browser suite and `npm run audit:optional`: not in the scope of this round. Their last results, in the entry below, predate these fixes.
+- A push of settings, or a dry run, against a real environment file or Vercel project: the founder holds those files and this work touches no hosted system.
+- Sending a code straight after the request on Vercel, and through Resend: only local `next start` and simulated e-mail were used.
+- The rollback itself: no older build was run against parked M1 jobs. The note's account of older builds comes from reading `origin/main` (`6a225a5`).
+- Everything listed under "Not run" in the entry below, including vendor MFA recovery and session revocation against real Supabase Auth.
+
+## Phase 2 Milestone 1 full verification and browser checks — 15 and 16 December 2026
+
+Source: `a02b43bf9b7a0119d798bee836201676bc99226b` on `t3/3c2e6746`. The runs used that commit's tree before its documentation edits: `8409a8bdfcb20177eb684a0469a7f82e560f5906` plus its browser tests and one test setting (`EMAIL_PROVIDER=fake` in `playwright.config.ts`, so the verification code can be read from `devsim.email_messages`). No product code changed. All runs were local, on Windows with Node 22.23.1, PostgreSQL 16 `beautybox_test` at `127.0.0.1:55346`, synthetic data and simulated providers. Integration and browser runs did not overlap.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, 64 image sources, typecheck and lint pass; 876/876 unit tests in 66 files |
+| `npm run build` | 0 | Production build, including `/sell`, `/vendor/**`, `/staff/vendors/**` and the vendor API routes |
+| `npm run test:integration` | 0 | 495 passed, 8 skipped; 44 files passed, 2 skipped |
+| `npm run audit:optional` | 0 | 0 provider requests, no settings changed |
+| `npm run test:e2e -- tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/csp.spec.ts` | 0 | 10/10 passed |
+| `npm run test:e2e` | **1** | 203 passed, 13 skipped, **1 failed** (`shopper-pwa.spec.ts:717`) |
+| `npm run test:e2e -- tests/e2e/shopper-pwa.spec.ts` | **1** | 14 passed, **1 failed** (`:717` again) |
+
+**The failure.** `shopper-pwa.spec.ts:717` times out waiting for the updated service worker to take control. It is [issue #96](https://github.com/Joshuahobby/BeautyBOX/issues/96): it failed the same way on 15 December on `5f3437b`, before any Milestone 1 code, and passed in GitHub Actions on Linux for PR #97. Milestone 1 changes no service worker file. The test was not changed or skipped. CI has not run on Milestone 1.
+
+**What the new browser tests cover.** An administrator opens applications at 360 px (the seller-products switch stays locked off) and closes them again. At 1280 × 800, 360 × 780 and 320 × 568, a registered business signs up, completes four steps (bank, MTN and Airtel payouts), reloads part-way and resumes, sends the application with the e-mailed code, and Operations opens both documents and approves it. Each audited state has no critical or serious axe violations and, at 360 px and below, no horizontal scroll. The CSP tests allow Turnstile on `/sell` and `/vendor` only. No screenshot files were kept; the recorded layout evidence is the automated overflow check and the axe scan.
+
+An earlier run of the new test failed because the test server had e-mail disabled, so no code was sent. `EMAIL_PROVIDER=fake` fixed it.
+
+**Not run, and why:**
+
+- Live Supabase `amr` claims, vendor MFA recovery with a new factor, session revocation by the temporary ban, confirmation and reset e-mails: no hosted project was used.
+- The hosted PDF flattener: none exists yet. The simulated one returns a blank page, so document rendering is unproven.
+- Real Turnstile: no keys. The simulated check passes automatically.
+- Hosted storage, including whether a signed upload URL can overwrite a finished upload: local storage only.
+- Real e-mail delivery.
+- Previous-build compatibility of migration `20261215120000_phase2_m1_vendor_onboarding` (DR-037), and any hosted migration.
+- Physical Android and iPhone, VoiceOver or TalkBack, 200% zoom, keyboard open, safe areas and focus order.
+- Browser tests for the individual-seller path, rejection and resubmission, logo upload, password reset and two-step verification for sellers, and the 409 reload and 422 repair paths.
+- The 13 skipped browser tests (`checkout-bands`, `checkout-payment-isolation` and two `about-story` cases) under the `bands` and `quote-isolation` configurations.
+- The 8 opt-in tests against the pawaPay sandbox (6) and Supabase Storage (2).
+
+## Phase 2 Milestone 1 vendor identity documents — 15 December 2026
+
+Task 4 began on `4bb5452`. Commits `de7007c` and `84ac1aa` added the pipeline and purge recovery. The retry changes in `3c03ebd` were tested locally on `9fea2be` with concurrent onboarding work in the checkout. Both test connections used `127.0.0.1:55346/beautybox_test`.
+
+- `npm run test:integration -- tests/integration/phase2-m1-kyc-pipeline.test.ts` failed first on the missing module, then all 11 cases failed with the temporary stubs. The initial implementation passed 11 cases and the purge fix passed 13. Three additional cases failed on the retry path and flattener output before the final change. All 16 then passed, including worker execution, physical file deletion, restricted staff access, digest verification and safe recovery from an interrupted write.
+- `npm run test:unit -- tests/unit/kyc-adapters.test.ts tests/unit/env.test.ts tests/unit/env-email.test.ts tests/unit/env-pawapay.test.ts tests/unit/env-sms.test.ts tests/unit/env-staging.test.ts tests/unit/storage-adapters.test.ts` passed all 45 tests in the shared checkout, including concurrent storage adapter tests. `npm run typecheck`, `npm run lint` and `git diff --check` passed.
+- Local synthetic files and simulated provider responses only. The task excluded hosted Supabase, real PDF conversion and deployment. Browser testing belongs to the subsequent UI work.
+
+## Phase 2 Milestone 1 KYC storage and PDF adapter checks — 15 December 2026
+
+Tested the KYC pipeline from `bcdc6bd` with the retry changes subsequently committed as `3c03ebd` and the local adapter changes in this commit. The final adapter and test file Git blob IDs start with `ae99a41` and `1e0279d`.
+
+- `npm run test:unit -- tests/unit/kyc-adapters.test.ts` initially had 6 passes and 1 failure. An HTTP 400 response with “Object not found” raised `kyc_read_failed`. After the fix, `npm run test:unit -- tests/unit/kyc-adapters.test.ts tests/unit/env.test.ts tests/unit/env-staging.test.ts tests/unit/storage-adapters.test.ts` passed all 29 tests. Simulated responses covered missing objects, missing buckets, access errors, malformed upload targets and PDF rejection codes.
+- The first integration run could not connect to local PostgreSQL. After `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start`, `npm run test:integration -- tests/integration/phase2-m1-kyc-pipeline.test.ts` passed all 16 tests on `127.0.0.1:55346/beautybox_test` with local storage. These included immutable retries, digest verification across pages, staff permissions, response headers and actual purge worker execution.
+- `npm run typecheck`, `npm run lint` and `git diff --check` passed. This focused server check excluded browser tests and the full suite. The local-only scope excluded hosted databases, real provider calls and deployment.
+
+## Phase 2 Milestone 1 vendor MFA recovery — 15 December 2026
+
+Tested local changes on `d8142d1f1230c2a92f71e3276eafebf6d21e395d` with staged source tree `d7181fa464025d9f7ad388374dadf79d6961a73d` before documentation edits. Both test connections used `127.0.0.1:55346/beautybox_test`. After the first connection was refused, `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` started the existing cluster.
+
+- `npm run test:integration -- tests/integration/phase2-m1-step-up-and-mfa.test.ts tests/integration/vendor-identity.test.ts` reproduced three failures before the service changes. All 28 tests passed afterward. Ordinary access stayed blocked during recovery. Both factors had to be newer than the reset. Retries preserved the reset time, repeated enrollment made no further changes and pre-existing holds survived recovery.
+- `npm run test:unit -- tests/unit/turnstile-and-auth-amr.test.ts` reproduced two failures before the verifier changes. All 44 tests passed afterward, including invalid and duplicate timestamps in simulated Supabase claims.
+- `npm run typecheck`, `npm run lint` and `git diff --check` passed. Only the requested suites ran. No browser checks ran because this change covers server services. The local-only scope excluded live Supabase revocation, hosted data, real email and deployment.
+
+## Phase 2 Milestone 1 vendor verification and email — 15 December 2026
+
+Tested local changes on `644809fdfa26452e868b9710cc070a1da9c3751f` with staged source tree `f8a4889abc263342527cdb3f0b91346d47bada6d` before these documentation edits. Both database connections targeted `127.0.0.1:55346/beautybox_test`. Started the initialized cluster with `$env:LOCAL_PG_PORT='55346'; npm run db:local -- start` after a refused connection.
+
+- `npm run test:integration -- tests/integration/phase2-m1-step-up-and-mfa.test.ts` initially failed to import the missing Auth Admin module. Final run passed 20/20 with no warnings. Covered independent attempt commits, altered bindings, replay, concurrent requests, reset and retry, rate limits, stale recipients and worker outcomes.
+- `npm run test:integration -- tests/integration/order-email.test.ts tests/integration/orders-refunds-access.test.ts tests/integration/payments.test.ts tests/integration/review-regressions.test.ts tests/integration/media-publication.test.ts tests/integration/vendor-identity.test.ts` passed 62/62. One `pg` warning reported overlapping queries on a client.
+- `npm run test:unit` passed 614/614 in 56 files. `npm run typecheck`, `npm run lint` and `git diff --cached --check` passed.
+
+Only synthetic data and injected provider responses were used. The SDK test verifies request construction. Hosted Supabase session revocation, email confirmation and real delivery remain unverified because external calls were excluded. This server-only task targeted the listed suites. No full integration run, browser tests, device checks or deployment.
+
 ## Phase 2 Milestone 0 (Foundation, Staging Isolation & DR-037 Live Prep) — 15 December 2026
 
 Pre-M0 upstream base `5f3437b`. Tested source `132228f6795d52de871bccd63996124b7a3394d3` on `t3/3c2e6746` includes Tasks 1–6 (`ad4b667` through `0efede4`) and Task 7 polish (`132228f`). Documentation followed in `a5d4767` and this documentation-only correction. All checks below ran locally against the isolated PostgreSQL 16 test cluster (`127.0.0.1:55346`, `LOCAL_PG_PORT=55346`, 19 migrations applied including `20261215000000_phase2_m0_foundation`), synthetic catalog (`56 products, 99 variants`), simulated payment/routing/SMS/push transports, local media storage, a throwaway in-memory ECDH key pair, and headless Chromium (`chromium_headless_shell-1248`). No hosted database or external provider was contacted.

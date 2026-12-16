@@ -15,6 +15,7 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff/stock", label: "Stock", capability: "catalog.read" },
   { href: "/staff/finance", label: "Payments & refunds", capability: "payments.read" },
   { href: "/staff/suppliers", label: "Suppliers", capability: "suppliers.read" },
+  { href: "/staff/vendors", label: "Seller shops", capability: "vendors.read" },
   { href: "/staff/settings", label: "Settings", capability: "settings.read" },
   { href: "/staff/team", label: "Staff", capability: "staff.manage" },
 ];

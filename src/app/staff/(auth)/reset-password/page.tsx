@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
-import { LINK_PROBLEM_TEXT, linkProblemFromCode, passwordProblem, readResetLink, STAFF_PASSWORD_MIN, type LinkProblem } from "@/lib/staff-password";
+import { completeStaffPasswordReset, LINK_PROBLEM_TEXT, linkProblemFromCode, passwordProblem, readResetLink, STAFF_PASSWORD_MIN, type LinkProblem } from "@/lib/staff-password";
 import { staffAuthClient } from "@/lib/supabase-browser";
 import styles from "@/components/staff/Staff.module.css";
 
@@ -25,7 +25,7 @@ type Stage =
   | { kind: "loading" }
   | { kind: "linkProblem"; problem: LinkProblem }
   | { kind: "code"; factorId: string; email: string }
-  | { kind: "choose"; twoStepDone: boolean; email: string }
+  | { kind: "choose"; email: string }
   | { kind: "error"; message: string };
 
 const UNAVAILABLE = "Password reset is unavailable right now. Try again shortly, or ask the BeautyBOX administrator.";
@@ -55,7 +55,7 @@ async function runSetup(href: string): Promise<Stage> {
     if (aalError) throw aalError;
     const verified = (factors?.totp as { id: string; status: string }[] | undefined)?.find((f) => f.status === "verified");
     if (verified && aal?.currentLevel !== "aal2") return { kind: "code", factorId: verified.id, email };
-    return { kind: "choose", twoStepDone: aal?.currentLevel === "aal2", email };
+    return { kind: "choose", email };
   } catch (error) {
     const detail = error as { code?: string; name?: string } | null;
     console.error("[staff reset] setup failed:", detail?.code ?? detail?.name ?? "unknown");
@@ -111,7 +111,7 @@ export default function StaffResetPasswordPage() {
       return;
     }
     setCode("");
-    setStage({ kind: "choose", twoStepDone: true, email: stage.email });
+    setStage({ kind: "choose", email: stage.email });
   }
 
   async function choosePassword(event: React.FormEvent) {
@@ -125,27 +125,14 @@ export default function StaffResetPasswordPage() {
     setBusy(true);
     setError(null);
     try {
-      const auth = staffAuthClient().auth;
-      const { error: updateError } = await auth.updateUser({ password });
-      if (updateError) {
-        const reasons = (updateError as { reasons?: string[] }).reasons;
-        setError(
-          updateError.code === "same_password"
-            ? "That is already your password. Choose a new one."
-            : updateError.code === "weak_password"
-              ? `Choose a stronger password${reasons?.length ? ` (${reasons.join(", ")})` : ""}.`
-              : updateError.code === "insufficient_aal"
-                ? "Two-step verification is needed first. Reload this page and enter your authenticator code."
-                : UNAVAILABLE,
-        );
+      const result = await completeStaffPasswordReset(staffAuthClient().auth, password);
+      if (!result.ok) {
+        setError(result.message);
         return;
       }
       setPassword("");
       setRepeat("");
-      // Supabase already ends the other sessions on a password change; this repeats it
-      // explicitly in case that server behaviour changes.
-      await auth.signOut({ scope: "others" });
-      router.replace(stage.twoStepDone ? "/staff" : "/staff/mfa");
+      router.replace(result.redirectTo);
       router.refresh();
     } catch {
       setError(UNAVAILABLE);

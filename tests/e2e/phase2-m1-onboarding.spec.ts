@@ -1,0 +1,419 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import pg from "pg";
+import sharp from "sharp";
+import { expect, test, type Browser, type Page } from "./fixtures";
+import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
+
+// Phase 2 M1 vendor onboarding in a real browser against the production build: an ADMIN opens
+// seller applications, a new seller walks /sell (test Turnstile, KYC upload, dispatch, payout,
+// e-mailed step-up code), and Operations (aal2) reviews the flattened documents and approves.
+// Desktop 1280px, Android 360x780 and small phone 320x568. Synthetic data, fake providers, the
+// local TEST database only; the step-up code is read from the simulated mailbox (no bypass).
+
+test.describe.configure({ mode: "serial" });
+
+const env: Record<string, string> = {};
+for (const line of fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", ".env.test"), "utf8").split(/\r?\n/)) {
+  const i = line.indexOf("=");
+  if (i > 0 && !line.startsWith("#")) env[line.slice(0, i)] = line.slice(i + 1);
+}
+
+const PASSWORD = "synthetic-Seller-2026";
+const MARKETPLACE_LABEL = "Seller products visible to shoppers";
+const SIGNUP_LABEL = "Open seller applications on the Sell page (/sell)";
+
+type Size = { width: number; height: number };
+
+async function sql<T extends pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
+  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test")) {
+    throw new Error("TEST target only");
+  }
+  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
+  await client.connect();
+  try {
+    return (await client.query<T>(text, values as never)).rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/**
+ * The newest 6-digit code in the simulated mailbox for this address. The job worker is deliberately not
+ * called: the server sends the code itself, straight after it answers the request for one.
+ */
+async function emailedCode(email: string): Promise<string> {
+  let code = "";
+  await expect
+    .poll(async () => {
+      const rows = await sql<{ body: string }>(
+        "SELECT body FROM devsim.email_messages WHERE recipient = $1 AND subject LIKE '%verification code%' ORDER BY created_at DESC LIMIT 1",
+        [email],
+      );
+      code = /code is (\d{6})/.exec(rows[0]?.body ?? "")?.[1] ?? "";
+      return code;
+    }, { timeout: 20_000 })
+    .toMatch(/^\d{6}$/);
+  return code;
+}
+
+async function operationsHeader(): Promise<string> {
+  const authUserId = randomUUID();
+  await sql("INSERT INTO commerce.staff_members (auth_user_id, email, display_name, role) VALUES ($1, $2, $3, 'OPERATIONS')", [
+    authUserId,
+    `operations-${authUserId.slice(0, 8)}@example.test`,
+    "E2E Operations",
+  ]);
+  return `${authUserId}:aal2`;
+}
+
+async function staffSession(browser: Browser, header: string, viewport: Size) {
+  // Reduced motion: accessibility scans must see settled colours, not a mid-transition frame.
+  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": header }, viewport });
+  return { context, page: await context.newPage() };
+}
+
+/** No sideways scrolling: the page is never wider than the window (and never past its own client width). */
+async function expectFits(page: Page, where: string) {
+  const sizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+  expect(sizes.scroll, `${where}: scrollWidth ${sizes.scroll} > innerWidth ${sizes.inner}`).toBeLessThanOrEqual(sizes.inner);
+  await expectNoHorizontalScroll(page);
+}
+
+async function expectAccessible(page: Page, where: string) {
+  const serious = (await axeViolations(page)).filter((violation) => violation.impact === "critical" || violation.impact === "serious");
+  expect(
+    serious.map((violation) => `${violation.id} (${violation.impact}): ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`),
+    `${where}: critical or serious accessibility violations`,
+  ).toEqual([]);
+}
+
+/** Axe, plus the no-sideways-scroll check at the phone widths. */
+async function audit(page: Page, where: string) {
+  await expectAccessible(page, where);
+  if ((page.viewportSize()?.width ?? 1280) <= 360) await expectFits(page, where);
+}
+
+// Runs even when a journey fails, so later spec files never inherit open seller applications. The last
+// test closes them through the Settings page; this closes them through the same audited API if it did not run.
+test.afterAll(async ({ playwright }) => {
+  const api = await playwright.request.newContext({
+    baseURL: env.APP_ORIGIN,
+    extraHTTPHeaders: { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! },
+  });
+  try {
+    const current = await api.get("/api/v1/staff/settings");
+    expect(current.status()).toBe(200);
+    const settings = await current.json();
+    if (!settings.vendorSignupEnabled) return;
+    const closed = await api.put("/api/v1/staff/settings", {
+      headers: { "Idempotency-Key": randomUUID() },
+      data: {
+        settings: { ...settings, vendorSignupEnabled: false },
+        expectedVersion: settings.version,
+        reason: "Close seller applications after the browser rehearsal",
+      },
+    });
+    expect(closed.status(), await closed.text()).toBe(200);
+  } finally {
+    await api.dispose();
+  }
+});
+
+async function saveSellerSwitch(page: Page, open: boolean) {
+  const signup = page.getByRole("checkbox", { name: SIGNUP_LABEL, exact: true }).filter({ visible: true });
+  await signup.setChecked(open);
+  await page.getByLabel("Reason for this change").filter({ visible: true }).fill(open ? "Open seller applications for the browser rehearsal" : "Close seller applications after the browser rehearsal");
+  await page.getByRole("button", { name: "Save new version" }).filter({ visible: true }).click();
+  await expect(page.getByText("Saved as a new settings version.").filter({ visible: true })).toBeVisible();
+  await page.reload();
+  await expect(signup).toBeChecked({ checked: open });
+}
+
+test("an ADMIN opens seller applications at 360px while seller products stay locked off", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/sell");
+  await expect(page.getByText("Seller applications are closed for now").filter({ visible: true })).toBeVisible();
+  await audit(page, "/sell closed");
+
+  const admin = await staffSession(browser, await adminHeader(), { width: 360, height: 780 });
+  await admin.page.goto("/staff/settings");
+  await expect(admin.page.getByRole("heading", { name: "Settings", exact: true }).filter({ visible: true })).toBeVisible();
+  const marketplace = admin.page.getByRole("checkbox", { name: MARKETPLACE_LABEL, exact: true }).filter({ visible: true });
+  await expect(marketplace).toBeDisabled();
+  await expect(marketplace).not.toBeChecked();
+  await expect(admin.page.getByRole("checkbox", { name: SIGNUP_LABEL, exact: true }).filter({ visible: true })).not.toBeChecked();
+  // Staff are told the same switch also carries seller verification codes.
+  await expect(admin.page.getByRole("checkbox", { name: /^Customer messages: .*Seller verification codes/ }).filter({ visible: true })).toBeVisible();
+  await expectFits(admin.page, "/staff/settings");
+  await saveSellerSwitch(admin.page, true);
+  await expect(marketplace).toBeDisabled();
+  await expect(marketplace).not.toBeChecked();
+  await expectFits(admin.page, "/staff/settings after saving");
+  await admin.context.close();
+
+  const [settings] = await sql<{ vendor_signup_enabled: boolean; marketplace_enabled: boolean }>(
+    "SELECT vendor_signup_enabled, marketplace_enabled FROM commerce.settings_versions ORDER BY version DESC LIMIT 1",
+  );
+  expect(settings).toEqual({ vendor_signup_enabled: true, marketplace_enabled: false });
+});
+
+// ---- The seller application, then the staff review -------------------------------------------
+
+type Journey = {
+  name: string;
+  viewport: Size;
+  hours: { choose: string; shown: string };
+  /** The name on the payout account; "same" repeats the name on the documents. */
+  holder: "same" | "different";
+  payout: { method: "BANK_TRANSFER" | "MTN_MOMO_RWA" | "AIRTEL_RWA"; destination: string; label: string; masked: string };
+};
+
+const JOURNEYS: Journey[] = [
+  { name: "desktop 1280px", viewport: { width: 1280, height: 800 }, holder: "same", hours: { choose: "Mon–Sat 08:00–19:00", shown: "Mon–Sat 08:00–19:00" }, payout: { method: "BANK_TRANSFER", destination: "000123456789", label: "Bank transfer", masked: "••••6789" } },
+  { name: "Android 360x780", viewport: { width: 360, height: 780 }, holder: "different", hours: { choose: "Every day 08:00–20:00", shown: "Every day 08:00–20:00" }, payout: { method: "MTN_MOMO_RWA", destination: "0788 200 360", label: "MTN Mobile Money", masked: "+250 7•• ••• 360" } },
+  { name: "small phone 320x568", viewport: { width: 320, height: 568 }, holder: "different", hours: { choose: "Custom hours", shown: "Mon–Fri 08:00–19:00, Sat 09:00–13:00" }, payout: { method: "AIRTEL_RWA", destination: "0732 200 320", label: "Airtel Money", masked: "+250 7•• ••• 320" } },
+];
+
+/** A synthetic certificate photo large enough for the server's 300px minimum. */
+const certificatePng = () =>
+  sharp({ create: { width: 640, height: 900, channels: 3, background: { r: 244, g: 240, b: 232 } } }).png().toBuffer();
+
+/** A synthetic minimal PDF. The fake flattener never parses it; the hosted one is not exercised here. */
+const certificatePdf = Buffer.from("%PDF-1.4\n% synthetic browser-test document\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n", "latin1");
+
+for (const journey of JOURNEYS) {
+  test(`${journey.name}: a seller applies on /sell and Operations approves the shop`, async ({ page, browser }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize(journey.viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const suffix = `${journey.viewport.width}-${randomUUID().slice(0, 8)}`;
+    const email = `seller-${suffix}@example.test`;
+    const shopName = `Synthetic Glow ${suffix}`;
+    const slug = `synthetic-glow-${suffix}`;
+    const documentName = `Synthetic Glow Trading ${suffix}`;
+    const holderName = journey.holder === "same" ? documentName : "Synthetic Seller";
+    const preview = page.getByText(`beautyboxmarket.com/shops/${slug}`, { exact: true }).filter({ visible: true });
+
+    // ---- Account ----
+    await page.goto("/sell");
+    await expect(page.getByRole("heading", { name: "Sell on BeautyBOX", exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByRole("form", { name: "Create your seller account" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Security check complete.").filter({ visible: true })).toBeVisible();
+    await audit(page, "/sell sign-up");
+    await page.getByLabel("Your name or shop name").filter({ visible: true }).fill(shopName);
+    await page.getByLabel("Email", { exact: true }).filter({ visible: true }).fill(email);
+    await page.getByLabel("Password", { exact: true }).filter({ visible: true }).fill(PASSWORD);
+    await page.getByRole("button", { name: "Create account and start" }).filter({ visible: true }).click();
+
+    // ---- Step 1: shop and business details ----
+    await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+    await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(shopName);
+    // The link is shown as it is typed; editing it is a choice.
+    await expect(page.getByLabel("Shop web link").filter({ visible: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true }).click();
+    await page.getByLabel("Shop web link").filter({ visible: true }).fill(slug);
+    await expect(preview).toBeVisible();
+    await page.getByLabel("About your shop").filter({ visible: true }).fill("Synthetic test shop for the browser rehearsal.");
+    await page.getByLabel("Area of Kigali").filter({ visible: true }).selectOption("Kimironko");
+    await page.getByRole("radio", { name: /^Registered business/ }).filter({ visible: true }).check();
+    await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 123 456");
+    await page.getByLabel("Business TIN").filter({ visible: true }).fill("100200300");
+
+    // ---- Reload before saving: the copy on this device brings the shop details back, and nothing private ----
+    const kept = () => page.evaluate(() => Object.entries(window.localStorage).find(([key]) => key.startsWith("beautybox:sell-draft:"))?.[1] ?? "");
+    await expect.poll(kept).toContain("Kimironko");
+    await expect.poll(kept).toContain("REGISTERED_BUSINESS");
+    expect(await kept()).not.toMatch(/0788 123 456|100200300/);
+    await page.reload();
+    await expect(page.getByLabel("Shop name", { exact: true }).filter({ visible: true })).toHaveValue(shopName);
+    await expect(page.getByLabel("Area of Kigali").filter({ visible: true })).toHaveValue("Kimironko");
+    await expect(preview).toBeVisible();
+    await expect(page.getByLabel("Contact phone").filter({ visible: true })).toHaveValue("");
+    await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 123 456");
+    await page.getByLabel("Business TIN").filter({ visible: true }).fill("100200300");
+    await audit(page, "/sell step 1");
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+
+    // ---- Step 2: documents (a PNG and a PDF) ----
+    await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+    await page.getByLabel("Choose a file for Business registration certificate").filter({ visible: true }).setInputFiles({ name: "rdb-certificate.png", mimeType: "image/png", buffer: await certificatePng() });
+    await page.getByLabel("Choose a file for Tax (TIN) certificate").filter({ visible: true }).setInputFiles({ name: "tin-certificate.pdf", mimeType: "application/pdf", buffer: certificatePdf });
+    await page.getByRole("button", { name: "Upload selected documents" }).filter({ visible: true }).click();
+    await expect(page.getByText("Documents uploaded.").filter({ visible: true })).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText("Ready for review", { exact: true }).filter({ visible: true })).toHaveCount(2);
+    await audit(page, "/sell step 2");
+
+    // ---- Reload part-way: everything shown comes back from the server ----
+    await page.evaluate(() => {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+    });
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Ready for review", { exact: true }).filter({ visible: true })).toHaveCount(2);
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    await expect(page.getByLabel("Shop name", { exact: true }).filter({ visible: true })).toHaveValue(shopName);
+    await expect(preview).toBeVisible();
+    await expect(page.getByLabel("Area of Kigali").filter({ visible: true })).toHaveValue("Kimironko");
+    await expect(page.getByText(/^Contact phone:/).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText(/^Business TIN:/).filter({ visible: true })).toBeVisible();
+    // The saved phone and TIN are never read back into a field.
+    await expect(page.getByText("0788 123 456").filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByText("100200300").filter({ visible: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+    await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+    await page.getByLabel("Business name on your RDB certificate").filter({ visible: true }).fill(documentName);
+    await page.getByRole("button", { name: "Continue", exact: true }).filter({ visible: true }).click();
+
+    // ---- Step 3: Kigali dispatch point and payout ----
+    await expect(page.getByRole("heading", { name: "Step 3 of 4: Dispatch and payout" }).filter({ visible: true })).toBeVisible();
+    await page.getByLabel("Name of this place").filter({ visible: true }).fill("Kimironko stockroom");
+    await page.getByLabel("Street or landmark").filter({ visible: true }).fill("KG 11 Ave, near Kimironko market");
+    await page.getByLabel("Map pin: latitude").filter({ visible: true }).fill("-1.9441");
+    await page.getByLabel("Map pin: longitude").filter({ visible: true }).fill("30.1127");
+    await page.getByLabel("Payout method").filter({ visible: true }).selectOption(journey.payout.method);
+    await page.getByLabel(journey.payout.method === "BANK_TRANSFER" ? "Bank account number" : "Mobile Money number").filter({ visible: true }).fill(journey.payout.destination);
+    await page.getByRole("radio", { name: journey.hours.choose }).filter({ visible: true }).check();
+    if (journey.hours.choose === "Custom hours") {
+      await page.getByRole("checkbox", { name: "Saturday" }).filter({ visible: true }).check();
+      await page.getByLabel("Saturday Opens").filter({ visible: true }).fill("09:00");
+      await page.getByLabel("Saturday Closes").filter({ visible: true }).fill("13:00");
+      // A time with its picker button needs about 120px; narrower fields cut the digits off.
+      for (const name of ["Saturday Opens", "Saturday Closes"]) {
+        const field = await page.getByLabel(name).filter({ visible: true }).boundingBox();
+        expect(field!.width, `${name} is too narrow to read`).toBeGreaterThanOrEqual(120);
+      }
+    }
+    await page.getByLabel("Name on the account").filter({ visible: true }).fill(holderName);
+    await expect(page.getByText("Must match the name on your National ID or RDB certificate so payouts are not delayed.").filter({ visible: true })).toBeVisible();
+    await audit(page, "/sell step 3");
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+
+    // ---- Step 4: agreement, security check, e-mailed code ----
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Everything we need is in place").filter({ visible: true })).toBeVisible();
+    // Only the masked form of the payout number comes back.
+    await expect(page.getByText(`${journey.payout.label} to ${journey.payout.masked}`, { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // ---- Reload after step 3: the dispatch point comes back from the server ----
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    await expect(page.getByRole("heading", { name: "Step 3 of 4: Dispatch and payout" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByLabel("Name of this place").filter({ visible: true })).toHaveValue("Kimironko stockroom");
+    await expect(page.getByLabel("Street or landmark").filter({ visible: true })).toHaveValue("KG 11 Ave, near Kimironko market");
+    await expect(page.getByLabel("Map pin: latitude").filter({ visible: true })).toHaveValue("-1.9441");
+    await expect(page.getByLabel("Map pin: longitude").filter({ visible: true })).toHaveValue("30.1127");
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText(journey.hours.shown, { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // ---- The full agreement opens over the application; closing it returns to the button ----
+    const read = page.getByRole("button", { name: "Read full Seller Agreement" }).filter({ visible: true });
+    await read.click();
+    const agreement = page.getByRole("dialog", { name: /^Synthetic test agreement/ }).filter({ visible: true });
+    await expect(agreement).toBeVisible();
+    await audit(page, "/sell agreement dialog");
+    await page.keyboard.press("Escape");
+    await expect(agreement).toBeHidden();
+    await expect(read).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Step 4 of 4: Review and send" }).filter({ visible: true })).toBeVisible();
+
+    const accept = page.getByRole("checkbox", { name: /accept the BeautyBOX Seller Agreement/ }).filter({ visible: true });
+    const box = await accept.boundingBox();
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
+    await accept.check();
+    const send = page.getByRole("button", { name: "Send application" }).filter({ visible: true });
+    await expect(send).toBeEnabled();
+    await audit(page, "/sell step 4");
+    await send.click();
+    const dialog = page.getByRole("dialog", { name: "Confirm it is you" }).filter({ visible: true });
+    await expect(dialog).toBeVisible();
+    const sentTo = dialog.getByText(`Your 6-digit code goes to ${email}.`, { exact: false }).filter({ visible: true });
+    await expect(sentTo).toBeVisible();
+    await audit(page, "/sell step-up dialog");
+    const code = await emailedCode(email);
+
+    // ---- The phone drops the tab: the same code is still the one to type, and no second one is sent ----
+    await page.reload();
+    await accept.check();
+    await expect(send).toBeEnabled();
+    await send.click();
+    await expect(sentTo).toBeVisible();
+    await expect(dialog.getByLabel("6-digit code").filter({ visible: true })).toBeVisible();
+    const [codes] = await sql<{ sent: string }>(
+      "SELECT count(*) AS sent FROM devsim.email_messages WHERE recipient = $1 AND subject LIKE '%verification code%'",
+      [email],
+    );
+    expect(Number(codes!.sent)).toBe(1);
+    await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
+    await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
+    await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();
+    await audit(page, "/sell sent");
+
+    const [seller] = await sql<{ id: string; status: string }>(
+      "SELECT s.id, s.status::text AS status FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1",
+      [email],
+    );
+    expect(seller?.status).toBe("PENDING_APPROVAL");
+
+    // ---- The seller workspace while waiting ----
+    await page.goto("/vendor");
+    await expect(page.getByText("We are reviewing your application").filter({ visible: true })).toBeVisible();
+    await expect(page.getByText("Waiting for BeautyBOX review", { exact: true }).filter({ visible: true })).toBeVisible();
+    await audit(page, "/vendor waiting");
+
+    // ---- Operations (aal2) reviews the flattened documents and approves ----
+    const ops = await staffSession(browser, await operationsHeader(), journey.viewport);
+    await ops.page.goto("/staff/vendors");
+    await expect(ops.page.getByRole("heading", { name: "Seller shops", exact: true }).filter({ visible: true })).toBeVisible();
+    await audit(ops.page, "/staff/vendors");
+    await ops.page.getByRole("link", { name: shopName, exact: true }).filter({ visible: true }).click();
+    await expect(ops.page.getByRole("heading", { name: shopName, exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(ops.page.getByText("Everything an approval needs is in place.").filter({ visible: true })).toBeVisible();
+    for (const label of ["Business registration certificate", "Tax (TIN) certificate"]) {
+      const pages = ops.page.getByRole("group", { name: `Pages of ${label}` }).filter({ visible: true });
+      await pages.getByRole("button", { name: "Show page 1" }).filter({ visible: true }).click();
+      const preview = ops.page.getByRole("img", { name: `${label}, page 1 of 1` }).filter({ visible: true });
+      await expect(preview).toBeVisible();
+      await expect.poll(() => preview.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0))).toBeGreaterThan(0);
+    }
+    await expect(ops.page.getByText(journey.hours.shown, { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(ops.page.getByText(/^Uploaded file: \d/).filter({ visible: true })).toHaveCount(2);
+    // Once under the documents' name, and again as the payout name when the two match.
+    await expect(ops.page.getByText(documentName, { exact: true }).filter({ visible: true })).toHaveCount(journey.holder === "same" ? 2 : 1);
+    await expect(ops.page.getByText("These two names are different").filter({ visible: true })).toHaveCount(journey.holder === "same" ? 0 : 1);
+    await audit(ops.page, "/staff/vendors detail with previews");
+    await ops.page.getByRole("button", { name: "Approve shop", exact: true }).filter({ visible: true }).click();
+    const approval = ops.page.getByRole("dialog", { name: `Approve ${shopName}` }).filter({ visible: true });
+    await approval.getByLabel("Reason").filter({ visible: true }).fill("Synthetic documents checked in the browser rehearsal");
+    await audit(ops.page, "/staff/vendors approval dialog");
+    await approval.getByRole("button", { name: "Approve shop", exact: true }).filter({ visible: true }).click();
+    await expect(approval).toBeHidden();
+    await expect(ops.page.getByText("Approved", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+    await expect(ops.page.getByRole("button", { name: "Pause shop", exact: true }).filter({ visible: true })).toBeVisible();
+    await audit(ops.page, "/staff/vendors approved");
+    await ops.context.close();
+
+    const [approved] = await sql<{ status: string; documents: string[] }>(
+      "SELECT s.status::text AS status, array(SELECT d.status::text FROM commerce.seller_kyc_documents d WHERE d.seller_id = s.id ORDER BY 1) AS documents FROM commerce.sellers s WHERE s.id = $1",
+      [seller!.id],
+    );
+    expect(approved).toEqual({ status: "APPROVED", documents: ["APPROVED", "APPROVED"] });
+
+    await page.goto("/vendor");
+    await expect(page.getByText("Your shop is approved").filter({ visible: true })).toBeVisible();
+    await audit(page, "/vendor approved");
+  });
+}
+
+test("an ADMIN closes seller applications again", async ({ page, browser }) => {
+  const admin = await staffSession(browser, await adminHeader(), { width: 1280, height: 800 });
+  await admin.page.goto("/staff/settings");
+  await saveSellerSwitch(admin.page, false);
+  await admin.context.close();
+  await page.goto("/sell");
+  await expect(page.getByText("Seller applications are closed for now").filter({ visible: true })).toBeVisible();
+});

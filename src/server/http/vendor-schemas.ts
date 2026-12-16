@@ -1,0 +1,148 @@
+import { z } from "@/lib/validation";
+import { CLOCK, DAYS } from "@/lib/weekly-hours";
+import { normalizeRwandaMobile } from "@/modules/shared/phone";
+
+// Request bodies for /api/v1/vendor (CC-49). Every object is strict: a field the vendor may
+// not set (status, commission, trust flags, seller id, review note, storage keys, proofs...)
+// is an "unrecognized keys" failure, which the HTTP layer answers with 422. Nothing here
+// names a seller: the shop always comes from the signed-in membership.
+
+export const AGREEMENT_VERSION = "2026-12-v1";
+
+/** Paths and names the shop itself uses. A seller slug may never shadow one of them. */
+export const RESERVED_SLUGS: readonly string[] = [
+  "shop", "staff", "vendor", "vendors", "sell", "seller", "sellers", "api", "media", "admin", "beautybox", "help",
+  "cart", "checkout", "orders", "order", "payment", "payments", "order-access", "launching-soon", "about", "account",
+  "login", "logout", "signin", "signup", "support", "contact", "terms", "privacy", "search", "static", "assets", "home",
+];
+
+const MAX_UPLOAD_BYTES = 10_000_000;
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
+
+const password = z
+  .string()
+  .min(12, "Use at least 12 characters.")
+  .refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Use at most 72 bytes.")
+  .refine((value) => /\p{L}/u.test(value) && /\d/.test(value), "Use letters and a digit.")
+  .refine((value) => new Set(value.toLowerCase()).size >= 6, "Use more different characters.");
+
+export const vendorSignupInput = z
+  .strictObject({
+    email,
+    password,
+    displayName: z.string().trim().min(2).max(80),
+    turnstileToken: z.string().min(1).max(2048),
+  })
+  .superRefine((value, ctx) => {
+    const local = value.email.split("@")[0] ?? "";
+    if (local.length >= 4 && value.password.toLowerCase().includes(local)) {
+      ctx.addIssue({ code: "custom", path: ["password"], message: "Do not use your e-mail name in the password." });
+    }
+  });
+
+const slug = z
+  .string()
+  .min(3)
+  .max(60)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .refine((value) => !RESERVED_SLUGS.includes(value), "This name is reserved.");
+
+const rwandaPhone = z
+  .string()
+  .transform((value, ctx) => {
+    const phone = normalizeRwandaMobile(value);
+    if (!phone.ok) {
+      ctx.addIssue({ code: "custom", message: "Enter a Rwanda mobile number." });
+      return z.NEVER;
+    }
+    return phone.e164;
+  });
+
+const tin = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ""))
+  .pipe(z.string().regex(/^\d{9}$/));
+
+const clock = z.string().regex(CLOCK, "Use a time such as 08:00.");
+/** One day at the dispatch point; null means closed. */
+const openingDay = z
+  .strictObject({ opens: clock, closes: clock })
+  .refine((day) => day.opens < day.closes, { message: "Closing time must be after opening time.", path: ["closes"] })
+  .nullable();
+const weeklyHours = z
+  .strictObject({
+    timezone: z.literal("Africa/Kigali"),
+    mon: openingDay, tue: openingDay, wed: openingDay, thu: openingDay, fri: openingDay, sat: openingDay, sun: openingDay,
+  })
+  .refine((week) => DAYS.some((day) => week[day]), "Choose at least one day you are open.");
+
+const dispatch = z.strictObject({
+  label: z.string().trim().min(2).max(80),
+  addressText: z.string().trim().min(5).max(240),
+  // Rwanda's bounding box. The service area itself is checked against the active tariff at submit.
+  lat: z.number().min(-2.9).max(-1.0),
+  lng: z.number().min(28.8).max(31.0),
+  hours: weeklyHours,
+});
+
+const payoutBase = { accountHolderName: z.string().trim().min(2).max(100) };
+const payout = z.discriminatedUnion("method", [
+  z.strictObject({ method: z.literal("MTN_MOMO_RWA"), destination: rwandaPhone, ...payoutBase }),
+  z.strictObject({ method: z.literal("AIRTEL_RWA"), destination: rwandaPhone, ...payoutBase }),
+  z.strictObject({
+    method: z.literal("BANK_TRANSFER"),
+    destination: z
+      .string()
+      .transform((value) => value.replace(/[\s-]/g, ""))
+      .pipe(z.string().regex(/^[A-Za-z0-9]{6,34}$/)),
+    ...payoutBase,
+  }),
+]);
+
+const uploadRef = z.uuid().nullable();
+
+export const vendorOnboardingDraftInput = z.strictObject({
+  expectedVersion: z.number().int().min(1),
+  onboardingStep: z.number().int().min(1).max(4),
+  shopName: z.string().trim().min(2).max(80).optional(),
+  slug: slug.optional(),
+  bio: z.string().trim().max(600).nullable().optional(),
+  neighborhood: z.string().trim().min(2).max(80).optional(),
+  entityType: z.enum(["REGISTERED_BUSINESS", "INDIVIDUAL"]).optional(),
+  contactPhone: rwandaPhone.optional(),
+  // As written on the National ID, passport or RDB certificate.
+  kycHolderName: z.string().trim().min(2).max(100).optional(),
+  businessTin: tin.nullable().optional(),
+  dispatch: dispatch.optional(),
+  payout: payout.optional(),
+  logoUploadId: uploadRef.optional(),
+  bannerUploadId: uploadRef.optional(),
+});
+export type VendorOnboardingDraftInput = z.infer<typeof vendorOnboardingDraftInput>;
+
+export const vendorSubmitInput = z.strictObject({
+  expectedVersion: z.number().int().min(1),
+  challengeId: z.uuid(),
+  otp: z.string().regex(/^\d{6}$/),
+  turnstileToken: z.string().min(1).max(2048),
+  agreementVersion: z.literal(AGREEMENT_VERSION),
+  agreementAccepted: z.literal(true),
+});
+export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
+
+export const vendorStepUpIssueInput = z.strictObject({ action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
+
+export const vendorMediaIntentInput = z.strictObject({
+  purpose: z.literal("SHOP_BRANDING"),
+  mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+  sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
+});
+
+export const vendorMediaFinalizeInput = z.strictObject({ alt: z.string().max(240) });
+
+export const vendorKycIntentInput = z.strictObject({
+  docType: z.enum(["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"]),
+  mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]),
+  sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
+});

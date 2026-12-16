@@ -1,0 +1,546 @@
+/* Seller onboarding (/sell) and the seller workspace (/vendor). Phone first: every grid child can
+   shrink (min-width: 0) so nothing pushes a 320 px screen sideways, every control is at least
+   44 px tall and fields are 16 px so iOS Safari does not zoom. No inline styles (DR-039). */
+
+.page {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: center;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--gutter) var(--space-8);
+  background: var(--color-canvas);
+}
+
+.authPage {
+  composes: page;
+  align-content: center;
+}
+
+.card {
+  width: 100%;
+  max-width: 440px;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  overflow-wrap: anywhere;
+}
+
+.wideCard {
+  composes: card;
+  max-width: 720px;
+}
+
+.brandRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-min-hit-target);
+  color: var(--color-text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.brandRow img {
+  width: 32px;
+  height: 32px;
+}
+
+.lead {
+  color: var(--color-muted);
+}
+
+/* A link or text button that stands on its own line: a 44 px target, with room to tap. */
+.actionLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stack > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.twoUp {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 640px) {
+  .twoUp {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+}
+
+.legend {
+  padding: 0 var(--space-2);
+  font-weight: 700;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--control-min-hit-target);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+
+.choice input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+}
+
+/* The agreement tick: a full 44 px box, not only a 44 px row (Phase 2 design, step 4). */
+.bigChoice {
+  composes: choice;
+  align-items: center;
+}
+
+.bigChoice input {
+  width: 44px;
+  height: 44px;
+  margin-top: 0;
+}
+
+.agreement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.subheading {
+  font-weight: 700;
+}
+
+.hoursDay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Side by side where each time can be read in full; one under the other on a narrow phone. */
+.hoursTimes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.linkPreview {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.select {
+  min-height: var(--control-primary-height);
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-size: max(16px, 1rem);
+}
+
+.fileInput {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-min-hit-target);
+  padding: var(--space-2);
+  border: 1px dashed var(--color-input-border);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  font-size: max(16px, 1rem);
+}
+
+/* ---- Steps ---- */
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1);
+  min-width: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  text-align: center;
+}
+
+.stepNumber {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepCurrent {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.stepCurrent .stepNumber {
+  background: var(--color-accent);
+  border-color: transparent;
+  color: var(--color-accent-text);
+}
+
+.stepDone {
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+}
+
+.stepLabel {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .stepLabel {
+    /* The number and the heading below say which step this is; the short names would not fit. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+.stepHeading {
+  font-size: var(--type-section-mobile-size);
+  line-height: var(--type-section-mobile-line);
+}
+
+.stepHeading:focus {
+  outline: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.actions > * {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+/* ---- Documents, badges, summaries ---- */
+
+.docList {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docCard {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.docHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px var(--space-3);
+  border-radius: 999px;
+  border: 1px solid var(--color-rule);
+  background: var(--color-canvas);
+  font-size: var(--type-label-size);
+  font-weight: 600;
+  /* A long status ("Two-step verification is not set up") wraps inside its container instead of
+     pushing a 320 px screen sideways. */
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.badgeOk {
+  composes: badge;
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+  border-color: transparent;
+}
+
+.badgeWarn {
+  composes: badge;
+  background: var(--color-warning-surface);
+  color: var(--color-warning-text);
+  border-color: transparent;
+}
+
+.badgeDanger {
+  composes: badge;
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+  border-color: transparent;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.facts dt {
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  font-weight: 600;
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 560px) {
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.progressText {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.list {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* ---- Security check (Turnstile) ---- */
+
+.check {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-canvas);
+}
+
+.checkFrame {
+  min-height: 65px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.checkStatus {
+  font-weight: 600;
+}
+
+/* ---- Step-up dialog ---- */
+
+.dialogOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgb(34 23 32 / 40%);
+}
+
+.dialog {
+  position: fixed;
+  z-index: 51;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: calc(100% - 32px);
+  max-width: 460px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-5);
+  background: var(--color-surface);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-popover);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Seller workspace shell ---- */
+
+.shell {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  background: var(--color-canvas);
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--gutter);
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-surface);
+}
+
+.who {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--type-label-size);
+  overflow-wrap: anywhere;
+}
+
+.nav {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.navList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.navLink[aria-current="page"] {
+  background: #fff0ec;
+  color: #8f3326;
+  font-weight: 700;
+}
+
+.content {
+  min-width: 0;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--gutter) var(--space-8);
+  /* A shop name or a review note of 80 unbroken characters wraps instead of pushing a 320 px screen sideways. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.content :is(h1, h2, h3, p, li, dd, dt, span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.content:focus {
+  outline: none;
+}
+
+@media (min-width: 768px) {
+  .nav {
+    flex: 0 1 auto;
+  }
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}

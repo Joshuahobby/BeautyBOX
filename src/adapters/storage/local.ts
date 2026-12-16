@@ -1,7 +1,7 @@
 import "server-only";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { assertMediaKey, assertStagingKey, type MediaStorage } from "./types";
+import { assertMediaKey, assertStagingKey, type MediaStorage, type UploadScope } from "./types";
 
 // Development storage on the local disk under .local/media/<APP_ENV>/ (git-ignored), with
 // the same staging / private / public areas as hosted storage. Production configuration
@@ -25,10 +25,10 @@ export class LocalMediaStorage implements MediaStorage {
     return full;
   }
 
-  async uploadTarget(stagingKey: string): Promise<string> {
+  async uploadTarget(stagingKey: string, scope: UploadScope = "staff"): Promise<string> {
     assertMediaKey(stagingKey);
     const uploadId = stagingKey.slice("staging/".length);
-    return `${this.origin.replace(/\/$/, "")}/api/v1/staff/media/${uploadId}/content`;
+    return `${this.origin.replace(/\/$/, "")}/api/v1/${scope}/media/${uploadId}/content`;
   }
 
   async putStaging(key: string, bytes: Buffer): Promise<void> {

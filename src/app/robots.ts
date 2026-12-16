@@ -16,5 +16,5 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
     env.APP_ENV === "production" &&
     env.SITE_GATE === "off" &&
     (!host || host === appHost);
-  return { rules: open ? { userAgent: "*", allow: "/", disallow: ["/staff", "/api/"] } : { userAgent: "*", disallow: "/" } };
+  return { rules: open ? { userAgent: "*", allow: "/", disallow: ["/staff", "/vendor", "/api/"] } : { userAgent: "*", disallow: "/" } };
 }

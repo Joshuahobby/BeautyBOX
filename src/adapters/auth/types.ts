@@ -1,11 +1,16 @@
-// Staff identity provider contract. It only proves WHO is signed in and at which
-// assurance level; what they may do is decided from the server-owned staff table.
+// Verification proves identity and authentication methods. Persona membership
+// and authorization are resolved separately from server-owned records.
 
 export type VerifiedStaffClaims = {
   authUserId: string;
   aal: "aal1" | "aal2";
   sessionId: string | null;
+  readonly amrMethods: readonly string[];
+  readonly passwordVerifiedAt?: Date | null;
+  readonly totpVerifiedAt?: Date | null;
 };
+
+export type AuthInput = { cookies: CookieAccess; headers: Headers };
 
 export type CookieAccess = {
   getAll(): { name: string; value: string }[];
@@ -15,5 +20,5 @@ export type CookieAccess = {
 
 export interface StaffIdentityVerifier {
   readonly provider: "SUPABASE" | "TEST";
-  verify(input: { cookies: CookieAccess; headers: Headers }): Promise<VerifiedStaffClaims | null>;
+  verify(input: AuthInput): Promise<VerifiedStaffClaims | null>;
 }

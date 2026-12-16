@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import sharp, { type OutputInfo } from "sharp";
+import type { MediaUpload } from "@/generated/prisma/client";
 import { db, transaction } from "@/server/db";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { mediaStorage } from "@/adapters/registry";
@@ -10,6 +11,8 @@ import { staffMediaUrl } from "@/modules/catalog/media";
 import { audit } from "@/modules/audit/audit";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import type { VendorContext } from "@/modules/vendors/identity";
+import { rateLimit } from "@/server/http/rate-limit";
 import { productPhotoAccess } from "./publication";
 
 // Staff media uploads (contract createMediaUploadIntent / finalizeMedia; Security-and-
@@ -78,6 +81,10 @@ async function ownIntent(staff: StaffIdentity, uploadId: string) {
 /** Receives the raw bytes for an intent (local storage; hosted storage takes them at a signed URL). */
 export async function receiveUploadContent(staff: StaffIdentity, uploadId: string, contentType: string | null, bytes: Buffer): Promise<void> {
   const upload = await ownIntent(staff, uploadId);
+  await stageUploadBytes(upload, contentType, bytes);
+}
+
+async function stageUploadBytes(upload: UploadRow, contentType: string | null, bytes: Buffer): Promise<void> {
   if (upload.state !== "INTENT") throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished.");
   if (upload.expiresAt <= now()) throw new DomainError("ACTION_NOT_ALLOWED", "This upload expired. Start again.");
   if ((contentType ?? "").split(";")[0]!.trim().toLowerCase() !== upload.declaredMimeType) {
@@ -98,6 +105,9 @@ export type FinalizeResult = {
   height: number | null;
   rejectReason: string | null;
 };
+
+type UploadRow = MediaUpload;
+type FinalizeActor = { type: "STAFF" | "VENDOR"; id: string };
 
 const rejected = (reason: string): FinalizeResult => ({ storageKey: "", reviewState: "REJECTED", url: null, width: null, height: null, rejectReason: reason });
 
@@ -121,9 +131,20 @@ function finalView(upload: { state: string; storageKey: string | null; purpose: 
  */
 export async function finalizeUpload(staff: StaffIdentity, uploadId: string, alt: string, requestId: string | null): Promise<FinalizeResult> {
   const upload = await ownIntent(staff, uploadId);
+  return finalizeOwnedUpload(upload, upload.purpose === "PRODUCT_PHOTO" ? "products" : "evidence", alt, { type: "STAFF", id: staff.staffId }, requestId);
+}
+
+/** The shared decode-and-store path. The caller has already proved who owns the upload. */
+async function finalizeOwnedUpload(
+  upload: UploadRow,
+  folder: "products" | "evidence" | "branding",
+  alt: string,
+  actor: FinalizeActor,
+  requestId: string | null,
+): Promise<FinalizeResult> {
   if (upload.state !== "INTENT") return finalView(upload);
   const storage = mediaStorage();
-  const storageKey = `${upload.purpose === "PRODUCT_PHOTO" ? "products" : "evidence"}/${upload.id}.webp`;
+  const storageKey = `${folder}/${upload.id}.webp`;
   if (upload.storageKey && upload.storageKey !== storageKey)
     throw new DomainError("ACTION_NOT_ALLOWED", "This upload already has a different storage key.");
   const finishStored = async (stored: Buffer): Promise<FinalizeResult> => {
@@ -146,7 +167,11 @@ export async function finalizeUpload(staff: StaffIdentity, uploadId: string, alt
     await storage.deleteStaging(upload.stagingKey);
     if (updated.count !== 1) return finalView(await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } }));
     await db().$transaction((tx) =>
-      audit(tx, { actor: { type: "STAFF", id: staff.staffId }, entityType: "media_upload", entityId: upload.id, action: "MEDIA_FINALIZED", after: { storageKey, width, height }, requestId }),
+      // A shop's private branding path stays out of its audit trail; staff photo keys are staff's own.
+      audit(tx, {
+        actor, entityType: "media_upload", entityId: upload.id, action: "MEDIA_FINALIZED",
+        after: actor.type === "VENDOR" ? { width, height } : { storageKey, width, height }, requestId,
+      }),
     );
     return finalView(await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } }));
   };
@@ -236,4 +261,77 @@ export async function readProductMedia(key: string): Promise<{ bytes: Buffer; ap
   }
   const bytes = await storage.readPrivate(key);
   return bytes ? { bytes, approved: access === "PUBLIC" } : null;
+}
+
+// ---- Vendor shop branding (logo and banner) ------------------------------------------------
+// The same upload life cycle as staff media, scoped to the vendor's own shop. Derivatives are
+// re-encoded WebP under branding/<uploadId>.webp, stay private, and are attached to the shop
+// by upload id only (src/modules/vendors/onboarding.ts); a vendor never names a storage key.
+
+const BRANDING_MIMES: readonly UploadMime[] = ["image/jpeg", "image/png", "image/webp"];
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function ownBrandingIntent(ctx: VendorContext, uploadId: string) {
+  const upload = uuidPattern.test(uploadId) ? await db().mediaUpload.findUnique({ where: { id: uploadId } }) : null;
+  // Someone else's upload, a staff upload or another kind of upload is indistinguishable from a missing one.
+  if (!upload || upload.purpose !== "SHOP_BRANDING" || upload.sellerId !== ctx.sellerId || upload.createdByAuthUserId !== ctx.authUserId) throw notFound();
+  return upload;
+}
+
+export async function createVendorBrandingIntent(
+  ctx: VendorContext,
+  input: { purpose: "SHOP_BRANDING"; mimeType: UploadMime; sizeBytes: number },
+  key: string,
+  requestId: string | null,
+) {
+  if (input.purpose !== "SHOP_BRANDING" || !BRANDING_MIMES.includes(input.mimeType)) {
+    throw new DomainError("VALIDATION_ERROR", "Upload a JPEG, PNG or WebP image.", { fieldErrors: [{ field: "mimeType", message: "Not accepted." }] });
+  }
+  if (!Number.isInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > MAX_UPLOAD_BYTES) {
+    throw new DomainError("VALIDATION_ERROR", "Images must be 10 MB or smaller.", { fieldErrors: [{ field: "sizeBytes", message: "Too large." }] });
+  }
+  await rateLimit("vendorMediaUpload", ctx.sellerId);
+  const id = await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `vendor:${ctx.sellerId}:${ctx.authUserId}:media-intent`, key, requestHash: requestHash("createVendorBrandingIntent", input),
+    });
+    if (claim.kind === "REPLAY") return claim.resourceId;
+    const uploadId = randomUUID();
+    await tx.mediaUpload.create({
+      data: {
+        id: uploadId, purpose: "SHOP_BRANDING", declaredMimeType: input.mimeType, declaredBytes: input.sizeBytes,
+        stagingKey: `staging/${uploadId}`, createdByAuthUserId: ctx.authUserId, sellerId: ctx.sellerId,
+        expiresAt: addSeconds(now(), INTENT_TTL_SECONDS),
+      },
+    });
+    await audit(tx, {
+      actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "media_upload", entityId: uploadId, action: "VENDOR_BRANDING_INTENT",
+      after: { mimeType: input.mimeType, sizeBytes: input.sizeBytes }, requestId,
+    });
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "media_upload", resourceId: uploadId, responseStatus: 200 });
+    return uploadId;
+  });
+  const upload = await db().mediaUpload.findUniqueOrThrow({ where: { id } });
+  if (upload.state !== "INTENT" || upload.expiresAt <= now()) {
+    throw new DomainError("ACTION_NOT_ALLOWED", "This upload is already finished or has expired. Start a new upload.");
+  }
+  return { uploadId: upload.id, uploadUrl: await mediaStorage().uploadTarget(upload.stagingKey, "vendor"), expiresAt: upload.expiresAt.toISOString() };
+}
+
+/** Local storage only: hosted storage takes the bytes at the signed URL. */
+export async function receiveVendorBrandingContent(ctx: VendorContext, uploadId: string, contentType: string | null, bytes: Buffer): Promise<void> {
+  await stageUploadBytes(await ownBrandingIntent(ctx, uploadId), contentType, bytes);
+}
+
+export async function finalizeVendorBranding(ctx: VendorContext, uploadId: string, alt: string, requestId: string | null) {
+  const upload = await ownBrandingIntent(ctx, uploadId);
+  await finalizeOwnedUpload(upload, "branding", alt, { type: "VENDOR", id: ctx.membershipId }, requestId);
+  const done = await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } });
+  return {
+    uploadId: done.id,
+    state: done.state === "FINALIZED" ? ("FINALIZED" as const) : ("REJECTED" as const),
+    width: done.state === "FINALIZED" ? done.width : null,
+    height: done.state === "FINALIZED" ? done.height : null,
+    rejectReason: done.state === "REJECTED" ? (done.rejectReason ?? "This file was rejected.") : null,
+  };
 }

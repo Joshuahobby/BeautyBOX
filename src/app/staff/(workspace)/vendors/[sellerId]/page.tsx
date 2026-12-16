@@ -1,0 +1,207 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ActionDialog } from "@/components/staff/ActionDialog";
+import { VendorCommercialDialog, VendorKycDocuments } from "@/components/staff/VendorDetailClient";
+import { Notice } from "@/components/ui/Notice";
+import { ENTITY_TYPE_LABEL, missingLabel, PAYOUT_METHOD_LABEL, percentFromBasisPoints, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
+import { approvalDocuments } from "@/lib/vendor-review";
+import { describeHours } from "@/lib/weekly-hours";
+import { formatKigaliDateTime } from "@/messages";
+import { DomainError } from "@/modules/shared/errors";
+import { can } from "@/modules/staff/capabilities";
+import { getStaffVendorDetail } from "@/modules/staff/vendors";
+import { staffPageAccess } from "@/server/staff-page";
+import styles from "@/components/staff/Vendors.module.css";
+
+export const dynamic = "force-dynamic";
+
+const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
+
+export default async function VendorDetailPage({ params }: { params: Promise<{ sellerId: string }> }) {
+  const access = await staffPageAccess("vendors.read");
+  if (access.kind === "NONE") return null;
+  if (access.kind === "FORBIDDEN") return <Notice tone="warning" title="Your role does not include seller shops." />;
+  const { sellerId } = await params;
+  const detail = await getStaffVendorDetail(access.staff, sellerId).catch((cause: unknown) => {
+    if (cause instanceof DomainError && cause.code === "NOT_FOUND") notFound();
+    throw cause;
+  });
+  const role = access.staff.role;
+  const canApprove = can(role, "vendors.approve");
+  const canConfigure = can(role, "vendors.configureCommercial");
+  const canResetMfa = can(role, "staff.manage");
+  const gaps = detail.readiness.missing.map(missingLabel);
+  const approveWarnings = [
+    gaps.length ? `Still missing: ${gaps.join(", ")}.` : "",
+    detail.holderNameMismatch ? "The name on the documents and the name on the payout account are different." : "",
+  ].filter(Boolean);
+  const decision = (value: "APPROVE" | "REJECT" | "SUSPEND" | "RESUME") => ({
+    endpoint: `/staff/vendors/${detail.sellerId}/decision`,
+    staticBody: { expectedVersion: detail.version, decision: value },
+  });
+
+  return (
+    <div className={styles.workspace}>
+      <Link href="/staff/vendors" className={styles.back}>
+        Back to seller shops
+      </Link>
+      <div className={styles.titleRow}>
+        <h1 className="page-title">{detail.shopName}</h1>
+        <span className={BADGE[SELLER_STATUS_TONE[detail.status] ?? "plain"]}>{SELLER_STATUS_LABEL[detail.status] ?? detail.status}</span>
+        {detail.isPaused ? <span className={styles.badgeWarn}>Orders paused</span> : null}
+        {detail.payoutHoldActive ? <span className={styles.badgeWarn}>Payout hold active</span> : null}
+      </div>
+
+      {detail.reviewNote && (detail.status === "REJECTED" || detail.status === "SUSPENDED") ? (
+        <Notice tone="warning" title="Last note sent to the seller">
+          <p>{detail.reviewNote}</p>
+        </Notice>
+      ) : null}
+      {detail.payoutHoldActive ? (
+        <Notice tone="warning" title="Payouts to this seller are on hold">
+          <p>No payout is released until the hold is lifted. A two-step verification reset places this hold.</p>
+        </Notice>
+      ) : null}
+      {detail.pauseReason ? (
+        <Notice tone="warning" title="Why orders are paused">
+          <p>{detail.pauseReason}</p>
+        </Notice>
+      ) : null}
+
+      <section className={styles.panel} aria-labelledby="vendor-summary">
+        <h2 id="vendor-summary">Shop</h2>
+        <dl className={styles.facts}>
+          <div><dt>Shop web link</dt><dd>{detail.slug ?? "Not chosen yet"}</dd></div>
+          <div><dt>Type of seller</dt><dd>{detail.entityType ? ENTITY_TYPE_LABEL[detail.entityType] : "Not chosen yet"}</dd></div>
+          <div><dt>Area</dt><dd>{detail.neighborhood ?? "Not chosen yet"}</dd></div>
+          <div><dt>Contact email</dt><dd>{detail.contactEmail ?? "None"}</dd></div>
+          <div><dt>Contact phone</dt><dd>{detail.contactPhoneMasked ?? "Not set"}</dd></div>
+          <div><dt>Business TIN</dt><dd>{detail.businessTinMasked ?? "Not set"}</dd></div>
+          <div><dt>Dispatch location</dt><dd>{detail.dispatch ? `${detail.dispatch.label}, ${detail.dispatch.addressText}` : "Not set"}</dd></div>
+          <div><dt>Opening hours</dt><dd>{detail.dispatch?.hours ? describeHours(detail.dispatch.hours) : "Not set"}</dd></div>
+          <div><dt>Payout</dt><dd>{detail.payout ? `${PAYOUT_METHOD_LABEL[detail.payout.method] ?? "Payout"} to ${detail.payout.destinationMasked}, ${detail.payout.accountHolderName}` : "Not set"}</dd></div>
+          <div>
+            <dt>Seller agreement</dt>
+            <dd>{detail.agreement ? `Version ${detail.agreement.version}, accepted ${formatKigaliDateTime(detail.agreement.acceptedAt)}` : "Not accepted"}</dd>
+          </div>
+          <div><dt>Application sent</dt><dd>{detail.lastSubmittedAt ? formatKigaliDateTime(detail.lastSubmittedAt) : "Not sent yet"}</dd></div>
+          <div><dt>Commission</dt><dd>{detail.commissionBpsOverride === null ? "Standard rate" : `${percentFromBasisPoints(detail.commissionBpsOverride)} for this shop`}</dd></div>
+          <div><dt>New products</dt><dd>{detail.trustedAutoPublish ? "Go live without a review" : "Reviewed by BeautyBOX first"}</dd></div>
+        </dl>
+        {detail.bio ? <p>{detail.bio}</p> : null}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="vendor-names">
+        <h2 id="vendor-names">Names to compare</h2>
+        {detail.holderNameMismatch ? (
+          <Notice tone="warning" title="These two names are different" role="status">
+            <p>Check the documents before approving. A payout to an account in another name can be delayed or go to the wrong person.</p>
+          </Notice>
+        ) : null}
+        <dl className={styles.facts}>
+          <div><dt>Name on ID or RDB certificate</dt><dd>{detail.kycHolderName ?? "Not set"}</dd></div>
+          <div><dt>Name on the payout account</dt><dd>{detail.payout?.accountHolderName ?? "Not set"}</dd></div>
+        </dl>
+      </section>
+
+      <section className={styles.panel} aria-labelledby="vendor-readiness">
+        <h2 id="vendor-readiness">Ready to approve?</h2>
+        {gaps.length === 0 ? (
+          <p>Everything an approval needs is in place.</p>
+        ) : (
+          <>
+            <p>Still missing:</p>
+            <ul>
+              {gaps.map((label) => (
+                <li key={label}>{label}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+
+      {detail.canViewKyc ? (
+        <section className={styles.panel} aria-labelledby="vendor-documents">
+          <h2 id="vendor-documents">Identity and business documents</h2>
+          <VendorKycDocuments sellerId={detail.sellerId} documents={detail.kycDocuments} />
+        </section>
+      ) : (
+        <section className={styles.panel} aria-labelledby="vendor-documents">
+          <h2 id="vendor-documents">Identity and business documents</h2>
+          <p>Your role cannot open identity documents.</p>
+        </section>
+      )}
+
+      <section className={styles.panel} aria-labelledby="vendor-actions">
+        <h2 id="vendor-actions">Decisions</h2>
+        <div className={styles.actions}>
+          {canApprove && detail.status === "PENDING_APPROVAL" ? (
+            <>
+              <ActionDialog
+                triggerLabel="Approve shop"
+                triggerVariant="primary"
+                title={`Approve ${detail.shopName}`}
+                summary={["The seller is told by email and can start adding products."]}
+                warning={approveWarnings.join(" ") || undefined}
+                endpoint={`/staff/vendors/${detail.sellerId}/decision`}
+                staticBody={{ expectedVersion: detail.version, decision: "APPROVE", documents: approvalDocuments(detail.kycDocuments) }}
+                fields={[{ name: "reason", label: "Reason", kind: "textarea" }]}
+                confirmLabel="Approve shop"
+              />
+              <ActionDialog
+                triggerLabel="Send back for changes"
+                title={`Send ${detail.shopName} back`}
+                summary={["The seller sees your reason and can fix the application and send it again. Say what to fix."]}
+                {...decision("REJECT")}
+                fields={[{ name: "reason", label: "What the seller should change", kind: "textarea" }]}
+                confirmLabel="Send back"
+              />
+            </>
+          ) : null}
+          {canApprove && detail.status === "APPROVED" ? (
+            <ActionDialog
+              triggerLabel="Pause shop"
+              title={`Pause ${detail.shopName}`}
+              summary={["The shop and its products are hidden from customers until you resume it."]}
+              {...decision("SUSPEND")}
+              fields={[{ name: "reason", label: "Reason", kind: "textarea" }]}
+              confirmLabel="Pause shop"
+            />
+          ) : null}
+          {canApprove && detail.status === "SUSPENDED" ? (
+            <ActionDialog
+              triggerLabel="Resume shop"
+              triggerVariant="primary"
+              title={`Resume ${detail.shopName}`}
+              summary={["The shop and its approved products become visible to customers again."]}
+              {...decision("RESUME")}
+              fields={[{ name: "reason", label: "Reason", kind: "textarea" }]}
+              confirmLabel="Resume shop"
+            />
+          ) : null}
+          {canConfigure ? (
+            <VendorCommercialDialog
+              sellerId={detail.sellerId}
+              version={detail.version}
+              commissionBpsOverride={detail.commissionBpsOverride}
+              trustedAutoPublish={detail.trustedAutoPublish}
+            />
+          ) : null}
+          {canResetMfa ? (
+            <ActionDialog
+              triggerLabel="Reset two-step verification"
+              title={`Reset two-step verification for ${detail.shopName}`}
+              summary={["The seller must set up two-step verification again before using the seller workspace."]}
+              warning="Only do this after you have confirmed the seller's identity another way."
+              endpoint={`/staff/vendors/${detail.sellerId}/mfa-reset`}
+              fields={[{ name: "reason", label: "Reason", kind: "textarea" }]}
+              confirmLabel="Reset verification"
+            />
+          ) : null}
+        </div>
+        {!canApprove && !canConfigure && !canResetMfa ? <p>Your role can view this shop but not change it.</p> : null}
+        {canApprove && !["PENDING_APPROVAL", "APPROVED", "SUSPENDED"].includes(detail.status) ? <p>No decision is available while the seller is {detail.status === "DRAFT" ? "still preparing the application" : "making changes"}.</p> : null}
+      </section>
+    </div>
+  );
+}

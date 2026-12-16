@@ -6,6 +6,7 @@ import { accessCookieValue, hashAccessCode, SITE_ACCESS_COOKIE } from "@/server/
 import { exportLaunchList, findInLaunchList, joinLaunchList, launchContactHash, purgeLaunchList, removeFromLaunchList, removeLaunchSignups } from "@/modules/launch/launch-list";
 import { runHousekeeping } from "@/modules/ops/housekeeping";
 import { isDomainError } from "@/modules/shared/errors";
+import { rateLimit } from "@/server/http/rate-limit";
 import { POST as postLaunchList } from "@/app/api/v1/launch-list/route";
 import { POST as postSiteAccess } from "@/app/api/v1/site-access/route";
 import { proxy } from "@/proxy";
@@ -165,6 +166,22 @@ describe("launch list", () => {
     expect((await exportLaunchList()).map((r) => r.email)).toEqual(["new@example.test"]);
     expect(await buckets()).toBe(0);
     expect(await purgeLaunchList(365)).toBe(0);
+  });
+
+  it("purges 10-minute counters while keeping active longer-window vendor counters until their own window ends", async () => {
+    startFreshRateLimitWindow(3600);
+    await joinLaunchList({ email: "short@example.test", consent: true }, ctx("203.0.113.40"));
+    await rateLimit("vendorStepUpVerify", "vendor-keep-window");
+    const buckets = async () => (await db().$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM commerce.rate_limit_buckets`)[0]!.n;
+    expect(await buckets()).toBe(2);
+
+    advanceSeconds(11 * 60);
+    expect(await runHousekeeping()).toMatchObject({ rateLimitBucketsDeleted: 1 });
+    expect(await buckets()).toBe(1);
+
+    advanceSeconds(50 * 60);
+    expect(await runHousekeeping()).toMatchObject({ rateLimitBucketsDeleted: 1 });
+    expect(await buckets()).toBe(0);
   });
 
   it("the sign-up endpoint accepts the shop's and the main domain's origin only, and answers the same for a repeat", async () => {

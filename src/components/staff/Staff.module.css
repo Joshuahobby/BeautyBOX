@@ -1,5 +1,5 @@
 .shell {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
   background: var(--color-canvas);
@@ -182,7 +182,7 @@
 .checkTarget input { width: 18px; height: 18px; }
 
 .authPage {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: var(--space-5) var(--gutter);
@@ -405,16 +405,6 @@
   display: none;
 }
 @media (max-width: 767px) {
-  .tableRegion::before {
-    content: "Swipe sideways to see all columns";
-    display: block;
-    position: sticky;
-    left: 0;
-    width: fit-content;
-    padding: 10px 12px;
-    color: #555b69;
-    font-size: 0.875rem;
-  }
   .tableRegion .table {
     min-width: 680px;
     overflow-wrap: normal;
@@ -509,7 +499,7 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
     display: block;
     position: sticky;
     top: 0;
-    max-height: 100vh;
+    max-height: 100dvh;
     overflow-y: auto;
     padding-bottom: var(--space-5);
   }
@@ -621,7 +611,7 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
 .ticketList { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .ticket { display: grid; gap: 8px; padding: 12px 14px; border-top: 3px dotted var(--color-rule); border-radius: 8px; background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 0 var(--color-rule); }
 .ticketTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
-.ticketRefLink { min-height: 28px; display: inline-flex; align-items: center; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.01em; color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
+.ticketRefLink { min-height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.01em; color: var(--color-text); text-decoration: underline; text-underline-offset: 3px; }
 .ticketChip { padding: 1px 8px; border-radius: 999px; background: #f5ece6; color: var(--color-muted); font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
 .ticketHot { background: #ffe1d6; color: #8f3326; }
 .ticketDone { background: var(--color-success-surface); color: var(--color-success-text); }
@@ -809,7 +799,7 @@ a.kpi:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2p
 }
 .bulkBar .filterField:only-of-type { flex: 1 1 260px; }
 
-.compactBtn { min-height: 38px; padding: 0 11px; font-size: 0.8125rem; white-space: nowrap; }
+.compactBtn { min-height: 44px; min-width: 44px; padding: 0 11px; font-size: 0.8125rem; white-space: nowrap; }
 .rowActions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 148px; }
 .offerTable .productCell { min-width: 180px; }
 .campaignLink { font-weight: 600; color: var(--color-text); text-underline-offset: 3px; }
@@ -876,7 +866,8 @@ a.kpi:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2p
 
 .presetRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
 .presetButton {
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -911,7 +902,8 @@ a.kpi:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2p
 .pickerLegend { padding: 0 6px; font-weight: 700; font-size: 0.9375rem; }
 .selectedChips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .selectedChip {
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   display: inline-flex;
   align-items: center;
   gap: 6px;

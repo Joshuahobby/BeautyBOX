@@ -3,6 +3,7 @@ import { mobileFlags, type MobileFlags } from "@/pwa/config";
 import { Prisma } from "@/generated/prisma/client";
 import { db, transaction, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
+import { logEvent } from "@/server/log";
 import { DomainError } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import {
@@ -11,6 +12,7 @@ import {
   requestHash,
 } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
+import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publication";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import {
@@ -71,9 +73,13 @@ export type SettingsView = MobileFlags & {
   nezaProfile: string | null;
   nezaCurrency: string | null;
   nezaAllowanceMicros: number | null;
+  // CC-49 (Phase 2 M1): vendor sign-up and the marketplace. Both are off until staff switch them on.
+  vendorSignupEnabled: boolean;
+  marketplaceEnabled: boolean;
 };
 
 type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros";
+type VendorField = "vendorSignupEnabled" | "marketplaceEnabled";
 
 export type SettingsInput = Omit<
   SettingsView,
@@ -83,8 +89,9 @@ export type SettingsInput = Omit<
   | "coverageGeoJson"
   | "notificationsEnabled"
   | NezaField
+  | VendorField
   | keyof MobileFlags
-> & Partial<MobileFlags> & Partial<Pick<SettingsView, NezaField>> & {
+> & Partial<MobileFlags> & Partial<Pick<SettingsView, NezaField | VendorField>> & {
   version?: number;
   /** CC-24: left out, the current value is kept. */
   notificationsEnabled?: boolean;
@@ -220,6 +227,8 @@ export function settingsView(ctx: OperatingContext): SettingsView {
     nezaCurrency: ctx.settings.nezaCurrency,
     nezaAllowanceMicros:
       ctx.settings.nezaAllowanceMicros === null ? null : Number(ctx.settings.nezaAllowanceMicros),
+    vendorSignupEnabled: ctx.settings.vendorSignupEnabled,
+    marketplaceEnabled: ctx.settings.marketplaceEnabled,
   };
 }
 
@@ -277,6 +286,8 @@ export async function getSettings(staff: StaffIdentity): Promise<SettingsView> {
     throw new DomainError("FORBIDDEN", "Your role cannot view settings.");
   return settingsView(await operatingContext());
 }
+
+const SYNC_NOW_LIMIT = 50;
 
 const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -356,6 +367,9 @@ export async function updateSettings(
       { fieldErrors },
     );
 
+  // Photos whose public copy must be re-checked because the marketplace switch moved. Filled in the
+  // transaction; applied right after it commits.
+  let syncNow: string[] = [];
   await transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
       scope: `staff:${staff.staffId}:settings`,
@@ -492,6 +506,9 @@ export async function updateSettings(
         nezaCurrency: neza.nezaCurrency,
         nezaAllowanceMicros:
           neza.nezaAllowanceMicros === null ? null : BigInt(neza.nezaAllowanceMicros),
+        // CC-49: an older editor that leaves these out never overwrites them.
+        vendorSignupEnabled: s.vendorSignupEnabled ?? ctx.settings.vendorSignupEnabled,
+        marketplaceEnabled: s.marketplaceEnabled ?? ctx.settings.marketplaceEnabled,
         dataOrigin: "VERIFIED",
         reason,
         createdByStaffId: staff.staffId,
@@ -526,12 +543,26 @@ export async function updateSettings(
       reason,
       requestId,
     });
+    // M0 hand-off: the marketplace switch changes which third-party products shoppers can see, so every
+    // approved third-party photo is re-checked against the new setting in the same transaction.
+    if (next.marketplaceEnabled !== ctx.settings.marketplaceEnabled) {
+      const photos = await tx.productMedia.findMany({
+        where: { reviewState: "APPROVED", product: { seller: { type: "THIRD_PARTY" }, publishState: { not: "ARCHIVED" } } },
+        select: { id: true, storageKey: true },
+        orderBy: { id: "asc" },
+      });
+      for (const photo of photos) await enqueuePublicSync(tx, photo.id, photo.storageKey);
+      syncNow = photos.slice(0, SYNC_NOW_LIMIT).map((photo) => photo.storageKey);
+    }
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "settings_version",
       resourceId: next.id,
       responseStatus: 200,
     });
   });
+  // Best effort, like every other public-copy change: the durable jobs finish whatever this does not.
+  // A large catalogue is left to the jobs rather than held up in this request.
+  await syncPublicCopiesNow(syncNow).catch(() => logEvent("warn", "settings_public_sync_failed", {}));
   return settingsView(await operatingContext(db()));
 }
 

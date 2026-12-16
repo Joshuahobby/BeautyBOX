@@ -112,7 +112,13 @@ const schema = z
     GOOGLE_PLACES_API_KEY: unsetIfEmpty(z.string()),
     NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY: unsetIfEmpty(z.string()),
     GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: bool.default(false),
-    // Staff identity (I08): Supabase Auth with TOTP MFA; "test" exists only for automated tests.
+    TURNSTILE_PROVIDER: z.enum(["fake", "cloudflare"]).default("fake"),
+    PDF_FLATTENER_PROVIDER: z.enum(["fake", "http"]).default("fake"),
+    PDF_FLATTENER_URL: unsetIfEmpty(z.url({ protocol: /^https$/ })),
+    PDF_FLATTENER_SECRET: unsetIfEmpty(z.string().trim()),
+    TURNSTILE_SECRET_KEY: unsetIfEmpty(z.string().trim()),
+    NEXT_PUBLIC_TURNSTILE_SITE_KEY: unsetIfEmpty(z.string().trim()),
+    // Staff and vendor identity. The test provider exists only for automated tests.
     STAFF_AUTH_PROVIDER: z
       .enum(["disabled", "supabase", "test"])
       .default("disabled"),
@@ -122,6 +128,8 @@ const schema = z
     // Product photos and private evidence: local files for development, Supabase Storage
     // otherwise (DR-041). Bucket names default to the ones created in the dev project.
     MEDIA_STORAGE: z.enum(["local", "supabase"]).default("local"),
+    SUPABASE_KYC_QUARANTINE_BUCKET: z.string().regex(/^[a-z0-9-]{3,63}$/).default("kyc-quarantine"),
+    SUPABASE_KYC_REVIEWED_BUCKET: z.string().regex(/^[a-z0-9-]{3,63}$/).default("kyc-reviewed"),
     // Optional public base for product photos, e.g. a CDN in front of the public bucket.
     NEXT_PUBLIC_MEDIA_BASE_URL: z.preprocess(
       (v) => (v === "" ? undefined : v),
@@ -155,6 +163,9 @@ const schema = z
           "comma-separated lower-case host names",
         ),
     ),
+    // A synthetic Seller Agreement for automated tests only; the real text is published in code
+    // (src/modules/vendors/agreement.ts) once the founder and counsel approve it.
+    SELLER_AGREEMENT_TEST_FILE: unsetIfEmpty(z.string()),
     // Launch e-mail list (DR-045): closed until the founder opens it; the privacy contact is required then.
     LAUNCH_LIST: z.enum(["closed", "open"]).default("closed"),
     LAUNCH_LIST_CONTACT_EMAIL: unsetIfEmpty(z.email()),
@@ -210,6 +221,24 @@ const schema = z
         "NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY",
         "use a separate browser-restricted Embed key, not the server Routes key",
       );
+    }
+    if (env.PDF_FLATTENER_PROVIDER === "http") {
+      for (const key of ["PDF_FLATTENER_URL", "PDF_FLATTENER_SECRET"] as const) {
+        if (!env[key]) problem(key, "required when PDF_FLATTENER_PROVIDER=http");
+      }
+    }
+    const mediaBuckets = [env.SUPABASE_PRIVATE_MEDIA_BUCKET, env.SUPABASE_PUBLIC_MEDIA_BUCKET];
+    for (const key of ["SUPABASE_KYC_QUARANTINE_BUCKET", "SUPABASE_KYC_REVIEWED_BUCKET"] as const) {
+      if (mediaBuckets.includes(env[key])) problem(key, "KYC requires separate private buckets");
+      mediaBuckets.push(env[key]);
+    }
+    if (env.TURNSTILE_PROVIDER === "cloudflare") {
+      for (const key of ["TURNSTILE_SECRET_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY"] as const) {
+        if (!env[key]) problem(key, "required when TURNSTILE_PROVIDER=cloudflare");
+      }
+    }
+    if (env.SELLER_AGREEMENT_TEST_FILE && env.APP_ENV !== "test") {
+      problem("SELLER_AGREEMENT_TEST_FILE", "a synthetic agreement is only allowed when APP_ENV=test");
     }
     if (env.STAFF_AUTH_PROVIDER === "test" && env.APP_ENV !== "test") {
       problem(

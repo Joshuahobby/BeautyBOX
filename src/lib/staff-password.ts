@@ -40,3 +40,49 @@ export const LINK_PROBLEM_TEXT: Record<LinkProblem, string> = {
   otherBrowser: "Open the reset link in the same browser you used to request it, or request a new link here.",
   missing: "This page opens from the link in a password reset email.",
 };
+
+export const POST_RESET_SIGN_IN_PATH = "/staff/sign-in?reset=1";
+export const PASSWORD_RESET_NOTICE = "Password changed. Sign in with your new password.";
+
+export function hasPasswordResetNotice(search: string): boolean {
+  return new URLSearchParams(search).get("reset") === "1";
+}
+
+type ResetAuthClient = {
+  updateUser: (attrs: { password: string }) => Promise<{ error: { code?: string; reasons?: string[] } | null }>;
+  signOut: (opts: { scope: "others" | "local" }) => Promise<unknown>;
+};
+
+const RESET_UNAVAILABLE = "Password reset is unavailable right now. Try again shortly, or ask the BeautyBOX administrator.";
+
+/**
+ * Updates the staff password, revokes other sessions and signs out the recovery session
+ * locally so the user lands back on /staff/sign-in for fresh password + TOTP sign-in.
+ * A caller that is not the staff page (the seller page) supplies its own "who to contact" wording.
+ */
+export async function completeStaffPasswordReset(
+  auth: ResetAuthClient,
+  password: string,
+  options: { unavailableMessage?: string } = {},
+): Promise<{ ok: true; redirectTo: string } | { ok: false; message: string }> {
+  const { error: updateError } = await auth.updateUser({ password });
+  if (updateError) {
+    const reasons = updateError.reasons;
+    return {
+      ok: false,
+      message:
+        updateError.code === "same_password"
+          ? "That is already your password. Choose a new one."
+          : updateError.code === "weak_password"
+            ? `Choose a stronger password${reasons?.length ? ` (${reasons.join(", ")})` : ""}.`
+            : updateError.code === "insufficient_aal"
+              ? "Two-step verification is needed first. Reload this page and enter your authenticator code."
+              : (options.unavailableMessage ?? RESET_UNAVAILABLE),
+    };
+  }
+  // Supabase ends other sessions on a password change; repeating others + ending local
+  // ensures the recovery session cannot linger before fresh password + TOTP sign-in.
+  await auth.signOut({ scope: "others" });
+  await auth.signOut({ scope: "local" });
+  return { ok: true, redirectTo: POST_RESET_SIGN_IN_PATH };
+}
