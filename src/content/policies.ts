@@ -14,6 +14,11 @@ type Policy = {
   sections: { heading: string; paragraphs: string[]; language?: "en" | "fr" }[];
 };
 
+/** The policy for a /help/<topic> segment; inherited names such as "constructor" are not topics. */
+export function policyFor(topic: string): Policy | null {
+  return Object.hasOwn(POLICIES, topic) ? POLICIES[topic as PolicyTopic] : null;
+}
+
 export const POLICIES: Record<PolicyTopic, Policy> = {
   "delivery-returns": {
     title: "Delivery & returns",

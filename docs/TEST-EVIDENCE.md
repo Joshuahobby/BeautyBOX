@@ -1,5 +1,22 @@
 # Test evidence
 
+## Missing products and help topics answer 404 — 17 December 2026
+
+Source: branch `fix/missing-item-404`, stacked on `design/shopper-404` at `14258fe` (PR #100), which is on `04e7f70` (`origin/main`). The runs used the same files as the commit that adds this entry. Nothing was deployed. They ran locally on Windows with Node 22.23.1 and Next.js 16.4.6, in the same temporary copy and test profile as the 404 page entry below (PostgreSQL at `127.0.0.1:55476`, synthetic data, fake providers). Before the runs, all tracked source, test and configuration files matched the checkout byte for byte. The copy leaves out only documentation, `promo/` and the CI workflow.
+
+What changes (DR-159): `src/proxy.ts` asks `src/server/missing-page.ts` about page loads of `/products/<slug>` and `/help/<topic>`. A known miss is rewritten to the 404 page, with the request's CSP nonce. `isPublicProductSlug` shares the product page's visibility query. `policyFor` replaces direct `POLICIES[topic]` lookups, so an inherited name such as `/help/constructor` is no longer treated as a topic.
+
+**Checks.**
+
+- `npm run verify`: passed, 924 of 924 unit tests, including the new `missing-page.test.ts` (6 tests) and the existing `proxy-csp.test.ts`. A first run, made while a production build was running, hit the known 5-second timeout in `adapter-isolation.test.ts`. That file then passed on its own, and the full run above passed on a quiet machine.
+- `npx playwright test` (production build): 211 passed, 13 skipped, 1 failed. The failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)). All eight `not-found.spec.ts` tests passed, including three new ones:
+  - `/products/no-such-product` and `/help/no-such-topic` return 404 with the "Page not found | BeautyBOX" title and one `main`, and leaving through Shop products logs no page error. Before this change, leaving logged React error #419 twice.
+  - A router navigation to a missing product still shows the not-found page and Back to home.
+  - Without JavaScript, `/products/no-such-product` returns 404 and shows the page instead of the loading screen.
+- `npm run test:integration`: 552 passed, 8 skipped in 47 files, with 2 files skipped.
+
+Not run: any hosted check, and no timing of the extra product lookup. A page load of a product now makes one more settings read and one indexed slug query; router prefetches make none.
+
 ## BeautyBOX 404 page — 16 December 2026
 
 Source: `bdd86bc` on `design/shopper-404`, on top of `04e7f70` (`main`, 0 commits behind `origin/main`); the runs used the same files before they were committed. Nothing was deployed. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6. They used a copy of the checkout in a temporary folder, with the `playwright.config.ts` test profile (`APP_ENV=test`, fake payments) and PostgreSQL at `127.0.0.1:55476` with synthetic data. The copy meant that a production build could not read the checkout's production environment file. Before the browser runs, the 14 changed and new source files had the same hashes in the checkout and in the copy.

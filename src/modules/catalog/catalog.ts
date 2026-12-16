@@ -252,15 +252,28 @@ export async function listProducts(query: ProductQuery): Promise<{
   };
 }
 
+async function visibleProductId(
+  slug: string,
+  scope: CatalogScope,
+): Promise<string | null> {
+  const found = await db().$queryRaw<{ id: string }[]>`
+    SELECT p.id FROM commerce.products p WHERE p.slug = ${slug} AND ${visibleProductCondition("p", scope)}`;
+  return found[0]?.id ?? null;
+}
+
 export async function getProductBySlug(
   slug: string,
 ): Promise<PublicProduct | null> {
   const scope = await stockScope();
-  const found = await db().$queryRaw<{ id: string }[]>`
-    SELECT p.id FROM commerce.products p WHERE p.slug = ${slug} AND ${visibleProductCondition("p", scope)}`;
-  if (found.length === 0) return null; // drafts/archived are not reachable by direct URL (CAT-01)
-  const [product] = await loadProducts([found[0]!.id], scope);
+  const id = await visibleProductId(slug, scope);
+  if (!id) return null; // drafts/archived are not reachable by direct URL (CAT-01)
+  const [product] = await loadProducts([id], scope);
   return product ?? null;
+}
+
+/** Whether /products/<slug> would show a product, with the same visibility as getProductBySlug. */
+export async function isPublicProductSlug(slug: string): Promise<boolean> {
+  return (await visibleProductId(slug, await stockScope())) !== null;
 }
 
 async function availabilityByVariant(
