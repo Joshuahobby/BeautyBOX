@@ -1,5 +1,42 @@
 # Test evidence
 
+## Phase 2 Milestone 2a: order slices and forward job types — 16 December 2026
+
+Source: `dd1fcf507e5bb05bec77458a2345eb56e7e37cb7` on `t3/phase2-m2`, cut from `origin/main` at `52be72f` (0 commits behind when this ran). The runs on the branch used that commit plus the uncommitted documentation changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1, against PostgreSQL 16 at `127.0.0.1:55346`, with synthetic data and simulated providers. No integration run overlapped a browser run.
+
+What M2a changes (DR-155 to DR-158): migration `20261216000000_phase2_m2a_vendor_orders`, first-party Vendor Order slices written by checkout and kept in step with the order, `primary_seller_id` on every new order, and deferring handlers for four job types. No page, copy or API change.
+
+**DR-037 compatibility of the live build `52be72f` with the M2a schema.** Earlier on 16 December 2026, both `beautyboxmarket.com` and `staging.beautyboxmarket.com` answered `X-Beautybox-Revision: 52be72f074043670c3b0112904727d66c3652451`, as reported to this work; this work did not call the live site itself. A scratch worktree of `52be72f`, outside the repository folder, had its own `npm ci` and generated Prisma Client and this branch's `.env.test`. Before the runs, `beautybox_test` recorded 21 of 21 migrations finished, and every checksum matched this branch's migration files, including the M2a file; it still recorded 21 of 21 afterwards. The scratch worktree was removed after the runs.
+
+| Command (in the `52be72f` worktree) | Exit | Result |
+| --- | --- | --- |
+| `npm run test:integration` | 0 | 518 passed, 8 skipped, 0 failed; 44 files passed, 2 skipped (482 s) |
+| `npx playwright test tests/e2e/purchase.spec.ts tests/e2e/shopper-pwa.spec.ts` | 1 | 21 passed, 1 failed (7 of 7 checkout, 14 of 15 shopper app), 3.2 min |
+
+The integration result is the same as the M1 build on its own schema (518 passed, 8 skipped at `41a9cc4`), so no live-build test depends on anything M2a changes. The one browser failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)): it waited 30 seconds for the service worker's script address to contain `?candidate` and still read `/shop-worker.js`. That test checks a service-worker update in the browser and writes no order, so it is not a compatibility risk; it also failed on Windows on the M1 build's own schema, and passed on Linux in CI.
+
+**Demo orders seed.** M2a's migration was applied to the local development database `beautybox_dev` with `npx prisma migrate deploy` (the script refuses any target that is not loopback `beautybox_dev` with `APP_ENV=local`; no value from `.env.local` was printed). `npx tsx --conditions=react-server --env-file=.env.local scripts/seed-demo-orders.ts` printed "Created 8 synthetic preview orders." All 8 orders, `BB-DEMX-PRV2` to `BB-DEMX-PRV9`, have exactly one current `FIRST_PARTY` slice `<reference>-R1-1` with the order's product total and one line: the 6 unpaid orders' slices are `AWAITING_PAYMENT` and the 2 cancelled orders' slices are `CANCELLED_BEFORE_PICKUP`. No order is without a slice, and no order has an empty `primary_seller_id` (the seed does not set it; the trigger filled it). A second run printed "Created 0 synthetic preview orders."
+
+**This branch.**
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 918/918 unit tests in 74 files |
+| `npm run build` | 0 | Production build, no warnings |
+| `npm run test:integration` | 0 | 548 passed, 8 skipped; 47 files passed, 2 skipped (413 s) |
+| `npm run audit:optional` | 0 | Read-only preflight, 0 provider requests |
+| `npm run test:e2e -- tests/e2e/purchase.spec.ts tests/e2e/csp.spec.ts` | 0 | 12 passed (7 checkout, 5 CSP), 1.5 min |
+| `git diff --check` | 0 | No whitespace errors |
+
+**Not run, and why:**
+
+- The hosted apply of the M2a migration and its two post-apply checks: an operator step with the founder's authorization ([runbook](DEPLOYMENT.md#phase-2-milestone-2a-order-slices-16-december-2026)). No hosted database was read or written in this work.
+- The live revision check: the operator confirms `X-Beautybox-Revision` before the apply and after the deploy; this work did not call the live site.
+- Physical Android and iPhone checks and screen readers: M2a has no visible change, and no device was used.
+- GitHub Actions: nothing was pushed.
+- The full browser suite: only the checkout and CSP browser tests the plan names were run on the branch.
+- The opt-in external integration and browser tests (8 skipped): their credentials are not set.
+
 ## Phase 2 Milestone 1 hosted migration — 16 December 2026
 
 On the founder's request, the M1 migration `20261215120000_phase2_m1_vendor_onboarding` was applied to the hosted database that serves the live shop, before PR #98 merges. Migration files came from `t3/3c2e6746` at `218cd29`, which contains every commit on `main` (0 commits behind `origin/main` at `6a225a5`). The founder's `.env.staging.local` was read from the main checkout with `--env-file`; no value was printed.
