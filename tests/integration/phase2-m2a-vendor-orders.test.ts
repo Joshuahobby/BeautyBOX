@@ -5,7 +5,7 @@ import { createProduct } from "@/modules/dev/fixtures";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { firstPartySliceState, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
-import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
+import { applyVerifiedFailure, applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { PHONES, addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
@@ -118,7 +118,13 @@ describe("first-party slices on every snapshot revision", () => {
     expect(slices[0]).toMatchObject({ reference: `${order.reference}-R1-1`, sellerType: "FIRST_PARTY", state: "AWAITING_PAYMENT", subtotalRwf: order.productsRwf, supersededAt: null });
   });
 
-  it("a refused slice plan rolls back the whole snapshot", async () => {
+  // A THIRD_PARTY product is unavailable while the marketplace is off, so the basket guard
+  // refuses it first (STOCK_CHANGED). Another eligible FIRST_PARTY seller passes the basket
+  // guard and reaches the transactional backstop in planSlices (ACTION_NOT_ALLOWED).
+  it.each([
+    { sellerType: "THIRD_PARTY", code: "STOCK_CHANGED", message: "The available quantity changed" },
+    { sellerType: "FIRST_PARTY", code: "ACTION_NOT_ALLOWED", message: "can't be bought here yet" },
+  ] as const)("a basket with a $sellerType product of another seller is refused with $code and rolls back the whole snapshot", async ({ sellerType, code, message }) => {
     const customer = await newCustomer();
     await addToCart(customer, shop.cleanser.id, 1);
     await addToCart(customer, shop.lipBrownie.id, 1);
@@ -127,14 +133,14 @@ describe("first-party slices on every snapshot revision", () => {
     const before = await counts();
     expect(before).toEqual({ orders: 1, lines: 2, slices: 1 });
 
-    // As table owner, hand one carted product to a third-party seller after the checkout is ready.
-    const other = await db().seller.create({ data: { name: "Other shop", type: "THIRD_PARTY", status: "APPROVED", isActive: true } });
+    // As table owner, hand one carted product to another seller after the checkout is ready.
+    const other = await db().seller.create({ data: { name: "Other shop", type: sellerType, status: "APPROVED", isActive: true } });
     await ownerQuery(
       `UPDATE commerce.products SET seller_id = $1 WHERE id = (SELECT product_id FROM commerce.variants WHERE id = $2)`,
       [other.id, shop.lipBrownie.id],
     );
 
-    await expect(pay(customer, ready)).rejects.toBeDefined();
+    await expect(pay(customer, ready)).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
     expect(await counts()).toEqual(before);
     const order = await db().order.findFirstOrThrow();
     expect(order.snapshotRevision).toBe(1);
@@ -264,6 +270,53 @@ describe("first-party slices mirror the order state", () => {
     expect((await mirroredSlice(unpaid.id)).slice).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", acceptedAt: null, version: 2 });
   });
 
+  // Review I1: the M1 build cancels an order whose payment is unresolved without touching the
+  // slice. The late verified outcome changes only the order's payment state, and must bring
+  // the stale current slice to CANCELLED_BEFORE_PICKUP under the locks it already holds.
+  it.each([
+    { phone: PHONES.success, result: "AFTER_CANCELLATION", paymentState: "PAID", receipts: [{ disposition: "AFTER_CANCELLATION" }], refundSources: ["CANCELLATION"] },
+    { phone: PHONES.mismatch, result: "MISMATCH", paymentState: "EXCEPTION", receipts: [{ disposition: "REVIEW" }], refundSources: ["PAYMENT_REVIEW"] },
+    { phone: PHONES.fail, result: "FAILED", paymentState: "UNPAID", receipts: [], refundSources: [] },
+  ])("rollback: a late $result after an M1-build cancellation cancels the stale slice", async ({ phone, result, paymentState, receipts, refundSources }) => {
+    const ops = await staffMember();
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    const { attemptId } = await pay(customer, await readyCheckout(customer), { phone });
+    await drainJobs();
+    const unpaid = await orderForAttempt(attemptId);
+    expect(unpaid).toMatchObject({ state: "AWAITING_PAYMENT", paymentState: "PENDING" });
+    // The order-side cancellation is the same in both builds; the M1 build leaves the slice behind.
+    await command(ops, unpaid.id, { action: "CANCEL", reason: "Customer changed mind" });
+    await ownerQuery(`UPDATE commerce.vendor_orders SET state = 'AWAITING_PAYMENT', version = 1 WHERE order_id = $1`, [unpaid.id]);
+    expect((await slicesFor(unpaid.id))[0]).toMatchObject({ state: "AWAITING_PAYMENT", version: 1, supersededAt: null });
+
+    await settleAndDrain();
+    const attempt = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+    expect(attempt.state).toBe(result === "FAILED" ? "FAILED" : "SUCCEEDED");
+    const { order, slice } = await mirroredSlice(unpaid.id);
+    expect(order).toMatchObject({ state: "CANCELLED", paymentState });
+    expect(slice).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", acceptedAt: null, version: 2 });
+    // AWAITING_PAYMENT -> CANCELLED_BEFORE_PICKUP is a slice move: nothing to reconcile in the audit log.
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_ORDER_SLICE_RECONCILED" } })).toBe(0);
+    // The money path is unchanged: the same receipt and refund case as an M2a cancellation.
+    const money = async () => ({
+      receipts: await db().paymentReceipt.findMany({ where: { orderId: order.id }, select: { disposition: true } }),
+      refundSources: (await db().refundCase.findMany({ where: { orderId: order.id }, select: { source: true } })).map((c) => c.source),
+      order: await db().order.findUniqueOrThrow({ where: { id: order.id }, select: { state: true, paymentState: true, version: true } }),
+    });
+    const settled = await money();
+    expect(settled.receipts).toEqual(receipts);
+    expect(settled.refundSources).toEqual(refundSources);
+
+    // A replayed outcome is a no-op for the order, the money and the slice.
+    const replay = result === "FAILED"
+      ? await applyVerifiedFailure(attemptId, { failureCode: "PAYER_DECLINED", providerStatus: "FAILED" })
+      : await applyVerifiedSuccess(attemptId, { amountRwf: result === "MISMATCH" ? 1 : Number(order.totalRwf), currency: "RWF", providerTransactionId: "replay", providerStatus: "COMPLETED", evidenceRef: "replay" });
+    expect(replay).toBe("DUPLICATE");
+    expect(await money()).toEqual(settled);
+    expect((await mirroredSlice(order.id)).slice).toEqual(slice);
+  });
+
   it("superseded slices are never touched by sync", async () => {
     const customer = await newCustomer();
     await addToCart(customer, shop.cleanser.id, 1);
@@ -372,7 +425,19 @@ describe("DR-011 lock order under contention", () => {
       })) as never);
     return { aborted, restore: () => spy.mockRestore() };
   }
-  const waitingLocks = async () => Number((await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n);
+  /**
+   * Backends blocked by the barrier, directly or behind another waiter (a second row-lock
+   * waiter queues behind the first). Unrelated waits elsewhere in the cluster are not counted.
+   */
+  const blockedBehind = async (barrierPid: number) =>
+    Number((await ownerQuery(
+      `WITH RECURSIVE chain(pid) AS (
+         SELECT a.pid FROM pg_stat_activity a WHERE $1::int = ANY(pg_blocking_pids(a.pid))
+         UNION
+         SELECT a.pid FROM pg_stat_activity a JOIN chain c ON c.pid = ANY(pg_blocking_pids(a.pid))
+       ) SELECT count(*)::int AS n FROM chain`,
+      [barrierPid],
+    )).rows[0].n);
 
   it("concurrent payment success and staff hold never deadlock, whichever reaches the locks first", async () => {
     const ops = await staffMember();
@@ -397,24 +462,30 @@ describe("DR-011 lock order under contention", () => {
 
         // Hold the checkout row (the first DR-011 lock) so both transactions queue on it in a
         // known order, then let them run against each other.
-        let held!: () => void;
+        let held!: (pid: number) => void;
         let release!: () => void;
-        const holding = new Promise<void>((resolve) => { held = resolve; });
+        const holding = new Promise<number>((resolve) => { held = resolve; });
         const gate = new Promise<void>((resolve) => { release = resolve; });
         const barrier = transaction(async (tx) => {
           await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${order.checkoutId}::uuid FOR UPDATE`;
-          held();
+          const [backend] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+          held(backend!.pid);
           await gate;
         });
-        await holding;
         const settle = <T,>(p: Promise<T>) => p.then((value) => ({ status: "fulfilled" as const, value }), (reason: unknown) => ({ status: "rejected" as const, reason }));
         const starts = paymentFirst ? [success, hold] : [hold, success];
         const pending: Promise<{ status: "fulfilled"; value: unknown } | { status: "rejected"; reason: unknown }>[] = [];
-        for (const [index, start] of starts.entries()) {
-          pending.push(settle(start() as Promise<unknown>));
-          await vi.waitFor(async () => expect(await waitingLocks()).toBeGreaterThanOrEqual(index + 1), { timeout: 5000 });
+        try {
+          const barrierPid = await Promise.race([holding, barrier.then(() => { throw new Error("The barrier ended before it held the checkout."); })]);
+          for (const [index, start] of starts.entries()) {
+            pending.push(settle(start() as Promise<unknown>));
+            await vi.waitFor(async () => expect(await blockedBehind(barrierPid)).toBeGreaterThanOrEqual(index + 1), { timeout: 5000 });
+          }
+        } finally {
+          // Never leave the checkout row locked or a transaction running, even on a failed wait.
+          release();
+          await Promise.allSettled([barrier, ...pending]);
         }
-        release();
         await barrier;
         const results = await Promise.all(pending);
         const [paid, held2] = paymentFirst ? results : [results[1]!, results[0]!];

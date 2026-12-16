@@ -24,8 +24,10 @@ async function main() {
   const tariff = await db().tariff.findUniqueOrThrow({
     where: { id: settings.activeTariffId },
   });
+  // Only the shop's own products: the slices are first-party, and another seller's variant
+  // would be refused by planSlices and abort the seed.
   const variants = await db().variant.findMany({
-    where: { isActive: true, product: { dataOrigin: { not: "VERIFIED" } } },
+    where: { isActive: true, product: { dataOrigin: { not: "VERIFIED" }, sellerId: location.sellerId } },
     include: { product: true },
     take: 8,
   });

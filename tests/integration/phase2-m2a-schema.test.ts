@@ -86,16 +86,34 @@ it("rejects malformed slices", async () => {
   await expect(insertSlice(order.id, order.seller_id, { state: "ACCEPTED", accepted_at: null })).rejects.toMatchObject(check("vendor_orders_accepted_at"));
 
   await expect(insertSlice(order.id, order.seller_id)).resolves.toBeDefined();
-  await expect(insertSlice(order.id, order.seller_id, { slice_index: 2, reference: "BB-2345-ABCD-R1-2" })).rejects.toMatchObject({
-    code: "23505",
-    constraint: "vendor_orders_order_id_snapshot_revision_seller_id_key",
-  });
+  const unique = (name: string) => ({ code: "23505", constraint: name });
+  // Each case differs from the stored slice only in what its own unique key ignores.
+  await expect(insertSlice(order.id, order.seller_id, { slice_index: 2, reference: "BB-2345-ABCD-R1-2" })).rejects.toMatchObject(
+    unique("vendor_orders_order_id_snapshot_revision_seller_id_key"),
+  );
+  const other = await db().seller.create({ data: { name: "Other seller", isActive: true } });
+  await expect(insertSlice(order.id, other.id, { reference: "BB-2345-ABCD-R1-2" })).rejects.toMatchObject(
+    unique("vendor_orders_order_id_snapshot_revision_slice_index_key"),
+  );
+  await expect(insertSlice(order.id, order.seller_id, { snapshot_revision: 2 })).rejects.toMatchObject(unique("vendor_orders_reference_key"));
+  // The same rows with their own keys are accepted.
+  await expect(insertSlice(order.id, other.id, { slice_index: 2, reference: "BB-2345-ABCD-R1-2" })).resolves.toBeDefined();
+  await expect(insertSlice(order.id, order.seller_id, { snapshot_revision: 2, reference: "BB-2345-ABCD-R2-1" })).resolves.toBeDefined();
 });
 
-it("runtime role can insert and update but not delete or truncate", async () => {
+it("runtime role can insert, lock and update but not delete or truncate", async () => {
   const { order } = await paidOrder();
-  await insertSlice(order.id, order.seller_id);
-  await expect(asRuntime((tx) => tx.$executeRaw`UPDATE commerce.vendor_orders SET version = version + 1`)).resolves.toBe(1);
+  await expect(asRuntime(async (tx) => {
+    const inserted = await tx.$executeRaw`INSERT INTO commerce.vendor_orders
+        (order_id, snapshot_revision, seller_id, seller_type, slice_index, reference, state, subtotal_rwf, line_count)
+      VALUES (${order.id}::uuid, 1, ${order.seller_id}::uuid, 'FIRST_PARTY', 1, 'BB-2345-ABCD-R1-1', 'AWAITING_PAYMENT', 15000, 1)`;
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.vendor_orders WHERE order_id = ${order.id}::uuid FOR UPDATE`;
+    const updated = await tx.$executeRaw`UPDATE commerce.vendor_orders SET version = version + 1 WHERE order_id = ${order.id}::uuid`;
+    return { inserted, locked: locked.length, updated };
+  })).resolves.toEqual({ inserted: 1, locked: 1, updated: 1 });
+  const { rows } = await ownerQuery(`SELECT version FROM commerce.vendor_orders WHERE order_id = $1`, [order.id]);
+  expect(rows).toEqual([{ version: 2 }]);
+  // Each refused operation aborts its transaction, so each gets its own.
   await expect(asRuntime((tx) => tx.$executeRaw`DELETE FROM commerce.vendor_orders`)).rejects.toMatchObject(
     postgresError("42501", "permission denied"),
   );
