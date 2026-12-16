@@ -15,24 +15,29 @@ export function VendorAlertsButton({ pushKey }: { pushKey: string | null }) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!pushKey) return;
     let active = true;
-    void vendorAlertsState()
+    // Not confirmed by the server (or no connection): offer the button; enrolling again is harmless.
+    void vendorAlertsState(pushKey)
       .then((next) => active && setState(next))
       .catch(() => active && setState("off"));
     return () => {
       active = false;
     };
-  }, []);
+  }, [pushKey]);
 
   if (!pushKey || state === null || state === "unsupported") return null;
 
   async function change(next: () => Promise<VendorAlertsState>) {
+    if (!pushKey) return;
     setBusy(true);
     setFailed(false);
     try {
       setState(await next());
     } catch {
       setFailed(true);
+      // Show what is true now, not what was asked for.
+      setState(await vendorAlertsState(pushKey).catch(() => "off" as const));
     } finally {
       setBusy(false);
     }

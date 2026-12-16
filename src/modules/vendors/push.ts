@@ -46,6 +46,20 @@ export async function vendorAppConfig(): Promise<VendorAppConfig> {
   return { pushKey, support: { whatsapp: phone, phone } };
 }
 
+/** Active browsers per seller member (ruling R-H8). Enrolling one more stops the least recently seen. */
+export const MAX_VENDOR_DEVICES_PER_MEMBER = 5;
+
+/** The stored subscription, or null when the ciphertext is missing, corrupt or no longer valid. */
+function storedSubscription(ciphertext: string | null): PushSubscriptionInput | null {
+  if (!ciphertext) return null;
+  try {
+    const parsed = pushSubscription.safeParse(JSON.parse(decryptField(ciphertext)));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function enrollVendorDevice(
   ctx: VendorContext,
   input: { subscription: PushSubscriptionInput },
@@ -61,28 +75,55 @@ export async function enrollVendorDevice(
     const claim = await claimIdempotencyKey(tx, { scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:push-enroll`, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
     const at = now();
-    const subscription = encryptField(JSON.stringify(input.subscription));
-    // A browser belongs to one seller member at a time. Holding the subscription proves it is this
-    // browser, so another member's enrolment of it stops (a shared phone never gets both sellers' alerts).
-    await tx.vendorPushEnrollment.updateMany({
+    const actor = { type: "VENDOR" as const, id: ctx.membershipId };
+    const stop = async (ids: string[], reason: "MOVED" | "DEVICE_LIMIT") => {
+      if (!ids.length) return;
+      await tx.vendorPushEnrollment.updateMany({ where: { id: { in: ids }, revokedAt: null }, data: { revokedAt: at, subscription: null } });
+      // No endpoint or keys in the audit: the row id and the reason only.
+      for (const id of ids)
+        await audit(tx, { actor, entityType: "vendor_push_enrollment", entityId: id, action: "VENDOR_PUSH_REVOKED", after: { reason }, requestId });
+    };
+    // A browser belongs to one seller member at a time, so a shared phone never gets two sellers'
+    // alerts. Another member's enrolment of this endpoint moves here only when it holds the same
+    // browser secret (keys.auth): knowing someone's endpoint URL alone cannot stop their alerts.
+    const others = await tx.vendorPushEnrollment.findMany({
       where: { deviceHash, revokedAt: null, NOT: { membershipId: ctx.membershipId } },
-      data: { revokedAt: at, subscription: null },
+      select: { id: true, subscription: true },
     });
+    await stop(others.filter((row) => storedSubscription(row.subscription)?.keys.auth === input.subscription.keys.auth).map((row) => row.id), "MOVED");
     // One row per member and browser. Re-enrolling sets the new subscription and clears revokedAt in
     // the same update, as the active-subscription CHECK requires.
     const row = await tx.vendorPushEnrollment.upsert({
       where: { membershipId_deviceHash: { membershipId: ctx.membershipId, deviceHash } },
-      create: { sellerId: ctx.sellerId, membershipId: ctx.membershipId, deviceHash, subscription, lastSeenAt: at },
-      update: { subscription, revokedAt: null, lastSeenAt: at },
+      create: { sellerId: ctx.sellerId, membershipId: ctx.membershipId, deviceHash, subscription: encryptField(JSON.stringify(input.subscription)), lastSeenAt: at },
+      update: { subscription: encryptField(JSON.stringify(input.subscription)), revokedAt: null, lastSeenAt: at },
       select: { id: true },
     });
-    await audit(tx, {
-      actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "vendor_push_enrollment", entityId: row.id,
-      action: "VENDOR_PUSH_ENROLLED", requestId,
+    await audit(tx, { actor, entityType: "vendor_push_enrollment", entityId: row.id, action: "VENDOR_PUSH_ENROLLED", requestId });
+    // R-H8: at most MAX_VENDOR_DEVICES_PER_MEMBER active browsers; the least recently seen stop first.
+    const active = await tx.vendorPushEnrollment.findMany({
+      where: { membershipId: ctx.membershipId, revokedAt: null },
+      select: { id: true },
+      orderBy: [{ lastSeenAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     });
+    await stop(active.slice(MAX_VENDOR_DEVICES_PER_MEMBER).map((r) => r.id).filter((id) => id !== row.id), "DEVICE_LIMIT");
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_push_enrollment", resourceId: row.id, responseStatus: 200 });
   });
   return { enrolled: true };
+}
+
+/**
+ * Whether this member has an active enrolment for exactly this browser subscription (same endpoint and
+ * keys). The seller app shows "on" only when this is true. Reads only; nothing changes.
+ */
+export async function vendorDeviceEnrolled(ctx: VendorContext, input: { subscription: PushSubscriptionInput }): Promise<{ enrolled: boolean }> {
+  await rateLimit("vendorPushStatus", ctx.membershipId);
+  const row = await db().vendorPushEnrollment.findUnique({
+    where: { membershipId_deviceHash: { membershipId: ctx.membershipId, deviceHash: vendorDeviceHash(input.subscription.endpoint) } },
+    select: { sellerId: true, revokedAt: true, subscription: true },
+  });
+  const stored = row && row.sellerId === ctx.sellerId && !row.revokedAt ? storedSubscription(row.subscription) : null;
+  return { enrolled: !!stored && canonicalJson(stored) === canonicalJson(input.subscription) };
 }
 
 /** Stops this member's enrolment of the browser. Another member's or seller's enrolment is "not found". */
@@ -99,12 +140,24 @@ export async function revokeVendorDevice(ctx: VendorContext, input: { endpoint: 
     await tx.vendorPushEnrollment.update({ where: { id: row.id }, data: { revokedAt: now(), subscription: null } });
     await audit(tx, {
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "vendor_push_enrollment", entityId: row.id,
-      action: "VENDOR_PUSH_REVOKED", requestId,
+      action: "VENDOR_PUSH_REVOKED", after: { reason: "SELLER" }, requestId,
     });
   });
 }
 
 // ---- VENDOR_PUSH_SEND --------------------------------------------------------------------------
+
+/** Most browsers one notice reaches (most recently seen first), across all of the seller's members. */
+export const MAX_VENDOR_PUSH_DEVICES = 25;
+/** Sends in flight at once, and the most one send may take before its outcome counts as unknown. */
+export const VENDOR_PUSH_CONCURRENCY = 10;
+let sendTimeoutMs = 5_000;
+/** Worst case of one job's sends: every send hits the timeout. Must stay well under half the 60 s lease. */
+export const vendorPushWorstCaseMs = () => Math.ceil(MAX_VENDOR_PUSH_DEVICES / VENDOR_PUSH_CONCURRENCY) * sendTimeoutMs;
+/** Test seam: a shorter send timeout, so the bound can be shown with a slow fake adapter. */
+export function setVendorPushSendTimeoutForTests(ms: number) {
+  sendTimeoutMs = ms;
+}
 
 type Attempt = "SENT" | "SKIPPED" | "GONE" | "RETRY" | "REJECTED" | "UNKNOWN" | "INVALID";
 const RETRYABLE = (status: number) => status === 429 || status >= 500;
@@ -114,25 +167,49 @@ function statusOf(error: unknown): number | undefined {
   return error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number" ? error.statusCode : undefined;
 }
 
+class SendTimeout extends Error {}
+
+/** The send, cut off after sendTimeoutMs whatever the adapter does (its own timeout is the same). */
+async function sendWithin(subscription: PushSubscriptionInput, payload: string, credentials: NonNullable<ReturnType<typeof vapid>>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      sendAlert(subscription, payload, { vapidDetails: credentials, TTL: 3600, timeout: sendTimeoutMs, urgency: "normal" }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SendTimeout()), sendTimeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Claims the send to one enrolment before leaving the database, so a re-run never sends twice. A new
  * delivery row is inserted (ON CONFLICT DO NOTHING) as FAILED with no status, meaning "handed to the
- * push service, outcome not yet known"; the outcome replaces it. A row that already exists is sent
- * again only when its last outcome was a temporary failure (429 or 5xx), and only once per attempt.
+ * push service, outcome not yet known"; the outcome replaces it. When the row already exists, only a
+ * temporary failure (429 or 5xx) is sent again, once per attempt; otherwise its earlier outcome is
+ * reported and nothing is sent: SENT or GONE as done, FAILED with no status as unknown (a worker
+ * stopped mid-send), FAILED with another status as rejected.
  */
-async function claimDelivery(sellerId: string, enrollmentId: string, notificationId: string): Promise<string | null> {
+async function claimDelivery(sellerId: string, enrollmentId: string, notificationId: string): Promise<{ id: string } | { earlier: Attempt }> {
   const [fresh] = await db().$queryRaw<{ id: string }[]>`
     INSERT INTO commerce.vendor_push_deliveries (seller_id, enrollment_id, notification_intent_id, state)
     VALUES (${sellerId}::uuid, ${enrollmentId}::uuid, ${notificationId}::uuid, 'FAILED')
     ON CONFLICT (enrollment_id, notification_intent_id) DO NOTHING
     RETURNING id`;
-  if (fresh) return fresh.id;
+  if (fresh) return fresh;
   const [again] = await db().$queryRaw<{ id: string }[]>`
     UPDATE commerce.vendor_push_deliveries SET http_status = NULL
      WHERE enrollment_id = ${enrollmentId}::uuid AND notification_intent_id = ${notificationId}::uuid
        AND seller_id = ${sellerId}::uuid AND state = 'FAILED' AND (http_status = 429 OR http_status >= 500)
     RETURNING id`;
-  return again?.id ?? null;
+  if (again) return again;
+  const earlier = await db().vendorPushDelivery.findFirst({
+    where: { enrollmentId, notificationIntentId: notificationId, sellerId }, select: { state: true, httpStatus: true },
+  });
+  if (!earlier || earlier.state !== "FAILED") return { earlier: "SKIPPED" };
+  return { earlier: earlier.httpStatus === null ? "UNKNOWN" : "REJECTED" };
 }
 
 async function deliver(
@@ -143,44 +220,66 @@ async function deliver(
   credentials: NonNullable<ReturnType<typeof vapid>>,
 ): Promise<Attempt> {
   if (!enrollment.subscription) return "SKIPPED";
-  const deliveryId = await claimDelivery(notification.sellerId, enrollment.id, notification.id);
-  if (!deliveryId) return "SKIPPED";
-  const record = (state: "SENT" | "GONE" | "FAILED", httpStatus: number | null) =>
-    db().vendorPushDelivery.update({ where: { id: deliveryId }, data: { state, httpStatus } });
+  const claim = await claimDelivery(notification.sellerId, enrollment.id, notification.id);
+  if ("earlier" in claim) return claim.earlier;
+  const deliveryId = claim.id;
+  /** The outcome, and when the device can never receive again, its enrolment stopped in the same transaction. */
+  const record = (state: "SENT" | "GONE" | "FAILED", httpStatus: number | null, stop?: { deviceHash: string } | { id: string }) =>
+    transaction(async (tx) => {
+      await tx.vendorPushDelivery.update({ where: { id: deliveryId }, data: { state, httpStatus } });
+      if (stop) await tx.vendorPushEnrollment.updateMany({ where: { ...stop, revokedAt: null }, data: { revokedAt: now(), subscription: null } });
+    });
 
-  let subscription: PushSubscriptionInput | null = null;
-  try {
-    const parsed = pushSubscription.safeParse(JSON.parse(decryptField(enrollment.subscription)));
-    subscription = parsed.success ? parsed.data : null;
-  } catch {
-    /* Corrupt or retired ciphertext never reaches the provider. */
-  }
+  const subscription = storedSubscription(enrollment.subscription);
   if (!subscription) {
-    await record("FAILED", null);
+    // Corrupt or retired ciphertext never reaches the provider, and is never tried again.
+    await record("FAILED", null, { id: enrollment.id });
     return "INVALID";
   }
   try {
-    const sent = await sendAlert(subscription, payload, { vapidDetails: credentials, TTL: 3600, timeout: 8000, urgency: "normal" });
+    const sent = await sendWithin(subscription, payload, credentials);
     // false: the adapter does not send in this environment (APP_ENV=test), so nothing left the server.
     await record(sent ? "SENT" : "FAILED", null);
     return sent ? "SENT" : "SKIPPED";
   } catch (error) {
+    if (error instanceof SendTimeout) {
+      // The request may still reach the browser: at most once, so never resent; an operator looks.
+      await record("FAILED", null);
+      return "UNKNOWN";
+    }
     const status = statusOf(error);
     if (status === 404 || status === 410) {
       // The browser dropped the subscription: stop every enrolment of that endpoint and forget it.
-      await transaction(async (tx) => {
-        await tx.vendorPushDelivery.update({ where: { id: deliveryId }, data: { state: "GONE", httpStatus: status } });
-        await tx.vendorPushEnrollment.updateMany({
-          where: { deviceHash: enrollment.deviceHash, revokedAt: null },
-          data: { revokedAt: now(), subscription: null },
-        });
-      });
+      await record("GONE", status, { deviceHash: enrollment.deviceHash });
       return "GONE";
     }
-    await record("FAILED", status ?? null);
-    if (status === undefined) return "UNKNOWN";
-    return RETRYABLE(status) && job.attempts < MAX_ATTEMPTS ? "RETRY" : "REJECTED";
+    if (status === undefined) {
+      await record("FAILED", null);
+      return "UNKNOWN";
+    }
+    if (RETRYABLE(status)) {
+      await record("FAILED", status);
+      return job.attempts < MAX_ATTEMPTS ? "RETRY" : "REJECTED";
+    }
+    // Any other 4xx (400, 401, 403, 413…) is permanent for this subscription: stop it, so it is never
+    // tried again (a VAPID key change, a malformed or forged endpoint).
+    await record("FAILED", status, { id: enrollment.id });
+    return "REJECTED";
   }
+}
+
+/** Runs `task` over `items` with at most `limit` in flight, keeping the order of results. */
+async function inPool<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await task(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return results;
 }
 
 export async function handleVendorPushSend(job: ClaimedJob): Promise<JobOutcome> {
@@ -199,13 +298,16 @@ export async function handleVendorPushSend(job: ClaimedJob): Promise<JobOutcome>
   }
   const copy = VENDOR_PUSH_COPY[notification.eventType];
   const payload = JSON.stringify({ title: copy.title, body: copy.body, path: copy.path });
+  // Bounded fan-out (R-H8): at most MAX_VENDOR_PUSH_DEVICES browsers, VENDOR_PUSH_CONCURRENCY at a
+  // time, each cut off after the send timeout, so one seller can never hold a worker run (and the
+  // payment jobs behind it) past half its lease.
   const enrollments = await db().vendorPushEnrollment.findMany({
     where: { sellerId: notification.sellerId, revokedAt: null, subscription: { not: null }, membership: { isActive: true } },
     select: { id: true, deviceHash: true, subscription: true },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ lastSeenAt: "desc" }, { id: "asc" }],
+    take: MAX_VENDOR_PUSH_DEVICES,
   });
-  const results: Attempt[] = [];
-  for (const enrollment of enrollments) results.push(await deliver(job, notification, enrollment, payload, credentials));
+  const results = await inPool(enrollments, VENDOR_PUSH_CONCURRENCY, (enrollment) => deliver(job, notification, enrollment, payload, credentials));
   if (results.includes("RETRY")) return { kind: "RETRY", afterSeconds: 30 * job.attempts, errorCode: "PUSH_TEMPORARY" };
   if (results.includes("REJECTED")) return { kind: "NEEDS_REVIEW", errorCode: "PUSH_REJECTED" };
   if (results.includes("INVALID")) return { kind: "NEEDS_REVIEW", errorCode: "PUSH_INVALID" };

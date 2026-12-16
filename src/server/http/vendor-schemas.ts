@@ -154,7 +154,7 @@ export const vendorPushEnrollInput = z.strictObject({ subscription: pushSubscrip
 export type VendorPushEnrollInput = z.infer<typeof vendorPushEnrollInput>;
 export const vendorPushRevokeInput = z.strictObject({ endpoint: z.string().max(2048).refine(allowedEndpoint) });
 export type VendorPushRevokeInput = z.infer<typeof vendorPushRevokeInput>;
-/** Response of POST (true) and DELETE (false) /vendor/push. */
+/** Response of POST (true), PUT (the check) and DELETE (false) /vendor/push. PUT takes vendorPushEnrollInput. */
 export const vendorPushResult = z.strictObject({ enrolled: z.boolean() });
 /** Response of GET /vendor/app: zero personal data. The push key only while seller push is on. */
 export const vendorAppConfigResult = z.strictObject({

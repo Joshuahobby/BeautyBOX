@@ -50,13 +50,20 @@ function serialize(subscription: PushSubscription) {
   return { endpoint, keys };
 }
 
-/** What this browser shows now. It reads the permission; it never asks for it. */
-export async function vendorAlertsState(): Promise<VendorAlertsState> {
+/**
+ * What this browser shows now. It reads the permission; it never asks for it. "on" only when the
+ * browser holds a subscription made with the current key AND the server confirms an active
+ * enrolment of exactly that subscription for the signed-in member (PUT /vendor/push), so a phone
+ * moved to another member, a revoked enrolment or a replaced key reads "off" and offers the button.
+ */
+export async function vendorAlertsState(pushKey: string): Promise<VendorAlertsState> {
   if (!vendorAlertsSupported()) return "unsupported";
   if (Notification.permission === "denied") return "blocked";
   if (Notification.permission !== "granted") return "off";
   const subscription = await (await sellerRegistration())?.pushManager.getSubscription();
-  return subscription ? "on" : "off";
+  if (!subscription || !sameKey(subscription.options.applicationServerKey, decodeKey(pushKey))) return "off";
+  const { enrolled } = await api<{ enrolled: boolean }>("/vendor/push", { method: "PUT", body: { subscription: serialize(subscription) } });
+  return enrolled ? "on" : "off";
 }
 
 /**
@@ -83,17 +90,25 @@ export async function turnOnVendorAlerts(pushKey: string): Promise<VendorAlertsS
   return "on";
 }
 
-/** Turns seller alerts off for this browser: the server forgets it first, then the browser. */
+/**
+ * Turns seller alerts off for this browser. The browser always unsubscribes, so no alert arrives here
+ * again even when the server refuses the request (a suspended shop or an expired session gets 401 or
+ * 403): the push service then answers the next send with 410 and the server stops the enrolment. A
+ * refusal of that kind, or 404 (not enrolled for this member), still means "off". Any other error
+ * (no connection, a server error) is thrown after unsubscribing, so the caller can say the server may
+ * not know yet.
+ */
 export async function turnOffVendorAlerts(): Promise<VendorAlertsState> {
   if (!vendorAlertsSupported()) return "unsupported";
   const subscription = await (await sellerRegistration())?.pushManager.getSubscription();
   if (!subscription) return "off";
+  let failure: unknown = null;
   try {
     await api("/vendor/push", { method: "DELETE", body: { endpoint: subscription.endpoint } });
   } catch (error) {
-    // Not enrolled for this member (already off, or moved to another member): still drop it here.
-    if (!(error instanceof ApiError && error.status === 404)) throw error;
+    if (!(error instanceof ApiError && [401, 403, 404].includes(error.status))) failure = error;
   }
   await subscription.unsubscribe();
+  if (failure) throw failure;
   return "off";
 }

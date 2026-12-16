@@ -7,10 +7,15 @@ import { setAdaptersForTests } from "@/adapters/registry";
 import * as delivery from "@/adapters/push/web";
 import * as mobile from "@/modules/settings/mobile";
 import { rescheduleJob } from "@/modules/jobs/outbox";
+import { LEASE_SECONDS, runDueJobs } from "@/modules/jobs/worker";
+import { encryptField, hashToken } from "@/server/crypto";
 import { LIMITS } from "@/server/http/rate-limit";
 import { now } from "@/modules/shared/clock";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
-import { VENDOR_PUSH_EVENTS } from "@/modules/vendors/push";
+import {
+  MAX_VENDOR_DEVICES_PER_MEMBER, MAX_VENDOR_PUSH_DEVICES, VENDOR_PUSH_CONCURRENCY, VENDOR_PUSH_EVENTS,
+  setVendorPushSendTimeoutForTests, vendorPushWorstCaseMs,
+} from "@/modules/vendors/push";
 import { VENDOR_PUSH_COPY } from "@/pwa/vendor-push-copy";
 import { db, transaction } from "@/server/db";
 import * as signupRoute from "@/app/api/v1/vendor/signup/route";
@@ -97,6 +102,36 @@ const enrol = (vendor: Vendor, subscription = device(), key?: string) =>
   call(pushRoute.POST, "POST", "/vendor/push", { vendor: vendor.session, body: { subscription }, key });
 const revoke = (vendor: Vendor, endpoint: string) =>
   call(pushRoute.DELETE, "DELETE", "/vendor/push", { vendor: vendor.session, body: { endpoint } });
+const check = (vendor: Vendor, subscription: ReturnType<typeof device>) =>
+  call(pushRoute.PUT, "PUT", "/vendor/push", { vendor: vendor.session, body: { subscription } });
+
+/** Extra active members of a seller, each with `perMember` browsers enrolled directly (oldest first). */
+async function seedDevices(vendor: Vendor, members: number, perMember: number) {
+  const base = now().getTime() - 3_600_000;
+  const rows: { id: string; lastSeenAt: Date }[] = [];
+  for (let m = 0; m < members; m++) {
+    const authUserId = randomUUID();
+    const member = await db().sellerMembership.create({
+      data: { sellerId: vendor.sellerId, authUserId, email: `member-${authUserId.slice(0, 8)}@example.test`, displayName: "Synthetic member" },
+    });
+    for (let d = 0; d < perMember; d++) {
+      const sub = device();
+      const lastSeenAt = new Date(base + (m * perMember + d) * 1000);
+      rows.push(await db().vendorPushEnrollment.create({
+        data: {
+          sellerId: vendor.sellerId, membershipId: member.id, deviceHash: hashToken("vendor-push:" + sub.endpoint),
+          subscription: encryptField(JSON.stringify(sub)), lastSeenAt,
+        },
+        select: { id: true, lastSeenAt: true },
+      }));
+    }
+  }
+  return rows;
+}
+
+async function pushJobId(notificationId: string) {
+  return (await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: `vendor-push:${notificationId}` } })).id;
+}
 
 async function notify(vendor: Vendor, eventType: keyof typeof VENDOR_PUSH_COPY | "VENDOR_MFA_RESET") {
   return transaction((tx) => enqueueVendorNotification(tx, { sellerId: vendor.sellerId, recipientEmail: vendor.email, eventType, dedupeKey: `test:${randomUUID()}` }));
@@ -119,6 +154,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.restoreAllMocks();
   setAdaptersForTests({});
+  setVendorPushSendTimeoutForTests(5_000);
 });
 
 describe("seller push enrolment and sending", () => {
@@ -245,14 +281,154 @@ describe("seller push enrolment and sending", () => {
     expect(await db().pushEnrollment.count()).toBe(0);
   });
 
-  it("a browser enrolled by another member is moved to the member who enrols it now", async () => {
+  it("a browser enrolled by another member is moved to the member who enrols it now, and audited", async () => {
     fakePush();
     await configure({ vendorPushEnabled: true });
     const sub = device();
     await enrol(A, sub);
+    const [moved] = await enrolments(A);
     await enrol(B, sub);
     expect((await enrolments(A))[0]).toMatchObject({ revokedAt: expect.any(Date), subscription: null });
     expect((await enrolments(B))[0]).toMatchObject({ revokedAt: null });
+    const audits = await db().auditEvent.findMany({ where: { action: "VENDOR_PUSH_REVOKED", entityId: moved!.id } });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorType: "VENDOR", actorId: B.membershipId, afterSummary: { reason: "MOVED" } });
+    expect(JSON.stringify(audits[0])).not.toContain(sub.endpoint);
+    expect(JSON.stringify(audits[0])).not.toContain(sub.keys.auth);
+  });
+
+  it("knowing another seller's endpoint alone does not stop their alerts", async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const sub = device();
+    await enrol(A, sub);
+    // Same endpoint, different browser secret: not the same browser, so A keeps its enrolment.
+    await enrol(B, { ...sub, keys: device().keys });
+    expect((await enrolments(A))[0]).toMatchObject({ revokedAt: null, subscription: expect.any(String) });
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_PUSH_REVOKED" } })).toBe(0);
+  });
+
+  it(`the ${MAX_VENDOR_DEVICES_PER_MEMBER + 1}th enrolment of a member stops the least recently seen one`, async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const subs = Array.from({ length: MAX_VENDOR_DEVICES_PER_MEMBER + 1 }, () => device());
+    for (const sub of subs) {
+      advanceSeconds(1);
+      expect((await enrol(A, sub)).status).toBe(200);
+    }
+    const rows = await enrolments(A);
+    expect(rows).toHaveLength(MAX_VENDOR_DEVICES_PER_MEMBER + 1);
+    expect(rows.filter((row) => row.revokedAt === null)).toHaveLength(MAX_VENDOR_DEVICES_PER_MEMBER);
+    expect(rows[0]).toMatchObject({ revokedAt: expect.any(Date), subscription: null });
+    expect(await db().auditEvent.findMany({ where: { action: "VENDOR_PUSH_REVOKED" }, select: { entityId: true, afterSummary: true } }))
+      .toEqual([{ entityId: rows[0]!.id, afterSummary: { reason: "DEVICE_LIMIT" } }]);
+    // Seeing the second-oldest browser again makes it recent; the next oldest stops instead.
+    advanceSeconds(1);
+    await enrol(A, subs[1]!);
+    advanceSeconds(1);
+    await enrol(A, subs[0]!);
+    const after = await enrolments(A);
+    expect(after.filter((row) => row.revokedAt === null).map((row) => row.id).sort()).toEqual(
+      [rows[0]!.id, rows[1]!.id, rows[3]!.id, rows[4]!.id, rows[5]!.id].sort(),
+    );
+  });
+
+  it("a notice reaches at most the handler's device cap, most recently seen first", async () => {
+    const send = fakePush();
+    await configure({ vendorPushEnabled: true });
+    const rows = await seedDevices(A, 6, MAX_VENDOR_DEVICES_PER_MEMBER);
+    expect(rows.length).toBeGreaterThan(MAX_VENDOR_PUSH_DEVICES);
+    const notificationId = await notify(A, "VENDOR_APPROVED");
+    await drainJobs();
+    expect(send).toHaveBeenCalledTimes(MAX_VENDOR_PUSH_DEVICES);
+    const reached = (await db().vendorPushDelivery.findMany({ where: { notificationIntentId: notificationId } })).map((d) => d.enrollmentId).sort();
+    const newest = [...rows].sort((a, b) => b.lastSeenAt.getTime() - a.lastSeenAt.getTime()).slice(0, MAX_VENDOR_PUSH_DEVICES).map((r) => r.id).sort();
+    expect(reached).toEqual(newest);
+  });
+
+  it("a slow push service cannot hold the job past the bound", async () => {
+    // With the real timeout, the worst case (every send hits it) stays well under half the lease.
+    expect(vendorPushWorstCaseMs()).toBeLessThanOrEqual((LEASE_SECONDS * 1000) / 4);
+    const send = fakePush();
+    await configure({ vendorPushEnabled: true });
+    await seedDevices(A, 6, MAX_VENDOR_DEVICES_PER_MEMBER);
+    setVendorPushSendTimeoutForTests(300);
+    const starts: number[] = [];
+    send.mockImplementation(() => {
+      starts.push(Date.now());
+      return new Promise<boolean>(() => {}); // never answers
+    });
+    const notificationId = await notify(A, "VENDOR_APPROVED");
+    const started = Date.now();
+    const result = await runDueJobs({ batchSize: 1, maxRuntimeMs: 30_000, onlyJobId: await pushJobId(notificationId) });
+    const elapsed = Date.now() - started;
+    expect(result).toMatchObject({ claimed: 1, needsReview: 1 });
+    expect(send).toHaveBeenCalledTimes(MAX_VENDOR_PUSH_DEVICES);
+    // At most VENDOR_PUSH_CONCURRENCY in flight: a lane frees only when its send times out, so the
+    // (n + concurrency)th send starts at least one timeout after the nth.
+    starts.sort((a, b) => a - b);
+    for (let i = 0; i + VENDOR_PUSH_CONCURRENCY < starts.length; i++) {
+      expect(starts[i + VENDOR_PUSH_CONCURRENCY]! - starts[i]!).toBeGreaterThanOrEqual(280);
+    }
+    // ceil(25 / 10) rounds of 300 ms, plus database time.
+    expect(elapsed).toBeLessThan(vendorPushWorstCaseMs() + 3_000);
+    expect((await pushJobs())[0]).toMatchObject({ state: "NEEDS_REVIEW", lastErrorCode: "PUSH_UNKNOWN" });
+    // The outcome is unknown, so nothing is sent again on a re-run.
+    expect(await db().vendorPushDelivery.count({ where: { notificationIntentId: notificationId, state: "FAILED", httpStatus: null } })).toBe(MAX_VENDOR_PUSH_DEVICES);
+  });
+
+  it.each([
+    [null, "PUSH_UNKNOWN"],
+    [400, "PUSH_REJECTED"],
+  ] as const)("a re-run reports an earlier outcome (status %s) as %s and sends nothing", async (httpStatus, errorCode) => {
+    const send = fakePush();
+    await configure({ vendorPushEnabled: true });
+    await enrol(A);
+    const [enrolment] = await enrolments(A);
+    const notificationId = await notify(A, "VENDOR_APPROVED");
+    // An earlier run claimed this delivery, then stopped mid-send (null) or was refused for good (400).
+    await db().vendorPushDelivery.create({
+      data: { sellerId: A.sellerId, enrollmentId: enrolment!.id, notificationIntentId: notificationId, state: "FAILED", httpStatus },
+    });
+    await drainJobs();
+    expect(send).not.toHaveBeenCalled();
+    expect((await pushJobs())[0]).toMatchObject({ state: "NEEDS_REVIEW", lastErrorCode: errorCode });
+  });
+
+  it.each([400, 401, 403, 413])("a permanent rejection (%i) stops the enrolment", async (statusCode) => {
+    const send = fakePush();
+    await configure({ vendorPushEnabled: true });
+    await enrol(A);
+    send.mockRejectedValue(Object.assign(new Error("refused"), { statusCode }));
+    const notificationId = await notify(A, "VENDOR_APPROVED");
+    await drainJobs();
+    expect(await db().vendorPushDelivery.findFirst({ where: { notificationIntentId: notificationId } })).toMatchObject({ state: "FAILED", httpStatus: statusCode });
+    expect((await enrolments(A))[0]).toMatchObject({ revokedAt: expect.any(Date), subscription: null });
+    expect((await pushJobs())[0]).toMatchObject({ state: "NEEDS_REVIEW", lastErrorCode: "PUSH_REJECTED" });
+    // It is never tried again.
+    await notify(A, "VENDOR_SUSPENDED");
+    await drainJobs();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("the server confirms alerts are on only for this member's active enrolment of exactly this subscription", async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const sub = device();
+    expect((await check(A, sub)).body).toEqual({ enrolled: false });
+    await enrol(A, sub);
+    expect((await check(A, sub)).body).toEqual({ enrolled: true });
+    // Another member, or the same endpoint with other keys, is not this enrolment.
+    expect((await check(B, sub)).body).toEqual({ enrolled: false });
+    expect((await check(A, { ...sub, keys: device().keys })).body).toEqual({ enrolled: false });
+    // Moved to another member, then revoked: off.
+    await enrol(B, sub);
+    expect((await check(A, sub)).body).toEqual({ enrolled: false });
+    expect((await check(B, sub)).body).toEqual({ enrolled: true });
+    await revoke(B, sub.endpoint);
+    expect((await check(B, sub)).body).toEqual({ enrolled: false });
+    // A staff session cannot ask.
+    expect([401, 403]).toContain((await call(pushRoute.PUT, "PUT", "/vendor/push", { staff: await staff("ADMIN"), body: { subscription: sub } })).status);
   });
 
   it.each([404, 410])("a gone endpoint (%i) revokes the enrolment", async (statusCode) => {
