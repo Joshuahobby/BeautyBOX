@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db, transaction } from "@/server/db";
-import { enqueueJob } from "@/modules/jobs/outbox";
+import { claimDueJobs, enqueueJob } from "@/modules/jobs/outbox";
 import { registerJobHandler, runDueJobs } from "@/modules/jobs/worker";
 import { DEFERRED_JOB_TYPES, deferredHandler, leaveDeferredSetForTests, restoreDeferredSetForTests } from "@/modules/jobs/deferred";
 import { opsSummary } from "@/modules/ops/summary";
@@ -118,6 +118,28 @@ describe("deferring job handlers", () => {
       advanceSeconds(10);
       await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
       expect(await row(intent)).toMatchObject({ state: "SUCCEEDED", attempts: 2 });
+    });
+
+    it("the budget resets once even when the first live claim is never settled", async () => {
+      const intent = await parkedAfter60Deferrals();
+      leaveDeferredSetForTests(TYPE);
+      registerJobHandler(TYPE, async () => ({ kind: "RETRY", afterSeconds: 5, errorCode: "TRANSIENT" }));
+      advanceSeconds(21_601);
+      const first = await claimDueJobs({ batchSize: 1, leaseSeconds: 60, owner: "worker-a" });
+      expect(first).toHaveLength(1);
+      expect(first[0]!.attempts).toBe(1);
+      advanceSeconds(61);
+      const second = await claimDueJobs({ batchSize: 1, leaseSeconds: 60, owner: "worker-b" });
+      expect(second[0]!.attempts).toBe(2);
+      expect(await row(intent)).toMatchObject({ state: "LEASED", attempts: 2, last_error_code: null });
+    });
+
+    it("a direct claim that omits the deferred list never resets a still-deferred row", async () => {
+      const intent = await parkedAfter60Deferrals();
+      advanceSeconds(21_601);
+      const [job] = await claimDueJobs({ batchSize: 1, leaseSeconds: 60, owner: "worker-a" });
+      expect(job!.attempts).toBe(61);
+      expect(await row(intent)).toMatchObject({ last_error_code: "HANDLER_NOT_ENABLED" });
     });
 
     it("an ordinary retry still exhausts at the normal limit after activation", async () => {

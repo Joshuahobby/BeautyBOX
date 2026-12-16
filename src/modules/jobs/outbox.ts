@@ -3,6 +3,7 @@ import type { Tx } from "@/server/db";
 import { db } from "@/server/db";
 import type { JobType, OutboxJob } from "@/generated/prisma/client";
 import { addSeconds, now } from "@/modules/shared/clock";
+import { DEFERRED_JOB_TYPES } from "./deferred";
 
 // Durable outbox (ADR-09). A job is written in the same transaction as the business
 // change that needs an external effect. Workers claim due jobs with a lease using
@@ -40,11 +41,11 @@ export async function claimDueJobs(input: {
   leaseSeconds: number;
   owner: string;
   onlyJobId?: string;
-  /** Types still served by a deferring handler. A row parked as HANDLER_NOT_ENABLED whose type is not in this list has just been activated, so its first real claim starts a fresh attempt count. */
+  /** Types still served by a deferring handler (default: the current set). A row parked as HANDLER_NOT_ENABLED whose type is not in this list has just been activated, so its first real claim starts a fresh attempt count, once. */
   deferredTypes?: readonly string[];
 }): Promise<ClaimedJob[]> {
   const at = now();
-  const deferredTypes = [...(input.deferredTypes ?? [])];
+  const deferredTypes = [...(input.deferredTypes ?? DEFERRED_JOB_TYPES)];
   const leaseUntil = addSeconds(at, input.leaseSeconds);
   const rows = await db().$queryRaw<
     { id: string; type: JobType; entity_id: string; payload: unknown; attempts: number; unique_intent_key: string }[]
@@ -53,6 +54,11 @@ export async function claimDueJobs(input: {
        SET state = 'LEASED'::commerce."JobState", lease_until = ${leaseUntil}, lease_owner = ${input.owner},
            attempts = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
                            THEN 1 ELSE j.attempts + 1 END,
+           -- Clear the deferral marker in the same statement, so the budget resets once even if this claim is never settled.
+           last_error_code = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
+                                  THEN NULL ELSE j.last_error_code END,
+           last_error_at = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
+                                THEN NULL ELSE j.last_error_at END,
            updated_at = ${at}
      WHERE j.id IN (
        SELECT id FROM commerce.outbox_jobs
