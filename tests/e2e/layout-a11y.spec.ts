@@ -59,9 +59,10 @@ for (const width of WIDTHS) {
       ["product-variant", "/products/eternal-matteblend-foundation"],
       ["product-unavailable", "/products/ember-perfume"],
       ["help", "/help"],
+      ["not-found", "/no-such-page"],
     ] as const) {
       await page.goto(path);
-      await expect(page.locator("main h1").first()).toBeVisible();
+      await expect(page.locator("main h1").filter({ visible: true }).first()).toBeVisible();
       await expectNoHorizontalScroll(page);
       await page.screenshot({
         path: `${SCREENS}/${name}-${width}.png`,

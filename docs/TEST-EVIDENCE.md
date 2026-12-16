@@ -1,5 +1,32 @@
 # Test evidence
 
+## BeautyBOX 404 page — 16 December 2026
+
+Source: `bdd86bc` on `design/shopper-404`, on top of `04e7f70` (`main`, 0 commits behind `origin/main`); the runs used the same files before they were committed. Nothing was deployed. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6. They used a copy of the checkout in a temporary folder, with the `playwright.config.ts` test profile (`APP_ENV=test`, fake payments) and PostgreSQL at `127.0.0.1:55476` with synthetic data. The copy meant that a production build could not read the checkout's production environment file. Before the browser runs, the 14 changed and new source files had the same hashes in the checkout and in the copy.
+
+What changes: `src/app/not-found.tsx` is a full-screen page for unmatched addresses with its own header (wordmark, Track order, Help), the "Page not found" heading, and links to home and to `/shop`. `NotFoundPanel.tsx` holds the shared artwork and links, and `(shop)/not-found.tsx` and `staff/(workspace)/not-found.tsx` reuse it inside their existing navigation. `Sparkles.tsx` adds an optional "Hold to sparkle" control: it can be held with a pointer or used from the keyboard, and it is not shown with reduced motion or without JavaScript. The three illustrations are original images in `src/design/not-found/`, 134,636 bytes in total.
+
+**Checks.**
+
+- `npm run verify`: passed, including `contract:check`, `images:check`, `typecheck`, `lint` and 918 of 918 unit tests. An earlier run, made while a production build was running, timed out once in `adapter-isolation.test.ts` at 5 seconds. That file passed on its own, and the full suite then passed twice.
+- Against a production build, `npm run test:e2e -- tests/e2e/not-found.spec.ts tests/e2e/layout-a11y.spec.ts tests/e2e/csp.spec.ts tests/e2e/shopping-flow-review.spec.ts` with the not-found, storefront layout, CSP and fixture filters: 14 of 14 passed. These include axe at 360, 768 and 1440 px, the strict style policy with no inline style attributes, and the five new `not-found.spec.ts` tests: HTTP 404 and the recovery links, a missing product under reduced motion, no artwork preload on `/shop`, keyboard use and a reduced-motion change while the page is open, and 320 px without JavaScript.
+- Layout script, production build: no clipped or overlapping controls, horizontal overflow or targets under 44 px at 19 viewports from 320 × 568 to 2560 × 920. At 200% text, 320, 360, 390, 768 and 1440 px had no clipping, overlap or horizontal overflow. Focus order: BeautyBOX home, Track order, Help, Back to home, Shop products, Hold to sparkle.
+- Network: `/shop` and `/help` requested none of the 404 artwork, and `/404` requested each of the four files once.
+- Interaction at 1440 px (mouse) and 390 px (touch emulation): keyboard, toggle, press and release, leaving the control or cancelling the touch, a long hold, and turning on reduced motion during a press all behaved as intended.
+- Matched routes that call `notFound()`: `/help/not-a-real-topic`, `/products/no-such-product` and `/staff/orders/missing-order` each rendered one `main` with both recovery links, a `noindex` robots tag and no overflow at 1440, 768, 390 and 320 px. Help, Track order and the wordmark led to `/help`, `/order-access` and `/`.
+
+**Known limits, not changed by this work.**
+
+- Unmatched addresses return HTTP 404 and work without JavaScript. `/products/<missing>` and `/help/<missing>` return HTTP 200, because the route's loading screen has already been sent when the page finds the item missing. With JavaScript, shoppers see the 404 page and the robots tag says `noindex`. Without JavaScript, those two routes stay on their loading screen.
+- Leaving a missing product page through a link logs React error #419 twice in the browser console (the server could not finish a Suspense boundary). The same two errors appeared when the copy was rebuilt with the 404 page from `04e7f70` and the new `(shop)` and staff `not-found.tsx` removed, so the error was already there before this change. The copy was then put back to the branch's files.
+
+**Full suites, 17 December 2026,** on the same files and test profile:
+
+- `npx playwright test` (production build): 208 passed, 13 skipped, 1 failed. The failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).
+- `npm run test:integration`: 552 passed, 8 skipped in 47 files, with 2 files skipped.
+
+Not run: any hosted check. The page has not been reviewed on a real phone.
+
 ## Phase 2 Milestone 2a hosted migration — 16 December 2026
 
 On the founder's authorization, the M2a migration `20261216000000_phase2_m2a_vendor_orders` was applied to the hosted database that serves the live shop, before PR #99 merges. Source: `6d8a8da` on `t3/phase2-m2`, which is up to date with `origin/main` at `52be72f`. The operator ran the commands below from this checkout and read the founder's `.env.staging.local` from the main checkout with `--env-file`; no value was printed. The DR-037 compatibility check of the live build against the M2a schema is in the [M2a entry below](#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026).
