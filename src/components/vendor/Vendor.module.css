@@ -454,10 +454,22 @@
 /* ---- Seller workspace shell ---- */
 
 .shell {
+  /* The current tab or link: the same pair the staff navigation uses (no theme token exists for it). */
+  --vendor-current-surface: #fff0ec;
+  --vendor-current-text: #8f3326;
+  --vendor-tab-height: 56px;
+  --vendor-content-max: 960px;
   min-height: 100dvh;
   display: grid;
   grid-template-rows: auto 1fr;
   background: var(--color-canvas);
+  overscroll-behavior-y: contain;
+}
+
+/* With the tab bar: the end of the page stays clear of the fixed bar and the phone's home bar. */
+.shellTabs {
+  composes: shell;
+  padding-bottom: calc(var(--vendor-tab-height) + env(safe-area-inset-bottom, 0px));
 }
 
 .topbar {
@@ -470,52 +482,17 @@
   background: var(--color-surface);
 }
 
-.who {
+.topbarEnd {
   margin-left: auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
   min-width: 0;
-  font-size: var(--type-label-size);
-  overflow-wrap: anywhere;
-}
-
-.nav {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-
-.navList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.navLink {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-min-hit-target);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-control);
-  color: var(--color-text);
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.navLink[aria-current="page"] {
-  background: #fff0ec;
-  color: #8f3326;
-  font-weight: 700;
 }
 
 .content {
   min-width: 0;
   width: 100%;
-  max-width: 960px;
+  max-width: var(--vendor-content-max);
   margin: 0 auto;
   padding: var(--space-5) var(--gutter) var(--space-8);
   /* A shop name or a review note of 80 unbroken characters wraps instead of pushing a 320 px screen sideways. */
@@ -533,10 +510,93 @@
   outline: none;
 }
 
-@media (min-width: 768px) {
-  .nav {
-    flex: 0 1 auto;
-  }
+/* The five tabs, fixed at the bottom. Below the step-up dialog's overlay (z-index 50). */
+.tabBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-surface);
+}
+
+.tabList {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  max-width: var(--vendor-content-max);
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.tabItem {
+  display: grid;
+  min-width: 0;
+}
+
+.tabLink {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--vendor-tab-height);
+  padding: var(--space-1) 0;
+  color: var(--color-text);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+}
+
+.tabLink[aria-current="page"] {
+  background: var(--vendor-current-surface);
+  color: var(--vendor-current-text);
+  font-weight: 700;
+}
+
+.tabIcon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+/* Waiting orders: dark text on coral (spec 7.0), over the top right of the Orders icon. */
+.tabBadge {
+  position: absolute;
+  top: calc(-1 * var(--space-1));
+  left: var(--space-2);
+  min-width: 20px;
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-text);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* A long label (French "Commandes" at 320 px) wraps onto a second line; it is never cut off. */
+.tabLabel {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/* A focused screen's way back, at the top of its content. */
+.backBar {
+  min-width: 0;
+}
+
+.backLink {
+  gap: var(--space-2);
 }
 
 .field {

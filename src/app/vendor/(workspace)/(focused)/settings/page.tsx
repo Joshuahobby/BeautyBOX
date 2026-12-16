@@ -1,19 +1,21 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
-import { ENTITY_TYPE_LABEL, PAYOUT_METHOD_LABEL } from "@/components/vendor/labels";
+import { ENTITY_TYPE_LABEL, PAYOUT_METHOD_LABEL, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
-import { vendorPageAccess } from "@/server/vendor-page";
+import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
 
 export default async function VendorSettingsPage() {
-  const access = await vendorPageAccess({ allowDraft: true, allowPending: true });
+  const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return <NoVendorAccess />;
   const shop = await getVendorOnboarding(access.vendor);
   return (
     <div className={styles.stack}>
+      <VendorBackBar href="/vendor/shop" label={VENDOR_SHELL_COPY.backToShop} />
       <h1 className="page-title">Shop settings</h1>
       <p className={styles.lead}>Personal details are hidden except the last digits. To change anything after your application is sent, contact BeautyBOX support.</p>
 

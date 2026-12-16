@@ -9,7 +9,7 @@ import { adminHeader, expectNoHorizontalScroll } from "./helpers";
 // Phase 2 M2b: the seller app has its own service worker (/vendor/sw.js, scope /vendor), its own
 // cache prefix (bb-vendor-) and its own offline screen. It never stores a seller page, an API answer,
 // an RSC payload or a photo, and a shopper rollback (BB_DISABLE) never removes it. Synthetic data on
-// the local TEST database only.
+// the local TEST database only. The signed-in e-mail shows on the Shop tab (/vendor/shop).
 
 test.describe.configure({ mode: "serial" });
 test.use({ viewport: { width: 360, height: 780 } });
@@ -162,7 +162,7 @@ test("shopper rollback leaves the vendor worker registered", async ({ page, requ
 
 test("caches hold only the offline shell after browsing", async ({ page, context }) => {
   const email = await signInSeller(context);
-  await page.goto("/vendor");
+  await page.goto("/vendor/shop");
   await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
   await vendorWorkerReady(page);
   // Browse while controlled: seller pages, a client-side (RSC) load and a private API answer.
@@ -204,7 +204,7 @@ test("offline navigation shows the offline screen", async ({ page, context, requ
   const email = await signInSeller(context);
   const before = await settings(request, { supportPhone: SUPPORT_PHONE }, "Synthetic support phone for the seller offline screen");
   try {
-    await page.goto("/vendor");
+    await page.goto("/vendor/shop");
     await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
     await vendorWorkerReady(page);
     // The online layout hands the worker the public business phone; nothing else is kept.
@@ -241,7 +241,7 @@ test("offline navigation shows the offline screen", async ({ page, context, requ
 
     // With no phone in settings, the worker forgets it and the offline screen shows no contact links.
     await settings(request, { supportPhone: null }, "Remove the synthetic support phone for the seller offline check");
-    await page.goto("/vendor");
+    await page.goto("/vendor/shop");
     await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
     await vendorWorkerReady(page);
     await expect
@@ -281,7 +281,7 @@ test("the seller app never asks for alerts on page load and never stores its con
     }
   });
   const email = await signInSeller(context);
-  await page.goto("/vendor");
+  await page.goto("/vendor/shop");
   await expect(page.getByText(email).filter({ visible: true }).first()).toBeVisible();
   await vendorWorkerReady(page);
   const config = await page.evaluate(async () => {

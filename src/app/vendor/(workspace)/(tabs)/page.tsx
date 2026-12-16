@@ -1,21 +1,23 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
-import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
+import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import { VendorAlertsButton } from "@/components/vendor/VendorAlertsButton";
 import styles from "@/components/vendor/Vendor.module.css";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
 import { vendorMfaStatus } from "@/modules/vendors/mfa";
-import { vendorPageAccess } from "@/server/vendor-page";
+import { vendorAppConfig } from "@/modules/vendors/push";
+import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
 
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
 export default async function VendorOverviewPage() {
-  const access = await vendorPageAccess({ allowDraft: true, allowPending: true });
+  const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return <NoVendorAccess />;
-  const [shop, mfa] = await Promise.all([getVendorOnboarding(access.vendor), vendorMfaStatus(access.vendor)]);
+  const [shop, mfa, app] = await Promise.all([getVendorOnboarding(access.vendor), vendorMfaStatus(access.vendor), vendorAppConfig()]);
   const editable = shop.status === "DRAFT" || shop.status === "REJECTED";
   return (
     <div className={styles.stack}>
@@ -82,6 +84,15 @@ export default async function VendorOverviewPage() {
           </Link>
         </div>
       </section>
+
+      {/* Only while seller push is on (pushKey is null otherwise). Permission is asked on the tap only. */}
+      {app.pushKey ? (
+        <section className={styles.fieldset} aria-labelledby="alerts-title">
+          <h2 id="alerts-title" className="section-title">{VENDOR_SHELL_COPY.orderAlerts}</h2>
+          <p className={styles.lead}>{VENDOR_SHELL_COPY.orderAlertsLead}</p>
+          <VendorAlertsButton pushKey={app.pushKey} />
+        </section>
+      ) : null}
     </div>
   );
 }

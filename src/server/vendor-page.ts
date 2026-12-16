@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { resolveVendor, type VendorAccessOptions } from "@/modules/vendors/identity";
@@ -14,3 +15,10 @@ export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allow
   if (state.kind === "MFA_REQUIRED") redirect("/vendor/mfa");
   return state;
 }
+
+/**
+ * The seller workspace's access check (draft and in-review shops included), resolved once per request.
+ * Layouts render in parallel with pages, so the workspace layout, the tab or focused layout and the
+ * page each call this; they share one answer, and each still refuses to render without it.
+ */
+export const vendorWorkspaceAccess = cache(() => vendorPageAccess({ allowDraft: true, allowPending: true }));
