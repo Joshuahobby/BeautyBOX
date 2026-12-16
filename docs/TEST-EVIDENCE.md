@@ -1,5 +1,13 @@
 # Test evidence
 
+## Phase 2 Milestone 2a deployment — 16 December 2026
+
+[PR #99](https://github.com/Joshuahobby/BeautyBOX/pull/99) passed [Build, data and browser checks](https://github.com/Joshuahobby/BeautyBOX/actions/runs/49875703648/job/153697833942), Vercel and Vercel Preview Comments on `fd68b30232e432cc92f57a01d7f1e597bdc926da`. On founder approval it merged at 19:06 UTC as `04e7f70b00e946d6d518e9a395fcd423f0a66460`.
+
+- `git fetch origin main` and `git show -s --format="%H %P" origin/main` confirmed the two parents, `52be72f` and `fd68b30`. `git diff --exit-code fd68b30 04e7f70` found no difference in their files.
+- During rollout, the two hosts briefly served different revisions. At 19:07 UTC, `Invoke-WebRequest` on `/` and `/api/v1/catalog/products` on both `beautyboxmarket.com` and `staging.beautyboxmarket.com` returned HTTP 200 and the full merge SHA in `X-Beautybox-Revision`. Both home pages had the BeautyBOX title. Both catalogue responses contained a list of items and a total.
+- The post-deployment check used public reads only. It did not create a live order, send a payment prompt or test signed-in actions. Both hosts share the live database. The migration record below describes the earlier pre-merge check.
+
 ## Phase 2 Milestone 2a hosted migration — 16 December 2026
 
 On the founder's authorization, the M2a migration `20261216000000_phase2_m2a_vendor_orders` was applied to the hosted database that serves the live shop, before PR #99 merges. Source: `6d8a8da` on `t3/phase2-m2`, which is up to date with `origin/main` at `52be72f`. The operator ran the commands below from this checkout and read the founder's `.env.staging.local` from the main checkout with `--env-file`; no value was printed. The DR-037 compatibility check of the live build against the M2a schema is in the [M2a entry below](#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026).
