@@ -40,15 +40,20 @@ export async function claimDueJobs(input: {
   leaseSeconds: number;
   owner: string;
   onlyJobId?: string;
+  /** Types still served by a deferring handler. A row parked as HANDLER_NOT_ENABLED whose type is not in this list has just been activated, so its first real claim starts a fresh attempt count. */
+  deferredTypes?: readonly string[];
 }): Promise<ClaimedJob[]> {
   const at = now();
+  const deferredTypes = [...(input.deferredTypes ?? [])];
   const leaseUntil = addSeconds(at, input.leaseSeconds);
   const rows = await db().$queryRaw<
     { id: string; type: JobType; entity_id: string; payload: unknown; attempts: number; unique_intent_key: string }[]
   >`
     UPDATE commerce.outbox_jobs AS j
        SET state = 'LEASED'::commerce."JobState", lease_until = ${leaseUntil}, lease_owner = ${input.owner},
-           attempts = j.attempts + 1, updated_at = ${at}
+           attempts = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
+                           THEN 1 ELSE j.attempts + 1 END,
+           updated_at = ${at}
      WHERE j.id IN (
        SELECT id FROM commerce.outbox_jobs
         WHERE ((state IN ('READY', 'RETRY_DUE') AND due_at <= ${at})

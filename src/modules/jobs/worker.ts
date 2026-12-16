@@ -50,7 +50,8 @@ export type WorkerResult = { claimed: number; completed: number; retryDue: numbe
 // capped cadence, until resolved.
 // Deferring handlers (see deferred.ts) also never exhaust: they keep the job parked until
 // the real handler ships.
-const NEVER_EXHAUST: ReadonlySet<JobType> = new Set<JobType>(["PAYMENT_CHECK", "REFUND_CHECK", "REFUND_SUBMIT", ...DEFERRED_JOB_TYPES]);
+const MONEY_NEVER_EXHAUST: ReadonlySet<JobType> = new Set<JobType>(["PAYMENT_CHECK", "REFUND_CHECK", "REFUND_SUBMIT"]);
+const neverExhausts = (type: JobType) => MONEY_NEVER_EXHAUST.has(type) || DEFERRED_JOB_TYPES.includes(type);
 
 /** Every job type with a registered handler. A test keeps this equal to the Prisma enum. */
 export const handledJobTypes = (): readonly JobType[] => Object.keys(HANDLERS) as JobType[];
@@ -78,12 +79,12 @@ export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: numbe
   while (now().getTime() - started < input.maxRuntimeMs) {
     const remaining = input.batchSize - result.claimed;
     if (remaining <= 0) break;
-    const jobs = await claimDueJobs({ batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId });
+    const jobs = await claimDueJobs({ batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId, deferredTypes: DEFERRED_JOB_TYPES });
     if (jobs.length === 0) break;
     result.claimed += jobs.length;
     for (const job of jobs) {
       const outcome = await runOne(job);
-      const settled = await settleJob(job, outcome, NEVER_EXHAUST.has(job.type) ? Number.MAX_SAFE_INTEGER : 50);
+      const settled = await settleJob(job, outcome, neverExhausts(job.type) ? Number.MAX_SAFE_INTEGER : 50);
       if (!settled) lostLease++;
       else if (outcome.kind === "DONE") result.completed++;
       else if (outcome.kind === "RETRY") result.retryDue++;

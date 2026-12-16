@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db, transaction } from "@/server/db";
 import { enqueueJob } from "@/modules/jobs/outbox";
-import { runDueJobs } from "@/modules/jobs/worker";
-import { DEFERRED_JOB_TYPES } from "@/modules/jobs/deferred";
+import { registerJobHandler, runDueJobs } from "@/modules/jobs/worker";
+import { DEFERRED_JOB_TYPES, deferredHandler, leaveDeferredSetForTests, restoreDeferredSetForTests } from "@/modules/jobs/deferred";
 import { opsSummary } from "@/modules/ops/summary";
 import { advanceSeconds, key, ownerQuery, resetDatabase } from "./harness";
 
@@ -60,6 +60,79 @@ describe("deferring job handlers", () => {
     expect(after.alerts).not.toContain("JOB_BACKLOG");
     expect(after.alerts).not.toContain("JOBS_NEED_REVIEW");
     expect(await db().outboxJob.count({ where: { state: "RETRY_DUE" } })).toBe(DEFERRED_JOB_TYPES.length);
+  });
+
+  async function seedRow(type: string, state: "NEEDS_REVIEW" | "LEASED") {
+    await ownerQuery(
+      `INSERT INTO commerce.outbox_jobs (unique_intent_key, type, entity_id, payload, due_at, state, lease_owner, lease_until, last_error_code)
+       VALUES ($1, $2::commerce."JobType", $3::uuid, '{}'::jsonb, now(), $4::commerce."JobState", $5, $6, 'SEEDED')`,
+      [key(), type, randomUUID(), state, state === "LEASED" ? "dead-worker" : null, state === "LEASED" ? new Date(Date.now() - 120_000) : null],
+    );
+  }
+
+  it("deferred-type rows in review or with an expired lease raise no alert", async () => {
+    const before = await opsSummary();
+    for (const type of DEFERRED_JOB_TYPES) {
+      await seedRow(type, "NEEDS_REVIEW");
+      await seedRow(type, "LEASED");
+    }
+    const after = await opsSummary();
+    expect(after.jobs).toEqual(before.jobs);
+    expect(after.alerts).toEqual(before.alerts);
+  });
+
+  it("live-type rows in review or with an expired lease still raise their alerts", async () => {
+    await seedRow("KYC_PURGE", "NEEDS_REVIEW");
+    await seedRow("KYC_PURGE", "LEASED");
+    const summary = await opsSummary();
+    expect(summary.jobs).toMatchObject({ needsReview: 1, staleLeases: 1 });
+    expect(summary.alerts).toEqual(expect.arrayContaining(["JOBS_NEED_REVIEW", "STALE_JOB_LEASES"]));
+  });
+
+  describe("activation of a deferred type", () => {
+    const TYPE = "VENDOR_PAYOUT_EXECUTE" as const;
+    const original = [...DEFERRED_JOB_TYPES];
+    afterEach(() => {
+      restoreDeferredSetForTests(original);
+      registerJobHandler(TYPE, deferredHandler());
+    });
+
+    async function parkedAfter60Deferrals() {
+      const intent = await enqueue(TYPE);
+      for (let i = 0; i < 60; i++) {
+        advanceSeconds(21_601);
+        await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
+      }
+      expect(await row(intent)).toMatchObject({ attempts: 60, last_error_code: "HANDLER_NOT_ENABLED" });
+      return intent;
+    }
+
+    it("the real handler gets a fresh retry budget: RETRY once, then DONE", async () => {
+      const intent = await parkedAfter60Deferrals();
+      let calls = 0;
+      leaveDeferredSetForTests(TYPE);
+      registerJobHandler(TYPE, async () => (++calls === 1 ? { kind: "RETRY", afterSeconds: 5, errorCode: "TRANSIENT" } : { kind: "DONE" }));
+      advanceSeconds(21_601);
+      await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
+      expect(await row(intent)).toMatchObject({ state: "RETRY_DUE", attempts: 1, last_error_code: "TRANSIENT" });
+      advanceSeconds(10);
+      await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
+      expect(await row(intent)).toMatchObject({ state: "SUCCEEDED", attempts: 2 });
+    });
+
+    it("an ordinary retry still exhausts at the normal limit after activation", async () => {
+      const intent = await parkedAfter60Deferrals();
+      leaveDeferredSetForTests(TYPE);
+      registerJobHandler(TYPE, async () => ({ kind: "RETRY", afterSeconds: 5, errorCode: "TRANSIENT" }));
+      for (let i = 0; i < 49; i++) {
+        advanceSeconds(i === 0 ? 21_601 : 10);
+        await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
+      }
+      expect(await row(intent)).toMatchObject({ state: "RETRY_DUE", attempts: 49 });
+      advanceSeconds(10);
+      await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
+      expect(await row(intent)).toMatchObject({ state: "NEEDS_REVIEW", attempts: 50, last_error_code: "TRANSIENT" });
+    });
   });
 
   it("an overdue job of a live type still raises the backlog alert", async () => {

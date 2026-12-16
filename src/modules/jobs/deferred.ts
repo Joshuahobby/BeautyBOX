@@ -14,9 +14,14 @@ export function deferredHandler(): (job: ClaimedJob) => Promise<JobOutcome> {
 }
 
 /** Job types whose real handler ships in a later milestone. Remove a type here when its handler lands. */
-export const DEFERRED_JOB_TYPES: readonly JobType[] = [
-  "VENDOR_PUSH_SEND",
-  "MEDIA_PUBLIC_SYNC_BATCH",
-  "VENDOR_ORDER_SLA_CHECK",
-  "VENDOR_PAYOUT_EXECUTE",
-];
+const DEFERRED: JobType[] = ["VENDOR_PUSH_SEND", "MEDIA_PUBLIC_SYNC_BATCH", "VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_EXECUTE"];
+export const DEFERRED_JOB_TYPES: readonly JobType[] = DEFERRED;
+
+/** Test seam that mirrors shipping a real handler: the type leaves the deferred set (and so NEVER_EXHAUST). */
+export function leaveDeferredSetForTests(type: JobType) {
+  const i = DEFERRED.indexOf(type);
+  if (i >= 0) DEFERRED.splice(i, 1);
+}
+export function restoreDeferredSetForTests(types: readonly JobType[]) {
+  DEFERRED.splice(0, DEFERRED.length, ...types);
+}
