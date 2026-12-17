@@ -1,5 +1,68 @@
 # Test evidence
 
+## 404 pages on the live shop — 17 December 2026
+
+PR #100 merged as `0b66566` and PR #101 as `18e9a80`, both with merge commits after GitHub Actions passed: run 49922268542 for #100, and run 49929014702 for #101, started with `workflow_dispatch` because CI does not run on a PR into a feature branch. After Vercel reported the `18e9a80` deployment successful, `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 18e9a804ec9629e0ad59f068073c9a6a325887fa`. Earlier, between the two merges, both hosts served `0b66566`, and `/no-such-page` returned 404.
+
+**Status codes,** page loads with `Sec-Fetch-Dest: document`, against `https://beautyboxmarket.com`:
+
+| Address | Status | Title |
+| --- | --- | --- |
+| `/no-such-page`, `/products/no-such-product`, `/help/no-such-topic`, `/help/constructor` | 404 | Page not found \| BeautyBOX |
+| `/`, `/shop`, `/help`, `/help/terms` | 200 | their own titles |
+| `/products/adidas-active-endurance-72h-antiperspirant-deo-roll-on-50ml`, the first product from `/api/v1/catalog/products` | 200 | the product's title |
+| `/products/no-such-product` as a router fetch (`RSC: 1`, `Sec-Fetch-Dest: empty`) | 200 | not rewritten, as DR-159 intends |
+
+**Browser checks** (Playwright Chromium, read-only): `/no-such-page` and `/products/no-such-product` at 390 × 844 with touch and at 1440 × 900 each had status 404 and one `main`. All three illustrations had loaded, there was no horizontal overflow, the sparkle control answered the keyboard, and Shop products opened `/shop` with its Products heading. No page errors, console errors (other than the document's own 404) or CSP violations were recorded. Without JavaScript at 320 × 568, `/products/no-such-product` returned 404 and showed the page, with Back to home linking to `/`.
+
+**Preview deployments.** On the PR #100 preview, every page failed with React error #441. The runtime log showed `Invalid server configuration` (`APP_ENV`, `APP_ORIGIN`, `DATABASE_URL` and other values undefined), because the Vercel project sets every environment variable for Production only. The CSP also blocks the preview toolbar (`feedback.js` inline styles and the `vercel.live` frame). Instead, the page was checked on a phone against the local production build of PR #101's code over the home network, with the test database and synthetic data.
+
+Not run: no checkout, no signed-in check, and no timing of the proxy's product lookup.
+
+## Missing products and help topics answer 404 — 17 December 2026
+
+Source: branch `fix/missing-item-404`, stacked on `design/shopper-404` at `14258fe` (PR #100), which is on `04e7f70` (`origin/main`). The runs used the same files as the commit that adds this entry. Nothing was deployed. They ran locally on Windows with Node 22.23.1 and Next.js 16.4.6, in the same temporary copy and test profile as the 404 page entry below (PostgreSQL at `127.0.0.1:55476`, synthetic data, fake providers). Before the runs, all tracked source, test and configuration files matched the checkout byte for byte. The copy leaves out only documentation, `promo/` and the CI workflow.
+
+What changes (DR-159): `src/proxy.ts` asks `src/server/missing-page.ts` about page loads of `/products/<slug>` and `/help/<topic>`. A known miss is rewritten to the 404 page, with the request's CSP nonce. `isPublicProductSlug` shares the product page's visibility query. `policyFor` replaces direct `POLICIES[topic]` lookups, so an inherited name such as `/help/constructor` is no longer treated as a topic.
+
+**Checks.**
+
+- `npm run verify`: passed, 924 of 924 unit tests, including the new `missing-page.test.ts` (6 tests) and the existing `proxy-csp.test.ts`. A first run, made while a production build was running, hit the known 5-second timeout in `adapter-isolation.test.ts`. That file then passed on its own, and the full run above passed on a quiet machine.
+- `npx playwright test` (production build): 211 passed, 13 skipped, 1 failed. The failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)). All eight `not-found.spec.ts` tests passed, including three new ones:
+  - `/products/no-such-product` and `/help/no-such-topic` return 404 with the "Page not found | BeautyBOX" title and one `main`, and leaving through Shop products logs no page error. Before this change, leaving logged React error #419 twice.
+  - A router navigation to a missing product still shows the not-found page and Back to home.
+  - Without JavaScript, `/products/no-such-product` returns 404 and shows the page instead of the loading screen.
+- `npm run test:integration`: 552 passed, 8 skipped in 47 files, with 2 files skipped.
+
+Not run: any hosted check, and no timing of the extra product lookup. A page load of a product now makes one more settings read and one indexed slug query; router prefetches make none.
+
+## BeautyBOX 404 page — 16 December 2026
+
+Source: `bdd86bc` on `design/shopper-404`, on top of `04e7f70` (`main`, 0 commits behind `origin/main`); the runs used the same files before they were committed. Nothing was deployed. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6. They used a copy of the checkout in a temporary folder, with the `playwright.config.ts` test profile (`APP_ENV=test`, fake payments) and PostgreSQL at `127.0.0.1:55476` with synthetic data. The copy meant that a production build could not read the checkout's production environment file. Before the browser runs, the 14 changed and new source files had the same hashes in the checkout and in the copy.
+
+What changes: `src/app/not-found.tsx` is a full-screen page for unmatched addresses with its own header (wordmark, Track order, Help), the "Page not found" heading, and links to home and to `/shop`. `NotFoundPanel.tsx` holds the shared artwork and links, and `(shop)/not-found.tsx` and `staff/(workspace)/not-found.tsx` reuse it inside their existing navigation. `Sparkles.tsx` adds an optional "Hold to sparkle" control: it can be held with a pointer or used from the keyboard, and it is not shown with reduced motion or without JavaScript. The three illustrations are original images in `src/design/not-found/`, 134,636 bytes in total.
+
+**Checks.**
+
+- `npm run verify`: passed, including `contract:check`, `images:check`, `typecheck`, `lint` and 918 of 918 unit tests. An earlier run, made while a production build was running, timed out once in `adapter-isolation.test.ts` at 5 seconds. That file passed on its own, and the full suite then passed twice.
+- Against a production build, `npm run test:e2e -- tests/e2e/not-found.spec.ts tests/e2e/layout-a11y.spec.ts tests/e2e/csp.spec.ts tests/e2e/shopping-flow-review.spec.ts` with the not-found, storefront layout, CSP and fixture filters: 14 of 14 passed. These include axe at 360, 768 and 1440 px, the strict style policy with no inline style attributes, and the five new `not-found.spec.ts` tests: HTTP 404 and the recovery links, a missing product under reduced motion, no artwork preload on `/shop`, keyboard use and a reduced-motion change while the page is open, and 320 px without JavaScript.
+- Layout script, production build: no clipped or overlapping controls, horizontal overflow or targets under 44 px at 19 viewports from 320 × 568 to 2560 × 920. At 200% text, 320, 360, 390, 768 and 1440 px had no clipping, overlap or horizontal overflow. Focus order: BeautyBOX home, Track order, Help, Back to home, Shop products, Hold to sparkle.
+- Network: `/shop` and `/help` requested none of the 404 artwork, and `/404` requested each of the four files once.
+- Interaction at 1440 px (mouse) and 390 px (touch emulation): keyboard, toggle, press and release, leaving the control or cancelling the touch, a long hold, and turning on reduced motion during a press all behaved as intended.
+- Matched routes that call `notFound()`: `/help/not-a-real-topic`, `/products/no-such-product` and `/staff/orders/missing-order` each rendered one `main` with both recovery links, a `noindex` robots tag and no overflow at 1440, 768, 390 and 320 px. Help, Track order and the wordmark led to `/help`, `/order-access` and `/`.
+
+**Known limits, not changed by this work.**
+
+- Unmatched addresses return HTTP 404 and work without JavaScript. `/products/<missing>` and `/help/<missing>` return HTTP 200, because the route's loading screen has already been sent when the page finds the item missing. With JavaScript, shoppers see the 404 page and the robots tag says `noindex`. Without JavaScript, those two routes stay on their loading screen.
+- Leaving a missing product page through a link logs React error #419 twice in the browser console (the server could not finish a Suspense boundary). The same two errors appeared when the copy was rebuilt with the 404 page from `04e7f70` and the new `(shop)` and staff `not-found.tsx` removed, so the error was already there before this change. The copy was then put back to the branch's files.
+
+**Full suites, 17 December 2026,** on the same files and test profile:
+
+- `npx playwright test` (production build): 208 passed, 13 skipped, 1 failed. The failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).
+- `npm run test:integration`: 552 passed, 8 skipped in 47 files, with 2 files skipped.
+
+Not run: any hosted check. The page has not been reviewed on a real phone.
+
 ## Phase 2 Milestone 2a deployment — 16 December 2026
 
 [PR #99](https://github.com/Joshuahobby/BeautyBOX/pull/99) passed [Build, data and browser checks](https://github.com/Joshuahobby/BeautyBOX/actions/runs/49875703648/job/153697833942), Vercel and Vercel Preview Comments on `fd68b30232e432cc92f57a01d7f1e597bdc926da`. On founder approval it merged at 19:06 UTC as `04e7f70b00e946d6d518e9a395fcd423f0a66460`.

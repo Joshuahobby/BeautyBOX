@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { publicMediaBase } from "@/modules/catalog/media";
 import { VENDOR_WORKER_PATH } from "@/pwa/vendor-policy";
+import { isDocumentRequest, isMissingShopItem } from "@/server/missing-page";
 import {
   accessCookieValue,
   gateDecision,
@@ -152,6 +153,19 @@ export async function proxy(request: NextRequest) {
     rewritten.headers.set("X-BeautyBOX-Access", "locked");
     rewritten.headers.set("Content-Security-Policy", csp);
     return rewritten;
+  }
+  // A page load of a missing product or help topic: answer 404 before any loading screen
+  // streams. Router fetches and prefetches skip the lookup and still reach the page's own
+  // not-found boundary.
+  if (
+    isDocumentRequest(request.headers, request.method) &&
+    (await isMissingShopItem(request.nextUrl.pathname))
+  ) {
+    const missing = NextResponse.rewrite(new URL("/404", request.url), {
+      request: { headers: requestHeaders },
+    });
+    missing.headers.set("Content-Security-Policy", csp);
+    return missing;
   }
   let response = NextResponse.next({ request: { headers: requestHeaders } });
 

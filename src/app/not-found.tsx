@@ -1,14 +1,35 @@
-import { ButtonLink } from "@/components/ui/Button";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import { Wordmark } from "@/components/layout/Wordmark";
 import { messages } from "@/messages";
+import NotFoundPanel from "./NotFoundPanel";
+import styles from "./not-found.module.css";
+
+export const metadata: Metadata = { title: messages.errors.notFoundTitle };
 
 export default function NotFound() {
   return (
-    <div className="container page u-max-712">
-      <div className="stack-4">
-        <h1 className="page-title">{messages.errors.notFoundTitle}</h1>
-        <p>{messages.errors.notFoundBody}</p>
-        <ButtonLink href="/shop">{messages.home.shopProducts}</ButtonLink>
+    <main id="main" className={styles.page}>
+      <div className={styles.header}>
+        <Link
+          href="/"
+          prefetch={false}
+          className={styles.brand}
+          aria-label={messages.brand.homeLabel}
+        >
+          <Wordmark reversed />
+        </Link>
+        <Link href="/order-access" prefetch={false} className={styles.track}>
+          {messages.errors.trackOrder}
+        </Link>
+        <Link href="/help" prefetch={false} className={styles.help}>
+          {messages.nav.help}
+          <ArrowUpRight size={17} aria-hidden="true" />
+        </Link>
       </div>
-    </div>
+
+      <NotFoundPanel />
+    </main>
   );
 }
