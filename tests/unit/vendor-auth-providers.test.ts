@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetServerEnvForTests, serverEnv } from "@/server/env";
 import { setAdaptersForTests, turnstileAdapter } from "@/adapters/registry";
-import { SupabaseStaffVerifier } from "@/adapters/auth/supabase";
+import { SupabaseStaffVerifier, SupabaseVendorOAuthExchanger } from "@/adapters/auth/supabase";
 import { TestVendorVerifier } from "@/adapters/auth/test";
 import type { VerifiedStaffClaims } from "@/adapters/auth/types";
 import { hasVendorMfa, vendorFirstFactor } from "@/modules/vendors/identity";
@@ -12,8 +12,10 @@ import { vendorRequestKind } from "@/pwa/vendor-policy";
 // the password, or with Google only when the switch is on and the account is linked to nothing but an
 // e-mail and Google. A one-time code (otp) is never a seller factor.
 
-const getClaims = vi.hoisted(() => vi.fn());
-vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth: { getClaims } }) }));
+const { getClaims, exchangeCodeForSession, signOut } = vi.hoisted(() => ({
+  getClaims: vi.fn(), exchangeCodeForSession: vi.fn(), signOut: vi.fn(),
+}));
+vi.mock("@supabase/ssr", () => ({ createServerClient: () => ({ auth: { getClaims, exchangeCodeForSession, signOut } }) }));
 
 const uid = "deaafafe-dfed-42ae-95b6-f7cb0b049ae2";
 
@@ -113,6 +115,106 @@ describe("hasVendorMfa", () => {
     });
     expect(hasVendorMfa(mixed, reset, true)).toBe(false);
     expect(hasVendorMfa({ ...mixed, passwordVerifiedAt: after }, reset, true)).toBe(true);
+  });
+});
+
+describe("the hosted Google code exchange", () => {
+  const input = { cookies: { getAll: () => [], setAll: vi.fn() }, headers: new Headers() };
+  const exchanger = () => new SupabaseVendorOAuthExchanger("https://auth.example", "public");
+  const signed = { sub: uid, aal: "aal1", session_id: "s", amr: [{ method: "oauth", timestamp: 1800000005 }], app_metadata: { providers: ["google"] } };
+  type Identity = { provider: string; identity_data?: Record<string, unknown> };
+  const user = (over: { email?: string | null; identities?: Identity[]; user_metadata?: Record<string, unknown>; id?: string } = {}) => ({
+    id: over.id ?? uid,
+    email: over.email === undefined ? "Amina@Example.test" : over.email,
+    user_metadata: over.user_metadata ?? {},
+    identities: over.identities ?? [{ provider: "google", identity_data: { email: "amina@example.test", email_verified: true, full_name: " Amina Salon " } }],
+  });
+  const exchanged = (u: ReturnType<typeof user>) =>
+    exchangeCodeForSession.mockResolvedValueOnce({ data: { session: { access_token: "access" }, user: u }, error: null });
+
+  beforeEach(() => {
+    getClaims.mockReset();
+    exchangeCodeForSession.mockReset();
+    signOut.mockReset();
+    signOut.mockResolvedValue({ error: null });
+    getClaims.mockResolvedValue({ data: { claims: signed }, error: null });
+  });
+
+  it("reads the verified e-mail and name from the provider-issued Google identity", async () => {
+    exchanged(user());
+    const session = await exchanger().exchange("code", input);
+    expect(exchangeCodeForSession).toHaveBeenCalledWith("code");
+    // The new access token is verified, not taken on trust.
+    expect(getClaims).toHaveBeenCalledWith("access");
+    expect(session).toMatchObject({
+      claims: { authUserId: uid, amrMethods: ["oauth"], providers: ["google"], oauthVerifiedAt: new Date(1800000005000) },
+      google: { email: "amina@example.test", emailVerified: true, name: "Amina Salon" },
+    });
+    expect(signOut).not.toHaveBeenCalled();
+    await session!.discard();
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+  });
+
+  it("never takes the e-mail or its verification from user_metadata", async () => {
+    exchanged(user({
+      user_metadata: { email: "amina@example.test", email_verified: true },
+      identities: [{ provider: "google", identity_data: { email: "other@example.test", email_verified: true } }],
+    }));
+    expect((await exchanger().exchange("code", input))?.google).toBeNull();
+    exchanged(user({
+      user_metadata: { email: "amina@example.test", email_verified: true, full_name: "Edited" },
+      identities: [{ provider: "google", identity_data: { email: "amina@example.test" } }],
+    }));
+    expect((await exchanger().exchange("code", input))?.google).toEqual({ email: "amina@example.test", emailVerified: false, name: null });
+    exchanged(user({ user_metadata: { email: "amina@example.test", email_verified: true }, identities: [{ provider: "email", identity_data: { email: "amina@example.test", email_verified: true } }] }));
+    expect((await exchanger().exchange("code", input))?.google).toBeNull();
+  });
+
+  it("refuses a Google identity whose e-mail is not the account's", async () => {
+    for (const [accountEmail, identityEmail] of [
+      ["amina@example.test", "amina@example.org"], [null, "amina@example.test"], ["amina@example.test", ""], ["amina@example.test", 7],
+    ] as const) {
+      exchanged(user({ email: accountEmail, identities: [{ provider: "google", identity_data: { email: identityEmail, email_verified: true } }] }));
+      expect((await exchanger().exchange("code", input))?.google, String(identityEmail)).toBeNull();
+    }
+  });
+
+  it.each([[undefined], [false], ["true"], [1], [null]])("counts email_verified=%j as not verified", async (verified) => {
+    exchanged(user({ identities: [{ provider: "google", identity_data: { email: "amina@example.test", email_verified: verified } }] }));
+    expect((await exchanger().exchange("code", input))?.google).toMatchObject({ emailVerified: false });
+  });
+
+  it("ends the session and refuses when the verified token names another user or cannot be verified", async () => {
+    exchanged(user({ id: "11111111-2222-4333-8444-555555555555" }));
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    expect(signOut).toHaveBeenCalledTimes(1);
+    exchanged(user());
+    getClaims.mockResolvedValueOnce({ data: null, error: new Error("bad signature") });
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    exchanged(user());
+    getClaims.mockRejectedValueOnce(new Error("offline"));
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    exchanged(user());
+    getClaims.mockResolvedValueOnce({ data: { claims: { ...signed, is_anonymous: true } }, error: null });
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    expect(signOut).toHaveBeenCalledTimes(4);
+  });
+
+  it("refuses a code the provider rejects, or an exchange that fails, without a session to end", async () => {
+    exchangeCodeForSession.mockResolvedValueOnce({ data: { session: null, user: null }, error: new Error("invalid grant") });
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    exchangeCodeForSession.mockRejectedValueOnce(new Error("offline"));
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    exchangeCodeForSession.mockResolvedValueOnce({ data: { session: { access_token: "access" }, user: null }, error: null });
+    expect(await exchanger().exchange("code", input)).toBeNull();
+    expect(getClaims).not.toHaveBeenCalled();
+  });
+
+  it("never throws when ending the session fails", async () => {
+    exchanged(user());
+    signOut.mockRejectedValueOnce(new Error("offline"));
+    const session = await exchanger().exchange("code", input);
+    await expect(session!.discard()).resolves.toBeUndefined();
   });
 });
 

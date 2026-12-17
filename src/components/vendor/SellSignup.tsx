@@ -91,7 +91,23 @@ export function SellSignup({ googleEnabled = false }: { googleEnabled?: boolean 
   return (
     <form className={styles.stack} onSubmit={submit} noValidate aria-label="Create your seller account">
       {message ? <Notice tone="danger" title={message} role="alert" /> : null}
-      {googleEnabled ? <GoogleSignInButton purpose="signup" /> : null}
+      {googleEnabled ? (
+        <GoogleSignInButton
+          purpose="signup"
+          onError={setMessage}
+          sharedCheck={{
+            token,
+            onUsed: () => {
+              setToken(null);
+              setResetSignal((value) => value + 1);
+            },
+            onMissing: () => {
+              setErrors({ turnstileToken: "Complete the security check first." });
+              document.getElementById("sell-check")?.focus();
+            },
+          }}
+        />
+      ) : null}
       <TextField id="sell-name" label="Your name or shop name" autoComplete="organization" value={displayName} onChange={(e) => setDisplayName(e.target.value)} error={errors.displayName} />
       <TextField id="sell-email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={errors.email} />
       <TextField

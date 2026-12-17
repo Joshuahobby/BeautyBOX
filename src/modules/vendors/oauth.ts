@@ -29,8 +29,11 @@ import { registerGoogleVendorAccount } from "./onboarding";
 export const OAUTH_INTENT_COOKIE = "bb_vendor_oauth";
 export const OAUTH_INTENT_SECONDS = 600;
 export const OAUTH_CALLBACK_PATH = "/vendor/auth/callback";
-/** The security check's action for both purposes (the widget sends the same name). */
-export const OAUTH_TURNSTILE_ACTION = "vendor_google";
+/**
+ * The security check's action (the widget sends the same name). On /sell the Google button uses the
+ * sign-up form's own check, so one form has one check; the sign-in page has its own for Google.
+ */
+export const oauthTurnstileAction = (purpose: "signin" | "signup") => (purpose === "signup" ? "vendor_signup" : "vendor_google");
 
 export const OAUTH_REDIRECTS = {
   workspace: "/vendor",
@@ -38,6 +41,7 @@ export const OAUTH_REDIRECTS = {
   noAccount: "/vendor/sign-in?error=no-account",
   notAllowed: "/vendor/sign-in?error=not-allowed",
   usePassword: "/vendor/sign-in?error=use-password",
+  cancelled: "/vendor/sign-in?error=cancelled",
   unavailable: "/vendor/sign-in?error=unavailable",
 } as const;
 export type VendorOAuthRedirect = (typeof OAUTH_REDIRECTS)[keyof typeof OAUTH_REDIRECTS];
@@ -91,7 +95,7 @@ export async function startVendorOAuth(
   if (input.purpose === "signup" && !(await currentSettings()).vendorSignupEnabled) {
     throw new DomainError("FORBIDDEN", "Vendor sign-up is not open yet.");
   }
-  const human = await turnstileAdapter().verify({ token: input.turnstileToken, expectedAction: OAUTH_TURNSTILE_ACTION, remoteIp: meta.remoteIp });
+  const human = await turnstileAdapter().verify({ token: input.turnstileToken, expectedAction: oauthTurnstileAction(input.purpose), remoteIp: meta.remoteIp });
   if (!human) throw new DomainError("FORBIDDEN", "We could not verify that you are not a robot. Please try again.");
   return { cookie: issueVendorOAuthIntent(input.purpose) };
 }
@@ -152,16 +156,19 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
 }
 
 /**
- * GET /vendor/auth/callback. Refused (404) while the switch is off. Without a valid, unexpired intent no
- * code is exchanged. `keepSession: false` means the route must drop every session cookie the exchange
- * wrote: the session was refused (and ended at the provider, best effort).
+ * GET /vendor/auth/callback. Refused (404) while the switch is off. Google (through Supabase) returns an
+ * `error` and no code when the seller cancels or Google fails: that is "cancelled", not a refusal of the
+ * account. Without a valid, unexpired intent no code is exchanged. `keepSession: false` means the route
+ * must drop every session cookie the exchange wrote: the session was refused (and ended at the provider,
+ * best effort).
  */
 export async function completeVendorOAuth(
-  auth: AuthInput & { code: string | null },
+  auth: AuthInput & { code: string | null; providerError?: boolean },
   intentCookie: string | undefined,
   meta: { remoteIp: string; requestId: string | null },
 ): Promise<Decision> {
   if (!vendorGoogleSignInEnabled()) throw notFound();
+  if (!auth.code && auth.providerError) return refuse(OAUTH_REDIRECTS.cancelled);
   const intent = readVendorOAuthIntent(intentCookie);
   if (!intent || !auth.code || auth.code.length > 2048) return refuse(OAUTH_REDIRECTS.notAllowed);
   const exchanger = vendorOAuthExchanger();

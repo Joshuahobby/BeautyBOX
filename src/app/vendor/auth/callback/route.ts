@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import type { CookieAccess } from "@/adapters/auth/types";
+import { DomainError } from "@/modules/shared/errors";
 import { vendorGoogleSignInEnabled } from "@/modules/vendors/identity";
 import {
   completeVendorOAuth, OAUTH_INTENT_COOKIE, OAUTH_REDIRECTS, vendorOAuthIntentCookieOptions, type VendorOAuthRedirect,
@@ -28,12 +29,17 @@ export async function GET(request: NextRequest) {
   let keepSession = false;
   try {
     ({ redirectTo, keepSession } = await completeVendorOAuth(
-      { cookies, headers: request.headers, code: request.nextUrl.searchParams.get("code") },
+      {
+        cookies, headers: request.headers,
+        code: request.nextUrl.searchParams.get("code"),
+        providerError: request.nextUrl.searchParams.has("error"),
+      },
       request.cookies.get(OAUTH_INTENT_COOKIE)?.value,
       { remoteIp: clientAddress(request), requestId },
     ));
-  } catch {
-    logEvent("warn", "vendor_oauth_callback_failed", { requestId });
+  } catch (error) {
+    // The error code only (for example RATE_LIMITED or a database fault as UNEXPECTED): never a message or e-mail.
+    logEvent("warn", "vendor_oauth_callback_failed", { requestId, code: error instanceof DomainError ? error.code : "UNEXPECTED" });
     redirectTo = OAUTH_REDIRECTS.unavailable;
   }
   const response = NextResponse.redirect(new URL(redirectTo, serverEnv().APP_ORIGIN), { status: 303, headers: NO_STORE });

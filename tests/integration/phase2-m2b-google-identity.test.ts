@@ -11,6 +11,7 @@ import { now } from "@/modules/shared/clock";
 import { OAUTH_INTENT_COOKIE } from "@/modules/vendors/oauth";
 import { db } from "@/server/db";
 import { resetServerEnvForTests } from "@/server/env";
+import { rateLimit } from "@/server/http/rate-limit";
 import { vendorPageAccess } from "@/server/vendor-page";
 import * as signupRoute from "@/app/api/v1/vendor/signup/route";
 import * as intentRoute from "@/app/api/v1/vendor/oauth/intent/route";
@@ -44,6 +45,18 @@ vi.mock("next/headers", () => ({
   headers: async () => page.headers,
   cookies: async () => ({ getAll: () => [] }),
 }));
+
+const logged = vi.hoisted(() => [] as Array<{ event: string; fields: Record<string, unknown> }>);
+vi.mock("@/server/log", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/log")>();
+  return {
+    ...actual,
+    logEvent: (level: Parameters<typeof actual.logEvent>[0], event: string, fields: Record<string, unknown> = {}) => {
+      logged.push({ event, fields });
+      return actual.logEvent(level, event, fields);
+    },
+  };
+});
 
 type Handler = (request: NextRequest, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
 type CallOptions = { vendor?: string; staff?: string; body?: unknown; params?: Record<string, string>; headers?: Record<string, string> };
@@ -507,7 +520,7 @@ describe("the intent and the callback", () => {
 
   it("never redirects outside the fixed list", async () => {
     const { authUserId, email } = await googleSignUp();
-    const allowed = ["/vendor", "/sell", "/vendor/sign-in?error=no-account", "/vendor/sign-in?error=not-allowed", "/vendor/sign-in?error=use-password", "/vendor/sign-in?error=unavailable"];
+    const allowed = ["/vendor", "/sell", "/vendor/sign-in?error=no-account", "/vendor/sign-in?error=not-allowed", "/vendor/sign-in?error=use-password", "/vendor/sign-in?error=cancelled", "/vendor/sign-in?error=unavailable"];
     for (const query of ["next=https://evil.example/x", "next=//evil.example", "redirect_to=https://evil.example", "next=/staff", "redirectTo=/vendor/settings"]) {
       const { cookie } = await intent("signin");
       const done = await callback({ session: googleSession(authUserId), email, intent: cookie, query });
@@ -520,5 +533,31 @@ describe("the intent and the callback", () => {
     const hostile = await call(callbackRoute.GET, "GET", "https://evil.example/vendor/auth/callback?code=x", { headers: { host: "evil.example" } });
     expect(new URL(hostile.response.headers.get("location")!).origin).toBe(origin());
     expect(hostile.response.headers.get("cache-control")).toMatch(/no-store/);
+  });
+
+  it("sends a seller who cancels at Google to a calm cancelled notice, never a refusal", async () => {
+    const { authUserId, email } = await googleSignUp();
+    const query = "error=access_denied&error_description=The+user+denied+access";
+    for (const [label, value] of [["with an intent", (await intent("signin")).cookie], ["without an intent", null]] as const) {
+      const done = await callback({ session: googleSession(authUserId), email, intent: value, code: null, query });
+      expect(done, label).toMatchObject({ status: 303, redirect: "/vendor/sign-in?error=cancelled", signedIn: false, clearsIntent: true });
+      expect(done.origin, label).toBe(origin());
+    }
+    // A code with an error is not a cancel: the code is still checked against the intent as usual.
+    const done = await callback({ session: googleSession(authUserId), email, intent: null, query });
+    expect(done).toMatchObject({ redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
+  });
+
+  it("logs the error code, and nothing else about the seller, when the callback fails", async () => {
+    const email = `limited-${randomUUID().slice(0, 6)}@example.test`;
+    for (let i = 0; i < 5; i += 1) await rateLimit("vendorSignup", "email:" + email);
+    const { cookie } = await intent("signup");
+    logged.length = 0;
+    const done = await callback({ session: googleSession(randomUUID()), email, name: "Limited Shop", intent: cookie });
+    expect(done).toMatchObject({ redirect: "/vendor/sign-in?error=unavailable", signedIn: false });
+    const failure = logged.find((entry) => entry.event === "vendor_oauth_callback_failed");
+    expect(failure?.fields).toEqual({ requestId: expect.any(String), code: "RATE_LIMITED" });
+    expect(JSON.stringify(logged)).not.toContain(email);
+    expect(await db().sellerMembership.count({ where: { email } })).toBe(0);
   });
 });

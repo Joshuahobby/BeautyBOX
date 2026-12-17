@@ -13,21 +13,26 @@ import { vendorAuthClient } from "@/lib/supabase-browser";
 import styles from "./Vendor.module.css";
 
 /** Why the Google callback or a seller page sent the seller back here (the fixed ?error= values). */
-const RETURN_NOTICE: Record<string, { tone: "warning" | "danger"; title: string; body: string }> = {
+const RETURN_NOTICE: Record<string, { tone: "info" | "warning" | "danger"; title: string; body: string }> = {
   "no-account": {
     tone: "warning",
     title: "No seller account uses this Google account",
-    body: "Apply to sell first, or sign in with the e-mail and password you applied with.",
+    body: "To sell on BeautyBOX, apply first: while applications are open, you can apply with this Google account on the Apply to sell page. If you applied with an e-mail and password, sign in with those below.",
   },
   "use-password": {
     tone: "warning",
-    title: "Sign in with your e-mail and password.",
-    body: "Your seller account was created with an e-mail and password, so Google cannot open it.",
+    title: "This account uses an e-mail and password",
+    body: "Sign in with your e-mail and password. Your seller account was created with them, so Google cannot open it.",
   },
   "use-google": {
     tone: "warning",
-    title: "Sign in with Google.",
-    body: "Your seller account was created with Google, so use Continue with Google.",
+    title: "This account uses Google",
+    body: "Sign in with Google. Your seller account was created with Google, so use Continue with Google.",
+  },
+  cancelled: {
+    tone: "info",
+    title: "Google sign-in was cancelled",
+    body: "You can try again, or sign in with your e-mail and password.",
   },
   "not-allowed": {
     tone: "danger",
@@ -105,11 +110,23 @@ export function VendorSignInForm({ googleEnabled }: { googleEnabled: boolean }) 
         {resetDone ? <Notice tone="success" title={PASSWORD_RESET_NOTICE} role="status" /> : null}
         {error ? <Notice tone="danger" title={error} role="alert" /> : null}
         {returned && !error ? (
-          <Notice tone={RETURN_NOTICE[returned]!.tone} title={RETURN_NOTICE[returned]!.title} role="alert">
+          <Notice
+            tone={RETURN_NOTICE[returned]!.tone}
+            title={RETURN_NOTICE[returned]!.title}
+            role={RETURN_NOTICE[returned]!.tone === "danger" ? "alert" : "status"}
+          >
             <p>{RETURN_NOTICE[returned]!.body}</p>
           </Notice>
         ) : null}
-        {googleEnabled ? <GoogleSignInButton purpose="signin" /> : null}
+        {googleEnabled ? (
+          <GoogleSignInButton
+            purpose="signin"
+            onError={(message) => {
+              setError(message);
+              setReturned(null);
+            }}
+          />
+        ) : null}
         <TextField id="vendor-email" label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
         <TextField id="vendor-password" label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <Button type="submit" full busy={busy} busyLabel="Signing in">
