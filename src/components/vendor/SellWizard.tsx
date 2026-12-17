@@ -19,6 +19,7 @@ import {
   documentsStepErrors,
   editingFlags,
   effectiveGaps,
+  fieldConflict,
   firstErrorField,
   hydrateOnboardingForm,
   logoAlt,
@@ -77,13 +78,11 @@ const AUTOSAVE_TIMEOUT_MS = 15_000;
 const CONFLICT_READ_TIMEOUT_MS = 15_000;
 /** How long the screen waits, after a reload, for the save sent as the old page closed to arrive. */
 const SETTLE_BOUND_MS = 3_000;
-/** A version conflict this soon after this browser's own final save is that save arriving, not another screen. */
-const OWN_FINAL_WINDOW_MS = 20_000;
 /** Kept in this tab only while a final save may still be on its way. No field values are kept. */
 const FINAL_SAVE_MARKER = "beautybox:sell-final-save";
 
-const CONFLICT_NOTICE = "Your application was changed on another screen. We loaded the latest version and kept what you were typing.";
-const SIGNED_OUT_NOTICE = "You signed out on another screen. Sign in again to continue your application.";
+const CONFLICT_NOTICE = "We loaded the latest version of your application. Check your details before you continue.";
+const SIGNED_OUT_NOTICE = "Sign-out started on another screen. Reload to check your account.";
 const ACCOUNT_CHANGED_NOTICE = "A different account is signed in now. This screen stopped saving. Sign in again to continue.";
 const SESSION_ENDED_NOTICE = "You are signed out. Sign in again to keep saving your application.";
 const RECHECK_FAILED = "We still could not look at your application. Check your connection, then choose Check again.";
@@ -97,7 +96,7 @@ const isConflict = (error: unknown) => error instanceof ApiError && error.code =
 function endedBy(error: unknown): "accountChanged" | "sessionEnded" | null {
   if (!(error instanceof ApiError)) return null;
   if (error.code === "ACCOUNT_CHANGED") return "accountChanged";
-  if (error.status === 401) return "sessionEnded";
+  if (error.status === 401 && error.code !== "UNCERTAIN") return "sessionEnded";
   return null;
 }
 
@@ -255,8 +254,15 @@ export function SellWizard({
   const opener = useRef<HTMLElement | null>(null);
   // Set once this screen may no longer save (signed out, or another account signed in).
   const ended = useRef(false);
-  // When this browser last sent a final save, so the conflict it may cause is not blamed on another screen.
-  const ownFinalAt = useRef(0);
+  const [conflicts, setConflicts] = useState<ReturnType<typeof fieldConflict>[]>([]);
+  const conflictsRef = useRef(conflicts);
+  function updateConflicts(next: typeof conflicts) {
+    conflictsRef.current = next;
+    setConflicts(next);
+  }
+  const [stoppedNotice, setStoppedNotice] = useState<string | null>(null);
+  const confirmedFinalVersion = useRef<number | null>(null);
+  const inFlight = useRef<{ key: string; version: number; body: Record<string, unknown> } | null>(null);
   // A final save was sent for this hiding of the page; cleared when the page is shown again.
   const finalSent = useRef(false);
   // The form as it is now, for work that finishes after an await (a save, a merge): never an old render's values.
@@ -304,7 +310,7 @@ export function SellWizard({
       // Signed out meanwhile: the copy that was removed is never written back.
       if (ended.current) return;
       try {
-        if (shop.status === "PENDING_APPROVAL") window.localStorage.removeItem(draftKey(sellerId));
+        if (shop.status === "PENDING_APPROVAL" || conflictsRef.current.length) window.localStorage.removeItem(draftKey(sellerId));
         else {
           const values = { shopName, slug, slugTouched, bio, neighborhood, entityType, label: dispatchLabel, hoursChoice, customHours, payoutMethod: method };
           window.localStorage.setItem(draftKey(sellerId), serializeDraft(values, shop.version, Date.now()));
@@ -314,7 +320,7 @@ export function SellWizard({
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [draftRead, sellerId, shop.status, shop.version, shopName, slug, slugTouched, bio, neighborhood, entityType, dispatchLabel, hoursChoice, customHours, method]);
+  }, [draftRead, sellerId, conflicts, shop.status, shop.version, shopName, slug, slugTouched, bio, neighborhood, entityType, dispatchLabel, hoursChoice, customHours, method]);
 
   useEffect(() => {
     if (firstRender.current) {
@@ -325,6 +331,8 @@ export function SellWizard({
   }, [step]);
 
   const fail = (cause: unknown) => {
+    const why = endedBy(cause);
+    if (why) return endWizard(why);
     if (cause instanceof ApiError) {
       setNotice({ tone: "danger", text: cause.message, conflict: cause.code === "VERSION_CONFLICT" });
       if (cause.fieldErrors.length) {
@@ -342,7 +350,7 @@ export function SellWizard({
   };
 
   /** Puts every control back to the values of one saved snapshot, and drops everything that belonged to the old draft. */
-  function applyForm(values: OnboardingFormValues) {
+  function applyForm(values: OnboardingFormValues, keepUploads = false) {
     live.current = { values, rejected: {} };
     setShopName(values.shopName);
     setSlug(values.slug);
@@ -354,8 +362,10 @@ export function SellWizard({
     setEditPhone(values.editPhone);
     setTin(values.tin);
     setEditTin(values.editTin);
-    setLogoFile(null);
-    setLogoInputKey((value) => value + 1);
+    if (!keepUploads) {
+      setLogoFile(null);
+      setLogoInputKey((value) => value + 1);
+    }
     setIdType(values.idType);
     setKycHolderName(values.kycHolderName);
     setHoursChoice(values.hoursChoice);
@@ -404,6 +414,7 @@ export function SellWizard({
       autosave.invalidate();
       shopRef.current = snapshot.shop;
       setShop(snapshot.shop);
+      updateConflicts([]);
       applyForm(snapshot.form);
       setRejectedNow({});
     });
@@ -454,6 +465,8 @@ export function SellWizard({
     const saved = shopRef.current;
     return autosavePlan(autosaveFormOf(values), saved, {
       rejected: refused,
+      blocked: conflictsRef.current.map(({ group }) => group),
+      inFlight: inFlight.current?.version === saved.version ? inFlight.current.body : undefined,
       editing: editingFlags(saved, { phone: values.editPhone, tin: values.editTin, payout: values.editPayout }),
     });
   }
@@ -492,7 +505,7 @@ export function SellWizard({
     autosave.stop();
     clearMarker();
     if (why !== "sessionEnded") clearSellerDraftsHere();
-    setNotice({ tone: "warning", text: why === "signedOut" ? SIGNED_OUT_NOTICE : why === "accountChanged" ? ACCOUNT_CHANGED_NOTICE : SESSION_ENDED_NOTICE });
+    setStoppedNotice(why === "signedOut" ? SIGNED_OUT_NOTICE : why === "accountChanged" ? ACCOUNT_CHANGED_NOTICE : SESSION_ENDED_NOTICE);
     if (redraw) router.refresh();
   }
 
@@ -509,10 +522,12 @@ export function SellWizard({
       const { body } = planNow();
       if (!body) return;
       const limit = withTimeout(ctx.signal, AUTOSAVE_TIMEOUT_MS);
+      const key = newIdempotencyKey();
+      inFlight.current = { key, version: saved.version, body };
       try {
         // onboardingStep 1 never moves the saved step on: only Save and continue does.
-        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", body: draftBody(saved.version, body), signal: limit.signal });
-        if (ctx.generation !== autosave.generation()) return;
+        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", body: draftBody(saved.version, body), idempotencyKey: key, signal: limit.signal });
+        if (ctx.generation !== autosave.generation() || next.version <= shopRef.current.version) return;
         shopRef.current = next;
         setShop(next);
         return;
@@ -531,36 +546,32 @@ export function SellWizard({
         if (!(cause instanceof ApiError)) throw new ApiError(0, "TIMEOUT", "Not saved.");
         throw cause;
       } finally {
+        inFlight.current = null;
         limit.done();
       }
     }
   }
 
-  /**
-   * Puts the server's draft on screen. Only the field the seller is typing in keeps its text: it is
-   * read now, after the server answered, so nothing typed while waiting is lost. Anything that still
-   * differs from the server is saved after the next pause.
-   */
-  function adoptServerDraft(fresh: Shop, noticeText: string | null) {
-    const typing = typingFieldFor(document.activeElement?.id);
-    const merged = mergeConflictReload(fresh, live.current.values, typing);
-    shopRef.current = fresh;
-    setShop(fresh);
-    applyForm(merged);
-    setRejectedNow({});
-    if (noticeText) setNotice({ tone: "warning", text: noticeText });
-  }
-
-  /**
-   * Another screen saved first. Its version is loaded everywhere, so nothing it changed is undone. A
-   * conflict caused by this browser's own final save (sent as the page closed or was hidden) is that
-   * save arriving: the draft is loaded the same way, without blaming another screen.
-   */
+  /** Merge after the read finishes so edits made while it was in flight are included. */
   async function reloadAfterConflict(ctx: SaveContext) {
-    const own = nowMs() - ownFinalAt.current < OWN_FINAL_WINDOW_MS;
+    const previous = shopRef.current;
     const fresh = await readDraft(ctx.signal, CONFLICT_READ_TIMEOUT_MS);
     if (ctx.signal.aborted) return;
-    adoptServerDraft(fresh, own ? null : CONFLICT_NOTICE);
+    const typing = typingFieldFor(document.activeElement?.id);
+    const local = live.current.values;
+    const merged = mergeConflictReload(fresh, local, typing, previous);
+    shopRef.current = fresh;
+    setShop(fresh);
+    applyForm(merged, true);
+    // If focus alone preserved this value, require a choice before either save path can send it.
+    const saved = hydrateOnboardingForm(fresh);
+    const unresolved = conflictsRef.current.filter(({ field }) => merged[field] !== saved[field]);
+    if (typing && !unresolved.some(({ field }) => field === typing)
+      && merged[typing] !== mergeConflictReload(fresh, local, null, previous)[typing]) {
+      unresolved.push(fieldConflict(typing));
+    }
+    updateConflicts(unresolved);
+    if (fresh.version !== confirmedFinalVersion.current) setNotice({ tone: "warning", text: CONFLICT_NOTICE });
   }
 
   const autosave = useSaveQueue({
@@ -575,7 +586,7 @@ export function SellWizard({
   useEffect(() => {
     autosaveChanged();
   }, [saveable, autosaveChanged]);
-  const autosaveText = autosaveStatusText(
+  const autosaveText = conflicts.length ? "Choose which changes to keep before saving." : autosaveStatusText(
     autosave.state,
     autosavePlan(autosaveFormOf(currentForm()), shop, { rejected, editing: editingFlags(shop, { phone: editPhone, tin: editTin, payout: editPayout }) }).unsaved,
   );
@@ -594,16 +605,18 @@ export function SellWizard({
       const { body } = planNow();
       if (!body) return;
       finalSent.current = true;
-      ownFinalAt.current = nowMs();
+      const supersedes = inFlight.current?.version === saved.version ? inFlight.current.key : undefined;
       writeMarker({ sellerId, baseVersion: saved.version, generation: ctx.generation });
       try {
-        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", keepalive: true, body: draftBody(saved.version, body) });
+        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", keepalive: true, body: { ...draftBody(saved.version, body), supersedes } });
+        confirmedFinalVersion.current = next.version;
         if (ctx.generation === autosave.generation() && next.version > shopRef.current.version) {
           shopRef.current = next;
           setShop(next);
         }
-      } catch {
-        // The save already out got there first, or the page is gone: what is left is sent after the next pause.
+      } catch (cause) {
+        const why = endedBy(cause);
+        if (why) endWizard(why);
       } finally {
         // Still here, so the answer arrived: the reloaded page has nothing to wait for.
         clearMarker();
@@ -650,7 +663,6 @@ export function SellWizard({
       clearMarker();
       return;
     }
-    ownFinalAt.current = nowMs();
     void runInQueue(async (ctx) => {
       const deadline = nowMs() + SETTLE_BOUND_MS;
       let last = await readDraft(ctx.signal, SETTLE_BOUND_MS);
@@ -683,6 +695,11 @@ export function SellWizard({
    * is merged the same way.
    */
   async function persist(body: Record<string, unknown>): Promise<boolean> {
+    const unresolved = conflictsRef.current.find(({ property }) => property in body);
+    if (unresolved) {
+      document.getElementById(unresolved.inputId)?.focus();
+      return false;
+    }
     setSaving(true);
     setNotice(null);
     setErrors({});
@@ -712,6 +729,9 @@ export function SellWizard({
           throw cause;
         }
       });
+      if (!outcome.ok && !ended.current) {
+        setNotice({ tone: "warning", text: "The application changed. Check your details and choose Save and continue again." });
+      }
       return outcome.ok && outcome.value;
     } catch (cause) {
       fail(cause);
@@ -765,7 +785,7 @@ export function SellWizard({
     try {
       const [prepared] = await prepareUploadFiles([logoFile], (n, m) => setLogoProgress(`Preparing ${n} / ${m}`), { allowPdf: false });
       setLogoProgress("Uploading 1 / 1");
-      const result = await uploadShopLogo(prepared!, logoAlt(shopName));
+      const result = await uploadShopLogo(prepared!, logoAlt(shopName), sellerId);
       if (result.rejectReason) {
         setNotice({ tone: "danger", text: result.rejectReason });
         return;
@@ -807,8 +827,10 @@ export function SellWizard({
         setUploadProgress(`Uploading ${index + 1} / ${prepared.length}`);
         const { slot } = picked[index]!;
         try {
-          await uploadKycDocument(slot, prepared[index]!);
+          await uploadKycDocument(slot, prepared[index]!, sellerId);
         } catch (cause) {
+          const why = endedBy(cause);
+          if (why) return endWizard(why);
           await refreshDocuments().catch(() => undefined);
           setNotice({ tone: "danger", text: `${DOC_TYPE_LABEL[slot]}: ${cause instanceof Error ? cause.message : "the upload did not work."}` });
           return;
@@ -948,6 +970,7 @@ export function SellWizard({
           signal: ctx.signal,
           body: {
             expectedVersion: shopRef.current.version,
+            expectedSellerId: sellerId,
             challengeId: proof.challengeId,
             otp: proof.otp,
             turnstileToken: token,
@@ -967,6 +990,8 @@ export function SellWizard({
       submitKey.current = null;
       setToken(null);
       setResetSignal((value) => value + 1);
+      const why = endedBy(cause);
+      if (why) return endWizard(why);
       const code = cause instanceof ApiError ? cause.code : null;
       // If the answer was lost on the way, or the missing parts changed, the saved application may differ: look again.
       // What the seller has typed and the version it is saved against are left alone.
@@ -1017,6 +1042,15 @@ export function SellWizard({
     return () => window.clearTimeout(timer);
   }, [openCode]);
 
+  if (stoppedNotice) {
+    return (
+      <div className={styles.stack}>
+        <Notice tone="warning" role="alert" title="This screen stopped saving"><p>{stoppedNotice}</p></Notice>
+        <div><Button onClick={() => window.location.reload()}>Reload</Button></div>
+      </div>
+    );
+  }
+
   if (shop.status === "PENDING_APPROVAL") {
     return (
       <div className={styles.stack}>
@@ -1063,6 +1097,33 @@ export function SellWizard({
         </p>
       ) : null}
 
+      {conflicts.map((conflict) => (
+        <Notice key={conflict.field} tone="warning" role="alert" title={conflict.label + " changed on another screen."}
+          actions={
+            <>
+              <Button variant="secondary" onClick={() => {
+                const saved = hydrateOnboardingForm(shop);
+                const values = currentForm();
+                values[conflict.field] = saved[conflict.field];
+                if (conflict.field === "phone") values.editPhone = saved.editPhone;
+                if (conflict.field === "tin") values.editTin = saved.editTin;
+                if (conflict.group === "payout") {
+                  values.editPayout = saved.editPayout;
+                  values.destination = saved.destination;
+                  values.accountHolderName = saved.accountHolderName;
+                  values.payoutMethod = saved.payoutMethod;
+                }
+                applyForm(values, true);
+                updateConflicts(conflicts.filter((item) => item !== conflict));
+              }}>Use saved value</Button>
+              <Button variant="secondary" onClick={() => {
+                updateConflicts(conflicts.filter((item) => item !== conflict));
+                autosaveChanged();
+              }}>Keep my edit</Button>
+            </>
+          }
+        />
+      ))}
       {notice ? (
         <Notice
           tone={notice.tone}

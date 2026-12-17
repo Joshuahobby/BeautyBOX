@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 import { z } from "zod";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { notFound } from "@/modules/shared/errors";
@@ -14,6 +15,7 @@ export const POST = withApi<{ docId: string }>(async (request: NextRequest, { do
   assertSameOrigin(request);
   if (!z.uuid().safeParse(docId).success) throw notFound();
   const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
   validateIdempotencyKey(idempotencyKeyFrom(request));
   return jsonResponse(await finalizeKycDocument(vendor, docId, ctx.requestId), { requestId: ctx.requestId });
 });

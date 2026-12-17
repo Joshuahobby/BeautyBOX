@@ -589,6 +589,11 @@ describe("what autosave sends to the server", () => {
   const form = { ...hydrateOnboardingForm(saved) };
   const editing = { phone: true, tin: true, payout: true };
 
+  it("includes a field changed back to its original text while its earlier save is still in flight", () => {
+    const plan = autosavePlan(form, saved, { rejected: {}, editing, inFlight: { shopName: "Glow earlier", bio: "Earlier" } });
+    expect(plan.body).toEqual({ shopName: "Glow", bio: null });
+  });
+
   it("sends nothing when nothing changed", () => {
     expect(autosavePlan(form, saved, { rejected: {}, editing })).toEqual({ body: null, unsaved: [] });
   });
@@ -647,21 +652,29 @@ describe("when another screen saved the application first (409)", () => {
   };
   const mine = { ...hydrateOnboardingForm(fresh), shopName: "Glow typed here", bio: "My older bio", neighborhood: "Kimironko" };
 
-  it("takes the other screen's values and keeps only the field being typed", () => {
-    const merged = mergeConflictReload(fresh, mine, "shopName");
-    expect(merged.shopName).toBe("Glow typed here");
-    expect(merged.bio).toBe("Bio from the other tab");
-    expect(merged.neighborhood).toBe("Remera");
+  const previous = { ...fresh, shopName: "Original", bio: "Before" };
+
+  it("keeps the focused text and independent edits but takes another screen's changed bio", () => {
+    const merged = mergeConflictReload(fresh, mine, "shopName", previous);
+    expect(merged).toMatchObject({ shopName: "Glow typed here", bio: "Bio from the other tab", neighborhood: "Kimironko" });
   });
 
-  it("keeps nothing when no field is being typed", () => {
-    expect(mergeConflictReload(fresh, mine, null)).toEqual(hydrateOnboardingForm(fresh));
+  it("keeps private edits after a manual save conflict without accepting the agreement", () => {
+    const typed = { phone: "0788 123 456", tin: "100200300", payoutMethod: "BANK_TRANSFER" as const, destination: "123456789", accountHolderName: "Synthetic" };
+    const merged = mergeConflictReload(fresh, { ...mine, ...typed, agreed: true }, null, previous);
+    expect(merged).toMatchObject({ ...typed, editPhone: true, editTin: true, editPayout: true, agreed: false,
+      shopName: fresh.shopName, neighborhood: "Kimironko", bio: fresh.bio });
   });
 
-  it("keeps a private field open while it is being typed", () => {
-    const masked = { ...fresh, contactPhoneMasked: "+250 7•• ••• 456" };
-    const merged = mergeConflictReload(masked, { ...mine, phone: "0788 123", editPhone: true }, "phone");
-    expect(merged).toMatchObject({ phone: "0788 123", editPhone: true });
+  it("detects changed private fields even with identical visible masks", () => {
+    const original = { ...previous, contactPhoneMasked: "••456", businessTinMasked: "••300", phoneRevision: "a", tinRevision: "b",
+      payout: { method: "BANK_TRANSFER" as const, accountHolderName: "Holder", version: 3 } };
+    const changed = { ...original, phoneRevision: "c", tinRevision: "d", payout: { ...original.payout, version: 4 } };
+    const typed = { ...hydrateOnboardingForm(original), phone: "0788 123 456", tin: "100200300", destination: "123456789",
+      editPhone: true, editTin: true, editPayout: true };
+    expect(mergeConflictReload(changed, typed, null, original)).toMatchObject({ phone: "", tin: "", destination: "", editPayout: false });
+    expect(mergeConflictReload(original, typed, null, original)).toMatchObject({ phone: typed.phone, tin: typed.tin, destination: typed.destination });
+    expect(mergeConflictReload(changed, typed, "phone", original)).toMatchObject({ phone: typed.phone, editPhone: true });
   });
 
   it("knows which field the cursor is in", () => {

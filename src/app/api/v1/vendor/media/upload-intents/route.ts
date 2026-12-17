@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { createVendorBrandingIntent } from "@/modules/media/uploads";
 import { assertSameOrigin, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
@@ -12,6 +13,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
   const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
-  const body = await readJson(request, vendorMediaIntentInput);
+  const { expectedSellerId, ...body } = await readJson(request, vendorMediaIntentInput);
+  assertExpectedSeller(vendor, expectedSellerId);
   return jsonResponse(await createVendorBrandingIntent(vendor, body, key, ctx.requestId), { requestId: ctx.requestId });
 });

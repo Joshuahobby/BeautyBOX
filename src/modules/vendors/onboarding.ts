@@ -196,7 +196,8 @@ function readiness(seller: Seller, documents: SellerKycDocument[]) {
   return { complete: missing.length === 0, missing };
 }
 
-function view(seller: Seller, documents: SellerKycDocument[]) {
+function view(seller: Seller, documents: SellerKycDocument[], withRevisions: boolean) {
+  const tin = seller.businessTinEncrypted ? decryptField(seller.businessTinEncrypted) : null;
   const payoutReady = seller.payoutMethod && seller.payoutDestinationMasked && seller.payoutAccountHolderName;
   return {
     status: seller.status,
@@ -213,10 +214,20 @@ function view(seller: Seller, documents: SellerKycDocument[]) {
     entityType: seller.entityType,
     contactEmail: seller.contactEmail,
     contactPhoneMasked: seller.contactPhoneMasked,
+    // Opaque, seller-specific equality checks. The same masked suffix can hide a different value.
+    ...(withRevisions ? {
+      phoneRevision: seller.contactPhoneEncrypted ? hashToken("phone:" + seller.id + ":" + decryptField(seller.contactPhoneEncrypted)) : null,
+      tinRevision: tin ? hashToken("tin:" + seller.id + ":" + tin) : null,
+    } : {}),
     kycHolderName: seller.kycHolderName,
-    businessTinMasked: seller.businessTinEncrypted ? last4(decryptField(seller.businessTinEncrypted)) : null,
+    businessTinMasked: tin ? last4(tin) : null,
     payout: payoutReady
-      ? { method: seller.payoutMethod as PayoutMethod, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
+      ? {
+          ...(withRevisions ? { version: seller.payoutDestinationVersion } : {}),
+          method: seller.payoutMethod as PayoutMethod,
+          destinationMasked: seller.payoutDestinationMasked!,
+          accountHolderName: seller.payoutAccountHolderName!,
+        }
       : null,
     dispatch: asDispatch(seller.draftDispatch),
     logoUploadId: brandingId(seller.logoStorageKey),
@@ -245,9 +256,9 @@ export function assertExpectedSeller(ctx: VendorContext, expectedSellerId: strin
   }
 }
 
-export async function getVendorOnboarding(ctx: VendorContext): Promise<VendorOnboardingState> {
+export async function getVendorOnboarding(ctx: VendorContext, withRevisions = false): Promise<VendorOnboardingState> {
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
-  return view(seller, await currentDocuments(seller.id));
+  return view(seller, await currentDocuments(seller.id), withRevisions);
 }
 
 // ---- Saving the draft -------------------------------------------------------------------------
@@ -276,15 +287,28 @@ export async function saveVendorOnboardingDraft(
   // The sealed values are never hashed with a plain digest: a keyed hash cannot be brute-forced
   // from the idempotency table.
   const hash = hashToken("vendor-onboarding-draft\n" + canonicalJson(input));
-  await transaction(async (tx) => {
-    const claim = await claimIdempotencyKey(tx, { scope: `vendor:${ctx.sellerId}:onboarding-draft`, key: idempotencyKey, requestHash: hash });
+  const acknowledged = await transaction(async (tx) => {
+    const scope = `vendor:${ctx.sellerId}:onboarding-draft`;
+    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
+    // Serialize the final save with the earlier PUT. If the earlier PUT won, its
+    // completion record must be visible when we check which request made this version.
+    if (input.autosave && input.supersedes) {
+      await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${ctx.sellerId}::uuid FOR UPDATE`;
+    }
     const seller = await tx.seller.findUnique({ where: { id: ctx.sellerId } });
     if (!seller || seller.type !== "THIRD_PARTY") throw new DomainError("FORBIDDEN", "This shop cannot be edited.");
     if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) {
       throw new DomainError("ACTION_NOT_ALLOWED", "Your application can only be changed before it is submitted, or after changes were requested.");
     }
-    if (seller.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+    if (seller.version !== input.expectedVersion) {
+      const prior = input.autosave && input.supersedes && seller.version === input.expectedVersion + 1
+        ? await tx.idempotencyRecord.findUnique({ where: { scope_keyHash: { scope, keyHash: sha256Hex(input.supersedes) } } })
+        : null;
+      if (prior?.resourceType !== "seller-autosave" || prior.resourceId !== seller.id + ":" + seller.version) {
+        throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+      }
+    }
 
     const data: Prisma.SellerUpdateManyMutationInput = {};
     const changed: string[] = [];
@@ -357,9 +381,17 @@ export async function saveVendorOnboardingDraft(
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller", entityId: seller.id, action: "VENDOR_ONBOARDING_DRAFT_SAVED",
       before: { version: seller.version }, after: { version: seller.version + 1, onboardingStep: step, fields: changed }, requestId,
     });
-    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: seller.id, responseStatus: 200 });
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: input.autosave ? "seller-autosave" : "seller",
+      resourceId: input.autosave ? seller.id + ":" + (seller.version + 1) : seller.id,
+      responseStatus: 200,
+    });
+    // A following save can commit as soon as we release the row. Acknowledge
+    // exactly this version, so a later edit cannot become this tab's baseline.
+    return tx.seller.findUniqueOrThrow({ where: { id: seller.id } });
   });
-  return getVendorOnboarding(ctx);
+  if (!acknowledged) return getVendorOnboarding(ctx, Boolean(input.expectedSellerId));
+  return view(acknowledged, await currentDocuments(ctx.sellerId), Boolean(input.expectedSellerId));
 }
 
 function slugTaken(): DomainError {

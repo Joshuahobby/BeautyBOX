@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { submitVendorOnboarding } from "@/modules/vendors/onboarding";
 import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
@@ -13,7 +14,8 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
   const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true, allowPending: true });
   const idempotencyKey = validateIdempotencyKey(idempotencyKeyFrom(request));
-  const body = await readJson(request, vendorSubmitInput);
+  const { expectedSellerId, ...body } = await readJson(request, vendorSubmitInput);
+  assertExpectedSeller(vendor, expectedSellerId);
   return jsonResponse(
     await submitVendorOnboarding(vendor, body, idempotencyKey, { remoteIp: clientAddress(request), requestId: ctx.requestId }),
     { requestId: ctx.requestId },

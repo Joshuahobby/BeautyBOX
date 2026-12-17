@@ -11,8 +11,9 @@ export const dynamic = "force-dynamic";
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
   const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true, allowPending: true });
   // ?expectedSellerId= is a precondition only (409 ACCOUNT_CHANGED), never a way to choose the shop.
-  assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
-  return jsonResponse(await getVendorOnboarding(vendor), { requestId: ctx.requestId });
+  const expectedSellerId = request.nextUrl.searchParams.get("expectedSellerId");
+  assertExpectedSeller(vendor, expectedSellerId);
+  return jsonResponse(await getVendorOnboarding(vendor, Boolean(expectedSellerId)), { requestId: ctx.requestId });
 });
 
 // Contract saveVendorOnboardingDraft: a version-guarded partial update of the vendor's own draft.

@@ -40,7 +40,7 @@ export default async function SellPage() {
 
   let body: React.ReactNode;
   if (auth.kind === "OK") {
-    const shop = await getVendorOnboarding(auth.vendor);
+    const shop = await getVendorOnboarding(auth.vendor, true);
     body =
       shop.status === "DRAFT" || shop.status === "REJECTED" || shop.status === "PENDING_APPROVAL" ? (
         <SellWizard

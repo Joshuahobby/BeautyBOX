@@ -308,6 +308,78 @@ describe("shop branding uploads", () => {
 });
 
 describe("a screen opened for another account changes nothing (Phase 2 M2b, CC-51)", () => {
+  it("rejects stale uploads and submit before writing either application or any object", async () => {
+    const { challengeId, otp } = await issueStepUp(B.vendor);
+    const snapshot = () => Promise.all([
+      sellerOf(A.vendor.sellerId), sellerOf(B.vendor.sellerId),
+      db().sellerKycDocument.findMany({ orderBy: { id: "asc" } }),
+      db().mediaUpload.findMany({ orderBy: { id: "asc" } }),
+      db().auditEvent.count(), db().idempotencyRecord.count(),
+    ]);
+    const before = await snapshot();
+    const storage = [
+      vi.spyOn(kycStorage(), "quarantineUploadTarget"), vi.spyOn(kycStorage(), "putQuarantine"),
+      vi.spyOn(kycStorage(), "putReviewedImmutable"), vi.spyOn(mediaStorage(), "uploadTarget"),
+      vi.spyOn(mediaStorage(), "putStaging"), vi.spyOn(mediaStorage(), "putPrivate"),
+    ];
+    const vendor = B.vendor.aal1;
+    const expectedSellerId = A.vendor.sellerId;
+    const raw = await png("pink");
+    const file = { expectedSellerId, mimeType: "image/png", sizeBytes: raw.length };
+    const content = { vendor, raw, contentType: file.mimeType };
+    const query = "?expectedSellerId=" + expectedSellerId;
+    const results = [
+      await call(kycIntents.POST, "POST", "/vendor/kyc/upload-intents", { vendor, body: { ...file, docType: "PASSPORT" } }),
+      await call(mediaIntents.POST, "POST", "/vendor/media/upload-intents", { vendor, body: { ...file, purpose: "SHOP_BRANDING" } }),
+      await call(kycContent.PUT, "PUT", "/vendor/kyc/" + B.pendingDoc + "/content" + query, { ...content, params: { docId: B.pendingDoc } }),
+      await call(mediaContent.PUT, "PUT", "/vendor/media/" + B.pendingUpload + "/content" + query, { ...content, params: { uploadId: B.pendingUpload } }),
+      await call(kycFinalize.POST, "POST", "/vendor/kyc/" + B.pendingDoc + "/finalize" + query, { vendor, params: { docId: B.pendingDoc } }),
+      await call(mediaFinalize.POST, "POST", "/vendor/media/" + B.pendingUpload + "/finalize" + query, { vendor, params: { uploadId: B.pendingUpload }, body: { alt: "Logo" } }),
+      await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor, body: { ...await submitBody(B.vendor, challengeId, otp), expectedSellerId } }),
+    ];
+    expect(results.map(({ status, body }) => [status, body.code])).toEqual(Array(7).fill([409, "ACCOUNT_CHANGED"]));
+    for (const operation of storage) expect(operation).not.toHaveBeenCalled();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("returns private revision hints only to a bound wizard and distinguishes equal masks", async () => {
+    const vendor = A.vendor;
+    const bound = async () => (await readOnboarding(vendor, vendor.aal1, { query: "?expectedSellerId=" + vendor.sellerId })).body;
+    const legacy = (await readOnboarding(vendor)).body;
+    expect(legacy).not.toHaveProperty("phoneRevision");
+    expect(legacy).not.toHaveProperty("tinRevision");
+    expect(legacy.payout).not.toHaveProperty("version");
+    const before = await bound();
+    const after = (await putDraft(vendor, {
+      expectedSellerId: vendor.sellerId, contactPhone: "0788 333 456", businessTin: "987656789",
+      payout: { method: "MTN_MOMO_RWA", destination: "0788 333 457", accountHolderName: "Owner" },
+    })).body;
+    expect(after.contactPhoneMasked).toBe(before.contactPhoneMasked);
+    expect(after.businessTinMasked).toBe(before.businessTinMasked);
+    expect(after.phoneRevision).not.toBe(before.phoneRevision);
+    expect(after.tinRevision).not.toBe(before.tinRevision);
+    expect(after.payout.version).toBe(before.payout.version + 1);
+    expect(await bound()).toEqual(after);
+  });
+
+  it("allows a final save to follow only its own in-flight autosave", async () => {
+    const vendor = A.vendor.aal1;
+    const save = (expectedVersion: number, bio: string, key: string, supersedes?: string) =>
+      call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+        vendor, key, body: { expectedSellerId: A.vendor.sellerId, expectedVersion, onboardingStep: 1, autosave: true, bio, supersedes },
+      });
+    const base = (await sellerOf(A.vendor.sellerId)).version;
+    const prior = tokenKey();
+    expect((await save(base, "Earlier", prior)).status).toBe(200);
+    expect((await save(base, "Later text", tokenKey(), prior)).status).toBe(200);
+    expect((await sellerOf(A.vendor.sellerId)).bio).toBe("Later text");
+    expect((await save(base + 2, "Other screen", tokenKey())).status).toBe(200);
+    expect((await save(base + 2, "Outdated", tokenKey(), prior)).status).toBe(409);
+    expect((await sellerOf(A.vendor.sellerId)).bio).toBe("Other screen");
+    expect((await save(base + 3, "Final first", tokenKey(), tokenKey())).status).toBe(200);
+    expect((await save(base + 3, "Slower", tokenKey())).status).toBe(409);
+  });
+
   it("refuses seller A's stale body sent with seller B's session, for both sellers, even at equal versions", async () => {
     // Line the two versions up, so the version check alone would let the write through.
     const aBefore = await sellerOf(A.vendor.sellerId);

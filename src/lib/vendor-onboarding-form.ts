@@ -214,8 +214,10 @@ export type SavedShopFields = {
   entityType: Entity | null;
   contactPhoneMasked: string | null;
   businessTinMasked: string | null;
+  phoneRevision?: string | null;
+  tinRevision?: string | null;
   dispatch: { label: string; addressText: string; lat: number; lng: number; hours: WeeklyHours | null } | null;
-  payout: { method: PayoutMethod; accountHolderName: string } | null;
+  payout: { method: PayoutMethod; accountHolderName: string; version?: number } | null;
   documents: readonly { docType: string }[];
   kycHolderName: string | null;
 };
@@ -496,33 +498,36 @@ const AUTOSAVE_LABEL = {
 export function autosavePlan(
   form: AutosaveForm,
   saved: SavedShopFields,
-  options: { rejected: RejectedValues; editing: EditingFlags },
+  options: { rejected: RejectedValues; editing: EditingFlags; inFlight?: Record<string, unknown>; blocked?: readonly string[] },
 ): { body: Record<string, unknown> | null; unsaved: string[] } {
   const body: Record<string, unknown> = {};
   const unsaved: string[] = [];
   const offer = (key: keyof typeof AUTOSAVE_LABEL, valid: boolean, value: unknown) => {
-    if (valid && options.rejected[key] !== JSON.stringify(value)) body[key] = value;
+    if (valid && !options.blocked?.includes(key) && options.rejected[key] !== JSON.stringify(value)) body[key] = value;
     else unsaved.push(AUTOSAVE_LABEL[key]);
   };
 
+  // A final save must work both before and after the previous request commits,
+  // including when the seller changed a field back to its acknowledged value.
+  const sending = options.inFlight ?? {};
   const name = form.shopName.trim();
-  if (name !== saved.shopName) offer("shopName", name.length >= 2 && name.length <= 80, name);
-  if (form.slug !== (saved.slug ?? "")) offer("slug", slugIsValid(form.slug), form.slug);
+  if ("shopName" in sending || name !== saved.shopName) offer("shopName", name.length >= 2 && name.length <= 80, name);
+  if ("slug" in sending || form.slug !== (saved.slug ?? "")) offer("slug", slugIsValid(form.slug), form.slug);
   const bio = form.bio.trim() || null;
-  if (bio !== (saved.bio ?? null)) offer("bio", (bio ?? "").length <= 600, bio);
-  if (form.neighborhood !== (saved.neighborhood ?? "")) offer("neighborhood", form.neighborhood.trim().length >= 2 && form.neighborhood.length <= 80, form.neighborhood);
-  if (form.entityType !== (saved.entityType ?? "")) offer("entityType", form.entityType !== "", form.entityType);
+  if ("bio" in sending || bio !== (saved.bio ?? null)) offer("bio", (bio ?? "").length <= 600, bio);
+  if ("neighborhood" in sending || form.neighborhood !== (saved.neighborhood ?? "")) offer("neighborhood", form.neighborhood.trim().length >= 2 && form.neighborhood.length <= 80, form.neighborhood);
+  if ("entityType" in sending || form.entityType !== (saved.entityType ?? "")) offer("entityType", form.entityType !== "", form.entityType);
   if (options.editing.phone && form.phone.trim()) unsaved.push(AUTOSAVE_LABEL.phone);
   if (form.entityType === "REGISTERED_BUSINESS" && options.editing.tin && form.tin.trim()) unsaved.push(AUTOSAVE_LABEL.tin);
 
   const holder = form.kycHolderName.trim();
-  if (holder !== (saved.kycHolderName ?? "")) offer("kycHolderName", holder.length >= 2 && holder.length <= 100, holder);
+  if ("kycHolderName" in sending || holder !== (saved.kycHolderName ?? "")) offer("kycHolderName", holder.length >= 2 && holder.length <= 100, holder);
 
   // The dispatch place goes as one whole: a pin without its hours, or hours without a place, is never sent.
   const start = hydrateOnboardingForm(saved);
   const place = (values: Pick<AutosaveForm, "label" | "addressText" | "lat" | "lng" | "hoursChoice" | "customHours">) =>
     JSON.stringify([values.label, values.addressText, values.lat, values.lng, values.hoursChoice, values.hoursChoice === "CUSTOM" ? values.customHours : null]);
-  if (place(form) !== place(start)) {
+  if ("dispatch" in sending || place(form) !== place(start)) {
     const input = { ...form, method: form.payoutMethod, destination: "", holder: "" };
     const complete = Object.keys(dispatchStepErrors(input, false)).length === 0 && form.label.trim().length <= 80 && form.addressText.trim().length <= 240;
     const candidate = complete ? (dispatchStepBody(input, false).dispatch as Record<string, unknown>) : null;
@@ -530,7 +535,7 @@ export function autosavePlan(
       ? JSON.stringify({ label: saved.dispatch.label, addressText: saved.dispatch.addressText, lat: saved.dispatch.lat, lng: saved.dispatch.lng, hours: saved.dispatch.hours })
       : null;
     if (!candidate) unsaved.push(AUTOSAVE_LABEL.dispatch);
-    else if (JSON.stringify(candidate) !== savedPlace) offer("dispatch", true, candidate);
+    else if ("dispatch" in sending || JSON.stringify(candidate) !== savedPlace) offer("dispatch", true, candidate);
   }
 
   if (options.editing.payout) {
@@ -572,7 +577,7 @@ export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline
 }
 
 /** The form field each input's id belongs to: used to keep the field being typed when another screen saved first. */
-const TYPING_FIELD: Record<string, keyof OnboardingFormValues> = {
+const TYPING_FIELD = {
   "sell-shopName": "shopName",
   "sell-slug": "slug",
   "sell-bio": "bio",
@@ -585,27 +590,53 @@ const TYPING_FIELD: Record<string, keyof OnboardingFormValues> = {
   "sell-lng": "lng",
   "sell-destination": "destination",
   "sell-accountHolderName": "accountHolderName",
-};
+} as const satisfies Record<string, keyof OnboardingFormValues>;
 
-export function typingFieldFor(id: string | null | undefined): keyof OnboardingFormValues | null {
-  return (id && TYPING_FIELD[id]) || null;
+type TypingField = (typeof TYPING_FIELD)[keyof typeof TYPING_FIELD];
+
+export function typingFieldFor(id: string | null | undefined): TypingField | null {
+  return id && Object.hasOwn(TYPING_FIELD, id) ? TYPING_FIELD[id as keyof typeof TYPING_FIELD] : null;
 }
 
-/**
- * Autosave was refused because another screen saved first (409). The latest saved application wins
- * everywhere, so nothing the other screen changed is undone, except the one field the seller is typing
- * in, which keeps its text and is saved after the next pause. Which identity document the seller is
- * about to upload is not saved anywhere, so that choice stays.
- */
-export function mergeConflictReload(fresh: SavedShopFields, current: OnboardingFormValues, typing: keyof OnboardingFormValues | null): OnboardingFormValues {
-  const next: OnboardingFormValues = { ...hydrateOnboardingForm(fresh), idType: current.idType };
-  if (!typing) return next;
-  const kept = { ...next, [typing]: current[typing] } as OnboardingFormValues;
-  if (typing === "slug") kept.slugTouched = true;
-  if (typing === "phone") kept.editPhone = true;
-  if (typing === "tin") kept.editTin = true;
-  if (typing === "destination" || typing === "accountHolderName") kept.editPayout = true;
-  return kept;
+/** A focused field was changed on both screens. Keep the text visible until the seller decides. */
+export function fieldConflict(field: TypingField) {
+  const group = field === "destination" || field === "accountHolderName" ? "payout"
+    : field === "label" || field === "addressText" || field === "lat" || field === "lng" ? "dispatch" : field;
+  const input = field === "phone" ? "contactPhone" : field === "tin" ? "businessTin" : field;
+  const property = group === "phone" || group === "tin" ? input : group;
+  return { field, group, property, inputId: "sell-" + input, label: AUTOSAVE_LABEL[group] };
+}
+
+/** Compare each edit with the last acknowledged snapshot. Masked values alone can collide. */
+export function mergeConflictReload(
+  fresh: SavedShopFields,
+  current: OnboardingFormValues,
+  typing: TypingField | null,
+  previous: SavedShopFields,
+): OnboardingFormValues {
+  const base = hydrateOnboardingForm(previous);
+  const server = hydrateOnboardingForm(fresh);
+  const local = { ...current, agreed: false };
+  const changed = (key: keyof OnboardingFormValues) => {
+    if (key === "phone" || key === "editPhone") return previous.phoneRevision !== fresh.phoneRevision || previous.contactPhoneMasked !== fresh.contactPhoneMasked;
+    if (key === "tin" || key === "editTin") return previous.tinRevision !== fresh.tinRevision || previous.businessTinMasked !== fresh.businessTinMasked;
+    if (key === "payoutMethod" || key === "destination" || key === "accountHolderName" || key === "editPayout") {
+      return JSON.stringify(previous.payout) !== JSON.stringify(fresh.payout);
+    }
+    return JSON.stringify(base[key]) !== JSON.stringify(server[key]);
+  };
+  for (const key of Object.keys(local) as (keyof OnboardingFormValues)[]) {
+    if (changed(key)) Object.assign(local, { [key]: base[key] });
+  }
+  const merged = mergeAfterReload(fresh, base, local);
+  if (typing) {
+    Object.assign(merged, { [typing]: current[typing] });
+    if (typing === "slug") merged.slugTouched = true;
+    if (typing === "phone") merged.editPhone = true;
+    if (typing === "tin") merged.editTin = true;
+    if (typing === "destination" || typing === "accountHolderName") merged.editPayout = true;
+  }
+  return merged;
 }
 
 /**

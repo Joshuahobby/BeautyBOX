@@ -117,6 +117,8 @@ export const vendorOnboardingDraftInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),
   // A save made while the seller types. It is counted apart from Save and continue (CC-51).
   autosave: z.boolean().optional(),
+  // Idempotency key of this tab's in-flight autosave, when a final save overtakes it.
+  supersedes: z.string().regex(/^[A-Za-z0-9_:.\-]{16,128}$/).optional(),
   onboardingStep: z.number().int().min(1).max(4),
   shopName: z.string().trim().min(2).max(80).optional(),
   slug: slug.optional(),
@@ -135,6 +137,7 @@ export const vendorOnboardingDraftInput = z.strictObject({
 export type VendorOnboardingDraftInput = z.infer<typeof vendorOnboardingDraftInput>;
 
 export const vendorSubmitInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   expectedVersion: z.number().int().min(1),
   challengeId: z.uuid(),
   otp: z.string().regex(/^\d{6}$/),
@@ -147,6 +150,7 @@ export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
 export const vendorStepUpIssueInput = z.strictObject({ action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
 
 export const vendorMediaIntentInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   purpose: z.literal("SHOP_BRANDING"),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
@@ -155,6 +159,7 @@ export const vendorMediaIntentInput = z.strictObject({
 export const vendorMediaFinalizeInput = z.strictObject({ alt: z.string().max(240) });
 
 export const vendorKycIntentInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   docType: z.enum(["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"]),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
