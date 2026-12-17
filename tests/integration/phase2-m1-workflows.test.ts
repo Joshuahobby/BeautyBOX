@@ -709,12 +709,13 @@ describe("marketplace visibility handoff to M0", () => {
     expect(await seller(rival.sellerId)).toMatchObject({ status: "PENDING_APPROVAL" });
     const rivalKey = await photoFor((await publishedProduct(rival.sellerId, (await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: rival.sellerId } })).id, "rival-cream")).id);
 
-    const seen = new Set((await jobsOf("MEDIA_PUBLIC_SYNC")).map((job) => job.id));
-    /** The photos whose sync was queued since the last call: the full set, with nothing hidden by a filter. */
+    const seen = new Set((await jobsOf("MEDIA_PUBLIC_SYNC_BATCH")).map((job) => job.id));
+    /** The batch syncs queued since the last call (one per change, M2c), with nothing hidden by a filter. */
     const newlyQueued = async () => {
-      const jobs = (await jobsOf("MEDIA_PUBLIC_SYNC")).filter((job) => !seen.has(job.id));
+      expect(await jobsOf("MEDIA_PUBLIC_SYNC"), "never one job per photo").toHaveLength(0);
+      const jobs = (await jobsOf("MEDIA_PUBLIC_SYNC_BATCH")).filter((job) => !seen.has(job.id));
       for (const job of jobs) seen.add(job.id);
-      return jobs.map((job) => (job.payload as { storageKey: string }).storageKey).sort();
+      return jobs.map((job) => (job.payload as { scope: unknown }).scope);
     };
     const slugs = async () => {
       const list = await call(catalogProducts.GET, "GET", "/catalog/products");
@@ -746,9 +747,9 @@ describe("marketplace visibility handoff to M0", () => {
     expect(preview.status).toBe(200);
     expect(preview.headers.get("cache-control")).toBe("private, no-store");
 
-    // Switching the marketplace on queues every third-party photo that is not archived, and nothing else.
+    // Switching the marketplace on queues one batch over the third-party photos (first-party ones are never in it).
     await setSwitches({ marketplaceEnabled: true });
-    expect(await newlyQueued()).toEqual([storageKey, rivalKey].sort());
+    expect(await newlyQueued()).toEqual([{ kind: "MARKETPLACE" }]);
     expect(await storage.isPublic(storageKey), "applied right after the commit").toBe(true);
     expect(await productPhotoAccess(storageKey)).toBe("PUBLIC");
     await handlers(true, "marketplace on");
@@ -756,10 +757,10 @@ describe("marketplace visibility handoff to M0", () => {
     await storage.unpublish(storageKey);
     expect(await storage.isPublic(storageKey), "copy lost").toBe(false);
     expect(await productPhotoAccess(storageKey)).toBe("PUBLIC");
-    expect((await jobsOf("MEDIA_PUBLIC_SYNC")).filter((job) => job.state !== "SUCCEEDED")).toHaveLength(2);
+    expect((await jobsOf("MEDIA_PUBLIC_SYNC_BATCH")).filter((job) => job.state !== "SUCCEEDED")).toHaveLength(1);
     await drainJobs();
     expect(await storage.isPublic(storageKey), "repaired by the worker").toBe(true);
-    expect((await jobsOf("MEDIA_PUBLIC_SYNC")).every((job) => job.state === "SUCCEEDED")).toBe(true);
+    expect((await jobsOf("MEDIA_PUBLIC_SYNC_BATCH")).every((job) => job.state === "SUCCEEDED")).toBe(true);
     expect((await photo(storageKey)).headers.get("cache-control")).toMatch(/^public, max-age=/);
     await handlers(true, "marketplace on, repaired");
     await controlsStayPut("marketplace on");
@@ -767,7 +768,7 @@ describe("marketplace visibility handoff to M0", () => {
     // Suspending removes everything of this shop only; resuming restores it. Both go through the durable queue.
     const suspend = await decide(sellerId, { expectedVersion: (await seller(sellerId)).version, decision: "SUSPEND", reason: "Counterfeit complaint." }, admin);
     expect(suspend.body).toMatchObject({ status: "SUSPENDED", isPaused: true });
-    expect(await newlyQueued()).toEqual([storageKey]);
+    expect(await newlyQueued()).toEqual([{ kind: "SELLER", sellerId }]);
     expect(await storage.isPublic(storageKey), "withdrawn right after the commit").toBe(false);
     await handlers(false, "suspended");
     expect((await photo(storageKey, ops)).status).toBe(200);
@@ -782,7 +783,7 @@ describe("marketplace visibility handoff to M0", () => {
 
     const resume = await decide(sellerId, { expectedVersion: (await seller(sellerId)).version, decision: "RESUME", reason: "Resolved." }, admin);
     expect(resume.body).toMatchObject({ status: "APPROVED", isPaused: false });
-    expect(await newlyQueued()).toEqual([storageKey]);
+    expect(await newlyQueued()).toEqual([{ kind: "SELLER", sellerId }]);
     expect(await storage.isPublic(storageKey), "restored right after the commit").toBe(true);
     await storage.unpublish(storageKey);
     await drainJobs();
@@ -791,12 +792,12 @@ describe("marketplace visibility handoff to M0", () => {
 
     // Closing the marketplace hides an approved, active shop again.
     await setSwitches({ marketplaceEnabled: false });
-    expect(await newlyQueued()).toEqual([storageKey, rivalKey].sort());
+    expect(await newlyQueued()).toEqual([{ kind: "MARKETPLACE" }]);
     expect(await storage.isPublic(storageKey), "closed right after the commit").toBe(false);
     await drainJobs();
     await handlers(false, "marketplace closed");
     await controlsStayPut("marketplace closed");
-    expect((await jobsOf("MEDIA_PUBLIC_SYNC")).every((job) => job.state === "SUCCEEDED")).toBe(true);
+    expect((await jobsOf("MEDIA_PUBLIC_SYNC_BATCH")).every((job) => job.state === "SUCCEEDED")).toBe(true);
     expect(await seller(sellerId)).toMatchObject({ status: "APPROVED", isPaused: false });
   });
 });

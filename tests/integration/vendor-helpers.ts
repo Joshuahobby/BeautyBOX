@@ -37,6 +37,24 @@ export function vendorRequest(session: string | null, method: string, path: stri
 
 export const params = <T extends Record<string, string | string[]>>(values: T) => ({ params: Promise.resolve(values) });
 
+/** Writes a new settings version directly, the positive-control way: updateSettings refuses to open the marketplace (CC-50). */
+export async function setMarketplaceForTests(marketplaceEnabled: boolean) {
+  const settings = await db().settingsVersion.findFirstOrThrow({ orderBy: { version: "desc" } });
+  await db().settingsVersion.create({ data: {
+    ...settings, id: randomUUID(), version: settings.version + 1, createdAt: new Date(),
+    supportContact: settings.supportContact ?? undefined, reason: "Test settings", marketplaceEnabled,
+  } });
+}
+
+/** Photo rows written straight to the database, ordered by id like the batch sync pages them. No stored bytes. */
+export async function addProductPhotos(productId: string, count: number, reviewState: "APPROVED" | "PENDING" | "REJECTED" = "APPROVED") {
+  const rows = Array.from({ length: count }, (_, sortOrder) => ({
+    id: randomUUID(), productId, storageKey: `products/${randomUUID()}.webp`, alt: "Synthetic photo", width: 800, height: 800, reviewState, sortOrder,
+  }));
+  await db().productMedia.createMany({ data: rows });
+  return rows.map(({ id, storageKey }) => ({ id, storageKey })).sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
 export async function vendorStockProduct(shop: Awaited<ReturnType<typeof approvedVendor>>, quantity?: number) {
   const { product, variants } = await createProduct({
     sellerId: shop.sellerId, locationId: shop.locationId, categorySlug: "makeup", slug: "balm-" + randomUUID(),

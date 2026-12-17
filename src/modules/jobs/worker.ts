@@ -16,7 +16,7 @@ import { handleNotificationSend } from "@/modules/notifications/handler";
 import { handleVendorNotificationSend } from "@/modules/vendors/notifications";
 import { handleVendorPushSend } from "@/modules/vendors/push";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
-import { handleMediaPublicSync } from "@/modules/media/publication";
+import { handleMediaPublicSync, handleMediaPublicSyncBatch } from "@/modules/media/publication";
 import { handleKycPurge } from "@/modules/vendors/kyc-purge";
 import { logEvent } from "@/server/log";
 
@@ -39,6 +39,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   REFUND_SUBMIT: handleRefundSubmit,
   REFUND_CHECK: handleRefundCheck,
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
+  MEDIA_PUBLIC_SYNC_BATCH: handleMediaPublicSyncBatch,
   KYC_PURGE: handleKycPurge,
 };
 for (const type of DEFERRED_JOB_TYPES) HANDLERS[type] = deferredHandler();

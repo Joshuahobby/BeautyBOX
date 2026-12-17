@@ -12,7 +12,7 @@ import {
   requestHash,
 } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
-import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publication";
+import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import {
@@ -548,15 +548,17 @@ export async function updateSettings(
       requestId,
     });
     // M0 hand-off: the marketplace switch changes which third-party products shoppers can see, so every
-    // approved third-party photo is re-checked against the new setting in the same transaction.
+    // third-party photo is re-checked against the new setting: one paginated batch job, queued in the
+    // same transaction (M2c), whatever the size of the catalogue.
     if (next.marketplaceEnabled !== ctx.settings.marketplaceEnabled) {
+      await enqueuePublicSyncBatch(tx, { kind: "MARKETPLACE" }, next.marketplaceEnabled ? "MARKETPLACE_OPENED" : "MARKETPLACE_CLOSED");
       const photos = await tx.productMedia.findMany({
         where: { reviewState: "APPROVED", product: { seller: { type: "THIRD_PARTY" }, publishState: { not: "ARCHIVED" } } },
-        select: { id: true, storageKey: true },
+        select: { storageKey: true },
         orderBy: { id: "asc" },
+        take: SYNC_NOW_LIMIT,
       });
-      for (const photo of photos) await enqueuePublicSync(tx, photo.id, photo.storageKey);
-      syncNow = photos.slice(0, SYNC_NOW_LIMIT).map((photo) => photo.storageKey);
+      syncNow = photos.map((photo) => photo.storageKey);
     }
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "settings_version",
@@ -564,8 +566,8 @@ export async function updateSettings(
       responseStatus: 200,
     });
   });
-  // Best effort, like every other public-copy change: the durable jobs finish whatever this does not.
-  // A large catalogue is left to the jobs rather than held up in this request.
+  // Best effort, like every other public-copy change: the batch job finishes whatever this does not.
+  // A large catalogue is left to the job rather than held up in this request.
   await syncPublicCopiesNow(syncNow).catch(() => logEvent("warn", "settings_public_sync_failed", {}));
   return settingsView(await operatingContext(db()));
 }

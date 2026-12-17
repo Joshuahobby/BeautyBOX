@@ -2,7 +2,7 @@ import "server-only";
 import { randomInt } from "node:crypto";
 import { Prisma, type ProductModerationState } from "@/generated/prisma/client";
 import { productCodeFrom, productLinkFrom } from "@/lib/vendor-product-form";
-import { audit } from "@/modules/audit/audit";
+import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { applyLotDelta } from "@/modules/inventory/stock";
@@ -10,7 +10,7 @@ import { enqueuePublicSyncBatch } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { autoApproveTrusted } from "@/modules/staff/moderation";
+import { autoApproveTrusted, completeApproval, photoFollowUp, type ApprovalFollowUp } from "@/modules/staff/moderation";
 import { db, isUniqueViolation, transaction, type Tx } from "@/server/db";
 import type { ComposerDraft, SubmitVendorProduct, UpdateVendorProduct } from "@/server/http/vendor-schemas";
 import { lockProductWriter, type VendorContext } from "./identity";
@@ -127,7 +127,9 @@ export async function saveVendorProductDraft(
   });
 }
 
-async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProduct, key: string, requestId: string | null) {
+type Submitted = { productId: string; moderationState: "PENDING_REVIEW" | "APPROVED"; followUp: ApprovalFollowUp | null };
+
+async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProduct, key: string, requestId: string | null): Promise<Submitted> {
   const seller = await lockProductWriter(tx, ctx);
   const claim = await claimIdempotencyKey(tx, {
     scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-submit`, key, requestHash: requestHash("submitVendorProduct", input),
@@ -135,7 +137,7 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
   if (claim.kind === "REPLAY") {
     // Later moderation can change the row. Replay the decision this submission got.
     const [productId, state] = claim.resourceId.split(":");
-    return { productId: productId!, moderationState: state === "APPROVED" ? "APPROVED" as const : "PENDING_REVIEW" as const };
+    return { productId: productId!, moderationState: state === "APPROVED" ? "APPROVED" as const : "PENDING_REVIEW" as const, followUp: null };
   }
   const submitted = "PENDING_REVIEW" as const;
   const at = now();
@@ -166,12 +168,12 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
   await audit(tx, { actor: actor(ctx), entityType: "product", entityId: product.id, action: "VENDOR_PRODUCT_SUBMITTED",
     after: { moderationState: submitted, variants: options.length, photos: photos.length }, requestId });
   // A Trusted shop's product is approved by the system, with its own audit row (DR-165).
-  if (seller.trusted) await autoApproveTrusted(tx, product.id, requestId);
+  const followUp = seller.trusted ? await autoApproveTrusted(tx, product.id, requestId) : null;
   const moderationState = seller.trusted ? "APPROVED" as const : submitted;
   await completeIdempotencyKey(tx, claim.recordId, {
     resourceType: "product-submit", resourceId: `${product.id}:${moderationState}`, responseStatus: 201,
   });
-  return { productId: product.id, moderationState };
+  return { productId: product.id, moderationState, followUp };
 }
 
 export async function submitVendorProduct(
@@ -180,20 +182,28 @@ export async function submitVendorProduct(
   // PostgreSQL aborts a transaction on a unique violation. Retry the whole command,
   // including its idempotency claim, only for the two generated identifiers.
   for (let attempt = 0; ; attempt++) {
+    let submitted: Submitted;
     try {
-      return await transaction(tx => createListing(tx, ctx, input, key, requestId));
+      submitted = await transaction(tx => createListing(tx, ctx, input, key, requestId));
     } catch (error) {
       if (isUniqueViolation(error, "storage_key")) throw attachedPhoto();
       if (!isUniqueViolation(error, "slug") && !isUniqueViolation(error, "sku")) throw error;
       if (attempt >= 4) throw new DomainError("CONFLICT", "Could not generate a product code. Try again.");
+      continue;
     }
+    // A Trusted shop's approved listing goes live once its photos are public (DR-041).
+    const { followUp, ...receipt } = submitted;
+    await completeApproval(followUp, SYSTEM_ACTOR, requestId);
+    return receipt;
   }
 }
 
 export async function updateVendorProduct(
   ctx: VendorContext, productId: string, input: UpdateVendorProduct, key: string, requestId: string | null,
 ): Promise<{ moderationState: ProductModerationState; reReview: boolean }> {
-  return transaction(async tx => {
+  let followUp = null as ApprovalFollowUp | null;
+  const result = await transaction(async tx => {
+    followUp = null;
     const writer = await lockProductWriter(tx, ctx);
     const claim = await claimIdempotencyKey(tx, {
       scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-edit`, key,
@@ -249,10 +259,11 @@ export async function updateVendorProduct(
         priceRwf, priceVersion: { increment: 1 }, version: { increment: 1 },
       } });
     }
-    if (autoApprove) await autoApproveTrusted(tx, productId, requestId);
+    if (autoApprove) followUp = await autoApproveTrusted(tx, productId, requestId);
     // An approved product's photos can be public even while it is a draft (productPhotoAccess).
     else if (approvedEdit || (resubmission && photosChanged) || photos?.removed.length) {
       await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_PRODUCT_EDIT");
+      followUp = await photoFollowUp(tx, productId);
     }
     await audit(tx, { actor: actor(ctx), entityType: "product", entityId: productId, action: "VENDOR_PRODUCT_UPDATED",
       before: { moderationState: before.moderationState, version: before.version },
@@ -262,6 +273,9 @@ export async function updateVendorProduct(
     });
     return { moderationState, reReview };
   });
+  // Public copies follow the edit at once; the queued batch job is the durable backstop.
+  await completeApproval(followUp, SYSTEM_ACTOR, requestId);
+  return result;
 }
 
 const selectProduct = {

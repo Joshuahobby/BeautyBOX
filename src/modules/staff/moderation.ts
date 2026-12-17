@@ -1,13 +1,13 @@
 import "server-only";
 import type { Prisma, ProductModerationState } from "@/generated/prisma/client";
-import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { audit, SYSTEM_ACTOR, type Actor } from "@/modules/audit/audit";
 import { loadStaffProduct, type PublicationError } from "@/modules/catalog/admin";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import {
   FDA_CRITERIA_TEXT, flagTerms, MODERATION_CHECKS_VERSION, requiredChecks, type ModerationCheckId,
 } from "@/modules/catalog/moderation-checks";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
+import { enqueuePublicSyncBatch, ensurePublicCopies, publishApprovedDraft, syncPublicCopiesNow } from "@/modules/media/publication";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
@@ -188,21 +188,27 @@ export async function moderationItem(staff: StaffIdentity, productId: string): P
 
 // ---- Approval and publication --------------------------------------------------------------------
 
+/** The most photos one request brings up to date itself; the queued batch job does the rest. */
+const SYNC_NOW_LIMIT = 50;
+
 /**
- * Approves the product's photos and publishes it when nothing else blocks publication. Never
- * unpublishes: a product that cannot go live yet stays as it is and the reviewer sees why.
+ * Approves the product's photos and says whether the product can now be published: a draft with
+ * nothing else blocking publication. It is not published here. DR-041: publishing first makes every
+ * approved photo public, and the public copies can only be made once this commit is visible, so
+ * completeApproval publishes after the commit (or the queued batch job does, once storage answers).
+ * Never unpublishes: a product that cannot go live yet stays as it is and the reviewer sees why.
  */
-async function approvePhotosAndPublish(tx: Tx, productId: string): Promise<string> {
+async function approvePhotos(tx: Tx, productId: string): Promise<boolean> {
   await tx.productMedia.updateMany({ where: { productId, reviewState: "PENDING" }, data: { reviewState: "APPROVED" } });
   const view = await loadStaffProduct(tx, productId);
-  if (view.publishState !== "DRAFT" || view.publicationErrors.length > 0) return view.publishState;
-  await tx.product.update({ where: { id: productId }, data: { publishState: "PUBLISHED", publishedAt: now() } });
-  return "PUBLISHED";
+  return view.publishState === "DRAFT" && view.publicationErrors.length === 0;
 }
 
-/** Product photos whose public copy may change, for the best-effort sync right after the commit. */
+/** Product photos whose public copy may change, removed (REJECTED) ones included, for the sync right after the commit. */
 async function photoKeys(tx: Tx, productId: string) {
-  const media = await tx.productMedia.findMany({ where: { productId }, select: { storageKey: true }, orderBy: { sortOrder: "asc" } });
+  const media = await tx.productMedia.findMany({
+    where: { productId }, select: { storageKey: true }, orderBy: [{ sortOrder: "asc" }, { id: "asc" }], take: SYNC_NOW_LIMIT,
+  });
   return media.map((m) => m.storageKey);
 }
 
@@ -216,11 +222,42 @@ async function syncAfterCommit(storageKeys: string[]) {
 }
 
 /**
+ * What a decision leaves for after its commit. `publishVersion` is set when an approval left a draft
+ * that can go live: it is published at that version once its photos are public.
+ */
+export type ApprovalFollowUp = { productId: string; publishVersion: number | null; storageKeys: string[] };
+
+/** For a product decision whose photos' public copies may change, right after its commit. */
+export async function photoFollowUp(tx: Tx, productId: string): Promise<ApprovalFollowUp> {
+  return { productId, publishVersion: null, storageKeys: await photoKeys(tx, productId) };
+}
+
+/**
+ * Right after the commit of a moderation decision, in DR-041 order: the approved photos are made
+ * public first, then the product is published. If storage fails, the product stays an approved draft
+ * and the batch job queued with the decision publishes it once the photos are public. Then the
+ * other photos (removed or no longer shown) are brought up to date, best effort.
+ */
+export async function completeApproval(followUp: ApprovalFollowUp | null, actor: Actor, requestId: string | null): Promise<void> {
+  if (!followUp) return;
+  if (followUp.publishVersion !== null) {
+    try {
+      await ensurePublicCopies(followUp.productId);
+      await publishApprovedDraft(followUp.productId, followUp.publishVersion, actor, requestId);
+    } catch {
+      logEvent("warn", "moderation_publish_deferred", {});
+    }
+  }
+  await syncAfterCommit(followUp.storageKeys);
+}
+
+/**
  * Only for a Trusted seller's new listing or edit to an approved product. Staff must review
  * resubmissions after rejection. The caller already versioned the product in this transaction,
- * so the system decision leaves the seller's version unchanged.
+ * so the system decision leaves the seller's version unchanged. The caller passes the result to
+ * completeApproval after its commit.
  */
-export async function autoApproveTrusted(tx: Tx, productId: string, requestId: string | null): Promise<void> {
+export async function autoApproveTrusted(tx: Tx, productId: string, requestId: string | null): Promise<ApprovalFollowUp> {
   const [row] = await tx.$queryRaw<{ trusted: boolean }[]>`
     SELECT s.trusted_auto_publish AS trusted FROM commerce.products p JOIN commerce.sellers s ON s.id = p.seller_id
     WHERE p.id = ${productId}::uuid AND s.type = 'THIRD_PARTY' FOR UPDATE OF p`;
@@ -236,14 +273,18 @@ export async function autoApproveTrusted(tx: Tx, productId: string, requestId: s
       contentReviewedAt: at, contentReviewedBy: null, imageRightsConfirmedAt: at, imageRightsConfirmedBy: null,
     },
   });
-  const publishState = await approvePhotosAndPublish(tx, productId);
-  await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "TRUSTED_AUTO_APPROVE");
+  const publishVersion = (await approvePhotos(tx, productId)) ? before.version : null;
+  await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "TRUSTED_AUTO_APPROVE", publishVersion ?? undefined);
   await audit(tx, {
     actor: SYSTEM_ACTOR, entityType: "product", entityId: productId, action: "PRODUCT_MODERATION_AUTO_APPROVED",
     before: { moderationState: before.moderationState, publishState: before.publishState },
-    after: { moderationState: "APPROVED", publishState, decidedBy: "SYSTEM", reason: "TRUSTED_SELLER", version: before.version },
+    after: {
+      moderationState: "APPROVED", publishState: before.publishState, publishPending: publishVersion !== null,
+      decidedBy: "SYSTEM", reason: "TRUSTED_SELLER", version: before.version,
+    },
     requestId,
   });
+  return { ...(await photoFollowUp(tx, productId)), publishVersion };
 }
 
 // ---- Staff decisions -----------------------------------------------------------------------------
@@ -264,9 +305,9 @@ export async function decideModeration(
   if (note.length > 500 || hasSensitiveIdentifier(note)) {
     throw new DomainError("VALIDATION_ERROR", SENSITIVE_REASON_MESSAGE, { fieldErrors: [{ field: "note", message: SENSITIVE_REASON_MESSAGE }] });
   }
-  let syncKeys: string[] = [];
+  let followUp = null as ApprovalFollowUp | null;
   await transaction(async (tx) => {
-    syncKeys = [];
+    followUp = null;
     const claim = await claimIdempotencyKey(tx, {
       scope: `staff:${staff.staffId}:moderation:${productId}`, key,
       requestHash: requestHash("decideModeration", { productId, ...input }),
@@ -287,9 +328,11 @@ export async function decideModeration(
       throw new DomainError("ACTION_NOT_ALLOWED", "This decision is not available for this product now.");
     }
     const at = now();
+    const nextVersion = product.version + 1;
     const review = { moderatedAt: at, moderatedByStaffId: staff.staffId, version: { increment: 1 } };
     let checks: Partial<Record<ModerationCheckId, boolean>> = {};
     let publishState: string;
+    let publishVersion: number | null = null;
     if (input.decision === "APPROVE") {
       const required = requiredChecks(categorySlugs(product.category));
       const missing = required.filter((check) => input.checks[check.id] !== true);
@@ -307,7 +350,9 @@ export async function decideModeration(
           contentReviewedAt: at, contentReviewedBy: staff.staffId, imageRightsConfirmedAt: at, imageRightsConfirmedBy: staff.staffId,
         },
       });
-      publishState = await approvePhotosAndPublish(tx, productId);
+      // Still a draft at this commit: completeApproval publishes it once its photos are public.
+      publishState = product.publishState;
+      if (await approvePhotos(tx, productId)) publishVersion = nextVersion;
     } else {
       checks = Object.fromEntries(Object.entries(input.checks).filter(([, value]) => typeof value === "boolean")) as typeof checks;
       // Out of the shop in the same write: the database refuses a published product that is not approved.
@@ -321,13 +366,15 @@ export async function decideModeration(
         },
       });
     }
-    await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, `MODERATION_${input.decision}`);
-    syncKeys = await photoKeys(tx, productId);
-    const nextVersion = product.version + 1;
+    await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, `MODERATION_${input.decision}`, publishVersion ?? undefined);
+    followUp = { ...(await photoFollowUp(tx, productId)), publishVersion };
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "product", entityId: productId, action: AUDIT_ACTION[input.decision],
       before: { moderationState: product.moderationState, publishState: product.publishState, version: product.version },
-      after: { moderationState: RESULT_STATE[input.decision], publishState, version: nextVersion, checks, checksVersion: MODERATION_CHECKS_VERSION },
+      after: {
+        moderationState: RESULT_STATE[input.decision], publishState, publishPending: publishVersion !== null,
+        version: nextVersion, checks, checksVersion: MODERATION_CHECKS_VERSION,
+      },
       reason: note || null, requestId,
     });
     const recipient = await noticeAddress(tx, product.seller);
@@ -339,6 +386,6 @@ export async function decideModeration(
     }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "product", resourceId: productId, responseStatus: 200 });
   });
-  await syncAfterCommit(syncKeys);
+  await completeApproval(followUp, { type: "STAFF", id: staff.staffId }, requestId);
   return readModerationItem(productId);
 }

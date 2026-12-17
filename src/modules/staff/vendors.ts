@@ -6,7 +6,7 @@ import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { isSellerSellable } from "@/modules/inventory/eligibility";
-import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publication";
+import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
@@ -230,21 +230,25 @@ export async function noticeAddress(tx: Tx, seller: Pick<Seller, "id" | "contact
   return owner?.email ?? seller.contactEmail;
 }
 
-/** Queues a public-copy check for every approved photo of a shop whose visibility just changed. */
-async function queuePhotoSync(tx: Tx, sellerId: string): Promise<string[]> {
+/**
+ * Queues one paginated public-copy check for every photo of a shop whose visibility just changed, and
+ * returns the first approved ones for the sync right after the commit.
+ */
+async function queuePhotoSync(tx: Tx, sellerId: string, reason: string): Promise<string[]> {
+  await enqueuePublicSyncBatch(tx, { kind: "SELLER", sellerId }, reason);
   const photos = await tx.productMedia.findMany({
     where: { reviewState: "APPROVED", product: { sellerId, publishState: { not: "ARCHIVED" } } },
-    select: { id: true, storageKey: true },
+    select: { storageKey: true },
     orderBy: { id: "asc" },
+    take: SYNC_NOW_LIMIT,
   });
-  for (const photo of photos) await enqueuePublicSync(tx, photo.id, photo.storageKey);
   return photos.map((photo) => photo.storageKey);
 }
 
-/** Right after the commit, like every other public-copy change; the queued jobs finish whatever this does not. */
+/** Right after the commit, like every other public-copy change; the queued batch job finishes whatever this does not. */
 async function syncAfterCommit(storageKeys: string[]) {
   try {
-    await syncPublicCopiesNow(storageKeys.slice(0, SYNC_NOW_LIMIT));
+    await syncPublicCopiesNow(storageKeys);
   } catch {
     logEvent("warn", "vendor_public_sync_failed", {});
   }
@@ -334,7 +338,9 @@ export async function applyVendorDecision(
     const nextVersion = seller.version + 1;
     const updated = await tx.seller.update({ where: { id: sellerId }, data: { ...data, updatedAt: at, version: { increment: 1 } } });
     // Shoppers see a shop's photos only while the shop is sellable (and the marketplace is open).
-    if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) syncKeys = await queuePhotoSync(tx, sellerId);
+    if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) {
+      syncKeys = await queuePhotoSync(tx, sellerId, `VENDOR_${NOTICE_SUFFIX[input.decision]}`);
+    }
 
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: NOTICE[input.decision],
