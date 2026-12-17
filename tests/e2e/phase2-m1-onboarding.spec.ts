@@ -603,6 +603,39 @@ test("Save and continue locks edits during both the flush and the manual save", 
   expect(locks).toEqual([true, true]);
 });
 
+test("a stalled Save and continue unlocks the form within the limit, keeps the text and focuses the notice", async ({ page }) => {
+  test.setTimeout(90_000);
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  const phone = page.getByLabel("Contact phone").filter({ visible: true });
+  await phone.fill("0788 123 456");
+  // Only the manual save is held: the autosave flush before it goes through.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/vendor/onboarding", async (route) => {
+    if (route.request().method() === "PUT" && !String(route.request().postData()).includes('"autosave":true')) {
+      await held;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+    await expect(phone).toBeDisabled();
+    // The limit is 15 seconds; the form must be usable again soon after, not when the browser gives up.
+    await expect(phone).toBeEnabled({ timeout: 20_000 });
+    await expect(phone).toHaveValue("0788 123 456");
+    const notice = page.locator("#sell-save-notice").filter({ visible: true });
+    await expect(notice).toBeVisible();
+    await expect(notice).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
 test("returning after a stalled final save reads the opened account before saving again", async ({ page }) => {
   const { row } = await sellerOnDocuments(page);
   const { id } = await row();

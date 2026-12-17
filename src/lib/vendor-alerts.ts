@@ -103,9 +103,11 @@ export async function turnOnVendorAlerts(pushKey: string): Promise<VendorAlertsS
 export async function turnOffVendorAlerts(signal?: AbortSignal): Promise<VendorAlertsState> {
   if (!vendorAlertsSupported()) return "unsupported";
   const subscription = await (await sellerRegistration())?.pushManager.getSubscription();
-  if (!subscription || signal?.aborted) return "off";
+  if (!subscription) return "off";
   let failure: unknown = null;
   try {
+    // Only the outer deadline bounds this step: a slow lookup that outlasts the abort still unsubscribes the browser.
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const deletion = api("/vendor/push", { method: "DELETE", body: { endpoint: subscription.endpoint }, signal });
     if (signal) await Promise.race([deletion, new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))]);
     else await deletion;

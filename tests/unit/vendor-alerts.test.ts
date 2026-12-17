@@ -284,6 +284,26 @@ describe("signing out of the seller app", () => {
     expect(phases).toEqual(["starting", "failed"]);
   });
 
+  it("still unsubscribes when the registration lookup outlasts the 2 second abort but ends inside 3 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const subscription = fakeSubscription(keyBytes(1));
+      const { fetch, getRegistration } = browser({ subscription });
+      const lookup = getRegistration.getMockImplementation()!;
+      getRegistration.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(lookup()), 2500)));
+      const signOut = vi.fn(async () => ({ error: null }));
+      const result = signOutSeller(() => ({ signOut }), "local");
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
+      // The abort already fired, so no request goes out; the push service retires the server row.
+      expect(fetch).not.toHaveBeenCalled();
+      expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+      expect(await result).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("bounds both a stalled deletion and a stalled browser unsubscribe", async () => {
     vi.useFakeTimers();
     try {

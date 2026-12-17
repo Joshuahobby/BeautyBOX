@@ -191,6 +191,14 @@ export function SellWizard({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice_ | null>(null);
   const [saving, setSaving] = useState(false);
+  /** A notice to take the cursor once the form is unlocked and the notice is drawn. */
+  const [focusAfterSave, setFocusAfterSave] = useState<{ id: string } | null>(null);
+  const focusedAfterSave = useRef<{ id: string } | null>(null);
+  useEffect(() => {
+    if (!focusAfterSave || saving || focusedAfterSave.current === focusAfterSave) return;
+    focusedAfterSave.current = focusAfterSave;
+    document.getElementById(focusAfterSave.id)?.focus();
+  }, [focusAfterSave, saving]);
   const heading = useRef<HTMLHeadingElement>(null);
   const firstRender = useRef(true);
   const shopRef = useRef(shop);
@@ -729,13 +737,17 @@ export function SellWizard({
     setSaving(true);
     setNotice(null);
     setErrors({});
+    // The lock lifts after a notice that needs reading: the cursor goes to it instead of falling to the page.
+    let focusId: string | null = null;
     try {
       const outcome = await autosave.run(async (ctx) => {
+        // The same limit as one autosave: a stalled connection must not keep the form locked.
+        const limit = withTimeout(ctx.signal, AUTOSAVE_TIMEOUT_MS);
         try {
           const next = await api<Shop>("/vendor/onboarding", {
             method: "PUT",
             body: { expectedSellerId: sellerId, expectedVersion: shopRef.current.version, ...body },
-            signal: ctx.signal,
+            signal: limit.signal,
           });
           shopRef.current = next;
           setShop(next);
@@ -753,17 +765,25 @@ export function SellWizard({
             return false;
           }
           throw cause;
+        } finally {
+          limit.done();
         }
       });
       if (!outcome.ok && !ended.current) {
         setNotice({ tone: "warning", text: "The application changed. Check your details and choose Save and continue again." });
+        focusId = "sell-save-notice";
       }
+      // A conflict that left a changed field to decide: the cursor goes to its notice.
+      const open = conflictsRef.current[0];
+      if (outcome.ok && !outcome.value && !ended.current && open) focusId = `sell-conflict-${open.group}`;
       return outcome.ok && outcome.value;
     } catch (cause) {
       fail(cause);
+      if (!ended.current && !(cause instanceof ApiError && cause.fieldErrors.length)) focusId = "sell-save-notice";
       return false;
     } finally {
       setSaving(false);
+      setFocusAfterSave(focusId ? { id: focusId } : null);
     }
   }
 
@@ -1127,7 +1147,7 @@ export function SellWizard({
       ) : null}
 
       {conflicts.map((conflict) => (
-        <Notice key={conflict.group} tone="warning" role="alert" title={conflict.label + " changed on another screen."}
+        <Notice key={conflict.group} id={`sell-conflict-${conflict.group}`} tabIndex={-1} tone="warning" role="alert" title={conflict.label + " changed on another screen."}
           actions={
             <>
               <Button variant="secondary" onClick={() => {
@@ -1144,6 +1164,8 @@ export function SellWizard({
       ))}
       {notice ? (
         <Notice
+          id="sell-save-notice"
+          tabIndex={-1}
           tone={notice.tone}
           title={notice.text}
           role={notice.tone === "danger" ? "alert" : "status"}
