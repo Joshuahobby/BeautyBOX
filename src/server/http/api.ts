@@ -5,6 +5,7 @@ import { z } from "zod";
 import { serverEnv } from "@/server/env";
 import { DomainError, isDomainError } from "@/modules/shared/errors";
 import { logEvent } from "@/server/log";
+import { clientAddressFrom } from "./client-address";
 
 // Application HTTP boundary (/api/v1). Every response carries a request id; private
 // responses are no-store; errors use the contract's Error shape with controlled copy
@@ -204,9 +205,5 @@ export function idempotencyKeyFrom(request: NextRequest): string | null {
 }
 
 export function clientAddress(request: NextRequest): string {
-  // Behind the hosting proxy the first X-Forwarded-For entry is the client. Used only
-  // as a hashed rate-limit key, never stored raw.
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local"
-  );
+  return clientAddressFrom(request.headers);
 }

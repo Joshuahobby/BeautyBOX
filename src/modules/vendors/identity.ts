@@ -217,7 +217,7 @@ export const VENDOR_USE_PASSWORD = "Sign in with your e-mail and password.";
 export const VENDOR_USE_GOOGLE = "Sign in with Google.";
 
 export async function requireEligibleVendorContext(
-  auth: AuthInput & { requestId?: string },
+  auth: AuthInput,
   opts?: VendorAccessOptions,
 ): Promise<VendorContext> {
   const state = await resolveVendor(auth, opts);

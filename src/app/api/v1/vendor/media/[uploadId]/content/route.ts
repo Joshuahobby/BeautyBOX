@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const PUT = withApi<{ uploadId: string }>(async (request: NextRequest, { uploadId }, ctx) => {
   assertSameOrigin(request);
   if (!z.uuid().safeParse(uploadId).success) throw notFound();
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
   const bytes = await boundedBody(request, MAX_UPLOAD_BYTES, "Images must be 10 MB or smaller.");
   await receiveVendorBrandingContent(vendor, uploadId, request.headers.get("content-type"), bytes);

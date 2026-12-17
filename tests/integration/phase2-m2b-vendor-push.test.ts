@@ -527,6 +527,79 @@ describe("seller push enrolment and sending", () => {
     expect("PUT" in pushRoute).toBe(false);
   });
 
+  it("a confirmed status check marks this member's enrolment as seen, at most once an hour", async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const sub = device();
+    const otherSub = device();
+    await enrol(A, sub);
+    await enrol(A, otherSub);
+    await enrol(B, device());
+    const seen = async () => new Map((await db().vendorPushEnrollment.findMany({ select: { id: true, lastSeenAt: true } })).map((row) => [row.id, row.lastSeenAt.getTime()]));
+    const row = async () => db().vendorPushEnrollment.findFirstOrThrow({
+      where: { membershipId: A.membershipId, deviceHash: hashToken("vendor-push:" + sub.endpoint) }, select: { id: true, lastSeenAt: true },
+    });
+    const enrolledAt = (await row()).lastSeenAt.getTime();
+
+    // Within the hour a confirmed check writes nothing.
+    advanceSeconds(30 * 60);
+    expect((await check(A, sub)).body).toEqual({ enrolled: true });
+    expect((await row()).lastSeenAt.getTime()).toBe(enrolledAt);
+
+    // A check that does not confirm (other member, other keys) never touches the row.
+    advanceSeconds(31 * 60);
+    const before = await seen();
+    expect((await check(B, sub)).body).toEqual({ enrolled: false });
+    expect((await check(A, { ...sub, keys: device().keys })).body).toEqual({ enrolled: false });
+    expect(await seen()).toEqual(before);
+
+    // After an hour the confirmed check moves lastSeenAt of that one row only, to the time of the check.
+    const checkedAt = async () => {
+      const from = now().getTime();
+      expect((await check(A, sub)).body).toEqual({ enrolled: true });
+      return [from, now().getTime()] as const;
+    };
+    const [from, to] = await checkedAt();
+    const bumped = (await row()).lastSeenAt.getTime();
+    expect(bumped).toBeGreaterThanOrEqual(from);
+    expect(bumped).toBeLessThanOrEqual(to);
+    const after = await seen();
+    for (const [id, at] of before) if (id !== (await row()).id) expect(after.get(id), id).toBe(at);
+
+    // And not again until another hour has passed.
+    advanceSeconds(59 * 60);
+    expect((await check(A, sub)).body).toEqual({ enrolled: true });
+    expect((await row()).lastSeenAt.getTime()).toBe(bumped);
+    advanceSeconds(61);
+    const [again] = await checkedAt();
+    expect((await row()).lastSeenAt.getTime()).toBeGreaterThanOrEqual(again);
+
+    // A revoked enrolment is not confirmed and stays as it was.
+    await revoke(A, sub.endpoint);
+    const revoked = await row();
+    advanceSeconds(2 * 3600);
+    expect((await check(A, sub)).body).toEqual({ enrolled: false });
+    expect((await row()).lastSeenAt.getTime()).toBe(revoked.lastSeenAt.getTime());
+  });
+
+  it("the browser a member keeps checking survives the device cap ahead of one enrolled later but never seen since", async () => {
+    fakePush();
+    await configure({ vendorPushEnabled: true });
+    const subs = Array.from({ length: MAX_VENDOR_DEVICES_PER_MEMBER + 1 }, () => device());
+    for (const sub of subs.slice(0, MAX_VENDOR_DEVICES_PER_MEMBER)) {
+      advanceSeconds(1);
+      expect((await enrol(A, sub)).status).toBe(200);
+    }
+    // The first browser, enrolled first, is still in daily use; the others are not.
+    advanceSeconds(2 * 3600);
+    expect((await check(A, subs[0]!)).body).toEqual({ enrolled: true });
+    advanceSeconds(1);
+    expect((await enrol(A, subs[MAX_VENDOR_DEVICES_PER_MEMBER]!)).status).toBe(200);
+    // The second browser (least recently seen) stopped, not the first.
+    expect((await check(A, subs[0]!)).body).toEqual({ enrolled: true });
+    expect((await check(A, subs[1]!)).body).toEqual({ enrolled: false });
+  });
+
   it.each([404, 410])("a gone endpoint (%i) revokes the enrolment", async (statusCode) => {
     const send = fakePush();
     await configure({ vendorPushEnabled: true });

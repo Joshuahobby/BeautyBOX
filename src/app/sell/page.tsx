@@ -12,6 +12,7 @@ import { currentSettings } from "@/modules/settings/settings";
 import { publishedAgreement } from "@/modules/vendors/agreement";
 import { resolveVendor, vendorGoogleSignInEnabled } from "@/modules/vendors/identity";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
+import { clientAddressFrom } from "@/server/http/client-address";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export default async function SellPage() {
         {
           allowDraft: true,
           allowPending: true,
-          ip: requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() || "local",
+          ip: clientAddressFrom(requestHeaders),
           userAgent: requestHeaders.get("user-agent") ?? "",
         },
       ))(),

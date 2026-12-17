@@ -424,3 +424,43 @@ it("deduplicates application and shop status emails", async () => {
   expect(await db().outboxJob.count({ where: { type: "VENDOR_PUSH_SEND" } })).toBe(5);
   expect(new Set(email.sent.map((m) => m.subject)).size).toBe(5);
 });
+
+it("refuses a reused dedupe key with different content as a conflict, and keeps the first notice", async () => {
+  const other = await db().seller.create({ data: { type: "THIRD_PARTY", name: "Other shop", status: "APPROVED", isActive: true } });
+  const dedupeKey = "vendor-approved-dedupe-" + ctx.sellerId;
+  const first = { sellerId: ctx.sellerId, recipientEmail: ctx.email, eventType: "VENDOR_APPROVED" as const, dedupeKey };
+  const id = await transaction((tx) => enqueueVendorNotification(tx, first));
+  // The same content again is a replay: one notice, the same id.
+  await expect(transaction((tx) => enqueueVendorNotification(tx, first))).resolves.toBe(id);
+  for (const changed of [
+    { recipientEmail: "someone-else@example.test" },
+    { eventType: "VENDOR_SUSPENDED" as const },
+    { sellerId: other.id },
+  ]) {
+    await expect(transaction((tx) => enqueueVendorNotification(tx, { ...first, ...changed })), JSON.stringify(changed))
+      .rejects.toMatchObject({ name: "DomainError", code: "CONFLICT", httpStatus: 409 });
+  }
+  // A step-up code for another challenge cannot reuse the key of an earlier one.
+  const otpKey = "vendor-otp-dedupe-" + ctx.sellerId;
+  const otp = { sellerId: ctx.sellerId, recipientEmail: ctx.email, eventType: "VENDOR_STEP_UP_OTP" as const, dedupeKey: otpKey, otp: "123456" };
+  const challengeId = randomUUID();
+  const otpId = await transaction((tx) => enqueueVendorNotification(tx, { ...otp, challengeId }));
+  await expect(transaction((tx) => enqueueVendorNotification(tx, { ...otp, challengeId }))).resolves.toBe(otpId);
+  await expect(transaction((tx) => enqueueVendorNotification(tx, { ...otp, challengeId: randomUUID() })))
+    .rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await db().vendorNotification.findMany({ where: { dedupeKey: { in: [dedupeKey, otpKey] } }, select: { id: true, recipientEmail: true, eventType: true, sellerId: true } }))
+    .toEqual(expect.arrayContaining([
+      { id, recipientEmail: ctx.email, eventType: "VENDOR_APPROVED", sellerId: ctx.sellerId },
+      { id: otpId, recipientEmail: ctx.email, eventType: "VENDOR_STEP_UP_OTP", sellerId: ctx.sellerId },
+    ]));
+  expect(await db().vendorNotification.count({ where: { dedupeKey: { in: [dedupeKey, otpKey] } } })).toBe(2);
+  expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } })).toBe(2);
+});
+
+it("maps the conflict to a 409 response, not an unhandled error", async () => {
+  const { errorResponse } = await import("@/server/http/api");
+  const { DomainError } = await import("@/modules/shared/errors");
+  const response = errorResponse(new DomainError("CONFLICT", "This notice was already queued with other details."), "rid");
+  expect(response.status).toBe(409);
+  await expect(response.json()).resolves.toMatchObject({ code: "CONFLICT", requestId: "rid" });
+});

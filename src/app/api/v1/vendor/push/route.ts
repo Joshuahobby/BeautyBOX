@@ -14,7 +14,7 @@ const access = { allowDraft: true, allowPending: true } as const;
 // The seller and member come from the session, never from the body.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, access);
+  const vendor = await vendorFrom(request, access);
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
   const body = await readJson(request, vendorPushEnrollInput);
   return jsonResponse(await enrollVendorDevice(vendor, body, key, ctx.requestId), { requestId: ctx.requestId });
@@ -24,7 +24,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
 // seller's browser is answered exactly like one that was never enrolled (404).
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, access);
+  const vendor = await vendorFrom(request, access);
   const body = await readJson(request, vendorPushRevokeInput);
   await revokeVendorDevice(vendor, body, ctx.requestId);
   return jsonResponse({ enrolled: false }, { requestId: ctx.requestId });

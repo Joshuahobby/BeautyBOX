@@ -1,5 +1,6 @@
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import contract from "../../docs/api/API-Contract-v1.2.openapi.json";
 import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import {
   AGREEMENT_VERSION,
@@ -133,6 +134,15 @@ describe("onboarding draft schema", () => {
     expect(vendorOnboardingDraftInput.safeParse({ ...draft, payout: { ...bank, destination: "12" } }).success).toBe(false);
     expect(vendorOnboardingDraftInput.safeParse({ ...draft, payout: { ...momo, method: "PAYPAL" } }).success).toBe(false);
     expect(vendorOnboardingDraftInput.safeParse({ ...draft, payout: { ...momo, verified: true } }).success).toBe(false);
+  });
+
+  it("limits the payout account holder name to 100 characters, as the published contract says", () => {
+    const momo = { method: "MTN_MOMO_RWA", destination: "0788 123 456" };
+    const holder = (accountHolderName: string) => vendorOnboardingDraftInput.safeParse({ ...draft, payout: { ...momo, accountHolderName } }).success;
+    expect(holder("A".repeat(100))).toBe(true);
+    expect(holder("A".repeat(101))).toBe(false);
+    const published = contract.components.schemas.VendorOnboardingDraftInput.properties.payout.properties.accountHolderName;
+    expect(published).toMatchObject({ minLength: 2, maxLength: 100 });
   });
 
   it("takes branding only as upload ids", () => {

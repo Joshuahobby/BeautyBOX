@@ -118,18 +118,37 @@ export async function enrollVendorDevice(
   return { enrolled: true };
 }
 
+/** A confirmed status check moves an enrolment's lastSeenAt at most this often. */
+export const VENDOR_DEVICE_SEEN_INTERVAL_MS = 60 * 60 * 1000;
+
 /**
  * Whether this member has an active enrolment for exactly this browser subscription (same endpoint and
- * keys). The seller app shows "on" only when this is true. Reads only; nothing changes.
+ * keys). The seller app shows "on" only when this is true. A confirmed answer also marks that one
+ * enrolment as seen, at most once an hour, so the device cap stops the browser least recently in use
+ * rather than the one enrolled longest ago. Nothing else changes, and only the signed-in member's own
+ * row is ever written.
  */
 export async function vendorDeviceEnrolled(ctx: VendorContext, input: { subscription: PushSubscriptionInput }): Promise<{ enrolled: boolean }> {
   await rateLimit("vendorPushStatus", ctx.membershipId);
   const row = await db().vendorPushEnrollment.findUnique({
     where: { membershipId_deviceHash: { membershipId: ctx.membershipId, deviceHash: vendorDeviceHash(input.subscription.endpoint) } },
-    select: { sellerId: true, revokedAt: true, subscription: true },
+    select: { id: true, sellerId: true, revokedAt: true, subscription: true, lastSeenAt: true },
   });
   const stored = row && row.sellerId === ctx.sellerId && !row.revokedAt ? storedSubscription(row.subscription) : null;
-  return { enrolled: !!stored && canonicalJson(stored) === canonicalJson(input.subscription) };
+  const enrolled = !!stored && canonicalJson(stored) === canonicalJson(input.subscription);
+  const at = now();
+  if (enrolled && row && at.getTime() - row.lastSeenAt.getTime() >= VENDOR_DEVICE_SEEN_INTERVAL_MS) {
+    // Conditional on the row still being this member's active enrolment and still due, so two checks
+    // at once write once and a revocation in between is never undone.
+    await db().vendorPushEnrollment.updateMany({
+      where: {
+        id: row.id, membershipId: ctx.membershipId, sellerId: ctx.sellerId, revokedAt: null,
+        lastSeenAt: { lte: new Date(at.getTime() - VENDOR_DEVICE_SEEN_INTERVAL_MS) },
+      },
+      data: { lastSeenAt: at },
+    });
+  }
+  return { enrolled };
 }
 
 /** Stops this member's enrolment of the browser. Another member's or seller's enrolment is "not found". */

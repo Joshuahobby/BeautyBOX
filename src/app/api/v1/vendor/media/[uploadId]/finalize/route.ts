@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export const POST = withApi<{ uploadId: string }>(async (request: NextRequest, { uploadId }, ctx) => {
   assertSameOrigin(request);
   if (!z.uuid().safeParse(uploadId).success) throw notFound();
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
   validateIdempotencyKey(idempotencyKeyFrom(request));
   const { alt } = await readJson(request, vendorMediaFinalizeInput);

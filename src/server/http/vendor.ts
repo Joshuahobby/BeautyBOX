@@ -5,11 +5,10 @@ import { clientAddress } from "./api";
 
 export function vendorFrom(
   request: NextRequest,
-  requestId: string,
   options: Pick<VendorAccessOptions, "allowDraft" | "allowPending" | "allowRecoveryEnrollment"> = {},
 ) {
   return requireEligibleVendorContext(
-    { cookies: request.cookies, headers: request.headers, requestId },
+    { cookies: request.cookies, headers: request.headers },
     { ...options, ip: clientAddress(request), userAgent: request.headers.get("user-agent") ?? "" },
   );
 }

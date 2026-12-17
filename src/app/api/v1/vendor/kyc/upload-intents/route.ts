@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 // Contract createVendorKycUploadIntent: identity and business documents go to a quarantine area first.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
   const { expectedSellerId, ...body } = await readJson(request, vendorKycIntentInput);
   assertExpectedSeller(vendor, expectedSellerId);

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 // Contract createVendorMediaUploadIntent: shop logo or banner. The server picks the storage key.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
   const { expectedSellerId, ...body } = await readJson(request, vendorMediaIntentInput);
   assertExpectedSeller(vendor, expectedSellerId);

@@ -5,6 +5,7 @@ import type { VendorNotification } from "@/generated/prisma/client";
 import { backoffSeconds, enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
+import { DomainError } from "@/modules/shared/errors";
 import { decryptField, encryptField } from "@/server/crypto";
 import { db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -48,9 +49,23 @@ export async function enqueueVendorNotification(tx: Tx, input: Intent) {
   await tx.vendorNotification.createMany({
     data: [{ sellerId, recipientEmail, eventType, dedupeKey, payload }], skipDuplicates: true,
   });
-  const { id } = await tx.vendorNotification.findUniqueOrThrow({
-    where: { dedupeKey, sellerId, eventType, recipientEmail }, select: { id: true },
+  const stored = await tx.vendorNotification.findUniqueOrThrow({
+    where: { dedupeKey }, select: { id: true, sellerId: true, eventType: true, recipientEmail: true, payload: true },
   });
+  // The same key with the same content is a replay of the first notice. The same key with other
+  // content (another seller, event, recipient or step-up challenge) is a caller error: refused as a
+  // 409 conflict, and the first notice stays as it was. The code itself is not compared: it is stored
+  // encrypted, and one challenge has one code. The challenge is compared while the queued notice still
+  // holds it (a settled notice keeps no payload).
+  const storedChallenge = (stored.payload as { challengeId?: unknown } | null)?.challengeId;
+  const challengeId = input.eventType === "VENDOR_STEP_UP_OTP" ? input.challengeId : undefined;
+  if (
+    stored.sellerId !== sellerId || stored.eventType !== eventType || stored.recipientEmail !== recipientEmail ||
+    (storedChallenge !== undefined && storedChallenge !== challengeId)
+  ) {
+    throw new DomainError("CONFLICT", "This notice was already queued with other details.");
+  }
+  const { id } = stored;
   await enqueueJob(tx, { type: "VENDOR_NOTIFICATION_SEND", uniqueIntentKey: jobKey(id), entityId: id });
   // Seller push only for the approved, zero-PII events: never a step-up code or an MFA reset.
   if (isVendorPushEvent(eventType)) await enqueueJob(tx, { type: "VENDOR_PUSH_SEND", uniqueIntentKey: vendorPushJobKey(id), entityId: id });

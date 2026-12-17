@@ -21,6 +21,8 @@ export const ERROR_HTTP_STATUS = {
   PUBLICATION_BLOCKED: 409,
   // The screen was opened for another seller account than the one signed in now (Phase 2 M2b, CC-51).
   ACCOUNT_CHANGED: 409,
+  // A one-off key (such as a notice dedupe key) was reused for different content (Phase 2 M2b).
+  CONFLICT: 409,
   INTERNAL_ERROR: 500,
 } as const;
 
