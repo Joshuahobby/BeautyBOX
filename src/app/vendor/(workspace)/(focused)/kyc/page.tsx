@@ -1,22 +1,24 @@
 import { ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
-import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL } from "@/components/vendor/labels";
+import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
-import { vendorPageAccess } from "@/server/vendor-page";
+import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
 
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
 export default async function VendorDocumentsPage() {
-  const access = await vendorPageAccess({ allowDraft: true, allowPending: true });
+  const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return <NoVendorAccess />;
   const shop = await getVendorOnboarding(access.vendor);
   const editable = shop.status === "DRAFT" || shop.status === "REJECTED";
   return (
     <div className={styles.stack}>
+      <VendorBackBar href="/vendor/shop" label={VENDOR_SHELL_COPY.backToShop} />
       <h1 className="page-title">Your documents</h1>
       <p className={styles.lead}>These are the identity and business documents we hold for your application. Only BeautyBOX reviewers can open them.</p>
       {shop.documents.length === 0 ? (

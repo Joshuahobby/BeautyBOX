@@ -19,14 +19,21 @@ export const ERROR_HTTP_STATUS = {
   ACTION_NOT_ALLOWED: 409,
   REFUND_LIMIT: 409,
   PUBLICATION_BLOCKED: 409,
+  // The screen was opened for another seller account than the one signed in now (Phase 2 M2b, CC-51).
+  ACCOUNT_CHANGED: 409,
+  // A one-off key (such as a notice dedupe key) was reused for different content (Phase 2 M2b).
+  CONFLICT: 409,
   INTERNAL_ERROR: 500,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_HTTP_STATUS;
 export type FieldError = { field: string; message: string };
 
+type ErrorReason = "SESSION_ENDED" | "PROOF_REJECTED" | "MFA_REQUIRED" | "USE_GOOGLE" | "USE_PASSWORD";
+
 export class DomainError extends Error {
   readonly code: ErrorCode;
+  readonly reason?: ErrorReason;
   readonly fieldErrors?: FieldError[];
   readonly httpStatus: number;
   readonly retryAfterSeconds?: number;
@@ -34,11 +41,12 @@ export class DomainError extends Error {
   constructor(
     code: ErrorCode,
     message: string,
-    options: { fieldErrors?: FieldError[]; httpStatus?: number; retryAfterSeconds?: number } = {},
+    options: { reason?: ErrorReason; fieldErrors?: FieldError[]; httpStatus?: number; retryAfterSeconds?: number } = {},
   ) {
     super(message);
     this.name = "DomainError";
     this.code = code;
+    this.reason = options.reason;
     this.fieldErrors = options.fieldErrors;
     this.httpStatus = options.httpStatus ?? ERROR_HTTP_STATUS[code];
     this.retryAfterSeconds = options.retryAfterSeconds;

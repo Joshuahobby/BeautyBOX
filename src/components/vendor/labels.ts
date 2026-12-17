@@ -1,5 +1,37 @@
 // Plain-language names for seller screens. Internal codes (field names, enum values) never reach people.
 
+// ---- Seller workspace shell (Phase 2 M2b). Wording for the founder to adjust here. ----
+
+export type VendorTabId = "home" | "orders" | "products" | "money" | "shop";
+export type VendorTab = { id: VendorTabId; href: string; label: string };
+
+/** The five tabs at the bottom of the seller workspace, in order. */
+export const VENDOR_TABS: VendorTab[] = [
+  { id: "home", href: "/vendor", label: "Home" },
+  { id: "orders", href: "/vendor/orders", label: "Orders" },
+  { id: "products", href: "/vendor/products", label: "Products" },
+  { id: "money", href: "/vendor/money", label: "Money" },
+  { id: "shop", href: "/vendor/shop", label: "Shop" },
+];
+
+/** What an empty tab says: a heading, then one plain sentence. */
+export const VENDOR_EMPTY: Record<"orders" | "products" | "money", { title: string; body: string }> = {
+  orders: { title: "No orders yet", body: "When a shopper buys from your shop, the order shows here for you to accept." },
+  products: { title: "No products yet", body: "The products you add to your shop will show here." },
+  money: { title: "No money yet", body: "Your sales and payouts will show here once shoppers buy from your shop." },
+};
+
+export const VENDOR_SHELL_COPY = {
+  backToShop: "Back to shop",
+  documents: "Documents",
+  shopSettings: "Shop settings",
+  signedInAs: (email: string) => `Signed in as ${email}`,
+  shopUpdates: "Shop updates",
+  shopUpdatesLead: "Get an alert when your application or shop status changes.",
+  /** The Orders tab's name while orders wait ("Orders, 7 waiting"); the badge itself is not read. */
+  waiting: (label: string, count: number) => `${label}, ${count} waiting`,
+};
+
 export const SELLER_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Application in progress",
   PENDING_APPROVAL: "Waiting for BeautyBOX review",

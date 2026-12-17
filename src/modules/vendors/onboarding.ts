@@ -15,6 +15,7 @@ import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
 import { logEvent } from "@/server/log";
+import { dispatchCoordinate } from "@/lib/dispatch-coordinate";
 import { AGREEMENT_NOT_PUBLISHED } from "@/lib/seller-agreement";
 import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { publishedAgreement } from "./agreement";
@@ -64,24 +65,7 @@ export async function registerVendorAccount(
   const { authUserId } = await admin.createVendorUser({ email: input.email, password: input.password });
   let sellerId: string;
   try {
-    sellerId = await transaction(async (tx) => {
-      await assertVendorIdentityAvailable(tx, { authUserId, email: input.email });
-      const seller = await tx.seller.create({
-        data: {
-          name: input.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: input.email,
-          createdAt: now(), updatedAt: now(),
-          memberships: {
-            create: { authUserId, email: input.email, displayName: input.displayName, role: "OWNER", mfaState: "OPTIONAL" },
-          },
-        },
-        select: { id: true, memberships: { select: { id: true } } },
-      });
-      await audit(tx, {
-        actor: { type: "VENDOR", id: seller.memberships[0]!.id }, entityType: "seller", entityId: seller.id,
-        action: "VENDOR_SIGNUP", after: { status: "DRAFT", type: "THIRD_PARTY" }, requestId: meta.requestId,
-      });
-      return seller.id;
-    });
+    sellerId = await createDraftShop({ authUserId, email: input.email, displayName: input.displayName, signupMethod: "PASSWORD" }, meta);
   } catch (error) {
     // The shop was not saved: remove the provider user only when BOTH membership tables
     // cleanly confirm no account owns authUserId. Fail closed on lookup error.
@@ -108,6 +92,56 @@ export async function registerVendorAccount(
     await admin.sendSignupConfirmation(input.email).catch(() => logEvent("warn", "vendor_signup_confirmation_failed", {}));
   }
   return { authUserId, sellerId, emailConfirmationRequired };
+}
+
+/**
+ * The DRAFT shop and its owner membership, in one transaction after the authoritative staff and seller
+ * overlap check. `signupMethod` records how the owner signs in from now on (DR-162: never linked).
+ */
+async function createDraftShop(
+  owner: { authUserId: string; email: string; displayName: string; signupMethod: "PASSWORD" | "GOOGLE" },
+  meta: { requestId: string | null },
+): Promise<string> {
+  return transaction(async (tx) => {
+    await assertVendorIdentityAvailable(tx, { authUserId: owner.authUserId, email: owner.email });
+    const seller = await tx.seller.create({
+      data: {
+        name: owner.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: owner.email,
+        createdAt: now(), updatedAt: now(),
+        memberships: {
+          create: {
+            authUserId: owner.authUserId, email: owner.email, displayName: owner.displayName, role: "OWNER", mfaState: "OPTIONAL",
+            signupMethod: owner.signupMethod,
+          },
+        },
+      },
+      select: { id: true, memberships: { select: { id: true } } },
+    });
+    await audit(tx, {
+      actor: { type: "VENDOR", id: seller.memberships[0]!.id }, entityType: "seller", entityId: seller.id,
+      action: "VENDOR_SIGNUP",
+      after: { status: "DRAFT", type: "THIRD_PARTY", ...(owner.signupMethod === "GOOGLE" ? { signupMethod: "GOOGLE" } : {}) },
+      requestId: meta.requestId,
+    });
+    return seller.id;
+  });
+}
+
+/**
+ * Sign-up through Google (DR-162), called by the Google callback once the provider account exists and
+ * its Google e-mail is verified. Same rules as registerVendorAccount: applications must be open (checked
+ * again here, as they may have closed since the intent), no staff member or seller may hold the account
+ * or the e-mail, and the shop starts as a DRAFT. The security check ran when the intent was issued.
+ * Returns null when applications are closed. Never moves or reuses an existing membership.
+ */
+export async function registerGoogleVendorAccount(
+  owner: { authUserId: string; email: string; displayName: string },
+  meta: { requestId: string | null },
+): Promise<{ sellerId: string } | null> {
+  if (!(await currentSettings()).vendorSignupEnabled) return null;
+  await rateLimit("vendorSignup", "email:" + owner.email.toLowerCase());
+  const sellerId = await createDraftShop({ ...owner, signupMethod: "GOOGLE" }, meta);
+  return { sellerId };
 }
 
 // ---- Reading the application ------------------------------------------------------------------
@@ -163,7 +197,8 @@ function readiness(seller: Seller, documents: SellerKycDocument[]) {
   return { complete: missing.length === 0, missing };
 }
 
-function view(seller: Seller, documents: SellerKycDocument[]) {
+function view(seller: Seller, documents: SellerKycDocument[], withRevisions: boolean) {
+  const tin = seller.businessTinEncrypted ? decryptField(seller.businessTinEncrypted) : null;
   const payoutReady = seller.payoutMethod && seller.payoutDestinationMasked && seller.payoutAccountHolderName;
   return {
     status: seller.status,
@@ -180,10 +215,20 @@ function view(seller: Seller, documents: SellerKycDocument[]) {
     entityType: seller.entityType,
     contactEmail: seller.contactEmail,
     contactPhoneMasked: seller.contactPhoneMasked,
+    // Opaque, seller-specific equality checks. The same masked suffix can hide a different value.
+    ...(withRevisions ? {
+      phoneRevision: seller.contactPhoneEncrypted ? hashToken("phone:" + seller.id + ":" + decryptField(seller.contactPhoneEncrypted)) : null,
+      tinRevision: tin ? hashToken("tin:" + seller.id + ":" + tin) : null,
+    } : {}),
     kycHolderName: seller.kycHolderName,
-    businessTinMasked: seller.businessTinEncrypted ? last4(decryptField(seller.businessTinEncrypted)) : null,
+    businessTinMasked: tin ? last4(tin) : null,
     payout: payoutReady
-      ? { method: seller.payoutMethod as PayoutMethod, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
+      ? {
+          ...(withRevisions ? { version: seller.payoutDestinationVersion } : {}),
+          method: seller.payoutMethod as PayoutMethod,
+          destinationMasked: seller.payoutDestinationMasked!,
+          accountHolderName: seller.payoutAccountHolderName!,
+        }
       : null,
     dispatch: asDispatch(seller.draftDispatch),
     logoUploadId: brandingId(seller.logoStorageKey),
@@ -201,14 +246,23 @@ function view(seller: Seller, documents: SellerKycDocument[]) {
 
 export type VendorOnboardingState = ReturnType<typeof view>;
 
-export async function getVendorOnboarding(ctx: VendorContext): Promise<VendorOnboardingState> {
+/**
+ * A screen opened for one seller account, still open after another account signed in here, must never
+ * read or write the new account's application (CC-51). The shop is always the session's; this only
+ * refuses, with 409 ACCOUNT_CHANGED, before anything is counted or written.
+ */
+export function assertExpectedSeller(ctx: VendorContext, expectedSellerId: string | null | undefined): void {
+  if (expectedSellerId !== undefined && expectedSellerId !== null && expectedSellerId !== ctx.sellerId) {
+    throw new DomainError("ACCOUNT_CHANGED", "You are signed in to a different account now. Reload the page to continue.");
+  }
+}
+
+export async function getVendorOnboarding(ctx: VendorContext, withRevisions = false): Promise<VendorOnboardingState> {
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
-  return view(seller, await currentDocuments(seller.id));
+  return view(seller, await currentDocuments(seller.id), withRevisions);
 }
 
 // ---- Saving the draft -------------------------------------------------------------------------
-
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 async function brandingKey(tx: Prisma.TransactionClient, ctx: VendorContext, uploadId: string, field: string) {
   const upload = await tx.mediaUpload.findUnique({ where: { id: uploadId } });
@@ -227,19 +281,33 @@ export async function saveVendorOnboardingDraft(
   idempotencyKey: string,
   requestId: string | null,
 ): Promise<VendorOnboardingState> {
-  await rateLimit("vendorOnboarding", ctx.sellerId);
+  assertExpectedSeller(ctx, input.expectedSellerId);
+  await rateLimit(input.autosave ? "vendorOnboardingAutosave" : "vendorOnboarding", ctx.sellerId);
   // The sealed values are never hashed with a plain digest: a keyed hash cannot be brute-forced
   // from the idempotency table.
   const hash = hashToken("vendor-onboarding-draft\n" + canonicalJson(input));
-  await transaction(async (tx) => {
-    const claim = await claimIdempotencyKey(tx, { scope: `vendor:${ctx.sellerId}:onboarding-draft`, key: idempotencyKey, requestHash: hash });
+  const acknowledged = await transaction(async (tx) => {
+    const scope = `vendor:${ctx.sellerId}:onboarding-draft`;
+    const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
+    // Serialize the final save with the earlier PUT. If the earlier PUT won, its
+    // completion record must be visible when we check which request made this version.
+    if (input.autosave && input.supersedes) {
+      await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${ctx.sellerId}::uuid FOR UPDATE`;
+    }
     const seller = await tx.seller.findUnique({ where: { id: ctx.sellerId } });
     if (!seller || seller.type !== "THIRD_PARTY") throw new DomainError("FORBIDDEN", "This shop cannot be edited.");
     if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) {
       throw new DomainError("ACTION_NOT_ALLOWED", "Your application can only be changed before it is submitted, or after changes were requested.");
     }
-    if (seller.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+    if (seller.version !== input.expectedVersion) {
+      const prior = input.autosave && input.supersedes && seller.version === input.expectedVersion + 1
+        ? await tx.idempotencyRecord.findUnique({ where: { scope_keyHash: { scope, keyHash: sha256Hex(input.supersedes) } } })
+        : null;
+      if (prior?.resourceType !== "seller-autosave" || prior.resourceId !== seller.id + ":" + seller.version) {
+        throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
+      }
+    }
 
     const data: Prisma.SellerUpdateManyMutationInput = {};
     const changed: string[] = [];
@@ -266,7 +334,7 @@ export async function saveVendorOnboardingDraft(
     if (input.dispatch !== undefined) {
       data.draftDispatch = {
         label: input.dispatch.label, addressText: input.dispatch.addressText,
-        lat: round6(input.dispatch.lat), lng: round6(input.dispatch.lng), hours: input.dispatch.hours,
+        lat: dispatchCoordinate(input.dispatch.lat), lng: dispatchCoordinate(input.dispatch.lng), hours: input.dispatch.hours,
       };
       touch("dispatch");
     }
@@ -312,9 +380,17 @@ export async function saveVendorOnboardingDraft(
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller", entityId: seller.id, action: "VENDOR_ONBOARDING_DRAFT_SAVED",
       before: { version: seller.version }, after: { version: seller.version + 1, onboardingStep: step, fields: changed }, requestId,
     });
-    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: seller.id, responseStatus: 200 });
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: input.autosave ? "seller-autosave" : "seller",
+      resourceId: input.autosave ? seller.id + ":" + (seller.version + 1) : seller.id,
+      responseStatus: 200,
+    });
+    // A following save can commit as soon as we release the row. Acknowledge
+    // exactly this version, so a later edit cannot become this tab's baseline.
+    return tx.seller.findUniqueOrThrow({ where: { id: seller.id } });
   });
-  return getVendorOnboarding(ctx);
+  if (!acknowledged) return getVendorOnboarding(ctx, Boolean(input.expectedSellerId));
+  return view(acknowledged, await currentDocuments(ctx.sellerId), Boolean(input.expectedSellerId));
 }
 
 function slugTaken(): DomainError {
@@ -326,7 +402,8 @@ function slugTaken(): DomainError {
 
 const bindingFor = (sellerId: string) => ({ action: SUBMIT_ACTION, resourceId: sellerId, payload: { action: SUBMIT_ACTION, sellerId } });
 
-export async function issueVendorOnboardingStepUp(ctx: VendorContext, input: { action: typeof SUBMIT_ACTION }) {
+export async function issueVendorOnboardingStepUp(ctx: VendorContext, input: { action: typeof SUBMIT_ACTION; expectedSellerId?: string }) {
+  assertExpectedSeller(ctx, input.expectedSellerId);
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
   if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) {
     throw new DomainError("ACTION_NOT_ALLOWED", "Your application is not waiting for you to submit it.");
@@ -348,7 +425,8 @@ function fieldErrorsFor(missing: string[]): FieldError[] {
  * The code that is already open for this draft, so a reloaded screen can use it instead of saying
  * there is none. It says which challenge and until when; the code itself is never returned.
  */
-export async function findVendorOnboardingStepUp(ctx: VendorContext, action: typeof SUBMIT_ACTION) {
+export async function findVendorOnboardingStepUp(ctx: VendorContext, action: typeof SUBMIT_ACTION, expectedSellerId?: string) {
+  assertExpectedSeller(ctx, expectedSellerId);
   await rateLimit("vendorStepUpStatus", ctx.authUserId);
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { version: true, status: true } });
   if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) return { challenge: null };

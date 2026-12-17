@@ -8,6 +8,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { completeStaffPasswordReset, LINK_PROBLEM_TEXT, linkProblemFromCode, passwordProblem, readResetLink, STAFF_PASSWORD_MIN, type LinkProblem } from "@/lib/staff-password";
+import { api } from "@/lib/api-client";
 import { vendorAuthClient } from "@/lib/supabase-browser";
 import styles from "@/components/vendor/Vendor.module.css";
 
@@ -17,6 +18,7 @@ import styles from "@/components/vendor/Vendor.module.css";
 
 type Stage =
   | { kind: "loading" }
+  | { kind: "google" }
   | { kind: "linkProblem"; problem: LinkProblem }
   | { kind: "code"; factorId: string; email: string }
   | { kind: "choose"; email: string }
@@ -24,6 +26,13 @@ type Stage =
 
 const UNAVAILABLE = "Password reset is unavailable right now. Try again shortly.";
 const UPDATE_UNAVAILABLE = "Password reset is unavailable right now. Try again shortly, or contact BeautyBOX support.";
+
+async function passwordStage(email: string): Promise<Stage> {
+  const { method } = await api<{ method: string }>("/vendor/mfa?purpose=password-reset");
+  if (method === "GOOGLE") return { kind: "google" };
+  if (method !== "PASSWORD") throw new Error("Unknown sign-in method");
+  return { kind: "choose", email };
+}
 
 async function runSetup(href: string): Promise<Stage> {
   const link = readResetLink(href);
@@ -46,7 +55,7 @@ async function runSetup(href: string): Promise<Stage> {
     if (aalError) throw aalError;
     const verified = (factors?.totp as { id: string; status: string }[] | undefined)?.find((f) => f.status === "verified");
     if (verified && aal?.currentLevel !== "aal2") return { kind: "code", factorId: verified.id, email };
-    return { kind: "choose", email };
+    return await passwordStage(email);
   } catch (error) {
     const detail = error as { code?: string; name?: string } | null;
     console.error("[vendor reset] setup failed:", detail?.code ?? detail?.name ?? "unknown");
@@ -84,6 +93,10 @@ export default function VendorResetPasswordPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (stage.kind === "google") router.replace("/vendor/sign-in?error=use-google");
+  }, [router, stage.kind]);
+
   async function verifyCode(event: React.FormEvent) {
     event.preventDefault();
     if (stage.kind !== "code") return;
@@ -100,7 +113,7 @@ export default function VendorResetPasswordPage() {
         return;
       }
       setCode("");
-      setStage({ kind: "choose", email: stage.email });
+      setStage(await passwordStage(stage.email));
     } catch {
       setError(UNAVAILABLE);
     } finally {
@@ -119,6 +132,8 @@ export default function VendorResetPasswordPage() {
     setBusy(true);
     setError(null);
     try {
+      const checked = await passwordStage(stage.email);
+      if (checked.kind !== "choose") return setStage(checked);
       const result = await completeStaffPasswordReset(vendorAuthClient().auth, password, { unavailableMessage: UPDATE_UNAVAILABLE });
       if (!result.ok) {
         setError(result.message);

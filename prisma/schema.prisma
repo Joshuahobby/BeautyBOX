@@ -512,14 +512,15 @@ model Seller {
   locations           DispatchLocation[]
   products            Product[]
   orders              Order[]
-  primaryOrders       Order[]              @relation("PrimarySeller")
+  primaryOrders       Order[]                @relation("PrimarySeller")
   memberships         SellerMembership[]
   kycDocuments        SellerKycDocument[]
   stepUpChallenges    StepUpChallenge[]
   vendorNotifications VendorNotification[]
+  pushEnrollments     VendorPushEnrollment[]
   vendorOrders        VendorOrder[]
   mediaUploads        MediaUpload[]
-  reviewedByStaff     StaffMember?         @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
+  reviewedByStaff     StaffMember?           @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
   @@index([reviewedByStaffId])
   @@map("sellers")
@@ -530,6 +531,8 @@ model SellerMembership {
   id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   sellerId        String         @map("seller_id") @db.Uuid
   authUserId      String         @unique @map("auth_user_id") @db.Uuid
+  /// Existing memberships and explicit nulls count as PASSWORD.
+  signupMethod    String?        @default("PASSWORD") @map("signup_method")
   email           String
   displayName     String         @map("display_name")
   role            SellerRole     @default(OWNER)
@@ -541,8 +544,10 @@ model SellerMembership {
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  seller          Seller                 @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  pushEnrollments VendorPushEnrollment[]
 
+  @@unique([id, sellerId])
   @@index([sellerId])
   @@map("seller_memberships")
   @@schema("commerce")
@@ -614,10 +619,54 @@ model VendorNotification {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  seller         Seller               @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  pushDeliveries VendorPushDelivery[]
 
+  @@unique([id, sellerId])
   @@index([sellerId, createdAt(sort: Desc)])
   @@map("vendor_notifications")
+  @@schema("commerce")
+}
+
+model VendorPushEnrollment {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId        String    @map("seller_id") @db.Uuid
+  membershipId    String    @map("membership_id") @db.Uuid
+  deviceHash      String    @map("device_hash")
+  /// Authenticated ciphertext of the push subscription. Cleared on revocation or a gone endpoint;
+  /// a CHECK requires it while the enrolment is active.
+  subscription    String?
+  userAgentFamily String?   @map("user_agent_family")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt      DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  seller     Seller               @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  membership SellerMembership     @relation(fields: [membershipId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
+  deliveries VendorPushDelivery[]
+
+  @@unique([id, sellerId])
+  @@unique([membershipId, deviceHash])
+  @@index([sellerId, revokedAt])
+  @@map("vendor_push_enrollments")
+  @@schema("commerce")
+}
+
+model VendorPushDelivery {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId             String   @map("seller_id") @db.Uuid
+  enrollmentId         String   @map("enrollment_id") @db.Uuid
+  notificationIntentId String   @map("notification_intent_id") @db.Uuid
+  state                String
+  httpStatus           Int?     @map("http_status")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  enrollment         VendorPushEnrollment @relation(fields: [enrollmentId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
+  notificationIntent VendorNotification   @relation(fields: [notificationIntentId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([enrollmentId, notificationIntentId])
+  @@index([notificationIntentId, sellerId])
+  @@map("vendor_push_deliveries")
   @@schema("commerce")
 }
 
@@ -694,6 +743,7 @@ model SettingsVersion {
   notificationsEnabled     Boolean @map("notifications_enabled")
   marketplaceEnabled       Boolean @default(false) @map("marketplace_enabled")
   vendorSignupEnabled      Boolean @default(false) @map("vendor_signup_enabled")
+  vendorPushEnabled        Boolean @default(false) @map("vendor_push_enabled")
   defaultCommissionBps     Int     @default(1000) @map("default_commission_bps")
   extraStopDeliveryRwf     Int     @default(1000) @map("extra_stop_delivery_rwf")
   maxVendorsPerOrder       Int     @default(4) @map("max_vendors_per_order")

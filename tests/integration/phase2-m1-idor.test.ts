@@ -307,6 +307,145 @@ describe("shop branding uploads", () => {
   });
 });
 
+describe("a screen opened for another account changes nothing (Phase 2 M2b, CC-51)", () => {
+  it("rejects stale uploads and submit before writing either application or any object", async () => {
+    const { challengeId, otp } = await issueStepUp(B.vendor);
+    const snapshot = () => Promise.all([
+      sellerOf(A.vendor.sellerId), sellerOf(B.vendor.sellerId),
+      db().sellerKycDocument.findMany({ orderBy: { id: "asc" } }),
+      db().mediaUpload.findMany({ orderBy: { id: "asc" } }),
+      db().auditEvent.count(), db().idempotencyRecord.count(),
+    ]);
+    const before = await snapshot();
+    const storage = [
+      vi.spyOn(kycStorage(), "quarantineUploadTarget"), vi.spyOn(kycStorage(), "putQuarantine"),
+      vi.spyOn(kycStorage(), "putReviewedImmutable"), vi.spyOn(mediaStorage(), "uploadTarget"),
+      vi.spyOn(mediaStorage(), "putStaging"), vi.spyOn(mediaStorage(), "putPrivate"),
+    ];
+    const vendor = B.vendor.aal1;
+    const expectedSellerId = A.vendor.sellerId;
+    const raw = await png("pink");
+    const file = { expectedSellerId, mimeType: "image/png", sizeBytes: raw.length };
+    const content = { vendor, raw, contentType: file.mimeType };
+    const query = "?expectedSellerId=" + expectedSellerId;
+    const results = [
+      await call(kycIntents.POST, "POST", "/vendor/kyc/upload-intents", { vendor, body: { ...file, docType: "PASSPORT" } }),
+      await call(mediaIntents.POST, "POST", "/vendor/media/upload-intents", { vendor, body: { ...file, purpose: "SHOP_BRANDING" } }),
+      await call(kycContent.PUT, "PUT", "/vendor/kyc/" + B.pendingDoc + "/content" + query, { ...content, params: { docId: B.pendingDoc } }),
+      await call(mediaContent.PUT, "PUT", "/vendor/media/" + B.pendingUpload + "/content" + query, { ...content, params: { uploadId: B.pendingUpload } }),
+      await call(kycFinalize.POST, "POST", "/vendor/kyc/" + B.pendingDoc + "/finalize" + query, { vendor, params: { docId: B.pendingDoc } }),
+      await call(mediaFinalize.POST, "POST", "/vendor/media/" + B.pendingUpload + "/finalize" + query, { vendor, params: { uploadId: B.pendingUpload }, body: { alt: "Logo" } }),
+      await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor, body: { ...await submitBody(B.vendor, challengeId, otp), expectedSellerId } }),
+    ];
+    expect(results.map(({ status, body }) => [status, body.code])).toEqual(Array(7).fill([409, "ACCOUNT_CHANGED"]));
+    for (const operation of storage) expect(operation).not.toHaveBeenCalled();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("returns private revision hints only to a bound wizard and distinguishes equal masks", async () => {
+    const vendor = A.vendor;
+    const bound = async () => (await readOnboarding(vendor, vendor.aal1, { query: "?expectedSellerId=" + vendor.sellerId })).body;
+    const legacy = (await readOnboarding(vendor)).body;
+    expect(legacy).not.toHaveProperty("phoneRevision");
+    expect(legacy).not.toHaveProperty("tinRevision");
+    expect(legacy.payout).not.toHaveProperty("version");
+    const before = await bound();
+    const after = (await putDraft(vendor, {
+      expectedSellerId: vendor.sellerId, contactPhone: "0788 333 456", businessTin: "987656789",
+      payout: { method: "MTN_MOMO_RWA", destination: "0788 333 457", accountHolderName: "Owner" },
+    })).body;
+    expect(after.contactPhoneMasked).toBe(before.contactPhoneMasked);
+    expect(after.businessTinMasked).toBe(before.businessTinMasked);
+    expect(after.phoneRevision).not.toBe(before.phoneRevision);
+    expect(after.tinRevision).not.toBe(before.tinRevision);
+    expect(after.payout.version).toBe(before.payout.version + 1);
+    expect(await bound()).toEqual(after);
+  });
+
+  it("allows a final save to follow only its own in-flight autosave", async () => {
+    const vendor = A.vendor.aal1;
+    const save = (expectedVersion: number, bio: string, key: string, supersedes?: string) =>
+      call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+        vendor, key, body: { expectedSellerId: A.vendor.sellerId, expectedVersion, onboardingStep: 1, autosave: true, bio, supersedes },
+      });
+    const base = (await sellerOf(A.vendor.sellerId)).version;
+    const prior = tokenKey();
+    expect((await save(base, "Earlier", prior)).status).toBe(200);
+    expect((await save(base, "Later text", tokenKey(), prior)).status).toBe(200);
+    expect((await sellerOf(A.vendor.sellerId)).bio).toBe("Later text");
+    expect((await save(base + 2, "Other screen", tokenKey())).status).toBe(200);
+    expect((await save(base + 2, "Outdated", tokenKey(), prior)).status).toBe(409);
+    expect((await sellerOf(A.vendor.sellerId)).bio).toBe("Other screen");
+    expect((await save(base + 3, "Final first", tokenKey(), tokenKey())).status).toBe(200);
+    expect((await save(base + 3, "Slower", tokenKey())).status).toBe(409);
+  });
+
+  it("refuses seller A's stale body sent with seller B's session, for both sellers, even at equal versions", async () => {
+    // Line the two versions up, so the version check alone would let the write through.
+    const aBefore = await sellerOf(A.vendor.sellerId);
+    let bNow = await sellerOf(B.vendor.sellerId);
+    while (bNow.version < aBefore.version) {
+      expect((await putDraft(B.vendor, { bio: `B bio ${bNow.version}` })).status).toBe(200);
+      bNow = await sellerOf(B.vendor.sellerId);
+    }
+    let aNow = aBefore;
+    while (aNow.version < bNow.version) {
+      expect((await putDraft(A.vendor, { bio: `A bio ${aNow.version}` })).status).toBe(200);
+      aNow = await sellerOf(A.vendor.sellerId);
+    }
+    expect(aNow.version).toBe(bNow.version);
+    const auditBefore = await db().auditEvent.count();
+
+    // Seller A's old tab, with seller B now signed in: a save while typing and a Save and continue.
+    const stale = { expectedSellerId: A.vendor.sellerId, expectedVersion: aNow.version, onboardingStep: 2, shopName: "A typed this", kycHolderName: "A Holder Name" };
+    for (const body of [{ ...stale, autosave: true }, stale]) {
+      const refused = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", { vendor: B.vendor.aal1, body });
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ code: "ACCOUNT_CHANGED" });
+    }
+    // Reading for the old account is refused too, so B's draft is never shown on A's screen.
+    const read = await call(onboardingRoute.GET, "GET", `/vendor/onboarding?expectedSellerId=${A.vendor.sellerId}`, { vendor: B.vendor.aal1 });
+    expect(read.status).toBe(409);
+    expect(read.body).toMatchObject({ code: "ACCOUNT_CHANGED" });
+    expect(JSON.stringify(read.body)).not.toContain("Vendor B Shop");
+
+    expect(await sellerOf(A.vendor.sellerId)).toEqual(aNow);
+    expect(await sellerOf(B.vendor.sellerId)).toEqual(bNow);
+    expect(await db().auditEvent.count()).toBe(auditBefore);
+
+    // Control: B's own screen, naming B, saves as before.
+    const own = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+      vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: bNow.version, onboardingStep: 2, autosave: true, bio: "B typed this" },
+    });
+    expect(own.status).toBe(200);
+    expect((await sellerOf(B.vendor.sellerId)).bio).toBe("B typed this");
+    const ownRead = await call(onboardingRoute.GET, "GET", `/vendor/onboarding?expectedSellerId=${B.vendor.sellerId}`, { vendor: B.vendor.aal1 });
+    expect(ownRead.status).toBe(200);
+  });
+
+  it("counts saves made while typing apart from Save and continue", async () => {
+    // Use up the allowance for saves while typing.
+    let refused: Awaited<ReturnType<typeof call>> | null = null;
+    // Up to two windows, in case a fixed window starts again while the loop runs.
+    for (let i = 0; i < 260 && !refused; i++) {
+      const version = (await sellerOf(B.vendor.sellerId)).version;
+      const saved = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+        vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: version, onboardingStep: 1, autosave: true, bio: `typing ${i}` },
+      });
+      if (saved.status === 429) refused = saved;
+      else expect(saved.status).toBe(200);
+    }
+    expect(refused?.body).toMatchObject({ code: "RATE_LIMITED" });
+    // Save and continue still has its own allowance.
+    const version = (await sellerOf(B.vendor.sellerId)).version;
+    const manual = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+      vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: version, onboardingStep: 1, bio: "Saved by hand" },
+    });
+    expect(manual.status).toBe(200);
+    expect((await sellerOf(B.vendor.sellerId)).bio).toBe("Saved by hand");
+  });
+});
+
 describe("shop identity comes from the session only", () => {
   it("ignores a sellerId in the query string, the x-seller-id header or the path, and rejects one in the body", async () => {
     const aBefore = await sellerOf(A.vendor.sellerId);
@@ -501,7 +640,7 @@ describe("disjoint personas", () => {
         body: { email: address, password: "correct horse 9 staple", displayName: "Taker", turnstileToken: "test-pass" }, key: null,
       });
       expect(signup.status, address).toBe(409);
-      expect(signup.body.message).toBe("This account cannot be registered as a vendor.");
+      expect(signup.body.message).toBe("We could not start your application. If you used Google, try Google again or contact BeautyBOX support.");
     }
     expect(create).not.toHaveBeenCalled();
     expect(await db().sellerMembership.count()).toBe(membershipsBefore);

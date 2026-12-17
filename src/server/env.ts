@@ -112,12 +112,18 @@ const schema = z
     GOOGLE_PLACES_API_KEY: unsetIfEmpty(z.string()),
     NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY: unsetIfEmpty(z.string()),
     GOOGLE_TWO_WHEELER_COVERAGE_APPROVED: bool.default(false),
-    TURNSTILE_PROVIDER: z.enum(["fake", "cloudflare"]).default("fake"),
+    // The "are you a person?" check on seller sign-up. Left out, it is "fake" (accepts the test token)
+    // only locally and in tests, and "disabled" on staging and production, which keeps the shop
+    // serving while seller sign-up answers that the check is unavailable.
+    TURNSTILE_PROVIDER: unsetIfEmpty(z.enum(["disabled", "fake", "cloudflare"])),
     PDF_FLATTENER_PROVIDER: z.enum(["fake", "http"]).default("fake"),
     PDF_FLATTENER_URL: unsetIfEmpty(z.url({ protocol: /^https$/ })),
     PDF_FLATTENER_SECRET: unsetIfEmpty(z.string().trim()),
     TURNSTILE_SECRET_KEY: unsetIfEmpty(z.string().trim()),
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: unsetIfEmpty(z.string().trim()),
+    // Seller Google sign-in (DR-162): off until the founder has created the Google client and the
+    // Supabase provider settings. Off, no Google button shows and every Google session is refused.
+    VENDOR_GOOGLE_SIGN_IN: z.enum(["off", "on"]).default("off"),
     // Staff and vendor identity. The test provider exists only for automated tests.
     STAFF_AUTH_PROVIDER: z
       .enum(["disabled", "supabase", "test"])
@@ -235,6 +241,18 @@ const schema = z
     if (env.TURNSTILE_PROVIDER === "cloudflare") {
       for (const key of ["TURNSTILE_SECRET_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY"] as const) {
         if (!env[key]) problem(key, "required when TURNSTILE_PROVIDER=cloudflare");
+      }
+    }
+    const hosted = env.APP_ENV === "staging" || env.APP_ENV === "production";
+    if (hosted && env.TURNSTILE_PROVIDER === "fake") {
+      problem("TURNSTILE_PROVIDER", "the simulated check accepts a fixed test token; a hosted shop uses cloudflare or disabled");
+    }
+    if (env.VENDOR_GOOGLE_SIGN_IN === "on") {
+      if (env.STAFF_AUTH_PROVIDER === "disabled") {
+        problem("VENDOR_GOOGLE_SIGN_IN", "Google sign-in needs STAFF_AUTH_PROVIDER=supabase");
+      }
+      if (hosted && env.TURNSTILE_PROVIDER !== "cloudflare") {
+        problem("TURNSTILE_PROVIDER", "seller Google sign-in on a hosted shop needs TURNSTILE_PROVIDER=cloudflare");
       }
     }
     if (env.SELLER_AGREEMENT_TEST_FILE && env.APP_ENV !== "test") {
@@ -410,7 +428,12 @@ const schema = z
           "production media base must be https",
         );
     }
-  });
+  })
+  .transform((env) => ({
+    ...env,
+    TURNSTILE_PROVIDER:
+      env.TURNSTILE_PROVIDER ?? (env.APP_ENV === "staging" || env.APP_ENV === "production" ? "disabled" : "fake"),
+  }));
 
 export type ServerEnv = z.infer<typeof schema>;
 

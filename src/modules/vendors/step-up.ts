@@ -17,7 +17,7 @@ type Binding = {
   payload: unknown;
 };
 
-const denied = () => new DomainError("UNAUTHORIZED", "This code is invalid or has expired.");
+const denied = () => new DomainError("UNAUTHORIZED", "This code is invalid or has expired.", { reason: "PROOF_REJECTED" });
 const challengeUuid = z.uuid();
 const mac = (ctx: VendorContext, id: string, otp: string) =>
   hashToken(`${id}:${otp}:${ctx.sessionId}:${ctx.credentialEpoch}`);
@@ -32,7 +32,7 @@ function membership(ctx: VendorContext) {
 async function lockMember(tx: Tx, ctx: VendorContext) {
   const rows = await tx.$queryRaw<{ email: string }[]>`
     SELECT email FROM commerce.seller_memberships WHERE ${membership(ctx)} FOR UPDATE`;
-  if (!rows[0] || rows[0].email !== ctx.email) throw denied();
+  if (!rows[0] || rows[0].email !== ctx.email) throw new DomainError("UNAUTHORIZED", "Sign in again.", { reason: "SESSION_ENDED" });
 }
 
 export async function issueStepUpChallenge(ctx: VendorContext, input: Binding) {

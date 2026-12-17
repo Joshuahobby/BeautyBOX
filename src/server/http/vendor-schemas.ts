@@ -1,6 +1,7 @@
 import { z } from "@/lib/validation";
 import { CLOCK, DAYS } from "@/lib/weekly-hours";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
+import { allowedEndpoint, pushSubscription } from "@/modules/notifications/push-subscription";
 
 // Request bodies for /api/v1/vendor (CC-49). Every object is strict: a field the vendor may
 // not set (status, commission, trust flags, seller id, review note, storage keys, proofs...)
@@ -40,6 +41,13 @@ export const vendorSignupInput = z
       ctx.addIssue({ code: "custom", path: ["password"], message: "Do not use your e-mail name in the password." });
     }
   });
+
+/** POST /vendor/oauth/intent: what the Google sign-in is for, and the security check's one-use token. */
+export const vendorOAuthIntentInput = z.strictObject({
+  purpose: z.enum(["signin", "signup"]),
+  turnstileToken: z.string().min(1).max(2048),
+});
+export type VendorOAuthIntentInput = z.infer<typeof vendorOAuthIntentInput>;
 
 const slug = z
   .string()
@@ -104,6 +112,13 @@ const uploadRef = z.uuid().nullable();
 
 export const vendorOnboardingDraftInput = z.strictObject({
   expectedVersion: z.number().int().min(1),
+  // A precondition, never the identity: the shop always comes from the session. A screen opened for
+  // another account is refused with 409 ACCOUNT_CHANGED and nothing is written (CC-51).
+  expectedSellerId: z.uuid().optional(),
+  // A save made while the seller types. It is counted apart from Save and continue (CC-51).
+  autosave: z.boolean().optional(),
+  // Idempotency key of this tab's in-flight autosave, when a final save overtakes it.
+  supersedes: z.string().regex(/^[A-Za-z0-9_:.\-]{16,128}$/).optional(),
   onboardingStep: z.number().int().min(1).max(4),
   shopName: z.string().trim().min(2).max(80).optional(),
   slug: slug.optional(),
@@ -122,6 +137,7 @@ export const vendorOnboardingDraftInput = z.strictObject({
 export type VendorOnboardingDraftInput = z.infer<typeof vendorOnboardingDraftInput>;
 
 export const vendorSubmitInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   expectedVersion: z.number().int().min(1),
   challengeId: z.uuid(),
   otp: z.string().regex(/^\d{6}$/),
@@ -131,9 +147,10 @@ export const vendorSubmitInput = z.strictObject({
 });
 export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
 
-export const vendorStepUpIssueInput = z.strictObject({ action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
+export const vendorStepUpIssueInput = z.strictObject({ expectedSellerId: z.uuid().optional(), action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
 
 export const vendorMediaIntentInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   purpose: z.literal("SHOP_BRANDING"),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
@@ -142,7 +159,23 @@ export const vendorMediaIntentInput = z.strictObject({
 export const vendorMediaFinalizeInput = z.strictObject({ alt: z.string().max(240) });
 
 export const vendorKycIntentInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
   docType: z.enum(["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"]),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
 });
+
+// Seller push (Phase 2 M2b; contract CC-51). The device is the browser's Web Push subscription; the
+// seller always comes from the session. Revoking needs only the endpoint the browser still holds.
+export const vendorPushEnrollInput = z.strictObject({ subscription: pushSubscription });
+export type VendorPushEnrollInput = z.infer<typeof vendorPushEnrollInput>;
+export const vendorPushRevokeInput = z.strictObject({ endpoint: z.string().max(2048).refine(allowedEndpoint) });
+export type VendorPushRevokeInput = z.infer<typeof vendorPushRevokeInput>;
+/** Response of POST (true) and DELETE (false) /vendor/push, and of POST /vendor/push/status (the check, which takes vendorPushEnrollInput). */
+export const vendorPushResult = z.strictObject({ enrolled: z.boolean() });
+/** Response of GET /vendor/app: zero personal data. The push key only while seller push is on. */
+export const vendorAppConfigResult = z.strictObject({
+  pushKey: z.string().nullable(),
+  support: z.strictObject({ whatsapp: z.string().nullable(), phone: z.string().nullable() }),
+});
+export type VendorAppConfig = z.infer<typeof vendorAppConfigResult>;

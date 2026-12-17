@@ -6,6 +6,9 @@
 
 export type FieldError = { field: string; message: string };
 
+/** Shown when a request got no answer. */
+export const NETWORK_MESSAGE = "We couldn't reach BeautyBOX. Check your connection and try again.";
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -13,6 +16,7 @@ export class ApiError extends Error {
     message: string,
     readonly fieldErrors: FieldError[] = [],
     readonly requestId: string | null = null,
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -34,6 +38,8 @@ type Options = {
   body?: unknown;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** The browser finishes sending it even if the page closes or reloads meanwhile (the final save on /sell). */
+  keepalive?: boolean;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
@@ -52,14 +58,11 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       credentials: "same-origin",
       cache: "no-store",
       signal: options.signal,
+      keepalive: options.keepalive,
     });
   } catch (error) {
     if ((error as Error).name === "AbortError") throw error;
-    throw new ApiError(
-      0,
-      "NETWORK",
-      "We couldn't reach BeautyBOX. Check your connection and try again.",
-    );
+    throw new ApiError(0, "NETWORK", NETWORK_MESSAGE);
   }
   if (response.status === 204) return undefined as T;
   const text = await response.text();
@@ -81,6 +84,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       message?: string;
       fieldErrors?: FieldError[];
       requestId?: string;
+      reason?: string;
     };
     throw new ApiError(
       response.status,
@@ -88,6 +92,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       e.message ?? "Something went wrong. Please try again.",
       e.fieldErrors ?? [],
       e.requestId ?? null,
+      e.reason,
     );
   }
   return data as T;

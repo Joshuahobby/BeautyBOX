@@ -1,18 +1,25 @@
 import Link from "next/link";
 import brandIcon from "@/design/brand/BeautyBox_Platform_Hub_Icon.svg";
-import { VendorNav, VendorSignOutButton } from "./VendorShellClient";
+import { VENDOR_TABS } from "./labels";
+import { VendorSignOutButton } from "./VendorShellClient";
+import { VendorTabBar } from "./VendorTabBar";
 import styles from "./Vendor.module.css";
 
-const NAV = [
-  { href: "/vendor", label: "Overview" },
-  { href: "/vendor/kyc", label: "Documents" },
-  { href: "/vendor/settings", label: "Shop settings" },
-];
-
-/** Seller workspace frame: skip link, brand, who is signed in, navigation and sign out. */
-export function VendorShell({ email, children }: { email: string; children: React.ReactNode }) {
+/**
+ * Seller workspace frame: skip link, brand, sign out and the content. `tabs` adds the five-tab bar at
+ * the bottom; `back` is a focused screen, which shows its own VendorBackBar at the top of the content.
+ */
+export function VendorShell({
+  chrome,
+  waitingOrders = 0,
+  children,
+}: {
+  chrome: "tabs" | "back";
+  waitingOrders?: number;
+  children: React.ReactNode;
+}) {
   return (
-    <div className={styles.shell}>
+    <div className={chrome === "tabs" ? styles.shellTabs : styles.shell}>
       <a href="#main" className="skip-link">
         Skip to seller content
       </a>
@@ -21,15 +28,14 @@ export function VendorShell({ email, children }: { email: string; children: Reac
           <img src={brandIcon.src} alt="" width={32} height={32} decoding="async" />
           <strong>Seller workspace</strong>
         </Link>
-        <div className={styles.who}>
-          <span>{email}</span>
+        <div className={styles.topbarEnd}>
           <VendorSignOutButton />
         </div>
-        <VendorNav items={NAV} />
       </header>
       <main id="main" className={styles.content} tabIndex={-1}>
         {children}
       </main>
+      {chrome === "tabs" ? <VendorTabBar items={VENDOR_TABS} waitingOrders={waitingOrders} /> : null}
     </div>
   );
 }

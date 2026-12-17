@@ -93,6 +93,51 @@ describe("content security policy from the proxy", () => {
     expect((await csp("/"))["img-src"]).toBe("'self' blob: data:");
   });
 
+  // The service workers are static scripts: no session refresh, no Turnstile, no private no-store.
+  async function workerResponse(path: string) {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" });
+    vi.stubEnv("STAFF_AUTH_PROVIDER", "supabase");
+    const response = await proxy(new NextRequest(`https://shop.example${path}`, { headers: { cookie: "session=old" } }));
+    const policy = await csp(path);
+    return { response, policy };
+  }
+  async function staticHeaders(source: string) {
+    const config = (await import("../../next.config")).default("phase-test");
+    const rules = (await config.headers!()).filter((rule) => rule.source === source);
+    expect(rules).toHaveLength(1);
+    return Object.fromEntries(rules[0]!.headers.map((header) => [header.key, header.value]));
+  }
+
+  it("/vendor/sw.js gets worker headers, not the auth-surface no-store or session refresh", async () => {
+    const { response, policy } = await workerResponse("/vendor/sw.js");
+    expect(response.cookies.get("session")).toBeUndefined();
+    expect(response.headers.get("x-middleware-request-cookie") ?? "").not.toContain("rotated");
+    expect(response.headers.get("cache-control")).toBeNull();
+    expect(Object.values(policy).join(" ")).not.toContain("challenges.cloudflare.com");
+    expect(policy["connect-src"]).toBe("'self'");
+    expect(await staticHeaders("/vendor/sw.js")).toEqual({
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      "Service-Worker-Allowed": "/vendor",
+      "Content-Type": "application/javascript; charset=utf-8",
+    });
+    // Every other seller path is still an auth surface.
+    for (const path of ["/vendor/sw.json", "/vendor/sw.js/x", "/vendor/settings"]) {
+      const other = await proxy(new NextRequest(`https://shop.example${path}`));
+      expect(other.headers.get("cache-control"), path).toBe("private, no-store");
+    }
+  });
+
+  it("/shop-worker.js headers are unchanged", async () => {
+    const { response, policy } = await workerResponse("/shop-worker.js");
+    expect(response.cookies.get("session")).toBeUndefined();
+    expect(response.headers.get("cache-control")).toBeNull();
+    expect(policy["connect-src"]).toBe("'self'");
+    expect(await staticHeaders("/shop-worker.js")).toEqual({
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      "Service-Worker-Allowed": "/",
+    });
+  });
+
   it("marks non-canonical hosts (such as staging) as noindex while keeping the canonical origin indexable", async () => {
     set({ APP_ORIGIN: "https://beautyboxmarket.com", MEDIA_STORAGE: "local" });
     const main = await proxy(new NextRequest("https://beautyboxmarket.com/shop", { headers: { host: "beautyboxmarket.com" } }));

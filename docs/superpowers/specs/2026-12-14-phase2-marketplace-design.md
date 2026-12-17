@@ -6,6 +6,8 @@
 **Repository Baseline:** Local worktree `dfaeb5d`; upstream `origin/main` @ `5f3437b` (includes PR #94 Shopper PWA `71a468e`, `DR-115`–`DR-144`, `CC-48`; Prisma schema and core modules unchanged between `71a468e` and `5f3437b`). Milestone 0 starts by fast-forwarding/rebasing onto latest `origin/main`.  
 **Live Shop Protection:** `beautyboxmarket.com` opened for public Phase 1 sales on 10 December 2026 (`DR-105`). No product code, live database schema, or hosted configuration changes are authorized by this document alone.
 
+**Superseded in part (note added 17 December 2026):** later founder decisions DR-154 to DR-158 and the split of Milestone 2 into M2a, M2b and M2c (DR-155) override this document where they differ. Notes in §3.2, §4.2, §6.1, §7.1 and §9.3 mark the affected sections. M2b's own decisions are DR-160 to DR-163 in [DECISION-LOG.md](../../DECISION-LOG.md).
+
 ---
 
 ## 1. Executive Intent, Goals, Non-Goals & Anti-Goals
@@ -78,6 +80,8 @@ In **M0**, create root `GLOSSARY.md` (and synchronize [docs/agents/domain.md](..
 
 ### 3.2 Build-vs-Buy, PWA Isolation & Supply-Chain Decisions
 
+> **Superseded in part (17 December 2026).** The isolated seller app and its push ship in M2b, not in one M2 release (DR-155). The rules as built are DR-160 (worker, scope, caches, offline screen) and DR-161 (seller push).
+
 | Capability | Decision | Critical Implementation Rules |
 | --- | --- | --- |
 | **Auth, Google SSO, Email OTP, Optional TOTP MFA** | **Pre-built:** `@supabase/supabase-js` + `@supabase/ssr` + Resend SMTP + Supabase Google OAuth. | Zero custom password/TOTP crypto. Enforce strict signed `amr` verification per persona (§6.1), PKCE, exact callback allowlists, and disabled provider-side automatic identity linking. |
@@ -124,6 +128,8 @@ flowchart TD
 ```
 
 ### 4.2 Zero-Downtime `DR-037` Rollback-Safe Expand/Contract Sequence & Unified Media Gate
+
+> **Superseded in part (17 December 2026).** The M2 dual-write of first-party Vendor Orders and `primary_seller_id` shipped in M2a: DR-156 (slices on every order revision) and DR-157 (the `orders_fill_primary_seller` trigger instead of a repeat backfill). DR-158 adds the rule that a job type ships with a deferring handler one release before it is first enqueued.
 
 1. **Rollback-Safe Compatibility Before Every `CONTRACT` Migration (`DR-037`):**
    - `AGENTS.md` requires applying migrations to `PRODUCTION` via `hosted-migrate.ts` *before* merging to `main`, and `RELEASE-CHECKLIST.md` requires Instant Rollback compatibility with the live build.
@@ -266,6 +272,8 @@ flowchart TD
 
 ### 6.1 Three Strictly Enforced Identity Boundaries & Supabase Auth Pre-Flight
 
+> **Superseded in part (17 December 2026).** The Marketplace Vendor row below is narrowed. In M1 sellers sign in with e-mail and password only, and an `oauth` session is refused (DR-154). Google sign-in arrives in M2b behind `VENDOR_GOOGLE_SIGN_IN`, with no account linking in either direction: a seller signs in the way they signed up (DR-162). The `amr` value for Google is `oauth` with `google` in the signed provider list, not `google`.
+
 | Persona | Allowed Auth Methods | Server Authority Table | Session & Method Guard |
 | --- | --- | --- | --- |
 | **BeautyBOX Staff** (`/staff`) | Invite-only Email + Password | `commerce.staff_members` | `SupabaseStaffVerifier` verifies `aal === 'aal2'` **AND `amr` includes both `password` and `totp`**. Strictly zero email/identity overlap with Vendors/Shoppers (`staff/members.ts` rejects any shared email; see `F4` on separate Staff Auth issuer vs strict `amr`). |
@@ -294,6 +302,8 @@ All UI honors `tokens.json` v1.2 (`DR-070`), production CSP (`DR-039`: zero inli
 5. **Plain-English Kigali Copy Hygiene (Zero Jargon, Zero `→`):** Ban `slug`, `SKU`, `bps`, `clawback`, `VendorLedgerEntry`, `VendorOrder`, `FulfillmentStop`, raw `→`, `OK`/`Yes`/`No`/`Oops`, using plain terms (`"Shop web link"`, `"Product code (automatic)"`, `"10% fee"`, `"Return adjustment"`, `"Ready for next payout (Tue & Fri)"`, `"Order"`, `lucide-react` arrows).
 
 ### 7.1 Vendor Onboarding (`/sell`) & Phone-First Vendor PWA (`/vendor`)
+
+> **Superseded in part (17 December 2026).** M2 is split (DR-155): M2b ships the 5-tab `/vendor` shell, the seller app worker and the `/sell` autosave (DR-160, DR-163), and M2c ships the seller catalogue, offers, bundles and moderation. Seller Google sign-in follows DR-154 and DR-162.
 - **`/sell` Progressive Wizard (`Step 1 of 4`..`Step 4 of 4`):**
   - Replace raw "auto-slug" with live link preview (`beautyboxmarket.com/shops/kigali-glow`) + optional `"Edit shop link"` toggle (transliterating French accents `é → e`, reserving system paths).
   - Replace 14-input raw hours wall with 1-tap Kigali presets (`Mon–Sat 08:00–19:00`, `Every day 08:00–20:00`, `Custom hours`), keyboard `<select>` Kigali neighborhood + concrete CHIC Building `addressText` placeholder, and helper copy before payout holder name (*"Must match the name on your National ID or RDB certificate so payouts are not delayed"*).
@@ -343,6 +353,8 @@ All UI honors `tokens.json` v1.2 (`DR-070`), production CSP (`DR-039`: zero inli
 - **Before M3b Public Marketplace Open:** Confirm pawaPay production merchant approval + **marketplace third-party aggregation / BNR commercial-agent terms (`G3`)** + `DR-083` refund float + Vercel Pro (`G5`).
 
 ### 9.3 Seven Independently Shippable Milestones
+
+> **Superseded in part (17 December 2026).** The M2 row below ships as three pull requests, M2a (order slices, primary seller and forward job types), M2b (seller app, push and Google sign-in) and M2c (seller catalogue, offers, bundles and moderation), merged to `main` in that order, each with its own additive migration and every marketplace switch off (DR-155 to DR-158).
 
 | Milestone | Scope & User Value | Flag / Compatibility Rule | Exit Gate |
 | --- | --- | --- | --- |

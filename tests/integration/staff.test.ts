@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { db } from "@/server/db";
 import { mediaStorage } from "@/adapters/registry";
 import { can } from "@/modules/staff/capabilities";
+import { grantStaffMembership } from "@/modules/staff/members";
 import { getProductBySlug } from "@/modules/catalog/catalog";
 import { GET as getMe } from "@/app/api/v1/staff/me/route";
 import { POST as postProduct } from "@/app/api/v1/staff/products/route";
@@ -119,6 +120,42 @@ describe("T16 staff identity and roles", () => {
     );
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("ACTION_NOT_ALLOWED");
+  });
+
+  // M1 deferred finding: e-mail matching between staff and sellers ignores letter case in both
+  // directions. Stored addresses keep the case they were saved with.
+  async function sellerHolding(email: string) {
+    return db().sellerMembership.create({ data: {
+      authUserId: randomUUID(), email, displayName: "Seller",
+      seller: { create: { type: "THIRD_PARTY", name: "Case Shop", status: "APPROVED", isActive: true } },
+    } });
+  }
+
+  it("refuses to grant staff access to an e-mail a seller holds in another letter case", async () => {
+    await sellerHolding("seller@example.com");
+    await expect(grantStaffMembership({
+      authUserId: randomUUID(), email: "Seller@Example.com", displayName: "Taker", role: "SUPPORT", reason: "Case check",
+    })).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    expect(await db().staffMember.count({ where: { email: { equals: "seller@example.com", mode: "insensitive" } } })).toBe(0);
+  });
+
+  it("refuses to re-grant or re-activate a staff member whose stored e-mail a seller holds in another case", async () => {
+    const admin = await staff("ADMIN");
+    const authUserId = randomUUID();
+    const former = await db().staffMember.create({
+      data: { authUserId, email: "Former.Staff@Example.com", displayName: "Former", role: "SUPPORT", isActive: false },
+    });
+    await sellerHolding("former.staff@example.com");
+    await expect(grantStaffMembership({
+      authUserId, email: "other-address@example.com", displayName: "Former", role: "SUPPORT", reason: "Case check",
+    })).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    const res = await json(await patchMember(
+      req("PATCH", `/api/v1/staff/members/${former.id}`, { as: admin.header, body: { expectedVersion: former.version, role: "SUPPORT", isActive: true, reason: "Back" } }),
+      params({ memberId: former.id }),
+    ));
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(await db().staffMember.findUniqueOrThrow({ where: { id: former.id } })).toMatchObject({ isActive: false, email: "Former.Staff@Example.com" });
   });
 });
 

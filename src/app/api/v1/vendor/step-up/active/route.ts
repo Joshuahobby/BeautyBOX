@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 // Contract getVendorActiveStepUp: which code is already open for this shop's draft, for a screen
 // that was reloaded. Never the code, and never another shop's.
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   const query = vendorStepUpIssueInput.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!query.success) throw new DomainError("VALIDATION_ERROR", "Name the action the code is for.");
-  return jsonResponse(await findVendorOnboardingStepUp(vendor, query.data.action), { requestId: ctx.requestId });
+  return jsonResponse(await findVendorOnboardingStepUp(vendor, query.data.action, query.data.expectedSellerId), { requestId: ctx.requestId });
 });

@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 import { z } from "zod";
 import { notFound } from "@/modules/shared/errors";
 import { MAX_KYC_BYTES, uploadLocalKycQuarantine } from "@/modules/vendors/kyc";
@@ -13,7 +14,8 @@ export const dynamic = "force-dynamic";
 export const PUT = withApi<{ docId: string }>(async (request: NextRequest, { docId }, ctx) => {
   assertSameOrigin(request);
   if (!z.uuid().safeParse(docId).success) throw notFound();
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
+  assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
   const bytes = await boundedBody(request, MAX_KYC_BYTES, "Documents must be 10 MB or smaller.");
   await uploadLocalKycQuarantine(vendor, docId, bytes, request.headers.get("content-type"));
   return jsonResponse({ docId, received: true }, { requestId: ctx.requestId });

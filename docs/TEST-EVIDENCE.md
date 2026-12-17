@@ -1,5 +1,85 @@
 # Test evidence
 
+## Phase 2 Milestone 2b hosted migration — 17 December 2026
+
+Source: branch `t3/phase2-m2b` at `beec748` (PR #103 after CI passed on `078f26f`), updated from `main` (`cb20706`, no newer commits). The founder authorized the apply on 17 December 2026. The live build on both shop hosts was `cb20706` (`X-Beautybox-Revision`), the build the DR-037 check ran against.
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Read-only plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | Deployment profile `PRODUCTION`. 21 applied; 1 pending: `20261216100000_phase2_m2b_vendor_push`. Nothing changed. |
+| Apply | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` | Applied `20261216100000_phase2_m2b_vendor_push` in one transaction. |
+| Post-apply checks (read-only transaction, runtime role) | the four queries in the [M2b runbook](DEPLOYMENT.md#phase-2-milestone-2b-seller-app-push-and-google-sign-in-17-december-2026) | `vendor_push_enrollments` 0 rows, `vendor_push_deliveries` 0 rows, memberships not `PASSWORD` 0, latest `vendor_push_enabled` false. |
+| Re-run plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | 22 applied, 0 pending. |
+| Live shop after the apply | `GET /` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` | HTTP 200 on both, `X-Beautybox-Revision` `cb20706`. |
+
+Not run at this point: the post-deploy checks (`/vendor/sw.js` and `GET /api/v1/vendor/app`), because M2b was not yet merged or deployed; physical phones; any switch change. No setting was changed and no data was written apart from the migration itself.
+
+## Phase 2 Milestone 2b final fixes on 17 December 2026
+
+The preceding Task 8 record for `911dd9f` reports a matching generated contract, 13 passing contract tests and 1,060 passing unit tests. The following results are fresh runs for the final fixes on `t3/phase2-m2b`.
+
+The commands ran in order on Windows with Node 22.23.1, local PostgreSQL, synthetic accounts and simulated providers. The integration run finished before Playwright started. Next telemetry was disabled and npm ran offline. These runs were on `f006c8d12efa47e7087b7313a94726219d803a20`. Later commits on the branch: `f64e740` (evidence), `a921969` (pre-PR fixes) and the follow-up fix commit recorded below; the pre-PR fixes were verified separately, as described below.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, generated contract, image hashes, types and lint passed. All 1,073 unit tests passed in 83 files. |
+| `npm run build` | 0 | Production build completed. |
+| `npm run test:integration` | 0 | 657 passed, 8 skipped, 0 failed in 528.70 seconds. The two skipped files require opt-in access to Supabase Storage and the pawaPay sandbox. |
+| `npm run test:e2e` | 1 | Chromium ran 251 cases in 18.6 minutes. 237 passed, 13 skipped and only the known Windows [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96) failed. All 16 onboarding cases and all seller app and shell cases passed. |
+
+The test at `tests/e2e/shopper-pwa.spec.ts:717` timed out after 30 seconds at line 735. The controller URL remained `http://localhost:3100/shop-worker.js` without `?candidate`. The default browser config skips 12 cases requiring a distance-band server and one requiring a synthetic invalid signer. Those separate configs were outside this run. The integration run emitted a PostgreSQL client deprecation warning about concurrent queries on one client.
+
+No hosted services were contacted. No GitHub fetch or CI run, deployment, hosted migration, real-provider exchange, real notification delivery or physical device check was attempted under the local-only scope. The controller will add the PR head and CI run after opening the PR. P2-G2 stays pending. Verify the split, single host, first Google application with a new synthetic address, callback query handling, closed public password registration and physical-phone alert delivery and sign-out before activation.
+
+17 December 2026, pre-PR fixes on top of `f64e740`, in the commit titled "fix(phase2-m2b): bound the manual save and keep sign-out unsubscribing" (its own hash cannot be written inside it): Save and continue now gives up on its own request after 15 seconds like autosave (on a fully stalled link the form can stay locked for about 30 seconds: up to 15 seconds for the autosave flush, then 15 seconds for the manual request), unlocks the form, keeps what was typed, shows the notice and moves focus to it (and to the first open conflict notice after a conflict). Sign-out no longer skips the browser unsubscribe when the registration lookup outlasts the 2 second abort. Written test first. `npx vitest run tests/unit/vendor-alerts.test.ts` failed before the change (1 failed, 21 passed) and passed after (22 of 22). The new `tests/e2e/phase2-m1-onboarding.spec.ts` case "a stalled Save and continue unlocks the form..." failed before the change (form still disabled after 20 s) and passed after. `npm run verify` exited 0 (83 files, 1,074 unit tests passed). `npx playwright test tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/vendor-shell.spec.ts` passed 27 of 27. A second round (17 December 2026, commit titled "fix(phase2-m2b): finish focus and wording after the save timeout") made a timeout read "We couldn't reach BeautyBOX. Check your connection and try again.", moved focus after a server field error (422) and after a conflict reload with nothing to decide into the same post-unlock step, and added an e2e case for a rejected shop link (failed before, passed after); `npm run verify` then exited 0 (1,074 unit tests passed) and `npx playwright test tests/e2e/phase2-m1-onboarding.spec.ts tests/e2e/vendor-shell.spec.ts` passed 28 of 28. Not run again for these fixes: `npm run build`, integration tests, the rest of the browser suite, the contract (no API change), and any hosted or physical-phone check.
+
+
+CI on the PR head, 17 December 2026: pull request #103 at `078f26f945d18a910e36939264ab848311fb58a2`. GitHub Actions run 50048085623 ("Build, data and browser checks", job "Quality checks") passed on Linux between 12:01 and 12:22 UTC, and the Vercel preview deployment and its comment check passed. The hosted migration had not yet been applied, and nothing was deployed to production.
+
+## Phase 2 Milestone 2b: seller app, push, Google sign-in and autosave — 17 December 2026
+
+Source: `e6379d5` on `t3/phase2-m2b`. The branch was cut from `04e7f70` on 16 December 2026, and on 17 December 2026 `origin/main` at `cb20706` (the 404 pages, PRs #100 to #102) was merged in with a merge commit (`9525213`). It is 0 commits behind `origin/main`. The runs below used `e6379d5` plus the uncommitted documentation changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against PostgreSQL at `127.0.0.1:55346`, with synthetic data and simulated providers. Nothing was pushed or deployed, and no hosted database, Vercel setting or live provider was read or written by these runs.
+
+What M2b changes (DR-160 to DR-163, CC-51): migration `20261216100000_phase2_m2b_vendor_push`; the seller app's own worker at `/vendor/sw.js` (scope `/vendor`), manifest, offline screen and `bb-vendor-` caches; the five-tab seller shell; seller push with its own tables, the `vendorPushEnabled` switch (off) and the real `VENDOR_PUSH_SEND` handler, with live jobs claimed before deferred ones; seller Google sign-in behind `VENDOR_GOOGLE_SIGN_IN` (off) with no account linking; autosave on `/sell` with the account binding; and the deferred M1 server findings.
+
+**DR-037 compatibility of the live build `cb20706` with the M2b schema.** `cb20706` is the build the live shop served after the 404 work and the Turnstile redeploy of 17 December 2026, as recorded in the [Turnstile record](DEPLOYMENT.md#turnstile-on-the-live-shop-17-december-2026); this run did not call the live site. A fresh source archive (`git archive cb20706`) under `%TEMP%\bb-m2b-compat-cb20706` had its own `npm ci --offline --no-audit --no-fund` (860 packages, which also generated the Prisma client) and `npm run setup:local -- --reset` on the existing scratch cluster at `127.0.0.1:55472`, which recreated `beautybox_dev` and `beautybox_test` with the 21 migrations of `cb20706`. This branch's migrations were then applied to that `beautybox_test` only, through a guard that refused any target other than `APP_ENV=test` on `127.0.0.1:55472/beautybox_test`: `prisma migrate status` listed only `20261216100000_phase2_m2b_vendor_push` as pending, `prisma migrate deploy` applied it, and the status then read "Database schema is up to date". No live setting or secret was used.
+
+| Command (in the `cb20706` archive, against the M2b schema) | Exit | Result |
+| --- | --- | --- |
+| `npm run test:integration` | 0 | 552 passed, 8 skipped, 0 failed; 47 files passed, 2 skipped (500 s) |
+| `npx playwright test tests/e2e/purchase.spec.ts tests/e2e/shopper-pwa.spec.ts` | 1 | 21 passed, 1 failed (7 of 7 checkout, 14 of 15 shopper app), 3.0 min |
+
+The integration result is the same as `cb20706` on its own schema (552 passed, 8 skipped, recorded in the [404 entry](#missing-products-and-help-topics-answer-404--17-december-2026)), so no live-build test depends on anything M2b changes. The one browser failure is the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)): it waited 30 seconds for the service worker's script address to contain `?candidate` and still read `http://localhost:3100/shop-worker.js`, as in every earlier Windows run; it writes no order. Afterwards the scratch cluster was stopped and both compatibility archives (`bb-m2b-compat-cb20706` and the earlier `bb-m2b-compat-04e7f70`) were deleted. The earlier run of the same kind on `04e7f70` (16 December 2026) gave integration 552 passed, 8 skipped against the M2b schema; its browser checks were not run, and `cb20706` replaced it as the live build.
+
+**This branch, full verification, run one after another.**
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `node scripts/contract/build-contract.mjs`, then `npm run contract:check` | 0 | Contract 1.2.15 written; the check matches |
+| `npx vitest run --project integration tests/integration/contract.test.ts` | 0 | 13 passed, including the new CC-51 scenario and "covers every implemented operation" |
+| `npm run verify` | 0 | Design tokens, contract v1.2, image sources, typecheck and lint pass; 1060/1060 unit tests in 81 files |
+| `npm run build` | 0 | Production build compiled successfully |
+| `npm run test:integration` | 0 | 649 passed, 8 skipped; 51 files passed, 2 skipped (513 s) |
+| `npm run audit:optional` | 0 | Read-only preflight, 0 provider requests |
+| `npm run test:e2e` (full suite, production build) | 1 | 231 passed, 13 skipped, 1 failed, 18.4 min. The failure is `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)), the same assertion as above. All of `vendor-pwa.spec.ts`, `vendor-shell.spec.ts`, `phase2-m1-onboarding.spec.ts` and `not-found.spec.ts` passed. |
+| `git diff --check` | 0 | No whitespace errors |
+
+Before the browser run, no other `playwright test` or `next start --port 3100` process was running, and port 3100 was free. Integration and browser tests never ran at the same time.
+
+Earlier task runs on this branch (16 and 17 December 2026, recorded in each task's report): the schema, push, Google identity, IDOR and onboarding suites grew the integration total from 552 to 648 passed (8 skipped) by `bd52be7`; the seller app, shell, onboarding and CSP browser tests passed in each task. The full counts above supersede them.
+
+**Not run, and why:**
+
+- **Physical devices.** No physical Android phone or iPhone was used, so the installed standalone `/vendor` app, safe areas, the keyboard on sub-screens, VoiceOver and TalkBack, and tab eviction on a real phone are unchecked (P2-G2).
+- **200% zoom was only emulated.** The seller shell test sets a 640 CSS px viewport to stand in for 200% zoom at 320 px; no browser zoom or operating-system text size was changed.
+- **Real push delivery.** Every push test uses synthetic subscriptions and a faked sender; no push service was contacted and no alert reached a device. `vendorPushEnabled` stays off.
+- **Google sign-in with real keys.** No Google OAuth client or Supabase Google provider exists yet. The exchange is unit-tested with a stubbed Supabase client, and the callback runs in integration tests with the test exchanger; no browser test runs with `VENDOR_GOOGLE_SIGN_IN=on`.
+- **A Turnstile token round trip.** Seller sign-up is closed and Google sign-in is off on the live shop, so no real token was issued and checked. Local and test runs use the simulated check.
+- **The keepalive final save in Safari and Firefox.** Only Chromium is configured for Playwright; the final save on leaving `/sell` was checked in Chromium only.
+- **The hosted migration and its post-apply checks:** an operator step with the founder's authorization ([runbook](DEPLOYMENT.md#phase-2-milestone-2b-seller-app-push-and-google-sign-in-17-december-2026)).
+- **GitHub Actions:** nothing was pushed.
+- **The opt-in external integration and browser tests** (8 integration and 13 browser skipped): their credentials or extra configurations are not set.
+
 ## 404 pages on the live shop — 17 December 2026
 
 PR #100 merged as `0b66566` and PR #101 as `18e9a80`, both with merge commits after GitHub Actions passed: run 49922268542 for #100, and run 49929014702 for #101, started with `workflow_dispatch` because CI does not run on a PR into a feature branch. After Vercel reported the `18e9a80` deployment successful, `beautyboxmarket.com` and `staging.beautyboxmarket.com` both answered `X-Beautybox-Revision: 18e9a804ec9629e0ad59f068073c9a6a325887fa`. Earlier, between the two merges, both hosts served `0b66566`, and `/no-such-page` returned 404.
@@ -62,6 +142,14 @@ What changes: `src/app/not-found.tsx` is a full-screen page for unmatched addres
 - `npm run test:integration`: 552 passed, 8 skipped in 47 files, with 2 files skipped.
 
 Not run: any hosted check. The page has not been reviewed on a real phone.
+
+## Phase 2 Milestone 2a deployment — 16 December 2026
+
+[PR #99](https://github.com/Joshuahobby/BeautyBOX/pull/99) passed [Build, data and browser checks](https://github.com/Joshuahobby/BeautyBOX/actions/runs/49875703648/job/153697833942), Vercel and Vercel Preview Comments on `fd68b30232e432cc92f57a01d7f1e597bdc926da`. On founder approval it merged at 19:06 UTC as `04e7f70b00e946d6d518e9a395fcd423f0a66460`.
+
+- `git fetch origin main` and `git show -s --format="%H %P" origin/main` confirmed the two parents, `52be72f` and `fd68b30`. `git diff --exit-code fd68b30 04e7f70` found no difference in their files.
+- During rollout, the two hosts briefly served different revisions. At 19:07 UTC, `Invoke-WebRequest` on `/` and `/api/v1/catalog/products` on both `beautyboxmarket.com` and `staging.beautyboxmarket.com` returned HTTP 200 and the full merge SHA in `X-Beautybox-Revision`. Both home pages had the BeautyBOX title. Both catalogue responses contained a list of items and a total.
+- The post-deployment check used public reads only. It did not create a live order, send a payment prompt or test signed-in actions. Both hosts share the live database. The migration record below describes the earlier pre-merge check.
 
 ## Phase 2 Milestone 2a hosted migration — 16 December 2026
 

@@ -56,6 +56,21 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // The seller app's own worker (scope /vendor), isolated from the shopper worker above.
+        source: "/vendor/sw.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+          { key: "Service-Worker-Allowed", value: "/vendor" },
+          {
+            key: "Content-Type",
+            value: "application/javascript; charset=utf-8",
+          },
+        ],
+      },
+      {
         // The proxy (and its per-request CSP) skips /api. Route handlers return JSON, but an
         // unknown /api path still renders the HTML 404 page, so give those a deny-all policy.
         source: "/api/:path*",

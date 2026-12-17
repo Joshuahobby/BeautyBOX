@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 // The code is never returned. It is sent right after the response; the queued job is the retry path.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
   const body = await readJson(request, vendorStepUpIssueInput);
   const { sendJobId, ...challenge } = await issueVendorOnboardingStepUp(vendor, body);
   // Only this send, so the seller is not left waiting for the next scheduler run.

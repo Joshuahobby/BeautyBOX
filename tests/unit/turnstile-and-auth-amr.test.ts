@@ -142,7 +142,7 @@ describe("vendor identity", () => {
     const req = new NextRequest("https://shop.example/api/v1/vendor/me?sellerId=other", { headers: {
       cookie: `bb_test_vendor=${uid}:aal1`, "x-seller-id": "other", "x-forwarded-for": "192.0.2.1", "user-agent": "agent",
     } });
-    const ctx = await vendorFrom(req, "rid");
+    const ctx = await vendorFrom(req);
     expect(ctx).toMatchObject({
       authUserId: uid, email, membershipId: "member", sellerId: "seller", role: "OWNER", mfaState: "OPTIONAL",
       sellerStatus: "APPROVED", sellerSlug: "shop", sessionId: expect.any(String), credentialEpoch: 3,
@@ -150,11 +150,11 @@ describe("vendor identity", () => {
     });
     expect(ctx.ipHash).not.toBe(ctx.userAgentHash);
     req.headers.set("x-test-vendor", `${uid}:aal2:oauth`);
-    await expect(vendorFrom(req, "rid")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(vendorFrom(req)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     req.headers.delete("x-test-vendor");
     vi.stubEnv("STAFF_AUTH_PROVIDER", "disabled");
     resetServerEnvForTests();
-    await expect(vendorFrom(req, "rid")).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(vendorFrom(req)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it.each(["aal1:oauth", "aal2:otp,totp", "aal1:anonymous", "aal2:"])("rejects %s without password proof", async (methods) => {

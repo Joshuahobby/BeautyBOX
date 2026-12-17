@@ -196,6 +196,19 @@ for (const journey of JOURNEYS) {
     const holderName = journey.holder === "same" ? documentName : "Synthetic Seller";
     const preview = page.getByText(`beautyboxmarket.com/shops/${slug}`, { exact: true }).filter({ visible: true });
 
+    const boundRequests: Array<{ step: string; sellerId: string | null }> = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/v1/vendor/step-up")) {
+        boundRequests.push({ step: request.method(), sellerId: request.method() === "GET" ? url.searchParams.get("expectedSellerId") : request.postDataJSON().expectedSellerId });
+      }
+      const step = url.pathname.match(/\/vendor\/(kyc|media|onboarding)\/(?:[^/]+\/)?(upload-intents|content|finalize|submit)$/);
+      if (!step) return;
+      const sellerId = step[2] === "upload-intents" || step[2] === "submit"
+        ? request.postDataJSON().expectedSellerId : url.searchParams.get("expectedSellerId");
+      boundRequests.push({ step: step[1] + "/" + step[2], sellerId });
+    });
+
     // ---- Account ----
     await page.goto("/sell");
     await expect(page.getByRole("heading", { name: "Sell on BeautyBOX", exact: true }).filter({ visible: true })).toBeVisible();
@@ -226,6 +239,7 @@ for (const journey of JOURNEYS) {
     await expect.poll(kept).toContain("Kimironko");
     await expect.poll(kept).toContain("REGISTERED_BUSINESS");
     expect(await kept()).not.toMatch(/0788 123 456|100200300/);
+    // No waiting for "Saved": a save still out, or one sent as the page closes, is waited for by the reloaded page.
     await page.reload();
     await expect(page.getByLabel("Shop name", { exact: true }).filter({ visible: true })).toHaveValue(shopName);
     await expect(page.getByLabel("Area of Kigali").filter({ visible: true })).toHaveValue("Kimironko");
@@ -234,6 +248,11 @@ for (const journey of JOURNEYS) {
     await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 123 456");
     await page.getByLabel("Business TIN").filter({ visible: true }).fill("100200300");
     await audit(page, "/sell step 1");
+    if (journey.viewport.width === 1280) {
+      await page.getByLabel("Choose a logo picture").filter({ visible: true }).setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: await certificatePng() });
+      await page.getByRole("button", { name: "Upload logo" }).filter({ visible: true }).click();
+      await expect(page.getByText("Logo saved", { exact: true }).filter({ visible: true })).toBeVisible();
+    }
     await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
 
     // ---- Step 2: documents (a PNG and a PDF) ----
@@ -275,6 +294,16 @@ for (const journey of JOURNEYS) {
     await page.getByLabel("Map pin: longitude").filter({ visible: true }).fill("30.1127");
     await page.getByLabel("Payout method").filter({ visible: true }).selectOption(journey.payout.method);
     await page.getByLabel(journey.payout.method === "BANK_TRANSFER" ? "Bank account number" : "Mobile Money number").filter({ visible: true }).fill(journey.payout.destination);
+    if (journey.viewport.width === 1280) {
+      await test.step("hours error is announced on the focused radio", async () => {
+        await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+        const firstHours = page.getByRole("radio", { name: "Mon–Sat 08:00–19:00" }).filter({ visible: true });
+        await expect(firstHours).toBeFocused();
+        await expect(firstHours).toHaveAttribute("aria-invalid", "true");
+        await expect(firstHours).toHaveAccessibleDescription("Choose your opening hours.");
+        await expect(page.getByRole("group", { name: "When riders can collect" }).filter({ visible: true })).toHaveAccessibleDescription("Choose your opening hours.");
+      });
+    }
     await page.getByRole("radio", { name: journey.hours.choose }).filter({ visible: true }).check();
     if (journey.hours.choose === "Custom hours") {
       await page.getByRole("checkbox", { name: "Saturday" }).filter({ visible: true }).check();
@@ -287,6 +316,10 @@ for (const journey of JOURNEYS) {
       }
     }
     await page.getByLabel("Name on the account").filter({ visible: true }).fill(holderName);
+    const everythingKept = () => page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)));
+    for (const secret of [journey.payout.destination, journey.payout.destination.replace(/\s+/g, ""), "0788 123 456", "0788123456", "100200300", PASSWORD, documentName, "KG 11 Ave", "30.1127"]) {
+      expect(await everythingKept(), "the copy on this device holds no private detail").not.toContain(secret);
+    }
     await expect(page.getByText("Must match the name on your National ID or RDB certificate so payouts are not delayed.").filter({ visible: true })).toBeVisible();
     await audit(page, "/sell step 3");
     await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
@@ -335,9 +368,59 @@ for (const journey of JOURNEYS) {
     await expect(sentTo).toBeVisible();
     await audit(page, "/sell step-up dialog");
     const code = await emailedCode(email);
+    expect(await everythingKept(), "the e-mailed code is never kept on the device").not.toContain(code);
+
+    if (journey.viewport.width === 1280) {
+      await test.step("closing the code window returns the cursor to Send application", async () => {
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(send).toBeFocused();
+        await send.click();
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).filter({ visible: true }).click();
+        await expect(dialog).toBeHidden();
+        await expect(send).toBeFocused();
+        // Opening it again uses the same code: no second one is sent.
+        await send.click();
+        await expect(dialog).toBeVisible();
+        await expect(sentTo).toBeVisible();
+      });
+    }
+
+    if (journey.viewport.width === 1280) {
+      await test.step("422 shows Fix buttons that move focus to the field", async () => {
+        // The server names a missing item this screen did not know about, and the fresh look fails.
+        await page.route("**/api/v1/vendor/onboarding/submit", (route) =>
+          route.fulfill({
+            status: 422,
+            contentType: "application/json",
+            body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Complete the missing parts of your application.", fieldErrors: [{ field: "kycHolderName", message: "This is required before you can submit." }] }),
+          }),
+        );
+        await page.route((url) => url.pathname === "/api/v1/vendor/onboarding", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
+        await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
+        await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
+        await expect(dialog).toBeHidden();
+        const fix = page.getByRole("button", { name: "Fix in step 2" }).filter({ visible: true });
+        await expect(fix).toBeFocused();
+        const again = page.getByRole("button", { name: "Check again", exact: true }).filter({ visible: true });
+        await expect(again).toBeVisible();
+        // Looking again still fails: the seller is told so, and can try once more.
+        await again.click();
+        await expect(page.getByText("We still could not look at your application. Check your connection, then choose Check again.").filter({ visible: true })).toBeVisible();
+        await expect(again).toBeVisible();
+        await page.unrouteAll({ behavior: "wait" });
+        await fix.click();
+        await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+        await expect(page.getByLabel("Business name on your RDB certificate").filter({ visible: true })).toBeFocused();
+      });
+    }
 
     // ---- The phone drops the tab: the same code is still the one to type, and no second one is sent ----
     await page.reload();
+    await test.step("step 4 says a code is still open after reload", async () => {
+      await expect(page.getByText(`A code was already sent to ${email}.`, { exact: false }).filter({ visible: true })).toBeVisible();
+    });
     await accept.check();
     await expect(send).toBeEnabled();
     await send.click();
@@ -348,6 +431,22 @@ for (const journey of JOURNEYS) {
       [email],
     );
     expect(Number(codes!.sent)).toBe(1);
+    const digits = dialog.getByLabel("6-digit code").filter({ visible: true });
+    const confirm = dialog.getByRole("button", { name: "Send application" }).filter({ visible: true });
+    if (journey.viewport.width === 1280) {
+      await page.route("**/vendor/onboarding/submit", route => route.fulfill({
+        status: 401, json: { code: "UNAUTHORIZED", reason: "SESSION_ENDED", message: "Sign in again." },
+      }), { times: 1 });
+      await digits.fill(code);
+      await confirm.click();
+      await expect(page.getByText(/You are signed out/).filter({ visible: true })).toBeVisible();
+      await page.reload();
+      await accept.check();
+      await send.click();
+    }
+    await digits.fill(code === "123456" ? "654321" : "123456");
+    await confirm.click();
+    await expect(dialog.getByText(/invalid or has expired/).filter({ visible: true }).first()).toBeVisible({ timeout: 4000 });
     await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
     await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
     await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();
@@ -358,6 +457,11 @@ for (const journey of JOURNEYS) {
       [email],
     );
     expect(seller?.status).toBe("PENDING_APPROVAL");
+    expect(boundRequests.map(({ step }) => step)).toEqual(expect.arrayContaining([
+      "kyc/upload-intents", "kyc/content", "kyc/finalize", "onboarding/submit",
+      ...(journey.viewport.width === 1280 ? ["media/upload-intents", "media/content", "media/finalize"] : []),
+    ]));
+    expect([...new Set(boundRequests.map((request) => request.sellerId))]).toEqual([seller!.id]);
 
     // ---- The seller workspace while waiting ----
     await page.goto("/vendor");
@@ -408,6 +512,426 @@ for (const journey of JOURNEYS) {
     await audit(page, "/vendor approved");
   });
 }
+
+// ---- Autosave of an unfinished application (Phase 2 M2b) ------------------------------------------
+
+/** Opens seller applications if they are closed, so an autosave test also runs on its own (-g). */
+async function ensureApplicationsOpen(page: Page) {
+  const headers = { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! };
+  const current = await page.request.get("/api/v1/staff/settings", { headers });
+  expect(current.status()).toBe(200);
+  const settings = await current.json();
+  if (settings.vendorSignupEnabled) return;
+  const opened = await page.request.put("/api/v1/staff/settings", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { settings: { ...settings, vendorSignupEnabled: true }, expectedVersion: settings.version, reason: "Open seller applications for the browser rehearsal" },
+  });
+  expect(opened.status(), await opened.text()).toBe(200);
+}
+
+/** A new seller who has saved step 1 and is on step 2. Each autosave test makes its own. */
+async function sellerOnDocuments(page: Page) {
+  await ensureApplicationsOpen(page);
+  const suffix = randomUUID().slice(0, 8);
+  const email = `autosave-${suffix}@example.test`;
+  await page.goto("/sell");
+  await expect(page.getByText("Security check complete.").filter({ visible: true })).toBeVisible();
+  await page.getByLabel("Your name or shop name").filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
+  await page.getByLabel("Email", { exact: true }).filter({ visible: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).filter({ visible: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account and start" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+  await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
+  await page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true }).click();
+  await page.getByLabel("Shop web link").filter({ visible: true }).fill(`autosave-glow-${suffix}`);
+  await page.getByLabel("Area of Kigali").filter({ visible: true }).selectOption("Remera");
+  await page.getByRole("radio", { name: /^Individual/ }).filter({ visible: true }).check();
+  await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 777 360");
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  const row = async () =>
+    (await sql<{ id: string; version: number; name: string; bio: string | null; kyc_holder_name: string | null }>(
+      "SELECT s.id, s.version, s.name, s.bio, s.kyc_holder_name FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1",
+      [email],
+    ))[0]!;
+  return { email, suffix, row };
+}
+
+const draftKeys = (page: Page) => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("beautybox:sell-draft:")));
+
+test("reload within 2 seconds restores the typed draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { suffix, row } = await sellerOnDocuments(page);
+
+  // The name on the ID is typed and the page reloads at once: before the pause that starts a save,
+  // and without waiting for "Saved". It is never kept on this device; the save sent as the page
+  // closes brings it back.
+  const holder = `Synthetic Holder ${suffix}`;
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  await field.fill(holder);
+  const typedAt = Date.now();
+  expect(await page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)))).not.toContain(holder);
+  await page.waitForTimeout(300);
+  await page.reload();
+  const reloadedAfter = Date.now() - typedAt;
+  test.info().annotations.push({ type: "reload-started-after-ms", description: String(reloadedAfter) });
+  expect(reloadedAfter, "the reload happens within 2 seconds of the last key").toBeLessThan(2_000);
+  await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  await expect(field).toHaveValue(holder);
+  expect((await row()).kyc_holder_name).toBe(holder);
+  expect(await page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)))).not.toContain(holder);
+  // Nothing is left for a later page to wait for, and no conflict is blamed on another screen.
+  expect(await page.evaluate(() => window.sessionStorage.getItem("beautybox:sell-final-save"))).toBeNull();
+  await expect(page.getByText(/We loaded the latest version/i).filter({ visible: true })).toHaveCount(0);
+});
+
+test("Save and continue locks edits during both the flush and the manual save", async ({ page }) => {
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  const phone = page.getByLabel("Contact phone").filter({ visible: true });
+  await phone.fill("0788 123 456");
+  await page.getByLabel("About your shop").filter({ visible: true }).fill("Waiting");
+  const locks: boolean[] = [];
+  await page.route("**/vendor/onboarding", async route => {
+    locks.push(await phone.isDisabled());
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(page.getByLabel("Full name on your ID").filter({ visible: true })).toBeVisible();
+  expect(locks).toEqual([true, true]);
+});
+
+test("a stalled Save and continue unlocks the form within the limit, keeps the text and focuses the notice", async ({ page }) => {
+  test.setTimeout(90_000);
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  const phone = page.getByLabel("Contact phone").filter({ visible: true });
+  await phone.fill("0788 123 456");
+  // Only the manual save is held: the autosave flush before it goes through.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/vendor/onboarding", async (route) => {
+    if (route.request().method() === "PUT" && !String(route.request().postData()).includes('"autosave":true')) {
+      await held;
+      await route.abort().catch(() => {});
+      return;
+    }
+    await route.continue();
+  });
+  try {
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+    await expect(phone).toBeDisabled();
+    // The limit is 15 seconds; the form must be usable again soon after, not when the browser gives up.
+    await expect(phone).toBeEnabled({ timeout: 20_000 });
+    await expect(phone).toHaveValue("0788 123 456");
+    const notice = page.locator("#sell-save-notice").filter({ visible: true });
+    await expect(notice).toBeVisible();
+    await expect(notice).toBeFocused();
+    await expect(notice).toContainText("We couldn't reach BeautyBOX. Check your connection and try again.");
+    await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+test("a rejected shop link leaves the cursor on that field once the form unlocks", async ({ page }) => {
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 123 456");
+  // A synthetic 422 for the manual save only: the autosave flush before it goes through.
+  await page.route("**/vendor/onboarding", async (route) => {
+    if (route.request().method() === "PUT" && !String(route.request().postData()).includes('"autosave":true')) {
+      await route.fulfill({
+        status: 422,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Check the highlighted details.", fieldErrors: [{ field: "slug", message: "That shop link is already taken." }] }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  const link = page.getByLabel("Shop web link").filter({ visible: true });
+  await expect(link).toBeEnabled();
+  await expect(link).toBeFocused();
+  await expect(page.getByText("That shop link is already taken.").filter({ visible: true })).toBeVisible();
+});
+
+test("returning after a stalled final save reads the opened account before saving again", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const { id } = await row();
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding", async route => {
+    await held;
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  const reads: string[] = [];
+  page.on("request", req => {
+    if (req.method() === "GET" && req.url().includes("/vendor/onboarding?")) reads.push(req.url());
+  });
+  try {
+    await field.fill("Pending Save");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await field.fill("Latest Name");
+    await expect.poll(() => reads.some(url => new URL(url).searchParams.get("expectedSellerId") === id), { timeout: 6500 }).toBe(true);
+    await expect.poll(async () => (await row()).kyc_holder_name, { timeout: 6500 }).toBe("Latest Name");
+  } finally {
+    release();
+  }
+});
+
+test("a second hide sends the undo of an unanswered final save", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  await field.fill("Original Name");
+  await expect.poll(async () => (await row()).kyc_holder_name).toBe("Original Name");
+  await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const hide = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  try {
+    await field.fill("Changed Name");
+    await hide();
+    await expect.poll(async () => (await row()).kyc_holder_name).toBe("Changed Name");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await field.fill("Original Name");
+    await hide();
+    await expect.poll(async () => (await row()).kyc_holder_name, { timeout: 3500 }).toBe("Original Name");
+  } finally {
+    release();
+  }
+});
+
+for (const first of ["ordinary", "final"]) {
+  test(`unchanged pagehide records one save when ${first} arrives first`, async ({ page }) => {
+    const { row } = await sellerOnDocuments(page);
+    const { id, version } = await row();
+    const audits = async () => (await sql<{ n: number }>("SELECT count(*)::int AS n FROM commerce.audit_events WHERE entity_id = $1 AND action = 'VENDOR_ONBOARDING_DRAFT_SAVED'", [id]))[0]!.n;
+    const before = await audits();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const keys: string[] = [];
+    await page.route("**/vendor/onboarding", async route => {
+      keys.push(route.request().headers()["idempotency-key"]!);
+      if (keys.length === 1 && first === "final") await held;
+      const response = await route.fetch();
+      if (keys.length === 1) await held;
+      await route.fulfill({ response });
+    });
+    try {
+      await page.getByLabel("Full name on your ID").filter({ visible: true }).fill("Synthetic Seller");
+      await expect.poll(() => keys.length).toBe(1);
+      if (first === "ordinary") await expect.poll(async () => (await row()).version).toBe(version + 1);
+      const response = page.waitForResponse("**/vendor/onboarding");
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+      expect((await response).status()).toBe(200);
+    } finally {
+      release();
+    }
+    await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 5000 });
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect((await row()).version).toBe(version + 1);
+    expect(await audits()).toBe(before + 1);
+  });
+}
+
+test("a delayed recovery read cannot overwrite a competing bio", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const { id, version } = await row();
+  await page.evaluate(marker => sessionStorage.setItem("beautybox:sell-final-save", JSON.stringify(marker)),
+    { sellerId: id, baseVersion: version, generation: 0, key: randomUUID() });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding?*", async route => { await held; await route.continue(); });
+  const reading = page.waitForRequest("**/vendor/onboarding?*");
+  await page.reload();
+  await reading;
+  const bio = page.getByLabel("About your shop").filter({ visible: true });
+  try {
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    await bio.fill("Local typing");
+    const update = await page.request.put("/api/v1/vendor/onboarding", {
+      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      data: { expectedVersion: version, onboardingStep: 1, bio: "Other screen" },
+    });
+    expect(update.status()).toBe(200);
+  } finally {
+    release();
+  }
+  await expect(page.getByText(/About your shop changed on another screen/).filter({ visible: true })).toBeVisible({ timeout: 5000 });
+  await expect(bio).toHaveValue("Local typing");
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  expect((await row()).bio).toBe("Other screen");
+  await page.getByRole("button", { name: "Keep my edit" }).filter({ visible: true }).click();
+  await expect.poll(async () => (await row()).bio).toBe("Local typing");
+});
+
+test("pagehide saves the latest text even when the previous response is still in flight", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/vendor/onboarding", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await field.fill("Synthetic Earlier");
+    await expect.poll(async () => (await row()).kyc_holder_name).toBe("Synthetic Earlier");
+    await field.fill("Synthetic Latest");
+    const response = page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/vendor/onboarding"));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    expect((await response).status()).toBe(200);
+    expect((await row()).kyc_holder_name).toBe("Synthetic Latest");
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+  expect((await row()).kyc_holder_name).toBe("Synthetic Latest");
+});
+
+test("a save during reload asks the seller to review and try again", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const { id, version } = await row();
+  await page.evaluate((marker) => sessionStorage.setItem("beautybox:sell-final-save", JSON.stringify(marker)),
+    { sellerId: id, baseVersion: version, generation: 0 });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/vendor/onboarding?*", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const reading = page.waitForRequest("**/vendor/onboarding?*");
+  await page.reload();
+  await reading;
+  try {
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    const update = await page.request.put("/api/v1/vendor/onboarding", {
+      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      data: { expectedVersion: version, onboardingStep: 1, bio: "Arrived during reload" },
+    });
+    expect(update.status()).toBe(200);
+    await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  } finally {
+    release();
+  }
+  await expect(page.getByLabel("About your shop").filter({ visible: true })).toHaveValue("Arrived during reload");
+  await expect(page.getByText(/check your details and choose Save and continue again/i).filter({ visible: true })).toBeVisible({ timeout: 4000 });
+});
+
+test("a manual conflict keeps the typed phone and moving focus preserves a disputed bio", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 780 });
+  const { row } = await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  const elsewhere = async (bio: string) => {
+    const { version } = await row();
+    const update = await page.request.put("/api/v1/vendor/onboarding", {
+      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      data: { expectedVersion: version, onboardingStep: 1, bio },
+    });
+    expect(update.status()).toBe(200);
+  };
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  const phone = page.getByLabel("Contact phone").filter({ visible: true });
+  const bio = page.getByLabel("About your shop").filter({ visible: true });
+  await phone.fill("0788 123 456");
+  await elsewhere("New bio");
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(bio).toHaveValue("New bio");
+  await expect(phone).toHaveValue("0788 123 456");
+  await elsewhere("Other seller edit");
+  await bio.fill("Local text");
+  await phone.focus();
+  await expect(page.getByText(/About your shop changed on another screen/).filter({ visible: true })).toBeVisible({ timeout: 6000 });
+  await expect(bio).toHaveValue("Local text");
+  await expect(page.getByRole("button", { name: "Keep my edit" }).filter({ visible: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(bio).toBeFocused();
+  expect((await row()).bio).toBe("Other seller edit");
+  const useSaved = page.getByRole("button", { name: "Use saved value" }).filter({ visible: true });
+  for (const width of [320, 360, 1920]) {
+    await page.setViewportSize({ width, height: 780 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect((await useSaved.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+  await useSaved.click();
+  await expect(bio).toHaveValue("Other seller edit");
+  await expect(phone).toHaveValue("0788 123 456");
+});
+
+test("409 reloads and keeps the field being typed", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, viewport: { width: 360, height: 780 } });
+  try {
+    const here = await context.newPage();
+    const { row } = await sellerOnDocuments(here);
+    const other = await context.newPage();
+    await other.goto("/sell");
+    await expect(other.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+    for (const page of [here, other]) {
+      await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+      await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+    }
+    // A previous final save must not silence a genuine conflict on this screen.
+    await here.getByLabel("About your shop").filter({ visible: true }).fill("Before hiding");
+    await here.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await expect.poll(async () => (await row()).bio).toBe("Before hiding");
+    await other.reload();
+    await other.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    // The other screen saves first.
+    await other.getByLabel("About your shop").filter({ visible: true }).fill("Bio from the other screen");
+    await expect.poll(async () => (await row()).bio, { timeout: 10_000 }).toBe("Bio from the other screen");
+    await expect(other.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // This screen, still on the older version, is typing the shop name.
+    const name = here.getByLabel("Shop name", { exact: true }).filter({ visible: true });
+    await name.fill("Name typed on this screen");
+    await expect(here.getByText(/We loaded the latest version/i).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
+    await expect(name).toHaveValue("Name typed on this screen");
+    await expect(here.getByLabel("About your shop").filter({ visible: true })).toHaveValue("Bio from the other screen");
+    await expect.poll(async () => { const { name: saved, bio } = await row(); return { saved, bio }; }, { timeout: 10_000 }).toEqual({ saved: "Name typed on this screen", bio: "Bio from the other screen" });
+    await expect(here.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // The other screen has a change waiting to be saved when this one signs out. It stops at once:
+    // the change is never sent, and no copy of the application comes back on this device.
+    // Freeze this tab's debounce until sign-out has reached it. Navigation in
+    // the other tab can take as long as it needs.
+    await other.clock.install();
+    await other.clock.pauseAt(new Date(Date.now() + 1000));
+    await other.getByLabel("About your shop").filter({ visible: true }).fill("Typed just before signing out");
+    await here.goto("/vendor");
+    await here.getByRole("button", { name: "Sign out" }).filter({ visible: true }).click();
+    // There is no browser auth provider in this fixture. Its cookie remains, so the workspace must offer retry.
+    await expect(here.getByRole("button", { name: "Try signing out again" }).filter({ visible: true })).toBeVisible();
+    await expect(here).toHaveURL(/\/vendor$/);
+    await expect(other.getByText(/Sign-out failed on another screen/).filter({ visible: true })).toBeVisible();
+    expect(await draftKeys(here)).toEqual([]);
+
+    const reload = other.getByRole("button", { name: "Reload", exact: true }).filter({ visible: true });
+    await expect(reload).toBeVisible({ timeout: 4000 });
+    await other.clock.fastForward(5000);
+    expect(await draftKeys(here)).toEqual([]);
+    expect((await row()).bio).toBe("Bio from the other screen");
+    await other.clock.resume();
+    await reload.click();
+    await expect(other.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
 
 test("an ADMIN closes seller applications again", async ({ page, browser }) => {
   const admin = await staffSession(browser, await adminHeader(), { width: 1280, height: 800 });

@@ -1990,6 +1990,231 @@ contract.info.version = "1.2.14";
 contract.info.description +=
   "\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.";
 
+// CC-51 (Phase 2 M2b): the seller app, seller push, seller Google sign-in and the /sell autosave.
+// Additive: every new request field is optional, and nothing above is removed or tightened.
+Object.assign(schemas.Settings.properties, {
+  vendorPushEnabled: {
+    type: "boolean",
+    description:
+      "CC-51: let sellers turn on alerts in the seller app (/vendor). Off by default; independent of the shopper app switches. Optional on update; left out, the current value is kept.",
+  },
+});
+// Two new codes in the error vocabulary.
+schemas.Error.properties.code.enum.splice(schemas.Error.properties.code.enum.indexOf("INTERNAL_ERROR"), 0, "ACCOUNT_CHANGED", "CONFLICT");
+schemas.Error.properties.code.description =
+  "CC-51 adds ACCOUNT_CHANGED (409: the screen was opened for another seller account than the one signed in now; nothing is read or written) and CONFLICT (409: a one-off key, such as a notice dedupe key, was reused with different content).";
+
+const vendorPushSubscription = structuredClone(
+  contract.paths["/mobile-app/alerts"].post.requestBody.content["application/json"].schema.properties.subscription,
+);
+const vendorExpectedSeller = {
+  type: "string",
+  format: "uuid",
+  description:
+    "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded.",
+};
+const vendorExpectedSellerQuery = {
+  name: "expectedSellerId",
+  in: "query",
+  required: false,
+  schema: { type: "string", format: "uuid" },
+  description: vendorExpectedSeller.description,
+};
+Object.assign(schemas, {
+  VendorAppConfig: {
+    type: "object",
+    additionalProperties: false,
+    required: ["pushKey", "support"],
+    description: "CC-51: the seller app's settings. No personal data.",
+    properties: {
+      pushKey: {
+        type: ["string", "null"],
+        description: "The public VAPID key while vendorPushEnabled is on and the server has push keys; otherwise null.",
+      },
+      support: {
+        type: "object",
+        additionalProperties: false,
+        required: ["whatsapp", "phone"],
+        description: "The public business number from Staff → Settings, for the offline screen. Always an object; whatsapp and phone are each null when no number is set.",
+        properties: { whatsapp: { type: ["string", "null"] }, phone: { type: ["string", "null"] } },
+      },
+    },
+  },
+  VendorPushEnrollInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["subscription"],
+    properties: { subscription: vendorPushSubscription },
+  },
+  VendorPushRevokeInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["endpoint"],
+    properties: { endpoint: structuredClone(vendorPushSubscription.properties.endpoint) },
+  },
+  VendorPushResult: {
+    type: "object",
+    additionalProperties: false,
+    required: ["enrolled"],
+    properties: { enrolled: { type: "boolean" } },
+  },
+  VendorOAuthIntentInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["purpose", "turnstileToken"],
+    properties: {
+      purpose: { type: "string", enum: ["signin", "signup"] },
+      turnstileToken: {
+        type: "string",
+        minLength: 1,
+        maxLength: 2048,
+        description: "Cloudflare Turnstile token. The action is vendor_google for purpose signin and vendor_signup for purpose signup.",
+      },
+    },
+  },
+  VendorOAuthIntent: {
+    type: "object",
+    additionalProperties: false,
+    required: ["status", "attempt"],
+    properties: {
+      status: { type: "string", enum: ["READY"] },
+      attempt: { type: "string", description: "Return this nonce as the attempt query on the fixed callback path. Starting again replaces the previous intent." },
+    },
+  },
+});
+contract.paths["/vendor/app"] = {
+  get: vendorOperation({
+    operationId: "getVendorAppConfig",
+    summary: "CC-51: settings for the seller app (/vendor), with no personal data",
+    description:
+      "Needs no session. Never cached (private, no-store), so a change in Staff → Settings applies at once. Seller push depends only on vendorPushEnabled and the server's push keys, never on the shopper app switches.",
+    security: [],
+    response: vendorRef("VendorAppConfig"),
+  }),
+};
+contract.paths["/vendor/push"] = {
+  post: vendorOperation({
+    operationId: "enrollVendorDevice",
+    summary: "CC-51: turn on seller alerts in this browser for the signed-in member",
+    description:
+      "Allowed from the first sign-in, while the application is a draft or in review. Idempotent. While vendorPushEnabled is off or the server has no push keys the answer is 409 ACTION_NOT_ALLOWED. The seller and member come from the session. Enrolling the same browser again keeps one row. A browser belongs to one member at a time: another member's enrolment of the same browser moves here only when it holds the same browser secret. At most 5 active browsers per member; enrolling a sixth stops the least recently seen one. Limited to 20 enrol and revoke requests per member in 10 minutes (vendorPush).",
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorPushEnrollInput"),
+    response: vendorRef("VendorPushResult"),
+  }),
+  delete: vendorOperation({
+    operationId: "revokeVendorDevice",
+    summary: "CC-51: turn off seller alerts in this browser",
+    description:
+      "Stops this member's enrolment of the browser and clears its stored subscription. Another member's or another seller's browser is answered exactly like one that was never enrolled (404). Revoking twice is answered with enrolled false. Shares the vendorPush rate limit.",
+    body: vendorRef("VendorPushRevokeInput"),
+    response: vendorRef("VendorPushResult"),
+  }),
+};
+contract.paths["/vendor/push/status"] = {
+  post: vendorOperation({
+    operationId: "checkVendorDevice",
+    summary: "CC-51: whether this exact browser subscription is enrolled and active for the signed-in member",
+    description:
+      "POST because the subscription keys must never travel in a URL. Not read-only: when the answer is true, the member's own enrolment gets a new last-seen time, at most once an hour, so the device limit stops the browser least recently in use. No other row is ever written. No Idempotency-Key. Limited to 120 checks per member in 10 minutes (vendorPushStatus). The seller app shows alerts as on only when this answers true.",
+    body: vendorRef("VendorPushEnrollInput"),
+    response: vendorRef("VendorPushResult"),
+  }),
+};
+contract.paths["/vendor/oauth/intent"] = {
+  post: vendorOperation({
+    operationId: "startVendorGoogleSignIn",
+    summary: "CC-51: start seller Google sign-in or sign-up after the security check",
+    description:
+      "404 NOT_FOUND while the server setting VENDOR_GOOGLE_SIGN_IN is unset or off, before anything else is read. Needs no session. Needs a Turnstile token for the action vendor_google when purpose is signin, or vendor_signup when purpose is signup (403 FORBIDDEN otherwise; on /sell the Google button reuses the sign-up form's own check); sign-up also needs seller applications to be open (403). Limited to 10 per address in 10 minutes (vendorOAuth, 429). On success it sets a signed, HttpOnly, SameSite=Lax intent cookie for the path /vendor/auth that lasts 10 minutes; the browser then goes to Google through the sign-in provider. Google returns to GET /vendor/auth/callback (a page route outside /api/v1), which exchanges the one-use code with PKCE and answers 303 to one fixed address on the shop's own origin: /vendor, /sell, or /vendor/sign-in with error=no-account, not-allowed, use-password, unavailable, cancelled or restart. The attempt query must match the signed intent. A stale return goes to restart without consuming a newer intent. Only user cancellation goes to cancelled. Nothing in the request chooses the address. A seller signs in the way they signed up: a Google session on an account opened with a password is refused (use-password), and Google never adds a password. When the server has no Turnstile provider set, hosted shops resolve it to disabled, which refuses every check.",
+    security: [],
+    body: vendorRef("VendorOAuthIntentInput"),
+    response: vendorRef("VendorOAuthIntent"),
+  }),
+};
+
+// The /sell autosave and the account binding of an open screen.
+Object.assign(schemas.VendorOnboardingDraftInput.properties, {
+  expectedSellerId: vendorExpectedSeller,
+  autosave: {
+    type: "boolean",
+    description:
+      "CC-51: true for a save made while the seller types. Counted in its own limit of 120 per seller in 10 minutes (vendorOnboardingAutosave), apart from Save and continue (60 in 10 minutes), so a manual save always has room.",
+  },
+  supersedes: {
+    type: "string",
+    pattern: "^[A-Za-z0-9_:.\\-]{16,128}$",
+    description:
+      "CC-51: the Idempotency-Key of this screen's autosave that is still in flight when the final save on leaving the page overtakes it. Has effect only with autosave true: the final save may then advance one version past that exact autosave. Any other predecessor at a stale version is 409 VERSION_CONFLICT.",
+  },
+});
+schemas.Error.properties.reason = {
+  type: "string",
+  enum: ["PROOF_REJECTED", "SESSION_ENDED", "MFA_REQUIRED", "USE_PASSWORD", "USE_GOOGLE"],
+  description: "CC-51 seller refusal. On 401, retry a rejected or expired proof in the dialog or sign in for an ended session. On 403, only MFA_REQUIRED permits two-step setup.",
+};
+const mfaRead = contract.paths["/vendor/mfa"].get;
+mfaRead.parameters = [{ name: "purpose", in: "query", required: false, schema: { type: "string", enum: ["password-reset"] } }];
+mfaRead.description = "CC-51: normally returns the two-step state. With purpose=password-reset, a verified recovery or OTP session can read only its own active membership method. This grants no seller access.";
+mfaRead.responses["200"].content = vendorJson({ oneOf: [
+  vendorRef("VendorMfaStatus"),
+  { type: "object", additionalProperties: false, required: ["method"], properties: { method: { type: "string", enum: ["GOOGLE", "PASSWORD"] } } },
+] });
+contract.paths["/vendor/step-up/active"].get.parameters.push(structuredClone(vendorExpectedSellerQuery));
+for (const operation of [contract.paths["/vendor/step-up"].post, contract.paths["/vendor/step-up/active"].get]) {
+  operation.description += " CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code.";
+}
+contract.paths["/vendor/onboarding/submit"].post.description +=
+  " CC-51: the reason for 401 UNAUTHORIZED is PROOF_REJECTED for a rejected or expired code, or SESSION_ENDED for a lost session.";
+for (const name of ["VendorStepUpIssueInput", "VendorSubmitInput", "VendorKycUploadIntentInput", "VendorMediaIntentInput"]) {
+  schemas[name].properties.expectedSellerId = structuredClone(vendorExpectedSeller);
+}
+Object.assign(schemas.VendorOnboardingState.properties, {
+  phoneRevision: {
+    type: ["string", "null"],
+    description:
+      "CC-51: only when the request carried expectedSellerId. An opaque value that changes when the stored phone changes, even if the masked digits stay the same.",
+  },
+  tinRevision: {
+    type: ["string", "null"],
+    description: "CC-51: only when the request carried expectedSellerId. Like phoneRevision, for the TIN.",
+  },
+});
+schemas.VendorOnboardingState.properties.payout.anyOf.find((item) => item.type === "object").properties.version = {
+  type: "integer",
+  minimum: 1,
+  maximum: 9007199254740991,
+  description: "CC-51: only when the request carried expectedSellerId. Changes when the payout number changes.",
+};
+const onboardingPaths = contract.paths["/vendor/onboarding"];
+onboardingPaths.get.parameters = [vendorExpectedSellerQuery];
+onboardingPaths.get.description +=
+  " CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) and adds phoneRevision, tinRevision and payout.version.";
+onboardingPaths.put.description +=
+  " CC-51: expectedSellerId refuses a screen opened for another account (409 ACCOUNT_CHANGED) before the rate limit and before anything is read or written; autosave picks the autosave rate limit; supersedes lets a final save overtake its own autosave.";
+for (const [template, method] of [
+  ["/vendor/onboarding/submit", "post"],
+  ["/vendor/kyc/upload-intents", "post"],
+  ["/vendor/media/upload-intents", "post"],
+]) {
+  contract.paths[template][method].description +=
+    " CC-51: the optional expectedSellerId in the body refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload.";
+}
+for (const template of [
+  "/vendor/kyc/{docId}/content",
+  "/vendor/kyc/{docId}/finalize",
+  "/vendor/media/{uploadId}/content",
+  "/vendor/media/{uploadId}/finalize",
+]) {
+  const operation = contract.paths[template].put ?? contract.paths[template].post;
+  operation.parameters.push(structuredClone(vendorExpectedSellerQuery));
+  operation.description +=
+    " CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. Hosted signed upload URLs carry no seller id.";
+}
+contract.info.version = "1.2.15";
+contract.info.description +=
+  "\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

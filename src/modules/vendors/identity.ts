@@ -24,6 +24,10 @@ export type VendorContext = Readonly<{
   amrMethods: readonly string[];
   passwordVerifiedAt: Date | null;
   totpVerifiedAt: Date | null;
+  /** How this session proved the first factor; always the way the membership was created (DR-162). */
+  firstFactor: VendorFirstFactor;
+  oauthVerifiedAt: Date | null;
+  providers: readonly string[];
   ipHash: string;
   userAgentHash: string;
 }>;
@@ -37,9 +41,36 @@ export type VendorAccessOptions = {
   userAgent?: string;
 };
 
+/**
+ * USE_PASSWORD: a session from Google reached a shop whose account was made with an e-mail and password.
+ * USE_GOOGLE: a password session reached a shop whose account was made through Google.
+ * Neither is ever linked to the other (founder decision, DR-162): the seller signs in the way they signed up.
+ */
 export type VendorAuthState =
-  | { kind: "SIGNED_OUT" | "MFA_REQUIRED" | "FORBIDDEN" }
+  | { kind: "SIGNED_OUT" | "MFA_REQUIRED" | "FORBIDDEN" | "USE_PASSWORD" | "USE_GOOGLE" }
   | { kind: "OK"; vendor: VendorContext };
+
+export type VendorFirstFactor = "password" | "google";
+
+/** Identities a Google seller's account may hold. Anything else (another OAuth provider, a phone) refuses Google. */
+const GOOGLE_SELLER_PROVIDERS: ReadonlySet<string> = new Set(["email", "google"]);
+
+export const vendorGoogleSignInEnabled = () => serverEnv().VENDOR_GOOGLE_SIGN_IN === "on";
+
+/**
+ * The first factor this session proves for seller access (DR-162), or null. The password always counts.
+ * An `oauth` session counts as Google only while the switch is on and the account's signed provider list
+ * holds Google and nothing outside e-mail and Google: the `oauth` amr entry does not name the provider,
+ * so with any other OAuth identity linked it could be that one. A one-time code (`otp`) never counts.
+ * Whether the factor matches the membership is checked separately (resolveVendor).
+ */
+export function vendorFirstFactor(claims: VerifiedStaffClaims, googleEnabled: boolean): VendorFirstFactor | null {
+  if (claims.amrMethods.includes("password")) return "password";
+  if (!googleEnabled || !claims.amrMethods.includes("oauth")) return null;
+  const providers = claims.providers ?? [];
+  if (!providers.includes("google") || providers.some((provider) => !GOOGLE_SELLER_PROVIDERS.has(provider))) return null;
+  return "google";
+}
 
 /** Call inside the onboarding transaction immediately before creating membership. */
 export async function assertVendorIdentityAvailable(tx: Tx, identity: PersonaIdentity) {
@@ -57,6 +88,21 @@ function vendorVerifier(): StaffIdentityVerifier | null {
   }
   if (env.STAFF_AUTH_PROVIDER === "test" && env.APP_ENV === "test") return new TestVendorVerifier();
   return null;
+}
+
+/** A recovery session may learn only its own membership method. It grants no workspace access. */
+export async function recoveryMethod(auth: AuthInput) {
+  const claims = await vendorVerifier()?.verify(auth);
+  if (!claims?.sessionId) throw new DomainError("UNAUTHORIZED", "Open your password reset link again.", { reason: "SESSION_ENDED" });
+  if (!claims.amrMethods.some(method => method === "recovery" || method === "otp")) {
+    throw new DomainError("FORBIDDEN", "Request a new password reset link.");
+  }
+  const member = await db().sellerMembership.findUnique({
+    where: { authUserId: claims.authUserId },
+    select: { signupMethod: true, isActive: true },
+  });
+  if (!member?.isActive) throw new DomainError("FORBIDDEN", "This account does not have vendor access.");
+  return { method: member.signupMethod ?? "PASSWORD" };
 }
 
 function eligible(status: SellerStatus, active: boolean, opts: VendorAccessOptions): boolean {
@@ -107,11 +153,18 @@ export async function hasFreshVendorMfa(
   return cutoff !== null && hasVendorMfa(claims, cutoff);
 }
 
-export function hasVendorMfa(claims: VerifiedStaffClaims, resetAt?: Date): boolean {
-  if (claims.aal !== "aal2" || !claims.amrMethods.includes("password") || !claims.amrMethods.includes("totp")) return false;
+/**
+ * Both factors: aal2 with the first factor (password, or Google under vendorFirstFactor) and an
+ * authenticator code. After a reset, both the first factor's own sign-in time and the code must be
+ * newer than the revocation: a Google time never stands in for the password, or the reverse.
+ */
+export function hasVendorMfa(claims: VerifiedStaffClaims, resetAt?: Date, googleEnabled = vendorGoogleSignInEnabled()): boolean {
+  const factor = vendorFirstFactor(claims, googleEnabled);
+  if (claims.aal !== "aal2" || !factor || !claims.amrMethods.includes("totp")) return false;
   if (!resetAt) return true;
-  return claims.passwordVerifiedAt != null && claims.totpVerifiedAt != null &&
-    claims.passwordVerifiedAt.getTime() > resetAt.getTime() && claims.totpVerifiedAt.getTime() > resetAt.getTime();
+  const firstAt = factor === "password" ? claims.passwordVerifiedAt : claims.oauthVerifiedAt;
+  return firstAt != null && claims.totpVerifiedAt != null &&
+    firstAt.getTime() > resetAt.getTime() && claims.totpVerifiedAt.getTime() > resetAt.getTime();
 }
 
 export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions = {}): Promise<VendorAuthState> {
@@ -122,13 +175,20 @@ export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions =
     where: { authUserId: claims.authUserId },
     include: { seller: { select: { type: true, status: true, slug: true, isActive: true } } },
   });
-  if (!claims.amrMethods.includes("password")) {
+  const firstFactor = vendorFirstFactor(claims, vendorGoogleSignInEnabled());
+  if (!firstFactor) {
     return { kind: member?.mfaState === "RECOVERY_PENDING" ? "MFA_REQUIRED" : "SIGNED_OUT" };
   }
   if (!member?.isActive || member.seller.type !== "THIRD_PARTY") return { kind: "FORBIDDEN" };
   if (await db().staffMember.findFirst({ where: identityMatch(member), select: { id: true } })) {
     return { kind: "FORBIDDEN" };
   }
+  // No automatic linking (DR-162): Supabase may link a Google identity to a password account that shares
+  // its verified e-mail, so the session's factor must be the one the membership was created with. A
+  // membership from before sign-up methods were recorded (NULL) is a password account. Read only: the
+  // refusal changes nothing about the membership, its two-step state or the shop.
+  const signupFactor: VendorFirstFactor = member.signupMethod === "GOOGLE" ? "google" : "password";
+  if (firstFactor !== signupFactor) return { kind: signupFactor === "password" ? "USE_PASSWORD" : "USE_GOOGLE" };
   if (member.mfaState === "RECOVERY_PENDING") {
     // Only the enrolment endpoint may see a recovering owner, and only with proof newer than the revocation.
     if (opts.allowRecoveryEnrollment !== true || !(await hasFreshVendorMfa(db(), claims, member))) {
@@ -159,21 +219,29 @@ export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions =
       amrMethods: claims.amrMethods,
       passwordVerifiedAt: claims.passwordVerifiedAt ?? null,
       totpVerifiedAt: claims.totpVerifiedAt ?? null,
+      firstFactor,
+      oauthVerifiedAt: claims.oauthVerifiedAt ?? null,
+      providers: claims.providers ?? [],
       ipHash: sha256Hex(`${secret}:ip:${opts.ip ?? ""}`),
       userAgentHash: sha256Hex(`${secret}:ua:${opts.userAgent ?? ""}`),
     },
   };
 }
 
+export const VENDOR_USE_PASSWORD = "Sign in with your e-mail and password.";
+export const VENDOR_USE_GOOGLE = "Sign in with Google.";
+
 export async function requireEligibleVendorContext(
-  auth: AuthInput & { requestId?: string },
+  auth: AuthInput,
   opts?: VendorAccessOptions,
 ): Promise<VendorContext> {
   const state = await resolveVendor(auth, opts);
   switch (state.kind) {
-    case "SIGNED_OUT": throw new DomainError("UNAUTHORIZED", "Sign in with your vendor account to continue.");
-    case "MFA_REQUIRED": throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.");
+    case "SIGNED_OUT": throw new DomainError("UNAUTHORIZED", "Sign in with your vendor account to continue.", { reason: "SESSION_ENDED" });
+    case "MFA_REQUIRED": throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.", { reason: "MFA_REQUIRED" });
     case "FORBIDDEN": throw new DomainError("FORBIDDEN", "This account does not have vendor access.");
+    case "USE_PASSWORD": throw new DomainError("FORBIDDEN", VENDOR_USE_PASSWORD, { reason: "USE_PASSWORD" });
+    case "USE_GOOGLE": throw new DomainError("FORBIDDEN", VENDOR_USE_GOOGLE, { reason: "USE_GOOGLE" });
     case "OK": return state.vendor;
   }
 }

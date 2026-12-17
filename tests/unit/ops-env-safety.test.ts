@@ -382,6 +382,16 @@ it("pushes the eight vendor onboarding settings without printing a value", () =>
   expect(output).not.toContain("does not know");
 });
 
+it("pushes the seller Google sign-in switch as a plain setting, not a secret", () => {
+  const file = [settings, runtimeUrl, "VENDOR_GOOGLE_SIGN_IN=on"].join("\n");
+  const { status, output } = offline("vercel-env-push", ["--dry-run"], file);
+  expect(status).toBe(0);
+  const wouldSet = output.split("\n").find((line) => line.includes("would set")) ?? "";
+  expect(wouldSet).toContain("VENDOR_GOOGLE_SIGN_IN (2 chars)");
+  expect(wouldSet).not.toContain("VENDOR_GOOGLE_SIGN_IN (2 chars, secret)");
+  expect(output).not.toContain("does not know");
+});
+
 it("names, without their values, settings it does not know and therefore does not send", () => {
   const file = [
     settings,

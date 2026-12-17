@@ -3,19 +3,21 @@ import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import { VendorAlertsButton } from "@/components/vendor/VendorAlertsButton";
 import styles from "@/components/vendor/Vendor.module.css";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
 import { vendorMfaStatus } from "@/modules/vendors/mfa";
-import { vendorPageAccess } from "@/server/vendor-page";
+import { vendorAppConfig } from "@/modules/vendors/push";
+import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
 
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
 export default async function VendorOverviewPage() {
-  const access = await vendorPageAccess({ allowDraft: true, allowPending: true });
+  const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return <NoVendorAccess />;
-  const [shop, mfa] = await Promise.all([getVendorOnboarding(access.vendor), vendorMfaStatus(access.vendor)]);
+  const [shop, mfa, app] = await Promise.all([getVendorOnboarding(access.vendor), vendorMfaStatus(access.vendor), vendorAppConfig()]);
   const editable = shop.status === "DRAFT" || shop.status === "REJECTED";
   return (
     <div className={styles.stack}>
@@ -82,6 +84,9 @@ export default async function VendorOverviewPage() {
           </Link>
         </div>
       </section>
+
+      {/* The whole section shows only while seller push is on and this browser can receive alerts. */}
+      <VendorAlertsButton pushKey={app.pushKey} />
     </div>
   );
 }

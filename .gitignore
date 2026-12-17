@@ -30,3 +30,5 @@ Thumbs.db
 public/shop-worker.js
 public/pwa/offline-*.js
 public/pwa/offline-*.css
+public/vendor/sw.js
+public/pwa/vendor-offline-*

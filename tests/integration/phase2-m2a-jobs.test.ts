@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db, transaction } from "@/server/db";
-import { claimDueJobs, enqueueJob } from "@/modules/jobs/outbox";
+import { claimDueJobs, deferredClaimLimit, enqueueJob } from "@/modules/jobs/outbox";
+import { handlePaymentCheck } from "@/modules/payments/handlers";
 import { registerJobHandler, runDueJobs } from "@/modules/jobs/worker";
 import { DEFERRED_JOB_TYPES, deferredHandler, leaveDeferredSetForTests, restoreDeferredSetForTests } from "@/modules/jobs/deferred";
 import { opsSummary } from "@/modules/ops/summary";
@@ -163,5 +164,63 @@ describe("deferring job handlers", () => {
     const summary = await opsSummary();
     expect(summary.jobs.due).toBe(1);
     expect(summary.alerts).toContain("JOB_BACKLOG");
+  });
+
+  // M2a final-review carry-over (ruling in the M2a ledger): VENDOR_PUSH_SEND is the first type to leave
+  // the deferred set, so during a rollback deferred rows may pile up. They must never fill a whole batch
+  // ahead of a live job, and their share of one run is bounded.
+  describe("queue fairness", () => {
+    afterEach(() => registerJobHandler("PAYMENT_CHECK", handlePaymentCheck));
+
+    async function backlog(count: number) {
+      const intents: string[] = [];
+      for (let i = 0; i < count; i++) intents.push(await enqueue("VENDOR_PAYOUT_EXECUTE"));
+      advanceSeconds(60);
+      const payment = key();
+      // Due later than every deferred row, so due-time order alone would leave it out of the batch.
+      await transaction((tx) => enqueueJob(tx, { type: "PAYMENT_CHECK", uniqueIntentKey: payment, entityId: randomUUID() }));
+      return { intents, payment };
+    }
+
+    it("claims a due payment job in the same run as more due deferred rows than the batch size", async () => {
+      const { payment } = await backlog(15);
+      let ran = 0;
+      registerJobHandler("PAYMENT_CHECK", async () => (ran++, { kind: "DONE" }));
+      const result = await runDueJobs({ batchSize: 10, maxRuntimeMs: 5_000 });
+      expect(ran).toBe(1);
+      expect(await row(payment)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
+      // The deferred share of one run is bounded; the rest wait for the next run.
+      expect(result.claimed).toBe(1 + deferredClaimLimit(10));
+      expect(await db().outboxJob.count({ where: { type: "VENDOR_PAYOUT_EXECUTE", state: "READY" } })).toBe(15 - deferredClaimLimit(10));
+    });
+
+    it("a direct claim puts live jobs first and keeps the deferred share bounded", async () => {
+      const { payment } = await backlog(15);
+      const jobs = await claimDueJobs({ batchSize: 10, leaseSeconds: 60, owner: "worker-a" });
+      expect(jobs[0]).toMatchObject({ type: "PAYMENT_CHECK", uniqueIntentKey: payment });
+      expect(jobs.filter((job) => job.type === "VENDOR_PAYOUT_EXECUTE")).toHaveLength(deferredClaimLimit(10));
+    });
+
+    it("deferred rows still fill the run when no live job is due, up to their share", async () => {
+      await backlog(15);
+      registerJobHandler("PAYMENT_CHECK", async () => ({ kind: "DONE" }));
+      await runDueJobs({ batchSize: 10, maxRuntimeMs: 5_000 });
+      advanceSeconds(1);
+      const second = await runDueJobs({ batchSize: 10, maxRuntimeMs: 5_000 });
+      expect(second.claimed).toBe(deferredClaimLimit(10));
+    });
+
+    it("a targeted claim still runs exactly that job, deferred or live", async () => {
+      const { intents, payment } = await backlog(3);
+      const target = await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: intents[2]! } });
+      const [only] = await claimDueJobs({ batchSize: 1, leaseSeconds: 60, owner: "worker-a", onlyJobId: target.id });
+      expect(only).toMatchObject({ id: target.id, type: "VENDOR_PAYOUT_EXECUTE" });
+      const live = await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: payment } });
+      let ran = 0;
+      registerJobHandler("PAYMENT_CHECK", async () => (ran++, { kind: "DONE" }));
+      const result = await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000, onlyJobId: live.id });
+      expect(result).toMatchObject({ claimed: 1, completed: 1 });
+      expect(ran).toBe(1);
+    });
   });
 });

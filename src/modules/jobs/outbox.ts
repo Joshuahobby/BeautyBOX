@@ -36,6 +36,23 @@ export type ClaimedJob = Pick<OutboxJob, "id" | "type" | "entityId" | "payload" 
   leaseOwner: string;
 };
 
+/**
+ * The most rows of deferred types (see deferred.ts) one claim, or one worker run, may take: half the
+ * batch, at least one. Their deferring handler only parks them again, so during a rollback they must
+ * never crowd out live work (M2a final-review carry-over).
+ */
+export function deferredClaimLimit(batchSize: number): number {
+  return Math.max(1, Math.floor(batchSize / 2));
+}
+
+type JobRow = { id: string; type: JobType; entity_id: string; payload: unknown; attempts: number; unique_intent_key: string };
+
+/**
+ * Claims due jobs in two passes: live types first, up to the whole batch, then deferred types into
+ * whatever room is left, never more than `deferredLimit` (default `deferredClaimLimit(batchSize)`).
+ * So a due live job is never left out of a batch by older deferred rows. `onlyJobId` claims that one
+ * job, whichever pass it falls in.
+ */
 export async function claimDueJobs(input: {
   batchSize: number;
   leaseSeconds: number;
@@ -43,13 +60,13 @@ export async function claimDueJobs(input: {
   onlyJobId?: string;
   /** Types still served by a deferring handler (default: the current set). A row parked as HANDLER_NOT_ENABLED whose type is not in this list has just been activated, so its first real claim starts a fresh attempt count, once. */
   deferredTypes?: readonly string[];
+  /** The most deferred-type rows this claim may take (default: deferredClaimLimit(batchSize)). */
+  deferredLimit?: number;
 }): Promise<ClaimedJob[]> {
   const at = now();
   const deferredTypes = [...(input.deferredTypes ?? DEFERRED_JOB_TYPES)];
   const leaseUntil = addSeconds(at, input.leaseSeconds);
-  const rows = await db().$queryRaw<
-    { id: string; type: JobType; entity_id: string; payload: unknown; attempts: number; unique_intent_key: string }[]
-  >`
+  const claim = (deferred: boolean, limit: number) => db().$queryRaw<JobRow[]>`
     UPDATE commerce.outbox_jobs AS j
        SET state = 'LEASED'::commerce."JobState", lease_until = ${leaseUntil}, lease_owner = ${input.owner},
            attempts = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
@@ -65,10 +82,14 @@ export async function claimDueJobs(input: {
         WHERE ((state IN ('READY', 'RETRY_DUE') AND due_at <= ${at})
            OR (state = 'LEASED' AND lease_until < ${at}))
           AND (${input.onlyJobId ?? null}::uuid IS NULL OR id = ${input.onlyJobId ?? null}::uuid)
+          AND (type::text = ANY(${deferredTypes}::text[])) = ${deferred}
         ORDER BY due_at
-        LIMIT ${input.batchSize}
+        LIMIT ${limit}
         FOR UPDATE SKIP LOCKED)
     RETURNING j.id, j.type, j.entity_id, j.payload, j.attempts, j.unique_intent_key`;
+  const live = input.batchSize > 0 ? await claim(false, input.batchSize) : [];
+  const room = Math.min(input.batchSize - live.length, input.deferredLimit ?? deferredClaimLimit(input.batchSize));
+  const rows = room > 0 ? [...live, ...(await claim(true, room))] : live;
   return rows.map((r) => ({
     id: r.id,
     type: r.type,

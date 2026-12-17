@@ -1,5 +1,6 @@
 import { cookies, headers } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import brandIcon from "@/design/brand/BeautyBox_Platform_Hub_Icon.svg";
 import { ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -9,8 +10,9 @@ import { VendorSignOutButton } from "@/components/vendor/VendorShellClient";
 import styles from "@/components/vendor/Vendor.module.css";
 import { currentSettings } from "@/modules/settings/settings";
 import { publishedAgreement } from "@/modules/vendors/agreement";
-import { resolveVendor } from "@/modules/vendors/identity";
+import { resolveVendor, vendorGoogleSignInEnabled } from "@/modules/vendors/identity";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
+import { clientAddressFrom } from "@/server/http/client-address";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
 
 export const dynamic = "force-dynamic";
@@ -26,18 +28,25 @@ export default async function SellPage() {
         {
           allowDraft: true,
           allowPending: true,
-          ip: requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() || "local",
+          ip: clientAddressFrom(requestHeaders),
           userAgent: requestHeaders.get("user-agent") ?? "",
         },
       ))(),
   ]);
 
+  // A seller signs in the way they signed up (DR-162); the sign-in page says which way.
+  if (auth.kind === "USE_PASSWORD") redirect("/vendor/sign-in?error=use-password");
+  if (auth.kind === "USE_GOOGLE") redirect("/vendor/sign-in?error=use-google");
+  const googleEnabled = vendorGoogleSignInEnabled();
+
   let body: React.ReactNode;
   if (auth.kind === "OK") {
-    const shop = await getVendorOnboarding(auth.vendor);
+    const shop = await getVendorOnboarding(auth.vendor, true);
     body =
       shop.status === "DRAFT" || shop.status === "REJECTED" || shop.status === "PENDING_APPROVAL" ? (
         <SellWizard
+          // A different account signed in on this tab gets a new screen, never the old one's state.
+          key={auth.vendor.sellerId}
           initial={shop}
           sellerId={auth.vendor.sellerId}
           agreementVersion={AGREEMENT_VERSION}
@@ -77,7 +86,7 @@ export default async function SellPage() {
   } else if (settings.vendorSignupEnabled) {
     body = (
       <div className={styles.stack}>
-        <SellSignup />
+        <SellSignup googleEnabled={googleEnabled} />
       </div>
     );
   } else {

@@ -1,50 +1,35 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { signOutSeller } from "@/lib/vendor-alerts";
 import { vendorAuthClient } from "@/lib/supabase-browser";
-import styles from "./Vendor.module.css";
-
-export function VendorNav({ items }: { items: { href: string; label: string }[] }) {
-  const pathname = usePathname();
-  const isCurrent = (href: string) => (href === "/vendor" ? pathname === "/vendor" : pathname === href || pathname.startsWith(`${href}/`));
-  return (
-    <nav className={styles.nav} aria-label="Seller">
-      <ul className={styles.navList}>
-        {items.map((item) => (
-          <li key={item.href}>
-            <Link href={item.href} className={styles.navLink} aria-current={isCurrent(item.href) ? "page" : undefined}>
-              {item.label}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
-  );
-}
 
 export function VendorSignOutButton() {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
-    <Button
-      variant="quiet"
-      busy={busy}
-      onClick={async () => {
-        setBusy(true);
-        try {
-          await vendorAuthClient().auth.signOut();
-        } catch {
-          // Nothing to end if sign-in was never configured here; still leave the workspace.
-        } finally {
-          router.replace("/vendor/sign-in");
-          router.refresh();
-        }
-      }}
-    >
-      Sign out
-    </Button>
+    <>
+      <Button
+        variant="quiet"
+        busy={busy}
+        onClick={async () => {
+          setBusy(true);
+          setFailed(false);
+          if (await signOutSeller(() => vendorAuthClient().auth, "global")) {
+            router.replace("/vendor/sign-in");
+            router.refresh();
+          } else {
+            setBusy(false);
+            setFailed(true);
+          }
+        }}
+      >
+        {failed ? "Try signing out again" : "Sign out"}
+      </Button>
+      {failed ? <p role="alert">We could not sign you out. Check your connection and try again.</p> : null}
+    </>
   );
 }

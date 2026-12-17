@@ -1,16 +1,28 @@
 import "server-only";
+import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { resolveVendor, type VendorAccessOptions } from "@/modules/vendors/identity";
+import { clientAddressFrom } from "@/server/http/client-address";
 
 export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allowDraft" | "allowPending"> = {}) {
   const requestHeaders = await headers();
   const state = await resolveVendor({ headers: requestHeaders, cookies: await cookies() }, {
     ...options,
-    ip: requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() || "local",
+    ip: clientAddressFrom(requestHeaders),
     userAgent: requestHeaders.get("user-agent") ?? "",
   });
   if (state.kind === "SIGNED_OUT") redirect("/vendor/sign-in");
   if (state.kind === "MFA_REQUIRED") redirect("/vendor/mfa");
+  // A seller signs in the way they signed up (DR-162); the sign-in page says which way.
+  if (state.kind === "USE_PASSWORD") redirect("/vendor/sign-in?error=use-password");
+  if (state.kind === "USE_GOOGLE") redirect("/vendor/sign-in?error=use-google");
   return state;
 }
+
+/**
+ * The seller workspace's access check (draft and in-review shops included), resolved once per request.
+ * Layouts render in parallel with pages, so the workspace layout, the tab or focused layout and the
+ * page each call this; they share one answer, and each still refuses to render without it.
+ */
+export const vendorWorkspaceAccess = cache(() => vendorPageAccess({ allowDraft: true, allowPending: true }));

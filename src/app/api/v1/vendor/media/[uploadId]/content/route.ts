@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 import { z } from "zod";
 import { MAX_UPLOAD_BYTES, receiveVendorBrandingContent } from "@/modules/media/uploads";
 import { notFound } from "@/modules/shared/errors";
@@ -13,7 +14,8 @@ export const dynamic = "force-dynamic";
 export const PUT = withApi<{ uploadId: string }>(async (request: NextRequest, { uploadId }, ctx) => {
   assertSameOrigin(request);
   if (!z.uuid().safeParse(uploadId).success) throw notFound();
-  const vendor = await vendorFrom(request, ctx.requestId, { allowDraft: true });
+  const vendor = await vendorFrom(request, { allowDraft: true });
+  assertExpectedSeller(vendor, request.nextUrl.searchParams.get("expectedSellerId"));
   const bytes = await boundedBody(request, MAX_UPLOAD_BYTES, "Images must be 10 MB or smaller.");
   await receiveVendorBrandingContent(vendor, uploadId, request.headers.get("content-type"), bytes);
   return jsonResponse({ uploadId, received: true }, { requestId: ctx.requestId });

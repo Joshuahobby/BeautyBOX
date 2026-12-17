@@ -3,6 +3,8 @@
 // cases that went wrong (a TIN that could not be saved, server messages that never reached their
 // field) are covered by tests.
 
+import { dispatchCoordinate } from "./dispatch-coordinate";
+import { missingLabel } from "@/components/vendor/labels";
 import { choiceOf, customForm, hoursFromForm, type CustomHoursForm, type HoursChoice, type WeeklyHours, DAYS } from "./weekly-hours";
 
 export type Entity = "REGISTERED_BUSINESS" | "INDIVIDUAL";
@@ -73,9 +75,13 @@ export function shopStepBody(input: ShopStepInput, editing: EditingFlags, saved:
   return body;
 }
 
-/** The web link suggested from the shop name. Accents are dropped ("Élise" gives "elise"). */
+// Letters that have no accent to drop: written out the way French and German spell them without it.
+const SPELLED_OUT: Record<string, string> = { œ: "oe", Œ: "OE", æ: "ae", Æ: "AE", ß: "ss", ẞ: "SS" };
+
+/** The web link suggested from the shop name. Accents are dropped ("Élise" gives "elise", "Cœur" gives "coeur"). */
 export function slugFrom(name: string): string {
   return name
+    .replace(/[œŒæÆßẞ]/g, (letter) => SPELLED_OUT[letter]!)
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()
@@ -143,7 +149,7 @@ export function dispatchStepBody(input: DispatchStepInput, editingPayout: boolea
     onboardingStep: 4,
     // dispatchStepErrors has already refused an unfinished choice of hours.
     dispatch: {
-      label: input.label.trim(), addressText: input.addressText.trim(), lat: Number(input.lat), lng: Number(input.lng),
+      label: input.label.trim(), addressText: input.addressText.trim(), lat: dispatchCoordinate(Number(input.lat)), lng: dispatchCoordinate(Number(input.lng)),
       ...(week.ok ? { hours: week.hours } : {}),
     },
   };
@@ -209,8 +215,10 @@ export type SavedShopFields = {
   entityType: Entity | null;
   contactPhoneMasked: string | null;
   businessTinMasked: string | null;
+  phoneRevision?: string | null;
+  tinRevision?: string | null;
   dispatch: { label: string; addressText: string; lat: number; lng: number; hours: WeeklyHours | null } | null;
-  payout: { method: PayoutMethod; accountHolderName: string } | null;
+  payout: { method: PayoutMethod; accountHolderName: string; version?: number } | null;
   documents: readonly { docType: string }[];
   kycHolderName: string | null;
 };
@@ -363,31 +371,21 @@ const REPAIR: Record<string, { step: 1 | 2 | 3; targetId: (idType: string) => st
   payout: { step: 3, targetId: () => "sell-method" },
 };
 
-const REPAIR_LABEL: Record<string, string> = {
-  slug: "Shop web link",
-  neighborhood: "Area of Kigali",
-  entityType: "Type of seller",
-  contactPhone: "Contact phone number",
-  businessTin: "Business TIN",
-  kycHolderName: "Name on your document",
-  "documents.RDB_CERTIFICATE": "Business registration certificate",
-  "documents.TIN_CERTIFICATE": "Tax (TIN) certificate",
-  "documents.IDENTITY": "National ID or passport",
-  dispatch: "Dispatch location",
-  dispatchHours: "Opening hours",
-  payout: "Payout details",
-};
-
 export type RepairAction = { key: string; label: string; step: 1 | 2 | 3; targetId: string };
 
 /** The button that fixes one missing item, or null when the item is fixed on step 4 itself (the agreement). */
 export function repairFor(key: string, idType: string): RepairAction | null {
   const target = REPAIR[key];
   if (!target) return null;
-  return { key, label: REPAIR_LABEL[key] ?? "A required detail", step: target.step, targetId: target.targetId(idType) };
+  // One list of names for a missing item, the same as the checklist above the Fix buttons.
+  return { key, label: missingLabel(key), step: target.step, targetId: target.targetId(idType) };
 }
 
-export type SubmitProblem = { kind: "generic" | "coverage" | "conflict" | "repair"; text: string; repairs: RepairAction[] };
+/** `recheck`: the fresh look at the application did not answer, so the seller is offered to look again. */
+export type SubmitProblem = { kind: "generic" | "coverage" | "conflict" | "repair"; text: string; repairs: RepairAction[]; recheck?: boolean };
+
+/** Said when the server's missing items are all in place by the time the application was looked at again. */
+export const SUBMIT_CHECK_AGAIN = "Complete the security check again, then choose Send application.";
 
 export type SubmitFailure = { status: number; code: string | null; message: string; fieldErrors: readonly { field: string; message: string }[] };
 
@@ -396,17 +394,23 @@ export type SubmitFailure = { status: number; code: string | null; message: stri
  * it. Missing items named by the server become repair actions at once, whether or not looking at
  * the saved application again worked; if it did not, those items stay listed (unverifiedGaps)
  * rather than being hidden by an older "everything is in place" checklist.
+ *
+ * When the fresh look worked, `currentGaps` is its checklist: only the items still on it keep a
+ * repair action, because only those have a Fix button on the page. If none is left, the seller is
+ * told to send again.
  */
-export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: string; refreshed: boolean }): {
+export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: string; refreshed: boolean; currentGaps?: readonly string[] }): {
   problem: SubmitProblem;
   unverifiedGaps: string[];
 } {
-  const { failure, idType, refreshed } = input;
-  const repairs: RepairAction[] = [];
+  const { failure, idType, refreshed, currentGaps } = input;
+  const named: RepairAction[] = [];
   for (const item of failure.fieldErrors) {
     const repair = repairFor(item.field, idType);
-    if (repair && !repairs.some((existing) => existing.key === repair.key)) repairs.push(repair);
+    if (repair && !named.some((existing) => existing.key === repair.key)) named.push(repair);
   }
+  const repairs = refreshed && currentGaps ? named.filter((repair) => currentGaps.includes(repair.key)) : named;
+  const recheck = refreshed ? {} : { recheck: true };
   // Nothing the seller does can change this, so no "try again" follows it.
   if (failure.code === "PUBLICATION_BLOCKED") return { problem: { kind: "generic", text: failure.message, repairs: [] }, unverifiedGaps: [] };
   if (failure.code === "OUTSIDE_COVERAGE") {
@@ -418,12 +422,16 @@ export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: 
   if (failure.code === "VALIDATION_ERROR" && repairs.length > 0) {
     // The Send button is off until these are fixed, so the words never ask for it.
     return {
-      problem: { kind: "repair", text: "Your application is missing some details. Use the Fix buttons in the list above to add them.", repairs },
+      problem: { kind: "repair", text: "Your application is missing some details. Use the Fix buttons in the list above to add them.", repairs, ...recheck },
       unverifiedGaps: refreshed ? [] : repairs.map((item) => item.key),
     };
   }
+  if (failure.code === "VALIDATION_ERROR" && named.length > 0) {
+    // Everything the server named was in place by the time we looked again.
+    return { problem: { kind: "generic", text: SUBMIT_CHECK_AGAIN, repairs: [] }, unverifiedGaps: [] };
+  }
   return {
-    problem: { kind: "generic", text: `${failure.message} Complete the security check again, then choose Send application.`, repairs: [] },
+    problem: { kind: "generic", text: `${failure.message} ${SUBMIT_CHECK_AGAIN}`, repairs: [], ...recheck },
     unverifiedGaps: [],
   };
 }
@@ -431,4 +439,218 @@ export function resolveSubmitRejection(input: { failure: SubmitFailure; idType: 
 /** The saved checklist plus anything the server named that could not be confirmed, each once. */
 export function effectiveGaps(saved: readonly string[], unverified: readonly string[]): string[] {
   return [...saved, ...unverified.filter((key) => !saved.includes(key))];
+}
+
+// ---- Step 4 after a reload: a code that is still open ---------------------------------------------
+
+const KIGALI_TIME = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Africa/Kigali" });
+
+/** Step 4 after a reload or an evicted tab: a code is still open, so the seller does not ask for another. */
+export function openCodeNotice(email: string | null, expiresAt: string): string {
+  return `A code was already sent to ${email ?? "your email"}. It works until ${KIGALI_TIME.format(new Date(expiresAt))} (Kigali time). Accept the seller agreement and complete the security check, then choose Send application to use it.`;
+}
+
+// ---- Autosave of the unfinished application ----------------------------------------------------------
+//
+// While the seller types, steps 1 to 3 are saved to the server after each pause (useDebouncedSave).
+// Only details the server keeps as they are typed are sent: the shop details and the name on the ID,
+// each on its own once it passes the server's own check, and the dispatch place only as a whole
+// (place, pin and hours together). The phone number, TIN and payout details are never sent by
+// autosave: they are saved, encrypted, when the seller chooses Save and continue. The status line
+// never says "Saved" for a detail that was not sent.
+
+/** What autosave reads from the form. The phone, TIN and payout fields are read only to say they are not saved yet. */
+export type AutosaveForm = Pick<
+  OnboardingFormValues,
+  | "shopName" | "slug" | "bio" | "neighborhood" | "entityType" | "kycHolderName"
+  | "label" | "addressText" | "lat" | "lng" | "hoursChoice" | "customHours"
+  | "phone" | "tin" | "payoutMethod" | "destination" | "accountHolderName"
+>;
+
+/** The part of the form that autosave may send: what the saver watches for changes. No private detail is in it. */
+export function autosaveSource(form: AutosaveForm) {
+  return {
+    shopName: form.shopName, slug: form.slug, bio: form.bio, neighborhood: form.neighborhood, entityType: form.entityType,
+    kycHolderName: form.kycHolderName,
+    label: form.label, addressText: form.addressText, lat: form.lat, lng: form.lng, hoursChoice: form.hoursChoice, customHours: form.customHours,
+  };
+}
+
+/** Values the server refused, by group, so the same value is not sent again until it changes. */
+export type RejectedValues = Record<string, string>;
+
+const AUTOSAVE_LABEL = {
+  shopName: "Shop name",
+  slug: "Shop web link",
+  bio: "About your shop",
+  neighborhood: "Area of Kigali",
+  entityType: "Type of seller",
+  phone: "Contact phone",
+  tin: "Business TIN",
+  kycHolderName: "Name on your ID or certificate",
+  dispatch: "Dispatch location and opening hours",
+  payout: "Payout details",
+} as const;
+
+/**
+ * The partial update to send now (null when there is nothing), and the names of the changed details
+ * that are not sent: not valid yet, refused by the server, or private.
+ */
+export function autosavePlan(
+  form: AutosaveForm,
+  saved: SavedShopFields,
+  options: { rejected: RejectedValues; editing: EditingFlags; inFlight?: Record<string, unknown>; blocked?: readonly string[] },
+): { body: Record<string, unknown> | null; unsaved: string[] } {
+  const body: Record<string, unknown> = {};
+  const unsaved: string[] = [];
+  const offer = (key: keyof typeof AUTOSAVE_LABEL, valid: boolean, value: unknown) => {
+    if (valid && !options.blocked?.includes(key) && options.rejected[key] !== JSON.stringify(value)) body[key] = value;
+    else unsaved.push(AUTOSAVE_LABEL[key]);
+  };
+
+  // A final save must work both before and after the previous request commits,
+  // including when the seller changed a field back to its acknowledged value.
+  const sending = options.inFlight ?? {};
+  const name = form.shopName.trim();
+  if ("shopName" in sending || name !== saved.shopName) offer("shopName", name.length >= 2 && name.length <= 80, name);
+  if ("slug" in sending || form.slug !== (saved.slug ?? "")) offer("slug", slugIsValid(form.slug), form.slug);
+  const bio = form.bio.trim() || null;
+  if ("bio" in sending || bio !== (saved.bio ?? null)) offer("bio", (bio ?? "").length <= 600, bio);
+  if ("neighborhood" in sending || form.neighborhood !== (saved.neighborhood ?? "")) offer("neighborhood", form.neighborhood.trim().length >= 2 && form.neighborhood.length <= 80, form.neighborhood);
+  if ("entityType" in sending || form.entityType !== (saved.entityType ?? "")) offer("entityType", form.entityType !== "", form.entityType);
+  if (options.editing.phone && form.phone.trim()) unsaved.push(AUTOSAVE_LABEL.phone);
+  if (form.entityType === "REGISTERED_BUSINESS" && options.editing.tin && form.tin.trim()) unsaved.push(AUTOSAVE_LABEL.tin);
+
+  const holder = form.kycHolderName.trim();
+  if ("kycHolderName" in sending || holder !== (saved.kycHolderName ?? "")) offer("kycHolderName", holder.length >= 2 && holder.length <= 100, holder);
+
+  // The dispatch place goes as one whole: a pin without its hours, or hours without a place, is never sent.
+  const start = hydrateOnboardingForm(saved);
+  const place = (values: Pick<AutosaveForm, "label" | "addressText" | "lat" | "lng" | "hoursChoice" | "customHours">) =>
+    JSON.stringify([values.label, values.addressText, values.lat, values.lng, values.hoursChoice, values.hoursChoice === "CUSTOM" ? values.customHours : null]);
+  if ("dispatch" in sending || place(form) !== place(start)) {
+    const input = { ...form, method: form.payoutMethod, destination: "", holder: "" };
+    const complete = Object.keys(dispatchStepErrors(input, false)).length === 0 && form.label.trim().length <= 80 && form.addressText.trim().length <= 240;
+    const candidate = complete ? (dispatchStepBody(input, false).dispatch as Record<string, unknown>) : null;
+    const savedPlace = saved.dispatch
+      ? JSON.stringify({ label: saved.dispatch.label, addressText: saved.dispatch.addressText, lat: saved.dispatch.lat, lng: saved.dispatch.lng, hours: saved.dispatch.hours })
+      : null;
+    if (!candidate) unsaved.push(AUTOSAVE_LABEL.dispatch);
+    else if ("dispatch" in sending || JSON.stringify(candidate) !== savedPlace) offer("dispatch", true, candidate);
+  }
+
+  if (options.editing.payout) {
+    const changed =
+      form.destination.trim() !== "" ||
+      form.accountHolderName.trim() !== (saved.payout?.accountHolderName ?? "") ||
+      form.payoutMethod !== (saved.payout?.method ?? "MTN_MOMO_RWA");
+    if (changed) unsaved.push(AUTOSAVE_LABEL.payout);
+  }
+
+  return { body: Object.keys(body).length ? body : null, unsaved };
+}
+
+/** The groups the server named in a refusal, with the value that was refused. */
+export function rejectedFromFieldErrors(fieldErrors: readonly { field: string; message?: string }[], body: Record<string, unknown>): RejectedValues {
+  const found: RejectedValues = {};
+  for (const item of fieldErrors) {
+    const group = item.field.split(".")[0]!;
+    if (group in body) found[group] = JSON.stringify(body[group]);
+  }
+  return found;
+}
+
+const listOf = (names: readonly string[]) =>
+  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** The words of the status line under the step heading. Empty while nothing has been tried since the last change. */
+/** Shown after the server said there were too many saves while typing; Save and continue has its own allowance. */
+export const AUTOSAVE_PAUSED = "Saving as you type is paused for a minute. Save and continue still works.";
+
+export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline" | "error" | "paused", unsaved: readonly string[]): string {
+  if (state === "saving") return "Saving…";
+  if (state === "paused") return AUTOSAVE_PAUSED;
+  if (state === "offline") return "Not saved — you are offline";
+  if (state === "error") return "Not saved. Choose Save and continue to try again.";
+  if (state === "idle") return "";
+  if (unsaved.length === 0) return "Saved";
+  return `Saved, except ${listOf(unsaved)}. Choose Save and continue to save ${unsaved.length === 1 ? "it" : "them"}.`;
+}
+
+// Each choice restores a whole value as it would be sent. A dispatch pin and its address
+// or a payout destination and its method must never come from different snapshots.
+const GROUPS = {
+  shopName: ["shopName"],
+  slug: ["slug", "slugTouched"],
+  bio: ["bio"],
+  neighborhood: ["neighborhood"],
+  entityType: ["entityType"],
+  phone: ["phone", "editPhone"],
+  tin: ["tin", "editTin"],
+  kycHolderName: ["kycHolderName"],
+  dispatch: ["label", "addressText", "lat", "lng", "hoursChoice", "customHours"],
+  payout: ["destination", "accountHolderName", "payoutMethod", "editPayout"],
+} as const satisfies Record<keyof typeof AUTOSAVE_LABEL, readonly (keyof OnboardingFormValues)[]>;
+
+type Group = keyof typeof GROUPS;
+
+function fieldConflict(group: Group) {
+  const property = group === "phone" ? "contactPhone" : group === "tin" ? "businessTin" : group;
+  const input = group === "dispatch" ? "label" : group === "payout" ? "destination" : property;
+  return { group, property, inputId: "sell-" + input, label: AUTOSAVE_LABEL[group] };
+}
+export type DraftConflict = ReturnType<typeof fieldConflict>;
+
+function copyGroup(target: OnboardingFormValues, source: OnboardingFormValues, group: Group) {
+  for (const key of GROUPS[group]) Object.assign(target, { [key]: source[key] });
+}
+
+export function restoreSavedGroup(values: OnboardingFormValues, saved: SavedShopFields, group: Group) {
+  const next = { ...values };
+  copyGroup(next, hydrateOnboardingForm(saved), group);
+  return next;
+}
+
+function comparable(values: OnboardingFormValues, group: Group) {
+  return JSON.stringify(GROUPS[group].map(key => {
+    if (key === "slugTouched" || key === "editPhone" || key === "editTin" || key === "editPayout") return null;
+    if (key === "customHours" && values.hoursChoice !== "CUSTOM") return null;
+    if (key === "lat" || key === "lng") {
+      const n = Number(values[key]);
+      if (values[key].trim() && Number.isFinite(n)) return dispatchCoordinate(n);
+    }
+    const value = values[key];
+    return typeof value === "string" ? value.trim() : value;
+  }));
+}
+
+/** Compare both edits to the same base, even after the seller has moved to another field. */
+export function mergeConflictReload(
+  fresh: SavedShopFields,
+  current: OnboardingFormValues,
+  previous: SavedShopFields,
+  unresolved: readonly DraftConflict[] = [],
+) {
+  const base = hydrateOnboardingForm(previous);
+  const server = hydrateOnboardingForm(fresh);
+  const values = { ...server, idType: current.idType };
+  const conflicts: DraftConflict[] = [];
+  for (const group of Object.keys(GROUPS) as Group[]) {
+    const local = comparable(current, group);
+    const before = comparable(base, group);
+    const saved = comparable(server, group);
+    const changed = group === "phone" ? previous.phoneRevision !== fresh.phoneRevision || previous.contactPhoneMasked !== fresh.contactPhoneMasked
+      : group === "tin" ? previous.tinRevision !== fresh.tinRevision || previous.businessTinMasked !== fresh.businessTinMasked
+      : group === "payout" ? JSON.stringify(previous.payout) !== JSON.stringify(fresh.payout)
+      : before !== saved;
+    if (local === before && changed) continue;
+    copyGroup(values, current, group);
+    if (local === before) continue;
+    if (group === "slug") values.slugTouched = true;
+    if (group === "phone") values.editPhone = true;
+    if (group === "tin") values.editTin = true;
+    if (group === "payout") values.editPayout = true;
+    if (local !== saved && (changed || unresolved.some(item => item.group === group))) conflicts.push(fieldConflict(group));
+  }
+  return { values, conflicts };
 }

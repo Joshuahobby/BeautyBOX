@@ -783,6 +783,10 @@ describe("HTTP routes", () => {
       expect((await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body: { ...body, ...extra } })).status).toBe(422);
     }
     expect((await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: null })).status).toBe(400);
+    const path = "/vendor/onboarding/submit";
+    expect.soft(await call(submitRoute.POST, "POST", path, { body })).toMatchObject({ status: 401, body: { reason: "SESSION_ENDED" } });
+    expect.soft(await call(submitRoute.POST, "POST", path, { vendor: aal2, body: { ...body, otp: otp === "123456" ? "654321" : "123456" } }))
+      .toMatchObject({ status: 401, body: { reason: "PROOF_REJECTED" } });
     const submitKey = `submit-${randomUUID()}`;
     turnstile.verify.mockClear();
     const submitted = await call(submitRoute.POST, "POST", "/vendor/onboarding/submit", { vendor: aal2, body, key: submitKey });
@@ -967,6 +971,17 @@ describe("finding the code that is already on its way (GET /vendor/step-up/activ
   const path = "/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT";
   const ask = (vendor: string | undefined, url = path) => call(activeStepUpRoute.GET, "GET", url, { vendor });
   const as = (authUserId: string) => `${authUserId}:aal1`;
+
+  it("rejects both step-up calls for a different seller before creating or sending a code", async () => {
+    const vendor = as((await readyVendor()).authUserId);
+    const expectedSellerId = randomUUID();
+    const before = await db().stepUpChallenge.count();
+    const issue = await call(stepUpRoute.POST, "POST", "/vendor/step-up", { vendor, body: { action: "VENDOR_ONBOARDING_SUBMIT", expectedSellerId } });
+    expect.soft(issue).toMatchObject({ status: 409, body: { code: "ACCOUNT_CHANGED" } });
+    expect.soft(await ask(vendor, path + "&expectedSellerId=" + expectedSellerId)).toMatchObject({ status: 409, body: { code: "ACCOUNT_CHANGED" } });
+    expect(await db().stepUpChallenge.count()).toBe(before);
+    expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_STEP_UP_OTP" } })).toBe(0);
+  });
 
   it("names the open challenge of this application and never the code", async () => {
     const vendor = await readyVendor();

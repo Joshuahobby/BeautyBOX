@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { publicMediaBase } from "@/modules/catalog/media";
+import { VENDOR_WORKER_PATH } from "@/pwa/vendor-policy";
 import { isDocumentRequest, isMissingShopItem } from "@/server/missing-page";
 import {
   accessCookieValue,
@@ -100,7 +101,10 @@ export async function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const dev = process.env.NODE_ENV === "development";
   const https = request.nextUrl.protocol === "https:";
-  const turnstileSurface = /^\/(sell|vendor)(?:\/|$)/.test(request.nextUrl.pathname);
+  // The seller app's service worker is a static script like /shop-worker.js: no session refresh,
+  // no Turnstile and no private no-store (next.config.ts gives it its worker headers).
+  const vendorWorker = request.nextUrl.pathname === VENDOR_WORKER_PATH;
+  const turnstileSurface = !vendorWorker && /^\/(sell|vendor)(?:\/|$)/.test(request.nextUrl.pathname);
   const authSurface = request.nextUrl.pathname.startsWith("/staff") || turnstileSurface;
   const turnstile = turnstileSurface ? " https://challenges.cloudflare.com" : "";
   const supabase = supabaseOrigin();
