@@ -183,7 +183,8 @@ export function turnstileAdapter(): TurnstileVerifier {
   if (env.TURNSTILE_PROVIDER === "cloudflare") {
     return new CloudflareTurnstileVerifier(env.TURNSTILE_SECRET_KEY!, env.APP_ORIGIN);
   }
-  if (env.APP_ENV === "production") {
+  // "disabled" (a hosted shop without Turnstile keys) refuses every check; so does production in any case.
+  if (env.TURNSTILE_PROVIDER === "disabled" || env.APP_ENV === "production") {
     throw new DomainError("PROVIDER_UNAVAILABLE", "Turnstile verification is unavailable.");
   }
   return new FakeTurnstileVerifier();

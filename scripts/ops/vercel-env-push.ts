@@ -54,6 +54,8 @@ const APP_SETTINGS = [
   "PDF_FLATTENER_SECRET",
   "SUPABASE_KYC_QUARANTINE_BUCKET",
   "SUPABASE_KYC_REVIEWED_BUCKET",
+  // Phase 2 M2b seller Google sign-in switch (DR-162): a plain on/off setting, not a secret.
+  "VENDOR_GOOGLE_SIGN_IN",
   "SITE_GATE",
   "SITE_ACCESS_CODE_HASH",
   "HOLDING_HOSTS",

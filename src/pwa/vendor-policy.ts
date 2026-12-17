@@ -17,16 +17,24 @@ export function inVendorScope(pathname: string): boolean {
   return pathname === VENDOR_SCOPE || pathname.startsWith(VENDOR_SCOPE + "/");
 }
 
+/**
+ * Sign-in routes (the Google callback at /vendor/auth/callback) are never handled by the worker, not
+ * even passed through: their answers carry session cookies and must reach the browser untouched.
+ */
+export const VENDOR_AUTH_PREFIX = "/vendor/auth";
+const isAuthRoute = (pathname: string) => pathname === VENDOR_AUTH_PREFIX || pathname.startsWith(VENDOR_AUTH_PREFIX + "/");
+
 const SHELL_FILE = /^\/pwa\/vendor-offline-[0-9a-f]{16}\.(?:js|css)$/;
 
 /**
  * SHELL_ASSET: a hashed offline screen file (served from the worker's cache).
  * NAVIGATION: a document load inside /vendor (network only; the offline screen when there is no network).
- * NEVER_CACHE: everything else, including every /api/** answer, RSC payload and /media/** photo.
+ * NEVER_CACHE: everything else, including every /api/** answer, RSC payload, /media/** photo and the
+ * /vendor/auth/** sign-in routes.
  */
 export function vendorRequestKind(url: URL, headers: Headers, mode: RequestMode): VendorRequestKind {
   const rsc = headers.has("rsc") || headers.has("next-router-state-tree") || headers.has("next-router-prefetch") || url.searchParams.has("_rsc");
-  if (rsc || url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return "NEVER_CACHE";
+  if (rsc || url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/") || isAuthRoute(url.pathname)) return "NEVER_CACHE";
   if (mode === "navigate") return inVendorScope(url.pathname) ? "NAVIGATION" : "NEVER_CACHE";
   if (!url.search && !url.hash && SHELL_FILE.test(url.pathname)) return "SHELL_ASSET";
   return "NEVER_CACHE";

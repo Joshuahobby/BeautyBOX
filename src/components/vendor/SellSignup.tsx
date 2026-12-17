@@ -7,13 +7,18 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError, newIdempotencyKey } from "@/lib/api-client";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 import { TurnstileWidget } from "./TurnstileWidget";
 import styles from "./Vendor.module.css";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** Step 0 of /sell: create the seller account. The shop details come after, in four steps. */
-export function SellSignup() {
+/**
+ * Step 0 of /sell: create the seller account. The shop details come after, in four steps.
+ * With Google sign-in switched on (DR-162), the account can be created through Google instead; it then
+ * always signs in with Google.
+ */
+export function SellSignup({ googleEnabled = false }: { googleEnabled?: boolean }) {
   const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -86,6 +91,7 @@ export function SellSignup() {
   return (
     <form className={styles.stack} onSubmit={submit} noValidate aria-label="Create your seller account">
       {message ? <Notice tone="danger" title={message} role="alert" /> : null}
+      {googleEnabled ? <GoogleSignInButton purpose="signup" /> : null}
       <TextField id="sell-name" label="Your name or shop name" autoComplete="organization" value={displayName} onChange={(e) => setDisplayName(e.target.value)} error={errors.displayName} />
       <TextField id="sell-email" label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} error={errors.email} />
       <TextField

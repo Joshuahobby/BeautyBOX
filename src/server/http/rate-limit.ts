@@ -9,6 +9,7 @@ import { DomainError } from "@/modules/shared/errors";
 
 export const LIMITS = {
   vendorSignup: { limit: 5, windowSeconds: 1800 },
+  vendorOAuth: { limit: 10, windowSeconds: 600 }, // seller Google sign-in intents per address (DR-162)
   vendorStepUpIssue: { limit: 5, windowSeconds: 1800 },
   vendorStepUpVerify: { limit: 15, windowSeconds: 3600 },
   vendorStepUpStatus: { limit: 60, windowSeconds: 600 }, // looking up a code that is already open

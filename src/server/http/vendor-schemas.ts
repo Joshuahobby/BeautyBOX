@@ -42,6 +42,13 @@ export const vendorSignupInput = z
     }
   });
 
+/** POST /vendor/oauth/intent: what the Google sign-in is for, and the security check's one-use token. */
+export const vendorOAuthIntentInput = z.strictObject({
+  purpose: z.enum(["signin", "signup"]),
+  turnstileToken: z.string().min(1).max(2048),
+});
+export type VendorOAuthIntentInput = z.infer<typeof vendorOAuthIntentInput>;
+
 const slug = z
   .string()
   .min(3)

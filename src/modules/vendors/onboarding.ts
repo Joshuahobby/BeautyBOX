@@ -64,24 +64,7 @@ export async function registerVendorAccount(
   const { authUserId } = await admin.createVendorUser({ email: input.email, password: input.password });
   let sellerId: string;
   try {
-    sellerId = await transaction(async (tx) => {
-      await assertVendorIdentityAvailable(tx, { authUserId, email: input.email });
-      const seller = await tx.seller.create({
-        data: {
-          name: input.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: input.email,
-          createdAt: now(), updatedAt: now(),
-          memberships: {
-            create: { authUserId, email: input.email, displayName: input.displayName, role: "OWNER", mfaState: "OPTIONAL" },
-          },
-        },
-        select: { id: true, memberships: { select: { id: true } } },
-      });
-      await audit(tx, {
-        actor: { type: "VENDOR", id: seller.memberships[0]!.id }, entityType: "seller", entityId: seller.id,
-        action: "VENDOR_SIGNUP", after: { status: "DRAFT", type: "THIRD_PARTY" }, requestId: meta.requestId,
-      });
-      return seller.id;
-    });
+    sellerId = await createDraftShop({ authUserId, email: input.email, displayName: input.displayName, signupMethod: "PASSWORD" }, meta);
   } catch (error) {
     // The shop was not saved: remove the provider user only when BOTH membership tables
     // cleanly confirm no account owns authUserId. Fail closed on lookup error.
@@ -108,6 +91,56 @@ export async function registerVendorAccount(
     await admin.sendSignupConfirmation(input.email).catch(() => logEvent("warn", "vendor_signup_confirmation_failed", {}));
   }
   return { authUserId, sellerId, emailConfirmationRequired };
+}
+
+/**
+ * The DRAFT shop and its owner membership, in one transaction after the authoritative staff and seller
+ * overlap check. `signupMethod` records how the owner signs in from now on (DR-162: never linked).
+ */
+async function createDraftShop(
+  owner: { authUserId: string; email: string; displayName: string; signupMethod: "PASSWORD" | "GOOGLE" },
+  meta: { requestId: string | null },
+): Promise<string> {
+  return transaction(async (tx) => {
+    await assertVendorIdentityAvailable(tx, { authUserId: owner.authUserId, email: owner.email });
+    const seller = await tx.seller.create({
+      data: {
+        name: owner.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: owner.email,
+        createdAt: now(), updatedAt: now(),
+        memberships: {
+          create: {
+            authUserId: owner.authUserId, email: owner.email, displayName: owner.displayName, role: "OWNER", mfaState: "OPTIONAL",
+            signupMethod: owner.signupMethod,
+          },
+        },
+      },
+      select: { id: true, memberships: { select: { id: true } } },
+    });
+    await audit(tx, {
+      actor: { type: "VENDOR", id: seller.memberships[0]!.id }, entityType: "seller", entityId: seller.id,
+      action: "VENDOR_SIGNUP",
+      after: { status: "DRAFT", type: "THIRD_PARTY", ...(owner.signupMethod === "GOOGLE" ? { signupMethod: "GOOGLE" } : {}) },
+      requestId: meta.requestId,
+    });
+    return seller.id;
+  });
+}
+
+/**
+ * Sign-up through Google (DR-162), called by the Google callback once the provider account exists and
+ * its Google e-mail is verified. Same rules as registerVendorAccount: applications must be open (checked
+ * again here, as they may have closed since the intent), no staff member or seller may hold the account
+ * or the e-mail, and the shop starts as a DRAFT. The security check ran when the intent was issued.
+ * Returns null when applications are closed. Never moves or reuses an existing membership.
+ */
+export async function registerGoogleVendorAccount(
+  owner: { authUserId: string; email: string; displayName: string },
+  meta: { requestId: string | null },
+): Promise<{ sellerId: string } | null> {
+  if (!(await currentSettings()).vendorSignupEnabled) return null;
+  await rateLimit("vendorSignup", "email:" + owner.email.toLowerCase());
+  const sellerId = await createDraftShop({ ...owner, signupMethod: "GOOGLE" }, meta);
+  return { sellerId };
 }
 
 // ---- Reading the application ------------------------------------------------------------------

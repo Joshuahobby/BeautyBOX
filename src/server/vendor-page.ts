@@ -13,6 +13,9 @@ export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allow
   });
   if (state.kind === "SIGNED_OUT") redirect("/vendor/sign-in");
   if (state.kind === "MFA_REQUIRED") redirect("/vendor/mfa");
+  // A seller signs in the way they signed up (DR-162); the sign-in page says which way.
+  if (state.kind === "USE_PASSWORD") redirect("/vendor/sign-in?error=use-password");
+  if (state.kind === "USE_GOOGLE") redirect("/vendor/sign-in?error=use-google");
   return state;
 }
 
