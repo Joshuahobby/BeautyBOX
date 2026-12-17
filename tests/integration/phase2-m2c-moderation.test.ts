@@ -84,8 +84,8 @@ async function submitProduct(vendor: Vendor, overrides: Record<string, unknown> 
   return { ...((await response.json()) as { productId: string; moderationState: string }), body, idem };
 }
 
-const vendorPatch = (vendor: Vendor, productId: string, body: unknown) =>
-  detail.PATCH(vendorRequest(vendor.session, "PATCH", `/api/v1/vendor/products/${productId}`, body), params({ productId }));
+const vendorPatch = (vendor: Vendor, productId: string, body: unknown, idem?: string) =>
+  detail.PATCH(vendorRequest(vendor.session, "PATCH", `/api/v1/vendor/products/${productId}`, body, idem), params({ productId }));
 const productRow = (id: string) => db().product.findUniqueOrThrow({ where: { id }, include: { media: true } });
 const decide = (productId: string, body: Record<string, unknown>, as: Role = "OPERATIONS", idem?: string) =>
   call(decisionRoute.POST, "POST", `/staff/moderation/${productId}/decision`, { as, body, params: { productId }, idem });
@@ -241,7 +241,7 @@ describe("trusted sellers", () => {
     expect(audits).toMatchObject([{ actorType: "SYSTEM", actorId: null, afterSummary: { moderationState: "APPROVED", decidedBy: "SYSTEM", reason: "TRUSTED_SELLER" } }]);
   });
 
-  it("a trusted seller's text edit on an approved product stays approved and live", async () => {
+  it("a trusted shop's edit to an approved product is auto-approved", async () => {
     await db().seller.update({ where: { id: seller.sellerId }, data: { trustedAutoPublish: true } });
     const { productId } = await submitProduct(seller);
     const before = await productRow(productId);
@@ -297,12 +297,44 @@ describe("resubmission after a rejection", () => {
     expect(await productRow(before.id)).toMatchObject({ moderationState: "PENDING_REVIEW" });
   });
 
-  it("a trusted seller's edit to a REJECTED product is approved by the system", async () => {
-    const before = await rejected();
+  it("a trusted shop's edit to a rejected product goes back to review, not auto-approved", async () => {
     await db().seller.update({ where: { id: seller.sellerId }, data: { trustedAutoPublish: true } });
-    const edit = await vendorPatch(seller, before.id, { expectedVersion: before.version, description: "Fixed." });
-    expect(await edit.json()).toEqual({ moderationState: "APPROVED", reReview: false });
-    expect(await productRow(before.id)).toMatchObject({ moderationState: "APPROVED", publishState: "PUBLISHED" });
+    const { productId } = await submitProduct(seller, { description: "Cures acne." });
+    const approved = await productRow(productId);
+    expect(approved).toMatchObject({ moderationState: "APPROVED", publishState: "PUBLISHED" });
+    expect((await decide(productId, { expectedVersion: approved.version, decision: "REJECT", checks: {}, note: "Remove the claim." })).status).toBe(200);
+    const before = await productRow(productId);
+    expect(before).toMatchObject({ moderationState: "REJECTED", publishState: "DRAFT" });
+
+    // A trivial price change cannot undo the rejection.
+    const variant = await db().variant.findFirstOrThrow({ where: { productId } });
+    const price = await vendorPatch(seller, productId, { expectedVersion: before.version, variants: [{ id: variant.id, priceRwf: Number(variant.priceRwf) + 1 }] });
+    expect(await price.json()).toEqual({ moderationState: "PENDING_REVIEW", reReview: true });
+    const after = await productRow(productId);
+    expect(after).toMatchObject({ description: "Cures acne.", moderationState: "PENDING_REVIEW", publishState: "DRAFT", moderationNote: null });
+    expect(after.moderationSubmittedAt!.getTime()).toBeGreaterThan(before.moderationSubmittedAt!.getTime());
+
+    // Nor can a text change while it waits for staff.
+    const text = await vendorPatch(seller, productId, { expectedVersion: after.version, description: "Fixed." });
+    expect(await text.json()).toEqual({ moderationState: "PENDING_REVIEW", reReview: false });
+    expect(await productRow(productId)).toMatchObject({ moderationState: "PENDING_REVIEW", publishState: "DRAFT" });
+    expect(await db().auditEvent.count({ where: { entityId: productId, action: "PRODUCT_MODERATION_AUTO_APPROVED" } })).toBe(1);
+  });
+
+  it("replays a trusted shop's text resubmission as pending even after staff approve it", async () => {
+    await db().seller.update({ where: { id: seller.sellerId }, data: { trustedAutoPublish: true } });
+    const before = await rejected();
+    const idem = randomUUID();
+    const edit = () => vendorPatch(seller, before.id, { expectedVersion: before.version, description: "Fixed." }, idem);
+    const pending = { moderationState: "PENDING_REVIEW", reReview: true };
+    expect(await (await edit()).json()).toEqual(pending);
+    const after = await productRow(before.id);
+    expect(after).toMatchObject({ moderationState: "PENDING_REVIEW", publishState: "DRAFT" });
+    expect(after.moderationSubmittedAt!.getTime()).toBeGreaterThan(before.moderationSubmittedAt!.getTime());
+
+    await approve(before.id);
+    expect(await (await edit()).json()).toEqual(pending);
+    expect(await productRow(before.id)).toMatchObject({ moderationState: "APPROVED", publishState: "PUBLISHED", moderationChecks: { decidedBy: "STAFF" } });
   });
 });
 

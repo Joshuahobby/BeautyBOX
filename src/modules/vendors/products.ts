@@ -191,20 +191,18 @@ export async function updateVendorProduct(
       if (variant.priceRwf !== BigInt(priceRwf)) prices.push({ id, priceRwf: BigInt(priceRwf) });
     }
     const changed = textFieldsChanged(before, text);
-    // Back to review: a text change to an approved product, or any change to a product BeautyBOX
-    // sent back (its resubmission). A Trusted shop's goes through the system approval instead. A
-    // paused (SUSPENDED) product was refused above and stays paused until staff act.
-    const toReview = (changed && before.moderationState === "APPROVED") ||
-      ((changed || prices.length > 0) && before.moderationState === "REJECTED");
-    const trusted = toReview && writer.trusted;
-    const reReview = toReview && !trusted;
-    const moderationState = trusted ? "APPROVED" : reReview ? "PENDING_REVIEW" : before.moderationState;
+    // Once staff send a product back, only staff can approve it again, even for a Trusted shop.
+    const approvedEdit = changed && before.moderationState === "APPROVED";
+    const resubmission = (changed || prices.length > 0) && before.moderationState === "REJECTED";
+    const autoApprove = approvedEdit && writer.trusted;
+    const reReview = resubmission || (approvedEdit && !writer.trusted);
+    const moderationState = reReview ? "PENDING_REVIEW" : before.moderationState;
     const updated = await tx.product.updateMany({
       where: { ...where, version: before.version, moderationState: before.moderationState, publishState: before.publishState },
       data: {
         ...text, version: { increment: 1 },
         ...(changed && { contentVersion: { increment: 1 }, contentReviewedAt: null, contentReviewedBy: null }),
-        ...(toReview && { moderationSubmittedAt: now() }),
+        ...((approvedEdit || resubmission) && { moderationSubmittedAt: now() }),
         ...(reReview && { publishState: "DRAFT", publishedAt: null, moderationState,
           moderationNote: null, moderatedAt: null, moderatedByStaffId: null, moderationChecks: Prisma.DbNull }),
       },
@@ -215,9 +213,9 @@ export async function updateVendorProduct(
         priceRwf, priceVersion: { increment: 1 }, version: { increment: 1 },
       } });
     }
-    if (trusted) await autoApproveTrusted(tx, productId, requestId);
+    if (autoApprove) await autoApproveTrusted(tx, productId, requestId);
     // An approved product's photos can be public even while it is a draft (productPhotoAccess).
-    else if (reReview && before.moderationState === "APPROVED") {
+    else if (approvedEdit) {
       await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_PRODUCT_EDIT");
     }
     await audit(tx, { actor: actor(ctx), entityType: "product", entityId: productId, action: "VENDOR_PRODUCT_UPDATED",
@@ -287,7 +285,7 @@ export async function vendorPhotoPreviews(ctx: VendorContext, uploadIds: string[
   });
 }
 
-/** True when an ADMIN marked this shop Trusted: its products are approved by the system. Server only. */
+/** True when an ADMIN marked this shop Trusted. Server only. */
 export async function vendorIsTrusted(ctx: VendorContext): Promise<boolean> {
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { trustedAutoPublish: true } });
   return seller.trustedAutoPublish;

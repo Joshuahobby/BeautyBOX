@@ -62,7 +62,7 @@ export default async function VendorProductPage({ params }: { params: Promise<{ 
         categories={categories}
         commissionBps={commissionBps}
         reReviewNotice={trusted ? null : PRODUCT_COPY.reReviewNotice(MODERATION_TYPICAL_WAIT)}
-        resubmitNotice={trusted ? PRODUCT_COPY.trustedResubmitNotice : PRODUCT_COPY.resubmitNotice(MODERATION_TYPICAL_WAIT)}
+        resubmitNotice={PRODUCT_COPY.resubmitNotice(MODERATION_TYPICAL_WAIT)}
       />
     </div>
   );

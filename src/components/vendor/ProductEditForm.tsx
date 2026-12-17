@@ -52,7 +52,7 @@ export function ProductEditForm({
   product: EditableProduct;
   categories: Category[];
   commissionBps: number;
-  /** Null for a Trusted shop: its edits are approved by the system (chosen on the server). */
+  /** For edits to approved products only. Trusted shops skip this warning. */
   reReviewNotice: string | null;
   /** Shown on a product BeautyBOX sent back: saving any change sends it again. */
   resubmitNotice: string;

@@ -216,9 +216,9 @@ async function syncAfterCommit(storageKeys: string[]) {
 }
 
 /**
- * A Trusted seller's submission, or resubmission, approved by the system in the seller's own
- * transaction. The caller has already changed and versioned the product, so the version is left
- * as it is: the seller's next edit still matches. Audited as a system decision.
+ * Only for a Trusted seller's new listing or edit to an approved product. Staff must review
+ * resubmissions after rejection. The caller already versioned the product in this transaction,
+ * so the system decision leaves the seller's version unchanged.
  */
 export async function autoApproveTrusted(tx: Tx, productId: string, requestId: string | null): Promise<void> {
   const [row] = await tx.$queryRaw<{ trusted: boolean }[]>`
