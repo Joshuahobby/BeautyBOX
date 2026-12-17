@@ -186,11 +186,11 @@ describe("submit, step-up, media and KYC schemas", () => {
     expect(vendorStepUpIssueInput.safeParse({ action: "VENDOR_ONBOARDING_SUBMIT", resourceId: randomUUID() }).success).toBe(false);
   });
 
-  it("restricts branding uploads to private shop images", () => {
-    const intent = { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: 1000 };
+  it.each(["SHOP_BRANDING", "PRODUCT_PHOTO"])("restricts %s uploads to vendor images", purpose => {
+    const intent = { purpose, mimeType: "image/png", sizeBytes: 1000 };
     expect(vendorMediaIntentInput.parse(intent)).toEqual(intent);
     for (const patch of [
-      { purpose: "PRODUCT_PHOTO" }, { purpose: "VENDOR_KYC" }, { mimeType: "image/svg+xml" }, { mimeType: "application/pdf" },
+      { purpose: "PRIVATE_EVIDENCE" }, { purpose: "VENDOR_KYC" }, { mimeType: "image/svg+xml" }, { mimeType: "application/pdf" },
       { sizeBytes: 0 }, { sizeBytes: 10_000_001 }, { sellerId: randomUUID() },
     ]) expect(vendorMediaIntentInput.safeParse({ ...intent, ...patch }).success).toBe(false);
     expect(vendorMediaFinalizeInput.safeParse({ alt: "Shop logo" }).success).toBe(true);

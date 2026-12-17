@@ -32,6 +32,7 @@ export class UploadFileError extends Error {
 export type PrepareOptions = {
   /** Identity and business documents may be PDFs; shop pictures may not. Default true. */
   allowPdf?: boolean;
+  maxEdge?: number;
 };
 
 const isImageType = (type: string): type is (typeof IMAGE_TYPES)[number] => (IMAGE_TYPES as readonly string[]).includes(type);
@@ -75,7 +76,7 @@ const jpegName = (name: string) => `${name.replace(/\.[^./\\]+$/, "") || "photo"
 
 /**
  * Returns the file to upload: a PDF as it is (PDFs are never decoded here), a picture within
- * 1600 pixels and 10 MB as it is, and any other picture scaled so its longest edge is 1600
+ * maxEdge pixels (default 1600) and 10 MB as it is, and any other picture scaled to fit that many
  * pixels and saved as a JPEG. The original is kept when the new copy would not be smaller, but only
  * if the original is also within the pixel limits the server enforces: a small file that is huge
  * in pixels would be refused there, so the scaled copy is used instead. Every edge must be at least
@@ -98,9 +99,10 @@ export async function prepareUploadFile(file: File, options: PrepareOptions = {}
   const { width, height, source } = await decode(file);
   if (!shortEdgeOk(width, height)) throw new UploadFileError(TOO_SMALL);
   const longest = Math.max(width, height);
-  if (longest <= MAX_EDGE && file.size <= MAX_UPLOAD_BYTES) return file;
+  const maxEdge = options.maxEdge ?? MAX_EDGE;
+  if (longest <= maxEdge && file.size <= MAX_UPLOAD_BYTES) return file;
 
-  const scale = longest > MAX_EDGE ? MAX_EDGE / longest : 1;
+  const scale = longest > maxEdge ? maxEdge / longest : 1;
   const scaledWidth = Math.max(1, Math.round(width * scale));
   const scaledHeight = Math.max(1, Math.round(height * scale));
   if (!shortEdgeOk(scaledWidth, scaledHeight)) {
@@ -116,7 +118,7 @@ export async function prepareUploadFile(file: File, options: PrepareOptions = {}
   context.drawImage(source, 0, 0, canvas.width, canvas.height);
   const blob = await encode(canvas);
 
-  if (blob.size >= file.size && file.size <= MAX_UPLOAD_BYTES && withinServerLimits(width, height)) return file;
+  if (options.maxEdge === undefined && blob.size >= file.size && file.size <= MAX_UPLOAD_BYTES && withinServerLimits(width, height)) return file;
   if (blob.size > MAX_UPLOAD_BYTES) throw new UploadFileError(TOO_LARGE);
   return new File([blob], jpegName(file.name), { type: "image/jpeg", lastModified: Date.now() });
 }

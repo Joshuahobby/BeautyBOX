@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { PRODUCT_PHOTO_MAX_EDGE } from "@/lib/vendor-product-form";
 import sharp, { type OutputInfo } from "sharp";
 import type { MediaUpload } from "@/generated/prisma/client";
 import { db, transaction } from "@/server/db";
@@ -145,6 +146,7 @@ async function finalizeOwnedUpload(
   if (upload.state !== "INTENT") return finalView(upload);
   const storage = mediaStorage();
   const storageKey = `${folder}/${upload.id}.webp`;
+  const edge = actor.type === "VENDOR" && folder === "products" ? PRODUCT_PHOTO_MAX_EDGE : DERIVATIVE_EDGE;
   if (upload.storageKey && upload.storageKey !== storageKey)
     throw new DomainError("ACTION_NOT_ALLOWED", "This upload already has a different storage key.");
   const finishStored = async (stored: Buffer): Promise<FinalizeResult> => {
@@ -153,7 +155,7 @@ async function finalizeOwnedUpload(
     let width: number; let height: number;
     try {
       const meta = await sharp(stored, { limitInputPixels: MAX_PIXELS, failOn: "error" }).metadata();
-      if (meta.format !== "webp" || !meta.width || !meta.height || meta.width > DERIVATIVE_EDGE || meta.height > DERIVATIVE_EDGE)
+      if (meta.format !== "webp" || !meta.width || !meta.height || meta.width > edge || meta.height > edge)
         throw new Error("Invalid stored derivative");
       width = meta.width; height = meta.height;
     } catch {
@@ -213,7 +215,7 @@ async function finalizeOwnedUpload(
     // rotate() applies EXIF orientation; metadata (EXIF/GPS/ICC comments) is not copied.
     derivative = await image
       .rotate()
-      .resize({ width: DERIVATIVE_EDGE, height: DERIVATIVE_EDGE, fit: "inside", withoutEnlargement: true })
+      .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
       .webp({ quality: 82 })
       .toBuffer({ resolveWithObject: true });
   } catch {
@@ -250,41 +252,50 @@ async function finalizeOwnedUpload(
  * development, and staff previews with any storage. Unattached finalized uploads
  * stay private. Attached photos follow the same policy as the public bucket.
  */
-export async function readProductMedia(key: string): Promise<{ bytes: Buffer; approved: boolean } | null> {
+export async function readProductMedia(key: string): Promise<{ bytes: Buffer; approved: boolean; ownerId: string | null } | null> {
   if (!/^products\/[0-9a-f-]{36}\.webp$/.test(key)) return null;
   const storage = mediaStorage();
   const access = await productPhotoAccess(key);
   if (access === "REJECTED") return null;
-  if (access === null) {
-    const upload = await db().mediaUpload.findUnique({ where: { storageKey: key } });
-    if (upload?.state !== "FINALIZED") return null;
+  let ownerId: string | null = null;
+  if (access !== "PUBLIC") {
+    const upload = await db().mediaUpload.findFirst({
+      where: { storageKey: key, state: "FINALIZED", purpose: "PRODUCT_PHOTO" }, select: { sellerId: true },
+    });
+    if (!upload && access === null) return null;
+    ownerId = upload?.sellerId ?? null;
   }
   const bytes = await storage.readPrivate(key);
-  return bytes ? { bytes, approved: access === "PUBLIC" } : null;
+  return bytes ? { bytes, approved: access === "PUBLIC", ownerId } : null;
 }
 
-// ---- Vendor shop branding (logo and banner) ------------------------------------------------
-// The same upload life cycle as staff media, scoped to the vendor's own shop. Derivatives are
-// re-encoded WebP under branding/<uploadId>.webp, stay private, and are attached to the shop
-// by upload id only (src/modules/vendors/onboarding.ts); a vendor never names a storage key.
+// Vendor branding stays private. Product photos use the reviewed publication path.
+// The original M1 exports serve both purposes so existing branding callers can keep using them.
 
 const BRANDING_MIMES: readonly UploadMime[] = ["image/jpeg", "image/png", "image/webp"];
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function ownBrandingIntent(ctx: VendorContext, uploadId: string) {
+function requirePhotoAccess(ctx: VendorContext) {
+  if (ctx.sellerStatus !== "APPROVED") throw new DomainError("FORBIDDEN", "Your shop needs approval to add products.");
+}
+
+async function ownVendorIntent(ctx: VendorContext, uploadId: string) {
   const upload = uuidPattern.test(uploadId) ? await db().mediaUpload.findUnique({ where: { id: uploadId } }) : null;
   // Someone else's upload, a staff upload or another kind of upload is indistinguishable from a missing one.
-  if (!upload || upload.purpose !== "SHOP_BRANDING" || upload.sellerId !== ctx.sellerId || upload.createdByAuthUserId !== ctx.authUserId) throw notFound();
+  if (!upload || !["SHOP_BRANDING", "PRODUCT_PHOTO"].includes(upload.purpose) || upload.sellerId !== ctx.sellerId || upload.createdByAuthUserId !== ctx.authUserId) throw notFound();
+  if (upload.purpose === "PRODUCT_PHOTO") requirePhotoAccess(ctx);
   return upload;
 }
 
 export async function createVendorBrandingIntent(
   ctx: VendorContext,
-  input: { purpose: "SHOP_BRANDING"; mimeType: UploadMime; sizeBytes: number },
+  input: { purpose: "SHOP_BRANDING" | "PRODUCT_PHOTO"; mimeType: UploadMime; sizeBytes: number },
   key: string,
   requestId: string | null,
 ) {
-  if (input.purpose !== "SHOP_BRANDING" || !BRANDING_MIMES.includes(input.mimeType)) {
+  const photo = input.purpose === "PRODUCT_PHOTO";
+  if (photo) requirePhotoAccess(ctx);
+  if ((!photo && input.purpose !== "SHOP_BRANDING") || !BRANDING_MIMES.includes(input.mimeType)) {
     throw new DomainError("VALIDATION_ERROR", "Upload a JPEG, PNG or WebP image.", { fieldErrors: [{ field: "mimeType", message: "Not accepted." }] });
   }
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > MAX_UPLOAD_BYTES) {
@@ -299,13 +310,14 @@ export async function createVendorBrandingIntent(
     const uploadId = randomUUID();
     await tx.mediaUpload.create({
       data: {
-        id: uploadId, purpose: "SHOP_BRANDING", declaredMimeType: input.mimeType, declaredBytes: input.sizeBytes,
+        id: uploadId, purpose: input.purpose, declaredMimeType: input.mimeType, declaredBytes: input.sizeBytes,
         stagingKey: `staging/${uploadId}`, createdByAuthUserId: ctx.authUserId, sellerId: ctx.sellerId,
         expiresAt: addSeconds(now(), INTENT_TTL_SECONDS),
       },
     });
     await audit(tx, {
-      actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "media_upload", entityId: uploadId, action: "VENDOR_BRANDING_INTENT",
+      actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "media_upload", entityId: uploadId,
+      action: photo ? "VENDOR_PRODUCT_PHOTO_INTENT" : "VENDOR_BRANDING_INTENT",
       after: { mimeType: input.mimeType, sizeBytes: input.sizeBytes }, requestId,
     });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "media_upload", resourceId: uploadId, responseStatus: 200 });
@@ -320,15 +332,17 @@ export async function createVendorBrandingIntent(
 
 /** Local storage only: hosted storage takes the bytes at the signed URL. */
 export async function receiveVendorBrandingContent(ctx: VendorContext, uploadId: string, contentType: string | null, bytes: Buffer): Promise<void> {
-  await stageUploadBytes(await ownBrandingIntent(ctx, uploadId), contentType, bytes);
+  await stageUploadBytes(await ownVendorIntent(ctx, uploadId), contentType, bytes);
 }
 
 export async function finalizeVendorBranding(ctx: VendorContext, uploadId: string, alt: string, requestId: string | null) {
-  const upload = await ownBrandingIntent(ctx, uploadId);
-  await finalizeOwnedUpload(upload, "branding", alt, { type: "VENDOR", id: ctx.membershipId }, requestId);
+  const upload = await ownVendorIntent(ctx, uploadId);
+  const photo = upload.purpose === "PRODUCT_PHOTO";
+  const result = await finalizeOwnedUpload(upload, photo ? "products" : "branding", alt, { type: "VENDOR", id: ctx.membershipId }, requestId);
   const done = await db().mediaUpload.findUniqueOrThrow({ where: { id: upload.id } });
   return {
     uploadId: done.id,
+    ...(photo ? { url: result.url } : {}),
     state: done.state === "FINALIZED" ? ("FINALIZED" as const) : ("REJECTED" as const),
     width: done.state === "FINALIZED" ? done.width : null,
     height: done.state === "FINALIZED" ? done.height : null,

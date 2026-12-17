@@ -8,7 +8,7 @@ import { vendorMediaIntentInput } from "@/server/http/vendor-schemas";
 
 export const dynamic = "force-dynamic";
 
-// Contract createVendorMediaUploadIntent: shop logo or banner. The server picks the storage key.
+// Branding is allowed during onboarding. Product photos require an approved shop.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
   const vendor = await vendorFrom(request, { allowDraft: true });

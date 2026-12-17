@@ -47,6 +47,19 @@ export async function enqueuePublicSync(tx: Tx, mediaId: string, storageKey: str
   await enqueueJob(tx, { type: "MEDIA_PUBLIC_SYNC", uniqueIntentKey: `media-public:${storageKey}:${randomUUID()}`, entityId: mediaId, payload: { storageKey } });
 }
 
+export type MediaSyncScope = { kind: "MARKETPLACE" } | { kind: "SELLER"; sellerId: string } | { kind: "PRODUCT"; productId: string };
+export const MEDIA_BATCH_SIZE = 100;
+
+export async function enqueuePublicSyncBatch(tx: Tx, scope: MediaSyncScope, reason: string): Promise<void> {
+  const id = randomUUID();
+  await enqueueJob(tx, {
+    type: "MEDIA_PUBLIC_SYNC_BATCH", uniqueIntentKey: `media-batch:${scope.kind}:${id}`,
+    entityId: scope.kind === "PRODUCT" ? scope.productId : scope.kind === "SELLER" ? scope.sellerId : id,
+    payload: { scope, afterMediaId: null },
+  });
+  logEvent("info", "media_batch_requested", { scope: scope.kind, reason });
+}
+
 export async function handleMediaPublicSync(job: ClaimedJob): Promise<JobOutcome> {
   const storageKey = (job.payload as { storageKey?: unknown } | null)?.storageKey;
   if (typeof storageKey !== "string" || !PRODUCT_PHOTO_KEY.test(storageKey)) return { kind: "NEEDS_REVIEW", errorCode: "BAD_PAYLOAD" };
