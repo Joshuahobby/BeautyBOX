@@ -155,7 +155,7 @@ When the slice table does not allow that direct move, the change is also recorde
 
 ### Phase 2 Milestone 2b: seller app, push and Google sign-in (17 December 2026)
 
-M2b adds migration `20261216100000_phase2_m2b_vendor_push` (DR-160 to DR-163, contract CC-51). The M2b build reads the new setting and tables on every settings read and every seller notice, so apply the migration **before** merging M2b to `main`. **Not applied anywhere hosted yet.** Nothing changes for shoppers. `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off.
+M2b adds migration `20261216100000_phase2_m2b_vendor_push` (DR-160 to DR-163, contract CC-51). The M2b build reads the new setting and tables on every settings read and every seller notice, so apply the migration **before** merging M2b to `main`. **Applied to the hosted `PRODUCTION` database on 17 December 2026, before the merge,** with the live build still `cb20706`. The read-only plan listed only this migration as pending, the post-apply checks below all passed and the re-run plan reported 22 applied, 0 pending ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2b-hosted-migration--17-december-2026)). Nothing changes for shoppers. `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off.
 
 What it changes:
 

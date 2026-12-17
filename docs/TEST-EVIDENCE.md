@@ -1,5 +1,19 @@
 # Test evidence
 
+## Phase 2 Milestone 2b hosted migration — 17 December 2026
+
+Source: branch `t3/phase2-m2b` at `beec748` (PR #103 after CI passed on `078f26f`), updated from `main` (`cb20706`, no newer commits). The founder authorized the apply on 17 December 2026. The live build on both shop hosts was `cb20706` (`X-Beautybox-Revision`), the build the DR-037 check ran against.
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Read-only plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | Deployment profile `PRODUCTION`. 21 applied; 1 pending: `20261216100000_phase2_m2b_vendor_push`. Nothing changed. |
+| Apply | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` | Applied `20261216100000_phase2_m2b_vendor_push` in one transaction. |
+| Post-apply checks (read-only transaction, runtime role) | the four queries in the [M2b runbook](DEPLOYMENT.md#phase-2-milestone-2b-seller-app-push-and-google-sign-in-17-december-2026) | `vendor_push_enrollments` 0 rows, `vendor_push_deliveries` 0 rows, memberships not `PASSWORD` 0, latest `vendor_push_enabled` false. |
+| Re-run plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | 22 applied, 0 pending. |
+| Live shop after the apply | `GET /` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` | HTTP 200 on both, `X-Beautybox-Revision` `cb20706`. |
+
+Not run at this point: the post-deploy checks (`/vendor/sw.js` and `GET /api/v1/vendor/app`), because M2b was not yet merged or deployed; physical phones; any switch change. No setting was changed and no data was written apart from the migration itself.
+
 ## Phase 2 Milestone 2b final fixes on 17 December 2026
 
 The preceding Task 8 record for `911dd9f` reports a matching generated contract, 13 passing contract tests and 1,060 passing unit tests. The following results are fresh runs for the final fixes on `t3/phase2-m2b`.
