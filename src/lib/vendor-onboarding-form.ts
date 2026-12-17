@@ -558,8 +558,12 @@ const listOf = (names: readonly string[]) =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 /** The words of the status line under the step heading. Empty while nothing has been tried since the last change. */
-export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline" | "error", unsaved: readonly string[]): string {
+/** Shown after the server said there were too many saves while typing; Save and continue has its own allowance. */
+export const AUTOSAVE_PAUSED = "Saving as you type is paused for a minute. Save and continue still works.";
+
+export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline" | "error" | "paused", unsaved: readonly string[]): string {
   if (state === "saving") return "Saving…";
+  if (state === "paused") return AUTOSAVE_PAUSED;
   if (state === "offline") return "Not saved — you are offline";
   if (state === "error") return "Not saved. Choose Save and continue to try again.";
   if (state === "idle") return "";
@@ -602,4 +606,26 @@ export function mergeConflictReload(fresh: SavedShopFields, current: OnboardingF
   if (typing === "tin") kept.editTin = true;
   if (typing === "destination" || typing === "accountHolderName") kept.editPayout = true;
   return kept;
+}
+
+/**
+ * After a reload, the save sent as the old page closed can arrive after this page first read the
+ * draft. The saved version then wins for every field the seller has not changed on this page since it
+ * opened (`opened`); what they changed here meanwhile is kept, and saved after the next pause.
+ */
+export function mergeAfterReload(fresh: SavedShopFields, opened: OnboardingFormValues, current: OnboardingFormValues): OnboardingFormValues {
+  const next: OnboardingFormValues = { ...hydrateOnboardingForm(fresh), idType: current.idType };
+  const kept = new Set<keyof OnboardingFormValues>();
+  for (const key of Object.keys(current) as (keyof OnboardingFormValues)[]) {
+    if (JSON.stringify(current[key]) !== JSON.stringify(opened[key])) {
+      (next as Record<keyof OnboardingFormValues, unknown>)[key] = current[key];
+      kept.add(key);
+    }
+  }
+  // A field kept with typed text stays open, so the text is shown and saved.
+  if (kept.has("slug")) next.slugTouched = true;
+  if (kept.has("phone")) next.editPhone = true;
+  if (kept.has("tin")) next.editTin = true;
+  if (kept.has("destination") || kept.has("accountHolderName") || kept.has("payoutMethod")) next.editPayout = true;
+  return next;
 }

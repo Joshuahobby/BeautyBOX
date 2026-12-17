@@ -2,9 +2,10 @@
 // a dropped connection before "Save and continue". It holds shop details only. It never holds a
 // phone number, TIN, payout number, a person's name, a street address, a map pin, the agreement
 // tick or any token: the list below is the whole of what is written. It is kept per seller, so a
-// second seller on a shared phone never sees it, and every copy is removed at sign-out.
+// second seller on a shared phone never sees it, and every copy is removed at sign-out (announceSellerSignOut,
+// which also tells every other open /sell screen to stop saving).
 //
-// The unfinished application is also saved to the server as the seller types (useDebouncedSave in
+// The unfinished application is also saved to the server as the seller types (useSaveQueue in
 // SellWizard); this copy is what survives being offline.
 
 import { DAYS, type CustomHoursForm, type HoursChoice } from "./weekly-hours";
@@ -101,4 +102,53 @@ export function clearSellerDraftsHere(): void {
   } catch {
     // Storage refused: no copy was kept.
   }
+}
+
+const SIGN_OUT_CHANNEL = "beautybox:seller-session";
+const SIGN_OUT_KEY = "beautybox:seller-signed-out";
+
+/** "starting": stop saving now. "done": the session has ended, so the page can be drawn again. */
+export type SignOutPhase = "starting" | "done";
+
+/**
+ * Signing out, in two steps. Before the session ends ("starting") every copy on this device is removed
+ * and every other open /sell screen stops saving, so none of them writes its copy back or saves with
+ * whatever account signs in next. Once it has ended ("done") they draw the page again. The message goes
+ * by BroadcastChannel and, for browsers without it, by a storage event; nothing is left stored.
+ */
+export function announceSellerSignOut(phase: SignOutPhase = "starting"): void {
+  clearSellerDraftsHere();
+  try {
+    const channel = new BroadcastChannel(SIGN_OUT_CHANNEL);
+    channel.postMessage(phase);
+    channel.close();
+  } catch {
+    // No BroadcastChannel here: the storage event below still reaches the other tabs.
+  }
+  try {
+    window.localStorage.setItem(SIGN_OUT_KEY, `${phase}:${Date.now()}`);
+    window.localStorage.removeItem(SIGN_OUT_KEY);
+  } catch {
+    // Storage refused: the BroadcastChannel message above is the only signal.
+  }
+}
+
+/** Calls `listener` when another tab of this browser signs the seller out. Returns the unsubscribe. */
+export function onSellerSignOut(listener: (phase: SignOutPhase) => void): () => void {
+  const phaseOf = (value: unknown): SignOutPhase => (typeof value === "string" && value.startsWith("done") ? "done" : "starting");
+  let channel: BroadcastChannel | null = null;
+  try {
+    channel = new BroadcastChannel(SIGN_OUT_CHANNEL);
+    channel.onmessage = (event) => listener(phaseOf(event.data));
+  } catch {
+    channel = null;
+  }
+  const storage = (event: StorageEvent) => {
+    if (event.key === SIGN_OUT_KEY && event.newValue) listener(phaseOf(event.newValue));
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", storage);
+  return () => {
+    channel?.close();
+    if (typeof window !== "undefined") window.removeEventListener("storage", storage);
+  };
 }

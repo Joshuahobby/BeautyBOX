@@ -1,257 +1,309 @@
 "use client";
 
-// Autosave for a form that is typed over minutes: one save per pause, one request at a time, and a
-// newer value replacing the one waiting. The rules live in a plain object (createDebouncedSaver) so
-// they are tested without a browser; the hook only connects it to React and to the page's events.
-//
-// A request that is already out is never aborted to make room for a newer one: the server may have
-// applied it, and the next request is checked against the version it returned. A newer value waits
-// for it instead, and the older answer never reports "saved" while the newer value is still to go.
-// Only stopping the screen aborts the request still out, and then its answer changes nothing.
-
 import { useEffect, useRef, useState } from "react";
 
-export type SaveState = "idle" | "saving" | "saved" | "offline" | "error";
+// One save queue for an editable screen (/sell). Saves made while typing and Save and continue go
+// through the same queue, so only one request is ever in flight and every request is checked
+// against the version the previous one made.
+//
+// What is still to be saved is never remembered here: `pending()` compares the form with the draft
+// the server last acknowledged. So after any save, reload or merge the queue looks again and sends
+// what still differs, and "saved" is only shown when nothing does.
+//
+// A generation number changes whenever the form is replaced from the server (another screen's
+// version, a reload, a sign-out). A request started under an older generation never writes its
+// result into the screen, and a Save and continue asked for under an older generation is not sent.
 
-export type SaverOptions<T> = {
-  /** The value the form started from: it is never sent. */
-  initial: T;
+export type SaveState = "idle" | "saving" | "saved" | "offline" | "error" | "paused";
+
+export type SaveContext = { signal: AbortSignal; generation: number };
+
+/** How a failed save is handled: reload and merge, wait for the connection, pause, end, or show it. */
+export type SaveFailure = "conflict" | "offline" | "paused" | "stopped" | "error";
+
+export type SaveQueueOptions = {
+  /** Pause after the last change before a save is sent. */
   delayMs: number;
-  save: (value: T, signal: AbortSignal) => Promise<void>;
-  /** Another screen saved first: reload the saved draft. The form then gives a new value. */
-  onConflict: () => Promise<void>;
+  /** True while the form holds something autosave may send that the server does not have yet. */
+  pending: () => boolean;
+  /** Sends what differs now. The body is built when it is sent, never earlier. */
+  save: (ctx: SaveContext) => Promise<void>;
+  /** Another screen saved first: read the latest draft and merge it. Runs while the queue is held. */
+  onConflict: (ctx: SaveContext) => Promise<void>;
   onState: (state: SaveState) => void;
-  isEqual?: (a: T, b: T) => boolean;
-  isConflict?: (error: unknown) => boolean;
-  isOffline?: (error: unknown) => boolean;
+  classify?: (error: unknown) => SaveFailure;
   isOnline?: () => boolean;
-  /** At most `count` autosaves in any `windowMs`, so the seller's own Save is never refused as too many attempts. */
-  budget?: { count: number; windowMs: number };
-  now?: () => number;
+  /** How long saving waits after the server said there were too many saves. */
+  pauseMs?: number;
 };
 
-export type DebouncedSaver<T> = {
-  update: (value: T) => void;
-  /** Sends what is waiting now (after the request already out), whatever the pause or the budget. */
-  flush: () => Promise<void>;
-  /** Drops what is waiting and resolves once the request already out has settled. Nothing is sent until resume. */
-  hold: () => Promise<void>;
-  resume: () => void;
-  /** Tries again, for example when the connection is back. */
-  retry: () => void;
-  /** The screen is going away: the request still out is aborted and its answer ignored. */
-  stop: () => void;
+export type SaveOutcome<T> = { ok: true; value: T } | { ok: false };
+
+export type SaveQueue = {
+  /** The form changed: the pause starts again. */
+  changed(): void;
+  /** Sends what is pending now and waits for it, and for anything already in flight. */
+  flush(): Promise<void>;
+  /**
+   * Runs `task` alone, after what is pending has been flushed. It is not run, and `{ ok: false }` comes
+   * back, if the form was replaced in the meantime or the queue was stopped. Errors are thrown.
+   */
+  run<T>(task: (ctx: SaveContext) => Promise<T>): Promise<SaveOutcome<T>>;
+  /**
+   * The page is being hidden or closed: `send` is called now, synchronously, so its request leaves
+   * before the page goes. If a request is already in flight the two run side by side.
+   */
+  final(send: (ctx: SaveContext) => Promise<void>): void;
+  /** The form was replaced: results of requests already out are dropped, and asked-for saves are not sent. */
+  invalidate(): void;
+  generation(): number;
+  retry(): void;
+  stop(): void;
 };
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-export function createDebouncedSaver<T>(options: SaverOptions<T>): DebouncedSaver<T> {
-  const isEqual = options.isEqual ?? sameJson;
+export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
+  const classify = options.classify ?? (() => "error" as const);
   const isOnline = options.isOnline ?? (() => true);
-  const now = options.now ?? (() => Date.now());
-  let latest = options.initial;
-  let lastSaved = options.initial;
-  let everSaved = false;
+  const pauseMs = options.pauseMs ?? 60_000;
+  const stopper = new AbortController();
   let state: SaveState = "idle";
+  let everSaved = false;
+  let generation = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let inFlight: Promise<void> | null = null;
-  let controller: AbortController | null = null;
-  let queued = false;
-  let held = false;
+  let tail: Promise<unknown> = Promise.resolve();
+  let active = 0;
+  let waiting = 0;
+  let autoQueued: Promise<void> | null = null;
+  let pausedUntil = 0;
   let stopped = false;
-  const starts: number[] = [];
 
   const setState = (next: SaveState) => {
     if (stopped || next === state) return;
     state = next;
     options.onState(next);
   };
-
   const clearTimer = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
-
   const schedule = (ms: number) => {
     clearTimer();
+    if (stopped) return;
     timer = setTimeout(() => {
       timer = null;
-      kick(false);
+      void enqueueAuto();
     }, ms);
   };
+  const ctx = (): SaveContext => ({ signal: stopper.signal, generation });
 
-  /** Milliseconds until the budget allows another save, or 0. */
-  const budgetWait = (): number => {
-    if (!options.budget) return 0;
-    const t = now();
-    while (starts.length && t - starts[0]! >= options.budget.windowMs) starts.shift();
-    if (starts.length < options.budget.count) return 0;
-    return starts[0]! + options.budget.windowMs - t;
-  };
+  /** One task at a time, in the order asked. */
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    waiting++;
+    const result = tail.then(async () => {
+      waiting--;
+      active++;
+      try {
+        return await fn();
+      } finally {
+        active--;
+      }
+    });
+    tail = result.catch(() => undefined);
+    return result;
+  }
 
-  function kick(force: boolean): Promise<void> {
-    if (stopped || held) return Promise.resolve();
-    if (inFlight) {
-      queued = true;
-      return inFlight;
+  /** Says what is true now, and plans the next save if the form still differs from the server. */
+  function settle() {
+    if (stopped) return;
+    if (pausedUntil > Date.now()) {
+      setState("paused");
+      if (timer === null && !autoQueued) schedule(pausedUntil - Date.now());
+      return;
     }
-    if (isEqual(latest, lastSaved)) {
+    if (options.pending()) {
+      if (timer === null && !autoQueued) schedule(options.delayMs);
+      setState("idle");
+    } else {
       setState(everSaved ? "saved" : "idle");
-      return Promise.resolve();
+    }
+  }
+
+  async function failed(error: unknown) {
+    if (stopped) return;
+    const kind = classify(error);
+    if (kind === "stopped") {
+      queue.stop();
+      return;
+    }
+    if (kind === "conflict") {
+      // The form is about to be replaced: nothing asked for before this point is sent.
+      generation++;
+      try {
+        await options.onConflict(ctx());
+      } catch {
+        setState("error");
+        return;
+      }
+      // A Save and continue asked for while the latest draft was being read was built from the old
+      // form: it is not sent either.
+      generation++;
+      settle();
+      return;
+    }
+    if (kind === "offline") {
+      setState("offline");
+      return;
+    }
+    if (kind === "paused") {
+      pausedUntil = Date.now() + pauseMs;
+      settle();
+      return;
+    }
+    setState("error");
+  }
+
+  async function autoNow() {
+    if (stopped) return;
+    if (!options.pending()) {
+      settle();
+      return;
     }
     if (!isOnline()) {
       setState("offline");
-      return Promise.resolve();
+      return;
     }
-    const wait = force ? 0 : budgetWait();
-    if (wait > 0) {
-      schedule(wait);
-      return Promise.resolve();
+    if (pausedUntil > Date.now()) {
+      settle();
+      return;
     }
-    return run(latest);
-  }
-
-  function run(value: T): Promise<void> {
-    starts.push(now());
-    const own = new AbortController();
-    controller = own;
+    const asked = generation;
     setState("saving");
-    const request = (async () => {
-      let conflict = false;
-      try {
-        await options.save(value, own.signal);
-        if (own.signal.aborted) return;
-        lastSaved = value;
-        everSaved = true;
-      } catch (error) {
-        if (own.signal.aborted) return;
-        if (options.isConflict?.(error)) {
-          conflict = true;
-        } else {
-          setState(options.isOffline?.(error) || !isOnline() ? "offline" : "error");
-          return;
-        }
-      } finally {
-        if (controller === own) controller = null;
-      }
-      if (conflict) {
-        try {
-          await options.onConflict();
-          if (own.signal.aborted) return;
-          // The reloaded draft is now the saved one; what the form gives next is checked against it.
-          setState("idle");
-        } catch {
-          if (!own.signal.aborted) setState("error");
-        }
-        return;
-      }
-      // A newer value is still to go: this answer does not say "saved".
-      if (isEqual(latest, value)) setState("saved");
-      else if (!queued && timer === null) setState("idle");
-    })();
-    inFlight = request.finally(() => {
-      inFlight = null;
-      if (queued && !stopped && !held) {
-        queued = false;
-        void kick(false);
-      }
-    });
-    return inFlight;
+    try {
+      await options.save(ctx());
+      if (stopped) return;
+      if (asked === generation) everSaved = true;
+      settle();
+    } catch (error) {
+      await failed(error);
+    }
   }
 
-  return {
-    update(value) {
-      if (isEqual(value, latest)) return;
-      latest = value;
+  function enqueueAuto(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (autoQueued) return autoQueued;
+    const queued = exclusive(async () => {
+      autoQueued = null;
+      await autoNow();
+    });
+    autoQueued = queued;
+    return queued;
+  }
+
+  const queue: SaveQueue = {
+    changed() {
+      if (stopped) return;
       if (state === "saved") setState("idle");
-      if (stopped || held) return;
+      if (pausedUntil > Date.now()) return;
       schedule(options.delayMs);
     },
     async flush() {
       clearTimer();
-      if (inFlight) await inFlight;
-      if (!isEqual(latest, lastSaved)) await kick(true);
+      await enqueueAuto();
     },
-    async hold() {
-      held = true;
+    async run<T>(task: (ctx: SaveContext) => Promise<T>): Promise<SaveOutcome<T>> {
+      if (stopped) return { ok: false };
+      const asked = generation;
       clearTimer();
-      queued = false;
-      if (inFlight) await inFlight.catch(() => undefined);
+      // What is waiting goes first, so this save is checked against the version it made.
+      await enqueueAuto();
+      return exclusive(async (): Promise<SaveOutcome<T>> => {
+        if (stopped || generation !== asked) return { ok: false };
+        try {
+          return { ok: true, value: await task(ctx()) };
+        } finally {
+          // Whatever happened, the status says what is true now and what still differs is planned.
+          settle();
+        }
+      });
     },
-    resume() {
-      held = false;
-      // What the form holds now counts as the starting point; anything newer is saved after a pause.
-      if (!isEqual(latest, lastSaved)) schedule(options.delayMs);
+    final(send) {
+      if (stopped || !options.pending()) return;
+      clearTimer();
+      const asked = generation;
+      const request = send(ctx());
+      const finished = request.then(
+        () => {
+          if (asked === generation) everSaved = true;
+        },
+        () => undefined,
+      );
+      void finished.then(settle);
+      // When nothing else is out, later saves wait for this one.
+      if (active === 0 && waiting === 0) void exclusive(() => finished);
     },
+    invalidate() {
+      generation++;
+      clearTimer();
+    },
+    generation: () => generation,
     retry() {
-      void kick(true);
+      if (stopped || state === "saving") return;
+      void enqueueAuto();
     },
     stop() {
+      if (stopped) return;
       stopped = true;
+      generation++;
       clearTimer();
-      queued = false;
-      controller?.abort();
+      stopper.abort();
     },
   };
+  return queue;
 }
 
 /**
- * The hook used by /sell. `value` may be a new object on every render: it is compared by content.
- * Saves are also sent at once when the page is hidden (a phone switching to Gmail may evict the tab),
- * and tried again when the connection comes back.
+ * The hook used by /sell. The queue lives as long as the screen; the functions passed in may be new
+ * on every render (the latest ones are used). The form calls `changed()` when its saveable values
+ * change. A lost connection is retried as soon as the browser is online again.
  */
-export function useDebouncedSave<T>(input: {
-  value: T;
-  delayMs: number;
-  save: (v: T, signal: AbortSignal) => Promise<void>;
-  onConflict: () => Promise<void>;
-  isConflict?: (error: unknown) => boolean;
-  isOffline?: (error: unknown) => boolean;
-  budget?: { count: number; windowMs: number };
-}): { state: SaveState; flush: () => Promise<void>; hold: () => Promise<void>; resume: () => void } {
+export function useSaveQueue(input: Omit<SaveQueueOptions, "onState">): { state: SaveState } & SaveQueue {
   const [state, setState] = useState<SaveState>("idle");
   const latest = useRef(input);
-  const saverRef = useRef<DebouncedSaver<T> | null>(null);
+  const queueRef = useRef<SaveQueue | null>(null);
   useEffect(() => {
     latest.current = input;
   });
 
-  // One saver per mounted screen. It starts from the value the form holds when it mounts.
   useEffect(() => {
-    const saver = createDebouncedSaver<T>({
-      initial: latest.current.value,
+    const queue = createSaveQueue({
       delayMs: latest.current.delayMs,
-      save: (value, signal) => latest.current.save(value, signal),
-      onConflict: () => latest.current.onConflict(),
+      pauseMs: latest.current.pauseMs,
+      pending: () => latest.current.pending(),
+      save: (ctx) => latest.current.save(ctx),
+      onConflict: (ctx) => latest.current.onConflict(ctx),
       onState: setState,
-      isConflict: (error) => latest.current.isConflict?.(error) ?? false,
-      isOffline: (error) => latest.current.isOffline?.(error) ?? false,
+      classify: (error) => latest.current.classify?.(error) ?? "error",
       isOnline: () => typeof navigator === "undefined" || navigator.onLine !== false,
-      budget: latest.current.budget,
     });
-    saverRef.current = saver;
-    const online = () => saver.retry();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") void saver.flush().catch(() => undefined);
-    };
+    queueRef.current = queue;
+    const online = () => queue.retry();
     window.addEventListener("online", online);
-    document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("online", online);
-      document.removeEventListener("visibilitychange", hidden);
-      saver.stop();
-      if (saverRef.current === saver) saverRef.current = null;
+      queue.stop();
+      if (queueRef.current === queue) queueRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    saverRef.current?.update(input.value);
-  }, [input.value]);
-
-  return {
-    state,
-    flush: () => saverRef.current?.flush() ?? Promise.resolve(),
-    hold: () => saverRef.current?.hold() ?? Promise.resolve(),
-    resume: () => saverRef.current?.resume(),
-  };
+  const [api] = useState<SaveQueue>(() => ({
+    changed: () => queueRef.current?.changed(),
+    flush: () => queueRef.current?.flush() ?? Promise.resolve(),
+    run: <T,>(task: (ctx: SaveContext) => Promise<T>) => queueRef.current?.run(task) ?? Promise.resolve({ ok: false } as SaveOutcome<T>),
+    final: (send) => queueRef.current?.final(send),
+    invalidate: () => queueRef.current?.invalidate(),
+    generation: () => queueRef.current?.generation() ?? -1,
+    retry: () => queueRef.current?.retry(),
+    stop: () => queueRef.current?.stop(),
+  }));
+  return { state, ...api };
 }

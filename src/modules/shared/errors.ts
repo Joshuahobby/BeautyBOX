@@ -19,6 +19,8 @@ export const ERROR_HTTP_STATUS = {
   ACTION_NOT_ALLOWED: 409,
   REFUND_LIMIT: 409,
   PUBLICATION_BLOCKED: 409,
+  // The screen was opened for another seller account than the one signed in now (Phase 2 M2b, CC-51).
+  ACCOUNT_CHANGED: 409,
   INTERNAL_ERROR: 500,
 } as const;
 

@@ -27,13 +27,14 @@ import {
   type SavedShopFields,
   autosavePlan,
   autosaveStatusText,
+  mergeAfterReload,
   mergeConflictReload,
   openCodeNotice,
   rejectedFromFieldErrors,
   repairFor,
   typingFieldFor,
 } from "@/lib/vendor-onboarding-form";
-import { clearSellerDrafts, draftKey, localDraftFields, SELLER_DRAFT_PREFIX } from "@/lib/seller-draft";
+import { announceSellerSignOut, clearSellerDrafts, draftKey, localDraftFields, onSellerSignOut, SELLER_DRAFT_PREFIX, type SignOutPhase } from "@/lib/seller-draft";
 import { routeConfirmFailure, routeStatusFailure } from "@/lib/vendor-mfa-flow";
 import { missingLabel } from "@/components/vendor/labels";
 import { customForm, HOURS_PRESETS } from "@/lib/weekly-hours";
@@ -717,4 +718,44 @@ it("uncertain 401 is not an MFA refusal", () => {
   // A real refusal still moves on.
   expect(routeStatusFailure({ status: 401, code: "UNAUTHENTICATED" })).toBe("signedOut");
   expect(routeConfirmFailure({ status: 403, code: "FORBIDDEN" })).toBe("signInAgain");
+});
+
+describe("after a reload, when the save sent as the old page closed arrives late", () => {
+  const before: SavedShopFields = {
+    shopName: "Glow", slug: "glow", bio: null, neighborhood: "Remera", entityType: "REGISTERED_BUSINESS",
+    contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: null, dispatch: null, payout: null, documents: [], kycHolderName: null,
+  };
+  const arrived: SavedShopFields = { ...before, bio: "Typed on the old page", kycHolderName: "Synthetic Holder" };
+  const opened = hydrateOnboardingForm(before);
+
+  it("takes the late save for every field not changed on this page, and keeps what was typed here", () => {
+    const current = { ...opened, phone: "0788 123 456", editPhone: true, tin: "100200300", shopName: "Glow typed here" };
+    const merged = mergeAfterReload(arrived, opened, current);
+    expect(merged.bio).toBe("Typed on the old page");
+    expect(merged.kycHolderName).toBe("Synthetic Holder");
+    expect(merged.shopName).toBe("Glow typed here");
+    expect(merged).toMatchObject({ phone: "0788 123 456", editPhone: true, tin: "100200300", editTin: true });
+  });
+
+  it("is the saved draft when nothing was changed on this page", () => {
+    expect(mergeAfterReload(arrived, opened, opened)).toEqual(hydrateOnboardingForm(arrived));
+  });
+});
+
+describe("autosave status while saving is paused", () => {
+  it("says Save and continue still works", () => {
+    expect(autosaveStatusText("paused", ["Contact phone"])).toBe("Saving as you type is paused for a minute. Save and continue still works.");
+  });
+});
+
+describe("signing out tells every other open /sell screen", () => {
+  it("stops them first and redraws them once the session has ended", async () => {
+    const heard: SignOutPhase[] = [];
+    const unsubscribe = onSellerSignOut((phase) => heard.push(phase));
+    announceSellerSignOut();
+    announceSellerSignOut("done");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    unsubscribe();
+    expect(heard).toEqual(["starting", "done"]);
+  });
 });

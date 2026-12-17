@@ -112,6 +112,11 @@ const uploadRef = z.uuid().nullable();
 
 export const vendorOnboardingDraftInput = z.strictObject({
   expectedVersion: z.number().int().min(1),
+  // A precondition, never the identity: the shop always comes from the session. A screen opened for
+  // another account is refused with 409 ACCOUNT_CHANGED and nothing is written (CC-51).
+  expectedSellerId: z.uuid().optional(),
+  // A save made while the seller types. It is counted apart from Save and continue (CC-51).
+  autosave: z.boolean().optional(),
   onboardingStep: z.number().int().min(1).max(4),
   shopName: z.string().trim().min(2).max(80).optional(),
   slug: slug.optional(),

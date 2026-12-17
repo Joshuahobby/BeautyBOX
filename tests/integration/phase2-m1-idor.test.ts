@@ -307,6 +307,73 @@ describe("shop branding uploads", () => {
   });
 });
 
+describe("a screen opened for another account changes nothing (Phase 2 M2b, CC-51)", () => {
+  it("refuses seller A's stale body sent with seller B's session, for both sellers, even at equal versions", async () => {
+    // Line the two versions up, so the version check alone would let the write through.
+    const aBefore = await sellerOf(A.vendor.sellerId);
+    let bNow = await sellerOf(B.vendor.sellerId);
+    while (bNow.version < aBefore.version) {
+      expect((await putDraft(B.vendor, { bio: `B bio ${bNow.version}` })).status).toBe(200);
+      bNow = await sellerOf(B.vendor.sellerId);
+    }
+    let aNow = aBefore;
+    while (aNow.version < bNow.version) {
+      expect((await putDraft(A.vendor, { bio: `A bio ${aNow.version}` })).status).toBe(200);
+      aNow = await sellerOf(A.vendor.sellerId);
+    }
+    expect(aNow.version).toBe(bNow.version);
+    const auditBefore = await db().auditEvent.count();
+
+    // Seller A's old tab, with seller B now signed in: a save while typing and a Save and continue.
+    const stale = { expectedSellerId: A.vendor.sellerId, expectedVersion: aNow.version, onboardingStep: 2, shopName: "A typed this", kycHolderName: "A Holder Name" };
+    for (const body of [{ ...stale, autosave: true }, stale]) {
+      const refused = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", { vendor: B.vendor.aal1, body });
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ code: "ACCOUNT_CHANGED" });
+    }
+    // Reading for the old account is refused too, so B's draft is never shown on A's screen.
+    const read = await call(onboardingRoute.GET, "GET", `/vendor/onboarding?expectedSellerId=${A.vendor.sellerId}`, { vendor: B.vendor.aal1 });
+    expect(read.status).toBe(409);
+    expect(read.body).toMatchObject({ code: "ACCOUNT_CHANGED" });
+    expect(JSON.stringify(read.body)).not.toContain("Vendor B Shop");
+
+    expect(await sellerOf(A.vendor.sellerId)).toEqual(aNow);
+    expect(await sellerOf(B.vendor.sellerId)).toEqual(bNow);
+    expect(await db().auditEvent.count()).toBe(auditBefore);
+
+    // Control: B's own screen, naming B, saves as before.
+    const own = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+      vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: bNow.version, onboardingStep: 2, autosave: true, bio: "B typed this" },
+    });
+    expect(own.status).toBe(200);
+    expect((await sellerOf(B.vendor.sellerId)).bio).toBe("B typed this");
+    const ownRead = await call(onboardingRoute.GET, "GET", `/vendor/onboarding?expectedSellerId=${B.vendor.sellerId}`, { vendor: B.vendor.aal1 });
+    expect(ownRead.status).toBe(200);
+  });
+
+  it("counts saves made while typing apart from Save and continue", async () => {
+    // Use up the allowance for saves while typing.
+    let refused: Awaited<ReturnType<typeof call>> | null = null;
+    // Up to two windows, in case a fixed window starts again while the loop runs.
+    for (let i = 0; i < 260 && !refused; i++) {
+      const version = (await sellerOf(B.vendor.sellerId)).version;
+      const saved = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+        vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: version, onboardingStep: 1, autosave: true, bio: `typing ${i}` },
+      });
+      if (saved.status === 429) refused = saved;
+      else expect(saved.status).toBe(200);
+    }
+    expect(refused?.body).toMatchObject({ code: "RATE_LIMITED" });
+    // Save and continue still has its own allowance.
+    const version = (await sellerOf(B.vendor.sellerId)).version;
+    const manual = await call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
+      vendor: B.vendor.aal1, body: { expectedSellerId: B.vendor.sellerId, expectedVersion: version, onboardingStep: 1, bio: "Saved by hand" },
+    });
+    expect(manual.status).toBe(200);
+    expect((await sellerOf(B.vendor.sellerId)).bio).toBe("Saved by hand");
+  });
+});
+
 describe("shop identity comes from the session only", () => {
   it("ignores a sellerId in the query string, the x-seller-id header or the path, and rejects one in the body", async () => {
     const aBefore = await sellerOf(A.vendor.sellerId);

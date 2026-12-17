@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { api, ApiError } from "@/lib/api-client";
-import { clearSellerDraftsHere } from "@/lib/seller-draft";
+import { announceSellerSignOut } from "@/lib/seller-draft";
 import { vendorAuthClient } from "@/lib/supabase-browser";
 import { decideFromServerStatus, decideFromSession, endThisSession, routeConfirmFailure, routeStatusFailure, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
 import styles from "@/components/vendor/Vendor.module.css";
@@ -122,8 +122,9 @@ export default function VendorMfaPage() {
   async function signOutAndRestart() {
     setLeaving(true);
     setSignOutError(null);
-    // No copy of an unfinished application is left on a device the seller signs out of.
-    clearSellerDraftsHere();
+    // No copy of an unfinished application is left on a device the seller signs out of, and any
+    // other open /sell screen stops saving before the session ends.
+    announceSellerSignOut();
     let ended = { ok: false };
     try {
       ended = await endThisSession(vendorAuthClient().auth);
@@ -135,6 +136,7 @@ export default function VendorMfaPage() {
       setSignOutError("We could not sign you out. Check your connection, then try again.");
       return;
     }
+    announceSellerSignOut("done");
     router.replace("/vendor/sign-in");
     router.refresh();
   }

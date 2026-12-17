@@ -44,6 +44,8 @@ export default async function SellPage() {
     body =
       shop.status === "DRAFT" || shop.status === "REJECTED" || shop.status === "PENDING_APPROVAL" ? (
         <SellWizard
+          // A different account signed in on this tab gets a new screen, never the old one's state.
+          key={auth.vendor.sellerId}
           initial={shop}
           sellerId={auth.vendor.sellerId}
           agreementVersion={AGREEMENT_VERSION}

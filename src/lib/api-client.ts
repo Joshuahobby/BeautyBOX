@@ -34,6 +34,8 @@ type Options = {
   body?: unknown;
   idempotencyKey?: string;
   signal?: AbortSignal;
+  /** The browser finishes sending it even if the page closes or reloads meanwhile (the final save on /sell). */
+  keepalive?: boolean;
 };
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {
@@ -52,6 +54,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       credentials: "same-origin",
       cache: "no-store",
       signal: options.signal,
+      keepalive: options.keepalive,
     });
   } catch (error) {
     if ((error as Error).name === "AbortError") throw error;

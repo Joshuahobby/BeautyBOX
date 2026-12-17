@@ -234,6 +234,17 @@ function view(seller: Seller, documents: SellerKycDocument[]) {
 
 export type VendorOnboardingState = ReturnType<typeof view>;
 
+/**
+ * A screen opened for one seller account, still open after another account signed in here, must never
+ * read or write the new account's application (CC-51). The shop is always the session's; this only
+ * refuses, with 409 ACCOUNT_CHANGED, before anything is counted or written.
+ */
+export function assertExpectedSeller(ctx: VendorContext, expectedSellerId: string | null | undefined): void {
+  if (expectedSellerId !== undefined && expectedSellerId !== null && expectedSellerId !== ctx.sellerId) {
+    throw new DomainError("ACCOUNT_CHANGED", "You are signed in to a different account now. Reload the page to continue.");
+  }
+}
+
 export async function getVendorOnboarding(ctx: VendorContext): Promise<VendorOnboardingState> {
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
   return view(seller, await currentDocuments(seller.id));
@@ -260,7 +271,8 @@ export async function saveVendorOnboardingDraft(
   idempotencyKey: string,
   requestId: string | null,
 ): Promise<VendorOnboardingState> {
-  await rateLimit("vendorOnboarding", ctx.sellerId);
+  assertExpectedSeller(ctx, input.expectedSellerId);
+  await rateLimit(input.autosave ? "vendorOnboardingAutosave" : "vendorOnboarding", ctx.sellerId);
   // The sealed values are never hashed with a plain digest: a keyed hash cannot be brute-forced
   // from the idempotency table.
   const hash = hashToken("vendor-onboarding-draft\n" + canonicalJson(input));

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -22,6 +22,7 @@ import {
   firstErrorField,
   hydrateOnboardingForm,
   logoAlt,
+  mergeAfterReload,
   mergeConflictReload,
   mergeDocumentRefresh,
   msUntilExpiry,
@@ -44,9 +45,9 @@ import {
   type SubmitFailure,
   type SubmitProblem,
 } from "@/lib/vendor-onboarding-form";
-import { useDebouncedSave } from "@/lib/use-debounced-save";
+import { useSaveQueue, type SaveContext, type SaveFailure } from "@/lib/use-debounced-save";
 import { uploadKycDocument, uploadShopLogo, type KycDocType } from "@/lib/vendor-upload";
-import { draftKey, restoreDraft, serializeDraft, type SellerDraft } from "@/lib/seller-draft";
+import { clearSellerDraftsHere, draftKey, onSellerSignOut, restoreDraft, serializeDraft, type SellerDraft } from "@/lib/seller-draft";
 import type { SellerAgreement } from "@/lib/seller-agreement";
 import { customForm, describeHours, type HoursChoice } from "@/lib/weekly-hours";
 import type { VendorOnboardingState } from "@/modules/vendors/onboarding";
@@ -72,14 +73,77 @@ type Notice_ = { tone: "success" | "danger" | "warning"; text: string; conflict?
 const FOLLOW_UP_TIMEOUT_MS = 15_000;
 /** How long one autosave may take before it counts as not saved. */
 const AUTOSAVE_TIMEOUT_MS = 15_000;
-/**
- * Autosave shares the server's limit of 60 saves in 10 minutes with Save and continue, so it keeps to
- * half of it: a seller's own save is never refused as too many attempts.
- */
-const AUTOSAVE_BUDGET = { count: 30, windowMs: 10 * 60 * 1000 };
+/** How long reading the latest draft after a version conflict may take. */
+const CONFLICT_READ_TIMEOUT_MS = 15_000;
+/** How long the screen waits, after a reload, for the save sent as the old page closed to arrive. */
+const SETTLE_BOUND_MS = 3_000;
+/** A version conflict this soon after this browser's own final save is that save arriving, not another screen. */
+const OWN_FINAL_WINDOW_MS = 20_000;
+/** Kept in this tab only while a final save may still be on its way. No field values are kept. */
+const FINAL_SAVE_MARKER = "beautybox:sell-final-save";
+
+const CONFLICT_NOTICE = "Your application was changed on another screen. We loaded the latest version and kept what you were typing.";
+const SIGNED_OUT_NOTICE = "You signed out on another screen. Sign in again to continue your application.";
+const ACCOUNT_CHANGED_NOTICE = "A different account is signed in now. This screen stopped saving. Sign in again to continue.";
+const SESSION_ENDED_NOTICE = "You are signed out. Sign in again to keep saving your application.";
+const RECHECK_FAILED = "We still could not look at your application. Check your connection, then choose Check again.";
+
+/** The clock, read only in event handlers, effects and saves. */
+const nowMs = () => Date.now();
 
 const isConflict = (error: unknown) => error instanceof ApiError && error.code === "VERSION_CONFLICT";
-const isOffline = (error: unknown) => error instanceof ApiError && error.status === 0 && error.code === "NETWORK";
+
+/** The screen can no longer save for the account it was opened for. */
+function endedBy(error: unknown): "accountChanged" | "sessionEnded" | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === "ACCOUNT_CHANGED") return "accountChanged";
+  if (error.status === 401) return "sessionEnded";
+  return null;
+}
+
+function classifySave(error: unknown): SaveFailure {
+  if (!(error instanceof ApiError)) return "error";
+  if (error.code === "VERSION_CONFLICT") return "conflict";
+  if (endedBy(error)) return "stopped";
+  if (error.code === "RATE_LIMITED") return "paused";
+  if (error.status === 0 && error.code === "NETWORK") return "offline";
+  return "error";
+}
+
+type FinalMarker = { sellerId: string; baseVersion: number; generation: number };
+
+function readMarker(): FinalMarker | null {
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(FINAL_SAVE_MARKER) ?? "null") as Partial<FinalMarker> | null;
+    if (!parsed || typeof parsed.sellerId !== "string" || typeof parsed.baseVersion !== "number") return null;
+    return { sellerId: parsed.sellerId, baseVersion: parsed.baseVersion, generation: Number(parsed.generation) || 0 };
+  } catch {
+    return null;
+  }
+}
+function writeMarker(marker: FinalMarker) {
+  try {
+    window.sessionStorage.setItem(FINAL_SAVE_MARKER, JSON.stringify(marker));
+  } catch {
+    // Storage refused: the reloaded page just reads the draft once, as usual.
+  }
+}
+function clearMarker() {
+  try {
+    window.sessionStorage.removeItem(FINAL_SAVE_MARKER);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
+/** The saveable part of the form, as autosave compares it with the saved draft. */
+function autosaveFormOf(v: OnboardingFormValues): AutosaveForm {
+  return {
+    shopName: v.shopName, slug: v.slug, bio: v.bio, neighborhood: v.neighborhood, entityType: v.entityType, kycHolderName: v.kycHolderName,
+    label: v.label, addressText: v.addressText, lat: v.lat, lng: v.lng, hoursChoice: v.hoursChoice, customHours: v.customHours,
+    phone: v.phone, tin: v.tin, payoutMethod: v.payoutMethod, destination: v.destination, accountHolderName: v.accountHolderName,
+  };
+}
 
 /** An AbortSignal that also fires after `ms`. The timer is cleared by calling the returned `done`. */
 function withTimeout(signal: AbortSignal | null, ms: number): { signal: AbortSignal; done: () => void } {
@@ -187,6 +251,18 @@ export function SellWizard({
   const [openCode, setOpenCode] = useState<StepUpChallenge | null>(null);
   // Autosave values the server refused, so they are not sent again until they change.
   const [rejected, setRejected] = useState<RejectedValues>({});
+  // The button that opened the code window, so closing it puts the cursor back there.
+  const opener = useRef<HTMLElement | null>(null);
+  // Set once this screen may no longer save (signed out, or another account signed in).
+  const ended = useRef(false);
+  // When this browser last sent a final save, so the conflict it may cause is not blamed on another screen.
+  const ownFinalAt = useRef(0);
+  // A final save was sent for this hiding of the page; cleared when the page is shown again.
+  const finalSent = useRef(false);
+  // The form as it is now, for work that finishes after an await (a save, a merge): never an old render's values.
+  const live = useRef<{ values: OnboardingFormValues; rejected: RejectedValues }>({ values: start, rejected: {} });
+  // The form as this page opened it, with this device's copy put back, before the seller typed anything.
+  const opened = useRef<OnboardingFormValues | null>(null);
 
   useEffect(() => {
     shopRef.current = shop;
@@ -197,6 +273,7 @@ export function SellWizard({
   useEffect(() => {
     // Read after the first paint: the server cannot see this device's storage.
     const timer = window.setTimeout(() => {
+      if (ended.current) return;
       let kept: SellerDraft | null = null;
       try {
         kept = restoreDraft(window.localStorage.getItem(draftKey(sellerId)), initial.version, Date.now());
@@ -215,14 +292,17 @@ export function SellWizard({
         setCustomHours(kept.customHours);
         setMethod(kept.payoutMethod);
       }
+      opened.current = kept ? { ...start, ...kept } : start;
       setDraftRead(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [sellerId, initial.version]);
+  }, [sellerId, initial.version, start]);
 
   useEffect(() => {
-    if (!draftRead) return;
+    if (!draftRead || ended.current) return;
     const timer = window.setTimeout(() => {
+      // Signed out meanwhile: the copy that was removed is never written back.
+      if (ended.current) return;
       try {
         if (shop.status === "PENDING_APPROVAL") window.localStorage.removeItem(draftKey(sellerId));
         else {
@@ -263,6 +343,7 @@ export function SellWizard({
 
   /** Puts every control back to the values of one saved snapshot, and drops everything that belonged to the old draft. */
   function applyForm(values: OnboardingFormValues) {
+    live.current = { values, rejected: {} };
     setShopName(values.shopName);
     setSlug(values.slug);
     setSlugTouched(values.slugTouched);
@@ -301,11 +382,9 @@ export function SellWizard({
    * seller is told and can reload on purpose (reloadDraft).
    */
   async function refreshDocuments(timeoutMs?: number): Promise<Shop> {
-    // An autosave still out would make this screen's own save look like another screen's.
-    await autosave.hold();
-    const limit = timeoutMs ? withTimeout(null, timeoutMs) : null;
-    try {
-      const fresh = await api<Shop>("/vendor/onboarding", { signal: limit?.signal });
+    // It waits its turn in the save queue: a save still out would make this screen's own save look like another screen's.
+    const outcome = await autosave.run(async (ctx) => {
+      const fresh = await readDraft(ctx.signal, timeoutMs);
       const merged = mergeDocumentRefresh(shopRef.current, fresh);
       shopRef.current = merged.shop;
       setShop(merged.shop);
@@ -314,30 +393,27 @@ export function SellWizard({
         setNotice({ tone: "warning", text: "Your application was changed on another screen. Load the latest version before you save here.", conflict: true });
       }
       return merged.shop;
-    } finally {
-      limit?.done();
-      autosave.resume();
-    }
+    });
+    return outcome.ok ? outcome.value : shopRef.current;
   }
 
   /** Replaces the whole draft with the saved application: the one explicit way to pick up another screen's changes. */
-  async function reloadDraft() {
-    await autosave.hold();
-    try {
-      const snapshot = reloadSnapshot(await api<Shop>("/vendor/onboarding"));
+  async function reloadDraft(): Promise<boolean> {
+    const outcome = await autosave.run(async (ctx) => {
+      const snapshot = reloadSnapshot(await readDraft(ctx.signal));
+      autosave.invalidate();
       shopRef.current = snapshot.shop;
       setShop(snapshot.shop);
       applyForm(snapshot.form);
-      setRejected({});
-    } finally {
-      autosave.resume();
-    }
+      setRejectedNow({});
+    });
+    return outcome.ok;
   }
 
   /** Looks at the saved application again, for example after another screen changed it. */
   async function refreshShop() {
     try {
-      await reloadDraft();
+      if (!(await reloadDraft())) return;
       setNotice({ tone: "success", text: "Your application is up to date." });
       // The button that was pressed is gone with the old draft: the cursor goes to the step heading.
       window.setTimeout(() => heading.current?.focus(), 0);
@@ -346,7 +422,11 @@ export function SellWizard({
     }
   }
 
-  // ---- Autosave (steps 1 to 3) ----
+  // ---- Saving (steps 1 to 3) ----
+  //
+  // One queue carries every save: the ones made while typing, Save and continue, the logo, the reads
+  // that compare versions and the send. Only one request is out at a time, and each is checked against
+  // the version the one before it made. See lib/use-debounced-save.
 
   /** Every control's current value. */
   function currentForm(): OnboardingFormValues {
@@ -357,45 +437,96 @@ export function SellWizard({
     };
   }
 
-  const autosaveForm: AutosaveForm = {
-    shopName, slug, bio, neighborhood, entityType, kycHolderName,
-    label: dispatchLabel, addressText: dispatchAddress, lat, lng, hoursChoice, customHours,
-    phone, tin, payoutMethod: method, destination, accountHolderName: holder,
+  useLayoutEffect(() => {
+    live.current = { values: currentForm(), rejected };
+  });
+
+  const setRejectedNow = (next: RejectedValues) => {
+    live.current = { ...live.current, rejected: next };
+    setRejected(next);
   };
+
+  const editable = () => shopRef.current.status === "DRAFT" || shopRef.current.status === "REJECTED";
+
+  /** What autosave would send now, from the form as it is and the draft the server last returned. */
+  function planNow() {
+    const { values, rejected: refused } = live.current;
+    const saved = shopRef.current;
+    return autosavePlan(autosaveFormOf(values), saved, {
+      rejected: refused,
+      editing: editingFlags(saved, { phone: values.editPhone, tin: values.editTin, payout: values.editPayout }),
+    });
+  }
+
+  const onboardingPath = `/vendor/onboarding?expectedSellerId=${encodeURIComponent(sellerId)}`;
+
+  /** The saved application, for the account this screen was opened for only (409 ACCOUNT_CHANGED otherwise). */
+  async function readDraft(signal: AbortSignal, timeoutMs?: number): Promise<Shop> {
+    const limit = timeoutMs ? withTimeout(signal, timeoutMs) : null;
+    try {
+      return await api<Shop>(onboardingPath, { signal: limit?.signal ?? signal });
+    } catch (cause) {
+      const why = endedBy(cause);
+      if (why) endWizard(why);
+      throw cause;
+    } finally {
+      limit?.done();
+    }
+  }
+
+  const draftBody = (version: number, body: Record<string, unknown>) => ({
+    expectedSellerId: sellerId, expectedVersion: version, onboardingStep: 1, autosave: true, ...body,
+  });
+
+  /**
+   * This screen may no longer save: another tab signed out, or the server says a different account
+   * (or none) is signed in now. Every save stops, the copy on this device is removed and never written
+   * back, and the page is drawn again for whoever is signed in.
+   */
+  function endWizard(why: "signedOut" | "accountChanged" | "sessionEnded", redraw = true) {
+    if (ended.current) {
+      if (redraw) router.refresh();
+      return;
+    }
+    ended.current = true;
+    autosave.stop();
+    clearMarker();
+    if (why !== "sessionEnded") clearSellerDraftsHere();
+    setNotice({ tone: "warning", text: why === "signedOut" ? SIGNED_OUT_NOTICE : why === "accountChanged" ? ACCOUNT_CHANGED_NOTICE : SESSION_ENDED_NOTICE });
+    if (redraw) router.refresh();
+  }
 
   /**
    * Sends the details that changed and pass the server's check, against the latest saved version. A
    * detail the server refuses (for example a shop link someone else has) is left out and the rest is
-   * sent again once; the status line then names it as not saved.
+   * sent again once; the status line then names it as not saved. A result that arrives after the form
+   * was replaced is dropped.
    */
-  async function autosaveDraft(_value: unknown, signal: AbortSignal) {
-    let refused = rejected;
+  async function autosaveDraft(ctx: SaveContext) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (!editable()) return;
       const saved = shopRef.current;
-      if (saved.status !== "DRAFT" && saved.status !== "REJECTED") return;
-      const editingNow = editingFlags(saved, { phone: editPhone, tin: editTin, payout: editPayout });
-      const { body } = autosavePlan(autosaveForm, saved, { rejected: refused, editing: editingNow });
+      const { body } = planNow();
       if (!body) return;
-      const limit = withTimeout(signal, AUTOSAVE_TIMEOUT_MS);
+      const limit = withTimeout(ctx.signal, AUTOSAVE_TIMEOUT_MS);
       try {
-        // onboardingStep 1 never moves the saved step on: only Save and continue does. No keepalive: a
-        // save cut off by a reload must not land after the reloaded page has read the draft, or that
-        // page's next save would meet a version conflict it did not cause.
-        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", body: { expectedVersion: saved.version, onboardingStep: 1, ...body }, signal: limit.signal });
-        if (signal.aborted) return;
+        // onboardingStep 1 never moves the saved step on: only Save and continue does.
+        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", body: draftBody(saved.version, body), signal: limit.signal });
+        if (ctx.generation !== autosave.generation()) return;
         shopRef.current = next;
         setShop(next);
         return;
       } catch (cause) {
-        if (signal.aborted) throw cause;
+        if (ctx.signal.aborted || ctx.generation !== autosave.generation()) return;
         if (cause instanceof ApiError && cause.code === "VALIDATION_ERROR" && attempt === 0) {
           const found = rejectedFromFieldErrors(cause.fieldErrors, body);
           if (Object.keys(found).length) {
-            refused = { ...refused, ...found };
-            setRejected(refused);
+            setRejectedNow({ ...live.current.rejected, ...found });
             continue;
           }
         }
+        const why = endedBy(cause);
+        if (why) endWizard(why);
         // A request that took too long may or may not have been saved: it is reported as not saved.
         if (!(cause instanceof ApiError)) throw new ApiError(0, "TIMEOUT", "Not saved.");
         throw cause;
@@ -406,49 +537,186 @@ export function SellWizard({
   }
 
   /**
-   * Another screen saved first. Its version is loaded everywhere, so nothing it changed is undone;
-   * only the field the seller is typing in keeps its text, and that is saved after the next pause.
+   * Puts the server's draft on screen. Only the field the seller is typing in keeps its text: it is
+   * read now, after the server answered, so nothing typed while waiting is lost. Anything that still
+   * differs from the server is saved after the next pause.
    */
-  async function reloadAfterConflict() {
+  function adoptServerDraft(fresh: Shop, noticeText: string | null) {
     const typing = typingFieldFor(document.activeElement?.id);
-    const kept = currentForm();
-    const fresh = await api<Shop>("/vendor/onboarding");
+    const merged = mergeConflictReload(fresh, live.current.values, typing);
     shopRef.current = fresh;
     setShop(fresh);
-    applyForm(mergeConflictReload(fresh, kept, typing));
-    setRejected({});
-    setNotice({ tone: "warning", text: "Your application was changed on another screen. We loaded the latest version and kept what you were typing." });
+    applyForm(merged);
+    setRejectedNow({});
+    if (noticeText) setNotice({ tone: "warning", text: noticeText });
   }
 
-  const autosave = useDebouncedSave({
-    value: autosaveSource(autosaveForm),
+  /**
+   * Another screen saved first. Its version is loaded everywhere, so nothing it changed is undone. A
+   * conflict caused by this browser's own final save (sent as the page closed or was hidden) is that
+   * save arriving: the draft is loaded the same way, without blaming another screen.
+   */
+  async function reloadAfterConflict(ctx: SaveContext) {
+    const own = nowMs() - ownFinalAt.current < OWN_FINAL_WINDOW_MS;
+    const fresh = await readDraft(ctx.signal, CONFLICT_READ_TIMEOUT_MS);
+    if (ctx.signal.aborted) return;
+    adoptServerDraft(fresh, own ? null : CONFLICT_NOTICE);
+  }
+
+  const autosave = useSaveQueue({
     delayMs: 1_500,
+    pending: () => !ended.current && editable() && planNow().body !== null,
     save: autosaveDraft,
     onConflict: reloadAfterConflict,
-    isConflict,
-    isOffline,
-    budget: AUTOSAVE_BUDGET,
+    classify: classifySave,
   });
-  const autosaveText = autosaveStatusText(autosave.state, autosavePlan(autosaveForm, shop, { rejected, editing: editingFlags(shop, { phone: editPhone, tin: editTin, payout: editPayout }) }).unsaved);
+  const { changed: autosaveChanged } = autosave;
+  const saveable = JSON.stringify(autosaveSource(autosaveFormOf(currentForm())));
+  useEffect(() => {
+    autosaveChanged();
+  }, [saveable, autosaveChanged]);
+  const autosaveText = autosaveStatusText(
+    autosave.state,
+    autosavePlan(autosaveFormOf(currentForm()), shop, { rejected, editing: editingFlags(shop, { phone: editPhone, tin: editTin, payout: editPayout }) }).unsaved,
+  );
 
-  /** Saves part of the application. The shop's current version travels with it so two screens cannot overwrite each other. */
+  /**
+   * The page is being hidden or closed with changes the server does not have yet: they are sent at
+   * once with keepalive, so the browser delivers them even after the page has gone. Only what the
+   * server keeps is sent; nothing private is stored on the device. A marker in this tab (seller,
+   * version, generation: no values) tells the reloaded page to wait for that save to arrive.
+   */
+  function finalSave() {
+    if (ended.current || finalSent.current) return;
+    autosave.final(async (ctx) => {
+      if (!editable()) return;
+      const saved = shopRef.current;
+      const { body } = planNow();
+      if (!body) return;
+      finalSent.current = true;
+      ownFinalAt.current = nowMs();
+      writeMarker({ sellerId, baseVersion: saved.version, generation: ctx.generation });
+      try {
+        const next = await api<Shop>("/vendor/onboarding", { method: "PUT", keepalive: true, body: draftBody(saved.version, body) });
+        if (ctx.generation === autosave.generation() && next.version > shopRef.current.version) {
+          shopRef.current = next;
+          setShop(next);
+        }
+      } catch {
+        // The save already out got there first, or the page is gone: what is left is sent after the next pause.
+      } finally {
+        // Still here, so the answer arrived: the reloaded page has nothing to wait for.
+        clearMarker();
+      }
+    });
+  }
+
+  const handlers = useRef({ finalSave, endWizard });
+  useLayoutEffect(() => {
+    handlers.current = { finalSave, endWizard };
+  });
+
+  useEffect(() => {
+    const visibility = () => {
+      if (document.visibilityState === "hidden") handlers.current.finalSave();
+      else finalSent.current = false;
+    };
+    const hide = () => handlers.current.finalSave();
+    const show = (event: PageTransitionEvent) => {
+      finalSent.current = false;
+      // A page restored from the browser's cache may belong to an account that has since signed out.
+      if (event.persisted) router.refresh();
+    };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+    // Saving stops as soon as another tab starts signing out; the page is drawn again once it is done.
+    const unsubscribe = onSellerSignOut((phase) => handlers.current.endWizard("signedOut", phase === "done"));
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      unsubscribe();
+    };
+  }, [router]);
+
+  // After a reload: if the old page sent a final save, wait (a short, bounded time) until the saved
+  // version stops moving, then show it. Saving waits in the queue until this is done.
+  const { run: runInQueue, invalidate: invalidateQueue } = autosave;
+  useEffect(() => {
+    const marker = readMarker();
+    if (!marker) return;
+    if (marker.sellerId !== sellerId) {
+      clearMarker();
+      return;
+    }
+    ownFinalAt.current = nowMs();
+    void runInQueue(async (ctx) => {
+      const deadline = nowMs() + SETTLE_BOUND_MS;
+      let last = await readDraft(ctx.signal, SETTLE_BOUND_MS);
+      for (let reads = 1; nowMs() < deadline && !ctx.signal.aborted; reads++) {
+        await new Promise((resolve) => window.setTimeout(resolve, 250));
+        const next = await readDraft(ctx.signal, SETTLE_BOUND_MS);
+        const steady = next.version === last.version;
+        last = next;
+        if (steady && (next.version > marker.baseVersion || reads >= 3)) break;
+      }
+      if (last.version !== shopRef.current.version) {
+        invalidateQueue();
+        shopRef.current = last;
+        setShop(last);
+        // Anything that differs from the form as this page opened it was typed here, and is kept.
+        applyForm(mergeAfterReload(last, opened.current ?? start, live.current.values));
+        setRejectedNow({});
+      }
+    })
+      .catch(() => undefined)
+      .finally(clearMarker);
+    // Runs once, when the screen opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Save and continue (and the logo). It waits for what is being saved while typing, then goes alone,
+   * against the latest version. If the form was replaced while it waited (another screen's version),
+   * it is not sent and the seller stays on this step to look at the merged form. A conflict of its own
+   * is merged the same way.
+   */
   async function persist(body: Record<string, unknown>): Promise<boolean> {
     setSaving(true);
     setNotice(null);
     setErrors({});
-    // Autosave waits: its request already out settles first, so this save is checked against the version it made.
-    await autosave.hold();
     try {
-      const next = await api<Shop>("/vendor/onboarding", { method: "PUT", body: { expectedVersion: shopRef.current.version, ...body } });
-      shopRef.current = next;
-      setShop(next);
-      setUnverifiedGaps([]);
-      return true;
+      const outcome = await autosave.run(async (ctx) => {
+        try {
+          const next = await api<Shop>("/vendor/onboarding", {
+            method: "PUT",
+            body: { expectedSellerId: sellerId, expectedVersion: shopRef.current.version, ...body },
+            signal: ctx.signal,
+          });
+          shopRef.current = next;
+          setShop(next);
+          setUnverifiedGaps([]);
+          return true;
+        } catch (cause) {
+          if (isConflict(cause)) {
+            autosave.invalidate();
+            await reloadAfterConflict({ signal: ctx.signal, generation: autosave.generation() });
+            return false;
+          }
+          const why = endedBy(cause);
+          if (why) {
+            endWizard(why);
+            return false;
+          }
+          throw cause;
+        }
+      });
+      return outcome.ok && outcome.value;
     } catch (cause) {
       fail(cause);
       return false;
     } finally {
-      autosave.resume();
       setSaving(false);
     }
   }
@@ -614,22 +882,28 @@ export function SellWizard({
   // ---- Step 4 ----
 
   /** Shows what went wrong and puts the cursor on the first thing the seller can do about it. */
-  function showSubmitProblem(problem: SubmitProblem) {
+  function showSubmitProblem(problem: SubmitProblem, from: "dialog" | "page" = "dialog") {
     setSubmitProblem(problem);
     const first = problem.repairs[0];
     const target = first ? `sell-fix-${first.key}` : "sell-submit-problem";
-    // If the code window is closing, it would put the cursor back on Send application: it goes here instead.
-    focusAfterDialog.current = target;
+    // If the code window is closing, it would put the cursor back on Send application: it goes here
+    // instead. A problem found from the page (Check again) leaves nothing for a later close.
+    focusAfterDialog.current = from === "dialog" ? target : null;
     window.setTimeout(() => document.getElementById(target)?.focus(), 0);
   }
 
-  /** Where the cursor goes as the code window closes: the problem on the page, the security check, or back to Send. */
+  /**
+   * Where the cursor goes as the code window closes: the problem on the page, the security check, or
+   * back to the button that opened it (Escape, Cancel or Close with a valid check).
+   */
   function afterDialogClose(event: Event) {
     const target = focusAfterDialog.current ?? (token ? null : "sell-check");
     focusAfterDialog.current = null;
-    if (!target) return;
+    const back = opener.current?.isConnected && !(opener.current as HTMLButtonElement).disabled ? opener.current : heading.current;
+    const element = target ? document.getElementById(target) : back;
+    if (!element) return;
     event.preventDefault();
-    document.getElementById(target)?.focus();
+    element.focus();
   }
 
   /** The follow-up look did not answer in time: look again, and keep only the Fix buttons that still apply. */
@@ -641,9 +915,11 @@ export function SellWizard({
       const fresh = await refreshDocuments(FOLLOW_UP_TIMEOUT_MS);
       const result = resolveSubmitRejection({ failure, idType, refreshed: true, currentGaps: fresh.readiness.missing });
       setUnverifiedGaps(result.unverifiedGaps);
-      showSubmitProblem(result.problem);
+      showSubmitProblem(result.problem, "page");
     } catch {
-      // Still no answer: the message and its button stay.
+      // Still no answer: the seller is told, and Check again stays.
+      setSubmitProblem((current) => (current ? { ...current, text: RECHECK_FAILED, recheck: true } : current));
+      window.setTimeout(() => document.getElementById("sell-submit-problem")?.focus(), 0);
     } finally {
       setRechecking(false);
     }
@@ -662,19 +938,26 @@ export function SellWizard({
     }
     submitKey.current ??= newIdempotencyKey();
     setSubmitProblem(null);
+    const key = submitKey.current;
     try {
-      const next = await api<Shop>("/vendor/onboarding/submit", {
-        method: "POST",
-        idempotencyKey: submitKey.current,
-        body: {
-          expectedVersion: shopRef.current.version,
-          challengeId: proof.challengeId,
-          otp: proof.otp,
-          turnstileToken: token,
-          agreementVersion,
-          agreementAccepted: true,
-        },
-      });
+      // In the save queue too, so it is checked against the version the last save made.
+      const sent = await autosave.run((ctx) =>
+        api<Shop>("/vendor/onboarding/submit", {
+          method: "POST",
+          idempotencyKey: key,
+          signal: ctx.signal,
+          body: {
+            expectedVersion: shopRef.current.version,
+            challengeId: proof.challengeId,
+            otp: proof.otp,
+            turnstileToken: token,
+            agreementVersion,
+            agreementAccepted: true,
+          },
+        }),
+      );
+      if (!sent.ok) throw new ApiError(409, "VERSION_CONFLICT", "Your application changed. Reload and try again.");
+      const next = sent.value;
       submitKey.current = null;
       setShop(next);
       setDialogOpen(false);
@@ -1197,7 +1480,8 @@ export function SellWizard({
               <ChevronLeft size={18} aria-hidden="true" /> Back
             </Button>
             <Button
-              onClick={() => {
+              onClick={(event) => {
+                opener.current = event.currentTarget;
                 setSubmitProblem(null);
                 // The window shows the open code itself from here on.
                 setOpenCode(null);

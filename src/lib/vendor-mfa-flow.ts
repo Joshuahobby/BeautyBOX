@@ -80,7 +80,7 @@ export function routeConfirmFailure(failure: unknown): "retryConfirm" | "signInA
  */
 export async function endThisSession(auth: {
   signOut: (options: { scope: "local" }) => Promise<{ error: unknown }>;
-  getSession?: () => Promise<{ data: { session: unknown | null } }>;
+  getSession?: () => Promise<{ data: { session: unknown | null }; error?: unknown }>;
 }): Promise<{ ok: boolean }> {
   try {
     const { error } = await auth.signOut({ scope: "local" });
@@ -90,8 +90,10 @@ export async function endThisSession(auth: {
   }
   try {
     if (!auth.getSession) return { ok: false };
-    const { data } = await auth.getSession();
-    return { ok: data.session === null };
+    // The provider also answers "no session" when it could not refresh one: only an answer without an
+    // error proves this device is signed out.
+    const { data, error } = await auth.getSession();
+    return { ok: data.session === null && !error };
   } catch {
     return { ok: false };
   }

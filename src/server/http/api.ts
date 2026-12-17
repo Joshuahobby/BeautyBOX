@@ -71,6 +71,12 @@ export function withApi<
       return response;
     } catch (error) {
       if (isDomainError(error)) return errorResponse(error, requestId);
+      // The browser closed the connection while its request was being read (for example a page reload
+      // during a save). Nothing went wrong here, so it is not logged as an error; anything else still is.
+      if (clientAborted(request, error)) {
+        logEvent("info", "api_client_aborted", { requestId, route: request.nextUrl.pathname.replace(/[0-9a-f-]{36}/gi, ":id") });
+        return errorResponse(new DomainError("INTERNAL_ERROR", "The request was cut off. Please try again."), requestId);
+      }
       logEvent("error", "api_unhandled", {
         requestId,
         route: request.nextUrl.pathname.replace(/[0-9a-f-]{36}/gi, ":id"),
@@ -88,6 +94,17 @@ export function withApi<
       );
     }
   };
+}
+
+/**
+ * A confirmed client disconnect: the error is an abort, and either the request signal fired or Node
+ * reported the connection reset by the browser (ECONNRESET). Any other failure stays an error.
+ */
+export function clientAborted(request: Pick<Request, "signal">, error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as Error & { code?: unknown }).code;
+  const isAbort = error.name === "AbortError" || error.message === "aborted";
+  return isAbort && (request.signal?.aborted === true || code === "ECONNRESET");
 }
 
 /** Parse a JSON body strictly against a schema (unknown fields rejected). */

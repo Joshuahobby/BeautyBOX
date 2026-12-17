@@ -114,4 +114,20 @@ describe("starting over from the sign-in page", () => {
     const still = await endThisSession({ signOut: async () => ({ error: { message: "network" } }), getSession: async () => ({ data: { session: { user: {} } } }) });
     expect(still.ok).toBe(false);
   });
+
+  it("does not move on when the session check itself failed", async () => {
+    // A failed refresh also comes back without a session, but with an error.
+    const failed = await endThisSession({
+      signOut: async () => ({ error: { message: "network" } }),
+      getSession: async () => ({ data: { session: null }, error: { message: "refresh failed" } }),
+    });
+    expect(failed.ok).toBe(false);
+    const thrown = await endThisSession({
+      signOut: async () => ({ error: { message: "network" } }),
+      getSession: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(thrown.ok).toBe(false);
+  });
 });

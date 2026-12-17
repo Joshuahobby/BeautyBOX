@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import sharp from "sharp";
-import type { BrowserContext } from "@playwright/test";
 import { expect, test, type Browser, type Page } from "./fixtures";
 import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
@@ -227,8 +226,7 @@ for (const journey of JOURNEYS) {
     await expect.poll(kept).toContain("Kimironko");
     await expect.poll(kept).toContain("REGISTERED_BUSINESS");
     expect(await kept()).not.toMatch(/0788 123 456|100200300/);
-    // Autosave has settled, so no save is cut off by the reload or lands after it.
-    await expect(page.locator("#sell-autosave").filter({ visible: true })).toHaveText(/^Saved, except Contact phone and Business TIN\./);
+    // No waiting for "Saved": a save still out, or one sent as the page closes, is waited for by the reloaded page.
     await page.reload();
     await expect(page.getByLabel("Shop name", { exact: true }).filter({ visible: true })).toHaveValue(shopName);
     await expect(page.getByLabel("Area of Kigali").filter({ visible: true })).toHaveValue("Kimironko");
@@ -355,6 +353,23 @@ for (const journey of JOURNEYS) {
     expect(await everythingKept(), "the e-mailed code is never kept on the device").not.toContain(code);
 
     if (journey.viewport.width === 1280) {
+      await test.step("closing the code window returns the cursor to Send application", async () => {
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(send).toBeFocused();
+        await send.click();
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("button", { name: "Cancel" }).filter({ visible: true }).click();
+        await expect(dialog).toBeHidden();
+        await expect(send).toBeFocused();
+        // Opening it again uses the same code: no second one is sent.
+        await send.click();
+        await expect(dialog).toBeVisible();
+        await expect(sentTo).toBeVisible();
+      });
+    }
+
+    if (journey.viewport.width === 1280) {
       await test.step("422 shows Fix buttons that move focus to the field", async () => {
         // The server names a missing item this screen did not know about, and the fresh look fails.
         await page.route("**/api/v1/vendor/onboarding/submit", (route) =>
@@ -364,13 +379,18 @@ for (const journey of JOURNEYS) {
             body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Complete the missing parts of your application.", fieldErrors: [{ field: "kycHolderName", message: "This is required before you can submit." }] }),
           }),
         );
-        await page.route("**/api/v1/vendor/onboarding", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
+        await page.route((url) => url.pathname === "/api/v1/vendor/onboarding", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
         await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
         await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
         await expect(dialog).toBeHidden();
         const fix = page.getByRole("button", { name: "Fix in step 2" }).filter({ visible: true });
         await expect(fix).toBeFocused();
-        await expect(page.getByRole("button", { name: "Check again", exact: true }).filter({ visible: true })).toBeVisible();
+        const again = page.getByRole("button", { name: "Check again", exact: true }).filter({ visible: true });
+        await expect(again).toBeVisible();
+        // Looking again still fails: the seller is told so, and can try once more.
+        await again.click();
+        await expect(page.getByText("We still could not look at your application. Check your connection, then choose Check again.").filter({ visible: true })).toBeVisible();
+        await expect(again).toBeVisible();
         await page.unrouteAll({ behavior: "wait" });
         await fix.click();
         await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
@@ -456,18 +476,29 @@ for (const journey of JOURNEYS) {
 
 // ---- Autosave of an unfinished application (Phase 2 M2b) ------------------------------------------
 
-let autosaveSession: Awaited<ReturnType<BrowserContext["storageState"]>> | null = null;
-let autosaveEmail = "";
+/** Opens seller applications if they are closed, so an autosave test also runs on its own (-g). */
+async function ensureApplicationsOpen(page: Page) {
+  const headers = { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! };
+  const current = await page.request.get("/api/v1/staff/settings", { headers });
+  expect(current.status()).toBe(200);
+  const settings = await current.json();
+  if (settings.vendorSignupEnabled) return;
+  const opened = await page.request.put("/api/v1/staff/settings", {
+    headers: { ...headers, "Idempotency-Key": randomUUID() },
+    data: { settings: { ...settings, vendorSignupEnabled: true }, expectedVersion: settings.version, reason: "Open seller applications for the browser rehearsal" },
+  });
+  expect(opened.status(), await opened.text()).toBe(200);
+}
 
-test("reload within 2 seconds restores the typed draft", async ({ page }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 360, height: 780 });
+/** A new seller who has saved step 1 and is on step 2. Each autosave test makes its own. */
+async function sellerOnDocuments(page: Page) {
+  await ensureApplicationsOpen(page);
   const suffix = randomUUID().slice(0, 8);
-  autosaveEmail = `autosave-${suffix}@example.test`;
+  const email = `autosave-${suffix}@example.test`;
   await page.goto("/sell");
   await expect(page.getByText("Security check complete.").filter({ visible: true })).toBeVisible();
   await page.getByLabel("Your name or shop name").filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
-  await page.getByLabel("Email", { exact: true }).filter({ visible: true }).fill(autosaveEmail);
+  await page.getByLabel("Email", { exact: true }).filter({ visible: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).filter({ visible: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Create account and start" }).filter({ visible: true }).click();
   await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
@@ -479,49 +510,59 @@ test("reload within 2 seconds restores the typed draft", async ({ page }) => {
   await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 777 360");
   await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
   await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  const row = async () =>
+    (await sql<{ name: string; bio: string | null; kyc_holder_name: string | null }>(
+      "SELECT s.name, s.bio, s.kyc_holder_name FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1",
+      [email],
+    ))[0]!;
+  return { email, suffix, row };
+}
 
-  // The name on the ID is saved to the server after a short pause, never to this device.
+const draftKeys = (page: Page) => page.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("beautybox:sell-draft:")));
+
+test("reload within 2 seconds restores the typed draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { suffix, row } = await sellerOnDocuments(page);
+
+  // The name on the ID is typed and the page reloads at once: before the pause that starts a save,
+  // and without waiting for "Saved". It is never kept on this device; the save sent as the page
+  // closes brings it back.
   const holder = `Synthetic Holder ${suffix}`;
   const field = page.getByLabel("Full name on your ID").filter({ visible: true });
   await field.fill(holder);
   const typedAt = Date.now();
-  const savedName = async () =>
-    (await sql<{ kyc_holder_name: string | null }>(
-      "SELECT s.kyc_holder_name FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1",
-      [autosaveEmail],
-    ))[0]?.kyc_holder_name ?? null;
-  // The save starts 1.5 seconds after the last key; the reload follows as soon as the server has it.
-  await expect.poll(savedName, { timeout: 5_000, intervals: [100] }).toBe(holder);
-  const savedAfter = Date.now() - typedAt;
-  test.info().annotations.push({ type: "saved-after-ms", description: String(savedAfter) });
-  // 1.5 seconds of pause plus one local request; the poll itself adds up to a few hundred milliseconds.
-  expect(savedAfter, "saved about 2 seconds after the last key").toBeLessThan(3_000);
-  await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)))).not.toContain(holder);
+  await page.waitForTimeout(300);
   await page.reload();
+  const reloadedAfter = Date.now() - typedAt;
+  test.info().annotations.push({ type: "reload-started-after-ms", description: String(reloadedAfter) });
+  expect(reloadedAfter, "the reload happens within 2 seconds of the last key").toBeLessThan(2_000);
   await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
   await expect(field).toHaveValue(holder);
-  autosaveSession = await page.context().storageState();
+  expect((await row()).kyc_holder_name).toBe(holder);
+  expect(await page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)))).not.toContain(holder);
+  // Nothing is left for a later page to wait for, and no conflict is blamed on another screen.
+  expect(await page.evaluate(() => window.sessionStorage.getItem("beautybox:sell-final-save"))).toBeNull();
+  await expect(page.getByText(/^Your application was changed on another screen\./).filter({ visible: true })).toHaveCount(0);
 });
 
 test("409 reloads and keeps the field being typed", async ({ browser }) => {
   test.setTimeout(120_000);
-  test.skip(!autosaveSession, "needs the seller from the previous test");
-  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, storageState: autosaveSession!, viewport: { width: 360, height: 780 } });
+  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, viewport: { width: 360, height: 780 } });
   try {
     const here = await context.newPage();
+    const { row } = await sellerOnDocuments(here);
     const other = await context.newPage();
+    await other.goto("/sell");
+    await expect(other.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
     for (const page of [here, other]) {
-      await page.goto("/sell");
-      await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
       await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
       await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
     }
     // The other screen saves first.
     await other.getByLabel("About your shop").filter({ visible: true }).fill("Bio from the other screen");
-    const savedBio = async () =>
-      (await sql<{ bio: string | null }>("SELECT s.bio FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1", [autosaveEmail]))[0]?.bio ?? null;
-    await expect.poll(savedBio, { timeout: 10_000 }).toBe("Bio from the other screen");
+    await expect.poll(async () => (await row()).bio, { timeout: 10_000 }).toBe("Bio from the other screen");
     await expect(other.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
 
     // This screen, still on the older version, is typing the shop name.
@@ -530,16 +571,22 @@ test("409 reloads and keeps the field being typed", async ({ browser }) => {
     await expect(here.getByText(/^Your application was changed on another screen\./).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
     await expect(name).toHaveValue("Name typed on this screen");
     await expect(here.getByLabel("About your shop").filter({ visible: true })).toHaveValue("Bio from the other screen");
-    const savedRow = async () =>
-      (await sql<{ name: string; bio: string | null }>("SELECT s.name, s.bio FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1", [autosaveEmail]))[0];
-    await expect.poll(savedRow, { timeout: 10_000 }).toEqual({ name: "Name typed on this screen", bio: "Bio from the other screen" });
+    await expect.poll(async () => { const { name: saved, bio } = await row(); return { saved, bio }; }, { timeout: 10_000 }).toEqual({ saved: "Name typed on this screen", bio: "Bio from the other screen" });
     await expect(here.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
 
-    // Signing out leaves no copy of the application on this device.
+    // The other screen has a change waiting to be saved when this one signs out. It stops at once:
+    // the change is never sent, and no copy of the application comes back on this device.
+    await other.getByLabel("About your shop").filter({ visible: true }).fill("Typed just before signing out");
     await here.goto("/vendor");
     await here.getByRole("button", { name: "Sign out" }).filter({ visible: true }).click();
     await expect(here).toHaveURL(/\/vendor\/sign-in/);
-    expect(await here.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("beautybox:sell-draft:")))).toEqual([]);
+    expect(await draftKeys(here)).toEqual([]);
+    await here.waitForTimeout(3_000);
+    expect(await draftKeys(here)).toEqual([]);
+    expect((await row()).bio).toBe("Bio from the other screen");
+    // The other screen says why it stopped. (The test sign-in cookie outlives a sign-out, so the
+    // redraw that follows "done" shows the same account here; with real sign-in it shows sign-up.)
+    await expect(other.getByText("You signed out on another screen. Sign in again to continue your application.").filter({ visible: true })).toBeVisible();
   } finally {
     await context.close();
   }

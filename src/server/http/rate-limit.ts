@@ -15,7 +15,8 @@ export const LIMITS = {
   vendorStepUpStatus: { limit: 60, windowSeconds: 600 }, // looking up a code that is already open
   vendorKycUpload: { limit: 20, windowSeconds: 600 },
   vendorMediaUpload: { limit: 30, windowSeconds: 600 },
-  vendorOnboarding: { limit: 60, windowSeconds: 600 },
+  vendorOnboarding: { limit: 60, windowSeconds: 600 }, // Save and continue, per seller
+  vendorOnboardingAutosave: { limit: 120, windowSeconds: 600 }, // saves while typing, per seller; never uses up Save and continue
   vendorSubmit: { limit: 10, windowSeconds: 3600 },
   vendorPush: { limit: 20, windowSeconds: 600 }, // seller device enrol and revoke, per member
   vendorPushStatus: { limit: 120, windowSeconds: 600 }, // "are alerts on for this browser?" per member
