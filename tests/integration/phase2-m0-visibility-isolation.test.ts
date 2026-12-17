@@ -82,6 +82,7 @@ async function fixture() {
   const oil = await item("vendor-oil");
   const pending = await item("pending-cream", seller.id, "PENDING_REVIEW");
   const hidden = await item("inactive-cream", inactive.id);
+  const inactiveOil = await item("inactive-oil", inactive.id);
   const startsAt = new Date(Date.now() - 60000);
   await db().offer.createMany({
     data: [cream, pending, hidden].map(({ id }) => ({
@@ -93,15 +94,19 @@ async function fixture() {
       dataOrigin: "VERIFIED" as const,
     })),
   });
-  for (const other of [oil, pending]) {
+  for (const { sellerId, name, items } of [
+    { sellerId: seller.id, name: "Eligible pair", items: [cream, oil] },
+    { sellerId: seller.id, name: "Pending pair", items: [cream, pending] },
+    { sellerId: inactive.id, name: "Inactive shop pair", items: [hidden, inactiveOil] },
+  ]) {
     await db().bundle.create({
       data: {
-        sellerId: seller.id,
-        name: other === oil ? "Eligible pair" : "Pending pair",
+        sellerId,
+        name,
         startsAt,
         percentOff: 10,
         dataOrigin: "VERIFIED",
-        items: { create: [cream, other].map(({ id }, position) => ({ productId: id, position })) },
+        items: { create: items.map(({ id }, position) => ({ productId: id, position })) },
       },
     });
   }
@@ -162,6 +167,7 @@ it("withholds stock counts for hidden variants even when queried directly by ID"
   expect((await availableQuantities([hidden.variantId])).size).toBe(0);
   await db().seller.update({ where: { id: otherLocation.sellerId }, data: { isActive: true } });
   expect(await availableQuantities([hidden.variantId])).toEqual(new Map([[hidden.variantId, 5]]));
+  expect((await liveBundles(db(), [hidden.id])).map((b) => b.name)).toEqual(["Inactive shop pair"]);
 });
 
 it("keeps third-party products off the shelf, menus, promotions and cart while disabled", async () => {
@@ -203,12 +209,13 @@ it("requires every product in an offer or bundle to pass moderation and seller c
   expect(await getProductBySlug("inactive-cream")).toBeNull();
   expect((await listProducts({ category: categorySlug, maxPriceRwf: 8000 })).items.map((p) => p.slug)).toEqual([slug]);
   expect([...(await liveOffers(db(), [cream.id, pending.id, hidden.id])).keys()]).toEqual([cream.id]);
-  expect((await liveBundles(db(), [cream.id])).map((b) => b.name)).toEqual(["Eligible pair"]);
+  expect((await liveBundles(db(), [cream.id, hidden.id])).map((b) => b.name)).toEqual(["Eligible pair"]);
   expect((await planBundles(plans))[0]?.status).toBe("NEW");
   const session = await newCustomer();
   const cart = await addToCart(session, cream.variantId, 1);
   expect(cart.canCheckout).toBe(true);
   await db().seller.update({ where: { id: seller.id }, data: { isPaused: true } });
+  expect(await liveBundles(db(), [cream.id])).toEqual([]);
   expect(await getProductBySlug(slug)).toBeNull();
   expect((await getCartView(session)).canCheckout).toBe(false);
   expect(
