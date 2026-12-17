@@ -1,5 +1,39 @@
 // Plain-language names for seller screens. Internal codes (field names, enum values) never reach people.
 
+// ---- Offers and bundles (Phase 2 M2c). The server's own refusals are in src/modules/vendors/promotions.ts. ----
+
+export const PROMOTION_COPY = {
+  title: "Offers and bundles",
+  code: "Confirm this discount with your 6-digit code.",
+  offer: "Offer",
+  bundle: "Bundle",
+  name: "Bundle name",
+  chooseOne: "Choose one approved product",
+  chooseMany: "Choose 2 to 6 approved products",
+  empty: "You can create an offer once a product is approved.",
+  percent: "Discount (%)",
+  start: "Starts (Kigali time)",
+  end: "Ends (Kigali time)",
+  before: "Before",
+  after: "After",
+  range: "to",
+  warning: "This discount is above 20%.",
+  steep: "This discount is 50% or more. We’ll email you a code to confirm.",
+  confirm: "I confirm this price",
+  createOffer: "Create offer",
+  createBundle: "Create bundle",
+  verify: "Confirm discount",
+  saving: "Saving discount",
+  createdOffer: "Offer created.",
+  createdBundle: "Bundle created.",
+  current: "Current and scheduled",
+  endOffer: "End offer",
+  endBundle: "End bundle",
+  endedOffer: "Offer ended.",
+  endedBundle: "Bundle ended.",
+  failed: "We could not save this change. Try again.",
+} as const;
+
 // ---- Seller workspace shell (Phase 2 M2b). Wording for the founder to adjust here. ----
 
 export type VendorTabId = "home" | "orders" | "products" | "money" | "shop";

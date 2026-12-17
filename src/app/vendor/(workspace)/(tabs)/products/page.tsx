@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
-import { PRODUCT_COPY, VENDOR_EMPTY, VENDOR_TABS } from "@/components/vendor/labels";
+import { PRODUCT_COPY, PROMOTION_COPY, VENDOR_EMPTY, VENDOR_TABS } from "@/components/vendor/labels";
 import { ProductStatePill } from "@/components/vendor/ProductStatePill";
 import styles from "@/components/vendor/Vendor.module.css";
 import { MODERATION_TYPICAL_WAIT } from "@/modules/catalog/moderation-checks";
@@ -45,10 +45,11 @@ export default async function VendorProductsPage({ searchParams }: { searchParam
       {approved ? (
         <>
           <p className={styles.lead}>{trusted ? PRODUCT_COPY.trustedLead : PRODUCT_COPY.reviewLead(MODERATION_TYPICAL_WAIT)}</p>
-          <div>
+          <div className={styles.row}>
             <ButtonLink href="/vendor/products/new">
               <Plus size={18} aria-hidden="true" /> {PRODUCT_COPY.add}
             </ButtonLink>
+            <ButtonLink variant="secondary" href="/vendor/promotions">{PROMOTION_COPY.title}</ButtonLink>
           </div>
         </>
       ) : (

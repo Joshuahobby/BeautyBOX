@@ -66,6 +66,16 @@
   text-underline-offset: 3px;
 }
 
+.promotion {
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
+}
+
+.promotion input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .stack {
   display: grid;
   gap: var(--space-4);

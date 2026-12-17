@@ -200,12 +200,17 @@ async function lockBundleProducts(tx: Tx, ids: string[]) {
   }
   const sorted = [...ids].sort();
   const products = await tx.$queryRaw<
-    { id: string; title: string; publish_state: string; data_origin: string }[]
+    { id: string; title: string; publish_state: string; data_origin: string; seller_id: string; official: boolean }[]
   >`
-    SELECT id, title, publish_state, data_origin FROM commerce.products
+    SELECT id, title, publish_state, data_origin, seller_id,
+           seller_id IN (SELECT id FROM commerce.sellers WHERE type = 'FIRST_PARTY') AS official
+      FROM commerce.products
      WHERE id IN (${Prisma.join(sorted.map((id) => Prisma.sql`${id}::uuid`))})
      ORDER BY id FOR UPDATE`;
   if (products.length !== ids.length) throw notFound();
+  if (products.some(p => !p.official || p.seller_id !== products[0]!.seller_id)) {
+    throw new DomainError("VALIDATION_ERROR", "Choose products from the BeautyBOX shop only.");
+  }
   const errors = products
     .filter((p) => p.publish_state === "ARCHIVED")
     .map((p) => ({ field: "productIds", message: `${p.title} is archived.` }));

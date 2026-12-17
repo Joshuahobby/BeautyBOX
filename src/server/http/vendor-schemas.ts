@@ -148,8 +148,6 @@ export const vendorSubmitInput = z.strictObject({
 });
 export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
 
-export const vendorStepUpIssueInput = z.strictObject({ expectedSellerId: z.uuid().optional(), action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
-
 export const vendorMediaIntentInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),
   purpose: z.enum(["SHOP_BRANDING", "PRODUCT_PHOTO"]),
@@ -159,6 +157,28 @@ export const vendorMediaIntentInput = z.strictObject({
 
 // PostgreSQL text and JSONB cannot store NUL or unpaired UTF-16 surrogates.
 const productString = z.string().refine(value => !value.includes("\0") && !/\p{Cs}/u.test(value));
+
+export const vendorEndPromotionInput = z.strictObject({ expectedSellerId: z.uuid().optional() });
+const dates = { startsAt: z.iso.datetime({ offset: true }), endsAt: z.iso.datetime({ offset: true }) };
+const discount = {
+  percentOff: z.number().int().min(1).max(90),
+  previewConfirmed: z.boolean().optional(),
+};
+const offer = z.strictObject({ ...discount, ...dates, productId: z.uuid().toLowerCase() });
+const bundle = z.strictObject({
+  ...discount, ...dates, endsAt: dates.endsAt.optional(), name: productString.trim().min(1).max(80),
+  productIds: z.array(z.uuid().toLowerCase()).min(2).max(6).refine(ids => new Set(ids).size === ids.length),
+});
+const proof = { stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }).optional() };
+export const vendorOfferInput = offer.extend({ ...vendorEndPromotionInput.shape, ...proof });
+export const vendorBundleInput = bundle.extend({ ...vendorEndPromotionInput.shape, ...proof });
+export type VendorOfferInput = z.infer<typeof vendorOfferInput>;
+export type VendorBundleInput = z.infer<typeof vendorBundleInput>;
+export const onboardingStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_ONBOARDING_SUBMIT") });
+export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
+  onboardingStepUpInput,
+  vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),
+]);
 export const vendorMediaFinalizeInput = z.strictObject({ alt: productString.max(240) });
 
 // Leave room for the JSON envelope and multibyte text. The draft command checks

@@ -64,8 +64,8 @@ async function choose(page: Page, count: number) {
   await input.setFiles(files);
 }
 
-async function submit(page: Page) {
-  await field(page, "Product name").fill("Synthetic balm");
+async function submit(page: Page, title = "Synthetic balm") {
+  await field(page, "Product name").fill(title);
   await field(page, "Category").selectOption({index:1});
   await field(page, "Brand").fill("Synthetic");
   await field(page, "Description").fill("Test balm");
@@ -83,12 +83,12 @@ async function audit(page: Page) {
   expect(issues.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
 }
 
-async function editApproved(page: Page, count = 1) {
+async function editApproved(page: Page, count = 1, title = "Synthetic balm") {
   await page.goto("/vendor/products/new");
   await choose(page, count);
   await expect(photos(page)).toHaveCount(count);
-  await submit(page);
-  await text(page,"Synthetic balm").click();
+  await submit(page, title);
+  await text(page,title).click();
   await expect(page).toHaveURL(/\/vendor\/products\/[a-f0-9-]{36}$/);
   const productId = page.url().split("/").pop()!;
   await sql("UPDATE commerce.product_media SET review_state='APPROVED' WHERE product_id=$1", [productId]);
@@ -100,6 +100,50 @@ async function editApproved(page: Page, count = 1) {
 for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
   test.describe(`${viewport.width}px`, () => {
     test.use({viewport});
+
+    test("offers and bundles with a price check and a steep discount code", async ({page}) => {
+      await editApproved(page);
+      await editApproved(page, 1, "Synthetic cream");
+      await page.goto("/vendor/products");
+      await page.getByRole("link", { name: "Offers and bundles" }).filter({ visible: true }).click();
+      await expect(page).toHaveURL("/vendor/promotions");
+      await field(page, "Synthetic balm").check();
+      await field(page, "Discount (%)").fill("25");
+      const end = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
+      await field(page, "Ends (Kigali time)").fill(end);
+      const warning = page.getByRole("group", { name: "This discount is above 20%." }).filter({ visible: true });
+      await expect(warning).toContainText("RWF 15,000");
+      await expect(warning).toContainText("RWF 11,300");
+      await audit(page);
+      await field(page, "I confirm this price").check();
+      await button(page, "Create offer").click();
+      await expect(text(page, "Offer created.")).toBeFocused();
+      await button(page, "End offer").click();
+      await expect(text(page, "Offer ended.")).toBeFocused();
+      await expect(button(page, "End offer")).toHaveCount(0);
+      await field(page, "Synthetic cream").check();
+      await field(page, "Discount (%)").fill("50");
+      await field(page, "Ends (Kigali time)").fill(end);
+      await field(page, "I confirm this price").check();
+      await button(page, "Create offer").click();
+      const dialog = page.getByRole("dialog").filter({ visible: true });
+      await expect(dialog).toContainText("RWF 15,000");
+      await expect(dialog).toContainText("RWF 7,500");
+      await expect(field(page, "6-digit code")).toBeEnabled();
+      await audit(page);
+      await button(page, "Cancel").click();
+      await field(page, "Bundle").check();
+      await field(page, "Bundle name").fill("Synthetic set");
+      await field(page, "Synthetic balm").check();
+      await field(page, "Synthetic cream").check();
+      await field(page, "Discount (%)").fill("20");
+      await button(page, "Create bundle").click();
+      await expect(text(page, "Bundle created.")).toBeFocused();
+      await expect(button(page, "End bundle")).toBeVisible();
+      await audit(page);
+      await button(page, "End bundle").click();
+      await expect(text(page, "Bundle ended.")).toBeFocused();
+    });
 
     test("lists a product with five photos in one pass", async ({page}) => {
       await page.goto("/vendor/products");

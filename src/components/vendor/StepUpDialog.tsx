@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError } from "@/lib/api-client";
+import type { VendorBundleInput, VendorOfferInput } from "@/server/http/vendor-schemas";
+import { PROMOTION_COPY } from "./labels";
 import {
   challengeHeldWhileIssuing,
   checkStepUpSubmit,
@@ -33,6 +35,7 @@ import styles from "./Vendor.module.css";
  * for and again the moment it expires, so a failed replacement request leaves nothing to send.
  */
 export function StepUpDialog({
+  promotion,
   open,
   sellerId,
   onSessionError,
@@ -44,6 +47,7 @@ export function StepUpDialog({
   onConfirm,
   onCloseAutoFocus,
 }: {
+  promotion?: { payload: VendorOfferInput | VendorBundleInput; preview: React.ReactNode };
   open: boolean;
   sellerId: string;
   onSessionError: (error: ApiError) => void;
@@ -83,6 +87,7 @@ export function StepUpDialog({
 
   /** The code already open for this draft, if the server can say. Not knowing is the same as none. */
   async function openChallenge(): Promise<StepUpChallenge | null> {
+    if (promotion) return null;
     try {
       return (await api<{ challenge: StepUpChallenge | null }>(`/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT&expectedSellerId=${encodeURIComponent(sellerId)}`)).challenge;
     } catch (cause) {
@@ -92,7 +97,10 @@ export function StepUpDialog({
   }
 
   async function newChallenge(): Promise<StepUpChallenge> {
-    const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT", expectedSellerId: sellerId } });
+    const body = promotion
+      ? { action: "VENDOR_STEEP_DISCOUNT", expectedSellerId: sellerId, payload: promotion.payload }
+      : { action: "VENDOR_ONBOARDING_SUBMIT", expectedSellerId: sellerId };
+    const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body });
     return { challengeId: sent.challengeId, expiresAt: sent.expiresAt, version };
   }
 
@@ -236,9 +244,10 @@ export function StepUpDialog({
         <Dialog.Content className={styles.dialog} aria-describedby="step-up-description" onCloseAutoFocus={onCloseAutoFocus}>
           <Dialog.Title className="section-title">Confirm it is you</Dialog.Title>
           <div id="step-up-description">
+            {promotion?.preview}
             {active ? (
               <>
-                <p>Enter the code to send your application. It only works for the application as it is now.</p>
+                <p>{promotion ? PROMOTION_COPY.code : "Enter the code to send your application. It only works for the application as it is now."}</p>
                 <p>{stepUpSendingMessage(email)}</p>
               </>
             ) : (
@@ -274,8 +283,8 @@ export function StepUpDialog({
               help={!active && expired && !issuing ? STEP_UP_CODE_EXPIRED : undefined}
             />
             <div className={styles.actions}>
-              <Button type="submit" busy={busy} busyLabel="Sending your application" disabled={!active || issuing || !checkReady}>
-                Send application
+              <Button type="submit" busy={busy} busyLabel={promotion ? PROMOTION_COPY.saving : "Sending your application"} disabled={!active || issuing || !checkReady}>
+                {promotion ? PROMOTION_COPY.verify : "Send application"}
               </Button>
               <Button variant="secondary" onClick={() => void issue(true)} busy={issuing} busyLabel="Sending a code" disabled={busy}>
                 Send a new code

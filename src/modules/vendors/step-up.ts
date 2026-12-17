@@ -10,6 +10,8 @@ import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorContext } from "./identity";
 import { enqueueVendorNotification, vendorEmailIsOff, vendorNotificationJobId } from "./notifications";
 
+export const STEEP_DISCOUNT_ACTION = "VENDOR_STEEP_DISCOUNT";
+
 type Binding = {
   action: string;
   resourceId?: string | null;

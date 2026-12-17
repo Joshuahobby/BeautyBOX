@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { createProduct } from "@/modules/dev/fixtures";
 import { db } from "@/server/db";
+import { decryptField } from "@/server/crypto";
+
+export async function vendorCode(challengeId: string) {
+  const message = await db().vendorNotification.findFirstOrThrow({
+    where: { eventType: "VENDOR_STEP_UP_OTP", payload: { path: ["challengeId"], equals: challengeId } },
+  });
+  return { challengeId, code: decryptField((message.payload as { encryptedOtp: string }).encryptedOtp) };
+}
 
 export async function approvedVendor() {
   const authUserId = randomUUID();

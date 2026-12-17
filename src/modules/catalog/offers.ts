@@ -1,7 +1,7 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { z } from "@/lib/validation";
-import { offerUnitPrice } from "@/lib/offer-price";
+import { discountBand, offerUnitPrice } from "@/lib/offer-price";
 import { db, transaction, type Db, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -210,7 +210,7 @@ function validateWindowDates(startsAt: Date, endsAt: Date, at: Date): void {
 }
 
 /** Non-ended offers on the same product whose remaining active window overlaps [startsAt, endsAt). */
-async function findOverlappingOffers(
+export async function findOverlappingOffers(
   tx: Tx,
   opts: { productIds: string[]; startsAt: Date; endsAt: Date; excludeOfferId?: string; at: Date },
 ) {
@@ -252,11 +252,14 @@ export async function createOffers(
     });
     if (claim.kind === "REPLAY") return;
     // Lock the products (in a fixed order) so two staff cannot create overlapping offers.
-    const products = await tx.$queryRaw<{ id: string; title: string; publish_state: string; data_origin: string }[]>`
-      SELECT id, title, publish_state, data_origin FROM commerce.products
+    const products = await tx.$queryRaw<{ id: string; title: string; publish_state: string; data_origin: string; official: boolean }[]>`
+      SELECT id, title, publish_state, data_origin,
+             seller_id IN (SELECT id FROM commerce.sellers WHERE type = 'FIRST_PARTY') AS official
+        FROM commerce.products
        WHERE id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
        ORDER BY id FOR UPDATE`;
     if (products.length !== ids.length) throw notFound();
+    if (products.some(p => !p.official)) throw new DomainError("VALIDATION_ERROR", "Only the seller can set this offer.");
     const errors: { field: string; message: string }[] = [];
     for (const p of products) {
       if (p.publish_state === "ARCHIVED") errors.push({ field: "productIds", message: `${p.title} is archived.` });
@@ -348,7 +351,7 @@ export async function updateOffer(
       requestHash: requestHash("updateOffer", body),
     });
     if (claim.kind === "REPLAY") return;
-    const existing = await tx.offer.findUnique({ where: { id: offerId }, select: { id: true, productId: true } });
+    const existing = await tx.offer.findFirst({ where: { id: offerId, product: { seller: { type: "FIRST_PARTY" } } }, select: { id: true, productId: true } });
     if (!existing) throw notFound();
     // Lock product before offer (same order as createOffers) to prevent concurrent overlap deadlocks.
     const prodRows = await tx.$queryRaw<{ id: string; title: string; publish_state: string }[]>`
@@ -626,9 +629,10 @@ function buildReviewFlags(opts: {
 }): OfferReviewFlag[] {
   if (opts.status === "ENDED") return [];
   const flags: OfferReviewFlag[] = [];
-  if (opts.percentOff >= 50) {
+  const band = discountBand(opts.percentOff);
+  if (band === "STEP_UP") {
     flags.push({ code: "STEEP_DISCOUNT", label: "Steep discount", tone: "danger" });
-  } else if (opts.percentOff > 20) {
+  } else if (band === "WARN") {
     flags.push({ code: "ABOVE_MARGIN_CAP", label: "Above 20% margin cap", tone: "warning" });
   }
   if (opts.publishState === "DRAFT") {
