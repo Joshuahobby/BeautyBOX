@@ -46,7 +46,9 @@ async function requireCategory(tx: Tx, id: string) {
   if (!category) throw new DomainError("VALIDATION_ERROR", "Choose an available category.");
 }
 
-async function ownPhotos(tx: Tx, ctx: VendorContext, ids: string[]) {
+const attachedPhoto = () => new DomainError("CONFLICT", "A photo is already attached to a product.");
+
+async function ownPhotos(tx: Tx, ctx: VendorContext, ids: string[], currentProductId?: string) {
   if (!ids.length) return [];
   const uploads = await tx.mediaUpload.findMany({
     where: { id: { in: ids }, sellerId: ctx.sellerId, state: "FINALIZED", purpose: "PRODUCT_PHOTO" },
@@ -57,10 +59,53 @@ async function ownPhotos(tx: Tx, ctx: VendorContext, ids: string[]) {
     if (!upload?.storageKey || !upload.width || !upload.height) throw notFound();
     return { storageKey: upload.storageKey, width: upload.width, height: upload.height, alt: upload.alt };
   });
-  if (await tx.productMedia.findFirst({ where: { storageKey: { in: photos.map(p => p.storageKey) } }, select: { id: true } })) {
-    throw new DomainError("CONFLICT", "A photo is already attached to a product.");
-  }
+  const attached = await tx.productMedia.findFirst({
+    where: { storageKey: { in: photos.map(p => p.storageKey) }, ...(currentProductId && { productId: { not: currentProductId } }) },
+    select: { id: true },
+  });
+  if (attached) throw attachedPhoto();
   return photos;
+}
+
+async function photoEdits(tx: Tx, ctx: VendorContext, productId: string, ids: string[]) {
+  const photos = await ownPhotos(tx, ctx, ids, productId);
+  const existing = await tx.productMedia.findMany({
+    where: { productId, OR: [{ reviewState: { not: "REJECTED" } }, { storageKey: { in: photos.map(p => p.storageKey) } }] },
+    select: { id: true, storageKey: true, sortOrder: true, reviewState: true },
+  });
+  const removed = existing.filter(row => row.reviewState !== "REJECTED" && !photos.some(p => p.storageKey === row.storageKey));
+  const added = [];
+  const moved = [];
+  for (const [sortOrder, photo] of photos.entries()) {
+    const row = existing.find(m => m.storageKey === photo.storageKey);
+    if (!row || row.reviewState === "REJECTED") added.push({ ...photo, sortOrder, previousId: row?.id });
+    else if (row.sortOrder !== sortOrder) moved.push({ id: row.id, sortOrder });
+  }
+  return { removed, added, moved };
+}
+
+async function applyPhotoEdits(tx: Tx, productId: string, title: string, edits: Awaited<ReturnType<typeof photoEdits>>) {
+  // As in the staff catalogue, keep removed rows for history and for the product sync batch.
+  if (edits.removed.length) {
+    await tx.productMedia.updateMany({
+      where: { productId, id: { in: edits.removed.map(row => row.id) } }, data: { reviewState: "REJECTED" },
+    });
+  }
+  for (const { id, sortOrder } of edits.moved) {
+    await tx.productMedia.update({ where: { id, productId }, data: { sortOrder } });
+  }
+  for (const { previousId, ...photo } of edits.added) {
+    if (previousId) {
+      await tx.productMedia.update({ where: { id: previousId, productId }, data: { sortOrder: photo.sortOrder, reviewState: "PENDING" } });
+      continue;
+    }
+    try {
+      await tx.productMedia.create({ data: { ...photo, productId, alt: photo.alt || title, reviewState: "PENDING" } });
+    } catch (error) {
+      if (isUniqueViolation(error, "storage_key")) throw attachedPhoto();
+      throw error;
+    }
+  }
 }
 
 export async function getVendorProductDraft(ctx: VendorContext, id?: string) {
@@ -151,7 +196,7 @@ export async function submitVendorProduct(
     try {
       return await transaction(tx => createListing(tx, ctx, input, key, requestId));
     } catch (error) {
-      if (isUniqueViolation(error, "storage_key")) throw new DomainError("CONFLICT", "A photo is already attached to a product.");
+      if (isUniqueViolation(error, "storage_key")) throw attachedPhoto();
       if (!isUniqueViolation(error, "slug") && !isUniqueViolation(error, "sku")) throw error;
       if (attempt >= 4) throw new DomainError("CONFLICT", "Could not generate a product code. Try again.");
     }
@@ -190,10 +235,12 @@ export async function updateVendorProduct(
       if (!variant) throw notFound();
       if (variant.priceRwf !== BigInt(priceRwf)) prices.push({ id, priceRwf: BigInt(priceRwf) });
     }
-    const changed = textFieldsChanged(before, text);
+    const photos = input.photoUploadIds ? await photoEdits(tx, ctx, productId, input.photoUploadIds) : null;
+    const photosChanged = !!photos && (photos.added.length > 0 || photos.removed.length > 0);
+    const changed = textFieldsChanged(before, text) || photosChanged;
     // Once staff send a product back, only staff can approve it again, even for a Trusted shop.
     const approvedEdit = changed && before.moderationState === "APPROVED";
-    const resubmission = (changed || prices.length > 0) && before.moderationState === "REJECTED";
+    const resubmission = (changed || prices.length > 0 || !!photos?.moved.length) && before.moderationState === "REJECTED";
     const autoApprove = approvedEdit && writer.trusted;
     const reReview = resubmission || (approvedEdit && !writer.trusted);
     const moderationState = reReview ? "PENDING_REVIEW" : before.moderationState;
@@ -202,12 +249,14 @@ export async function updateVendorProduct(
       data: {
         ...text, version: { increment: 1 },
         ...(changed && { contentVersion: { increment: 1 }, contentReviewedAt: null, contentReviewedBy: null }),
+        ...(photosChanged && { imageRightsConfirmedAt: null, imageRightsConfirmedBy: null }),
         ...((approvedEdit || resubmission) && { moderationSubmittedAt: now() }),
         ...(reReview && { publishState: "DRAFT", publishedAt: null, moderationState,
           moderationNote: null, moderatedAt: null, moderatedByStaffId: null, moderationChecks: Prisma.DbNull }),
       },
     });
     if (!updated.count) throw stale();
+    if (photos) await applyPhotoEdits(tx, productId, text.title, photos);
     for (const { id, priceRwf } of prices) {
       await tx.variant.update({ where: { id, productId }, data: {
         priceRwf, priceVersion: { increment: 1 }, version: { increment: 1 },
@@ -215,7 +264,7 @@ export async function updateVendorProduct(
     }
     if (autoApprove) await autoApproveTrusted(tx, productId, requestId);
     // An approved product's photos can be public even while it is a draft (productPhotoAccess).
-    else if (approvedEdit) {
+    else if (approvedEdit || (resubmission && photosChanged) || photos?.removed.length) {
       await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_PRODUCT_EDIT");
     }
     await audit(tx, { actor: actor(ctx), entityType: "product", entityId: productId, action: "VENDOR_PRODUCT_UPDATED",
@@ -231,7 +280,8 @@ export async function updateVendorProduct(
 const selectProduct = {
   id: true, slug: true, title: true, description: true, brand: true, categoryId: true, optionLabel: true,
   version: true, moderationState: true, moderationNote: true, publishState: true,
-  media: { orderBy: { sortOrder: "asc" }, select: { id: true, alt: true, storageKey: true, reviewState: true } },
+  media: { where: { reviewState: { not: "REJECTED" } }, orderBy: { sortOrder: "asc" },
+    select: { id: true, alt: true, storageKey: true, reviewState: true } },
   variants: {
     where: { isActive: true }, orderBy: { sortOrder: "asc" },
     select: {
@@ -245,7 +295,10 @@ const selectProduct = {
 function view(product: Prisma.ProductGetPayload<{ select: typeof selectProduct }>) {
   return {
     ...product,
-    media: product.media.map(({ storageKey, ...photo }) => ({ ...photo, url: staffMediaUrl(storageKey) })),
+    // Finalization stores a product upload at products/<upload id>.webp.
+    media: product.media.map(({ storageKey, ...photo }) => ({
+      ...photo, uploadId: storageKey.slice("products/".length, -".webp".length), url: staffMediaUrl(storageKey),
+    })),
     variants: product.variants.map(({ lots, ...v }) => ({
       ...v, priceRwf: Number(v.priceRwf), stock: lots[0]?.quantityOnHand ?? 0,
       reserved: lots[0]?.reservedQty ?? 0, committed: lots[0]?.committedQty ?? 0, lotVersion: lots[0]?.version ?? null,

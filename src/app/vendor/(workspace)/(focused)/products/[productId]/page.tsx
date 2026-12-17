@@ -29,7 +29,7 @@ function editable(product: VendorProductView): EditableProduct {
     moderationState: product.moderationState,
     moderationNote: product.moderationNote,
     publishState: product.publishState,
-    media: product.media.map((photo) => ({ id: photo.id, url: photo.url })),
+    media: product.media.map(({ uploadId, url }) => ({ uploadId, url })),
     variants: product.variants.map((variant) => ({
       id: variant.id, name: optionName(variant.attributes), sku: variant.sku, priceRwf: variant.priceRwf,
       stock: variant.stock, reserved: variant.reserved, committed: variant.committed,
@@ -62,6 +62,7 @@ export default async function VendorProductPage({ params }: { params: Promise<{ 
         categories={categories}
         commissionBps={commissionBps}
         reReviewNotice={trusted ? null : PRODUCT_COPY.reReviewNotice(MODERATION_TYPICAL_WAIT)}
+        photoNotice={trusted ? PRODUCT_COPY.trustedPhotoNotice : PRODUCT_COPY.photoReviewNotice(MODERATION_TYPICAL_WAIT)}
         resubmitNotice={PRODUCT_COPY.resubmitNotice(MODERATION_TYPICAL_WAIT)}
       />
     </div>

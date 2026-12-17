@@ -57,12 +57,14 @@ export function PhotoPicker({
   setPhotos,
   expectedSellerId,
   disabled,
+  keepOne = false,
   error,
 }: {
   photos: PhotoItem[];
   setPhotos: Dispatch<SetStateAction<PhotoItem[]>>;
   expectedSellerId: string;
   disabled?: boolean;
+  keepOne?: boolean;
   error?: string;
 }) {
   const camera = useRef<HTMLInputElement>(null);
@@ -75,6 +77,7 @@ export function PhotoPicker({
   // The one live announcement for the photo list: what a reorder, removal or a too-large choice did.
   const [announcement, setAnnouncement] = useState("");
   const room = MAX_PRODUCT_PHOTOS - photos.length;
+  const lastKept = keepOne && keptPhotoIds(photos).length <= 1;
 
   useEffect(() => {
     const target = focusTarget.current;
@@ -100,7 +103,7 @@ export function PhotoPicker({
   /** Remove or Cancel: focus moves to the photo now in its place, or the one before, or "Choose from phone". */
   function take(index: number, cancelled: boolean) {
     const photo = photos[index];
-    if (!photo) return;
+    if (!photo || (lastKept && photo.state === "done")) return;
     const neighbour = photos[index + 1] ?? photos[index - 1];
     focusTarget.current = { key: neighbour?.key ?? null };
     drop(photo.key);
@@ -167,6 +170,7 @@ export function PhotoPicker({
   }, []);
 
   function add(list: FileList | null) {
+    if (disabled) return;
     const chosen = Array.from(list ?? []);
     if (!chosen.length) return;
     const accepted = chosen.slice(0, Math.max(0, room));
@@ -176,6 +180,7 @@ export function PhotoPicker({
       files.current.set(key, file);
       return { key, state: "waiting" };
     });
+    if (items[0]) focusTarget.current = { key: items[0].key };
     setPhotos((current) => [...current, ...items]);
   }
 
@@ -184,6 +189,7 @@ export function PhotoPicker({
       <p className={styles.lead}>
         Add up to {MAX_PRODUCT_PHOTOS} photos. The first photo is the cover. Include one clear photo of the label showing the ingredients, expiry date and batch number.
       </p>
+      {lastKept ? <p className={styles.lead}>{PHOTO_COPY.keepOne}</p> : null}
       <div className={styles.actions}>
         <Button variant="secondary" onClick={() => camera.current?.click()} disabled={disabled || room <= 0}>
           <Camera size={18} aria-hidden="true" /> Take photo
@@ -257,7 +263,10 @@ export function PhotoPicker({
                     </Button>
                   ) : null}
                   {photo.state === "failed" ? (
-                    <Button variant="secondary" onClick={() => update(photo.key, { state: "waiting", error: undefined })} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => {
+                      focusTarget.current = { key: photo.key };
+                      update(photo.key, { state: "waiting", error: undefined });
+                    }} disabled={disabled}>
                       Retry
                     </Button>
                   ) : null}
@@ -277,7 +286,7 @@ export function PhotoPicker({
                     </Button>
                   ) : null}
                   {!working ? (
-                    <Button variant="secondary" onClick={() => take(index, false)} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => take(index, false)} disabled={disabled || (lastKept && photo.state === "done")}>
                       Remove
                     </Button>
                   ) : null}

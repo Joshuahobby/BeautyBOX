@@ -205,6 +205,7 @@ export type SubmitVendorProduct = z.infer<typeof submitVendorProductInput>;
 
 export const updateVendorProductInput = z.strictObject({
   ...productText,
+  photoUploadIds: photos.min(1),
   variants: z.array(z.strictObject({ id: z.uuid().toLowerCase(), priceRwf })).min(1).max(100)
     .refine(items => new Set(items.map(item => item.id)).size === items.length),
 }).partial().extend({ expectedSellerId: z.uuid().optional(), expectedVersion: version })

@@ -109,10 +109,124 @@ it("retries a clashing code without leaving an extra product", async () => {
   expect(await db().product.count({ where: { sellerId: owner.sellerId } })).toBe(1);
 });
 
-async function publish() {
-  const { productId } = await (await submit(input())).json();
-  return db().product.update({ where: { id: productId }, data: { moderationState: "APPROVED", publishState: "PUBLISHED", publishedAt: new Date() }, include: { variants: true } });
+async function publish(photoUploadIds = [photo]) {
+  const { productId } = await (await submit({ ...input(), photoUploadIds })).json();
+  await db().productMedia.updateMany({ where: { productId }, data: { reviewState: "APPROVED" } });
+  return db().product.update({ where: { id: productId }, data: {
+    moderationState: "APPROVED", publishState: "PUBLISHED", publishedAt: new Date(), moderationSubmittedAt: new Date(0),
+  }, include: { variants: true, media: { orderBy: { sortOrder: "asc" } } } });
 }
+
+const listing = (id: string) => db().product.findUniqueOrThrow({ where: { id }, include: {
+  media: { where: { reviewState: { not: "REJECTED" } }, orderBy: { sortOrder: "asc" } },
+} });
+const trustShop = () => db().seller.update({ where: { id: owner.sellerId }, data: { trustedAutoPublish: true } });
+
+it("adding a photo to an approved product returns it to review and unpublishes it", async () => {
+  const p = await publish();
+  const added = await upload();
+  const key = randomUUID();
+  const body = { expectedVersion: p.version, photoUploadIds: [added, photo] };
+  for (let i = 0; i < 2; i++) {
+    expect(await (await patch(p.id, body, key)).json()).toEqual({ moderationState: "PENDING_REVIEW", reReview: true });
+  }
+  const updated = await listing(p.id);
+  expect(updated).toMatchObject({ version: p.version + 1, publishState: "DRAFT", publishedAt: null, moderationState: "PENDING_REVIEW",
+    media: [{ storageKey: "products/" + added + ".webp", reviewState: "PENDING", sortOrder: 0 },
+      { id: p.media[0]!.id, reviewState: "APPROVED", sortOrder: 1 }] });
+  expect(updated.moderationSubmittedAt!.getTime()).toBeGreaterThan(p.moderationSubmittedAt!.getTime());
+  expect(await db().auditEvent.count({ where: { entityId: p.id, action: "VENDOR_PRODUCT_UPDATED" } })).toBe(1);
+  expect(await db().outboxJob.count({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH", entityId: p.id } })).toBe(1);
+  expect(await (await patch(p.id, { expectedVersion: updated.version, photoUploadIds: [added] })).json())
+    .toEqual({ moderationState: "PENDING_REVIEW", reReview: false });
+});
+
+it("removing a photo returns it to review", async () => {
+  const other = await upload();
+  const p = await publish([photo, other]);
+  expect(await (await patch(p.id, { expectedVersion: p.version, photoUploadIds: [other] })).json())
+    .toEqual({ moderationState: "PENDING_REVIEW", reReview: true });
+  expect(await listing(p.id)).toMatchObject({ publishState: "DRAFT", media: [{ id: p.media[1]!.id, sortOrder: 0 }] });
+  expect(await db().outboxJob.count({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH", entityId: p.id } })).toBe(1);
+  expect(await db().productMedia.findUnique({ where: { id: p.media[0]!.id } })).toMatchObject({ reviewState: "REJECTED" });
+  expect(await (await detail.GET(request("GET"), params({ productId: p.id }))).json()).toMatchObject({ media: [{ uploadId: other }] });
+  expect(await (await products.GET(request("GET"), params({}))).json()).toMatchObject({ items: [{ media: [{ uploadId: other }] }] });
+  expect((await patch(p.id, { expectedVersion: p.version + 1, photoUploadIds: [other, photo] })).status).toBe(200);
+  expect((await listing(p.id)).media[1]).toMatchObject({ id: p.media[0]!.id, reviewState: "PENDING" });
+});
+
+it("reordering or changing the cover keeps it live", async () => {
+  const other = await upload();
+  const p = await publish([photo, other]);
+  expect(await (await patch(p.id, { expectedVersion: p.version, photoUploadIds: [other, photo] })).json())
+    .toEqual({ moderationState: "APPROVED", reReview: false });
+  expect(await listing(p.id)).toMatchObject({ publishState: "PUBLISHED", moderationSubmittedAt: p.moderationSubmittedAt,
+    media: [{ id: p.media[1]!.id, sortOrder: 0, reviewState: "APPROVED" }, { id: p.media[0]!.id, sortOrder: 1, reviewState: "APPROVED" }] });
+  expect(await db().outboxJob.count({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH" } })).toBe(0);
+});
+
+it("a trusted seller's photo change is approved by the system with an audit row", async () => {
+  const p = await publish();
+  await trustShop();
+  expect(await (await patch(p.id, { expectedVersion: p.version, photoUploadIds: [photo, await upload()] })).json())
+    .toEqual({ moderationState: "APPROVED", reReview: false });
+  expect((await listing(p.id)).media.map(m => m.reviewState)).toEqual(["APPROVED", "APPROVED"]);
+  expect(await db().auditEvent.count({ where: { entityId: p.id, action: "PRODUCT_MODERATION_AUTO_APPROVED", actorType: "SYSTEM" } })).toBe(1);
+});
+
+it("a trusted seller's photo change to a rejected product goes back to staff review", async () => {
+  const p = await publish();
+  await trustShop();
+  await db().product.update({ where: { id: p.id }, data: { moderationState: "REJECTED", publishState: "DRAFT", moderationNote: "Replace photo" } });
+  expect(await (await patch(p.id, { expectedVersion: p.version, photoUploadIds: [await upload()] })).json())
+    .toEqual({ moderationState: "PENDING_REVIEW", reReview: true });
+  expect(await listing(p.id)).toMatchObject({ publishState: "DRAFT", moderationNote: null, media: [{ reviewState: "PENDING" }] });
+  expect(await db().auditEvent.count({ where: { entityId: p.id, action: "PRODUCT_MODERATION_AUTO_APPROVED" } })).toBe(0);
+  expect(await db().outboxJob.count({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH", entityId: p.id } })).toBe(1);
+});
+
+it("refuses another seller's upload and an attached upload", async () => {
+  const p = await publish();
+  const attached = await upload();
+  await publish([attached]);
+  const original = owner;
+  owner = await approvedVendor();
+  const foreign = await upload();
+  owner = original;
+  expect((await patch(p.id, { expectedVersion: p.version, photoUploadIds: [foreign] })).status).toBe(404);
+  expect((await patch(p.id, { expectedVersion: p.version, photoUploadIds: [attached] })).status).toBe(409);
+  expect(await listing(p.id)).toMatchObject({ version: p.version, media: p.media });
+});
+
+it("refuses fewer than 1 or more than 5 photos", async () => {
+  const p = await publish();
+  for (const photoUploadIds of [[], Array.from({ length: 6 }, () => randomUUID()), [photo, photo]]) {
+    expect((await patch(p.id, { expectedVersion: p.version, photoUploadIds })).status).toBe(422);
+  }
+  for (const field of ["sellerId", "moderationState", "trustedAutoPublish", "isVendorManaged", "supplierId"]) {
+    expect((await patch(p.id, { expectedVersion: p.version, photoUploadIds: [photo], [field]: true })).status).toBe(422);
+  }
+});
+
+it("a suspended product's photos cannot be changed", async () => {
+  const p = await publish();
+  await db().product.update({ where: { id: p.id }, data: { moderationState: "SUSPENDED", publishState: "DRAFT" } });
+  const response = await patch(p.id, { expectedVersion: p.version, photoUploadIds: [await upload()] });
+  expect(response.status).toBe(409);
+  expect(await response.text()).toContain("ACTION_NOT_ALLOWED");
+});
+
+it("a stale version is 409", async () => {
+  const p = await publish();
+  expect((await patch(p.id, { expectedVersion: p.version + 1, photoUploadIds: [await upload()] })).status).toBe(409);
+  expect(await listing(p.id)).toMatchObject({ version: p.version, media: p.media });
+});
+
+it("photo fields from another seller's product id are 404", async () => {
+  const p = await publish();
+  owner = await approvedVendor();
+  expect((await patch(p.id, { expectedVersion: p.version, photoUploadIds: [await upload()] })).status).toBe(404);
+});
 
 it("a text edit on an approved product returns it to review and unpublishes it", async () => {
   const p = await publish();

@@ -7,7 +7,8 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { keepAmount, TEXT_LIMITS, wholeNumber } from "@/lib/vendor-product-form";
-import { percentFromBasisPoints, PRODUCT_COPY } from "./labels";
+import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY } from "./labels";
+import { keptPhotoIds, PhotoPicker, type PhotoItem } from "./PhotoPicker";
 import { ProductStatePill } from "./ProductStatePill";
 import type { Category } from "./ProductComposer";
 import styles from "./Vendor.module.css";
@@ -28,7 +29,7 @@ export type EditableProduct = {
   moderationState: string;
   moderationNote: string | null;
   publishState: string;
-  media: { id: string; url: string }[];
+  media: { uploadId: string; url: string }[];
   variants: { id: string; name: string; sku: string; priceRwf: number; stock: number; reserved: number; committed: number }[];
 };
 
@@ -46,6 +47,7 @@ export function ProductEditForm({
   categories,
   commissionBps,
   reReviewNotice,
+  photoNotice,
   resubmitNotice,
 }: {
   sellerId: string;
@@ -54,10 +56,18 @@ export function ProductEditForm({
   commissionBps: number;
   /** For edits to approved products only. Trusted shops skip this warning. */
   reReviewNotice: string | null;
+  photoNotice: string;
   /** Shown on a product BeautyBOX sent back: saving any change sends it again. */
   resubmitNotice: string;
 }) {
-  const [saved, setSaved] = useState({ version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product) });
+  const [photos, setPhotos] = useState<PhotoItem[]>(() =>
+    product.media.map(photo => ({ ...photo, key: photo.uploadId, state: "done" })),
+  );
+  const photoUploadIds = keptPhotoIds(photos);
+  const photosReady = photoUploadIds.length > 0 && photoUploadIds.length === photos.length;
+  const [saved, setSaved] = useState({
+    version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product), photoUploadIds,
+  });
   const [text, setText] = useState<Text>(saved.text);
   const [prices, setPrices] = useState<Record<string, string>>(saved.prices);
   const [errors, setErrors] = useState<Errors>({});
@@ -69,7 +79,7 @@ export function ProductEditForm({
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    if (saving || locked) return;
+    if (saving || locked || !photosReady) return;
     const found: Errors = {};
     if (!text.title.trim()) found.title = "Enter the product name.";
     if (!text.categoryId) found.categoryId = "Choose a category.";
@@ -95,7 +105,9 @@ export function ProductEditForm({
         ? [{ id: variant.id, priceRwf: wholeNumber(prices[variant.id]!)! }]
         : [],
     );
-    if (!Object.keys(changedText).length && !changedPrices.length) {
+    const changedPhotos = photoUploadIds.length !== saved.photoUploadIds.length ||
+      photoUploadIds.some((id, index) => id !== saved.photoUploadIds[index]);
+    if (!Object.keys(changedText).length && !changedPrices.length && !changedPhotos) {
       setResult({ tone: "info", title: "Nothing has changed yet." });
       return;
     }
@@ -109,12 +121,13 @@ export function ProductEditForm({
           expectedSellerId: sellerId,
           expectedVersion: saved.version,
           ...changedText,
+          ...(changedPhotos ? { photoUploadIds } : {}),
           ...(changedPrices.length ? { variants: changedPrices } : {}),
         },
       });
       const nextText = { ...saved.text, ...changedText } as Text;
       const nextPrices = { ...saved.prices, ...Object.fromEntries(changedPrices.map((item) => [item.id, String(item.priceRwf)])) };
-      setSaved({ version: saved.version + 1, moderationState: outcome.moderationState, text: nextText, prices: nextPrices });
+      setSaved({ version: saved.version + 1, moderationState: outcome.moderationState, text: nextText, prices: nextPrices, photoUploadIds });
       setText(nextText);
       setPrices(nextPrices);
       setResult(
@@ -170,17 +183,24 @@ export function ProductEditForm({
 
       <section className={styles.fieldset} aria-labelledby="product-photos">
         <h2 id="product-photos" className="section-title">Photos</h2>
-        <ol className={styles.photoList}>
-          {product.media.map((photo, index) => (
-            <li key={photo.id} className={styles.photoCard}>
-              <div className={styles.photoHead}>
-                <img className={styles.photoThumb} src={photo.url} alt={`Photo ${index + 1} of ${product.media.length}`} width={72} height={72} />
-                {index === 0 ? <span className={styles.badgeOk}>Cover</span> : null}
-              </div>
-            </li>
-          ))}
-        </ol>
-        <p className={styles.lead}>To change the photos, contact BeautyBOX support.</p>
+        {locked ? (
+          <ol className={styles.photoList}>
+            {product.media.map((photo, index) => (
+              <li key={photo.uploadId} className={styles.photoCard}>
+                <div className={styles.photoHead}>
+                  <img className={styles.photoThumb} src={photo.url} alt={`Photo ${index + 1} of ${product.media.length}`} width={72} height={72} />
+                  {index === 0 ? <span className={styles.badgeOk}>Cover</span> : null}
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <>
+            {saved.moderationState === "APPROVED" ? <p className={styles.lead}>{photoNotice}</p> : null}
+            <PhotoPicker photos={photos} setPhotos={setPhotos} expectedSellerId={sellerId} keepOne disabled={saving}
+              error={photosReady ? errors.photoUploadIds : PHOTO_COPY.unfinished} />
+          </>
+        )}
       </section>
 
       <fieldset className={styles.saveLock} disabled={locked || saving}>
@@ -250,7 +270,7 @@ export function ProductEditForm({
 
           {locked ? null : (
             <div className={styles.actions}>
-              <Button type="submit" busy={saving} busyLabel="Saving">
+              <Button type="submit" busy={saving} busyLabel="Saving" disabled={!photosReady}>
                 Save changes
               </Button>
             </div>

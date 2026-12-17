@@ -149,6 +149,9 @@ export const PRODUCT_COPY = {
   reviewLead: (wait: string) => `BeautyBOX reviews each new product before shoppers can see it. Review usually takes place ${wait}.`,
   reReviewNotice: (wait: string) =>
     `Changing the name, description, brand or category sends this product back for review. Review usually takes place ${wait}.`,
+  photoReviewNotice: (wait: string) =>
+    `Adding or removing a photo sends this product back for review. Review usually takes place ${wait}.`,
+  trustedPhotoNotice: "Your shop is a Trusted shop, so photo changes are approved as soon as you save.",
   /** For a Trusted shop (an ADMIN decision, read on the server): no review wait. */
   trustedLead: "Your shop is a Trusted shop, so each new product is approved as soon as you submit it.",
   /** Every shop resubmits a product BeautyBOX sent back. */
@@ -174,6 +177,8 @@ export const PRODUCT_COPY = {
  * is said once, in the photo list's single announcement.
  */
 export const PHOTO_COPY = {
+  keepOne: "Keep at least one photo. To replace the last photo, add another one first.",
+  unfinished: "Wait for uploads to finish and retry or remove any failed photos before saving.",
   waiting: "Waiting to upload",
   preparing: "Preparing the photo",
   uploading: "Uploading",

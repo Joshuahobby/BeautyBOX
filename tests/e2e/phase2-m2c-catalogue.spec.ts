@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { test, expect, type Page } from "./fixtures";
 import { axeViolations, expectNoHorizontalScroll } from "./helpers";
 
-// Phase 2 M2c Task 3: the seller's "60-second" product composer and product pages, on a phone.
+// Phase 2 M2c: the seller's "60-second" product composer and product pages, on a phone.
 // A synthetic approved seller on the local TEST database only, signed in through the TEST-only
 // vendor cookie; photos are generated here with sharp. Every test runs at 360 and 320 px wide.
 
@@ -81,6 +81,20 @@ async function audit(page: Page) {
   await expect(page.locator("body").filter({visible:true})).not.toContainText(/\b(?:slug|SKU|bps|VendorOrder)\b|→/i);
   const issues = (await axeViolations(page)).filter(v => v.impact === "serious" || v.impact === "critical");
   expect(issues.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
+}
+
+async function editApproved(page: Page, count = 1) {
+  await page.goto("/vendor/products/new");
+  await choose(page, count);
+  await expect(photos(page)).toHaveCount(count);
+  await submit(page);
+  await text(page,"Synthetic balm").click();
+  await expect(page).toHaveURL(/\/vendor\/products\/[a-f0-9-]{36}$/);
+  const productId = page.url().split("/").pop()!;
+  await sql("UPDATE commerce.product_media SET review_state='APPROVED' WHERE product_id=$1", [productId]);
+  await sql("UPDATE commerce.products SET moderation_state='APPROVED',publish_state='PUBLISHED',published_at=now() WHERE id=$1", [productId]);
+  await page.reload();
+  await expect(text(page,"Approved")).toBeVisible();
 }
 
 for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
@@ -185,15 +199,7 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
     });
 
     test("warns before a text edit on an approved product", async ({page}) => {
-      await page.goto("/vendor/products/new");
-      await choose(page,1);
-      await expect(photos(page)).toHaveCount(1);
-      await submit(page);
-      await text(page,"Synthetic balm").click();
-      await expect(page).toHaveURL(/\/vendor\/products\/[a-f0-9-]{36}$/);
-      await sql("UPDATE commerce.products SET moderation_state='APPROVED',publish_state='PUBLISHED',published_at=now() WHERE id=$1",[page.url().split("/").pop()!]);
-      await page.reload();
-      await expect(text(page,"Approved")).toBeVisible();
+      await editApproved(page);
       // Shown before anything is typed (the founder's review wait, MODERATION_TYPICAL_WAIT).
       await expect(text(page,"Changing the name, description, brand or category sends this product back for review. Review usually takes place within 1 working day.")).toBeVisible();
       await audit(page);
@@ -201,6 +207,44 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await button(page,"Save changes").click();
       await expect(text(page,"Waiting for review")).toBeVisible();
       await expect(text(page,"Updated balm")).toBeVisible();
+    });
+
+    test("the seller adds and removes a photo on an approved product and sees the review notice", async ({page}) => {
+      await editApproved(page);
+      await expect(text(page, "Adding or removing a photo sends this product back for review. Review usually takes place within 1 working day.")).toBeVisible();
+      await expect(button(page, "Remove")).toBeDisabled();
+      await choose(page, 2);
+      await expect(uploaded(page)).toHaveCount(3);
+      const cover = await photos(page).last().getAttribute("src");
+      await button(page, "Set as cover").last().click();
+      await expect(announcement(page)).toHaveText("This photo is now the cover, photo 1 of 3.");
+      await button(page, "Remove").nth(1).click();
+      await audit(page);
+      await button(page, "Save changes").click();
+      await expect(text(page, "Changes saved and sent for review")).toBeVisible();
+      await expect(text(page, "Waiting for review")).toBeVisible();
+      await page.reload();
+      await expect(photos(page)).toHaveCount(2);
+      await expect(photos(page).first()).toHaveAttribute("src", cover!);
+      await audit(page);
+    });
+
+    test("focus stays in the photo section after removing a photo on the edit page", async ({page}) => {
+      await editApproved(page, 2);
+      await button(page, "Set as cover").click();
+      await button(page, "Save changes").click();
+      await expect(text(page, "Changes saved")).toBeVisible();
+      await expect(text(page, "Approved")).toBeVisible();
+      await button(page, "Remove").first().click();
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 1" });
+      await expect(announcement(page)).toHaveText("Photo removed. 1 of 5 photos.");
+      await expect(page.getByRole("status").filter({ visible: true, hasText: /Photo removed/ })).toHaveCount(1);
+      await expect(button(page, "Remove")).toBeDisabled();
+      await audit(page);
+      await button(page, "Save changes").click();
+      await expect(text(page, "Waiting for review")).toBeVisible();
+      await page.reload();
+      await expect(photos(page)).toHaveCount(1);
     });
 
     test("no horizontal overflow and no banned words", async ({page}) => {
