@@ -7,7 +7,7 @@ import { Check, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
-import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
+import { api, ApiError, isDefiniteRejection, NETWORK_MESSAGE, newIdempotencyKey } from "@/lib/api-client";
 import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
 import {
   autosavePlan,
@@ -337,9 +337,11 @@ export function SellWizard({
     heading.current?.focus();
   }, [step]);
 
-  const fail = (cause: unknown) => {
+  /** Shows what went wrong. With `deferFocus` the id of the first field to fix is returned instead of focused (the form is still locked). */
+  const fail = (cause: unknown, deferFocus = false): string | null => {
     const why = endedBy(cause);
-    if (why) return endWizard(why);
+    if (why) { endWizard(why); return null; }
+    let fieldId: string | null = null;
     if (cause instanceof ApiError) {
       setNotice({ tone: "danger", text: cause.message, conflict: cause.code === "VERSION_CONFLICT" });
       if (cause.fieldErrors.length) {
@@ -347,13 +349,16 @@ export function SellWizard({
         const found = normalizeFieldErrors(cause.fieldErrors);
         if (found.slug) setSlugOpen(true);
         setErrors(found);
-        focusFirstError(found);
+        const first = firstErrorField(found);
+        if (deferFocus) fieldId = first ? `sell-${first}` : null;
+        else focusFirstError(found);
       }
     } else if (cause instanceof UploadFileError) {
       setNotice({ tone: "danger", text: cause.message });
     } else {
       setNotice({ tone: "danger", text: "Something went wrong. Please try again." });
     }
+    return fieldId;
   };
 
   /** Puts every control back to the values of one saved snapshot, and drops everything that belonged to the old draft. */
@@ -764,6 +769,8 @@ export function SellWizard({
             endWizard(why);
             return false;
           }
+          // Our own time limit ran out (not the queue stopping): say the connection did not answer.
+          if (limit.signal.aborted && !ctx.signal.aborted) throw new ApiError(0, "NETWORK", NETWORK_MESSAGE);
           throw cause;
         } finally {
           limit.done();
@@ -775,11 +782,18 @@ export function SellWizard({
       }
       // A conflict that left a changed field to decide: the cursor goes to its notice.
       const open = conflictsRef.current[0];
-      if (outcome.ok && !outcome.value && !ended.current && open) focusId = `sell-conflict-${open.group}`;
+      if (outcome.ok && !outcome.value && !ended.current) {
+        if (open) focusId = `sell-conflict-${open.group}`;
+        else {
+          // The latest version was loaded and nothing is left to decide: say so, and read it.
+          setNotice({ tone: "warning", text: "The application changed. Check your details and choose Save and continue again." });
+          focusId = "sell-save-notice";
+        }
+      }
       return outcome.ok && outcome.value;
     } catch (cause) {
-      fail(cause);
-      if (!ended.current && !(cause instanceof ApiError && cause.fieldErrors.length)) focusId = "sell-save-notice";
+      const field = fail(cause, true);
+      if (!ended.current) focusId = field ?? "sell-save-notice";
       return false;
     } finally {
       setSaving(false);

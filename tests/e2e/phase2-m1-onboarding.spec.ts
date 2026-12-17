@@ -616,7 +616,7 @@ test("a stalled Save and continue unlocks the form within the limit, keeps the t
   await page.route("**/vendor/onboarding", async (route) => {
     if (route.request().method() === "PUT" && !String(route.request().postData()).includes('"autosave":true')) {
       await held;
-      await route.abort();
+      await route.abort().catch(() => {});
       return;
     }
     await route.continue();
@@ -630,10 +630,35 @@ test("a stalled Save and continue unlocks the form within the limit, keeps the t
     const notice = page.locator("#sell-save-notice").filter({ visible: true });
     await expect(notice).toBeVisible();
     await expect(notice).toBeFocused();
+    await expect(notice).toContainText("We couldn't reach BeautyBOX. Check your connection and try again.");
     await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
   } finally {
     release();
   }
+});
+
+test("a rejected shop link leaves the cursor on that field once the form unlocks", async ({ page }) => {
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 123 456");
+  // A synthetic 422 for the manual save only: the autosave flush before it goes through.
+  await page.route("**/vendor/onboarding", async (route) => {
+    if (route.request().method() === "PUT" && !String(route.request().postData()).includes('"autosave":true')) {
+      await route.fulfill({
+        status: 422,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Check the highlighted details.", fieldErrors: [{ field: "slug", message: "That shop link is already taken." }] }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  const link = page.getByLabel("Shop web link").filter({ visible: true });
+  await expect(link).toBeEnabled();
+  await expect(link).toBeFocused();
+  await expect(page.getByText("That shop link is already taken.").filter({ visible: true })).toBeVisible();
 });
 
 test("returning after a stalled final save reads the opened account before saving again", async ({ page }) => {
