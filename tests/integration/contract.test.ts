@@ -2,7 +2,7 @@ import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import Ajv2020 from "ajv/dist/2020";
 import addFormats from "ajv-formats";
@@ -105,6 +105,11 @@ import * as vendorKycFinalize from "@/app/api/v1/vendor/kyc/[docId]/finalize/rou
 import * as vendorMediaIntents from "@/app/api/v1/vendor/media/upload-intents/route";
 import * as vendorMediaContent from "@/app/api/v1/vendor/media/[uploadId]/content/route";
 import * as vendorMediaFinalize from "@/app/api/v1/vendor/media/[uploadId]/finalize/route";
+import * as vendorApp from "@/app/api/v1/vendor/app/route";
+import * as vendorPush from "@/app/api/v1/vendor/push/route";
+import * as vendorPushStatus from "@/app/api/v1/vendor/push/status/route";
+import * as vendorOAuthIntent from "@/app/api/v1/vendor/oauth/intent/route";
+import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
 import { currentSettings } from "@/modules/settings/settings";
@@ -1704,6 +1709,83 @@ describe("API contract conformance (v1.1)", () => {
       staff: admin, body: { expectedVersion: closedSignup.body.version, settings: { ...editableSettings, vendorSignupEnabled: true }, reason: "Open vendor sign-up" },
     });
     expect(reopenedSignup.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false, quoteTtlSeconds: editableSettings.quoteTtlSeconds });
+    expectConformance();
+  });
+
+  it("seller app, seller push, Google sign-in intent and the account binding conform (CC-51)", async () => {
+    const admin = await staffHeader("ADMIN");
+    const configure = async (flags: Record<string, unknown>) => {
+      const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+      const { version, publicationBlocks: _blocks, ...editable } = current.body;
+      return call(settingsRoute.PUT, "PUT", "/staff/settings", {
+        staff: admin, body: { expectedVersion: version, settings: { ...editable, ...flags }, reason: "Synthetic seller app contract check" },
+      });
+    };
+    expect((await call(vendorApp.GET, "GET", "/vendor/app")).body).toMatchObject({ pushKey: null });
+    await configure({ vendorSignupEnabled: true });
+    const email = `contract-seller-app-${randomUUID().slice(0, 8)}@example.test`;
+    await call(vendorSignup.POST, "POST", "/vendor/signup", {
+      status: 201, body: { email, password: "correct horse 9 staple", displayName: "Contract Seller App", turnstileToken: "test-pass" },
+    });
+    const member = await db().sellerMembership.findFirstOrThrow({ where: { email } });
+    const vendor = `${member.authUserId}:aal1`;
+    const subscription = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/" + randomUUID(),
+      keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
+    };
+
+    // Seller push is off by default: enrolling is refused and the browser is not enrolled.
+    await call(vendorPush.POST, "POST", "/vendor/push", { vendor, status: 409, body: { subscription } });
+    expect((await call(vendorPushStatus.POST, "POST", "/vendor/push/status", { vendor, body: { subscription } })).body).toEqual({ enrolled: false });
+    await call(vendorPush.DELETE, "DELETE", "/vendor/push", { vendor, status: 404, body: { endpoint: subscription.endpoint } });
+    await call(vendorPush.POST, "POST", "/vendor/push", { status: 401, body: { subscription } });
+
+    const settings = await configure({ vendorPushEnabled: true });
+    expect(settings.body).toMatchObject({ vendorPushEnabled: true, pwaPush: false });
+    const vapid = vi.spyOn(mobileSettings, "vapid").mockReturnValue({ publicKey: "simulated-public-key", privateKey: "simulated", subject: "mailto:test@example.test" });
+    try {
+      expect((await call(vendorApp.GET, "GET", "/vendor/app")).body).toMatchObject({ pushKey: "simulated-public-key" });
+      expect((await call(vendorPush.POST, "POST", "/vendor/push", { vendor, body: { subscription } })).body).toEqual({ enrolled: true });
+      await call(vendorPush.POST, "POST", "/vendor/push", { vendor, status: 422, body: { subscription, sellerId: randomUUID() } });
+      expect((await call(vendorPushStatus.POST, "POST", "/vendor/push/status", { vendor, body: { subscription } })).body).toEqual({ enrolled: true });
+      expect((await call(vendorPush.DELETE, "DELETE", "/vendor/push", { vendor, body: { endpoint: subscription.endpoint } })).body).toEqual({ enrolled: false });
+    } finally {
+      vapid.mockRestore();
+    }
+
+    // A screen opened for another account is refused before anything is read or written.
+    const other = randomUUID();
+    const stale = await call(vendorOnboarding.GET, "GET", `/vendor/onboarding?expectedSellerId=${other}`, { vendor, status: 409 });
+    expect(stale.body.code).toBe("ACCOUNT_CHANGED");
+    const bound = await call(vendorOnboarding.GET, "GET", `/vendor/onboarding?expectedSellerId=${member.sellerId}`, { vendor });
+    expect(bound.body).toMatchObject({ phoneRevision: null, tinRevision: null });
+    await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, status: 409, body: { expectedVersion: bound.body.version, onboardingStep: 1, shopName: "Other screen", expectedSellerId: other, autosave: true },
+    });
+    const autosaved = await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
+      vendor, body: { expectedVersion: bound.body.version, onboardingStep: 1, shopName: "Typed shop name", expectedSellerId: member.sellerId, autosave: true },
+    });
+    expect(autosaved.body).toMatchObject({ shopName: "Typed shop name", phoneRevision: null });
+    await call(vendorKycIntents.POST, "POST", "/vendor/kyc/upload-intents", {
+      vendor, status: 409, body: { expectedSellerId: other, docType: "PASSPORT", mimeType: "image/png", sizeBytes: 12 },
+    });
+    await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 409, body: { expectedSellerId: other, purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: 12 },
+    });
+
+    // Seller Google sign-in: 404 while the switch is off; with it on, a passed check gives an intent.
+    await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { status: 404, body: { purpose: "signin", turnstileToken: "test-pass" } });
+    vi.stubEnv("VENDOR_GOOGLE_SIGN_IN", "on");
+    resetServerEnvForTests();
+    try {
+      await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { status: 403, body: { purpose: "signin", turnstileToken: "wrong" } });
+      await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { status: 422, body: { purpose: "admin", turnstileToken: "test-pass" } });
+      const started = await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { body: { purpose: "signin", turnstileToken: "test-pass" } });
+      expect(started.body).toEqual({ status: "READY" });
+    } finally {
+      vi.unstubAllEnvs();
+      resetServerEnvForTests();
+    }
     expectConformance();
   });
 
