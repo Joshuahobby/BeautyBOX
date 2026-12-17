@@ -1,5 +1,21 @@
 # Test evidence
 
+## Phase 2 Milestone 2b deployed — 17 December 2026
+
+Source: `main` at `5afffcc31fa2876820bda16f308fe769f845be34`, the merge commit of [PR #103](https://github.com/Joshuahobby/BeautyBOX/pull/103). CI ("Build, data and browser checks") passed on the PR head `5a61638` before the merge. The founder authorized the merge on 17 December 2026, after the hosted migration had been applied.
+
+Read-only checks on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` after the Vercel production deploy:
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | HTTP 200, `X-Beautybox-Revision` `5afffcc31fa2876820bda16f308fe769f845be34` |
+| `GET /vendor/sw.js` | HTTP 200, `Service-Worker-Allowed: /vendor` |
+| `GET /api/v1/vendor/app` | `"pushKey": null` (seller alerts off); support contacts present |
+
+On `https://beautyboxmarket.com` also: `GET /shop-worker.js` 200 and `GET /api/v1/mobile-app` 200 (shopper app unchanged); `GET /vendor` redirects (307) to `/vendor/sign-in`; `POST /api/v1/vendor/oauth/intent` answers 404 (Google sign-in inert).
+
+Not run: a signed-in seller session on the live shop, physical phones, real push delivery, Google with real keys and a Turnstile token round trip. No setting was changed.
+
 ## Phase 2 Milestone 2b hosted migration — 17 December 2026
 
 Source: branch `t3/phase2-m2b` at `beec748` (PR #103 after CI passed on `078f26f`), updated from `main` (`cb20706`, no newer commits). The founder authorized the apply on 17 December 2026. The live build on both shop hosts was `cb20706` (`X-Beautybox-Revision`), the build the DR-037 check ran against.
