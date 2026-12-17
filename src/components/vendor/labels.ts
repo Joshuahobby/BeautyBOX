@@ -149,6 +149,16 @@ export const PRODUCT_COPY = {
   reviewLead: (wait: string) => `BeautyBOX reviews each new product before shoppers can see it. Review usually takes place ${wait}.`,
   reReviewNotice: (wait: string) =>
     `Changing the name, description, brand or category sends this product back for review. Review usually takes place ${wait}.`,
+  /** For a Trusted shop (an ADMIN decision, read on the server): no review wait. */
+  trustedLead: "Your shop is a Trusted shop, so each new product is approved as soon as you submit it.",
+  /** A product BeautyBOX sent back: saving any change sends it again. */
+  resubmitNotice: (wait: string) => `Make the changes BeautyBOX asked for, then save. Saving sends this product back for review. Review usually takes place ${wait}.`,
+  trustedResubmitNotice: "Make the changes BeautyBOX asked for, then save. Your shop is a Trusted shop, so the product is approved when you save.",
+  changesAsked: "BeautyBOX asked for changes",
+  pausedNote: "Why BeautyBOX paused this product",
+  noteFromBeautybox: (note: string) => `Note from BeautyBOX: ${note}`,
+  sendingForReview: "Sending for review",
+  sending: "Sending",
   needsApproval: "Your shop needs approval before you can add products.",
   keepHint: "Enter a price to see what you keep.",
   shopLink: "Shop web link",

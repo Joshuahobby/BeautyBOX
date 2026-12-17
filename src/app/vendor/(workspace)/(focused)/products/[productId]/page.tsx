@@ -7,7 +7,7 @@ import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
 import { MODERATION_TYPICAL_WAIT } from "@/modules/catalog/moderation-checks";
 import { isDomainError } from "@/modules/shared/errors";
-import { getVendorProduct, listVendorCategories, vendorCommissionBps, type VendorProductView } from "@/modules/vendors/products";
+import { getVendorProduct, listVendorCategories, vendorCommissionBps, vendorIsTrusted, type VendorProductView } from "@/modules/vendors/products";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +50,9 @@ export default async function VendorProductPage({ params }: { params: Promise<{ 
     if (isDomainError(error) && error.httpStatus === 404) notFound();
     throw error;
   }
-  const [categories, commissionBps] = await Promise.all([listVendorCategories(), vendorCommissionBps(access.vendor)]);
+  const [categories, commissionBps, trusted] = await Promise.all([
+    listVendorCategories(), vendorCommissionBps(access.vendor), vendorIsTrusted(access.vendor),
+  ]);
   return (
     <div className={styles.stack}>
       <VendorBackBar href="/vendor/products" label={VENDOR_SHELL_COPY.backToProducts} />
@@ -59,7 +61,8 @@ export default async function VendorProductPage({ params }: { params: Promise<{ 
         product={editable(product)}
         categories={categories}
         commissionBps={commissionBps}
-        reReviewNotice={PRODUCT_COPY.reReviewNotice(MODERATION_TYPICAL_WAIT)}
+        reReviewNotice={trusted ? null : PRODUCT_COPY.reReviewNotice(MODERATION_TYPICAL_WAIT)}
+        resubmitNotice={trusted ? PRODUCT_COPY.trustedResubmitNotice : PRODUCT_COPY.resubmitNotice(MODERATION_TYPICAL_WAIT)}
       />
     </div>
   );

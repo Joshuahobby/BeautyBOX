@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Store, Settings, Users, RefreshCw } from "lucide-react";
+import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Store, Settings, Users, RefreshCw, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { staffAuthClient } from "@/lib/supabase-browser";
 import { announceStaff } from "./StaffAnnouncer";
@@ -11,7 +11,7 @@ import styles from "./Staff.module.css";
 
 const NAV_ICONS = {
   "/staff": LayoutDashboard, "/staff/orders": ShoppingBag, "/staff/catalog": Package,
-  "/staff/offers": BadgePercent, "/staff/bundles": Gift, "/staff/stock": Boxes,
+  "/staff/offers": BadgePercent, "/staff/bundles": Gift, "/staff/moderation": ShieldCheck, "/staff/stock": Boxes,
   "/staff/finance": WalletCards, "/staff/suppliers": Truck, "/staff/vendors": Store,
   "/staff/settings": Settings, "/staff/team": Users,
 } as const;
@@ -66,7 +66,7 @@ export function StaffNav({ items }: { items: { href: string; label: string }[] }
       <div className={styles.desktopNav}>
       {[
         { label: "Workspace", paths: ["/staff", "/staff/orders", "/staff/stock"] },
-        { label: "Merchandising", paths: ["/staff/catalog", "/staff/offers", "/staff/bundles"] },
+        { label: "Merchandising", paths: ["/staff/catalog", "/staff/offers", "/staff/bundles", "/staff/moderation"] },
         { label: "Administration", paths: ["/staff/finance", "/staff/suppliers", "/staff/vendors", "/staff/settings", "/staff/team"] },
       ].map((group) => {
         const entries = items.filter((item) => group.paths.includes(item.href));

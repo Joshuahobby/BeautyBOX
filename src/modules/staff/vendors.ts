@@ -222,7 +222,8 @@ async function lockThirdParty(tx: Tx, sellerId: string): Promise<Seller> {
   return tx.seller.findUniqueOrThrow({ where: { id: sellerId } });
 }
 
-async function noticeAddress(tx: Tx, seller: Seller): Promise<string | null> {
+/** Where a shop's notices go: the first active owner, else the shop's contact address. */
+export async function noticeAddress(tx: Tx, seller: Pick<Seller, "id" | "contactEmail">): Promise<string | null> {
   const owner = await tx.sellerMembership.findFirst({
     where: { sellerId: seller.id, role: "OWNER", isActive: true }, select: { email: true }, orderBy: { createdAt: "asc" },
   });

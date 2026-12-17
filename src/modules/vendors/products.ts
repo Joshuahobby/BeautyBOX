@@ -10,6 +10,7 @@ import { enqueuePublicSyncBatch } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
+import { autoApproveTrusted } from "@/modules/staff/moderation";
 import { db, isUniqueViolation, transaction, type Tx } from "@/server/db";
 import type { ComposerDraft, SubmitVendorProduct, UpdateVendorProduct } from "@/server/http/vendor-schemas";
 import type { VendorContext } from "./identity";
@@ -30,8 +31,8 @@ const suffix = () => randomInt(36 ** 4).toString(36).padStart(4, "0");
 // Recheck approval and credentials under lock. The membership also serializes first
 // saves, when there is no active draft yet, with submissions from other tabs.
 async function lockWriter(tx: Tx, ctx: VendorContext) {
-  const [writer] = await tx.$queryRaw<{ slug: string | null }[]>`
-    SELECT s.slug FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id
+  const [writer] = await tx.$queryRaw<{ slug: string | null; trusted: boolean }[]>`
+    SELECT s.slug, s.trusted_auto_publish AS trusted FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id
     WHERE s.id = ${ctx.sellerId}::uuid AND s.type = 'THIRD_PARTY' AND s.status = 'APPROVED' AND s.is_active
       AND m.id = ${ctx.membershipId}::uuid AND m.auth_user_id = ${ctx.authUserId}::uuid
       AND m.is_active AND m.credential_epoch = ${ctx.credentialEpoch} AND m.mfa_state <> 'RECOVERY_PENDING'
@@ -99,8 +100,12 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
   const claim = await claimIdempotencyKey(tx, {
     scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-submit`, key, requestHash: requestHash("submitVendorProduct", input),
   });
-  const moderationState = "PENDING_REVIEW" as const;
-  if (claim.kind === "REPLAY") return { productId: claim.resourceId, moderationState };
+  if (claim.kind === "REPLAY") {
+    // Later moderation can change the row. Replay the decision this submission got.
+    const [productId, state] = claim.resourceId.split(":");
+    return { productId: productId!, moderationState: state === "APPROVED" ? "APPROVED" as const : "PENDING_REVIEW" as const };
+  }
+  const submitted = "PENDING_REVIEW" as const;
   const at = now();
   if (input.draftId) {
     const draft = await tx.vendorProductDraft.findFirst({ where: { ...draftOwner(ctx), id: input.draftId } });
@@ -113,7 +118,7 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
   const product = await tx.product.create({ data: {
     sellerId: ctx.sellerId, createdByMembershipId: ctx.membershipId, slug: productLinkFrom(input.title, suffix()),
     title: input.title, categoryId: input.categoryId, brand: input.brand, description: input.description,
-    optionLabel: input.optionLabel, dataOrigin: "VERIFIED", publishState: "DRAFT", moderationState, moderationSubmittedAt: at,
+    optionLabel: input.optionLabel, dataOrigin: "VERIFIED", publishState: "DRAFT", moderationState: submitted, moderationSubmittedAt: at,
     media: { create: photos.map((photo, sortOrder) => ({ ...photo, alt: photo.alt || input.title, sortOrder })) },
   } });
   const options = input.variants ?? [{ name: "Single item", priceRwf: input.priceRwf!, stock: input.stock! }];
@@ -127,8 +132,13 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
       { type: "RECEIPT", actor: actor(ctx), reason: "Seller stock update" });
   }
   await audit(tx, { actor: actor(ctx), entityType: "product", entityId: product.id, action: "VENDOR_PRODUCT_SUBMITTED",
-    after: { moderationState, variants: options.length, photos: photos.length }, requestId });
-  await completeIdempotencyKey(tx, claim.recordId, { resourceType: "product", resourceId: product.id, responseStatus: 201 });
+    after: { moderationState: submitted, variants: options.length, photos: photos.length }, requestId });
+  // A Trusted shop's product is approved by the system, with its own audit row (DR-165).
+  if (seller.trusted) await autoApproveTrusted(tx, product.id, requestId);
+  const moderationState = seller.trusted ? "APPROVED" as const : submitted;
+  await completeIdempotencyKey(tx, claim.recordId, {
+    resourceType: "product-submit", resourceId: `${product.id}:${moderationState}`, responseStatus: 201,
+  });
   return { productId: product.id, moderationState };
 }
 
@@ -152,7 +162,7 @@ export async function updateVendorProduct(
   ctx: VendorContext, productId: string, input: UpdateVendorProduct, key: string, requestId: string | null,
 ): Promise<{ moderationState: ProductModerationState; reReview: boolean }> {
   return transaction(async tx => {
-    await lockWriter(tx, ctx);
+    const writer = await lockWriter(tx, ctx);
     const claim = await claimIdempotencyKey(tx, {
       scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-edit`, key,
       requestHash: requestHash("updateVendorProduct", { productId, input }),
@@ -174,29 +184,40 @@ export async function updateVendorProduct(
       categoryId: input.categoryId ?? before.categoryId, description: input.description ?? before.description,
     };
     if (text.categoryId !== before.categoryId) await requireCategory(tx, text.categoryId);
+    const prices: { id: string; priceRwf: bigint }[] = [];
+    for (const { id, priceRwf } of input.variants ?? []) {
+      const variant = await tx.variant.findFirst({ where: { id, productId, isActive: true }, select: { priceRwf: true } });
+      if (!variant) throw notFound();
+      if (variant.priceRwf !== BigInt(priceRwf)) prices.push({ id, priceRwf: BigInt(priceRwf) });
+    }
     const changed = textFieldsChanged(before, text);
-    const reReview = changed && before.moderationState === "APPROVED";
-    const moderationState = reReview ? "PENDING_REVIEW" : before.moderationState;
+    // Back to review: a text change to an approved product, or any change to a product BeautyBOX
+    // sent back (its resubmission). A Trusted shop's goes through the system approval instead. A
+    // paused (SUSPENDED) product was refused above and stays paused until staff act.
+    const toReview = (changed && before.moderationState === "APPROVED") ||
+      ((changed || prices.length > 0) && before.moderationState === "REJECTED");
+    const trusted = toReview && writer.trusted;
+    const reReview = toReview && !trusted;
+    const moderationState = trusted ? "APPROVED" : reReview ? "PENDING_REVIEW" : before.moderationState;
     const updated = await tx.product.updateMany({
       where: { ...where, version: before.version, moderationState: before.moderationState, publishState: before.publishState },
       data: {
         ...text, version: { increment: 1 },
         ...(changed && { contentVersion: { increment: 1 }, contentReviewedAt: null, contentReviewedBy: null }),
-        ...(reReview && { publishState: "DRAFT", publishedAt: null, moderationState, moderationSubmittedAt: now(),
+        ...(toReview && { moderationSubmittedAt: now() }),
+        ...(reReview && { publishState: "DRAFT", publishedAt: null, moderationState,
           moderationNote: null, moderatedAt: null, moderatedByStaffId: null, moderationChecks: Prisma.DbNull }),
       },
     });
     if (!updated.count) throw stale();
-    for (const { id, priceRwf } of input.variants ?? []) {
-      const variant = await tx.variant.findFirst({ where: { id, productId, isActive: true }, select: { priceRwf: true } });
-      if (!variant) throw notFound();
-      if (variant.priceRwf !== BigInt(priceRwf)) {
-        await tx.variant.update({ where: { id, productId }, data: {
-          priceRwf: BigInt(priceRwf), priceVersion: { increment: 1 }, version: { increment: 1 },
-        } });
-      }
+    for (const { id, priceRwf } of prices) {
+      await tx.variant.update({ where: { id, productId }, data: {
+        priceRwf, priceVersion: { increment: 1 }, version: { increment: 1 },
+      } });
     }
-    if (reReview) {
+    if (trusted) await autoApproveTrusted(tx, productId, requestId);
+    // An approved product's photos can be public even while it is a draft (productPhotoAccess).
+    else if (reReview && before.moderationState === "APPROVED") {
       await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_PRODUCT_EDIT");
     }
     await audit(tx, { actor: actor(ctx), entityType: "product", entityId: productId, action: "VENDOR_PRODUCT_UPDATED",
@@ -264,6 +285,12 @@ export async function vendorPhotoPreviews(ctx: VendorContext, uploadIds: string[
     const upload = uploads.find((u) => u.id === uploadId);
     return upload?.storageKey ? [{ uploadId, url: staffMediaUrl(upload.storageKey) }] : [];
   });
+}
+
+/** True when an ADMIN marked this shop Trusted: its products are approved by the system. Server only. */
+export async function vendorIsTrusted(ctx: VendorContext): Promise<boolean> {
+  const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { trustedAutoPublish: true } });
+  return seller.trustedAutoPublish;
 }
 
 export async function vendorCommissionBps(ctx: VendorContext) {

@@ -5,7 +5,7 @@ import { ProductComposer } from "@/components/vendor/ProductComposer";
 import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
 import { MODERATION_TYPICAL_WAIT } from "@/modules/catalog/moderation-checks";
-import { getVendorProductDraft, listVendorCategories, vendorCommissionBps, vendorPhotoPreviews } from "@/modules/vendors/products";
+import { getVendorProductDraft, listVendorCategories, vendorCommissionBps, vendorIsTrusted, vendorPhotoPreviews } from "@/modules/vendors/products";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
@@ -24,10 +24,11 @@ export default async function NewProductPage() {
       </div>
     );
   }
-  const [draft, categories, commissionBps] = await Promise.all([
+  const [draft, categories, commissionBps, trusted] = await Promise.all([
     getVendorProductDraft(vendor),
     listVendorCategories(),
     vendorCommissionBps(vendor),
+    vendorIsTrusted(vendor),
   ]);
   const draftPhotos = await vendorPhotoPreviews(vendor, draft?.payload.photoUploadIds ?? []);
   return (
@@ -40,7 +41,8 @@ export default async function NewProductPage() {
         commissionBps={commissionBps}
         draft={draft}
         draftPhotos={draftPhotos}
-        reviewLead={PRODUCT_COPY.reviewLead(MODERATION_TYPICAL_WAIT)}
+        reviewLead={trusted ? PRODUCT_COPY.trustedLead : PRODUCT_COPY.reviewLead(MODERATION_TYPICAL_WAIT)}
+        submitBusyLabel={trusted ? PRODUCT_COPY.sending : PRODUCT_COPY.sendingForReview}
       />
     </div>
   );

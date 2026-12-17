@@ -36,6 +36,7 @@ export const PUBLISH_STATE_LABEL: Record<string, string> = {
 
 /** Publication checks, short form for the catalog list. */
 export const PUBLICATION_CHECK_SHORT: Record<string, string> = {
+  MODERATION_REQUIRED: "Seller product not approved",
   SYNTHETIC_RECORD: "Demo/reference record",
   CONTENT_NOT_REVIEWED: "Content not reviewed",
   DESCRIPTION_MISSING: "No description",
@@ -48,6 +49,7 @@ export const PUBLICATION_CHECK_SHORT: Record<string, string> = {
 
 /** Publication checks, as the next step to take, for the product screen and bulk results. */
 export const PUBLICATION_CHECK_ACTION: Record<string, string> = {
+  MODERATION_REQUIRED: "Approve this seller's product in Staff → Moderation first.",
   SYNTHETIC_RECORD: "This is a demo/reference record and can never be published.",
   CONTENT_NOT_REVIEWED: "Confirm the content was reviewed against the packaging.",
   DESCRIPTION_MISSING: "Add a verified description.",
@@ -56,4 +58,21 @@ export const PUBLICATION_CHECK_ACTION: Record<string, string> = {
   NO_ACTIVE_VARIANT: "Keep at least one active variant.",
   NO_VERIFIED_STOCK: "Count stock held at the shop (Staff → Stock) before publishing.",
   CATEGORY_UNPUBLISHED: "The category is hidden in the shop.",
+};
+
+/** Where a seller's product is in Staff → Moderation (Phase 2 M2c). */
+export const MODERATION_STATE_LABEL: Record<string, string> = {
+  NOT_REQUIRED: "No review needed",
+  PENDING_REVIEW: "Waiting for review",
+  APPROVED: "Approved",
+  REJECTED: "Sent back for changes",
+  SUSPENDED: "Paused",
+};
+
+export const MODERATION_STATE_TONE: Record<string, "ok" | "warn" | "danger" | "plain"> = {
+  NOT_REQUIRED: "plain",
+  PENDING_REVIEW: "warn",
+  APPROVED: "ok",
+  REJECTED: "danger",
+  SUSPENDED: "danger",
 };

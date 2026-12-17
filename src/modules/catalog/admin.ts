@@ -32,6 +32,7 @@ export type ProductDraftInput = {
 };
 
 export type PublicationError =
+  | "MODERATION_REQUIRED"
   | "SYNTHETIC_RECORD"
   | "CONTENT_NOT_REVIEWED"
   | "DESCRIPTION_MISSING"
@@ -97,15 +98,26 @@ function validateDraft(input: ProductDraftInput) {
   if (errors.length > 0) throw new DomainError("VALIDATION_ERROR", "Check the highlighted product details.", { fieldErrors: errors });
 }
 
+/**
+ * Verified stock that can be sold, per variant, at the product seller's own dispatch point: the
+ * active BeautyBOX location (settings) for a first-party product, and the seller's own active,
+ * approved dispatch locations for a third-party product (the vendor-managed lots of M2c).
+ */
 async function sellableVerifiedStock(client: Tx | ReturnType<typeof db>, variantIds: string[]): Promise<Map<string, number>> {
   if (variantIds.length === 0) return new Map();
   const settings = await currentSettings(client);
   const rows = await client.$queryRaw<{ variant_id: string; available: bigint }[]>`
     SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
       FROM commerce.inventory_lots l
+      JOIN commerce.variants v ON v.id = l.variant_id
+      JOIN commerce.products p ON p.id = v.product_id
+      JOIN commerce.sellers s ON s.id = p.seller_id
+      JOIN commerce.dispatch_locations d ON d.id = l.location_id
      WHERE l.variant_id IN (${Prisma.join(variantIds.map((id) => Prisma.sql`${id}::uuid`))})
        AND l.is_active AND l.review_state = 'VERIFIED' AND l.data_origin = 'VERIFIED'
-       AND l.location_id = ${settings.activeLocationId}::uuid
+       AND CASE WHEN s.type = 'THIRD_PARTY'
+                THEN d.seller_id = p.seller_id AND d.is_active AND d.approval_state = 'APPROVED'
+                ELSE l.location_id = ${settings.activeLocationId}::uuid END
        AND (l.expiry_date IS NULL OR l.expiry_date > ${kigaliToday(now())}::date)
      GROUP BY l.variant_id`;
   return new Map(rows.map((r) => [r.variant_id, Math.max(0, Number(r.available))]));
@@ -113,12 +125,13 @@ async function sellableVerifiedStock(client: Tx | ReturnType<typeof db>, variant
 
 const PRODUCT_INCLUDE = {
   category: true,
+  seller: { select: { type: true } },
   variants: { orderBy: [{ sortOrder: "asc" }, { sku: "asc" }] },
   media: { orderBy: { sortOrder: "asc" } },
 } satisfies Prisma.ProductInclude;
 type LoadedProduct = Prisma.ProductGetPayload<{ include: typeof PRODUCT_INCLUDE }>;
 
-async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: string): Promise<StaffProductView> {
+export async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: string): Promise<StaffProductView> {
   const p = await client.product.findUnique({ where: { id: productId }, include: PRODUCT_INCLUDE });
   if (!p) throw notFound();
   const stock = await sellableVerifiedStock(client, p.variants.map((v) => v.id));
@@ -139,6 +152,9 @@ async function loadStaffProducts(client: Tx | ReturnType<typeof db>, productIds:
 
 function buildStaffProductView(p: LoadedProduct, stock: Map<string, number>): StaffProductView {
   const errors: PublicationError[] = [];
+  // A third-party product is published only after Staff → Moderation approves it (the database
+  // refuses it too: products_third_party_moderation).
+  if (p.seller.type === "THIRD_PARTY" && p.moderationState !== "APPROVED") errors.push("MODERATION_REQUIRED");
   if (p.dataOrigin !== "VERIFIED") errors.push("SYNTHETIC_RECORD");
   if (!p.contentReviewedAt) errors.push("CONTENT_NOT_REVIEWED");
   if (!p.description.trim()) errors.push("DESCRIPTION_MISSING");
@@ -253,9 +269,13 @@ export async function staffCatalogCounts(filter: StaffCatalogFilter) {
 }
 
 async function assertMediaUsable(tx: Tx, productId: string, media: DraftMediaInput[]) {
+  const product = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { sellerId: true, seller: { select: { type: true } } } });
   for (const [i, m] of media.entries()) {
     const upload = await tx.mediaUpload.findUnique({ where: { storageKey: m.storageKey } });
-    if (!upload || upload.state !== "FINALIZED" || upload.purpose !== "PRODUCT_PHOTO") {
+    // A staff upload (no seller) goes only on a first-party product, and a seller's upload only on
+    // that seller's own product. Another shop's photo looks like a missing one.
+    const sellerMatches = upload !== null && (upload.sellerId === null ? product.seller.type === "FIRST_PARTY" : upload.sellerId === product.sellerId);
+    if (!upload || upload.state !== "FINALIZED" || upload.purpose !== "PRODUCT_PHOTO" || !sellerMatches) {
       throw new DomainError("VALIDATION_ERROR", "Use only finalised product photos.", {
         fieldErrors: [{ field: `media.${i}.storageKey`, message: "Upload and finalise this photo first." }],
       });

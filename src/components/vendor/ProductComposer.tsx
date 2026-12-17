@@ -89,6 +89,7 @@ export function ProductComposer({
   draft,
   draftPhotos,
   reviewLead,
+  submitBusyLabel,
 }: {
   sellerId: string;
   membershipId: string;
@@ -97,6 +98,8 @@ export function ProductComposer({
   draft: ComposerDraft;
   draftPhotos: PhotoPreview[];
   reviewLead: string;
+  /** Chosen on the server: a Trusted shop's product is not sent for review. */
+  submitBusyLabel: string;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<ComposerForm>(() => composerFormFrom(draft?.payload, indexKeys()));
@@ -447,7 +450,7 @@ export function ProductComposer({
       </section>
 
       <div className={styles.actions}>
-        <Button type="submit" busy={submitting} busyLabel="Sending for review">
+        <Button type="submit" busy={submitting} busyLabel={submitBusyLabel}>
           Submit
         </Button>
       </div>

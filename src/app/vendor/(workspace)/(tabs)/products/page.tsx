@@ -9,7 +9,7 @@ import { ProductStatePill } from "@/components/vendor/ProductStatePill";
 import styles from "@/components/vendor/Vendor.module.css";
 import { MODERATION_TYPICAL_WAIT } from "@/modules/catalog/moderation-checks";
 import { isDomainError } from "@/modules/shared/errors";
-import { listVendorProducts, type VendorProductView } from "@/modules/vendors/products";
+import { listVendorProducts, vendorIsTrusted, type VendorProductView } from "@/modules/vendors/products";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 // The Products tab: this shop's products, newest first, 20 at a time.
@@ -32,16 +32,19 @@ export default async function VendorProductsPage({ searchParams }: { searchParam
   const asked = (await searchParams).cursor;
   // A cursor that is not this shop's product shows the first page.
   const cursor = typeof asked === "string" && z.uuid().safeParse(asked).success ? asked : undefined;
-  const page = await listVendorProducts(access.vendor, cursor).catch((error: unknown) => {
-    if (isDomainError(error) && error.httpStatus === 404) return listVendorProducts(access.vendor);
-    throw error;
-  });
+  const [page, trusted] = await Promise.all([
+    listVendorProducts(access.vendor, cursor).catch((error: unknown) => {
+      if (isDomainError(error) && error.httpStatus === 404) return listVendorProducts(access.vendor);
+      throw error;
+    }),
+    vendorIsTrusted(access.vendor),
+  ]);
   return (
     <div className={styles.stack}>
       <h1 className="page-title">{TAB.label}</h1>
       {approved ? (
         <>
-          <p className={styles.lead}>{PRODUCT_COPY.reviewLead(MODERATION_TYPICAL_WAIT)}</p>
+          <p className={styles.lead}>{trusted ? PRODUCT_COPY.trustedLead : PRODUCT_COPY.reviewLead(MODERATION_TYPICAL_WAIT)}</p>
           <div>
             <ButtonLink href="/vendor/products/new">
               <Plus size={18} aria-hidden="true" /> {PRODUCT_COPY.add}
@@ -73,6 +76,9 @@ export default async function VendorProductsPage({ searchParams }: { searchParam
                     {product.title}
                   </Link>
                   <ProductStatePill state={product.moderationState} />
+                  {(product.moderationState === "REJECTED" || product.moderationState === "SUSPENDED") && product.moderationNote ? (
+                    <p className={`label-text ${styles.lead}`}>{PRODUCT_COPY.noteFromBeautybox(product.moderationNote)}</p>
+                  ) : null}
                   <p className={`label-text ${styles.lead} tabular`}>
                     {priceText(product)}
                     {product.variants.length ? <> · {PRODUCT_COPY.inStock(stock)}</> : null}

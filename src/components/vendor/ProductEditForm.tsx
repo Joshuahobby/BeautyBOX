@@ -46,12 +46,16 @@ export function ProductEditForm({
   categories,
   commissionBps,
   reReviewNotice,
+  resubmitNotice,
 }: {
   sellerId: string;
   product: EditableProduct;
   categories: Category[];
   commissionBps: number;
-  reReviewNotice: string;
+  /** Null for a Trusted shop: its edits are approved by the system (chosen on the server). */
+  reReviewNotice: string | null;
+  /** Shown on a product BeautyBOX sent back: saving any change sends it again. */
+  resubmitNotice: string;
 }) {
   const [saved, setSaved] = useState({ version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product) });
   const [text, setText] = useState<Text>(saved.text);
@@ -137,13 +141,19 @@ export function ProductEditForm({
         <h1 id="product-title" className="page-title">{saved.text.title}</h1>
         <ProductStatePill state={saved.moderationState} />
       </div>
-      {saved.moderationState === "APPROVED" && !locked ? (
+      {saved.moderationState === "APPROVED" && !locked && reReviewNotice ? (
         <Notice tone="warning" title="Before you change the details">
           <p>{reReviewNotice}</p>
         </Notice>
       ) : null}
-      {saved.moderationState === "REJECTED" && product.moderationNote ? (
-        <Notice tone="danger" title="BeautyBOX asked for changes">
+      {saved.moderationState === "REJECTED" ? (
+        <Notice tone="danger" title={PRODUCT_COPY.changesAsked}>
+          {product.moderationNote ? <p>{product.moderationNote}</p> : null}
+          <p>{resubmitNotice}</p>
+        </Notice>
+      ) : null}
+      {saved.moderationState === "SUSPENDED" && product.moderationNote ? (
+        <Notice tone="warning" title={PRODUCT_COPY.pausedNote}>
           <p>{product.moderationNote}</p>
         </Notice>
       ) : null}
