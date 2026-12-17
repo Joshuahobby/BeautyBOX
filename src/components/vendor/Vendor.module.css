@@ -517,7 +517,10 @@
   right: 0;
   bottom: 0;
   z-index: 40;
+  /* Clear of the notch and rounded corners in landscape, and of the home indicator below. */
+  padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
   border-top: 1px solid var(--color-rule);
   background: var(--color-surface);
 }

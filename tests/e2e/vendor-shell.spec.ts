@@ -72,6 +72,24 @@ async function settings(request: APIRequestContext, change: Record<string, unkno
   return before as Record<string, unknown>;
 }
 
+type NezaSwitch = { neza_enabled: boolean; neza_profile: string | null; neza_currency: string | null; neza_allowance_micros: string | number | null };
+
+/** Settings are append-only (as neza.spec.ts does): copy the latest version with only the Neza fields changed. */
+async function setNeza(next: NezaSwitch, reason: string) {
+  const columns = await sql<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+        AND column_name NOT IN ('id','version','created_at','reason','created_by_staff_id','neza_enabled','neza_profile','neza_currency','neza_allowance_micros')`,
+  );
+  const cols = columns.map((r) => `"${r.column_name}"`).join(", ");
+  await sql(
+    `INSERT INTO commerce.settings_versions (version, reason, neza_enabled, neza_profile, neza_currency, neza_allowance_micros, ${cols})
+     SELECT version + 1, $1, $2, $3, $4, $5, ${cols}
+       FROM commerce.settings_versions ORDER BY version DESC LIMIT 1`,
+    [reason, next.neza_enabled, next.neza_profile, next.neza_currency, next.neza_allowance_micros],
+  );
+}
+
 const sellerNav = (page: Page) => page.getByRole("navigation", { name: "Seller" }).filter({ visible: true });
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true }).filter({ visible: true });
 const link = (scope: Page | Locator, name: string) => scope.getByRole("link", { name, exact: true }).filter({ visible: true });
@@ -174,9 +192,34 @@ test("fits at 320px and at 200% zoom with no horizontal overflow", async ({ page
     const last = await page.locator("main#main > * > :last-child").last().boundingBox();
     expect(last!.y + last!.height, `last content above the tab bar at ${width}px`).toBeLessThanOrEqual(bar!.y + 0.5);
   }
-  // Pull-to-refresh and scroll chaining stay inside the seller shell.
+  // Pull-to-refresh and scroll chaining stay inside the seller shell. The page scrolls on the root
+  // (html and body), so those must contain it; the shell declares it too.
   await page.goto("/vendor");
-  expect(await page.evaluate(() => getComputedStyle(document.getElementById("main")!.parentElement!).overscrollBehaviorY)).toBe("contain");
+  const overscroll = await page.evaluate(() =>
+    [document.documentElement, document.body, document.getElementById("main")!.parentElement!].map((el) => getComputedStyle(el).overscrollBehaviorY),
+  );
+  expect(overscroll, "html, body and the seller shell").toEqual(["contain", "contain", "contain"]);
+  // In landscape on a notched phone the bar keeps its tabs clear of the side insets; the bottom
+  // inset stays as it was. Read from the bar's own style rule (desktop Chromium has no insets).
+  const padding = await sellerNav(page).evaluate((nav) => {
+    const selectors = Array.from(nav.classList).map((name) => `.${CSS.escape(name)}`);
+    const rules = Array.from(document.styleSheets).flatMap((sheet) => {
+      try {
+        return Array.from(sheet.cssRules);
+      } catch {
+        return [];
+      }
+    });
+    const rule = rules.find((r): r is CSSStyleRule => r instanceof CSSStyleRule && selectors.includes(r.selectorText));
+    // The production build drops the space after the comma.
+    const value = (text: string) => text.replace(/\s+/g, "");
+    return rule ? { left: value(rule.style.paddingLeft), right: value(rule.style.paddingRight), bottom: value(rule.style.paddingBottom) } : null;
+  });
+  expect(padding).toEqual({
+    left: "env(safe-area-inset-left,0px)",
+    right: "env(safe-area-inset-right,0px)",
+    bottom: "env(safe-area-inset-bottom,0px)",
+  });
 });
 
 test("French tab labels fit without clipping", async ({ page }) => {
@@ -250,12 +293,38 @@ test("sub-screen hides the tab bar and shows a back bar", async ({ page, context
   }
 });
 
-test("no Neza launcher on /vendor", async ({ page, context }) => {
+test("a tab checks the seller on every visit, even when the shell is reused", async ({ page, context }) => {
   await signInSeller(context);
-  for (const target of ["/vendor", "/vendor/orders", "/vendor/shop", "/vendor/kyc"]) {
-    await page.goto(target);
-    await expect(page.locator("main#main")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Neza/ })).toHaveCount(0);
+  await page.goto("/vendor/orders");
+  await expect(heading(page, "Orders")).toBeVisible();
+  // Signed out (the session ended elsewhere): a client move to another tab skips the shared layouts,
+  // so the tab's own page must send the seller to sign in.
+  await context.clearCookies({ name: "bb_test_vendor" });
+  await link(sellerNav(page), "Products").click();
+  await expect(page).toHaveURL(/\/vendor\/sign-in$/);
+  await expect(heading(page, "No products yet")).toHaveCount(0);
+});
+
+test("no Neza launcher on /vendor, while Neza is on for the shop", async ({ page, context }) => {
+  await signInSeller(context);
+  const [before] = await sql<NezaSwitch>(
+    "SELECT neza_enabled, neza_profile, neza_currency, neza_allowance_micros FROM commerce.settings_versions ORDER BY version DESC LIMIT 1",
+  );
+  await setNeza(
+    { neza_enabled: true, neza_profile: "synthetic-v1", neza_currency: "USD", neza_allowance_micros: 1_000_000 },
+    "Browser test: Neza on for the seller workspace check (synthetic)",
+  );
+  try {
+    // The launcher is really on: the shop shows it.
+    await page.goto("/shop");
+    await expect(page.getByRole("button", { name: "Chat with Neza", exact: true }).filter({ visible: true })).toBeVisible();
+    for (const target of ["/vendor", "/vendor/orders", "/vendor/shop", "/vendor/kyc"]) {
+      await page.goto(target);
+      await expect(page.locator("main#main")).toBeVisible();
+      await expect(page.getByRole("button", { name: /Neza/ })).toHaveCount(0);
+    }
+  } finally {
+    await setNeza(before!, "Browser test: restore Neza after the seller workspace check");
   }
 });
 
@@ -351,5 +420,25 @@ test("Home offers order alerts when seller push is on, and a failed change never
     await expect(page.getByText(FAILED, { exact: true }).filter({ visible: true })).toHaveCount(0);
   } finally {
     await settings(request, { vendorPushEnabled: before.vendorPushEnabled ?? false }, "Restore seller push after the Home alerts check");
+  }
+});
+
+test("Home shows no Order alerts section on a browser that cannot receive alerts", async ({ page, context, request }) => {
+  // A browser with no Push API (for example an older phone browser): nothing to offer, so no section.
+  await page.addInitScript(() => {
+    delete (window as { PushManager?: unknown }).PushManager;
+  });
+  const { shopName } = await signInSeller(context);
+  const before = await settings(request, { vendorPushEnabled: true }, "Synthetic seller push check for a browser without alerts");
+  try {
+    await page.goto("/vendor");
+    await expect(heading(page, shopName)).toBeVisible();
+    expect(await page.evaluate(() => "PushManager" in window)).toBe(false);
+    await page.waitForLoadState("networkidle");
+    await expect(heading(page, "Order alerts")).toHaveCount(0);
+    await expect(page.getByText("Get a notification on this phone when an order is waiting for you.")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /order alerts/i })).toHaveCount(0);
+  } finally {
+    await settings(request, { vendorPushEnabled: before.vendorPushEnabled ?? false }, "Restore seller push after the no-alerts browser check");
   }
 });

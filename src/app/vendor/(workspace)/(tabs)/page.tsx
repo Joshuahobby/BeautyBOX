@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
-import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
+import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
 import { VendorAlertsButton } from "@/components/vendor/VendorAlertsButton";
 import styles from "@/components/vendor/Vendor.module.css";
@@ -85,14 +85,8 @@ export default async function VendorOverviewPage() {
         </div>
       </section>
 
-      {/* Only while seller push is on (pushKey is null otherwise). Permission is asked on the tap only. */}
-      {app.pushKey ? (
-        <section className={styles.fieldset} aria-labelledby="alerts-title">
-          <h2 id="alerts-title" className="section-title">{VENDOR_SHELL_COPY.orderAlerts}</h2>
-          <p className={styles.lead}>{VENDOR_SHELL_COPY.orderAlertsLead}</p>
-          <VendorAlertsButton pushKey={app.pushKey} />
-        </section>
-      ) : null}
+      {/* The whole section shows only while seller push is on and this browser can receive alerts. */}
+      <VendorAlertsButton pushKey={app.pushKey} />
     </div>
   );
 }
