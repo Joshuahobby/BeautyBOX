@@ -61,8 +61,13 @@ export function GoogleSignInButton({
   async function continueWith(token: string) {
     move("going");
     onError(null);
+    let spent = false;
     try {
       await api<{ status: string }>("/vendor/oauth/intent", { method: "POST", body: { purpose, turnstileToken: token } });
+      // The server has spent the form's one-use check token: the form shows a fresh check now, so a
+      // return from Google's page (back-forward cache) never offers the spent token again.
+      spent = true;
+      sharedCheck?.onUsed();
       const { error: oauthError } = await vendorAuthClient().auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: `${window.location.origin}/vendor/auth/callback` },
@@ -72,7 +77,7 @@ export function GoogleSignInButton({
     } catch (cause) {
       // The check token was used up: the next tap needs a fresh check.
       move("idle");
-      sharedCheck?.onUsed();
+      if (!spent) sharedCheck?.onUsed();
       onError(cause instanceof ApiError && cause.status !== 0 ? cause.message : UNAVAILABLE);
     }
   }

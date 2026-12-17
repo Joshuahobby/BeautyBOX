@@ -40,6 +40,7 @@ export function StepUpDialog({
   draftGeneration = 0,
   checkReady,
   onConfirm,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,6 +57,8 @@ export function StepUpDialog({
    * shows the outcome itself); throw an ApiError to show a wrong or used-up code next to the field.
    */
   onConfirm: (proof: { challengeId: string; otp: string }) => Promise<void>;
+  /** Where the cursor goes as the window closes; call preventDefault to keep it off the opener (Radix). */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const [challenge, setChallenge] = useState<StepUpChallenge | null>(null);
   const [otp, setOtp] = useState("");
@@ -63,6 +66,8 @@ export function StepUpDialog({
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  // True once the code ran out: the field says why it cannot be used until a new code is sent.
+  const [expired, setExpired] = useState(false);
   const kept = useRef<StepUpChallenge | null>(null);
   const issuingNow = useRef(false);
 
@@ -104,9 +109,16 @@ export function StepUpDialog({
       const next = found ?? (await newChallenge());
       kept.current = next;
       setChallenge(next);
+      setExpired(false);
     } catch (cause) {
       // A refused or failed request leaves only a code that was still usable before it (a resend by choice).
       setError(cause instanceof ApiError ? cause.message : "We could not send the code. Try again.");
+      // The kept code may have run out while the request was out (its timer does not judge a code being
+      // replaced): it is dropped now, and the field says why.
+      if (kept.current && !reusableChallenge(kept.current, version, Date.now())) {
+        discardChallenge();
+        setExpired(true);
+      }
     } finally {
       issuingNow.current = false;
       setIssuing(false);
@@ -123,8 +135,10 @@ export function StepUpDialog({
         return;
       }
       const usable = reusableChallenge(kept.current, version, Date.now());
-      if (usable) setChallenge(usable);
-      else void issue(false);
+      if (usable) {
+        setChallenge(usable);
+        setExpired(false);
+      } else void issue(false);
     });
     // issue reads the current version; the effect runs when the window opens or the version changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,6 +155,7 @@ export function StepUpDialog({
       setOtp("");
       setError(null);
       setCodeError(null);
+      setExpired(false);
     });
   }, [draftGeneration]);
 
@@ -159,6 +174,7 @@ export function StepUpDialog({
       setOtp("");
       setCodeError(null);
       setError(STEP_UP_CODE_EXPIRED);
+      setExpired(true);
     };
     if (wait <= 0) {
       const timer = window.setTimeout(expire, 0);
@@ -211,7 +227,7 @@ export function StepUpDialog({
     <Dialog.Root open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.dialogOverlay} />
-        <Dialog.Content className={styles.dialog} aria-describedby="step-up-description">
+        <Dialog.Content className={styles.dialog} aria-describedby="step-up-description" onCloseAutoFocus={onCloseAutoFocus}>
           <Dialog.Title className="section-title">Confirm it is you</Dialog.Title>
           <div id="step-up-description">
             {active ? (
@@ -220,7 +236,7 @@ export function StepUpDialog({
                 <p>{stepUpSendingMessage(email)}</p>
               </>
             ) : (
-              <p>{issuing ? "Getting your 6-digit code." : "There is no code to use yet. Choose Send a new code."}</p>
+              <p>{issuing ? "Getting your 6-digit code." : expired ? "Your last code has expired." : "There is no code to use yet. Choose Send a new code."}</p>
             )}
           </div>
           {error ? <Notice tone="danger" title={error} role="alert" /> : null}
@@ -249,6 +265,7 @@ export function StepUpDialog({
               disabled={!active || busy}
               onChange={(event) => setOtp(event.target.value.replace(/\D/g, ""))}
               error={codeError}
+              help={!active && expired && !issuing ? STEP_UP_CODE_EXPIRED : undefined}
             />
             <div className={styles.actions}>
               <Button type="submit" busy={busy} busyLabel="Sending your application" disabled={!active || issuing || !checkReady}>

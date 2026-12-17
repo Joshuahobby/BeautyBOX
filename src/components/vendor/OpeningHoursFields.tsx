@@ -24,22 +24,29 @@ export function OpeningHoursFields({
   onCustom: (custom: CustomHoursForm) => void;
 }) {
   const change = (day: Day, part: Partial<DayForm>) => onCustom({ ...custom, [day]: { ...custom[day], ...part } });
+  // The error belongs to the choice: the group and each option name it, so the option that gets the cursor reads it out.
+  const hoursError = errors.hours ? "sell-hours-error" : undefined;
   return (
-    <fieldset className={styles.fieldset}>
+    <fieldset className={styles.fieldset} aria-describedby={hoursError}>
       <legend className={styles.legend}>When riders can collect</legend>
       {CHOICES.map((item, index) => (
         <label key={item.value} className={styles.choice}>
+          {/* ARIA 1.2 no longer lists aria-invalid for a radio, but screen readers announce it on the focused
+              option, and the error is also tied to it by aria-describedby (M1 final review N5). */}
+          {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props */}
           <input
             type="radio"
             name="hours"
             id={index === 0 ? "sell-hours" : undefined}
             checked={choice === item.value}
             onChange={() => onChoice(item.value)}
+            aria-invalid={hoursError ? true : undefined}
+            aria-describedby={hoursError}
           />
           <span>{item.label}</span>
         </label>
       ))}
-      {errors.hours ? <p role="alert" className="label-text u-danger">{errors.hours}</p> : null}
+      {errors.hours ? <p id="sell-hours-error" role="alert" className="label-text u-danger">{errors.hours}</p> : null}
       {choice === "CUSTOM" ? (
         <ul className={styles.docList}>
           {DAYS.map((day) => {

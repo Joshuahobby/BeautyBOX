@@ -106,4 +106,12 @@ describe("starting over from the sign-in page", () => {
     });
     expect(thrown.ok).toBe(false);
   });
+
+  it("moves on when the revoke failed but this device is already signed out", async () => {
+    // The provider removes the local session before it reports a network or server error.
+    const gone = await endThisSession({ signOut: async () => ({ error: { message: "network" } }), getSession: async () => ({ data: { session: null } }) });
+    expect(gone.ok).toBe(true);
+    const still = await endThisSession({ signOut: async () => ({ error: { message: "network" } }), getSession: async () => ({ data: { session: { user: {} } } }) });
+    expect(still.ok).toBe(false);
+  });
 });

@@ -1,7 +1,11 @@
 // A copy of the seller application on the seller's own device, so typing is not lost to a reload or
 // a dropped connection before "Save and continue". It holds shop details only. It never holds a
 // phone number, TIN, payout number, a person's name, a street address, a map pin, the agreement
-// tick or any token: the list below is the whole of what is written.
+// tick or any token: the list below is the whole of what is written. It is kept per seller, so a
+// second seller on a shared phone never sees it, and every copy is removed at sign-out.
+//
+// The unfinished application is also saved to the server as the seller types (useDebouncedSave in
+// SellWizard); this copy is what survives being offline.
 
 import { DAYS, type CustomHoursForm, type HoursChoice } from "./weekly-hours";
 import type { Entity, PayoutMethod } from "./vendor-onboarding-form";
@@ -20,7 +24,8 @@ export type SellerDraft = {
 };
 
 export const SELLER_DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-export const draftKey = (sellerId: string) => `beautybox:sell-draft:${sellerId}`;
+export const SELLER_DRAFT_PREFIX = "beautybox:sell-draft:";
+export const draftKey = (sellerId: string) => `${SELLER_DRAFT_PREFIX}${sellerId}`;
 
 const TEXT = ["shopName", "slug", "bio", "neighborhood", "label"] as const;
 const CHOICES = {
@@ -30,7 +35,7 @@ const CHOICES = {
 } as const;
 
 /** Only the listed fields are written, whatever else the object passed in holds. */
-function listed(values: SellerDraft): SellerDraft {
+export function localDraftFields(values: SellerDraft): SellerDraft {
   return {
     shopName: values.shopName,
     slug: values.slug,
@@ -47,7 +52,7 @@ function listed(values: SellerDraft): SellerDraft {
 
 /** `version` is the saved application's version the values were typed on top of. */
 export function serializeDraft(values: SellerDraft, version: number, nowMs: number): string {
-  return JSON.stringify({ version, savedAt: nowMs, values: listed(values) });
+  return JSON.stringify({ version, savedAt: nowMs, values: localDraftFields(values) });
 }
 
 function isDraft(values: unknown): values is SellerDraft {
@@ -73,8 +78,27 @@ export function restoreDraft(raw: string | null, version: number, nowMs: number)
     const parsed = JSON.parse(raw) as { version?: unknown; savedAt?: unknown; values?: unknown } | null;
     if (!parsed || parsed.version !== version || typeof parsed.savedAt !== "number") return null;
     if (nowMs - parsed.savedAt > SELLER_DRAFT_MAX_AGE_MS || !isDraft(parsed.values)) return null;
-    return listed(parsed.values);
+    return localDraftFields(parsed.values);
   } catch {
     return null;
+  }
+}
+
+/** Removes every seller's copy from this device, and nothing else. Called before signing out. */
+export function clearSellerDrafts(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
+  const keys: string[] = [];
+  for (let index = 0; index < storage.length; index++) {
+    const key = storage.key(index);
+    if (key?.startsWith(SELLER_DRAFT_PREFIX)) keys.push(key);
+  }
+  for (const key of keys) storage.removeItem(key);
+}
+
+/** The browser's own storage, ignoring a refusal (private browsing): there is nothing to remove then. */
+export function clearSellerDraftsHere(): void {
+  try {
+    clearSellerDrafts(window.localStorage);
+  } catch {
+    // Storage refused: no copy was kept.
   }
 }

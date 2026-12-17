@@ -25,7 +25,17 @@ import {
   stepUpFocusTarget,
   stepUpSendingMessage,
   type SavedShopFields,
+  autosavePlan,
+  autosaveStatusText,
+  mergeConflictReload,
+  openCodeNotice,
+  rejectedFromFieldErrors,
+  repairFor,
+  typingFieldFor,
 } from "@/lib/vendor-onboarding-form";
+import { clearSellerDrafts, draftKey, localDraftFields, SELLER_DRAFT_PREFIX } from "@/lib/seller-draft";
+import { routeConfirmFailure, routeStatusFailure } from "@/lib/vendor-mfa-flow";
+import { missingLabel } from "@/components/vendor/labels";
 import { customForm, HOURS_PRESETS } from "@/lib/weekly-hours";
 
 const base = {
@@ -500,7 +510,7 @@ describe("step 2: the name on the seller's ID or certificate", () => {
       idType: "NATIONAL_ID",
       refreshed: true,
     });
-    expect(result.problem.repairs).toEqual([{ key: "kycHolderName", label: "Name on your document", step: 2, targetId: "sell-kycHolderName" }]);
+    expect(result.problem.repairs).toEqual([{ key: "kycHolderName", label: "Name on your ID or certificate", step: 2, targetId: "sell-kycHolderName" }]);
     expect(firstErrorField({ kycHolderName: "x", label: "y" })).toBe("kycHolderName");
   });
 });
@@ -513,4 +523,198 @@ describe("the shop web link made from the shop name", () => {
     // Cutting at the limit never leaves a dash at the end, which the server would refuse.
     expect(slugFrom(`${"a".repeat(59)} b`)).toBe("a".repeat(59));
   });
+});
+
+// ---- Phase 2 M2b Task 6: autosave of the unfinished application, and the deferred M1 findings ----
+
+describe("the shop web link made from a French or German name", () => {
+  it("Cœur de Kigali gives coeur-de-kigali", () => {
+    expect(slugFrom("Cœur de Kigali")).toBe("coeur-de-kigali");
+    expect(slugFrom("Sœurs Beauté")).toBe("soeurs-beaute");
+    expect(slugFrom("Æsthetic Glow")).toBe("aesthetic-glow");
+  });
+
+  it("Straße gives strasse", () => {
+    expect(slugFrom("Straße")).toBe("strasse");
+    expect(slugFrom("Schöne Straße")).toBe("schone-strasse");
+  });
+});
+
+it("local draft never holds secret fields", () => {
+  const everything = {
+    shopName: "Glow by Amina", slug: "glow-by-amina", slugTouched: true, bio: "", neighborhood: "Kimironko", entityType: "INDIVIDUAL" as const,
+    label: "My shop", hoursChoice: "MON_SAT" as const, customHours: customForm(null), payoutMethod: "MTN_MOMO_RWA" as const,
+    phone: "0788123456", tin: "123456789", destination: "0788999888", accountHolderName: "Amina Uwase", kycHolderName: "Amina Uwase",
+    addressText: "KG 7 Ave 12", lat: "-1.9441", lng: "30.0619", agreed: true, password: "synthetic-Seller-2026", otp: "123456", challengeId: "c1", turnstileToken: "t1",
+  };
+  const kept = localDraftFields(everything);
+  const text = JSON.stringify(kept);
+  for (const secret of ["0788123456", "123456789", "0788999888", "Amina Uwase", "KG 7 Ave", "-1.9441", "30.0619", "synthetic-Seller", "123456\"", "agreed", "otp", "challengeId", "turnstile"]) {
+    expect(text).not.toContain(secret);
+  }
+  expect(Object.keys(kept).sort()).toEqual(["bio", "customHours", "entityType", "hoursChoice", "label", "neighborhood", "payoutMethod", "shopName", "slug", "slugTouched"]);
+});
+
+describe("the copies kept on a shared phone", () => {
+  function memoryStorage(entries: Record<string, string>) {
+    const data = new Map(Object.entries(entries));
+    return {
+      get length() {
+        return data.size;
+      },
+      key: (index: number) => [...data.keys()][index] ?? null,
+      removeItem: (key: string) => void data.delete(key),
+      keys: () => [...data.keys()].sort(),
+    };
+  }
+
+  it("are all removed at sign-out, and nothing else is", () => {
+    const storage = memoryStorage({ [draftKey("seller-a")]: "{}", [draftKey("seller-b")]: "{}", "beautybox:cart": "x", other: "y" });
+    clearSellerDrafts(storage);
+    expect(storage.keys()).toEqual(["beautybox:cart", "other"]);
+  });
+
+  it("are kept apart per seller", () => {
+    expect(draftKey("seller-a")).not.toBe(draftKey("seller-b"));
+    expect(draftKey("seller-a").startsWith(SELLER_DRAFT_PREFIX)).toBe(true);
+  });
+});
+
+describe("what autosave sends to the server", () => {
+  const saved: SavedShopFields = {
+    shopName: "Glow", slug: "glow", bio: null, neighborhood: null, entityType: null, contactPhoneMasked: null, businessTinMasked: null,
+    dispatch: null, payout: null, documents: [], kycHolderName: null,
+  };
+  const form = { ...hydrateOnboardingForm(saved) };
+  const editing = { phone: true, tin: true, payout: true };
+
+  it("sends nothing when nothing changed", () => {
+    expect(autosavePlan(form, saved, { rejected: {}, editing })).toEqual({ body: null, unsaved: [] });
+  });
+
+  it("sends each valid shop detail and the ID name on their own, never a phone, TIN or payout", () => {
+    const plan = autosavePlan(
+      { ...form, shopName: " Glow by Amina ", neighborhood: "Kimironko", entityType: "REGISTERED_BUSINESS", kycHolderName: " Amina Uwase ", phone: "0788123456", tin: "123456789", destination: "0788999888", accountHolderName: "Amina" },
+      saved,
+      { rejected: {}, editing },
+    );
+    expect(plan.body).toEqual({ shopName: "Glow by Amina", neighborhood: "Kimironko", entityType: "REGISTERED_BUSINESS", kycHolderName: "Amina Uwase" });
+    expect(plan.unsaved).toEqual(["Contact phone", "Business TIN", "Payout details"]);
+  });
+
+  it("never sends a value that would fail the server's check, and says it is not saved", () => {
+    const plan = autosavePlan({ ...form, shopName: "G", slug: "Glow!" }, saved, { rejected: {}, editing });
+    expect(plan.body).toBeNull();
+    expect(plan.unsaved).toEqual(["Shop name", "Shop web link"]);
+  });
+
+  it("sends the dispatch place only when the whole place and its hours are complete", () => {
+    const partial = autosavePlan({ ...form, addressText: "KG 7 Ave 12" }, saved, { rejected: {}, editing });
+    expect(partial.body).toBeNull();
+    expect(partial.unsaved).toEqual(["Dispatch location and opening hours"]);
+    const complete = autosavePlan({ ...form, addressText: "KG 7 Ave 12", hoursChoice: "MON_SAT" }, saved, { rejected: {}, editing });
+    expect(complete.body).toEqual({ dispatch: { label: "My shop", addressText: "KG 7 Ave 12", lat: -1.9441, lng: 30.0619, hours: HOURS_PRESETS.MON_SAT.hours } });
+    expect(complete.unsaved).toEqual([]);
+  });
+
+  it("does not send again a value the server refused, until it changes", () => {
+    const typed = { ...form, slug: "taken-link", bio: "Skin care" };
+    const rejected = rejectedFromFieldErrors([{ field: "slug", message: "This shop address is already taken." }], autosavePlan(typed, saved, { rejected: {}, editing }).body!);
+    const plan = autosavePlan(typed, saved, { rejected, editing });
+    expect(plan.body).toEqual({ bio: "Skin care" });
+    expect(plan.unsaved).toEqual(["Shop web link"]);
+    expect(autosavePlan({ ...typed, slug: "free-link" }, saved, { rejected, editing }).body).toEqual({ slug: "free-link", bio: "Skin care" });
+  });
+
+  it("says Saved only for what was sent", () => {
+    expect(autosaveStatusText("saved", [])).toBe("Saved");
+    expect(autosaveStatusText("saved", ["Contact phone"])).toBe("Saved, except Contact phone. Choose Save and continue to save it.");
+    expect(autosaveStatusText("saved", ["Contact phone", "Business TIN", "Payout details"])).toBe(
+      "Saved, except Contact phone, Business TIN and Payout details. Choose Save and continue to save them.",
+    );
+    expect(autosaveStatusText("saving", [])).toBe("Saving…");
+    expect(autosaveStatusText("offline", [])).toBe("Not saved — you are offline");
+    expect(autosaveStatusText("error", [])).toBe("Not saved. Choose Save and continue to try again.");
+    expect(autosaveStatusText("idle", ["Contact phone"])).toBe("");
+  });
+});
+
+describe("when another screen saved the application first (409)", () => {
+  const fresh: SavedShopFields = {
+    shopName: "Glow from the other tab", slug: "glow", bio: "Bio from the other tab", neighborhood: "Remera", entityType: "INDIVIDUAL",
+    contactPhoneMasked: null, businessTinMasked: null, dispatch: null, payout: null, documents: [], kycHolderName: null,
+  };
+  const mine = { ...hydrateOnboardingForm(fresh), shopName: "Glow typed here", bio: "My older bio", neighborhood: "Kimironko" };
+
+  it("takes the other screen's values and keeps only the field being typed", () => {
+    const merged = mergeConflictReload(fresh, mine, "shopName");
+    expect(merged.shopName).toBe("Glow typed here");
+    expect(merged.bio).toBe("Bio from the other tab");
+    expect(merged.neighborhood).toBe("Remera");
+  });
+
+  it("keeps nothing when no field is being typed", () => {
+    expect(mergeConflictReload(fresh, mine, null)).toEqual(hydrateOnboardingForm(fresh));
+  });
+
+  it("keeps a private field open while it is being typed", () => {
+    const masked = { ...fresh, contactPhoneMasked: "+250 7•• ••• 456" };
+    const merged = mergeConflictReload(masked, { ...mine, phone: "0788 123", editPhone: true }, "phone");
+    expect(merged).toMatchObject({ phone: "0788 123", editPhone: true });
+  });
+
+  it("knows which field the cursor is in", () => {
+    expect(typingFieldFor("sell-shopName")).toBe("shopName");
+    expect(typingFieldFor("sell-kycHolderName")).toBe("kycHolderName");
+    expect(typingFieldFor("sell-hours")).toBeNull();
+    expect(typingFieldFor(null)).toBeNull();
+  });
+});
+
+describe("step 4 after the server refused the application", () => {
+  const missingName = {
+    status: 422, code: "VALIDATION_ERROR", message: "Complete the missing parts of your application.",
+    fieldErrors: [{ field: "documents.IDENTITY", message: "x" }, { field: "kycHolderName", message: "x" }],
+  };
+
+  it("repair message names only existing buttons", () => {
+    // Another screen finished the identity upload before the fresh look: only the name is still missing.
+    const result = resolveSubmitRejection({ failure: missingName, idType: "NATIONAL_ID", refreshed: true, currentGaps: ["kycHolderName"] });
+    expect(result.problem.repairs.map((repair) => repair.key)).toEqual(["kycHolderName"]);
+    for (const repair of result.problem.repairs) expect(effectiveGaps(["kycHolderName"], result.unverifiedGaps)).toContain(repair.key);
+    // Nothing is missing any more: no Fix buttons are named, and the cursor goes to the message.
+    const none = resolveSubmitRejection({ failure: missingName, idType: "NATIONAL_ID", refreshed: true, currentGaps: [] });
+    expect(none.problem).toEqual({ kind: "generic", text: "Complete the security check again, then choose Send application.", repairs: [] });
+  });
+
+  it("uses one label list for missing items and their Fix buttons", () => {
+    for (const key of ["slug", "kycHolderName", "documents.IDENTITY", "dispatchHours", "payout"]) {
+      expect(repairFor(key, "NATIONAL_ID")?.label).toBe(missingLabel(key));
+    }
+  });
+
+  it("offers to look again when the fresh look did not answer", () => {
+    expect(resolveSubmitRejection({ failure: missingName, idType: "NATIONAL_ID", refreshed: false }).problem.recheck).toBe(true);
+    expect(resolveSubmitRejection({ failure: missingName, idType: "NATIONAL_ID", refreshed: true, currentGaps: ["kycHolderName"] }).problem.recheck).toBeFalsy();
+  });
+});
+
+it("says a code is still open after a reload, with its Kigali expiry time", () => {
+  // 12:32 UTC is 14:32 in Kigali.
+  expect(openCodeNotice("amina@example.test", "2026-12-17T12:32:00.000Z")).toBe(
+    "A code was already sent to amina@example.test. It works until 14:32 (Kigali time). Accept the seller agreement and complete the security check, then choose Send application to use it.",
+  );
+  expect(openCodeNotice(null, "2026-12-17T12:32:00.000Z")).toContain("sent to your email.");
+});
+
+it("uncertain 401 is not an MFA refusal", () => {
+  // A gateway or firewall page with status 401 or 403 says nothing about the session.
+  for (const status of [401, 403]) {
+    const uncertain = { status, code: "UNCERTAIN", message: "We could not confirm whether that worked." };
+    expect(routeStatusFailure(uncertain)).toBe("retry");
+    expect(routeConfirmFailure(uncertain)).toBe("retryConfirm");
+  }
+  // A real refusal still moves on.
+  expect(routeStatusFailure({ status: 401, code: "UNAUTHENTICATED" })).toBe("signedOut");
+  expect(routeConfirmFailure({ status: 403, code: "FORBIDDEN" })).toBe("signInAgain");
 });

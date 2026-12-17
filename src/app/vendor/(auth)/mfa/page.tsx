@@ -7,6 +7,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { api, ApiError } from "@/lib/api-client";
+import { clearSellerDraftsHere } from "@/lib/seller-draft";
 import { vendorAuthClient } from "@/lib/supabase-browser";
 import { decideFromServerStatus, decideFromSession, endThisSession, routeConfirmFailure, routeStatusFailure, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
 import styles from "@/components/vendor/Vendor.module.css";
@@ -114,10 +115,15 @@ export default function VendorMfaPage() {
   // True once the authenticator accepted the code but the server has not confirmed it yet.
   const [confirmPending, setConfirmPending] = useState(false);
 
-  /** Ends this device's session only, then goes to sign in. If that fails the seller stays here and is told. */
+  /**
+   * Ends this device's session only, then goes to sign in. If that fails and this device is still
+   * signed in, the seller stays here and is told; if the device is already signed out, they move on.
+   */
   async function signOutAndRestart() {
     setLeaving(true);
     setSignOutError(null);
+    // No copy of an unfinished application is left on a device the seller signs out of.
+    clearSellerDraftsHere();
     let ended = { ok: false };
     try {
       ended = await endThisSession(vendorAuthClient().auth);

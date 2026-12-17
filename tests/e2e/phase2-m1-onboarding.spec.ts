@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import sharp from "sharp";
+import type { BrowserContext } from "@playwright/test";
 import { expect, test, type Browser, type Page } from "./fixtures";
 import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
@@ -226,6 +227,8 @@ for (const journey of JOURNEYS) {
     await expect.poll(kept).toContain("Kimironko");
     await expect.poll(kept).toContain("REGISTERED_BUSINESS");
     expect(await kept()).not.toMatch(/0788 123 456|100200300/);
+    // Autosave has settled, so no save is cut off by the reload or lands after it.
+    await expect(page.locator("#sell-autosave").filter({ visible: true })).toHaveText(/^Saved, except Contact phone and Business TIN\./);
     await page.reload();
     await expect(page.getByLabel("Shop name", { exact: true }).filter({ visible: true })).toHaveValue(shopName);
     await expect(page.getByLabel("Area of Kigali").filter({ visible: true })).toHaveValue("Kimironko");
@@ -275,6 +278,16 @@ for (const journey of JOURNEYS) {
     await page.getByLabel("Map pin: longitude").filter({ visible: true }).fill("30.1127");
     await page.getByLabel("Payout method").filter({ visible: true }).selectOption(journey.payout.method);
     await page.getByLabel(journey.payout.method === "BANK_TRANSFER" ? "Bank account number" : "Mobile Money number").filter({ visible: true }).fill(journey.payout.destination);
+    if (journey.viewport.width === 1280) {
+      await test.step("hours error is announced on the focused radio", async () => {
+        await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+        const firstHours = page.getByRole("radio", { name: "Mon–Sat 08:00–19:00" }).filter({ visible: true });
+        await expect(firstHours).toBeFocused();
+        await expect(firstHours).toHaveAttribute("aria-invalid", "true");
+        await expect(firstHours).toHaveAccessibleDescription("Choose your opening hours.");
+        await expect(page.getByRole("group", { name: "When riders can collect" }).filter({ visible: true })).toHaveAccessibleDescription("Choose your opening hours.");
+      });
+    }
     await page.getByRole("radio", { name: journey.hours.choose }).filter({ visible: true }).check();
     if (journey.hours.choose === "Custom hours") {
       await page.getByRole("checkbox", { name: "Saturday" }).filter({ visible: true }).check();
@@ -287,6 +300,10 @@ for (const journey of JOURNEYS) {
       }
     }
     await page.getByLabel("Name on the account").filter({ visible: true }).fill(holderName);
+    const everythingKept = () => page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)));
+    for (const secret of [journey.payout.destination, journey.payout.destination.replace(/\s+/g, ""), "0788 123 456", "0788123456", "100200300", PASSWORD, documentName, "KG 11 Ave", "30.1127"]) {
+      expect(await everythingKept(), "the copy on this device holds no private detail").not.toContain(secret);
+    }
     await expect(page.getByText("Must match the name on your National ID or RDB certificate so payouts are not delayed.").filter({ visible: true })).toBeVisible();
     await audit(page, "/sell step 3");
     await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
@@ -335,9 +352,37 @@ for (const journey of JOURNEYS) {
     await expect(sentTo).toBeVisible();
     await audit(page, "/sell step-up dialog");
     const code = await emailedCode(email);
+    expect(await everythingKept(), "the e-mailed code is never kept on the device").not.toContain(code);
+
+    if (journey.viewport.width === 1280) {
+      await test.step("422 shows Fix buttons that move focus to the field", async () => {
+        // The server names a missing item this screen did not know about, and the fresh look fails.
+        await page.route("**/api/v1/vendor/onboarding/submit", (route) =>
+          route.fulfill({
+            status: 422,
+            contentType: "application/json",
+            body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Complete the missing parts of your application.", fieldErrors: [{ field: "kycHolderName", message: "This is required before you can submit." }] }),
+          }),
+        );
+        await page.route("**/api/v1/vendor/onboarding", (route) => (route.request().method() === "GET" ? route.abort() : route.continue()));
+        await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
+        await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
+        await expect(dialog).toBeHidden();
+        const fix = page.getByRole("button", { name: "Fix in step 2" }).filter({ visible: true });
+        await expect(fix).toBeFocused();
+        await expect(page.getByRole("button", { name: "Check again", exact: true }).filter({ visible: true })).toBeVisible();
+        await page.unrouteAll({ behavior: "wait" });
+        await fix.click();
+        await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+        await expect(page.getByLabel("Business name on your RDB certificate").filter({ visible: true })).toBeFocused();
+      });
+    }
 
     // ---- The phone drops the tab: the same code is still the one to type, and no second one is sent ----
     await page.reload();
+    await test.step("step 4 says a code is still open after reload", async () => {
+      await expect(page.getByText(`A code was already sent to ${email}.`, { exact: false }).filter({ visible: true })).toBeVisible();
+    });
     await accept.check();
     await expect(send).toBeEnabled();
     await send.click();
@@ -408,6 +453,97 @@ for (const journey of JOURNEYS) {
     await audit(page, "/vendor approved");
   });
 }
+
+// ---- Autosave of an unfinished application (Phase 2 M2b) ------------------------------------------
+
+let autosaveSession: Awaited<ReturnType<BrowserContext["storageState"]>> | null = null;
+let autosaveEmail = "";
+
+test("reload within 2 seconds restores the typed draft", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 360, height: 780 });
+  const suffix = randomUUID().slice(0, 8);
+  autosaveEmail = `autosave-${suffix}@example.test`;
+  await page.goto("/sell");
+  await expect(page.getByText("Security check complete.").filter({ visible: true })).toBeVisible();
+  await page.getByLabel("Your name or shop name").filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
+  await page.getByLabel("Email", { exact: true }).filter({ visible: true }).fill(autosaveEmail);
+  await page.getByLabel("Password", { exact: true }).filter({ visible: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account and start" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+  await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
+  await page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true }).click();
+  await page.getByLabel("Shop web link").filter({ visible: true }).fill(`autosave-glow-${suffix}`);
+  await page.getByLabel("Area of Kigali").filter({ visible: true }).selectOption("Remera");
+  await page.getByRole("radio", { name: /^Individual/ }).filter({ visible: true }).check();
+  await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 777 360");
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+
+  // The name on the ID is saved to the server after a short pause, never to this device.
+  const holder = `Synthetic Holder ${suffix}`;
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  await field.fill(holder);
+  const typedAt = Date.now();
+  const savedName = async () =>
+    (await sql<{ kyc_holder_name: string | null }>(
+      "SELECT s.kyc_holder_name FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1",
+      [autosaveEmail],
+    ))[0]?.kyc_holder_name ?? null;
+  // The save starts 1.5 seconds after the last key; the reload follows as soon as the server has it.
+  await expect.poll(savedName, { timeout: 5_000, intervals: [100] }).toBe(holder);
+  const savedAfter = Date.now() - typedAt;
+  test.info().annotations.push({ type: "saved-after-ms", description: String(savedAfter) });
+  // 1.5 seconds of pause plus one local request; the poll itself adds up to a few hundred milliseconds.
+  expect(savedAfter, "saved about 2 seconds after the last key").toBeLessThan(3_000);
+  await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify(Object.entries(window.localStorage)))).not.toContain(holder);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  await expect(field).toHaveValue(holder);
+  autosaveSession = await page.context().storageState();
+});
+
+test("409 reloads and keeps the field being typed", async ({ browser }) => {
+  test.setTimeout(120_000);
+  test.skip(!autosaveSession, "needs the seller from the previous test");
+  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, storageState: autosaveSession!, viewport: { width: 360, height: 780 } });
+  try {
+    const here = await context.newPage();
+    const other = await context.newPage();
+    for (const page of [here, other]) {
+      await page.goto("/sell");
+      await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+      await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+      await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
+    }
+    // The other screen saves first.
+    await other.getByLabel("About your shop").filter({ visible: true }).fill("Bio from the other screen");
+    const savedBio = async () =>
+      (await sql<{ bio: string | null }>("SELECT s.bio FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1", [autosaveEmail]))[0]?.bio ?? null;
+    await expect.poll(savedBio, { timeout: 10_000 }).toBe("Bio from the other screen");
+    await expect(other.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // This screen, still on the older version, is typing the shop name.
+    const name = here.getByLabel("Shop name", { exact: true }).filter({ visible: true });
+    await name.fill("Name typed on this screen");
+    await expect(here.getByText(/^Your application was changed on another screen\./).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
+    await expect(name).toHaveValue("Name typed on this screen");
+    await expect(here.getByLabel("About your shop").filter({ visible: true })).toHaveValue("Bio from the other screen");
+    const savedRow = async () =>
+      (await sql<{ name: string; bio: string | null }>("SELECT s.name, s.bio FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id WHERE m.email = $1", [autosaveEmail]))[0];
+    await expect.poll(savedRow, { timeout: 10_000 }).toEqual({ name: "Name typed on this screen", bio: "Bio from the other screen" });
+    await expect(here.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+
+    // Signing out leaves no copy of the application on this device.
+    await here.goto("/vendor");
+    await here.getByRole("button", { name: "Sign out" }).filter({ visible: true }).click();
+    await expect(here).toHaveURL(/\/vendor\/sign-in/);
+    expect(await here.evaluate(() => Object.keys(window.localStorage).filter((key) => key.startsWith("beautybox:sell-draft:")))).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
 
 test("an ADMIN closes seller applications again", async ({ page, browser }) => {
   const admin = await staffSession(browser, await adminHeader(), { width: 1280, height: 800 });

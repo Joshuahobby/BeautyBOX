@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { clearSellerDraftsHere } from "@/lib/seller-draft";
 import { vendorAuthClient } from "@/lib/supabase-browser";
 
 export function VendorSignOutButton() {
@@ -14,6 +15,8 @@ export function VendorSignOutButton() {
       busy={busy}
       onClick={async () => {
         setBusy(true);
+        // No copy of an unfinished application is left on a device the seller signs out of.
+        clearSellerDraftsHere();
         try {
           await vendorAuthClient().auth.signOut();
         } catch {

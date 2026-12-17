@@ -27,7 +27,13 @@ export function decideFromSession(input: { level: string | null | undefined; has
 
 // ---- When a request to the server fails ---------------------------------------------------------
 
-type Failure = { status?: number; message?: string } | null | undefined;
+type Failure = { status?: number; code?: string; message?: string } | null | undefined;
+
+/**
+ * A page that is not the server's own answer (a gateway, CDN or firewall page, which api() reports
+ * as UNCERTAIN) says nothing about the session, whatever its status: it is never read as a refusal.
+ */
+const isUncertain = (failure: unknown) => (failure as Failure)?.code === "UNCERTAIN";
 
 /** The HTTP status of a failed request, or 0 when no answer came back (offline, a dropped connection). */
 function statusOf(failure: unknown): number {
@@ -43,6 +49,7 @@ function statusOf(failure: unknown): number {
  * the authenticator session next.
  */
 export function routeStatusFailure(failure: unknown): "signedOut" | "noAccess" | "retry" | "continue" {
+  if (isUncertain(failure)) return "retry";
   const status = statusOf(failure);
   if (status === 401) return "signedOut";
   if (status === 403 && ((failure as Failure)?.message ?? "").includes("vendor access")) return "noAccess";
@@ -56,6 +63,7 @@ export function routeStatusFailure(failure: unknown): "signedOut" | "noAccess" |
  * in place, so the seller retries just the confirmation and does not need another code.
  */
 export function routeConfirmFailure(failure: unknown): "retryConfirm" | "signInAgain" | "signedOut" {
+  if (isUncertain(failure)) return "retryConfirm";
   const status = statusOf(failure);
   if (status === 401) return "signedOut";
   if (status === 403) return "signInAgain";
@@ -66,11 +74,24 @@ export function routeConfirmFailure(failure: unknown): "retryConfirm" | "signInA
  * Ends this device's session so the seller can sign in again. Only this session: signing out of the
  * others (the provider's default) would end a seller's other devices because of a problem on this
  * one. A failure is reported, never ignored, so the page does not move on as if it had worked.
+ *
+ * The provider removes this device's session before it reports a network or server error from the
+ * revoke call. When that has happened, this device is signed out and the seller moves on.
  */
-export async function endThisSession(auth: { signOut: (options: { scope: "local" }) => Promise<{ error: unknown }> }): Promise<{ ok: boolean }> {
+export async function endThisSession(auth: {
+  signOut: (options: { scope: "local" }) => Promise<{ error: unknown }>;
+  getSession?: () => Promise<{ data: { session: unknown | null } }>;
+}): Promise<{ ok: boolean }> {
   try {
     const { error } = await auth.signOut({ scope: "local" });
-    return { ok: !error };
+    if (!error) return { ok: true };
+  } catch {
+    // Fall through to the session check.
+  }
+  try {
+    if (!auth.getSession) return { ok: false };
+    const { data } = await auth.getSession();
+    return { ok: data.session === null };
   } catch {
     return { ok: false };
   }
