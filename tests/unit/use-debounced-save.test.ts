@@ -261,6 +261,22 @@ describe("save queue", () => {
     expect(t.last()).not.toBe("saved");
   });
 
+  it("holds later work behind a final save even when a previous save was active", async () => {
+    const t = setup();
+    t.type("first");
+    await vi.advanceTimersByTimeAsync(1500);
+    t.type("second");
+    t.queue.final(ctx => t.request(ctx, true));
+    t.sent[0]!.resolve();
+    await settle();
+    t.type("third");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(t.sent.map(item => item.value)).toEqual(["first", "second"]);
+    t.sent[1]!.resolve();
+    await settle();
+    expect(t.sent.at(-1)?.value).toBe("third");
+  });
+
   it("sends a final save at once when the page is hidden, even with a request in flight", async () => {
     const t = setup();
     t.type("first");

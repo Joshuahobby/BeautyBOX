@@ -73,6 +73,13 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.saveLock {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+}
+
 .stack > * {
   min-width: 0;
   max-width: 100%;
@@ -483,6 +490,7 @@
 }
 
 .topbarEnd {
+  flex-wrap: wrap;
   margin-left: auto;
   display: flex;
   align-items: center;

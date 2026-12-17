@@ -2075,8 +2075,11 @@ Object.assign(schemas, {
   VendorOAuthIntent: {
     type: "object",
     additionalProperties: false,
-    required: ["status"],
-    properties: { status: { type: "string", enum: ["READY"] } },
+    required: ["status", "attempt"],
+    properties: {
+      status: { type: "string", enum: ["READY"] },
+      attempt: { type: "string", description: "Return this nonce as the attempt query on the fixed callback path. Starting again replaces the previous intent." },
+    },
   },
 });
 contract.paths["/vendor/app"] = {
@@ -2123,7 +2126,7 @@ contract.paths["/vendor/oauth/intent"] = {
     operationId: "startVendorGoogleSignIn",
     summary: "CC-51: start seller Google sign-in or sign-up after the security check",
     description:
-      "404 NOT_FOUND while the server setting VENDOR_GOOGLE_SIGN_IN is unset or off, before anything else is read. Needs no session. Needs a Turnstile token for the action vendor_google when purpose is signin, or vendor_signup when purpose is signup (403 FORBIDDEN otherwise; on /sell the Google button reuses the sign-up form's own check); sign-up also needs seller applications to be open (403). Limited to 10 per address in 10 minutes (vendorOAuth, 429). On success it sets a signed, HttpOnly, SameSite=Lax intent cookie for the path /vendor/auth that lasts 10 minutes; the browser then goes to Google through the sign-in provider. Google returns to GET /vendor/auth/callback (a page route outside /api/v1), which exchanges the one-use code with PKCE and answers 303 to one fixed address on the shop's own origin: /vendor, /sell, or /vendor/sign-in with error=no-account, not-allowed, use-password, unavailable or cancelled. Nothing in the request chooses the address. A seller signs in the way they signed up: a Google session on an account opened with a password is refused (use-password), and Google never adds a password. When the server has no Turnstile provider set, hosted shops resolve it to disabled, which refuses every check.",
+      "404 NOT_FOUND while the server setting VENDOR_GOOGLE_SIGN_IN is unset or off, before anything else is read. Needs no session. Needs a Turnstile token for the action vendor_google when purpose is signin, or vendor_signup when purpose is signup (403 FORBIDDEN otherwise; on /sell the Google button reuses the sign-up form's own check); sign-up also needs seller applications to be open (403). Limited to 10 per address in 10 minutes (vendorOAuth, 429). On success it sets a signed, HttpOnly, SameSite=Lax intent cookie for the path /vendor/auth that lasts 10 minutes; the browser then goes to Google through the sign-in provider. Google returns to GET /vendor/auth/callback (a page route outside /api/v1), which exchanges the one-use code with PKCE and answers 303 to one fixed address on the shop's own origin: /vendor, /sell, or /vendor/sign-in with error=no-account, not-allowed, use-password, unavailable, cancelled or restart. The attempt query must match the signed intent. A stale return goes to restart without consuming a newer intent. Only user cancellation goes to cancelled. Nothing in the request chooses the address. A seller signs in the way they signed up: a Google session on an account opened with a password is refused (use-password), and Google never adds a password. When the server has no Turnstile provider set, hosted shops resolve it to disabled, which refuses every check.",
     security: [],
     body: vendorRef("VendorOAuthIntentInput"),
     response: vendorRef("VendorOAuthIntent"),
@@ -2145,7 +2148,25 @@ Object.assign(schemas.VendorOnboardingDraftInput.properties, {
       "CC-51: the Idempotency-Key of this screen's autosave that is still in flight when the final save on leaving the page overtakes it. Has effect only with autosave true: the final save may then advance one version past that exact autosave. Any other predecessor at a stale version is 409 VERSION_CONFLICT.",
   },
 });
-for (const name of ["VendorSubmitInput", "VendorKycUploadIntentInput", "VendorMediaIntentInput"]) {
+schemas.Error.properties.reason = {
+  type: "string",
+  enum: ["PROOF_REJECTED", "SESSION_ENDED", "MFA_REQUIRED", "USE_PASSWORD", "USE_GOOGLE"],
+  description: "CC-51 seller refusal. On 401, retry a rejected or expired proof in the dialog or sign in for an ended session. On 403, only MFA_REQUIRED permits two-step setup.",
+};
+const mfaRead = contract.paths["/vendor/mfa"].get;
+mfaRead.parameters = [{ name: "purpose", in: "query", required: false, schema: { type: "string", enum: ["password-reset"] } }];
+mfaRead.description = "CC-51: normally returns the two-step state. With purpose=password-reset, a verified recovery or OTP session can read only its own active membership method. This grants no seller access.";
+mfaRead.responses["200"].content = vendorJson({ oneOf: [
+  vendorRef("VendorMfaStatus"),
+  { type: "object", additionalProperties: false, required: ["method"], properties: { method: { type: "string", enum: ["GOOGLE", "PASSWORD"] } } },
+] });
+contract.paths["/vendor/step-up/active"].get.parameters.push(structuredClone(vendorExpectedSellerQuery));
+for (const operation of [contract.paths["/vendor/step-up"].post, contract.paths["/vendor/step-up/active"].get]) {
+  operation.description += " CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code.";
+}
+contract.paths["/vendor/onboarding/submit"].post.description +=
+  " CC-51: the reason for 401 UNAUTHORIZED is PROOF_REJECTED for a rejected or expired code, or SESSION_ENDED for a lost session.";
+for (const name of ["VendorStepUpIssueInput", "VendorSubmitInput", "VendorKycUploadIntentInput", "VendorMediaIntentInput"]) {
   schemas[name].properties.expectedSellerId = structuredClone(vendorExpectedSeller);
 }
 Object.assign(schemas.VendorOnboardingState.properties, {
@@ -2192,7 +2213,7 @@ for (const template of [
 }
 contract.info.version = "1.2.15";
 contract.info.description +=
-  "\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, and the optional expectedSellerId, autosave and supersedes fields of the seller application.";
+  "\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

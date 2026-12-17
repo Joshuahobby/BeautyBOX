@@ -45,16 +45,20 @@ describe("what a failed status request means", () => {
     expect(routeStatusFailure(null)).toBe("retry");
   });
 
+  it.each(["USE_GOOGLE", "USE_PASSWORD"])("stops setup for %s irrespective of message", reason => {
+    expect(routeStatusFailure({ status: 403, reason })).toBe(reason);
+  });
+
   it("keeps a real refusal on the existing paths", () => {
     expect(routeStatusFailure({ status: 401, message: "Sign in" })).toBe("signedOut");
     expect(routeStatusFailure({ status: 403, message: "You do not have vendor access." })).toBe("noAccess");
     // A recovering seller is refused until both factors are proven again: carry on to the factor check.
-    expect(routeStatusFailure({ status: 403, message: "Two-step verification is required." })).toBe("continue");
-    expect(routeStatusFailure({ status: 400, message: "Bad" })).toBe("continue");
+    expect(routeStatusFailure({ status: 403, reason: "MFA_REQUIRED", message: "Two-step verification is required." })).toBe("continue");
+    expect(routeStatusFailure({ status: 400, message: "Bad" })).toBe("retry");
   });
 
   it("with a verified factor, a real refusal reaches the fresh sign-in; a failed request never does", () => {
-    const refused = { status: 403, message: "Two-step verification is required." };
+    const refused = { status: 403, reason: "MFA_REQUIRED", message: "Two-step verification is required." };
     const verifiedAtProvider = { level: "aal2", hasVerifiedFactor: true };
     // A real refusal carries on to the factor check, which asks for a fresh sign-in.
     expect(routeStatusFailure(refused)).toBe("continue");
@@ -64,7 +68,7 @@ describe("what a failed status request means", () => {
   });
 
   it("without a verified factor, a real refusal carries on to enrolment only through the factor check", () => {
-    expect(routeStatusFailure({ status: 403, message: "Two-step verification is required." })).toBe("continue");
+    expect(routeStatusFailure({ status: 403, reason: "MFA_REQUIRED", message: "Two-step verification is required." })).toBe("continue");
     expect(decideFromSession({ level: "aal1", hasVerifiedFactor: false })).toBe("enroll");
     expect(routeStatusFailure({ status: 500, message: "Boom" })).toBe("retry");
   });

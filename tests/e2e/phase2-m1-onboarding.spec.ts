@@ -199,6 +199,9 @@ for (const journey of JOURNEYS) {
     const boundRequests: Array<{ step: string; sellerId: string | null }> = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/v1/vendor/step-up")) {
+        boundRequests.push({ step: request.method(), sellerId: request.method() === "GET" ? url.searchParams.get("expectedSellerId") : request.postDataJSON().expectedSellerId });
+      }
       const step = url.pathname.match(/\/vendor\/(kyc|media|onboarding)\/(?:[^/]+\/)?(upload-intents|content|finalize|submit)$/);
       if (!step) return;
       const sellerId = step[2] === "upload-intents" || step[2] === "submit"
@@ -428,6 +431,22 @@ for (const journey of JOURNEYS) {
       [email],
     );
     expect(Number(codes!.sent)).toBe(1);
+    const digits = dialog.getByLabel("6-digit code").filter({ visible: true });
+    const confirm = dialog.getByRole("button", { name: "Send application" }).filter({ visible: true });
+    if (journey.viewport.width === 1280) {
+      await page.route("**/vendor/onboarding/submit", route => route.fulfill({
+        status: 401, json: { code: "UNAUTHORIZED", reason: "SESSION_ENDED", message: "Sign in again." },
+      }), { times: 1 });
+      await digits.fill(code);
+      await confirm.click();
+      await expect(page.getByText(/You are signed out/).filter({ visible: true })).toBeVisible();
+      await page.reload();
+      await accept.check();
+      await send.click();
+    }
+    await digits.fill(code === "123456" ? "654321" : "123456");
+    await confirm.click();
+    await expect(dialog.getByText(/invalid or has expired/).filter({ visible: true }).first()).toBeVisible({ timeout: 4000 });
     await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
     await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
     await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();
@@ -567,6 +586,140 @@ test("reload within 2 seconds restores the typed draft", async ({ page }) => {
   await expect(page.getByText(/We loaded the latest version/i).filter({ visible: true })).toHaveCount(0);
 });
 
+test("Save and continue locks edits during both the flush and the manual save", async ({ page }) => {
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
+  const phone = page.getByLabel("Contact phone").filter({ visible: true });
+  await phone.fill("0788 123 456");
+  await page.getByLabel("About your shop").filter({ visible: true }).fill("Waiting");
+  const locks: boolean[] = [];
+  await page.route("**/vendor/onboarding", async route => {
+    locks.push(await phone.isDisabled());
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  await expect(page.getByLabel("Full name on your ID").filter({ visible: true })).toBeVisible();
+  expect(locks).toEqual([true, true]);
+});
+
+test("returning after a stalled final save reads the opened account before saving again", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const { id } = await row();
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding", async route => {
+    await held;
+    await route.abort().catch(() => {});
+  }, { times: 1 });
+  const reads: string[] = [];
+  page.on("request", req => {
+    if (req.method() === "GET" && req.url().includes("/vendor/onboarding?")) reads.push(req.url());
+  });
+  try {
+    await field.fill("Pending Save");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await field.fill("Latest Name");
+    await expect.poll(() => reads.some(url => new URL(url).searchParams.get("expectedSellerId") === id), { timeout: 6500 }).toBe(true);
+    await expect.poll(async () => (await row()).kyc_holder_name, { timeout: 6500 }).toBe("Latest Name");
+  } finally {
+    release();
+  }
+});
+
+test("a second hide sends the undo of an unanswered final save", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const field = page.getByLabel("Full name on your ID").filter({ visible: true });
+  await field.fill("Original Name");
+  await expect.poll(async () => (await row()).kyc_holder_name).toBe("Original Name");
+  await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding", async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const hide = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  try {
+    await field.fill("Changed Name");
+    await hide();
+    await expect.poll(async () => (await row()).kyc_holder_name).toBe("Changed Name");
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow")));
+    await field.fill("Original Name");
+    await hide();
+    await expect.poll(async () => (await row()).kyc_holder_name, { timeout: 3500 }).toBe("Original Name");
+  } finally {
+    release();
+  }
+});
+
+for (const first of ["ordinary", "final"]) {
+  test(`unchanged pagehide records one save when ${first} arrives first`, async ({ page }) => {
+    const { row } = await sellerOnDocuments(page);
+    const { id, version } = await row();
+    const audits = async () => (await sql<{ n: number }>("SELECT count(*)::int AS n FROM commerce.audit_events WHERE entity_id = $1 AND action = 'VENDOR_ONBOARDING_DRAFT_SAVED'", [id]))[0]!.n;
+    const before = await audits();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const keys: string[] = [];
+    await page.route("**/vendor/onboarding", async route => {
+      keys.push(route.request().headers()["idempotency-key"]!);
+      if (keys.length === 1 && first === "final") await held;
+      const response = await route.fetch();
+      if (keys.length === 1) await held;
+      await route.fulfill({ response });
+    });
+    try {
+      await page.getByLabel("Full name on your ID").filter({ visible: true }).fill("Synthetic Seller");
+      await expect.poll(() => keys.length).toBe(1);
+      if (first === "ordinary") await expect.poll(async () => (await row()).version).toBe(version + 1);
+      const response = page.waitForResponse("**/vendor/onboarding");
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+      expect((await response).status()).toBe(200);
+    } finally {
+      release();
+    }
+    await expect(page.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 5000 });
+    expect(keys).toEqual([keys[0], keys[0]]);
+    expect((await row()).version).toBe(version + 1);
+    expect(await audits()).toBe(before + 1);
+  });
+}
+
+test("a delayed recovery read cannot overwrite a competing bio", async ({ page }) => {
+  const { row } = await sellerOnDocuments(page);
+  const { id, version } = await row();
+  await page.evaluate(marker => sessionStorage.setItem("beautybox:sell-final-save", JSON.stringify(marker)),
+    { sellerId: id, baseVersion: version, generation: 0, key: randomUUID() });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/vendor/onboarding?*", async route => { await held; await route.continue(); });
+  const reading = page.waitForRequest("**/vendor/onboarding?*");
+  await page.reload();
+  await reading;
+  const bio = page.getByLabel("About your shop").filter({ visible: true });
+  try {
+    await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+    await bio.fill("Local typing");
+    const update = await page.request.put("/api/v1/vendor/onboarding", {
+      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      data: { expectedVersion: version, onboardingStep: 1, bio: "Other screen" },
+    });
+    expect(update.status()).toBe(200);
+  } finally {
+    release();
+  }
+  await expect(page.getByText(/About your shop changed on another screen/).filter({ visible: true })).toBeVisible({ timeout: 5000 });
+  await expect(bio).toHaveValue("Local typing");
+  await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
+  expect((await row()).bio).toBe("Other screen");
+  await page.getByRole("button", { name: "Keep my edit" }).filter({ visible: true }).click();
+  await expect.poll(async () => (await row()).bio).toBe("Local typing");
+});
+
 test("pagehide saves the latest text even when the previous response is still in flight", async ({ page }) => {
   const { row } = await sellerOnDocuments(page);
   const field = page.getByLabel("Full name on your ID").filter({ visible: true });
@@ -621,7 +774,7 @@ test("a save during reload asks the seller to review and try again", async ({ pa
   await expect(page.getByText(/check your details and choose Save and continue again/i).filter({ visible: true })).toBeVisible({ timeout: 4000 });
 });
 
-test("a manual conflict keeps the typed phone and a focused conflict cannot replace another edit", async ({ page }) => {
+test("a manual conflict keeps the typed phone and moving focus preserves a disputed bio", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 780 });
   const { row } = await sellerOnDocuments(page);
   await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
@@ -643,8 +796,10 @@ test("a manual conflict keeps the typed phone and a focused conflict cannot repl
   await expect(phone).toHaveValue("0788 123 456");
   await elsewhere("Other seller edit");
   await bio.fill("Local text");
+  await phone.focus();
   await expect(page.getByText(/About your shop changed on another screen/).filter({ visible: true })).toBeVisible({ timeout: 6000 });
   await expect(bio).toHaveValue("Local text");
+  await expect(page.getByRole("button", { name: "Keep my edit" }).filter({ visible: true })).toBeVisible();
   await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
   await expect(bio).toBeFocused();
   expect((await row()).bio).toBe("Other seller edit");
@@ -701,11 +856,12 @@ test("409 reloads and keeps the field being typed", async ({ browser }) => {
     await other.getByLabel("About your shop").filter({ visible: true }).fill("Typed just before signing out");
     await here.goto("/vendor");
     await here.getByRole("button", { name: "Sign out" }).filter({ visible: true }).click();
-    await expect(here).toHaveURL(/\/vendor\/sign-in/);
+    // There is no browser auth provider in this fixture. Its cookie remains, so the workspace must offer retry.
+    await expect(here.getByRole("button", { name: "Try signing out again" }).filter({ visible: true })).toBeVisible();
+    await expect(here).toHaveURL(/\/vendor$/);
+    await expect(other.getByText(/Sign-out failed on another screen/).filter({ visible: true })).toBeVisible();
     expect(await draftKeys(here)).toEqual([]);
 
-    // The other screen says why it stopped. (The test sign-in cookie outlives a sign-out, so the
-    // redraw that follows "done" shows the same account here; with real sign-in it shows sign-up.)
     const reload = other.getByRole("button", { name: "Reload", exact: true }).filter({ visible: true });
     await expect(reload).toBeVisible({ timeout: 4000 });
     await other.clock.fastForward(5000);

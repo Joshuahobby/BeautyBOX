@@ -29,6 +29,11 @@ const RETURN_NOTICE: Record<string, { tone: "info" | "warning" | "danger"; title
     title: "This account uses Google",
     body: "Sign in with Google. Your seller account was created with Google, so use Continue with Google.",
   },
+  restart: {
+    tone: "warning",
+    title: "Start Google sign-in again",
+    body: "This attempt has expired or was replaced. Finish in the most recent tab or start again here.",
+  },
   cancelled: {
     tone: "info",
     title: "Google sign-in was cancelled",

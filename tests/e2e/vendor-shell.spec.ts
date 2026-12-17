@@ -26,7 +26,7 @@ const TAB_PAGES = [
   { path: "/vendor/products", tab: "Products", empty: "No products yet" },
   { path: "/vendor/money", tab: "Money", empty: "No money yet" },
 ];
-const FAILED = "Order alerts could not be changed. Check your connection and try again.";
+const FAILED = "Shop updates could not be changed. Check your connection and try again.";
 
 async function sql<T extends pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
   if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test")) {
@@ -167,7 +167,7 @@ test("shows five tabs with the current one marked", async ({ page, context }) =>
   // Seller push is off by default: Home offers no alerts.
   await link(sellerNav(page), "Home").click();
   await expect(heading(page, shopName)).toBeVisible();
-  await expect(heading(page, "Order alerts")).toHaveCount(0);
+  await expect(heading(page, "Shop updates")).toHaveCount(0);
 });
 
 test("fits at 320px and at 200% zoom with no horizontal overflow", async ({ page, context }) => {
@@ -177,7 +177,7 @@ test("fits at 320px and at 200% zoom with no horizontal overflow", async ({ page
     await page.setViewportSize({ width, height: width === 1920 ? 1000 : 640 });
     for (const target of ["/vendor", "/vendor/orders", "/vendor/products", "/vendor/money", "/vendor/shop", "/vendor/kyc", "/vendor/settings"]) {
       await page.goto(target);
-      await expect(page.locator("main#main")).toBeVisible();
+      await expect(page.locator("main#main").filter({ visible: true })).toBeVisible();
       await expectNoHorizontalScroll(page);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${target} at ${width}px`).toBe(true);
     }
@@ -189,7 +189,7 @@ test("fits at 320px and at 200% zoom with no horizontal overflow", async ({ page
     // The fixed tab bar never covers the end of the page.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const bar = await sellerNav(page).boundingBox();
-    const last = await page.locator("main#main > * > :last-child").last().boundingBox();
+    const last = await page.locator("main#main > * > :last-child").filter({ visible: true }).last().boundingBox();
     expect(last!.y + last!.height, `last content above the tab bar at ${width}px`).toBeLessThanOrEqual(bar!.y + 0.5);
   }
   // Pull-to-refresh and scroll chaining stay inside the seller shell. The page scrolls on the root
@@ -320,7 +320,7 @@ test("no Neza launcher on /vendor, while Neza is on for the shop", async ({ page
     await expect(page.getByRole("button", { name: "Chat with Neza", exact: true }).filter({ visible: true })).toBeVisible();
     for (const target of ["/vendor", "/vendor/orders", "/vendor/shop", "/vendor/kyc"]) {
       await page.goto(target);
-      await expect(page.locator("main#main")).toBeVisible();
+      await expect(page.locator("main#main").filter({ visible: true })).toBeVisible();
       await expect(page.getByRole("button", { name: /Neza/ })).toHaveCount(0);
     }
   } finally {
@@ -334,14 +334,14 @@ test("every seller screen has no critical or serious accessibility issue and no 
     for (const width of [320, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(target);
-      await expect(page.locator("main#main")).toBeVisible();
+      await expect(page.locator("main#main").filter({ visible: true })).toBeVisible();
       await expectSeriousFree(page, `${target} at ${width}px`);
       await noInlineStyles(page, target);
     }
   }
 });
 
-test("Home offers order alerts when seller push is on, and a failed change never claims a state", async ({ page, context, request }) => {
+test("Home offers shop updates when seller push is on, and a failed change never claims a state", async ({ page, context, request }) => {
   const synthetic = {
     endpoint: "https://web.push.apple.com/" + randomUUID(),
     keys: { p256dh: createECDH("prime256v1").generateKeys().toString("base64url"), auth: randomBytes(16).toString("base64url") },
@@ -381,20 +381,21 @@ test("Home offers order alerts when seller push is on, and a failed change never
   try {
     await page.goto("/vendor");
     await expect(heading(page, shopName)).toBeVisible();
-    await expect(heading(page, "Order alerts")).toBeVisible();
-    const turnOn = button(page, "Turn on order alerts");
+    await expect(heading(page, "Shop updates")).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText("Get an alert when your application or shop status changes.").filter({ visible: true })).toBeVisible();
+    const turnOn = button(page, "Turn on shop updates");
     await expect(turnOn).toBeVisible();
     // Permission is asked only after the tap.
     expect(await page.evaluate(() => sessionStorage.getItem("test-prompts"))).toBeNull();
     await expect
       .poll(() => page.evaluate(async () => Boolean((await navigator.serviceWorker.getRegistration("/vendor"))?.active)), { timeout: 15_000 })
       .toBe(true);
-    await expectSeriousFree(page, "/vendor with order alerts");
+    await expectSeriousFree(page, "/vendor with shop updates");
 
     await turnOn.click();
-    const onText = page.getByText("Order alerts are on for this phone.", { exact: true }).filter({ visible: true });
+    const onText = page.getByText("Shop updates are on for this phone.", { exact: true }).filter({ visible: true });
     await expect(onText).toBeVisible();
-    const turnOff = button(page, "Turn off order alerts");
+    const turnOff = button(page, "Turn off shop updates");
     await expect(turnOff).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem("test-prompts"))).toBe("1");
 
@@ -410,7 +411,7 @@ test("Home offers order alerts when seller push is on, and a failed change never
     await expect(page.getByText(FAILED, { exact: true }).filter({ visible: true })).toBeVisible();
     await expect(turnOff).toBeVisible();
     await expect(onText).toHaveCount(0);
-    await expect(page.getByText(/Order alerts are (on|off)/).filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByText(/Shop updates are (on|off)/).filter({ visible: true })).toHaveCount(0);
 
     // Once it works, the error goes and the screen says what is true again.
     await page.unroute("**/api/v1/vendor/push");
@@ -418,12 +419,16 @@ test("Home offers order alerts when seller push is on, and a failed change never
     await turnOff.click();
     await expect(turnOn).toBeVisible();
     await expect(page.getByText(FAILED, { exact: true }).filter({ visible: true })).toHaveCount(0);
+    await turnOn.click();
+    await expect(onText).toBeVisible();
+    await button(page, "Sign out").click();
+    await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration("/vendor"))?.pushManager.getSubscription())).toBeNull();
   } finally {
     await settings(request, { vendorPushEnabled: before.vendorPushEnabled ?? false }, "Restore seller push after the Home alerts check");
   }
 });
 
-test("Home shows no Order alerts section on a browser that cannot receive alerts", async ({ page, context, request }) => {
+test("Home shows no Shop updates section on a browser that cannot receive alerts", async ({ page, context, request }) => {
   // A browser with no Push API (for example an older phone browser): nothing to offer, so no section.
   await page.addInitScript(() => {
     delete (window as { PushManager?: unknown }).PushManager;
@@ -435,9 +440,9 @@ test("Home shows no Order alerts section on a browser that cannot receive alerts
     await expect(heading(page, shopName)).toBeVisible();
     expect(await page.evaluate(() => "PushManager" in window)).toBe(false);
     await page.waitForLoadState("networkidle");
-    await expect(heading(page, "Order alerts")).toHaveCount(0);
-    await expect(page.getByText("Get a notification on this phone when an order is waiting for you.")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /order alerts/i })).toHaveCount(0);
+    await expect(heading(page, "Shop updates")).toHaveCount(0);
+    await expect(page.getByText("Get an alert when your application or shop status changes.").filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /shop updates/i }).filter({ visible: true })).toHaveCount(0);
   } finally {
     await settings(request, { vendorPushEnabled: before.vendorPushEnabled ?? false }, "Restore seller push after the no-alerts browser check");
   }

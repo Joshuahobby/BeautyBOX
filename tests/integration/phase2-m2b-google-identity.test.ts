@@ -128,7 +128,7 @@ async function intent(purpose: "signin" | "signup", token = "test-pass") {
   return { ...result, cookie: cookie?.split(";")[0]?.slice(OAUTH_INTENT_COOKIE.length + 1) ?? null, setCookie: cookie ?? "" };
 }
 
-type Callback = { session: string; email?: string; verified?: boolean; name?: string; intent?: string | null; code?: string | null; query?: string };
+type Callback = { session: string; email?: string; verified?: boolean; name?: string; intent?: string | null; code?: string | null; query?: string; attempt?: string };
 
 async function callback(opts: Callback) {
   const headers: Record<string, string> = { "x-test-vendor": opts.session };
@@ -137,7 +137,7 @@ async function callback(opts: Callback) {
   if (opts.name) headers["x-test-vendor-google-name"] = opts.name;
   if (opts.intent) headers.cookie = `${OAUTH_INTENT_COOKIE}=${opts.intent}`;
   const code = opts.code === undefined ? TEST_OAUTH_CODE : opts.code;
-  const query = [code === null ? null : `code=${encodeURIComponent(code)}`, opts.query].filter(Boolean).join("&");
+  const query = [`attempt=${opts.attempt ?? opts.intent?.split(".")[3] ?? ""}`, code === null ? null : `code=${encodeURIComponent(code)}`, opts.query].filter(Boolean).join("&");
   const result = await call(callbackRoute.GET, "GET", `${origin()}/vendor/auth/callback${query ? `?${query}` : ""}`, { headers });
   const location = result.response.headers.get("location");
   const target = location ? new URL(location) : null;
@@ -297,6 +297,41 @@ describe("a password seller with a linked Google identity", () => {
 });
 
 describe("Google sign-up and sign-in", () => {
+  it("directs each wrong first factor away from authenticator setup", async () => {
+    const password = await passwordSeller();
+    const google = await googleSignUp();
+    for (const [vendor, reason] of [[googleSession(password.authUserId), "USE_PASSWORD"], [google.authUserId + ":aal1", "USE_GOOGLE"]] as const) {
+      expect.soft(await call(vendorMfaRoute.GET, "GET", "/vendor/mfa", { vendor })).toMatchObject({ status: 403, body: { reason } });
+    }
+  });
+
+  it("returns the membership method for a verified recovery session only", async () => {
+    const google = await googleSignUp();
+    const password = await passwordSeller();
+    const method = (vendor?: string) => call(vendorMfaRoute.GET, "GET", "/vendor/mfa?purpose=password-reset", { vendor });
+    expect(await method(google.authUserId + ":aal1:recovery")).toMatchObject({ status: 200, body: { method: "GOOGLE" } });
+    expect(await method(password.authUserId + ":aal2:otp,totp")).toMatchObject({ status: 200, body: { method: "PASSWORD" } });
+    expect((await method()).status).toBe(401);
+    expect((await method(password.authUserId + ":aal1")).status).toBe(403);
+  });
+
+  it("offers the same help for a provider-only Google user and a taken email", async () => {
+    const admin = new FakeAuthAdminAdapter();
+    setAdaptersForTests({ authAdmin: admin });
+    const email = "abandoned@example.test";
+    const { authUserId } = await admin.createVendorUser({ email, password: "synthetic only" });
+    const first = await callback({ session: googleSession(authUserId), email, intent: (await intent("signin")).cookie });
+    expect(first.redirect).toBe("/vendor/sign-in?error=no-account");
+    const apply = (email: string) => call(signupRoute.POST, "POST", "/vendor/signup", {
+      body: { email, password: "correct horse 9 staple", displayName: "Shop", turnstileToken: "test-pass" },
+    });
+    const duplicate = await apply(email);
+    expect(duplicate.status).toBe(409);
+    expect(await sellerCount()).toBe(0);
+    expect(duplicate.body.message).toMatch(/try Google again or contact BeautyBOX support/i);
+    expect((await apply((await passwordSeller()).email)).body.message).toBe(duplicate.body.message);
+  });
+
   it("creates a draft shop through Google that then signs in with Google only", async () => {
     const sellers = await sellerCount();
     const { authUserId, sellerId, email, done } = await googleSignUp("Amahoro Beauty");
@@ -505,11 +540,11 @@ describe("the intent and the callback", () => {
       ["changed expiry", [version, purpose, String(Number(expires) + 3600), nonce, mac].join(".")],
     ] as const) {
       const done = await callback({ session: googleSession(authUserId), email, intent: value });
-      expect(done, label).toMatchObject({ status: 303, redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
+      expect(done, label).toMatchObject({ status: 303, redirect: "/vendor/sign-in?error=restart", signedIn: false });
     }
     advanceSeconds(601);
     const expired = await callback({ session: googleSession(authUserId), email, intent: cookie });
-    expect(expired).toMatchObject({ redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
+    expect(expired).toMatchObject({ redirect: "/vendor/sign-in?error=restart", signedIn: false });
     // A code the provider does not accept signs nobody in either.
     const fresh = (await intent("signin")).cookie;
     expect(await callback({ session: googleSession(authUserId), email, intent: fresh, code: "not-a-code" }))
@@ -518,9 +553,33 @@ describe("the intent and the callback", () => {
       .toMatchObject({ redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
   });
 
+  it.each(["cancel", "older first", "newer first"])("only the current Google tab can finish (%s)", async order => {
+    const session = googleSession(randomUUID());
+    const email = "two-tabs@example.test";
+    const older = await intent("signin");
+    const newer = await intent("signup");
+    const finish = () => callback({ session, email, intent: newer.cookie, attempt: newer.body.attempt });
+    if (order === "newer first") expect((await finish()).signedIn).toBe(true);
+    const stale = await callback({ session, email, intent: order === "newer first" ? null : newer.cookie,
+      attempt: older.body.attempt ?? "old", ...(order === "cancel" ? { code: null, query: "error=access_denied" } : {}) });
+    expect(stale).toMatchObject({ redirect: "/vendor/sign-in?error=restart", clearsIntent: false, signedIn: false });
+    expect(newer.body.attempt).toBeTruthy();
+    expect(newer.body.attempt).not.toBe(older.body.attempt);
+    if (order !== "newer first") expect(await finish()).toMatchObject({ redirect: "/sell", signedIn: true, clearsIntent: true });
+    expect(await sellerCount()).toBe(1);
+  });
+
+  it("distinguishes unavailable provider signup from cancellation and logs only the code", async () => {
+    const result = await callback({ session: googleSession(randomUUID()), intent: (await intent("signup")).cookie,
+      code: null, query: "error=access_denied&error_code=signup_disabled&error_description=private-detail" });
+    expect(result).toMatchObject({ redirect: "/vendor/sign-in?error=unavailable", signedIn: false });
+    expect(logged.at(-1)?.fields.code).toBe("signup_disabled");
+    expect(JSON.stringify(logged)).not.toContain("private-detail");
+  });
+
   it("never redirects outside the fixed list", async () => {
     const { authUserId, email } = await googleSignUp();
-    const allowed = ["/vendor", "/sell", "/vendor/sign-in?error=no-account", "/vendor/sign-in?error=not-allowed", "/vendor/sign-in?error=use-password", "/vendor/sign-in?error=cancelled", "/vendor/sign-in?error=unavailable"];
+    const allowed = ["/vendor/sign-in?error=restart", "/vendor", "/sell", "/vendor/sign-in?error=no-account", "/vendor/sign-in?error=not-allowed", "/vendor/sign-in?error=use-password", "/vendor/sign-in?error=cancelled", "/vendor/sign-in?error=unavailable"];
     for (const query of ["next=https://evil.example/x", "next=//evil.example", "redirect_to=https://evil.example", "next=/staff", "redirectTo=/vendor/settings"]) {
       const { cookie } = await intent("signin");
       const done = await callback({ session: googleSession(authUserId), email, intent: cookie, query });
@@ -540,12 +599,12 @@ describe("the intent and the callback", () => {
     const query = "error=access_denied&error_description=The+user+denied+access";
     for (const [label, value] of [["with an intent", (await intent("signin")).cookie], ["without an intent", null]] as const) {
       const done = await callback({ session: googleSession(authUserId), email, intent: value, code: null, query });
-      expect(done, label).toMatchObject({ status: 303, redirect: "/vendor/sign-in?error=cancelled", signedIn: false, clearsIntent: true });
+      expect(done, label).toMatchObject({ status: 303, redirect: value ? "/vendor/sign-in?error=cancelled" : "/vendor/sign-in?error=restart", signedIn: false, clearsIntent: Boolean(value) });
       expect(done.origin, label).toBe(origin());
     }
     // A code with an error is not a cancel: the code is still checked against the intent as usual.
     const done = await callback({ session: googleSession(authUserId), email, intent: null, query });
-    expect(done).toMatchObject({ redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
+    expect(done).toMatchObject({ redirect: "/vendor/sign-in?error=restart", signedIn: false });
   });
 
   it("logs the error code, and nothing else about the seller, when the callback fails", async () => {

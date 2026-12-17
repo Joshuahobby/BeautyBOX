@@ -14,7 +14,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   assertSameOrigin(request);
   const body = await readJson(request, vendorOAuthIntentInput);
   const { cookie } = await startVendorOAuth(body, { remoteIp: clientAddress(request), requestId: ctx.requestId });
-  const response = jsonResponse({ status: "READY" }, { requestId: ctx.requestId });
+  const response = jsonResponse({ status: "READY", attempt: cookie.split(".")[3] }, { requestId: ctx.requestId });
   response.cookies.set(OAUTH_INTENT_COOKIE, cookie, vendorOAuthIntentCookieOptions());
   return response;
 });

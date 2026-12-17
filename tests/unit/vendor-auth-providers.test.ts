@@ -299,8 +299,8 @@ describe("sign-in intent cookie", () => {
     vi.useFakeTimers({ now: new Date("2026-12-17T08:00:00Z") });
     const signin = issueVendorOAuthIntent("signin");
     const signup = issueVendorOAuthIntent("signup");
-    expect(readVendorOAuthIntent(signin)).toEqual({ purpose: "signin" });
-    expect(readVendorOAuthIntent(signup)).toEqual({ purpose: "signup" });
+    expect(readVendorOAuthIntent(signin)).toEqual({ purpose: "signin", nonce: signin.split(".")[3] });
+    expect(readVendorOAuthIntent(signup)).toEqual({ purpose: "signup", nonce: signup.split(".")[3] });
     expect(signin).not.toBe(issueVendorOAuthIntent("signin"));
     const [version, , expires, nonce, mac] = signin.split(".");
     expect(readVendorOAuthIntent([version, "signup", expires, nonce, mac].join("."))).toBeNull();
@@ -308,7 +308,7 @@ describe("sign-in intent cookie", () => {
     expect(readVendorOAuthIntent(signin.slice(0, -2))).toBeNull();
     for (const value of [undefined, "", "v1", "garbage", `${signin}.x`]) expect(readVendorOAuthIntent(value)).toBeNull();
     vi.setSystemTime(new Date("2026-12-17T08:09:59Z"));
-    expect(readVendorOAuthIntent(signin)).toEqual({ purpose: "signin" });
+    expect(readVendorOAuthIntent(signin)).toEqual({ purpose: "signin", nonce: signin.split(".")[3] });
     vi.setSystemTime(new Date("2026-12-17T08:10:01Z"));
     expect(readVendorOAuthIntent(signin)).toBeNull();
     vi.setSystemTime(new Date("2026-12-17T08:00:00Z"));

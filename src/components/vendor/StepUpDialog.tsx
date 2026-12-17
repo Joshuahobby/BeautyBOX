@@ -34,6 +34,8 @@ import styles from "./Vendor.module.css";
  */
 export function StepUpDialog({
   open,
+  sellerId,
+  onSessionError,
   onOpenChange,
   email,
   version,
@@ -43,6 +45,8 @@ export function StepUpDialog({
   onCloseAutoFocus,
 }: {
   open: boolean;
+  sellerId: string;
+  onSessionError: (error: ApiError) => void;
   onOpenChange: (open: boolean) => void;
   /** Where the code was sent, shown so the person knows which inbox to open. */
   email: string | null;
@@ -80,14 +84,15 @@ export function StepUpDialog({
   /** The code already open for this draft, if the server can say. Not knowing is the same as none. */
   async function openChallenge(): Promise<StepUpChallenge | null> {
     try {
-      return (await api<{ challenge: StepUpChallenge | null }>("/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT")).challenge;
-    } catch {
+      return (await api<{ challenge: StepUpChallenge | null }>(`/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT&expectedSellerId=${encodeURIComponent(sellerId)}`)).challenge;
+    } catch (cause) {
+      if (cause instanceof ApiError && (cause.code === "ACCOUNT_CHANGED" || cause.status === 401)) throw cause;
       return null;
     }
   }
 
   async function newChallenge(): Promise<StepUpChallenge> {
-    const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
+    const sent = await api<{ challengeId: string; expiresAt: string }>("/vendor/step-up", { method: "POST", body: { action: "VENDOR_ONBOARDING_SUBMIT", expectedSellerId: sellerId } });
     return { challengeId: sent.challengeId, expiresAt: sent.expiresAt, version };
   }
 
@@ -111,6 +116,7 @@ export function StepUpDialog({
       setChallenge(next);
       setExpired(false);
     } catch (cause) {
+      if (cause instanceof ApiError && (cause.code === "ACCOUNT_CHANGED" || cause.status === 401)) onSessionError(cause);
       // A refused or failed request leaves only a code that was still usable before it (a resend by choice).
       setError(cause instanceof ApiError ? cause.message : "We could not send the code. Try again.");
       // The kept code may have run out while the request was out (its timer does not judge a code being

@@ -3,6 +3,7 @@
 // cases that went wrong (a TIN that could not be saved, server messages that never reached their
 // field) are covered by tests.
 
+import { dispatchCoordinate } from "./dispatch-coordinate";
 import { missingLabel } from "@/components/vendor/labels";
 import { choiceOf, customForm, hoursFromForm, type CustomHoursForm, type HoursChoice, type WeeklyHours, DAYS } from "./weekly-hours";
 
@@ -148,7 +149,7 @@ export function dispatchStepBody(input: DispatchStepInput, editingPayout: boolea
     onboardingStep: 4,
     // dispatchStepErrors has already refused an unfinished choice of hours.
     dispatch: {
-      label: input.label.trim(), addressText: input.addressText.trim(), lat: Number(input.lat), lng: Number(input.lng),
+      label: input.label.trim(), addressText: input.addressText.trim(), lat: dispatchCoordinate(Number(input.lat)), lng: dispatchCoordinate(Number(input.lng)),
       ...(week.ok ? { hours: week.hours } : {}),
     },
   };
@@ -576,87 +577,80 @@ export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline
   return `Saved, except ${listOf(unsaved)}. Choose Save and continue to save ${unsaved.length === 1 ? "it" : "them"}.`;
 }
 
-/** The form field each input's id belongs to: used to keep the field being typed when another screen saved first. */
-const TYPING_FIELD = {
-  "sell-shopName": "shopName",
-  "sell-slug": "slug",
-  "sell-bio": "bio",
-  "sell-contactPhone": "phone",
-  "sell-businessTin": "tin",
-  "sell-kycHolderName": "kycHolderName",
-  "sell-label": "label",
-  "sell-addressText": "addressText",
-  "sell-lat": "lat",
-  "sell-lng": "lng",
-  "sell-destination": "destination",
-  "sell-accountHolderName": "accountHolderName",
-} as const satisfies Record<string, keyof OnboardingFormValues>;
+// Each choice restores a whole value as it would be sent. A dispatch pin and its address
+// or a payout destination and its method must never come from different snapshots.
+const GROUPS = {
+  shopName: ["shopName"],
+  slug: ["slug", "slugTouched"],
+  bio: ["bio"],
+  neighborhood: ["neighborhood"],
+  entityType: ["entityType"],
+  phone: ["phone", "editPhone"],
+  tin: ["tin", "editTin"],
+  kycHolderName: ["kycHolderName"],
+  dispatch: ["label", "addressText", "lat", "lng", "hoursChoice", "customHours"],
+  payout: ["destination", "accountHolderName", "payoutMethod", "editPayout"],
+} as const satisfies Record<keyof typeof AUTOSAVE_LABEL, readonly (keyof OnboardingFormValues)[]>;
 
-type TypingField = (typeof TYPING_FIELD)[keyof typeof TYPING_FIELD];
+type Group = keyof typeof GROUPS;
 
-export function typingFieldFor(id: string | null | undefined): TypingField | null {
-  return id && Object.hasOwn(TYPING_FIELD, id) ? TYPING_FIELD[id as keyof typeof TYPING_FIELD] : null;
+function fieldConflict(group: Group) {
+  const property = group === "phone" ? "contactPhone" : group === "tin" ? "businessTin" : group;
+  const input = group === "dispatch" ? "label" : group === "payout" ? "destination" : property;
+  return { group, property, inputId: "sell-" + input, label: AUTOSAVE_LABEL[group] };
+}
+export type DraftConflict = ReturnType<typeof fieldConflict>;
+
+function copyGroup(target: OnboardingFormValues, source: OnboardingFormValues, group: Group) {
+  for (const key of GROUPS[group]) Object.assign(target, { [key]: source[key] });
 }
 
-/** A focused field was changed on both screens. Keep the text visible until the seller decides. */
-export function fieldConflict(field: TypingField) {
-  const group = field === "destination" || field === "accountHolderName" ? "payout"
-    : field === "label" || field === "addressText" || field === "lat" || field === "lng" ? "dispatch" : field;
-  const input = field === "phone" ? "contactPhone" : field === "tin" ? "businessTin" : field;
-  const property = group === "phone" || group === "tin" ? input : group;
-  return { field, group, property, inputId: "sell-" + input, label: AUTOSAVE_LABEL[group] };
+export function restoreSavedGroup(values: OnboardingFormValues, saved: SavedShopFields, group: Group) {
+  const next = { ...values };
+  copyGroup(next, hydrateOnboardingForm(saved), group);
+  return next;
 }
 
-/** Compare each edit with the last acknowledged snapshot. Masked values alone can collide. */
+function comparable(values: OnboardingFormValues, group: Group) {
+  return JSON.stringify(GROUPS[group].map(key => {
+    if (key === "slugTouched" || key === "editPhone" || key === "editTin" || key === "editPayout") return null;
+    if (key === "customHours" && values.hoursChoice !== "CUSTOM") return null;
+    if (key === "lat" || key === "lng") {
+      const n = Number(values[key]);
+      if (values[key].trim() && Number.isFinite(n)) return dispatchCoordinate(n);
+    }
+    const value = values[key];
+    return typeof value === "string" ? value.trim() : value;
+  }));
+}
+
+/** Compare both edits to the same base, even after the seller has moved to another field. */
 export function mergeConflictReload(
   fresh: SavedShopFields,
   current: OnboardingFormValues,
-  typing: TypingField | null,
   previous: SavedShopFields,
-): OnboardingFormValues {
+  unresolved: readonly DraftConflict[] = [],
+) {
   const base = hydrateOnboardingForm(previous);
   const server = hydrateOnboardingForm(fresh);
-  const local = { ...current, agreed: false };
-  const changed = (key: keyof OnboardingFormValues) => {
-    if (key === "phone" || key === "editPhone") return previous.phoneRevision !== fresh.phoneRevision || previous.contactPhoneMasked !== fresh.contactPhoneMasked;
-    if (key === "tin" || key === "editTin") return previous.tinRevision !== fresh.tinRevision || previous.businessTinMasked !== fresh.businessTinMasked;
-    if (key === "payoutMethod" || key === "destination" || key === "accountHolderName" || key === "editPayout") {
-      return JSON.stringify(previous.payout) !== JSON.stringify(fresh.payout);
-    }
-    return JSON.stringify(base[key]) !== JSON.stringify(server[key]);
-  };
-  for (const key of Object.keys(local) as (keyof OnboardingFormValues)[]) {
-    if (changed(key)) Object.assign(local, { [key]: base[key] });
+  const values = { ...server, idType: current.idType };
+  const conflicts: DraftConflict[] = [];
+  for (const group of Object.keys(GROUPS) as Group[]) {
+    const local = comparable(current, group);
+    const before = comparable(base, group);
+    const saved = comparable(server, group);
+    const changed = group === "phone" ? previous.phoneRevision !== fresh.phoneRevision || previous.contactPhoneMasked !== fresh.contactPhoneMasked
+      : group === "tin" ? previous.tinRevision !== fresh.tinRevision || previous.businessTinMasked !== fresh.businessTinMasked
+      : group === "payout" ? JSON.stringify(previous.payout) !== JSON.stringify(fresh.payout)
+      : before !== saved;
+    if (local === before && changed) continue;
+    copyGroup(values, current, group);
+    if (local === before) continue;
+    if (group === "slug") values.slugTouched = true;
+    if (group === "phone") values.editPhone = true;
+    if (group === "tin") values.editTin = true;
+    if (group === "payout") values.editPayout = true;
+    if (local !== saved && (changed || unresolved.some(item => item.group === group))) conflicts.push(fieldConflict(group));
   }
-  const merged = mergeAfterReload(fresh, base, local);
-  if (typing) {
-    Object.assign(merged, { [typing]: current[typing] });
-    if (typing === "slug") merged.slugTouched = true;
-    if (typing === "phone") merged.editPhone = true;
-    if (typing === "tin") merged.editTin = true;
-    if (typing === "destination" || typing === "accountHolderName") merged.editPayout = true;
-  }
-  return merged;
-}
-
-/**
- * After a reload, the save sent as the old page closed can arrive after this page first read the
- * draft. The saved version then wins for every field the seller has not changed on this page since it
- * opened (`opened`); what they changed here meanwhile is kept, and saved after the next pause.
- */
-export function mergeAfterReload(fresh: SavedShopFields, opened: OnboardingFormValues, current: OnboardingFormValues): OnboardingFormValues {
-  const next: OnboardingFormValues = { ...hydrateOnboardingForm(fresh), idType: current.idType };
-  const kept = new Set<keyof OnboardingFormValues>();
-  for (const key of Object.keys(current) as (keyof OnboardingFormValues)[]) {
-    if (JSON.stringify(current[key]) !== JSON.stringify(opened[key])) {
-      (next as Record<keyof OnboardingFormValues, unknown>)[key] = current[key];
-      kept.add(key);
-    }
-  }
-  // A field kept with typed text stays open, so the text is shown and saved.
-  if (kept.has("slug")) next.slugTouched = true;
-  if (kept.has("phone")) next.editPhone = true;
-  if (kept.has("tin")) next.editTin = true;
-  if (kept.has("destination") || kept.has("accountHolderName") || kept.has("payoutMethod")) next.editPayout = true;
-  return next;
+  return { values, conflicts };
 }

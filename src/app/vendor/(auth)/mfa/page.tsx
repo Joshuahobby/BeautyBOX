@@ -7,13 +7,14 @@ import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { VendorAuthFrame } from "@/components/vendor/VendorAuthFrame";
 import { api, ApiError } from "@/lib/api-client";
-import { announceSellerSignOut } from "@/lib/seller-draft";
+import { signOutSeller } from "@/lib/vendor-alerts";
 import { vendorAuthClient } from "@/lib/supabase-browser";
-import { decideFromServerStatus, decideFromSession, endThisSession, routeConfirmFailure, routeStatusFailure, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
+import { decideFromServerStatus, decideFromSession, routeConfirmFailure, routeStatusFailure, type MfaServerStatus } from "@/lib/vendor-mfa-flow";
 import styles from "@/components/vendor/Vendor.module.css";
 
 type Stage =
   | { kind: "loading" }
+  | { kind: "wrongMethod"; target: string }
   | { kind: "signedOut" }
   | { kind: "noAccess" }
   | { kind: "signInAgain" }
@@ -34,6 +35,9 @@ async function serverStatus(): Promise<MfaStatus | Stage> {
   } catch (error) {
     const route = routeStatusFailure(error);
     if (route === "signedOut") return { kind: "signedOut" };
+    if (route === "USE_GOOGLE" || route === "USE_PASSWORD") {
+      return { kind: "wrongMethod", target: route === "USE_GOOGLE" ? "/vendor/sign-in?error=use-google" : "/vendor/sign-in?error=use-password" };
+    }
     if (route === "noAccess") return { kind: "noAccess" };
     // No answer, or the server could not say: nothing is known about this session, so nothing is changed
     // at the sign-in provider and the seller is not offered a sign-out. They can simply try again.
@@ -122,21 +126,11 @@ export default function VendorMfaPage() {
   async function signOutAndRestart() {
     setLeaving(true);
     setSignOutError(null);
-    // No copy of an unfinished application is left on a device the seller signs out of, and any
-    // other open /sell screen stops saving before the session ends.
-    announceSellerSignOut();
-    let ended = { ok: false };
-    try {
-      ended = await endThisSession(vendorAuthClient().auth);
-    } catch {
-      // The sign-in provider is not set up here: nothing was ended.
-    }
-    if (!ended.ok) {
+    if (!(await signOutSeller(() => vendorAuthClient().auth, "local"))) {
       setLeaving(false);
       setSignOutError("We could not sign you out. Check your connection, then try again.");
       return;
     }
-    announceSellerSignOut("done");
     router.replace("/vendor/sign-in");
     router.refresh();
   }
@@ -173,6 +167,10 @@ export default function VendorMfaPage() {
     let active = true;
     void setupOnce().then((result) => {
       if (!active) return;
+      if (result.kind === "wrongMethod") {
+        router.replace(result.target);
+        return;
+      }
       if (result.kind === "alreadyVerified") {
         router.replace("/vendor");
         router.refresh();

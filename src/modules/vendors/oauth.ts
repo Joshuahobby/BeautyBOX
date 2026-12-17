@@ -41,6 +41,7 @@ export const OAUTH_REDIRECTS = {
   noAccount: "/vendor/sign-in?error=no-account",
   notAllowed: "/vendor/sign-in?error=not-allowed",
   usePassword: "/vendor/sign-in?error=use-password",
+  restart: "/vendor/sign-in?error=restart",
   cancelled: "/vendor/sign-in?error=cancelled",
   unavailable: "/vendor/sign-in?error=unavailable",
 } as const;
@@ -72,14 +73,14 @@ export function issueVendorOAuthIntent(purpose: VendorOAuthPurpose): string {
   return ["v1", purpose, expires, nonce, intentMac(purpose, expires, nonce)].join(".");
 }
 
-export function readVendorOAuthIntent(value: string | undefined | null): { purpose: VendorOAuthPurpose } | null {
+export function readVendorOAuthIntent(value: string | undefined | null): { purpose: VendorOAuthPurpose; nonce: string } | null {
   const parts = value?.split(".") ?? [];
   if (parts.length !== 5) return null;
   const [version, purpose, expires, nonce, mac] = parts as [string, string, string, string, string];
   if (version !== "v1" || (purpose !== "signin" && purpose !== "signup") || !/^\d{1,12}$/.test(expires) || !nonce) return null;
   if (!constantTimeEqual(mac, intentMac(purpose, expires, nonce))) return null;
   if (Number(expires) * 1000 <= now().getTime()) return null;
-  return { purpose };
+  return { purpose, nonce };
 }
 
 /**
@@ -156,21 +157,27 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
 }
 
 /**
- * GET /vendor/auth/callback. Refused (404) while the switch is off. Google (through Supabase) returns an
- * `error` and no code when the seller cancels or Google fails: that is "cancelled", not a refusal of the
- * account. Without a valid, unexpired intent no code is exchanged. `keepSession: false` means the route
- * must drop every session cookie the exchange wrote: the session was refused (and ended at the provider,
- * best effort).
+ * GET /vendor/auth/callback. A replaced attempt must leave the new cookie and verifier alone.
+ * Never log a provider description or arbitrary query text.
  */
+const providerErrors = new Set(["signup_disabled", "unexpected_failure", "server_error", "temporarily_unavailable",
+  "provider_disabled", "bad_oauth_state", "bad_oauth_callback", "oauth_provider_not_supported", "invalid_request", "unauthorized_client"]);
+
 export async function completeVendorOAuth(
-  auth: AuthInput & { code: string | null; providerError?: boolean },
+  auth: AuthInput & { code: string | null; attempt: string | null; providerError: string | null },
   intentCookie: string | undefined,
   meta: { remoteIp: string; requestId: string | null },
 ): Promise<Decision> {
   if (!vendorGoogleSignInEnabled()) throw notFound();
-  if (!auth.code && auth.providerError) return refuse(OAUTH_REDIRECTS.cancelled);
   const intent = readVendorOAuthIntent(intentCookie);
-  if (!intent || !auth.code || auth.code.length > 2048) return refuse(OAUTH_REDIRECTS.notAllowed);
+  if (!intent || !auth.attempt || auth.attempt !== intent.nonce) return refuse(OAUTH_REDIRECTS.restart);
+  if (!auth.code && auth.providerError !== null) {
+    if (["access_denied", "user_cancelled", "user_canceled"].includes(auth.providerError)) return refuse(OAUTH_REDIRECTS.cancelled);
+    const code = providerErrors.has(auth.providerError) ? auth.providerError : "OTHER_PROVIDER_ERROR";
+    logEvent("warn", "vendor_oauth_provider_failed", { code, requestId: meta.requestId });
+    return refuse(OAUTH_REDIRECTS.unavailable);
+  }
+  if (!auth.code || auth.code.length > 2048) return refuse(OAUTH_REDIRECTS.notAllowed);
   const exchanger = vendorOAuthExchanger();
   if (!exchanger) return refuse(OAUTH_REDIRECTS.unavailable);
   const session = await exchanger.exchange(auth.code, auth);

@@ -63,16 +63,21 @@ export function GoogleSignInButton({
     onError(null);
     let spent = false;
     try {
-      await api<{ status: string }>("/vendor/oauth/intent", { method: "POST", body: { purpose, turnstileToken: token } });
-      // The server has spent the form's one-use check token: the form shows a fresh check now, so a
-      // return from Google's page (back-forward cache) never offers the spent token again.
-      spent = true;
-      sharedCheck?.onUsed();
-      const { error: oauthError } = await vendorAuthClient().auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: `${window.location.origin}/vendor/auth/callback` },
-      });
-      if (oauthError) throw oauthError;
+      // Serialize the shared intent cookie and PKCE verifier across tabs.
+      const start = async () => {
+        const { attempt } = await api<{ attempt: string }>("/vendor/oauth/intent", { method: "POST", body: { purpose, turnstileToken: token } });
+        spent = true;
+        sharedCheck?.onUsed();
+        const callback = new URL("/vendor/auth/callback", window.location.origin);
+        callback.searchParams.set("attempt", attempt);
+        const { error } = await vendorAuthClient().auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: callback.href },
+        });
+        if (error) throw error;
+      };
+      if (navigator.locks) await navigator.locks.request("beautybox:vendor-google", start);
+      else await start();
       // The browser is on its way to Google; the button stays busy until the page changes.
     } catch (cause) {
       // The check token was used up: the next tap needs a fresh check.
@@ -104,7 +109,7 @@ export function GoogleSignInButton({
       </Button>
       {!sharedCheck && stage !== "idle" ? (
         <TurnstileWidget
-          action="vendor_google"
+          action={purpose === "signup" ? "vendor_signup" : "vendor_google"}
           onToken={(token) => {
             if (token && current.current === "check") void continueWith(token);
           }}

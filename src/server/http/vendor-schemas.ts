@@ -147,7 +147,7 @@ export const vendorSubmitInput = z.strictObject({
 });
 export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
 
-export const vendorStepUpIssueInput = z.strictObject({ action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
+export const vendorStepUpIssueInput = z.strictObject({ expectedSellerId: z.uuid().optional(), action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
 
 export const vendorMediaIntentInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),

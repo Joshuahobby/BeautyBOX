@@ -90,6 +90,21 @@ function vendorVerifier(): StaffIdentityVerifier | null {
   return null;
 }
 
+/** A recovery session may learn only its own membership method. It grants no workspace access. */
+export async function recoveryMethod(auth: AuthInput) {
+  const claims = await vendorVerifier()?.verify(auth);
+  if (!claims?.sessionId) throw new DomainError("UNAUTHORIZED", "Open your password reset link again.", { reason: "SESSION_ENDED" });
+  if (!claims.amrMethods.some(method => method === "recovery" || method === "otp")) {
+    throw new DomainError("FORBIDDEN", "Request a new password reset link.");
+  }
+  const member = await db().sellerMembership.findUnique({
+    where: { authUserId: claims.authUserId },
+    select: { signupMethod: true, isActive: true },
+  });
+  if (!member?.isActive) throw new DomainError("FORBIDDEN", "This account does not have vendor access.");
+  return { method: member.signupMethod ?? "PASSWORD" };
+}
+
 function eligible(status: SellerStatus, active: boolean, opts: VendorAccessOptions): boolean {
   switch (status) {
     case "APPROVED": return active;
@@ -222,11 +237,11 @@ export async function requireEligibleVendorContext(
 ): Promise<VendorContext> {
   const state = await resolveVendor(auth, opts);
   switch (state.kind) {
-    case "SIGNED_OUT": throw new DomainError("UNAUTHORIZED", "Sign in with your vendor account to continue.");
-    case "MFA_REQUIRED": throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.");
+    case "SIGNED_OUT": throw new DomainError("UNAUTHORIZED", "Sign in with your vendor account to continue.", { reason: "SESSION_ENDED" });
+    case "MFA_REQUIRED": throw new DomainError("FORBIDDEN", "Complete two-step verification to continue.", { reason: "MFA_REQUIRED" });
     case "FORBIDDEN": throw new DomainError("FORBIDDEN", "This account does not have vendor access.");
-    case "USE_PASSWORD": throw new DomainError("FORBIDDEN", VENDOR_USE_PASSWORD);
-    case "USE_GOOGLE": throw new DomainError("FORBIDDEN", VENDOR_USE_GOOGLE);
+    case "USE_PASSWORD": throw new DomainError("FORBIDDEN", VENDOR_USE_PASSWORD, { reason: "USE_PASSWORD" });
+    case "USE_GOOGLE": throw new DomainError("FORBIDDEN", VENDOR_USE_GOOGLE, { reason: "USE_GOOGLE" });
     case "OK": return state.vendor;
   }
 }

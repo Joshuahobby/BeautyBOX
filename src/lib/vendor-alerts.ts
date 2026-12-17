@@ -1,4 +1,6 @@
 import { api, ApiError } from "@/lib/api-client";
+import { announceSellerSignOut } from "./seller-draft";
+import { endThisSession } from "./vendor-mfa-flow";
 import { VENDOR_SCOPE } from "@/pwa/vendor-policy";
 
 // Seller alerts on this browser (Phase 2 M2b). Browser-only. It uses the seller worker's own
@@ -67,8 +69,8 @@ export async function vendorAlertsState(pushKey: string): Promise<VendorAlertsSt
 }
 
 /**
- * Turns seller alerts on for this browser. Call it only from the seller's tap on "Turn on order
- * alerts" (iOS requires the permission request inside that gesture). `pushKey` comes from
+ * Turns seller alerts on for this browser. Call it only from the seller's tap on "Turn on shop
+ * updates" (iOS requires the permission request inside that gesture). `pushKey` comes from
  * GET /api/v1/vendor/app (or vendorAppConfig() on the server) and is null while seller push is off.
  * Throws ApiError or Error when the alerts could not be turned on.
  */
@@ -98,17 +100,46 @@ export async function turnOnVendorAlerts(pushKey: string): Promise<VendorAlertsS
  * (no connection, a server error) is thrown after unsubscribing, so the caller can say the server may
  * not know yet.
  */
-export async function turnOffVendorAlerts(): Promise<VendorAlertsState> {
+export async function turnOffVendorAlerts(signal?: AbortSignal): Promise<VendorAlertsState> {
   if (!vendorAlertsSupported()) return "unsupported";
   const subscription = await (await sellerRegistration())?.pushManager.getSubscription();
-  if (!subscription) return "off";
+  if (!subscription || signal?.aborted) return "off";
   let failure: unknown = null;
   try {
-    await api("/vendor/push", { method: "DELETE", body: { endpoint: subscription.endpoint } });
+    const deletion = api("/vendor/push", { method: "DELETE", body: { endpoint: subscription.endpoint }, signal });
+    if (signal) await Promise.race([deletion, new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))]);
+    else await deletion;
   } catch (error) {
     if (!(error instanceof ApiError && [401, 403, 404].includes(error.status))) failure = error;
   }
   await subscription.unsubscribe();
   if (failure) throw failure;
   return "off";
+}
+
+/** Give DELETE two seconds and leave a second for unsubscribe. Neither can hold up sign-out. */
+export async function signOutSeller(auth: () => Parameters<typeof endThisSession>[0], scope: "global" | "local") {
+  announceSellerSignOut();
+  const controller = new AbortController();
+  const abort = setTimeout(() => controller.abort(), 2000);
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      turnOffVendorAlerts(controller.signal),
+      new Promise<void>(resolve => { deadline = setTimeout(resolve, 3000); }),
+    ]);
+  } catch {
+    // Push is best effort, even if the device refuses access to its registration.
+  } finally {
+    clearTimeout(abort);
+    clearTimeout(deadline);
+  }
+  let ok = false;
+  try {
+    ({ ok } = await endThisSession(auth(), scope));
+  } catch {
+    // An unavailable client cannot confirm sign-out.
+  }
+  announceSellerSignOut(ok ? "done" : "failed");
+  return ok;
 }

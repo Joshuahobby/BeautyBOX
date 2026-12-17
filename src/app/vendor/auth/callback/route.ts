@@ -32,7 +32,8 @@ export async function GET(request: NextRequest) {
       {
         cookies, headers: request.headers,
         code: request.nextUrl.searchParams.get("code"),
-        providerError: request.nextUrl.searchParams.has("error"),
+        attempt: request.nextUrl.searchParams.get("attempt"),
+        providerError: request.nextUrl.searchParams.get("error_code") ?? request.nextUrl.searchParams.get("error"),
       },
       request.cookies.get(OAUTH_INTENT_COOKIE)?.value,
       { remoteIp: clientAddress(request), requestId },
@@ -48,6 +49,6 @@ export async function GET(request: NextRequest) {
     if (keepSession) response.cookies.set(cookie.name, cookie.value, cookie.options);
     else response.cookies.set(cookie.name, "", { ...cookie.options, maxAge: 0 });
   }
-  response.cookies.set(OAUTH_INTENT_COOKIE, "", { ...vendorOAuthIntentCookieOptions(), maxAge: 0 });
+  if (redirectTo !== OAUTH_REDIRECTS.restart) response.cookies.set(OAUTH_INTENT_COOKIE, "", { ...vendorOAuthIntentCookieOptions(), maxAge: 0 });
   return response;
 }

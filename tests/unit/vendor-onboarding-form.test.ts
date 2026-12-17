@@ -27,12 +27,11 @@ import {
   type SavedShopFields,
   autosavePlan,
   autosaveStatusText,
-  mergeAfterReload,
   mergeConflictReload,
   openCodeNotice,
   rejectedFromFieldErrors,
   repairFor,
-  typingFieldFor,
+  restoreSavedGroup,
 } from "@/lib/vendor-onboarding-form";
 import { announceSellerSignOut, clearSellerDrafts, draftKey, localDraftFields, onSellerSignOut, SELLER_DRAFT_PREFIX, type SignOutPhase } from "@/lib/seller-draft";
 import { routeConfirmFailure, routeStatusFailure } from "@/lib/vendor-mfa-flow";
@@ -569,6 +568,12 @@ describe("the copies kept on a shared phone", () => {
     };
   }
 
+  it("removes only the old screen's draft on an account change", () => {
+    const storage = memoryStorage({ [draftKey("a")]: "{}", [draftKey("b")]: "{}", cart: "keep" });
+    clearSellerDrafts(storage, "a");
+    expect(storage.keys()).toEqual([draftKey("b"), "cart"]);
+  });
+
   it("are all removed at sign-out, and nothing else is", () => {
     const storage = memoryStorage({ [draftKey("seller-a")]: "{}", [draftKey("seller-b")]: "{}", "beautybox:cart": "x", other: "y" });
     clearSellerDrafts(storage);
@@ -614,6 +619,14 @@ describe("what autosave sends to the server", () => {
     expect(plan.unsaved).toEqual(["Shop name", "Shop web link"]);
   });
 
+  it("stops saving a pasted pin after the rounded response", () => {
+    const typed = { ...form, addressText: "KG 7 Ave 12", hoursChoice: "MON_SAT" as const, lat: "-1.9441237" };
+    const dispatch = { label: "My shop", addressText: typed.addressText, lat: -1.944124, lng: 30.0619, hours: HOURS_PRESETS.MON_SAT.hours };
+    expect(autosavePlan(typed, saved, { rejected: {}, editing }).body).toEqual({ dispatch });
+    expect(autosavePlan(typed, { ...saved, dispatch }, { rejected: {}, editing }).body).toBeNull();
+    expect(typed.lat).toBe("-1.9441237");
+  });
+
   it("sends the dispatch place only when the whole place and its hours are complete", () => {
     const partial = autosavePlan({ ...form, addressText: "KG 7 Ave 12" }, saved, { rejected: {}, editing });
     expect(partial.body).toBeNull();
@@ -654,16 +667,29 @@ describe("when another screen saved the application first (409)", () => {
 
   const previous = { ...fresh, shopName: "Original", bio: "Before" };
 
-  it("keeps the focused text and independent edits but takes another screen's changed bio", () => {
-    const merged = mergeConflictReload(fresh, mine, "shopName", previous);
-    expect(merged).toMatchObject({ shopName: "Glow typed here", bio: "Bio from the other tab", neighborhood: "Kimironko" });
+  it("keeps both divergent edits after moving focus", () => {
+    const { values: merged, conflicts } = mergeConflictReload(fresh, mine, previous);
+    expect(conflicts.map(item => item.group)).toEqual(["shopName", "bio"]);
+    expect(autosavePlan(merged, fresh, { rejected: {}, editing: { phone: true, tin: true, payout: true }, blocked: conflicts.map(item => item.group) }).body).toEqual({ neighborhood: "Kimironko" });
+    expect(merged).toMatchObject({ shopName: "Glow typed here", bio: "My older bio", neighborhood: "Kimironko" });
+  });
+
+  it("never mixes a locally moved pin with another address", () => {
+    const dispatch = { label: "Shop", addressText: "Old address", lat: -1.94, lng: 30.06, hours: HOURS_PRESETS.MON_SAT.hours };
+    const base = { ...fresh, dispatch };
+    const local = { ...hydrateOnboardingForm(base), lat: "-1.95" };
+    const other = { ...base, dispatch: { ...dispatch, addressText: "New address" } };
+    const { values, conflicts } = mergeConflictReload(other, local, base);
+    expect(conflicts.map(item => item.group)).toEqual(["dispatch"]);
+    expect(restoreSavedGroup(values, other, "dispatch")).toMatchObject({ lat: "-1.94", addressText: "New address" });
+    expect(values).toMatchObject({ lat: "-1.95", addressText: "Old address" });
   });
 
   it("keeps private edits after a manual save conflict without accepting the agreement", () => {
     const typed = { phone: "0788 123 456", tin: "100200300", payoutMethod: "BANK_TRANSFER" as const, destination: "123456789", accountHolderName: "Synthetic" };
-    const merged = mergeConflictReload(fresh, { ...mine, ...typed, agreed: true }, null, previous);
+    const merged = mergeConflictReload(fresh, { ...mine, ...typed, agreed: true }, previous).values;
     expect(merged).toMatchObject({ ...typed, editPhone: true, editTin: true, editPayout: true, agreed: false,
-      shopName: fresh.shopName, neighborhood: "Kimironko", bio: fresh.bio });
+      shopName: mine.shopName, neighborhood: "Kimironko", bio: mine.bio });
   });
 
   it("detects changed private fields even with identical visible masks", () => {
@@ -672,16 +698,10 @@ describe("when another screen saved the application first (409)", () => {
     const changed = { ...original, phoneRevision: "c", tinRevision: "d", payout: { ...original.payout, version: 4 } };
     const typed = { ...hydrateOnboardingForm(original), phone: "0788 123 456", tin: "100200300", destination: "123456789",
       editPhone: true, editTin: true, editPayout: true };
-    expect(mergeConflictReload(changed, typed, null, original)).toMatchObject({ phone: "", tin: "", destination: "", editPayout: false });
-    expect(mergeConflictReload(original, typed, null, original)).toMatchObject({ phone: typed.phone, tin: typed.tin, destination: typed.destination });
-    expect(mergeConflictReload(changed, typed, "phone", original)).toMatchObject({ phone: typed.phone, editPhone: true });
-  });
-
-  it("knows which field the cursor is in", () => {
-    expect(typingFieldFor("sell-shopName")).toBe("shopName");
-    expect(typingFieldFor("sell-kycHolderName")).toBe("kycHolderName");
-    expect(typingFieldFor("sell-hours")).toBeNull();
-    expect(typingFieldFor(null)).toBeNull();
+    const result = mergeConflictReload(changed, typed, original);
+    expect(result.conflicts.map(item => item.group)).toEqual(["phone", "tin", "payout"]);
+    expect(result.values).toMatchObject({ phone: typed.phone, tin: typed.tin, destination: typed.destination, editPayout: true });
+    expect(mergeConflictReload(original, typed, original).values).toMatchObject({ phone: typed.phone, tin: typed.tin, destination: typed.destination });
   });
 });
 
@@ -743,7 +763,7 @@ describe("after a reload, when the save sent as the old page closed arrives late
 
   it("takes the late save for every field not changed on this page, and keeps what was typed here", () => {
     const current = { ...opened, phone: "0788 123 456", editPhone: true, tin: "100200300", shopName: "Glow typed here" };
-    const merged = mergeAfterReload(arrived, opened, current);
+    const merged = mergeConflictReload(arrived, current, before).values;
     expect(merged.bio).toBe("Typed on the old page");
     expect(merged.kycHolderName).toBe("Synthetic Holder");
     expect(merged.shopName).toBe("Glow typed here");
@@ -751,7 +771,7 @@ describe("after a reload, when the save sent as the old page closed arrives late
   });
 
   it("is the saved draft when nothing was changed on this page", () => {
-    expect(mergeAfterReload(arrived, opened, opened)).toEqual(hydrateOnboardingForm(arrived));
+    expect(mergeConflictReload(arrived, opened, before).values).toEqual(hydrateOnboardingForm(arrived));
   });
 });
 

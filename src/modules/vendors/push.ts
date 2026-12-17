@@ -35,7 +35,7 @@ function vendorDeviceHash(endpoint: string) {
   return hashToken("vendor-push:" + endpoint);
 }
 
-const unavailable = () => new DomainError("ACTION_NOT_ALLOWED", "Order alerts are not available yet.");
+const unavailable = () => new DomainError("ACTION_NOT_ALLOWED", "Shop updates are not available yet.");
 
 /** GET /vendor/app: no session, no personal data. The push key only while seller push is on and VAPID is valid. */
 export async function vendorAppConfig(): Promise<VendorAppConfig> {

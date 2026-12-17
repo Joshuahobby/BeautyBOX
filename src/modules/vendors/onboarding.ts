@@ -15,6 +15,7 @@ import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
 import { logEvent } from "@/server/log";
+import { dispatchCoordinate } from "@/lib/dispatch-coordinate";
 import { AGREEMENT_NOT_PUBLISHED } from "@/lib/seller-agreement";
 import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { publishedAgreement } from "./agreement";
@@ -263,8 +264,6 @@ export async function getVendorOnboarding(ctx: VendorContext, withRevisions = fa
 
 // ---- Saving the draft -------------------------------------------------------------------------
 
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
-
 async function brandingKey(tx: Prisma.TransactionClient, ctx: VendorContext, uploadId: string, field: string) {
   const upload = await tx.mediaUpload.findUnique({ where: { id: uploadId } });
   if (!upload || upload.sellerId !== ctx.sellerId || upload.purpose !== "SHOP_BRANDING" || upload.state !== "FINALIZED" ||
@@ -335,7 +334,7 @@ export async function saveVendorOnboardingDraft(
     if (input.dispatch !== undefined) {
       data.draftDispatch = {
         label: input.dispatch.label, addressText: input.dispatch.addressText,
-        lat: round6(input.dispatch.lat), lng: round6(input.dispatch.lng), hours: input.dispatch.hours,
+        lat: dispatchCoordinate(input.dispatch.lat), lng: dispatchCoordinate(input.dispatch.lng), hours: input.dispatch.hours,
       };
       touch("dispatch");
     }
@@ -403,7 +402,8 @@ function slugTaken(): DomainError {
 
 const bindingFor = (sellerId: string) => ({ action: SUBMIT_ACTION, resourceId: sellerId, payload: { action: SUBMIT_ACTION, sellerId } });
 
-export async function issueVendorOnboardingStepUp(ctx: VendorContext, input: { action: typeof SUBMIT_ACTION }) {
+export async function issueVendorOnboardingStepUp(ctx: VendorContext, input: { action: typeof SUBMIT_ACTION; expectedSellerId?: string }) {
+  assertExpectedSeller(ctx, input.expectedSellerId);
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId } });
   if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) {
     throw new DomainError("ACTION_NOT_ALLOWED", "Your application is not waiting for you to submit it.");
@@ -425,7 +425,8 @@ function fieldErrorsFor(missing: string[]): FieldError[] {
  * The code that is already open for this draft, so a reloaded screen can use it instead of saying
  * there is none. It says which challenge and until when; the code itself is never returned.
  */
-export async function findVendorOnboardingStepUp(ctx: VendorContext, action: typeof SUBMIT_ACTION) {
+export async function findVendorOnboardingStepUp(ctx: VendorContext, action: typeof SUBMIT_ACTION, expectedSellerId?: string) {
+  assertExpectedSeller(ctx, expectedSellerId);
   await rateLimit("vendorStepUpStatus", ctx.authUserId);
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { version: true, status: true } });
   if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) return { challenge: null };

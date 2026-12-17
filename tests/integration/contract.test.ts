@@ -1735,7 +1735,8 @@ describe("API contract conformance (v1.1)", () => {
     };
 
     // Seller push is off by default: enrolling is refused and the browser is not enrolled.
-    await call(vendorPush.POST, "POST", "/vendor/push", { vendor, status: 409, body: { subscription } });
+    const disabled = await call(vendorPush.POST, "POST", "/vendor/push", { vendor, status: 409, body: { subscription } });
+    expect(disabled.body.message).toMatch(/shop updates/i);
     expect((await call(vendorPushStatus.POST, "POST", "/vendor/push/status", { vendor, body: { subscription } })).body).toEqual({ enrolled: false });
     await call(vendorPush.DELETE, "DELETE", "/vendor/push", { vendor, status: 404, body: { endpoint: subscription.endpoint } });
     await call(vendorPush.POST, "POST", "/vendor/push", { status: 401, body: { subscription } });
@@ -1757,6 +1758,10 @@ describe("API contract conformance (v1.1)", () => {
     const other = randomUUID();
     const stale = await call(vendorOnboarding.GET, "GET", `/vendor/onboarding?expectedSellerId=${other}`, { vendor, status: 409 });
     expect(stale.body.code).toBe("ACCOUNT_CHANGED");
+    await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor, status: 409, body: { action: "VENDOR_ONBOARDING_SUBMIT", expectedSellerId: other } });
+    await call(vendorStepUpActive.GET, "GET", `/vendor/step-up/active?action=VENDOR_ONBOARDING_SUBMIT&expectedSellerId=${other}`, { vendor, status: 409 });
+    const recovery = await call(vendorMfa.GET, "GET", "/vendor/mfa?purpose=password-reset", { vendor: vendor + ":recovery" });
+    expect(recovery.body).toEqual({ method: "PASSWORD" });
     const bound = await call(vendorOnboarding.GET, "GET", `/vendor/onboarding?expectedSellerId=${member.sellerId}`, { vendor });
     expect(bound.body).toMatchObject({ phoneRevision: null, tinRevision: null });
     await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
@@ -1781,7 +1786,7 @@ describe("API contract conformance (v1.1)", () => {
       await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { status: 403, body: { purpose: "signin", turnstileToken: "wrong" } });
       await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { status: 422, body: { purpose: "admin", turnstileToken: "test-pass" } });
       const started = await call(vendorOAuthIntent.POST, "POST", "/vendor/oauth/intent", { body: { purpose: "signin", turnstileToken: "test-pass" } });
-      expect(started.body).toEqual({ status: "READY" });
+      expect(started.body).toEqual({ status: "READY", attempt: expect.any(String) });
     } finally {
       vi.unstubAllEnvs();
       resetServerEnvForTests();

@@ -29,8 +29,11 @@ export const ERROR_HTTP_STATUS = {
 export type ErrorCode = keyof typeof ERROR_HTTP_STATUS;
 export type FieldError = { field: string; message: string };
 
+type ErrorReason = "SESSION_ENDED" | "PROOF_REJECTED" | "MFA_REQUIRED" | "USE_GOOGLE" | "USE_PASSWORD";
+
 export class DomainError extends Error {
   readonly code: ErrorCode;
+  readonly reason?: ErrorReason;
   readonly fieldErrors?: FieldError[];
   readonly httpStatus: number;
   readonly retryAfterSeconds?: number;
@@ -38,11 +41,12 @@ export class DomainError extends Error {
   constructor(
     code: ErrorCode,
     message: string,
-    options: { fieldErrors?: FieldError[]; httpStatus?: number; retryAfterSeconds?: number } = {},
+    options: { reason?: ErrorReason; fieldErrors?: FieldError[]; httpStatus?: number; retryAfterSeconds?: number } = {},
   ) {
     super(message);
     this.name = "DomainError";
     this.code = code;
+    this.reason = options.reason;
     this.fieldErrors = options.fieldErrors;
     this.httpStatus = options.httpStatus ?? ERROR_HTTP_STATUS[code];
     this.retryAfterSeconds = options.retryAfterSeconds;

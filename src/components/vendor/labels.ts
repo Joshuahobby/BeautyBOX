@@ -26,8 +26,8 @@ export const VENDOR_SHELL_COPY = {
   documents: "Documents",
   shopSettings: "Shop settings",
   signedInAs: (email: string) => `Signed in as ${email}`,
-  orderAlerts: "Order alerts",
-  orderAlertsLead: "Get a notification on this phone when an order is waiting for you.",
+  shopUpdates: "Shop updates",
+  shopUpdatesLead: "Get an alert when your application or shop status changes.",
   /** The Orders tab's name while orders wait ("Orders, 7 waiting"); the badge itself is not read. */
   waiting: (label: string, count: number) => `${label}, ${count} waiting`,
 };

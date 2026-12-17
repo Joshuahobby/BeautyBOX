@@ -200,18 +200,22 @@ Then repeat the read-only plan: 22 applied, 0 pending. After the deploy, confirm
 
 **Seller push limits.** A member has at most 5 active browsers, and one notice reaches at most 25 active browsers of a seller, most recently seen first. **A seller with more than 25 active browsers stops getting alerts on the extra ones** (the least recently seen), without any message. With one owner per shop in M2b this cannot happen; it matters only once shops have several members.
 
-**Turning seller push on (later, founder decision).** Seller push reuses the shopper VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`), so it needs no new key once those are set. Keep `vendorPushEnabled` off until a physical Android phone and a physical iPhone have received a seller alert from the installed `/vendor` app (P2-G2).
+**Turning seller push on (later, founder decision).** Seller push reuses the shopper VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`), so it needs no new key once those are set. Keep `vendorPushEnabled` off until a physical Android phone and a physical iPhone have received a seller alert from the installed `/vendor` app (P2-G2). Check that signing out stops application and shop updates on that phone. Sign-out attempts to revoke and unsubscribe this browser within three seconds. Confirm the session ended before handing over a shared phone.
 
 #### Seller Google sign-in set-up (founder)
 
 Google sign-in stays off until `VENDOR_GOOGLE_SIGN_IN=on`. The founder creates every key; engineering never does. Once per Supabase project (isolated staging and live each have their own), as in [SETUP.md](SETUP.md#seller-google-sign-in-off-until-the-founder-sets-it-up):
 
+**Before activation (P2-G2)**, complete the staging split. Use one host per `APP_ORIGIN` for the sign-in page, Turnstile hostname and callback. Supabase must allow Google to create a user while public password self-sign-up stays closed. Disabling all sign-ups also blocks first-time Google applicants. One option for approval is to enable sign-ups with a before-user-created hook that allows only Google for public creation. Preserve the existing admin provisioning path. Verify this on isolated staging with a new synthetic address before enabling Google on the live shop. Check that the first application creates one draft, the callback keeps the `attempt` query on the exact allowed path, and public password registration is still refused. Keep Google off if any check fails.
+
 1. In Google Cloud, create an OAuth client of type "Web application". Its authorised redirect URI is the Supabase callback, `https://<project-ref>.supabase.co/auth/v1/callback`. Ask for the `openid`, `email` and `profile` scopes only.
 2. In Supabase → Authentication → Providers → Google, turn the provider on and paste that client's ID and secret directly. Never put them in chat, Git or a settings file.
-3. In Supabase → Authentication → URL Configuration → Redirect URLs, add `https://<host>/vendor/auth/callback` for each host.
+3. In Supabase → Authentication → URL Configuration → Redirect URLs, add `https://<host>/vendor/auth/callback` for the single host of that project.
 4. Check that the environment has `TURNSTILE_PROVIDER=cloudflare` with both keys. A hosted shop refuses to start with `VENDOR_GOOGLE_SIGN_IN=on` otherwise.
 5. Set `VENDOR_GOOGLE_SIGN_IN=on` in that environment's settings file, check the file with `serverEnv()`, push it with the env push script (a plain setting, not a secret) and redeploy.
-6. Test with an address the founder controls: a Google sign-up while applications are open, a Google sign-in, and a refused Google sign-in on a password seller ("Sign in with your e-mail and password.").
+6. On isolated staging first, test with a new synthetic address the founder controls. Check a Google sign-up while applications are open, a Google sign-in, and a refused Google sign-in on a password seller ("Sign in with your e-mail and password.").
+
+Only the latest Google attempt can finish. An older tab asks the seller to start again. A refused exchange can sign this browser out of an existing staff or seller session because the provider uses shared cookies. A cancelled prompt and a provider failure have separate messages. Check the logged error code for the latter.
 
 Rules to keep in mind (DR-162):
 

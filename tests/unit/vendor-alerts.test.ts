@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
-import { turnOffVendorAlerts, turnOnVendorAlerts, vendorAlertsState } from "@/lib/vendor-alerts";
+import { signOutSeller, turnOffVendorAlerts, turnOnVendorAlerts, vendorAlertsState } from "@/lib/vendor-alerts";
 
 // Seller alerts on one browser (Phase 2 M2b, Task 4 carry-over from the Task 3 review). The browser
 // is stubbed: the seller worker's registration, PushManager, Notification and fetch. Synthetic keys.
@@ -259,6 +259,46 @@ describe("turnOffVendorAlerts", () => {
       await expect(turnOffVendorAlerts()).rejects.toBeInstanceOf(ApiError);
       expect(subscription.unsubscribe).toHaveBeenCalledTimes(1);
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("signing out of the seller app", () => {
+  it.each(["returned", "thrown"])("reports a %s failure when the local session remains", async kind => {
+    const subscription = fakeSubscription(keyBytes(1));
+    const { fetch } = browser({ subscription, answers: [new Error("offline")] });
+    const phases: string[] = [];
+    vi.stubGlobal("BroadcastChannel", class {
+      postMessage(phase: string) { phases.push(phase); }
+      close() {}
+    });
+    const signOut = vi.fn(async () => {
+      if (kind === "thrown") throw new Error("offline");
+      return { error: "offline" };
+    });
+    const ok = await signOutSeller(() => ({ signOut, getSession: async () => ({ data: { session: {} } }) }), "global");
+    expect(ok).toBe(false);
+    expect(calls(fetch)[0]).toMatchObject({ method: "DELETE", body: { endpoint: subscription.endpoint } });
+    expect(subscription.unsubscribe).toHaveBeenCalledBefore(signOut);
+    expect(signOut).toHaveBeenCalledWith({ scope: "global" });
+    expect(phases).toEqual(["starting", "failed"]);
+  });
+
+  it("bounds both a stalled deletion and a stalled browser unsubscribe", async () => {
+    vi.useFakeTimers();
+    try {
+      const subscription = fakeSubscription(keyBytes(1));
+      subscription.unsubscribe.mockImplementation(() => new Promise(() => {}));
+      const { fetch } = browser({ subscription });
+      fetch.mockImplementation(() => new Promise(() => {}));
+      const signOut = vi.fn(async () => ({ error: null }));
+      const result = signOutSeller(() => ({ signOut }), "local");
+      await vi.advanceTimersByTimeAsync(3100);
+      expect(subscription.unsubscribe).toHaveBeenCalledBefore(signOut);
+      expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+      expect(await result).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

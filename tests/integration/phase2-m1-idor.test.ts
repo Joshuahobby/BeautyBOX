@@ -640,7 +640,7 @@ describe("disjoint personas", () => {
         body: { email: address, password: "correct horse 9 staple", displayName: "Taker", turnstileToken: "test-pass" }, key: null,
       });
       expect(signup.status, address).toBe(409);
-      expect(signup.body.message).toBe("This account cannot be registered as a vendor.");
+      expect(signup.body.message).toBe("We could not start your application. If you used Google, try Google again or contact BeautyBOX support.");
     }
     expect(create).not.toHaveBeenCalled();
     expect(await db().sellerMembership.count()).toBe(membershipsBefore);

@@ -13,6 +13,7 @@ export class ApiError extends Error {
     message: string,
     readonly fieldErrors: FieldError[] = [],
     readonly requestId: string | null = null,
+    readonly reason?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -84,6 +85,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       message?: string;
       fieldErrors?: FieldError[];
       requestId?: string;
+      reason?: string;
     };
     throw new ApiError(
       response.status,
@@ -91,6 +93,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       e.message ?? "Something went wrong. Please try again.",
       e.fieldErrors ?? [],
       e.requestId ?? null,
+      e.reason,
     );
   }
   return data as T;

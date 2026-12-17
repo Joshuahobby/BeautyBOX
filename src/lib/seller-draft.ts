@@ -85,8 +85,12 @@ export function restoreDraft(raw: string | null, version: number, nowMs: number)
   }
 }
 
-/** Removes every seller's copy from this device, and nothing else. Called before signing out. */
-export function clearSellerDrafts(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
+/** Remove the old seller's copy on account change and every copy on explicit sign-out. */
+export function clearSellerDrafts(storage: Pick<Storage, "length" | "key" | "removeItem">, sellerId?: string): void {
+  if (sellerId !== undefined) {
+    storage.removeItem(draftKey(sellerId));
+    return;
+  }
   const keys: string[] = [];
   for (let index = 0; index < storage.length; index++) {
     const key = storage.key(index);
@@ -96,9 +100,9 @@ export function clearSellerDrafts(storage: Pick<Storage, "length" | "key" | "rem
 }
 
 /** The browser's own storage, ignoring a refusal (private browsing): there is nothing to remove then. */
-export function clearSellerDraftsHere(): void {
+export function clearSellerDraftsHere(sellerId?: string): void {
   try {
-    clearSellerDrafts(window.localStorage);
+    clearSellerDrafts(window.localStorage, sellerId);
   } catch {
     // Storage refused: no copy was kept.
   }
@@ -108,7 +112,7 @@ const SIGN_OUT_CHANNEL = "beautybox:seller-session";
 const SIGN_OUT_KEY = "beautybox:seller-signed-out";
 
 /** "starting": stop saving now. "done": the session has ended, so the page can be drawn again. */
-export type SignOutPhase = "starting" | "done";
+export type SignOutPhase = "starting" | "done" | "failed";
 
 /**
  * Signing out, in two steps. Before the session ends ("starting") every copy on this device is removed
@@ -117,7 +121,7 @@ export type SignOutPhase = "starting" | "done";
  * by BroadcastChannel and, for browsers without it, by a storage event; nothing is left stored.
  */
 export function announceSellerSignOut(phase: SignOutPhase = "starting"): void {
-  clearSellerDraftsHere();
+  if (phase === "starting") clearSellerDraftsHere();
   try {
     const channel = new BroadcastChannel(SIGN_OUT_CHANNEL);
     channel.postMessage(phase);
@@ -135,7 +139,7 @@ export function announceSellerSignOut(phase: SignOutPhase = "starting"): void {
 
 /** Calls `listener` when another tab of this browser signs the seller out. Returns the unsubscribe. */
 export function onSellerSignOut(listener: (phase: SignOutPhase) => void): () => void {
-  const phaseOf = (value: unknown): SignOutPhase => (typeof value === "string" && value.startsWith("done") ? "done" : "starting");
+  const phaseOf = (value: unknown): SignOutPhase => (typeof value === "string" && value.startsWith("done") ? "done" : String(value).startsWith("failed") ? "failed" : "starting");
   let channel: BroadcastChannel | null = null;
   try {
     channel = new BroadcastChannel(SIGN_OUT_CHANNEL);

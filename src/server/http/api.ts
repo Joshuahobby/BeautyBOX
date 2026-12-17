@@ -38,6 +38,7 @@ export function errorResponse(error: DomainError, requestId: string) {
   const res = jsonResponse(
     {
       code: error.code,
+      reason: error.reason,
       message: error.message,
       requestId,
       ...(error.fieldErrors && error.fieldErrors.length > 0

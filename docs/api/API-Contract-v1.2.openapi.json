@@ -3,7 +3,7 @@
   "info": {
     "title": "BeautyBOX Phase 1 application API",
     "version": "1.2.15",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, and the optional expectedSellerId, autosave and supersedes fields of the seller application."
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application."
   },
   "servers": [
     {
@@ -6578,7 +6578,7 @@
       "post": {
         "operationId": "submitVendorOnboarding",
         "summary": "CC-49: submit the application for staff review",
-        "description": "Needs a code from POST /vendor/step-up issued for this exact draft version, a Turnstile token for the action vendor_onboarding and acceptance of agreement 2026-12-v1. An incomplete draft is 422 with the missing sections as field errors and no code is spent; a pin outside delivery coverage is 422 OUTSIDE_COVERAGE. On success the shop moves to PENDING_APPROVAL (a REJECTED shop counts a resubmission), its one dispatch location is created or updated for review and a confirmation e-mail is queued. CC-50: while no reviewed Seller Agreement text is published for that version, the answer is 409 PUBLICATION_BLOCKED and nothing changes. The dispatch hours and the name on the ID or certificate are also required. CC-51: the optional expectedSellerId in the body refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload.",
+        "description": "Needs a code from POST /vendor/step-up issued for this exact draft version, a Turnstile token for the action vendor_onboarding and acceptance of agreement 2026-12-v1. An incomplete draft is 422 with the missing sections as field errors and no code is spent; a pin outside delivery coverage is 422 OUTSIDE_COVERAGE. On success the shop moves to PENDING_APPROVAL (a REJECTED shop counts a resubmission), its one dispatch location is created or updated for review and a confirmation e-mail is queued. CC-50: while no reviewed Seller Agreement text is published for that version, the answer is 409 PUBLICATION_BLOCKED and nothing changes. The dispatch hours and the name on the ID or certificate are also required. CC-51: the reason for 401 UNAUTHORIZED is PROOF_REJECTED for a rejected or expired code, or SESSION_ENDED for a lost session. CC-51: the optional expectedSellerId in the body refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload.",
         "security": [
           {
             "VendorSession": []
@@ -6627,7 +6627,7 @@
       "post": {
         "operationId": "issueVendorStepUp",
         "summary": "CC-49: e-mail a one-time code that confirms a sensitive action",
-        "description": "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes.",
+        "description": "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes. CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code.",
         "security": [
           {
             "VendorSession": []
@@ -6671,6 +6671,7 @@
       "get": {
         "operationId": "getVendorMfa",
         "summary": "CC-49: two-step verification state of the signed-in vendor",
+        "description": "CC-51: normally returns the two-step state. With purpose=password-reset, a verified recovery or OTP session can read only its own active membership method. This grants no seller access.",
         "security": [
           {
             "VendorSession": []
@@ -6682,7 +6683,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VendorMfaStatus"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/VendorMfaStatus"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "method"
+                      ],
+                      "properties": {
+                        "method": {
+                          "type": "string",
+                          "enum": [
+                            "GOOGLE",
+                            "PASSWORD"
+                          ]
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -6697,7 +6718,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "password-reset"
+              ]
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "markVendorMfaVerified",
@@ -7552,7 +7586,7 @@
       "get": {
         "operationId": "getVendorActiveStepUp",
         "summary": "CC-50: the one-time code that is still open for the signed-in vendor, without the code",
-        "description": "Lets the screen ask for the code already sent after a reload. Answers a challenge only when it belongs to this vendor and session, is for the current draft version, is unused, unexpired and not locked; otherwise null. Never returns the code and never sends one. Rate limited (429).",
+        "description": "Lets the screen ask for the code already sent after a reload. Answers a challenge only when it belongs to this vendor and session, is for the current draft version, is unused, unexpired and not locked; otherwise null. Never returns the code and never sends one. Rate limited (429). CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code.",
         "security": [
           {
             "VendorSession": []
@@ -7569,6 +7603,16 @@
                 "VENDOR_ONBOARDING_SUBMIT"
               ]
             }
+          },
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
           }
         ],
         "responses": {
@@ -7764,7 +7808,7 @@
       "post": {
         "operationId": "startVendorGoogleSignIn",
         "summary": "CC-51: start seller Google sign-in or sign-up after the security check",
-        "description": "404 NOT_FOUND while the server setting VENDOR_GOOGLE_SIGN_IN is unset or off, before anything else is read. Needs no session. Needs a Turnstile token for the action vendor_google when purpose is signin, or vendor_signup when purpose is signup (403 FORBIDDEN otherwise; on /sell the Google button reuses the sign-up form's own check); sign-up also needs seller applications to be open (403). Limited to 10 per address in 10 minutes (vendorOAuth, 429). On success it sets a signed, HttpOnly, SameSite=Lax intent cookie for the path /vendor/auth that lasts 10 minutes; the browser then goes to Google through the sign-in provider. Google returns to GET /vendor/auth/callback (a page route outside /api/v1), which exchanges the one-use code with PKCE and answers 303 to one fixed address on the shop's own origin: /vendor, /sell, or /vendor/sign-in with error=no-account, not-allowed, use-password, unavailable or cancelled. Nothing in the request chooses the address. A seller signs in the way they signed up: a Google session on an account opened with a password is refused (use-password), and Google never adds a password. When the server has no Turnstile provider set, hosted shops resolve it to disabled, which refuses every check.",
+        "description": "404 NOT_FOUND while the server setting VENDOR_GOOGLE_SIGN_IN is unset or off, before anything else is read. Needs no session. Needs a Turnstile token for the action vendor_google when purpose is signin, or vendor_signup when purpose is signup (403 FORBIDDEN otherwise; on /sell the Google button reuses the sign-up form's own check); sign-up also needs seller applications to be open (403). Limited to 10 per address in 10 minutes (vendorOAuth, 429). On success it sets a signed, HttpOnly, SameSite=Lax intent cookie for the path /vendor/auth that lasts 10 minutes; the browser then goes to Google through the sign-in provider. Google returns to GET /vendor/auth/callback (a page route outside /api/v1), which exchanges the one-use code with PKCE and answers 303 to one fixed address on the shop's own origin: /vendor, /sell, or /vendor/sign-in with error=no-account, not-allowed, use-password, unavailable, cancelled or restart. The attempt query must match the signed intent. A stale return goes to restart without consuming a newer intent. Only user cancellation goes to cancelled. Nothing in the request chooses the address. A seller signs in the way they signed up: a Google session on an account opened with a password is refused (use-password), and Google never adds a password. When the server has no Turnstile provider set, hosted shops resolve it to disabled, which refuses every check.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -7855,6 +7899,17 @@
               ],
               "additionalProperties": false
             }
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "PROOF_REJECTED",
+              "SESSION_ENDED",
+              "MFA_REQUIRED",
+              "USE_PASSWORD",
+              "USE_GOOGLE"
+            ],
+            "description": "CC-51 seller refusal. On 401, retry a rejected or expired proof in the dialog or sign in for an ended session. On 403, only MFA_REQUIRED permits two-step setup."
           }
         },
         "required": [
@@ -13383,6 +13438,11 @@
             "enum": [
               "VENDOR_ONBOARDING_SUBMIT"
             ]
+          },
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
           }
         }
       },
@@ -14814,7 +14874,8 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "status"
+          "status",
+          "attempt"
         ],
         "properties": {
           "status": {
@@ -14822,6 +14883,10 @@
             "enum": [
               "READY"
             ]
+          },
+          "attempt": {
+            "type": "string",
+            "description": "Return this nonce as the attempt query on the fixed callback path. Starting again replaces the previous intent."
           }
         }
       }

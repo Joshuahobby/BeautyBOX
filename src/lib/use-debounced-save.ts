@@ -54,6 +54,8 @@ export type SaveQueue = {
    * before the page goes. If a request is already in flight the two run side by side.
    */
   final(send: (ctx: SaveContext) => Promise<void>): void;
+  /** Read after the pending write finishes, before any new automatic flush. */
+  reconcile(read: (ctx: SaveContext) => Promise<void>): Promise<void>;
   /** The form was replaced: results of requests already out are dropped, and asked-for saves are not sent. */
   invalidate(): void;
   generation(): number;
@@ -71,8 +73,6 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let tail: Promise<unknown> = Promise.resolve();
-  let active = 0;
-  let waiting = 0;
   let autoQueued: Promise<void> | null = null;
   let pausedUntil = 0;
   let stopped = false;
@@ -98,16 +98,7 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
 
   /** One task at a time, in the order asked. */
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    waiting++;
-    const result = tail.then(async () => {
-      waiting--;
-      active++;
-      try {
-        return await fn();
-      } finally {
-        active--;
-      }
-    });
+    const result = tail.then(fn);
     tail = result.catch(() => undefined);
     return result;
   }
@@ -226,6 +217,12 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
         }
       });
     },
+    reconcile(read) {
+      const asked = generation;
+      return exclusive(async () => {
+        if (!stopped && asked === generation) await read(ctx());
+      });
+    },
     final(send) {
       if (stopped || !options.pending()) return;
       clearTimer();
@@ -238,8 +235,8 @@ export function createSaveQueue(options: SaveQueueOptions): SaveQueue {
         () => undefined,
       );
       void finished.then(settle);
-      // When nothing else is out, later saves wait for this one.
-      if (active === 0 && waiting === 0) void exclusive(() => finished);
+      // It has already left, but every later queued task waits for this answer too.
+      void exclusive(() => finished);
     },
     invalidate() {
       generation++;
@@ -299,6 +296,7 @@ export function useSaveQueue(input: Omit<SaveQueueOptions, "onState">): { state:
     changed: () => queueRef.current?.changed(),
     flush: () => queueRef.current?.flush() ?? Promise.resolve(),
     run: <T,>(task: (ctx: SaveContext) => Promise<T>) => queueRef.current?.run(task) ?? Promise.resolve({ ok: false } as SaveOutcome<T>),
+    reconcile: (read) => queueRef.current?.reconcile(read) ?? Promise.resolve(),
     final: (send) => queueRef.current?.final(send),
     invalidate: () => queueRef.current?.invalidate(),
     generation: () => queueRef.current?.generation() ?? -1,
