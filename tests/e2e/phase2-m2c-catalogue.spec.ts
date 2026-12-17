@@ -213,8 +213,25 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await editApproved(page);
       await expect(text(page, "Adding or removing a photo sends this product back for review. Review usually takes place within 1 working day.")).toBeVisible();
       await expect(button(page, "Remove")).toBeDisabled();
-      await choose(page, 2);
+      const save = button(page, "Save changes");
+      let resume!: () => void;
+      const upload = new Promise<void>(resolve => { resume = resolve; });
+      await page.route("**/vendor/media/upload-intents", async route => {
+        await upload;
+        await route.continue();
+      }, { times: 1 });
+      try {
+        await choose(page, 2);
+        await expect(text(page, "Uploading")).toBeVisible();
+        await expect(save).toBeDisabled();
+        await expect(save).toHaveAccessibleDescription("Saving is available when your photos finish uploading.");
+        await expect(page.locator(".u-danger, #product-photos-error").filter({ visible: true })).toHaveCount(0);
+      } finally {
+        resume();
+      }
       await expect(uploaded(page)).toHaveCount(3);
+      await expect(save).toBeEnabled();
+      await expect(save).toHaveAccessibleDescription("");
       const cover = await photos(page).last().getAttribute("src");
       await button(page, "Set as cover").last().click();
       await expect(announcement(page)).toHaveText("This photo is now the cover, photo 1 of 3.");
@@ -227,6 +244,73 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await expect(photos(page)).toHaveCount(2);
       await expect(photos(page).first()).toHaveAttribute("src", cover!);
       await audit(page);
+    });
+
+    test("a failed photo explains how to enable saving, and retry clears the error", async ({page}) => {
+      await editApproved(page);
+      await page.route("**/vendor/media/upload-intents", route => route.abort(), { times: 1 });
+      await choose(page, 1);
+      const failure = "Retry or remove the photos that failed, then save.";
+      const save = button(page, "Save changes");
+      await expect(page.locator("#product-photos-error.u-danger").filter({ visible: true })).toHaveText(failure);
+      await expect(save).toBeDisabled();
+      await expect(save).toHaveAccessibleDescription(failure);
+      await button(page, "Retry").click();
+      await expect(uploaded(page)).toHaveCount(2);
+      await expect(save).toBeEnabled();
+      await expect(text(page, failure)).toHaveCount(0);
+    });
+
+    test("the seller raises and lowers stock down to the reservation floor", async ({page}) => {
+      await editApproved(page);
+      const productId = page.url().split("/").pop()!;
+      await sql(`UPDATE commerce.inventory_lots l SET reserved_qty=1, committed_qty=1, version=l.version+1
+        FROM commerce.variants v WHERE l.variant_id=v.id AND v.product_id=$1`, [productId]);
+      await page.reload();
+      const deltas: number[] = [];
+      page.on("request", request => {
+        if (request.url().endsWith(`/vendor/products/${productId}/stock`)) deltas.push(request.postDataJSON().delta);
+      });
+      const more = button(page, "Increase stock");
+      const less = button(page, "Decrease stock");
+      const status = page.locator("#stock-announcement").filter({ visible: true });
+      await expect(text(page, "2 reserved for active orders")).toBeVisible();
+      await more.dblclick();
+      await expect(status).toHaveText("Stock saved. 5 in stock.");
+      await expect(more).toBeFocused();
+      expect(deltas).toEqual([2]);
+      await less.click({ clickCount: 3 });
+      await expect(status).toHaveText("Stock saved. 2 in stock.");
+      await expect(less).toBeFocused();
+      await expect(less).toBeDisabled();
+      await expect(page.getByRole("status").filter({ visible: true, hasText: "Stock saved" })).toHaveCount(1);
+      await audit(page);
+      const add = field(page, "Quantity to add");
+      await expect(add).toHaveAttribute("inputmode", "numeric");
+      await add.fill("0");
+      await button(page, "Add stock").click();
+      await expect(status).toHaveText("Enter a valid stock change.");
+      await add.fill("10");
+      await add.press("Enter");
+      await expect(status).toHaveText("Stock saved. 12 in stock.");
+      await expect(add).toBeFocused();
+      await expect(add).toHaveValue("");
+      expect(deltas).toEqual([2, -3, 10]);
+      await page.reload();
+      await expect(text(page, "12 in stock")).toBeVisible();
+      await expect(text(page, "Approved")).toBeVisible();
+      await audit(page);
+
+      // A new reservation in another session invalidates the seller's view.
+      await sql(`UPDATE commerce.inventory_lots l SET reserved_qty=2, version=l.version+1
+        FROM commerce.variants v WHERE l.variant_id=v.id AND v.product_id=$1`, [productId]);
+      await less.click();
+      await expect(status).toHaveText("Stock levels changed. Reload and try again.");
+      await expect(less).toBeFocused();
+      await expect(less).toBeDisabled();
+      await page.reload();
+      await expect(text(page, "12 in stock")).toBeVisible();
+      await expect(text(page, "3 reserved for active orders")).toBeVisible();
     });
 
     test("focus stays in the photo section after removing a photo on the edit page", async ({page}) => {

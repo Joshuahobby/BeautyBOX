@@ -32,7 +32,7 @@ function editable(product: VendorProductView): EditableProduct {
     media: product.media.map(({ uploadId, url }) => ({ uploadId, url })),
     variants: product.variants.map((variant) => ({
       id: variant.id, name: optionName(variant.attributes), sku: variant.sku, priceRwf: variant.priceRwf,
-      stock: variant.stock, reserved: variant.reserved, committed: variant.committed,
+      stock: variant.stock, reserved: variant.reserved, committed: variant.committed, lotVersion: variant.lotVersion,
     })),
   };
 }

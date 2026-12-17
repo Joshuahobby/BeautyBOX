@@ -171,6 +171,19 @@ export const PRODUCT_COPY = {
   inStock: (count: number) => `${count.toLocaleString("en-US")} in stock`,
 };
 
+export const STOCK_COPY = {
+  quantity: "Quantity in stock",
+  increase: "Increase stock",
+  decrease: "Decrease stock",
+  restock: "Quantity to add",
+  add: "Add stock",
+  saving: "Saving stock…",
+  reserved: (count: number) => `${count.toLocaleString("en-US")} reserved for active orders`,
+  saved: (count: number) => `Stock saved. ${PRODUCT_COPY.inStock(count)}.`,
+  invalid: "Enter a valid stock change.",
+  uncertain: "We could not confirm the stock change. Reload the page to check before trying again.",
+};
+
 /**
  * The composer's photos. Each photo's own status says only how its upload is going, never its
  * position, so reordering does not make every status speak again. What a reorder or a removal did
@@ -178,7 +191,8 @@ export const PRODUCT_COPY = {
  */
 export const PHOTO_COPY = {
   keepOne: "Keep at least one photo. To replace the last photo, add another one first.",
-  unfinished: "Wait for uploads to finish and retry or remove any failed photos before saving.",
+  waitingToSave: "Saving is available when your photos finish uploading.",
+  failedToSave: "Retry or remove the photos that failed, then save.",
   waiting: "Waiting to upload",
   preparing: "Preparing the photo",
   uploading: "Uploading",

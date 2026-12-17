@@ -651,6 +651,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+.stockControls {
+  display: grid;
+  grid-template-columns: var(--control-primary-height) minmax(0, 1fr) var(--control-primary-height);
+  gap: var(--space-2);
+  align-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.stockControls button {
+  padding: 0;
+}
+
+.restock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.restock > * {
+  flex: 1 1 8rem;
+}
+
 .optionList {
   display: grid;
   gap: var(--space-3);

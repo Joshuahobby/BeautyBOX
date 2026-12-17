@@ -212,6 +212,13 @@ export const updateVendorProductInput = z.strictObject({
   .refine(v => Object.keys(v).some(k => k !== "expectedVersion" && k !== "expectedSellerId"));
 export type UpdateVendorProduct = z.infer<typeof updateVendorProductInput>;
 
+export const changeVendorStockInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
+  variantId: z.uuid().toLowerCase(),
+  expectedVersion: version,
+  delta: z.int32().refine(delta => delta !== 0),
+});
+
 export const vendorKycIntentInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),
   docType: z.enum(["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"]),

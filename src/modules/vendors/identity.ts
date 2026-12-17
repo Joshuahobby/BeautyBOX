@@ -32,6 +32,19 @@ export type VendorContext = Readonly<{
   userAgentHash: string;
 }>;
 
+// Recheck approval and credentials under lock. The membership also serializes first
+// saves, when there is no active draft yet, with submissions from other tabs.
+export async function lockProductWriter(tx: Tx, ctx: VendorContext) {
+  const [writer] = await tx.$queryRaw<{ slug: string | null; trusted: boolean }[]>`
+    SELECT s.slug, s.trusted_auto_publish AS trusted FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id
+    WHERE s.id = ${ctx.sellerId}::uuid AND s.type = 'THIRD_PARTY' AND s.status = 'APPROVED' AND s.is_active
+      AND m.id = ${ctx.membershipId}::uuid AND m.auth_user_id = ${ctx.authUserId}::uuid
+      AND m.is_active AND m.credential_epoch = ${ctx.credentialEpoch} AND m.mfa_state <> 'RECOVERY_PENDING'
+    FOR SHARE OF s FOR UPDATE OF m`;
+  if (!writer || ctx.sellerStatus !== "APPROVED") throw new DomainError("FORBIDDEN", "Your shop needs approval to add products.");
+  return writer;
+}
+
 export type VendorAccessOptions = {
   allowDraft?: boolean;
   allowPending?: boolean;

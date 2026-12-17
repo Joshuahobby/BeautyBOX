@@ -7,9 +7,10 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { keepAmount, TEXT_LIMITS, wholeNumber } from "@/lib/vendor-product-form";
-import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY } from "./labels";
+import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY, STOCK_COPY } from "./labels";
 import { keptPhotoIds, PhotoPicker, type PhotoItem } from "./PhotoPicker";
 import { ProductStatePill } from "./ProductStatePill";
+import { StockStepper } from "./StockStepper";
 import type { Category } from "./ProductComposer";
 import styles from "./Vendor.module.css";
 
@@ -30,7 +31,7 @@ export type EditableProduct = {
   moderationNote: string | null;
   publishState: string;
   media: { uploadId: string; url: string }[];
-  variants: { id: string; name: string; sku: string; priceRwf: number; stock: number; reserved: number; committed: number }[];
+  variants: { id: string; name: string; sku: string; priceRwf: number; stock: number; reserved: number; committed: number; lotVersion: number | null }[];
 };
 
 type Text = { title: string; brand: string; description: string; categoryId: string };
@@ -65,6 +66,9 @@ export function ProductEditForm({
   );
   const photoUploadIds = keptPhotoIds(photos);
   const photosReady = photoUploadIds.length > 0 && photoUploadIds.length === photos.length;
+  const failed = photos.some(photo => photo.state === "failed");
+  const photoHint = photosReady ? null : failed ? PHOTO_COPY.failedToSave
+    : photos.length ? PHOTO_COPY.waitingToSave : PHOTO_COPY.keepOne;
   const [saved, setSaved] = useState({
     version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product), photoUploadIds,
   });
@@ -198,7 +202,8 @@ export function ProductEditForm({
           <>
             {saved.moderationState === "APPROVED" ? <p className={styles.lead}>{photoNotice}</p> : null}
             <PhotoPicker photos={photos} setPhotos={setPhotos} expectedSellerId={sellerId} keepOne disabled={saving}
-              error={photosReady ? errors.photoUploadIds : PHOTO_COPY.unfinished} />
+              error={failed ? PHOTO_COPY.failedToSave : photosReady ? errors.photoUploadIds : undefined} />
+            {photoHint && !failed ? <p className={styles.lead}>{photoHint}</p> : null}
           </>
         )}
       </section>
@@ -248,11 +253,13 @@ export function ProductEditForm({
                         {amount === null ? PRODUCT_COPY.keepHint : <>You keep <Money amount={amount} /> after {percentFromBasisPoints(commissionBps)} BeautyBOX fee</>}
                       </p>
                     </div>
+                    {locked ? (
+                      <p className="tabular">{PRODUCT_COPY.inStock(variant.stock)}{held > 0 ? `, ${STOCK_COPY.reserved(held)}` : ""}</p>
+                    ) : (
+                      <StockStepper sellerId={sellerId} productId={product.id} variantId={variant.id}
+                        option={single ? null : variant.name} onHand={variant.stock} reserved={held} version={variant.lotVersion ?? 1} />
+                    )}
                     <dl className={styles.facts}>
-                      <div>
-                        <dt>Quantity in stock</dt>
-                        <dd className="tabular">{PRODUCT_COPY.inStock(variant.stock)}{held > 0 ? `, ${held} reserved for active orders` : ""}</dd>
-                      </div>
                       <div><dt>{PRODUCT_COPY.productCode}</dt><dd>{variant.sku}</dd></div>
                     </dl>
                   </li>
@@ -270,7 +277,11 @@ export function ProductEditForm({
 
           {locked ? null : (
             <div className={styles.actions}>
-              <Button type="submit" busy={saving} busyLabel="Saving" disabled={!photosReady}>
+              {photoHint ? (
+                <p id="save-photo-hint" className={failed ? "label-text u-danger" : styles.lead}>{photoHint}</p>
+              ) : null}
+              <Button type="submit" busy={saving} busyLabel="Saving" disabled={!photosReady}
+                aria-describedby={photoHint ? "save-photo-hint" : undefined}>
                 Save changes
               </Button>
             </div>

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
+import { createProduct } from "@/modules/dev/fixtures";
 import { db } from "@/server/db";
 
 export async function approvedVendor() {
@@ -27,3 +28,12 @@ export function vendorRequest(session: string | null, method: string, path: stri
 }
 
 export const params = <T extends Record<string, string | string[]>>(values: T) => ({ params: Promise.resolve(values) });
+
+export async function vendorStockProduct(shop: Awaited<ReturnType<typeof approvedVendor>>, quantity?: number) {
+  const { product, variants } = await createProduct({
+    sellerId: shop.sellerId, locationId: shop.locationId, categorySlug: "makeup", slug: "balm-" + randomUUID(),
+    title: "Test balm", brand: "Synthetic", description: "Test", dataOrigin: "SYNTHETIC_DEMO", moderationState: "APPROVED",
+    variants: [{ sku: randomUUID(), priceRwf: 1000, lots: quantity === undefined ? [] : [{ quantity, isVendorManaged: true }] }],
+  });
+  return { productId: product.id, variantId: variants[0]!.id };
+}

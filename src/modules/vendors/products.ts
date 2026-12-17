@@ -13,8 +13,8 @@ import { DomainError, notFound } from "@/modules/shared/errors";
 import { autoApproveTrusted } from "@/modules/staff/moderation";
 import { db, isUniqueViolation, transaction, type Tx } from "@/server/db";
 import type { ComposerDraft, SubmitVendorProduct, UpdateVendorProduct } from "@/server/http/vendor-schemas";
-import type { VendorContext } from "./identity";
-import { ensureVendorLot } from "./stock";
+import { lockProductWriter, type VendorContext } from "./identity";
+import { ensureVendorLot, vendorLocation } from "./stock";
 
 export type { ComposerDraft, SubmitVendorProduct, UpdateVendorProduct };
 export type ProductText = Pick<SubmitVendorProduct, "title" | "brand" | "description" | "categoryId">;
@@ -27,19 +27,6 @@ const actor = (ctx: VendorContext) => ({ type: "VENDOR" as const, id: ctx.member
 const stale = () => new DomainError("VERSION_CONFLICT", "This product changed. Reload and try again.");
 const draftOwner = (ctx: VendorContext) => ({ sellerId: ctx.sellerId, membershipId: ctx.membershipId });
 const suffix = () => randomInt(36 ** 4).toString(36).padStart(4, "0");
-
-// Recheck approval and credentials under lock. The membership also serializes first
-// saves, when there is no active draft yet, with submissions from other tabs.
-async function lockWriter(tx: Tx, ctx: VendorContext) {
-  const [writer] = await tx.$queryRaw<{ slug: string | null; trusted: boolean }[]>`
-    SELECT s.slug, s.trusted_auto_publish AS trusted FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id
-    WHERE s.id = ${ctx.sellerId}::uuid AND s.type = 'THIRD_PARTY' AND s.status = 'APPROVED' AND s.is_active
-      AND m.id = ${ctx.membershipId}::uuid AND m.auth_user_id = ${ctx.authUserId}::uuid
-      AND m.is_active AND m.credential_epoch = ${ctx.credentialEpoch} AND m.mfa_state <> 'RECOVERY_PENDING'
-    FOR SHARE OF s FOR UPDATE OF m`;
-  if (!writer || ctx.sellerStatus !== "APPROVED") throw new DomainError("FORBIDDEN", "Your shop needs approval to add products.");
-  return writer;
-}
 
 async function requireCategory(tx: Tx, id: string) {
   const category = await tx.category.findFirst({ where: { id, isPublished: true }, select: { id: true } });
@@ -120,7 +107,7 @@ export async function saveVendorProductDraft(
   ctx: VendorContext, input: { expectedVersion: number | null; payload: ComposerDraft }, requestId: string | null,
 ): Promise<{ id: string; version: number }> {
   return transaction(async tx => {
-    await lockWriter(tx, ctx);
+    await lockProductWriter(tx, ctx);
     const owner = draftOwner(ctx);
     const active = await tx.vendorProductDraft.findFirst({ where: { ...owner, submittedAt: null }, select: { id: true, version: true } });
     if ((active?.version ?? null) !== input.expectedVersion) throw stale();
@@ -141,7 +128,7 @@ export async function saveVendorProductDraft(
 }
 
 async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProduct, key: string, requestId: string | null) {
-  const seller = await lockWriter(tx, ctx);
+  const seller = await lockProductWriter(tx, ctx);
   const claim = await claimIdempotencyKey(tx, {
     scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-submit`, key, requestHash: requestHash("submitVendorProduct", input),
   });
@@ -207,7 +194,7 @@ export async function updateVendorProduct(
   ctx: VendorContext, productId: string, input: UpdateVendorProduct, key: string, requestId: string | null,
 ): Promise<{ moderationState: ProductModerationState; reReview: boolean }> {
   return transaction(async tx => {
-    const writer = await lockWriter(tx, ctx);
+    const writer = await lockProductWriter(tx, ctx);
     const claim = await claimIdempotencyKey(tx, {
       scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:product-edit`, key,
       requestHash: requestHash("updateVendorProduct", { productId, input }),
@@ -286,7 +273,7 @@ const selectProduct = {
     where: { isActive: true }, orderBy: { sortOrder: "asc" },
     select: {
       id: true, attributes: true, sku: true, priceRwf: true, version: true,
-      lots: { where: { isActive: true, isVendorManaged: true, location: { isActive: true } },
+      lots: { where: { isActive: true, isVendorManaged: true, location: vendorLocation },
         select: { quantityOnHand: true, reservedQty: true, committedQty: true, version: true } },
     },
   },
