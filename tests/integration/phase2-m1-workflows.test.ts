@@ -688,9 +688,10 @@ describe("marketplace visibility handoff to M0", () => {
     const publishedProduct = async (owner: string, locationId: string, slug: string, publishState: "PUBLISHED" | "ARCHIVED" = "PUBLISHED") => {
       const { product } = await createProduct({
         sellerId: owner, locationId, dataOrigin: "VERIFIED", brand: "Amina", description: "Reviewed cream", categorySlug: "skincare",
-        slug, title: slug, variants: [{ sku: slug.toUpperCase(), priceRwf: 10_000, lots: [{ quantity: 5 }] }],
+        slug, title: slug, moderationState: "APPROVED",
+        variants: [{ sku: slug.toUpperCase(), priceRwf: 10_000, lots: [{ quantity: 5, isVendorManaged: true }] }],
       });
-      await db().product.update({ where: { id: product.id }, data: { moderationState: "APPROVED", publishState } });
+      if (publishState === "ARCHIVED") await db().product.update({ where: { id: product.id }, data: { publishState } });
       return product;
     };
 

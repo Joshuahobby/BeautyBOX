@@ -19,18 +19,18 @@ import {
 import { liveOffers, livePercentSql } from "@/modules/catalog/offers";
 import { Prisma } from "@/generated/prisma/client";
 import { planSeasonOffers } from "@/modules/catalog/season-offers";
-import { createCategory, createProduct } from "@/modules/dev/fixtures";
+import { createCategory, createProduct, seedBaseConfiguration } from "@/modules/dev/fixtures";
 import { reconcilePublicCopy, wantsPublic } from "@/modules/media/publication";
 import { createUploadIntent, finalizeUpload, receiveUploadContent } from "@/modules/media/uploads";
 import { currentSettings } from "@/modules/settings/settings";
 import { db } from "@/server/db";
-import { addToCart, key, newCustomer, ownerQuery, resetDatabase, seedShop } from "./harness";
+import { addToCart, key, newCustomer, ownerQuery, resetDatabase } from "./harness";
 
 const slug = "third-party-cream";
 const categorySlug = "vendor-shelf";
 const plans = [{ name: "Other set", percentOff: 10, slugs: [slug, "vendor-oil"] }];
 
-async function enableMarketplace() {
+async function enableMarketplace(locationId?: string) {
   const settings = await currentSettings();
   await db().settingsVersion.create({
     data: {
@@ -40,6 +40,7 @@ async function enableMarketplace() {
       createdAt: new Date(),
       supportContact: settings.supportContact ?? undefined,
       marketplaceEnabled: true,
+      activeLocationId: locationId ?? settings.activeLocationId,
       pwaCart: true,
       reason: "Test marketplace and cart sync",
     },
@@ -47,8 +48,8 @@ async function enableMarketplace() {
 }
 
 async function fixture() {
-  const { seller, settings } = await seedShop();
-  // Keep Phase 1's sole active seller and dispatch location.
+  // Convert the empty shop before creating any products or lots.
+  const { seller, location } = await seedBaseConfiguration();
   await ownerQuery(
     `UPDATE commerce.sellers SET type = 'THIRD_PARTY', status = 'APPROVED',
       is_paused = false, slug = 'kigali-glow' WHERE id = $1`,
@@ -57,20 +58,24 @@ async function fixture() {
   const inactive = await db().seller.create({
     data: { name: "Inactive", slug: "inactive", type: "THIRD_PARTY", status: "APPROVED", isActive: false },
   });
+  const otherLocation = await db().dispatchLocation.create({
+    data: { ...location, id: randomUUID(), sellerId: inactive.id, hours: undefined, parcelRules: {} },
+  });
   await createCategory({ slug: categorySlug, title: "Vendor shelf" });
   async function item(name: string, sellerId = seller.id, moderationState: "APPROVED" | "PENDING_REVIEW" = "APPROVED") {
     const { product, variants } = await createProduct({
       sellerId,
-      locationId: settings.activeLocationId,
+      locationId: sellerId === seller.id ? location.id : otherLocation.id,
+      moderationState,
+      publish: moderationState === "APPROVED",
       categorySlug,
       slug: name,
       title: name,
       brand: "Test",
       description: "Fixture",
       dataOrigin: "VERIFIED",
-      variants: [{ sku: name.toUpperCase(), priceRwf: 10000, lots: [{ quantity: 5 }] }],
+      variants: [{ sku: name.toUpperCase(), priceRwf: 10000, lots: [{ quantity: 5, isVendorManaged: true }] }],
     });
-    await db().product.update({ where: { id: product.id }, data: { moderationState } });
     return { id: product.id, variantId: variants[0]!.id };
   }
   const cream = await item(slug);
@@ -88,10 +93,11 @@ async function fixture() {
       dataOrigin: "VERIFIED" as const,
     })),
   });
-  for (const other of [oil, pending, hidden]) {
+  for (const other of [oil, pending]) {
     await db().bundle.create({
       data: {
-        name: other === oil ? "Eligible pair" : "Mixed pair",
+        sellerId: seller.id,
+        name: other === oil ? "Eligible pair" : "Pending pair",
         startsAt,
         percentOff: 10,
         dataOrigin: "VERIFIED",
@@ -99,7 +105,7 @@ async function fixture() {
       },
     });
   }
-  return { seller, cream, pending, hidden };
+  return { seller, cream, pending, hidden, otherLocation };
 }
 
 async function approvedPhoto(productId: string) {
@@ -137,12 +143,25 @@ async function approvedPhoto(productId: string) {
 
 beforeEach(resetDatabase);
 
+it("rejects a different shop's product even in an otherwise eligible bundle", async () => {
+  const { seller, hidden } = await fixture();
+  const bundle = await db().bundle.findFirstOrThrow({ where: { name: "Eligible pair" } });
+  await expect(db().bundleItem.create({
+    data: { bundleId: bundle.id, sellerId: seller.id, productId: hidden.id, position: 2 },
+  })).rejects.toMatchObject({ code: "P2003" });
+});
+
 it("withholds stock counts for hidden variants even when queried directly by ID", async () => {
-  const { cream, pending, hidden } = await fixture();
+  const { cream, pending, hidden, otherLocation } = await fixture();
   const ids = [cream.variantId, pending.variantId, hidden.variantId];
   expect((await availableQuantities(ids)).size).toBe(0);
   await enableMarketplace();
   expect(await availableQuantities(ids)).toEqual(new Map([[cream.variantId, 5]]));
+  // Scope availability to the second shop so only seller activity hides its five units.
+  await enableMarketplace(otherLocation.id);
+  expect((await availableQuantities([hidden.variantId])).size).toBe(0);
+  await db().seller.update({ where: { id: otherLocation.sellerId }, data: { isActive: true } });
+  expect(await availableQuantities([hidden.variantId])).toEqual(new Map([[hidden.variantId, 5]]));
 });
 
 it("keeps third-party products off the shelf, menus, promotions and cart while disabled", async () => {
@@ -229,7 +248,10 @@ it("media-visibility-isolation keeps anonymous reads and public copies in sync w
   await db().seller.update({ where: { id: seller.id }, data: { isPaused: false, status: "SUSPENDED" } });
   await checkPhoto(false);
   await db().seller.update({ where: { id: seller.id }, data: { status: "APPROVED" } });
-  await db().product.update({ where: { id: cream.id }, data: { moderationState: "PENDING_REVIEW" } });
+  await db().product.update({
+    where: { id: cream.id },
+    data: { moderationState: "PENDING_REVIEW", publishState: "DRAFT", publishedAt: null },
+  });
   await checkPhoto(false);
   await db().product.update({
     where: { id: cream.id },

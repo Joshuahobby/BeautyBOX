@@ -9,6 +9,7 @@ import type {
   DataOrigin,
   LotOwnership,
   ParcelClass,
+  ProductModerationState,
 } from "@/generated/prisma/client";
 import { db, transaction } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -184,6 +185,7 @@ export type FixtureVariant = {
   parcelClass?: ParcelClass;
   lots?: {
     quantity: number;
+    isVendorManaged?: boolean;
     supplierSku?: string;
     ownership?: LotOwnership;
     supplierId?: string;
@@ -205,6 +207,7 @@ export async function createProduct(input: {
   optionLabel?: string | null;
   dataOrigin: DataOrigin;
   publish?: boolean;
+  moderationState?: ProductModerationState;
   variants: FixtureVariant[];
 }) {
   const category = await db().category.findUniqueOrThrow({
@@ -221,6 +224,7 @@ export async function createProduct(input: {
       packSize: input.packSize ?? null,
       optionLabel: input.optionLabel ?? null,
       dataOrigin: input.dataOrigin,
+      moderationState: input.moderationState,
       publishState: input.publish === false ? "DRAFT" : "PUBLISHED",
       publishedAt: input.publish === false ? null : new Date(),
       contentReviewedAt: new Date(),
@@ -243,8 +247,9 @@ export async function createProduct(input: {
         variantId: variant.id,
         locationId: input.locationId,
         quantity: lot.quantity,
-        ownership: lot.ownership ?? (lot.supplierId ? "CONSIGNED" : "OWNED"),
-        supplierId: lot.supplierId ?? null,
+        isVendorManaged: lot.isVendorManaged,
+        ownership: lot.isVendorManaged ? "OWNED" : lot.ownership ?? (lot.supplierId ? "CONSIGNED" : "OWNED"),
+        supplierId: lot.isVendorManaged ? null : lot.supplierId ?? null,
         costBasisRwf: lot.costBasisRwf ?? null,
         expiryDate: lot.expiryDate ?? null,
         batchReference: lot.batch ?? `${v.sku}-LOT-${j + 1}`,
@@ -259,6 +264,7 @@ export async function createProduct(input: {
 /** Opening stock goes through the same ledger as every other movement. */
 export async function receiveStock(input: {
   variantId: string;
+  isVendorManaged?: boolean;
   locationId: string;
   quantity: number;
   ownership: LotOwnership;
@@ -272,6 +278,7 @@ export async function receiveStock(input: {
     const lot = await tx.inventoryLot.create({
       data: {
         variantId: input.variantId,
+        isVendorManaged: input.isVendorManaged,
         locationId: input.locationId,
         supplierId: input.supplierId,
         ownership: input.ownership,

@@ -499,6 +499,7 @@ describe("public photo copies follow seller visibility", () => {
   async function photoFor(sellerId: string, locationId: string, slug: string) {
     const { product } = await createProduct({
       sellerId, locationId, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare", slug, title: slug,
+      moderationState: sellerId === firstParty.id ? "NOT_REQUIRED" : "APPROVED",
       variants: [{ sku: `${slug}-sku`, priceRwf: 5000, lots: [] }],
     });
     // A real stored photo, so the immediate public-copy sync settles instead of queueing a follow-up job.
@@ -515,8 +516,8 @@ describe("public photo copies follow seller visibility", () => {
   const syncKeys = async () => (await jobs("MEDIA_PUBLIC_SYNC")).map((job) => (job.payload as { storageKey: string }).storageKey).sort();
 
   async function withProduct(status: string) {
-    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
     const vendor = await seedVendor({ status });
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.seller.id } });
     const photo = await photoFor(vendor.seller.id, location.id, `vendor-${randomUUID().slice(0, 6)}`);
     return { vendor, photo, location };
   }
@@ -1733,10 +1734,11 @@ describe("two-step reset ownership", () => {
 
 describe("a suspension and the marketplace switch", () => {
   it("are serialised, so the public photo copy matches the final state", async () => {
-    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
     const vendor = await seedVendor({ status: "APPROVED" });
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.seller.id } });
     const { product } = await createProduct({
       sellerId: vendor.seller.id, locationId: location.id, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare",
+      moderationState: "APPROVED",
       slug: `race-${randomUUID().slice(0, 6)}`, title: "Race", variants: [{ sku: `race-${randomUUID().slice(0, 6)}`, priceRwf: 5000, lots: [] }],
     });
     const storageKey = `products/${randomUUID()}.webp`;
