@@ -1531,8 +1531,17 @@ describe("API contract conformance (v1.1)", () => {
       vendor, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: logo.length },
     });
     const uploadId = mediaIntent.body.uploadId as string;
+    // Product photos need an approved shop (M2c requirePhotoAccess); this shop is still a draft.
+    const photoIntent = await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 403, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 5 },
+    });
+    expect(photoIntent.body).toMatchObject({ code: "FORBIDDEN", message: "Your shop needs approval to add products." });
+    // The route still validates its input: an unknown purpose and an unsupported type are refused.
     await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
-      vendor, status: 422, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 5 },
+      vendor, status: 422, body: { purpose: "KYC_DOCUMENT", mimeType: "image/png", sizeBytes: 5 },
+    });
+    await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 422, body: { purpose: "SHOP_BRANDING", mimeType: "image/gif", sizeBytes: 5 },
     });
     await call(vendorMediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, {
       vendor, params: { uploadId }, raw: logo, contentType: "image/png",
