@@ -45,7 +45,7 @@ What it changes:
 - adds the job types `VENDOR_NOTIFICATION_SEND` and `KYC_PURGE`;
 - drops the unique indexes `sellers_one_active` and `dispatch_locations_one_active` (one active dispatch location per seller is still enforced);
 - adds five onboarding columns to `commerce.sellers` (including `kyc_holder_name`, the name on the ID or certificate) and `artifact_pages` to `commerce.seller_kyc_documents`;
-- adds format checks for the shop web link, onboarding step, resubmission count, document page count, same-day cutoff and vendor notification state and channel;
+- adds format checks for the shop web link, onboarding step, resubmission count, document page count, the name on the ID or certificate (`sellers_kyc_holder_name`, 2 to 100 characters), same-day cutoff and vendor notification state and channel;
 - takes `TRUNCATE` on the marketplace tables away from the runtime role.
 
 Before the hosted apply:
@@ -152,6 +152,83 @@ Then repeat the read-only plan: 21 applied, 0 pending (**done on 16 December 202
 - every verified payment outcome that writes the order: a success (paid, on hold or after cancellation), an amount mismatch, and a verified failure that marks the order unpaid. A late payment for an order the M1 build cancelled therefore leaves its slice `CANCELLED_BEFORE_PICKUP`, with the same receipt and refund case as before.
 
 When the slice table does not allow that direct move, the change is also recorded as `VENDOR_ORDER_SLICE_RECONCILED` in the audit log (DR-156); an allowed move is not audited. Nothing else repairs a slice: not a repeated payment outcome, a failure after a success, an extra or superseded collection on an order that needs no change, a reservation expiry, a refund or a private-link change. A slice that lags behind and is reached by none of the writes above stays as it is: M3a's reconciliation must compare every current slice with its order, not only add the missing ones. No job of the four new types exists, so a rollback parks nothing.
+
+### Phase 2 Milestone 2b: seller app, push and Google sign-in (17 December 2026)
+
+M2b adds migration `20261216100000_phase2_m2b_vendor_push` (DR-160 to DR-163, contract CC-51). The M2b build reads the new setting and tables on every settings read and every seller notice, so apply the migration **before** merging M2b to `main`. **Not applied anywhere hosted yet.** Nothing changes for shoppers. `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off.
+
+What it changes:
+
+- adds `settings_versions.vendor_push_enabled` (`boolean NOT NULL DEFAULT false`);
+- adds `seller_memberships.signup_method` (`text`, default `'PASSWORD'`, check `PASSWORD` or `GOOGLE` or null). The constant default fills every existing membership with `PASSWORD` without rewriting the table;
+- adds the unique indexes `seller_memberships_id_seller_id_key` and `vendor_notifications_id_seller_id_key`, so that every push row carries its seller in its foreign keys;
+- adds the tables `commerce.vendor_push_enrollments` (one row per member and browser, the subscription stored encrypted and cleared when stopped) and `commerce.vendor_push_deliveries` (one row per enrolment and notice), with their checks, indexes and `SELECT, INSERT, UPDATE` for the runtime role, and no `DELETE` or `TRUNCATE` (DR-009).
+
+It adds no job type: `VENDOR_PUSH_SEND` already exists from M2a (DR-158).
+
+Before the hosted apply:
+
+1. Check DR-037 compatibility: run the live build's integration, checkout and shopper app checks locally against a database with the M2b migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 17 December 2026 for `cb20706`** (the live build since the 404 page work): integration 552 passed, 8 skipped, 0 failed, the same as that build's own baseline; checkout (`purchase.spec.ts`) 7 of 7; shopper app (`shopper-pwa.spec.ts`) 14 of 15, the one failure being the known Windows-only `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)), which writes no order ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2b-seller-app-push-google-sign-in-and-autosave--17-december-2026)). If the live build is different when you apply, repeat the check for that revision first.
+2. Run the read-only plan from a checkout of the M2b branch, updated from `main`. It must report 21 applied and list **only** `20261216100000_phase2_m2b_vendor_push` as pending. Stop on anything else, for example PR #3's `20261101000000`.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+The migration runs in one transaction. The two `ALTER TABLE` statements take a brief `ACCESS EXCLUSIVE` lock on `commerce.settings_versions` and `commerce.seller_memberships` (the new check on `seller_memberships` reads every row under that lock). The two index builds take a `SHARE` lock on `seller_memberships` and `vendor_notifications`. Settings reads, checkout and seller sign-in wait for that moment. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires: a failed apply rolls back and changes nothing.
+
+After the apply, before merging, run these read-only checks on the same database:
+
+```sql
+SELECT count(*) FROM commerce.vendor_push_enrollments;                                          -- must be 0
+SELECT count(*) FROM commerce.vendor_push_deliveries;                                           -- must be 0
+SELECT count(*) FROM commerce.seller_memberships WHERE signup_method IS DISTINCT FROM 'PASSWORD'; -- must be 0
+SELECT vendor_push_enabled FROM commerce.settings_versions ORDER BY version DESC LIMIT 1;        -- must be false
+```
+
+Then repeat the read-only plan: 22 applied, 0 pending. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts, then check that `/vendor/sw.js` answers with `Service-Worker-Allowed: /vendor` and that `GET /api/v1/vendor/app` answers `"pushKey": null`.
+
+**Older builds saving settings (fail-safe).** The M2a build does not know `vendor_push_enabled`. When it saves Staff → Settings, the new settings version gets the column default, `false`, so seller push turns off and stays off until someone turns it on again on the M2b build. Nothing turns it on by accident.
+
+**Rollback to the M2a build.** Leave the schema in place; the M2a build ignores the new column and tables.
+
+- `VENDOR_PUSH_SEND` jobs that are still queued go back to M2a's deferring handler (DR-158): each waits as `RETRY_DUE` with `HANDLER_NOT_ENABLED` and is tried again every 6 hours. Nothing is sent and nothing raises an alert. After the M2b build is redeployed, the first claim of each parked job starts a fresh attempt count and sends it, so an alert can arrive up to 6 hours late. The M2a build lacks M2b's queue fairness, so a large backlog of parked jobs could delay other jobs; while `vendorPushEnabled` is off, each push job finishes at once, so turn seller push off before a rollback and the backlog stays empty.
+- Installed seller apps keep their worker. The M2a build serves no `/vendor/sw.js`, and a browser that fails an update check keeps the worker it has. It keeps showing the offline screen when there is no network and keeps every private page uncached. `GET /api/v1/vendor/app` answers 404 on M2a, so the seller app offers no alerts.
+- Google sellers cannot sign in on the M2a build, which refuses every `oauth` session (DR-154). While `VENDOR_GOOGLE_SIGN_IN` has never been on, there are none.
+
+**Seller push limits.** A member has at most 5 active browsers, and one notice reaches at most 25 active browsers of a seller, most recently seen first. **A seller with more than 25 active browsers stops getting alerts on the extra ones** (the least recently seen), without any message. With one owner per shop in M2b this cannot happen; it matters only once shops have several members.
+
+**Turning seller push on (later, founder decision).** Seller push reuses the shopper VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`), so it needs no new key once those are set. Keep `vendorPushEnabled` off until a physical Android phone and a physical iPhone have received a seller alert from the installed `/vendor` app (P2-G2).
+
+#### Seller Google sign-in set-up (founder)
+
+Google sign-in stays off until `VENDOR_GOOGLE_SIGN_IN=on`. The founder creates every key; engineering never does. Once per Supabase project (isolated staging and live each have their own), as in [SETUP.md](SETUP.md#seller-google-sign-in-off-until-the-founder-sets-it-up):
+
+1. In Google Cloud, create an OAuth client of type "Web application". Its authorised redirect URI is the Supabase callback, `https://<project-ref>.supabase.co/auth/v1/callback`. Ask for the `openid`, `email` and `profile` scopes only.
+2. In Supabase → Authentication → Providers → Google, turn the provider on and paste that client's ID and secret directly. Never put them in chat, Git or a settings file.
+3. In Supabase → Authentication → URL Configuration → Redirect URLs, add `https://<host>/vendor/auth/callback` for each host.
+4. Check that the environment has `TURNSTILE_PROVIDER=cloudflare` with both keys. A hosted shop refuses to start with `VENDOR_GOOGLE_SIGN_IN=on` otherwise.
+5. Set `VENDOR_GOOGLE_SIGN_IN=on` in that environment's settings file, check the file with `serverEnv()`, push it with the env push script (a plain setting, not a secret) and redeploy.
+6. Test with an address the founder controls: a Google sign-up while applications are open, a Google sign-in, and a refused Google sign-in on a password seller ("Sign in with your e-mail and password.").
+
+Rules to keep in mind (DR-162):
+
+- **No account linking.** A password seller is refused on Google, and a Google seller is never offered a password.
+- **Do not switch `VENDOR_GOOGLE_SIGN_IN` off while Google sellers exist** unless staff have converted those sellers first: Google is their only way in, so switching it off locks them out. There is no conversion tool yet. To count Google sellers, run `SELECT count(*) FROM commerce.seller_memberships WHERE signup_method = 'GOOGLE';` read-only.
+- **Leftover Supabase users.** A Google sign-in or sign-up that is refused or abandoned can leave a Supabase Auth user with no seller membership. Such a user can do nothing in BeautyBOX, and the app never deletes provider users on its own. To clean up, list the users in the Supabase dashboard, and remove one by hand only after checking read-only that no `staff_members` or `seller_memberships` row has that auth user ID or e-mail.
+
+#### Turnstile on the live shop (17 December 2026)
+
+At the founder's request, the founder's existing Cloudflare Turnstile widget "beautyboxmarket.com (Spin)" (mode managed, clearance `no_clearance`) was connected to the live shop:
+
+- `TURNSTILE_PROVIDER=cloudflare`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` were added to the founder's `.env.staging.local` (which holds the live settings until the split) and to Vercel Production, through stdin with no value printed. Production was redeployed on `cb20706`. Both hosts serve `cb20706`, the `/sell` CSP allows `challenges.cloudflare.com`, and its script carries the widget's site key. `serverEnv()` loads the file.
+- Wrangler 4.175.0 was installed globally (outside the project) and signed in with the founder's approval. A read-only check found that the stored site key and secret both match the widget, compared without printing.
+- With the founder's approval, the widget's domains were set to `beautyboxmarket.com` only; `localhost` and `127.0.0.1` were removed. Mode and clearance did not change. Local and test shops use the simulated check.
+- The server checks that a token's hostname equals the hostname of `APP_ORIGIN`, and that its action is `vendor_signup` for seller sign-up or `vendor_google` for Google sign-in.
+- **Not run:** a real token round trip. Seller sign-up is closed (`vendorSignupEnabled` off) and Google sign-in is off, so no live form asks for a token. Run one with an address the founder controls when applications open.
+- `.env.prod.local` does not exist yet. Copy the three lines into it at the split. Never write the key values into any document.
 
 ### Vercel settings
 

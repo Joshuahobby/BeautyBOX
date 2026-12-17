@@ -120,9 +120,11 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 16 December 2026
+## Where Phase 1 stands — 17 December 2026
 
 **Missing pages — live 17 December 2026.** The BeautyBOX 404 page ([PR #100](https://github.com/Joshuahobby/BeautyBOX/pull/100)) has links home and to the catalogue and an optional sparkle effect that stays off with reduced motion. Missing products and help topics now answer HTTP 404 instead of 200, including without JavaScript (DR-159, [PR #101](https://github.com/Joshuahobby/BeautyBOX/pull/101)). Both merged on 17 December 2026; `beautyboxmarket.com` and `staging.beautyboxmarket.com` serve `18e9a80`, and the live checks found no problems ([live evidence](TEST-EVIDENCE.md#404-pages-on-the-live-shop--17-december-2026); local checks for [the page](TEST-EVIDENCE.md#beautybox-404-page--16-december-2026) and [the 404 status](TEST-EVIDENCE.md#missing-products-and-help-topics-answer-404--17-december-2026)). Vercel preview deployments cannot render the app because every environment variable is set for Production only; previews wait for the isolated `STAGING` database (DR-153).
+
+**Phase 2 Marketplace — Milestone 2b, seller app, push and Google sign-in (17 December 2026).** Complete locally on branch `t3/phase2-m2b`, which includes `origin/main` at `cb20706`. Not pushed, no PR yet, and its migration is not applied to any hosted database. M2b adds the installable seller app under `/vendor` with its own service worker, offline screen and caches, kept apart from the shopper app (DR-160); the five-tab seller shell; seller alerts with their own tables and the `vendorPushEnabled` switch, off (DR-161); seller Google sign-in, inert until the founder adds keys and sets `VENDOR_GOOGLE_SIGN_IN=on`, with no account linking (DR-162); and autosave on `/sell`, bound to the account the screen was opened for (DR-163). Contract CC-51 (version 1.2.15) and additive migration `20261216100000_phase2_m2b_vendor_push`. Every switch stays off, so shoppers and sellers see nothing new except the seller shell for signed-in sellers. On 17 December 2026 the live build `cb20706` matched its own baseline against the M2b schema (DR-037): integration 552 passed and 8 skipped, checkout 7 of 7, shopper app 14 of 15 with only the known Windows-only [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96). The branch's own full checks are in the [evidence](TEST-EVIDENCE.md#phase-2-milestone-2b-seller-app-push-google-sign-in-and-autosave--17-december-2026). The same day the founder's Cloudflare Turnstile widget was connected to the live shop, limited to `beautyboxmarket.com` ([record](DEPLOYMENT.md#turnstile-on-the-live-shop-17-december-2026)).
 
 **Phase 2 Marketplace — Milestone 2a, order slices (16 December 2026).** [PR #99](https://github.com/Joshuahobby/BeautyBOX/pull/99) merged after all three checks passed on `fd68b30`. Both shop hosts served `04e7f70` at 19:07 UTC. Every new order revision records the first-party seller’s share and follows the order through payment, preparation, handover, delivery and cancellation. Older builds can keep taking orders. Four future job types wait for their handlers (DR-155 to DR-158). No new shopper or staff controls were enabled. The [hosted migration](TEST-EVIDENCE.md#phase-2-milestone-2a-hosted-migration--16-december-2026) preceded the merge. See the [compatibility checks](TEST-EVIDENCE.md#phase-2-milestone-2a-order-slices-and-forward-job-types--16-december-2026) and [deployment checks](TEST-EVIDENCE.md#phase-2-milestone-2a-deployment--16-december-2026).
 
@@ -176,6 +178,7 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 | Area | Evidence and status |
 | --- | --- |
+| Phase 2 Marketplace (M2b) | 🟡 Complete locally on 17 December 2026 on `t3/phase2-m2b` (includes `main` at `cb20706`). CC-51, DR-160 to DR-163, migration `20261216100000_phase2_m2b_vendor_push` not applied anywhere hosted. Every switch off; Google inert without keys. Needs a PR, CI, the hosted migration before merge and physical phone checks before seller alerts are turned on. |
 | Phase 2 Marketplace (M2a) | ✅ Deployed on 16 December 2026. Both shop hosts served `04e7f70` after PR #99 merged. The hosted plan showed 21 migrations applied and none pending. Marketplace sales remain off. |
 | Phase 2 Marketplace (M1) | 🟡 Merged by [PR #98](https://github.com/Joshuahobby/BeautyBOX/pull/98) on 16 December 2026 (`52be72f`), which the live shop serves; both marketplace switches off. Its migration was applied to the hosted database before the merge. Gate `P2-G1` is open: hosted services, legal sign-off and physical phones. |
 | Shop and staff | Shop officially open for public sales since 10 December 2026 (DR-105). Storefront on `https://beautyboxmarket.com` at revision `09db521` (verified on both shop hosts on 10 December 2026); Staff → Orders updates merged in PRs #73, #75, #77 and #78. Earlier storefront fixes: PR #50 (`eae2d08`), PR #51 (`0a4a297`), PR #60 (`142c3f3`) and PR #61 (`efcb9a6`). No access wall since 7 December 2026 (DR-098). Shopping-flow review merged in PR #40 (`1e2edaf`); staff dashboard rebuild merged in PR #37 (`cf71a97`) and refined in PR #60 (`142c3f3`); delivery picker and settings-driven promise merged in PR #38 (`dcb0e68`); Staff → Orders queue (DR-096) merged in PR #44 (`c112bce`); Staff → Catalog improvements (DR-097, CC-33) merged in PR #46 (`09061b5`); Staff → Offers overhaul (DR-101, CC-36) merged in PR #66 (`56fe04e`). Staff → Bundles improvements merged in PR #68 (`51ad5fb`, DR-103, CC-38). Physical-device and screen-reader checks remain open. |
@@ -190,12 +193,30 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 ### Next actions and post-launch obligations
 
+**Where Phase 2 / M2b stands, 17 December 2026.**
+
+| Blocker | Owner |
+| --- | --- |
+| The hosted migration `20261216100000_phase2_m2b_vendor_push` must be applied before M2b merges; it needs the founder's authorization | Founder (authorization), operator (apply) |
+| Seller alerts stay off until a physical Android phone and a physical iPhone receive one from the installed `/vendor` app | Founder and engineering |
+| Google sign-in stays off until the founder creates the Google OAuth client and the Supabase Google provider in each Supabase project | Founder |
+| The M1 blockers below still apply: the Seller Agreement text, and isolated staging with its services | Founder |
+
+Next actions, in this order:
+
+1. **Engineering.** Push `t3/phase2-m2b`, open a draft PR into `main` and wait for the three checks.
+2. **Operator, with the founder's authorization.** Confirm the live build with `X-Beautybox-Revision` (`cb20706` on 17 December 2026; if it has changed, repeat the DR-037 check for the new build). Then run the [M2b runbook](DEPLOYMENT.md#phase-2-milestone-2b-seller-app-push-and-google-sign-in-17-december-2026): the read-only plan must list only `20261216100000_phase2_m2b_vendor_push`, then `--apply --confirm PRODUCTION`, the post-apply checks and the re-run plan (22 applied, 0 pending).
+3. **Founder.** Merge the PR with a merge commit once CI passes, then confirm `X-Beautybox-Revision` on both hosts, `/vendor/sw.js` with `Service-Worker-Allowed: /vendor`, and `GET /api/v1/vendor/app` answering `pushKey: null`.
+4. **Founder and engineering.** Install `/vendor` on a physical Android phone and a physical iPhone, check the shell, the offline screen and 200% zoom, then decide whether to turn `vendorPushEnabled` on and test a real alert.
+5. **Founder.** When ready for Google, follow the [Google set-up steps](DEPLOYMENT.md#seller-google-sign-in-set-up-founder). Do not switch `VENDOR_GOOGLE_SIGN_IN` off again while Google sellers exist.
+6. **Engineering.** Start M2c (seller catalogue, offers, bundles and moderation) on a branch from the merged `main`. Its decisions start at DR-164 and its contract change is CC-52.
+
 **Phase 2 order slices (M2a), 16 December 2026.** Blockers are unchanged (below). Next actions, in this order:
 
 1. **Engineering. Done.** All three checks passed on `fd68b30` for PR #99.
 2. **Operator. Done on 16 December 2026.** The live shop answered `52be72f` before the apply, and `20261216000000_phase2_m2a_vendor_orders` was applied to the hosted database with the [M2a runbook](DEPLOYMENT.md#phase-2-milestone-2a-order-slices-16-december-2026). The read-only plan, the post-apply checks and the re-run plan (21 applied, 0 pending) all passed.
 3. **Done on 16 December 2026.** PR #99 merged with a merge commit. Both hosts returned `X-Beautybox-Revision` matching `04e7f70`.
-4. **Engineering. Started.** Build the M2b seller app on `t3/phase2-m2b` from `04e7f70`. Keep seller applications, seller alerts and marketplace sales off.
+4. **Engineering. Done locally on 17 December 2026.** The M2b seller app was built on `t3/phase2-m2b` from `04e7f70`, then merged with `main` at `cb20706`. Seller applications, seller alerts and marketplace sales stay off. See "Where Phase 2 / M2b stands" above.
 
 **Phase 2 vendor onboarding (M1), 16 December 2026.**
 
