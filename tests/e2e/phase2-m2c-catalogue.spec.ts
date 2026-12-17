@@ -1,0 +1,162 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
+import pg from "pg";
+import sharp from "sharp";
+import { test, expect, type Page } from "./fixtures";
+import { axeViolations, expectNoHorizontalScroll } from "./helpers";
+
+// Phase 2 M2c Task 3: the seller's "60-second" product composer and product pages, on a phone.
+// A synthetic approved seller on the local TEST database only, signed in through the TEST-only
+// vendor cookie; photos are generated here with sharp. Every test runs at 360 and 320 px wide.
+
+const env = parseEnv(readFileSync(".env.test", "utf8"));
+async function sql(query: string, values: string[]) {
+  const url = new URL(env.MIGRATION_DATABASE_URL!);
+  if (env.APP_ENV !== "test" || url.pathname !== "/beautybox_test" || !["localhost", "127.0.0.1"].includes(url.hostname))
+    throw new Error("Local TEST only");
+  const client = new pg.Client({ connectionString: url.href });
+  await client.connect();
+  try { await client.query(query, values); } finally { await client.end(); }
+}
+
+test.beforeEach(async ({ context }) => {
+  const user = randomUUID();
+  const shop = randomUUID();
+  await sql(`INSERT INTO commerce.sellers (id,name,is_active,type,status,slug,commission_bps_override)
+    VALUES ($1,'Synthetic catalogue',true,'THIRD_PARTY','APPROVED',$2,1000)`, [shop, "catalogue-" + shop.slice(0,8)]);
+  await sql(`INSERT INTO commerce.seller_memberships (seller_id,auth_user_id,email,display_name)
+    VALUES ($1,$2,$3,'Synthetic seller')`, [shop,user,user+"@example.test"]);
+  await sql(`INSERT INTO commerce.dispatch_locations (seller_id,label,address_text,lat,lng,parcel_rules,is_active,approval_state,data_origin)
+    VALUES ($1,'Test','Synthetic',-1.94,30.06,'{}',true,'APPROVED','SYNTHETIC_DEMO')`, [shop]);
+  await context.addCookies([{ name: "bb_test_vendor", value: user + ":aal1", url: env.APP_ORIGIN!, httpOnly: true, sameSite: "Lax" }]);
+});
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true });
+const field = (page: Page, name: string) => page.getByLabel(name, { exact: true }).filter({ visible: true });
+const text = (page: Page, value: string) => page.getByText(value, { exact: true }).filter({ visible: true });
+const photos = (page: Page) => page.getByRole("img", { name: /^Photo \d/ }).filter({ visible: true });
+
+async function choose(page: Page, count: number) {
+  const files = await Promise.all(Array.from({length: count}, async (_,i) => ({
+    name: `synthetic-${i}.png`, mimeType: "image/png",
+    buffer: await sharp({create:{width:1800,height:900,channels:3,background:{r:255,g:100+i*20,b:160}}}).png().toBuffer(),
+  })));
+  const chooser = page.waitForEvent("filechooser");
+  await button(page, "Choose from phone").click();
+  const input = await chooser;
+  // Never a forced camera: the gallery and WhatsApp downloads stay reachable (spec 3.2).
+  expect(await input.element().getAttribute("capture")).toBeNull();
+  expect(await input.element().getAttribute("accept")).toBe("image/*");
+  await input.setFiles(files);
+}
+
+async function submit(page: Page) {
+  await field(page, "Product name").fill("Synthetic balm");
+  await field(page, "Category").selectOption({index:1});
+  await field(page, "Brand").fill("Synthetic");
+  await field(page, "Description").fill("Test balm");
+  await field(page, "Price (RWF)").fill("15000");
+  await field(page, "Quantity in stock").fill("3");
+  await button(page, "Submit").click();
+  await expect(page).toHaveURL("/vendor/products");
+  await expect(text(page, "Waiting for review")).toBeVisible();
+}
+
+async function audit(page: Page) {
+  await expectNoHorizontalScroll(page);
+  await expect(page.locator("body").filter({visible:true})).not.toContainText(/\b(?:slug|SKU|bps|VendorOrder)\b|→/i);
+  const issues = (await axeViolations(page)).filter(v => v.impact === "serious" || v.impact === "critical");
+  expect(issues.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
+}
+
+for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
+  test.describe(`${viewport.width}px`, () => {
+    test.use({viewport});
+
+    test("lists a product with five photos in one pass", async ({page}) => {
+      await page.goto("/vendor/products");
+      await page.getByRole("link",{name:"Add a product"}).filter({visible:true}).click();
+      await expect(page).toHaveURL("/vendor/products/new");
+      // Each photo goes through its three upload steps before the next one starts.
+      const steps: string[] = [];
+      page.on("request", request => {
+        const step = new URL(request.url()).pathname.match(/\/vendor\/media\/(?:[^/]+\/)?(upload-intents|content|finalize)$/);
+        if (step) steps.push(step[1]!);
+      });
+      await choose(page, 5);
+      await expect(page.getByRole("status").filter({visible:true,hasText:/^Photo \d uploaded$/})).toHaveCount(5);
+      expect(steps).toEqual(Array(5).fill(["upload-intents","content","finalize"]).flat());
+      await expect(photos(page)).toHaveCount(5);
+      const cover = await photos(page).last().getAttribute("src");
+      await button(page,"Set as cover").last().click();
+      await expect(photos(page).first()).toHaveAttribute("src",cover!);
+      await audit(page);
+      await submit(page);
+      await text(page,"Synthetic balm").click();
+      await expect(page).toHaveURL(/\/vendor\/products\/[a-f0-9-]{36}$/);
+      await expect(photos(page).first()).toHaveAttribute("src",new RegExp(cover!.split("/").pop()!.replaceAll(".", "\\.")));
+      await expect(photos(page)).toHaveCount(5);
+      await expect(text(page,"Product code (automatic)")).toBeVisible();
+    });
+
+    test("restores the composer after a reload", async ({page}) => {
+      await page.goto("/vendor/products/new");
+      await field(page,"Product name").fill("Synthetic colour");
+      await choose(page,1);
+      await expect(photos(page)).toHaveCount(1);
+      await button(page,"Add shades or sizes").click();
+      const saved = page.waitForResponse(r => r.url().includes("/api/v1/vendor/products/drafts") && r.request().method() === "PUT"
+        && (r.request().postData() ?? "").includes("Pearl") && r.ok());
+      await field(page,"Shade 1").fill("Pearl");
+      await saved;
+      await expect(text(page,"Saved")).toBeVisible();
+      // From the server draft alone.
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await expect(field(page,"Shade 1")).toHaveValue("Pearl");
+      await expect(photos(page)).toHaveCount(1);
+      // Typed a moment before the reload: the copy on this phone, or the save sent as the page closed.
+      await field(page,"Brand").fill("Quick edit");
+      await page.reload();
+      await expect(field(page,"Brand")).toHaveValue("Quick edit");
+      await expect(field(page,"Product name")).toHaveValue("Synthetic colour");
+      await expect(field(page,"Shade 1")).toHaveValue("Pearl");
+    });
+
+    test("shows the net earnings line in RWF", async ({page}) => {
+      await page.goto("/vendor/products/new");
+      await field(page,"Price (RWF)").fill("15000");
+      await expect(text(page,"You keep RWF 13,500 after 10% BeautyBOX fee")).toBeVisible();
+    });
+
+    test("warns before a text edit on an approved product", async ({page}) => {
+      await page.goto("/vendor/products/new");
+      await choose(page,1);
+      await expect(photos(page)).toHaveCount(1);
+      await submit(page);
+      await text(page,"Synthetic balm").click();
+      await expect(page).toHaveURL(/\/vendor\/products\/[a-f0-9-]{36}$/);
+      await sql("UPDATE commerce.products SET moderation_state='APPROVED',publish_state='PUBLISHED',published_at=now() WHERE id=$1",[page.url().split("/").pop()!]);
+      await page.reload();
+      await expect(text(page,"Approved")).toBeVisible();
+      // Shown before anything is typed (the founder's review wait, MODERATION_TYPICAL_WAIT).
+      await expect(text(page,"Changing the name, description, brand or category sends this product back for review. Review usually takes place within 1 working day.")).toBeVisible();
+      await audit(page);
+      await field(page,"Product name").fill("Updated balm");
+      await button(page,"Save changes").click();
+      await expect(text(page,"Waiting for review")).toBeVisible();
+      await expect(text(page,"Updated balm")).toBeVisible();
+    });
+
+    test("no horizontal overflow and no banned words", async ({page}) => {
+      await page.goto("/vendor/products");
+      await audit(page);
+      await page.goto("/vendor/products/new");
+      await expect(button(page,"Take photo")).toBeVisible();
+      await button(page,"Add shades or sizes").click();
+      await expect(field(page,"Shade 1")).toBeVisible();
+      await audit(page);
+    });
+  });
+}

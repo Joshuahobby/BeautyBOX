@@ -1,0 +1,252 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Money } from "@/components/ui/Money";
+import { Notice } from "@/components/ui/Notice";
+import { TextAreaField, TextField } from "@/components/ui/TextField";
+import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
+import { keepAmount, TEXT_LIMITS, wholeNumber } from "@/lib/vendor-product-form";
+import { percentFromBasisPoints, PRODUCT_COPY } from "./labels";
+import { ProductStatePill } from "./ProductStatePill";
+import type { Category } from "./ProductComposer";
+import styles from "./Vendor.module.css";
+
+// A submitted product (spec 7.1). Price edits stay live. A change to the name, description, brand or
+// category of an approved product sends it back for review: the notice says so before anything is
+// typed, and the server decides (updateVendorProduct).
+
+export type EditableProduct = {
+  id: string;
+  slug: string;
+  title: string;
+  brand: string;
+  description: string;
+  categoryId: string;
+  optionLabel: string | null;
+  version: number;
+  moderationState: string;
+  moderationNote: string | null;
+  publishState: string;
+  media: { id: string; url: string }[];
+  variants: { id: string; name: string; sku: string; priceRwf: number; stock: number; reserved: number; committed: number }[];
+};
+
+type Text = { title: string; brand: string; description: string; categoryId: string };
+type Errors = Partial<Record<keyof Text | string, string>>;
+
+const textOf = (product: EditableProduct): Text => ({
+  title: product.title, brand: product.brand, description: product.description, categoryId: product.categoryId,
+});
+const pricesOf = (product: EditableProduct) => Object.fromEntries(product.variants.map((variant) => [variant.id, String(variant.priceRwf)]));
+
+export function ProductEditForm({
+  sellerId,
+  product,
+  categories,
+  commissionBps,
+  reReviewNotice,
+}: {
+  sellerId: string;
+  product: EditableProduct;
+  categories: Category[];
+  commissionBps: number;
+  reReviewNotice: string;
+}) {
+  const [saved, setSaved] = useState({ version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product) });
+  const [text, setText] = useState<Text>(saved.text);
+  const [prices, setPrices] = useState<Record<string, string>>(saved.prices);
+  const [errors, setErrors] = useState<Errors>({});
+  const [result, setResult] = useState<{ tone: "success" | "danger" | "info"; title: string; body?: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const locked = product.publishState === "ARCHIVED" || saved.moderationState === "SUSPENDED";
+  const single = product.variants.length === 1 && !product.optionLabel;
+  const set = (key: keyof Text, value: string) => setText((current) => ({ ...current, [key]: value }));
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving || locked) return;
+    const found: Errors = {};
+    if (!text.title.trim()) found.title = "Enter the product name.";
+    if (!text.categoryId) found.categoryId = "Choose a category.";
+    if (!text.brand.trim()) found.brand = "Enter the brand.";
+    if (!text.description.trim()) found.description = "Describe the product.";
+    for (const variant of product.variants) {
+      const value = wholeNumber(prices[variant.id] ?? "");
+      if (!value) found[variant.id] = "Enter the price in whole Rwandan francs, for example 15000.";
+    }
+    setErrors(found);
+    if (Object.keys(found).length) {
+      setResult({ tone: "danger", title: "Check the details marked below, then save again." });
+      return;
+    }
+    const changedText = Object.fromEntries(
+      (Object.keys(text) as (keyof Text)[]).flatMap((key) => {
+        const value = key === "categoryId" ? text[key] : text[key].trim();
+        return value !== saved.text[key] ? [[key, value]] : [];
+      }),
+    );
+    const changedPrices = product.variants.flatMap((variant) =>
+      prices[variant.id] !== saved.prices[variant.id] && wholeNumber(prices[variant.id]!) !== wholeNumber(saved.prices[variant.id]!)
+        ? [{ id: variant.id, priceRwf: wholeNumber(prices[variant.id]!)! }]
+        : [],
+    );
+    if (!Object.keys(changedText).length && !changedPrices.length) {
+      setResult({ tone: "info", title: "Nothing has changed yet." });
+      return;
+    }
+    setSaving(true);
+    setResult(null);
+    try {
+      const outcome = await api<{ moderationState: string; reReview: boolean }>(`/vendor/products/${product.id}`, {
+        method: "PATCH",
+        idempotencyKey: newIdempotencyKey(),
+        body: {
+          expectedSellerId: sellerId,
+          expectedVersion: saved.version,
+          ...changedText,
+          ...(changedPrices.length ? { variants: changedPrices } : {}),
+        },
+      });
+      const nextText = { ...saved.text, ...changedText } as Text;
+      const nextPrices = { ...saved.prices, ...Object.fromEntries(changedPrices.map((item) => [item.id, String(item.priceRwf)])) };
+      setSaved({ version: saved.version + 1, moderationState: outcome.moderationState, text: nextText, prices: nextPrices });
+      setText(nextText);
+      setPrices(nextPrices);
+      setResult(
+        outcome.reReview
+          ? { tone: "info", title: "Changes saved and sent for review", body: "Shoppers see this product again once BeautyBOX approves it." }
+          : { tone: "success", title: "Changes saved" },
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.fieldErrors.length) {
+        setErrors(Object.fromEntries(error.fieldErrors.map((item) => [item.field, item.message])));
+      }
+      setResult({
+        tone: "danger",
+        title: isDefiniteRejection(error) ? error.message : "We could not confirm that your changes were saved. Reload the page to check before trying again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className={`${styles.stack} ${styles.composer}`} onSubmit={save} noValidate aria-labelledby="product-title">
+      <div className={styles.docHead}>
+        <h1 id="product-title" className="page-title">{saved.text.title}</h1>
+        <ProductStatePill state={saved.moderationState} />
+      </div>
+      {saved.moderationState === "APPROVED" && !locked ? (
+        <Notice tone="warning" title="Before you change the details">
+          <p>{reReviewNotice}</p>
+        </Notice>
+      ) : null}
+      {saved.moderationState === "REJECTED" && product.moderationNote ? (
+        <Notice tone="danger" title="BeautyBOX asked for changes">
+          <p>{product.moderationNote}</p>
+        </Notice>
+      ) : null}
+      {locked ? (
+        <Notice tone="warning" title="This product cannot be changed">
+          <p>Contact BeautyBOX support to ask about it.</p>
+        </Notice>
+      ) : null}
+      {result ? (
+        <Notice tone={result.tone} role={result.tone === "danger" ? "alert" : "status"} title={result.title}>
+          {result.body ? <p>{result.body}</p> : null}
+        </Notice>
+      ) : null}
+
+      <section className={styles.fieldset} aria-labelledby="product-photos">
+        <h2 id="product-photos" className="section-title">Photos</h2>
+        <ol className={styles.photoList}>
+          {product.media.map((photo, index) => (
+            <li key={photo.id} className={styles.photoCard}>
+              <div className={styles.photoHead}>
+                <img className={styles.photoThumb} src={photo.url} alt={`Photo ${index + 1} of ${product.media.length}`} width={72} height={72} />
+                {index === 0 ? <span className={styles.badgeOk}>Cover</span> : null}
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className={styles.lead}>To change the photos, contact BeautyBOX support.</p>
+      </section>
+
+      <fieldset className={styles.saveLock} disabled={locked || saving}>
+        <div className={styles.stack}>
+          <section className={styles.fieldset} aria-labelledby="product-details">
+            <h2 id="product-details" className="section-title">Details</h2>
+            <TextField id="title" label="Product name" maxLength={TEXT_LIMITS.title} value={text.title} onChange={(e) => set("title", e.target.value)} error={errors.title} />
+            <div className={styles.field}>
+              <label htmlFor="categoryId" className="label-text u-w-500">Category</label>
+              <select
+                id="categoryId"
+                className={styles.select}
+                value={text.categoryId}
+                onChange={(e) => set("categoryId", e.target.value)}
+                aria-invalid={errors.categoryId ? true : undefined}
+                aria-describedby={errors.categoryId ? "categoryId-error" : undefined}
+              >
+                <option value="">Choose a category</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.title}
+                  </option>
+                ))}
+              </select>
+              {errors.categoryId ? <p id="categoryId-error" className="label-text u-danger">{errors.categoryId}</p> : null}
+            </div>
+            <TextField id="brand" label="Brand" maxLength={TEXT_LIMITS.brand} value={text.brand} onChange={(e) => set("brand", e.target.value)} error={errors.brand} />
+            <TextAreaField id="description" label="Description" rows={4} maxLength={TEXT_LIMITS.description} value={text.description}
+              onChange={(e) => set("description", e.target.value)} error={errors.description} />
+          </section>
+
+          <section className={styles.fieldset} aria-labelledby="product-price">
+            <h2 id="product-price" className="section-title">Price and stock</h2>
+            <ul className={styles.optionList}>
+              {product.variants.map((variant) => {
+                const amount = keepAmount(prices[variant.id] ?? "", commissionBps);
+                const held = variant.reserved + variant.committed;
+                return (
+                  <li key={variant.id} className={styles.docCard}>
+                    {single ? null : <p className={styles.subheading}>{variant.name}</p>}
+                    <div className={styles.field}>
+                      <TextField id={`price-${variant.id}`} label={single ? "Price (RWF)" : `${variant.name} price (RWF)`} inputMode="numeric" autoComplete="off"
+                        value={prices[variant.id] ?? ""} onChange={(e) => setPrices((current) => ({ ...current, [variant.id]: e.target.value }))} error={errors[variant.id]} />
+                      <p className={`label-text ${styles.keepLine}`} aria-live="polite">
+                        {amount === null ? PRODUCT_COPY.keepHint : <>You keep <Money amount={amount} /> after {percentFromBasisPoints(commissionBps)} BeautyBOX fee</>}
+                      </p>
+                    </div>
+                    <dl className={styles.facts}>
+                      <div>
+                        <dt>Quantity in stock</dt>
+                        <dd className="tabular">{PRODUCT_COPY.inStock(variant.stock)}{held > 0 ? `, ${held} reserved for active orders` : ""}</dd>
+                      </div>
+                      <div><dt>{PRODUCT_COPY.productCode}</dt><dd>{variant.sku}</dd></div>
+                    </dl>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className={styles.fieldset} aria-labelledby="product-link">
+            <h2 id="product-link" className="section-title">Link</h2>
+            <dl className={styles.facts}>
+              <div><dt>{PRODUCT_COPY.shopLink}</dt><dd className={styles.linkPreview}>beautyboxmarket.com/products/{product.slug}</dd></div>
+            </dl>
+          </section>
+
+          {locked ? null : (
+            <div className={styles.actions}>
+              <Button type="submit" busy={saving} busyLabel="Saving">
+                Save changes
+              </Button>
+            </div>
+          )}
+        </div>
+      </fieldset>
+    </form>
+  );
+}

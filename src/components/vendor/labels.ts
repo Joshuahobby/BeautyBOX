@@ -23,6 +23,7 @@ export const VENDOR_EMPTY: Record<"orders" | "products" | "money", { title: stri
 
 export const VENDOR_SHELL_COPY = {
   backToShop: "Back to shop",
+  backToProducts: "Back to products",
   documents: "Documents",
   shopSettings: "Shop settings",
   signedInAs: (email: string) => `Signed in as ${email}`,
@@ -121,6 +122,42 @@ export const MISSING_STEP: Record<string, 1 | 2 | 3 | 4> = {
 export const missingLabel = (key: string) => MISSING_LABEL[key] ?? "A required detail";
 
 export const percentFromBasisPoints = (bps: number) => `${Number((bps / 100).toFixed(2))}%`;
+
+// ---- Seller products (Phase 2 M2c). Wording for the founder to adjust here. ----
+
+/** Where a seller's product is in BeautyBOX review. Always shown with an icon (ProductStatePill). */
+export const MODERATION_LABEL: Record<string, string> = {
+  NOT_REQUIRED: "Review not needed",
+  PENDING_REVIEW: "Waiting for review",
+  APPROVED: "Approved",
+  REJECTED: "Changes needed",
+  SUSPENDED: "Paused by BeautyBOX",
+};
+
+export const MODERATION_TONE: Record<string, "ok" | "warn" | "danger" | "plain"> = {
+  NOT_REQUIRED: "plain",
+  PENDING_REVIEW: "warn",
+  APPROVED: "ok",
+  REJECTED: "danger",
+  SUSPENDED: "danger",
+};
+
+export const PRODUCT_COPY = {
+  add: "Add a product",
+  newTitle: "Add a product",
+  /** The founder-owned review wait (MODERATION_TYPICAL_WAIT) completes these sentences. */
+  reviewLead: (wait: string) => `BeautyBOX reviews each new product before shoppers can see it. Review usually takes place ${wait}.`,
+  reReviewNotice: (wait: string) =>
+    `Changing the name, description, brand or category sends this product back for review. Review usually takes place ${wait}.`,
+  needsApproval: "Your shop needs approval before you can add products.",
+  keepHint: "Enter a price to see what you keep.",
+  shopLink: "Shop web link",
+  productCode: "Product code (automatic)",
+  madeOnSubmit: "Made for you when you submit.",
+  olderProducts: "Show older products",
+  newestProducts: "Back to the newest products",
+  inStock: (count: number) => `${count.toLocaleString("en-US")} in stock`,
+};
 
 export const KIGALI_SECTORS = [
   "Bumbogo", "Gahanga", "Gatenga", "Gatsata", "Gikomero", "Gikondo", "Gisozi", "Gitega", "Jabana", "Jali",

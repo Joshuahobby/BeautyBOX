@@ -243,6 +243,29 @@ export async function getVendorProduct(ctx: VendorContext, productId: string): P
   return view(product);
 }
 
+/** The categories a seller may choose, in shop order. The same rule as submission (requireCategory). */
+export async function listVendorCategories(): Promise<{ id: string; title: string }[]> {
+  return db().category.findMany({
+    where: { isPublished: true }, orderBy: [{ sortOrder: "asc" }, { title: "asc" }], select: { id: true, title: true },
+  });
+}
+
+/**
+ * Previews of the composer's finished photos, in the order given, for the draft restored on a new
+ * page. Only this shop's own finalized product photos are returned; any other id is left out.
+ */
+export async function vendorPhotoPreviews(ctx: VendorContext, uploadIds: string[]): Promise<{ uploadId: string; url: string }[]> {
+  if (!uploadIds.length) return [];
+  const uploads = await db().mediaUpload.findMany({
+    where: { id: { in: uploadIds }, sellerId: ctx.sellerId, state: "FINALIZED", purpose: "PRODUCT_PHOTO" },
+    select: { id: true, storageKey: true },
+  });
+  return uploadIds.flatMap((uploadId) => {
+    const upload = uploads.find((u) => u.id === uploadId);
+    return upload?.storageKey ? [{ uploadId, url: staffMediaUrl(upload.storageKey) }] : [];
+  });
+}
+
 export async function vendorCommissionBps(ctx: VendorContext) {
   const seller = await db().seller.findUniqueOrThrow({ where: { id: ctx.sellerId }, select: { commissionBpsOverride: true } });
   return seller.commissionBpsOverride ?? (await currentSettings()).defaultCommissionBps;

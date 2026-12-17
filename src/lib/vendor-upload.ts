@@ -7,14 +7,14 @@ import { api, ApiError } from "@/lib/api-client";
 
 export type KycDocType = "RDB_CERTIFICATE" | "TIN_CERTIFICATE" | "NATIONAL_ID" | "PASSPORT";
 
-async function putBytes(uploadUrl: string, file: File, expectedSellerId: string): Promise<void> {
+async function putBytes(uploadUrl: string, file: File, expectedSellerId: string, signal?: AbortSignal): Promise<void> {
   const url = new URL(uploadUrl, window.location.origin);
   const ours = url.origin === window.location.origin;
   if (ours) url.searchParams.set("expectedSellerId", expectedSellerId);
   else {
     // A signed storage URL belongs to the seller who created the intent. Recheck the
     // session immediately before sending bytes, without altering the provider's signature.
-    await api("/vendor/onboarding?expectedSellerId=" + encodeURIComponent(expectedSellerId));
+    await api("/vendor/onboarding?expectedSellerId=" + encodeURIComponent(expectedSellerId), { signal });
   }
   let response: Response;
   try {
@@ -23,8 +23,10 @@ async function putBytes(uploadUrl: string, file: File, expectedSellerId: string)
       body: file,
       headers: { "Content-Type": file.type },
       credentials: "same-origin",
+      signal,
     });
-  } catch {
+  } catch (error) {
+    if ((error as Error).name === "AbortError") throw error;
     throw new ApiError(0, "NETWORK", "The file could not be uploaded. Check your connection and try again.");
   }
   if (!response.ok) {
@@ -62,4 +64,29 @@ export async function uploadShopLogo(file: File, alt: string, expectedSellerId: 
     { method: "POST", body: { alt } },
   );
   return { uploadId: done.uploadId, rejectReason: done.state === "FINALIZED" ? null : (done.rejectReason ?? "This picture was not accepted.") };
+}
+
+export type ProductPhotoUploadResult = { uploadId: string; url: string | null; rejectReason: string | null };
+
+/**
+ * One product photo, the same three steps as the logo. The server keeps a private WebP copy of at
+ * most 1200 pixels; the seller and BeautyBOX staff can preview it until it is approved. Cancelling
+ * stops the steps that have not started; a photo that was already kept is simply not used.
+ */
+export async function uploadProductPhoto(file: File, expectedSellerId: string, signal?: AbortSignal): Promise<ProductPhotoUploadResult> {
+  const seller = encodeURIComponent(expectedSellerId);
+  const intent = await api<{ uploadId: string; uploadUrl: string }>("/vendor/media/upload-intents", {
+    method: "POST",
+    body: { expectedSellerId, purpose: "PRODUCT_PHOTO", mimeType: file.type, sizeBytes: file.size },
+    signal,
+  });
+  await putBytes(intent.uploadUrl, file, expectedSellerId, signal);
+  // The seller's product name is used as the photo's description when the product is submitted.
+  const done = await api<{ uploadId: string; url?: string | null; state: "FINALIZED" | "REJECTED"; rejectReason: string | null }>(
+    `/vendor/media/${intent.uploadId}/finalize?expectedSellerId=${seller}`,
+    { method: "POST", body: { alt: "" }, signal },
+  );
+  return done.state === "FINALIZED"
+    ? { uploadId: done.uploadId, url: done.url ?? null, rejectReason: null }
+    : { uploadId: done.uploadId, url: null, rejectReason: done.rejectReason ?? "This photo was not accepted." };
 }
