@@ -36,6 +36,19 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true }).filter({ visible: true });
 const text = (page: Page, value: string) => page.getByText(value, { exact: true }).filter({ visible: true });
 const photos = (page: Page) => page.getByRole("img", { name: /^Photo \d/ }).filter({ visible: true });
+const uploaded = (page: Page) => page.getByRole("status").filter({ visible: true, hasText: /^Uploaded$/ });
+const photoGroup = (page: Page, name: string) => page.getByRole("group", { name, exact: true }).filter({ visible: true });
+/** The photo list's one announcement: what the last reorder or removal did. */
+const announcement = (page: Page) => page.locator("#photo-announcement").filter({ visible: true });
+/** Where focus is: the photo group it is in (or the button's name), never the page body. */
+const focused = (page: Page) => page.evaluate(() => {
+  const active = document.activeElement;
+  return {
+    body: !active || active === document.body,
+    group: active?.closest("[role=group]")?.getAttribute("aria-label") ?? null,
+    name: active?.textContent?.trim() ?? "",
+  };
+});
 
 async function choose(page: Page, count: number) {
   const files = await Promise.all(Array.from({length: count}, async (_,i) => ({
@@ -85,7 +98,7 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
         if (step) steps.push(step[1]!);
       });
       await choose(page, 5);
-      await expect(page.getByRole("status").filter({visible:true,hasText:/^Photo \d uploaded$/})).toHaveCount(5);
+      await expect(uploaded(page)).toHaveCount(5);
       expect(steps).toEqual(Array(5).fill(["upload-intents","content","finalize"]).flat());
       await expect(photos(page)).toHaveCount(5);
       const cover = await photos(page).last().getAttribute("src");
@@ -98,6 +111,47 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await expect(photos(page).first()).toHaveAttribute("src",new RegExp(cover!.split("/").pop()!.replaceAll(".", "\\.")));
       await expect(photos(page)).toHaveCount(5);
       await expect(text(page,"Product code (automatic)")).toBeVisible();
+    });
+
+    test("keeps focus with the photo and announces once after reordering or removing", async ({page}) => {
+      await page.goto("/vendor/products/new");
+      await choose(page, 3);
+      await expect(uploaded(page)).toHaveCount(3);
+      const third = await photos(page).nth(2).getAttribute("src");
+
+      // Set as cover: the photo's own Set as cover and Move left buttons are gone, so its group has focus.
+      await photoGroup(page, "Photo 3").getByRole("button", { name: "Set as cover", exact: true }).click();
+      await expect(photos(page).first()).toHaveAttribute("src", third!);
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 1" });
+      await expect(announcement(page)).toHaveText("This photo is now the cover, photo 1 of 3.");
+      // Only the one announcement speaks: no photo's own status changed because it moved.
+      await expect(uploaded(page)).toHaveCount(3);
+      await expect(page.getByRole("status").filter({ visible: true, hasText: /cover|position/ })).toHaveCount(1);
+
+      // Move right into the last slot: its Move right button is gone, so focus stays on the photo's group.
+      const second = await photos(page).nth(1).getAttribute("src");
+      await photoGroup(page, "Photo 2").getByRole("button", { name: "Move right", exact: true }).click();
+      await expect(photos(page).last()).toHaveAttribute("src", second!);
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 3" });
+      await expect(announcement(page)).toHaveText("Photo moved to position 3 of 3.");
+      await expect(page.getByRole("status").filter({ visible: true, hasText: /cover|position/ })).toHaveCount(1);
+
+      // Move left keeps focus on the same button while the photo has one.
+      await photoGroup(page, "Photo 3").getByRole("button", { name: "Move left", exact: true }).click();
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 2", name: "Move left" });
+      await expect(announcement(page)).toHaveText("Photo moved to position 2 of 3.");
+
+      // Remove: focus moves to the photo now in its place, and to "Choose from phone" when none is left.
+      await photoGroup(page, "Photo 1").getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(photos(page)).toHaveCount(2);
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 1" });
+      await expect(announcement(page)).toHaveText("Photo removed. 2 of 5 photos.");
+      await photoGroup(page, "Photo 2").getByRole("button", { name: "Remove", exact: true }).click();
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, group: "Photo 1" });
+      await photoGroup(page, "Photo 1").getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(photos(page)).toHaveCount(0);
+      await expect.poll(() => focused(page)).toMatchObject({ body: false, name: "Choose from phone" });
+      await expect(announcement(page)).toHaveText("Photo removed. 0 of 5 photos.");
     });
 
     test("restores the composer after a reload", async ({page}) => {

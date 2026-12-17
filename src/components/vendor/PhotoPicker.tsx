@@ -7,12 +7,15 @@ import { ApiError } from "@/lib/api-client";
 import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
 import { MAX_PRODUCT_PHOTOS, PRODUCT_PHOTO_MAX_EDGE } from "@/lib/vendor-product-form";
 import { uploadProductPhoto } from "@/lib/vendor-upload";
+import { PHOTO_COPY } from "./labels";
 import styles from "./Vendor.module.css";
 
 // The composer's photos (spec 3.2 and 7.1). Each photo is scaled down and uploaded on its own, one
 // after another, and becomes part of the draft as soon as it is kept, so a phone that drops the
-// page loses at most the photo in progress. Every photo says where it is (role="status") and can be
-// cancelled or tried again; single-tap buttons reorder them (WCAG 2.5.7, no dragging needed).
+// page loses at most the photo in progress. Every photo says how its upload is going (role="status")
+// and can be cancelled or tried again; single-tap buttons reorder them (WCAG 2.5.7, no dragging
+// needed). After a reorder or a removal, focus stays with the photo (or moves to its neighbour) and
+// one announcement says what happened.
 
 export type PhotoState = "waiting" | "preparing" | "uploading" | "done" | "failed";
 export type PhotoItem = { key: string; state: PhotoState; uploadId?: string; url?: string; error?: string };
@@ -22,20 +25,25 @@ export const keptPhotoIds = (photos: readonly PhotoItem[]) => photos.flatMap((ph
 
 const FAILED = "This photo could not be uploaded. Check your connection and try again.";
 
-function statusText(photo: PhotoItem, position: number): string {
+/** Without the position: a status that changed only because the photo moved would be read out again. */
+function statusText(photo: PhotoItem): string {
   switch (photo.state) {
     case "waiting":
-      return `Photo ${position} is waiting to upload`;
+      return PHOTO_COPY.waiting;
     case "preparing":
-      return `Preparing photo ${position}`;
+      return PHOTO_COPY.preparing;
     case "uploading":
-      return `Uploading photo ${position}`;
+      return PHOTO_COPY.uploading;
     case "done":
-      return `Photo ${position} uploaded`;
+      return PHOTO_COPY.uploaded;
     case "failed":
-      return `Photo ${position} not uploaded. ${photo.error ?? FAILED}`;
+      return PHOTO_COPY.failed(photo.error ?? FAILED);
   }
 }
+
+type PhotoAction = "left" | "right" | "cover";
+/** Where focus goes once the list has re-rendered: a photo (its action button if it still has one) or the gallery button. */
+type FocusTarget = { key: string | null; action?: PhotoAction };
 
 function move<T>(list: readonly T[], from: number, to: number): T[] {
   const next = [...list];
@@ -62,8 +70,43 @@ export function PhotoPicker({
   const files = useRef(new Map<string, File>());
   const controllers = useRef(new Map<string, AbortController>());
   const busy = useRef(false);
-  const [notice, setNotice] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const focusTarget = useRef<FocusTarget | null>(null);
+  // The one live announcement for the photo list: what a reorder, removal or a too-large choice did.
+  const [announcement, setAnnouncement] = useState("");
   const room = MAX_PRODUCT_PHOTOS - photos.length;
+
+  useEffect(() => {
+    const target = focusTarget.current;
+    if (!target || !root.current) return;
+    focusTarget.current = null;
+    if (target.key === null) {
+      root.current.querySelector<HTMLElement>('[data-photo-action="gallery"]')?.focus();
+      return;
+    }
+    const group = root.current.querySelector<HTMLElement>(`[data-photo-key="${target.key}"]`);
+    const button = target.action ? group?.querySelector<HTMLButtonElement>(`[data-photo-action="${target.action}"]`) : null;
+    (button && !button.disabled ? button : group)?.focus();
+  }, [photos]);
+
+  function reorder(index: number, to: number, action: PhotoAction) {
+    const photo = photos[index];
+    if (!photo || to < 0 || to >= photos.length) return;
+    focusTarget.current = { key: photo.key, action };
+    setPhotos((current) => move(current, index, to));
+    setAnnouncement(action === "cover" ? PHOTO_COPY.cover(photos.length) : PHOTO_COPY.moved(to + 1, photos.length));
+  }
+
+  /** Remove or Cancel: focus moves to the photo now in its place, or the one before, or "Choose from phone". */
+  function take(index: number, cancelled: boolean) {
+    const photo = photos[index];
+    if (!photo) return;
+    const neighbour = photos[index + 1] ?? photos[index - 1];
+    focusTarget.current = { key: neighbour?.key ?? null };
+    drop(photo.key);
+    const left = photos.length - 1;
+    setAnnouncement(cancelled ? PHOTO_COPY.cancelled(left, MAX_PRODUCT_PHOTOS) : PHOTO_COPY.removed(left, MAX_PRODUCT_PHOTOS));
+  }
 
   const update = (key: string, change: Partial<PhotoItem>) =>
     setPhotos((current) => current.map((photo) => (photo.key === key ? { ...photo, ...change } : photo)));
@@ -127,7 +170,7 @@ export function PhotoPicker({
     const chosen = Array.from(list ?? []);
     if (!chosen.length) return;
     const accepted = chosen.slice(0, Math.max(0, room));
-    setNotice(chosen.length > accepted.length ? `You can add up to ${MAX_PRODUCT_PHOTOS} photos. ${chosen.length - accepted.length} not added.` : "");
+    setAnnouncement(chosen.length > accepted.length ? PHOTO_COPY.tooMany(MAX_PRODUCT_PHOTOS, chosen.length - accepted.length) : "");
     const items = accepted.map((file): PhotoItem => {
       const key = crypto.randomUUID();
       files.current.set(key, file);
@@ -137,7 +180,7 @@ export function PhotoPicker({
   }
 
   return (
-    <div className={styles.stack}>
+    <div className={styles.stack} ref={root}>
       <p className={styles.lead}>
         Add up to {MAX_PRODUCT_PHOTOS} photos. The first photo is the cover. Include one clear photo of the label showing the ingredients, expiry date and batch number.
       </p>
@@ -145,7 +188,7 @@ export function PhotoPicker({
         <Button variant="secondary" onClick={() => camera.current?.click()} disabled={disabled || room <= 0}>
           <Camera size={18} aria-hidden="true" /> Take photo
         </Button>
-        <Button variant="secondary" onClick={() => gallery.current?.click()} disabled={disabled || room <= 0}>
+        <Button variant="secondary" onClick={() => gallery.current?.click()} disabled={disabled || room <= 0} data-photo-action="gallery">
           <Images size={18} aria-hidden="true" /> Choose from phone
         </Button>
       </div>
@@ -177,11 +220,9 @@ export function PhotoPicker({
       <p className={`label-text ${styles.progressText}`}>
         {photos.length} of {MAX_PRODUCT_PHOTOS} photos
       </p>
-      {notice ? (
-        <p className="label-text" role="status">
-          {notice}
-        </p>
-      ) : null}
+      <p className="label-text" role="status" id="photo-announcement">
+        {announcement}
+      </p>
       {error ? (
         <p id="product-photos-error" className="label-text u-danger">
           {error}
@@ -205,13 +246,13 @@ export function PhotoPicker({
                   <div className={styles.photoText}>
                     {index === 0 ? <span className={styles.badgeOk}>Cover</span> : null}
                     <p role="status" className={`label-text ${photo.state === "failed" ? "u-danger" : ""}`}>
-                      {statusText(photo, position)}
+                      {statusText(photo)}
                     </p>
                   </div>
                 </div>
-                <div className={styles.photoActions} role="group" aria-label={`Photo ${position}`}>
+                <div className={styles.photoActions} role="group" aria-label={`Photo ${position}`} tabIndex={-1} data-photo-key={photo.key}>
                   {working ? (
-                    <Button variant="secondary" onClick={() => drop(photo.key)}>
+                    <Button variant="secondary" onClick={() => take(index, true)}>
                       Cancel
                     </Button>
                   ) : null}
@@ -221,22 +262,22 @@ export function PhotoPicker({
                     </Button>
                   ) : null}
                   {index > 0 ? (
-                    <Button variant="secondary" onClick={() => setPhotos((current) => move(current, index, index - 1))} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => reorder(index, index - 1, "left")} disabled={disabled} data-photo-action="left">
                       <ArrowLeft size={16} aria-hidden="true" /> Move left
                     </Button>
                   ) : null}
                   {index < photos.length - 1 ? (
-                    <Button variant="secondary" onClick={() => setPhotos((current) => move(current, index, index + 1))} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => reorder(index, index + 1, "right")} disabled={disabled} data-photo-action="right">
                       Move right <ArrowRight size={16} aria-hidden="true" />
                     </Button>
                   ) : null}
                   {index > 0 && photo.state === "done" ? (
-                    <Button variant="secondary" onClick={() => setPhotos((current) => move(current, index, 0))} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => reorder(index, 0, "cover")} disabled={disabled} data-photo-action="cover">
                       Set as cover
                     </Button>
                   ) : null}
                   {!working ? (
-                    <Button variant="secondary" onClick={() => drop(photo.key)} disabled={disabled}>
+                    <Button variant="secondary" onClick={() => take(index, false)} disabled={disabled}>
                       Remove
                     </Button>
                   ) : null}

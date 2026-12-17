@@ -159,6 +159,24 @@ export const PRODUCT_COPY = {
   inStock: (count: number) => `${count.toLocaleString("en-US")} in stock`,
 };
 
+/**
+ * The composer's photos. Each photo's own status says only how its upload is going, never its
+ * position, so reordering does not make every status speak again. What a reorder or a removal did
+ * is said once, in the photo list's single announcement.
+ */
+export const PHOTO_COPY = {
+  waiting: "Waiting to upload",
+  preparing: "Preparing the photo",
+  uploading: "Uploading",
+  uploaded: "Uploaded",
+  failed: (reason: string) => `Not uploaded. ${reason}`,
+  moved: (position: number, total: number) => `Photo moved to position ${position} of ${total}.`,
+  cover: (total: number) => `This photo is now the cover, photo 1 of ${total}.`,
+  removed: (left: number, max: number) => `Photo removed. ${left} of ${max} photos.`,
+  cancelled: (left: number, max: number) => `Upload cancelled. ${left} of ${max} photos.`,
+  tooMany: (max: number, skipped: number) => `You can add up to ${max} photos. ${skipped} not added.`,
+};
+
 export const KIGALI_SECTORS = [
   "Bumbogo", "Gahanga", "Gatenga", "Gatsata", "Gikomero", "Gikondo", "Gisozi", "Gitega", "Jabana", "Jali",
   "Kacyiru", "Kagarama", "Kanombe", "Kanyinya", "Kicukiro", "Kigali", "Kigarama", "Kimihurura", "Kimironko",
