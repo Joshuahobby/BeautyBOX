@@ -1,5 +1,22 @@
 # Test evidence
 
+## Phase 2 Milestone 2b final fixes on 17 December 2026
+
+The preceding Task 8 record for `911dd9f` reports a matching generated contract, 13 passing contract tests and 1,060 passing unit tests. The following results are fresh runs for the final fixes on `t3/phase2-m2b`.
+
+The commands ran in order on Windows with Node 22.23.1, local PostgreSQL, synthetic accounts and simulated providers. The integration run finished before Playwright started. Next telemetry was disabled and npm ran offline. The final source commit was `f006c8d12efa47e7087b7313a94726219d803a20`. Only the evidence entry follows it in Git.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` | 0 | Design tokens, generated contract, image hashes, types and lint passed. All 1,073 unit tests passed in 83 files. |
+| `npm run build` | 0 | Production build completed. |
+| `npm run test:integration` | 0 | 657 passed, 8 skipped, 0 failed in 528.70 seconds. The two skipped files require opt-in access to Supabase Storage and the pawaPay sandbox. |
+| `npm run test:e2e` | 1 | Chromium ran 251 cases in 18.6 minutes. 237 passed, 13 skipped and only the known Windows [#96](https://github.com/Joshuahobby/BeautyBOX/issues/96) failed. All 16 onboarding cases and all seller app and shell cases passed. |
+
+The test at `tests/e2e/shopper-pwa.spec.ts:717` timed out after 30 seconds at line 735. The controller URL remained `http://localhost:3100/shop-worker.js` without `?candidate`. The default browser config skips 12 cases requiring a distance-band server and one requiring a synthetic invalid signer. Those separate configs were outside this run. The integration run emitted a PostgreSQL client deprecation warning about concurrent queries on one client.
+
+No hosted services were contacted. No GitHub fetch or CI run, deployment, hosted migration, real-provider exchange, real notification delivery or physical device check was attempted under the local-only scope. The controller will add the PR head and CI run after opening the PR. P2-G2 stays pending. Verify the split, single host, first Google application with a new synthetic address, callback query handling, closed public password registration and physical-phone alert delivery and sign-out before activation.
+
 ## Phase 2 Milestone 2b: seller app, push, Google sign-in and autosave — 17 December 2026
 
 Source: `e6379d5` on `t3/phase2-m2b`. The branch was cut from `04e7f70` on 16 December 2026, and on 17 December 2026 `origin/main` at `cb20706` (the 404 pages, PRs #100 to #102) was merged in with a merge commit (`9525213`). It is 0 commits behind `origin/main`. The runs below used `e6379d5` plus the uncommitted documentation changes in the commit that adds this entry. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against PostgreSQL at `127.0.0.1:55346`, with synthetic data and simulated providers. Nothing was pushed or deployed, and no hosted database, Vercel setting or live provider was read or written by these runs.
