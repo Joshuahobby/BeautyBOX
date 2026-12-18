@@ -1924,7 +1924,7 @@ schemas.StaffVendorDetail.required.push("kycHolderName", "holderNameMismatch");
 schemas.StaffVendorDetail.properties.kycHolderName = {
   ...holderName,
   description:
-    "CC-50: the name on the seller's ID or certificate, as they typed it. M2c Task 9 (N4): null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role.",
+    "CC-50: the name on the seller's ID or certificate, as they typed it. CC-52: null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role.",
 };
 schemas.StaffVendorDetail.properties.holderNameMismatch = {
   type: "boolean",
@@ -2218,6 +2218,687 @@ for (const template of [
 contract.info.version = "1.2.15";
 contract.info.description +=
   "\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.";
+
+// CC-52 (Phase 2 M2c, DR-164 to DR-168): the seller catalogue (products, composer drafts, product
+// photos and stock), seller offers and same-shop bundles with their discount guard rails, and Staff →
+// Moderation. Additive: new paths and schemas, one new error code, one new upload purpose, one new
+// step-up action and optional fields. Every /vendor/products and /vendor/promotions route needs an
+// APPROVED shop (403 FORBIDDEN "Your shop needs approval to add products." otherwise); the shop always
+// comes from the session, so another shop's product, draft, upload, offer or bundle is 404.
+schemas.Error.properties.code.enum.splice(schemas.Error.properties.code.enum.indexOf("INTERNAL_ERROR"), 0, "PREVIEW_REQUIRED");
+schemas.Error.properties.code.description +=
+  " CC-52 adds PREVIEW_REQUIRED (422: a seller discount above 20% needs previewConfirmed true after the seller has seen the new price; nothing is written).";
+const vendorVersion = { type: "integer", minimum: 1, maximum: 2147483647 };
+const vendorUuid = { type: "string", format: "uuid" };
+const vendorMoney = { type: "integer", minimum: 1, maximum: 9007199254740991 };
+const vendorStock = { type: "integer", minimum: 0, maximum: 2147483647 };
+const vendorOptionLabel = { type: "string", enum: ["Shade", "Size"] };
+const vendorModeration = { type: "string", enum: ["NOT_REQUIRED", "PENDING_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"] };
+const vendorPublish = { type: "string", enum: ["DRAFT", "PUBLISHED", "ARCHIVED"] };
+const vendorPhotoIds = (minItems) => ({
+  type: "array",
+  ...(minItems ? { minItems } : {}),
+  maxItems: 5,
+  uniqueItems: true,
+  items: vendorUuid,
+  description:
+    "Upload ids of this shop's own finalized PRODUCT_PHOTO uploads, cover first. At most 5 (MAX_PRODUCT_PHOTOS). Another shop's upload, an unfinished upload or a photo already attached to another product is refused.",
+});
+const vendorProductText = {
+  title: { type: "string", minLength: 1, maxLength: 180 },
+  brand: { type: "string", minLength: 1, maxLength: 120 },
+  categoryId: { ...vendorUuid, description: "A published category." },
+  description: { type: "string", maxLength: 12000 },
+};
+const vendorStepUpProof = {
+  type: "object",
+  additionalProperties: false,
+  required: ["challengeId", "code"],
+  properties: { challengeId: vendorUuid, code: { type: "string", pattern: "^[0-9]{6}$" } },
+  description:
+    "Needed at 50% or more: a code from POST /vendor/step-up with action VENDOR_STEEP_DISCOUNT, issued for exactly this product or products, percentage and dates. A code for one payload never confirms another (a code for 50% does not confirm 60%).",
+};
+const vendorDiscount = {
+  percentOff: { type: "integer", minimum: 1, maximum: 90 },
+  previewConfirmed: {
+    type: "boolean",
+    description: "Needed as true above 20%, once the seller has seen the before and after price in RWF; otherwise 422 PREVIEW_REQUIRED.",
+  },
+  startsAt: { type: "string", format: "date-time" },
+};
+const vendorOfferFields = {
+  ...vendorDiscount,
+  endsAt: { type: "string", format: "date-time", description: "After startsAt and in the future." },
+  productId: { ...vendorUuid, description: "One of this shop's APPROVED products that is not archived." },
+};
+const vendorBundleFields = {
+  ...vendorDiscount,
+  endsAt: { type: "string", format: "date-time", description: "Optional; left out, the bundle runs until ended." },
+  name: { type: "string", minLength: 1, maxLength: 80 },
+  productIds: {
+    type: "array",
+    minItems: 2,
+    maxItems: 6,
+    uniqueItems: true,
+    items: vendorUuid,
+    description: "Two to six of this shop's own APPROVED products. A bundle never mixes shops (the database refuses it).",
+  },
+};
+const vendorOfferPayload = { type: "object", additionalProperties: false, required: ["percentOff", "startsAt", "endsAt", "productId"], properties: vendorOfferFields };
+const vendorBundlePayload = { type: "object", additionalProperties: false, required: ["percentOff", "startsAt", "name", "productIds"], properties: vendorBundleFields };
+Object.assign(schemas, {
+  VendorProductDraftContent: {
+    type: "object",
+    additionalProperties: false,
+    description: "CC-52: what the composer holds while the seller types. Every field is optional and may be incomplete; only finished photo ids are kept. At most 32 KiB once stored.",
+    properties: {
+      title: { type: "string", maxLength: 180 },
+      brand: { type: "string", maxLength: 120 },
+      description: { type: "string", maxLength: 12000 },
+      categoryId: { anyOf: [vendorUuid, { type: "string", enum: [""] }] },
+      photoUploadIds: vendorPhotoIds(0),
+      priceRwf: { anyOf: [vendorMoney, { type: "null" }] },
+      stock: { anyOf: [vendorStock, { type: "null" }] },
+      optionLabel: vendorOptionLabel,
+      variants: {
+        type: "array",
+        maxItems: 100,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            name: { type: "string", maxLength: 80 },
+            priceRwf: { anyOf: [vendorMoney, { type: "null" }] },
+            stock: { anyOf: [vendorStock, { type: "null" }] },
+          },
+        },
+      },
+    },
+  },
+  VendorProductDraftInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "payload"],
+    properties: {
+      expectedSellerId: structuredClone(vendorExpectedSeller),
+      expectedVersion: {
+        anyOf: [vendorVersion, { type: "null" }],
+        description: "The version of the open draft, or null when there is none yet. Anything else is 409 VERSION_CONFLICT.",
+      },
+      payload: vendorRef("VendorProductDraftContent"),
+    },
+  },
+  VendorProductDraft: {
+    anyOf: [
+      { type: "null" },
+      {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "version", "payload"],
+        properties: { id: vendorUuid, version: vendorVersion, payload: vendorRef("VendorProductDraftContent") },
+      },
+    ],
+    description: "CC-52: the signed-in member's open composer draft, or null.",
+  },
+  VendorProductDraftSaved: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "version"],
+    properties: { id: vendorUuid, version: { ...vendorVersion, description: "Never repeats for this member, even after a draft is submitted." } },
+  },
+  VendorProductSubmitInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["title", "brand", "categoryId", "description", "photoUploadIds"],
+    description:
+      "CC-52: either one price and stock (priceRwf and stock, no optionLabel or variants) or 1 to 100 options (optionLabel and variants with names that differ ignoring case, no top-level priceRwf or stock). draftId and expectedVersion come together or not at all. The shop web link and the product code are made by the server; sellerId, moderationState, trustedAutoPublish, isVendorManaged, supplierId or any other field is 422.",
+    properties: {
+      expectedSellerId: structuredClone(vendorExpectedSeller),
+      draftId: { ...vendorUuid, description: "The open composer draft this submission comes from; it is marked submitted." },
+      expectedVersion: vendorVersion,
+      ...vendorProductText,
+      photoUploadIds: vendorPhotoIds(1),
+      priceRwf: vendorMoney,
+      stock: vendorStock,
+      optionLabel: vendorOptionLabel,
+      variants: {
+        type: "array",
+        minItems: 1,
+        maxItems: 100,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["name", "priceRwf", "stock"],
+          properties: { name: { type: "string", minLength: 1, maxLength: 80 }, priceRwf: vendorMoney, stock: vendorStock },
+        },
+      },
+    },
+  },
+  VendorProductSubmitted: {
+    type: "object",
+    additionalProperties: false,
+    required: ["productId", "moderationState"],
+    properties: {
+      productId: vendorUuid,
+      moderationState: {
+        type: "string",
+        enum: ["PENDING_REVIEW", "APPROVED"],
+        description: "PENDING_REVIEW for staff review; APPROVED when the shop is Trusted (the system approves it, with its own audit row). A replay returns the decision the submission got.",
+      },
+    },
+  },
+  VendorProductUpdateInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion"],
+    description: "CC-52: at least one field besides expectedVersion and expectedSellerId. Fields left out keep their value.",
+    properties: {
+      expectedSellerId: structuredClone(vendorExpectedSeller),
+      expectedVersion: { ...vendorVersion, description: "The product version (VendorProduct.version)." },
+      ...vendorProductText,
+      photoUploadIds: {
+        ...vendorPhotoIds(1),
+        description:
+          "The full new photo list, cover first, 1 to 5 photos. Adding or removing a photo counts as a content change (see the operation); reordering or a new cover does not. A removed photo is withdrawn from the public copy.",
+      },
+      variants: {
+        type: "array",
+        minItems: 1,
+        maxItems: 100,
+        description: "New prices for existing active options. Prices and stock never send a product back for review.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "priceRwf"],
+          properties: { id: vendorUuid, priceRwf: vendorMoney },
+        },
+      },
+    },
+  },
+  VendorProductUpdated: {
+    type: "object",
+    additionalProperties: false,
+    required: ["moderationState", "reReview"],
+    properties: {
+      moderationState: vendorModeration,
+      reReview: { type: "boolean", description: "True when the edit sent the product back to PENDING_REVIEW and out of the shop." },
+    },
+  },
+  VendorProduct: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "slug", "title", "description", "brand", "categoryId", "optionLabel", "version", "moderationState", "moderationNote", "publishState", "media", "variants"],
+    description: "CC-52: one of the signed-in shop's own products.",
+    properties: {
+      id: vendorUuid,
+      slug: { type: "string", description: "The shop web link, made by the server from the title." },
+      title: { type: "string" },
+      description: { type: "string" },
+      brand: { type: "string" },
+      categoryId: vendorUuid,
+      optionLabel: { type: ["string", "null"] },
+      version: vendorVersion,
+      moderationState: vendorModeration,
+      moderationNote: { type: ["string", "null"], description: "The note staff wrote when they sent the product back or paused it." },
+      publishState: vendorPublish,
+      media: {
+        type: "array",
+        description: "The product's current photos, cover first. Removed photos are not listed.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "alt", "reviewState", "uploadId", "url"],
+          properties: {
+            id: vendorUuid,
+            alt: { type: "string" },
+            reviewState: { type: "string", enum: ["PENDING", "APPROVED"] },
+            uploadId: { ...vendorUuid, description: "The PRODUCT_PHOTO upload this photo came from; send it back in photoUploadIds to keep the photo." },
+            url: { type: "string", format: "uri", description: "The app's guarded /media address: the owner's preview works before approval." },
+          },
+        },
+      },
+      variants: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "attributes", "sku", "priceRwf", "version", "stock", "reserved", "committed", "lotVersion"],
+          properties: {
+            id: vendorUuid,
+            attributes: { type: "object", additionalProperties: { type: "string" } },
+            sku: { type: "string", description: "The product code, made by the server." },
+            priceRwf: vendorMoney,
+            version: vendorVersion,
+            stock: { ...vendorStock, description: "On hand in the shop's own vendor-managed lot at its active dispatch location." },
+            reserved: vendorStock,
+            committed: vendorStock,
+            lotVersion: { anyOf: [vendorVersion, { type: "null" }], description: "Send as expectedVersion to the stock route; null before the first stock change." },
+          },
+        },
+      },
+    },
+  },
+  VendorProductPage: {
+    type: "object",
+    additionalProperties: false,
+    required: ["items", "nextCursor", "commissionBps"],
+    properties: {
+      items: { type: "array", maxItems: 20, items: vendorRef("VendorProduct") },
+      nextCursor: { anyOf: [vendorUuid, { type: "null" }] },
+      commissionBps: { type: "integer", minimum: 0, maximum: 10000, description: "The shop's commission in basis points, for the earnings preview." },
+    },
+  },
+  VendorStockChangeInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["variantId", "expectedVersion", "delta"],
+    properties: {
+      expectedSellerId: structuredClone(vendorExpectedSeller),
+      variantId: { ...vendorUuid, description: "An active option of the product in the path." },
+      expectedVersion: { ...vendorVersion, description: "The lot version (VendorProduct.variants[].lotVersion)." },
+      delta: { type: "integer", minimum: -2147483648, maximum: 2147483647, not: { const: 0 }, description: "Units to add (positive) or remove (negative)." },
+    },
+  },
+  VendorStockReceipt: {
+    type: "object",
+    additionalProperties: false,
+    required: ["onHand", "reserved", "available", "version"],
+    properties: {
+      onHand: vendorStock,
+      reserved: { ...vendorStock, description: "Reserved and committed units together: the floor below which stock cannot go." },
+      available: { type: "integer", minimum: 0, maximum: 2147483647 },
+      version: { ...vendorVersion, description: "The new lot version." },
+    },
+  },
+  VendorOfferInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["percentOff", "startsAt", "endsAt", "productId"],
+    properties: { expectedSellerId: structuredClone(vendorExpectedSeller), ...vendorOfferFields, stepUp: vendorStepUpProof },
+  },
+  VendorBundleInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["percentOff", "startsAt", "name", "productIds"],
+    properties: { expectedSellerId: structuredClone(vendorExpectedSeller), ...vendorBundleFields, stepUp: vendorStepUpProof },
+  },
+  VendorOffer: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "productId", "percentOff", "startsAt", "endsAt", "productTitle"],
+    properties: {
+      id: vendorUuid,
+      productId: vendorUuid,
+      percentOff: { type: "integer", minimum: 1, maximum: 90 },
+      startsAt: { type: "string", format: "date-time" },
+      endsAt: { type: "string", format: "date-time" },
+      productTitle: { type: "string" },
+    },
+  },
+  VendorBundle: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "name", "percentOff", "startsAt", "endsAt", "productIds"],
+    properties: {
+      id: vendorUuid,
+      name: { type: "string" },
+      percentOff: { type: "integer", minimum: 1, maximum: 90 },
+      startsAt: { type: "string", format: "date-time" },
+      endsAt: { type: ["string", "null"], format: "date-time" },
+      productIds: { type: "array", items: vendorUuid },
+    },
+  },
+  VendorEndPromotionInput: {
+    type: "object",
+    additionalProperties: false,
+    properties: { expectedSellerId: structuredClone(vendorExpectedSeller) },
+  },
+  VendorPromotionEnded: { type: "object", additionalProperties: false, properties: {} },
+});
+
+// Product photos: a second purpose for the seller media upload routes.
+schemas.VendorMediaIntentInput.properties.purpose.enum.push("PRODUCT_PHOTO");
+schemas.VendorMediaIntentInput.properties.purpose.description =
+  "CC-52 adds PRODUCT_PHOTO: a product photo, only for an APPROVED shop (403 FORBIDDEN \"Your shop needs approval to add products.\").";
+schemas.VendorMediaResult.properties.url = {
+  type: ["string", "null"],
+  format: "uri",
+  description: "CC-52: PRODUCT_PHOTO only. The owner's preview at the app's guarded /media address; null when the photo was rejected.",
+};
+contract.paths["/vendor/media/upload-intents"].post.description +=
+  " CC-52: purpose PRODUCT_PHOTO issues a product photo upload for an APPROVED shop only (403 FORBIDDEN \"Your shop needs approval to add products.\" for a draft, pending or rejected shop). Branding is still allowed during onboarding.";
+contract.paths["/vendor/media/{uploadId}/content"].put.description +=
+  " CC-52: the same route takes a PRODUCT_PHOTO upload's bytes. With hosted storage this route answers 404 for every purpose: the bytes go only to the signed URL.";
+contract.paths["/vendor/media/{uploadId}/finalize"].post.description +=
+  " CC-52: a PRODUCT_PHOTO upload is re-encoded to WebP at most 1200 px on its longest side, stored at products/<uploadId>.webp and returned with url. It stays private (owner and staff only) until staff approve the product it is attached to and the marketplace is open; an anonymous /media request for it is 404.";
+
+// The steep-discount code.
+const stepUpIssue = schemas.VendorStepUpIssueInput;
+stepUpIssue.properties.action.enum.push("VENDOR_STEEP_DISCOUNT");
+stepUpIssue.properties.payload = {
+  oneOf: [vendorOfferPayload, vendorBundlePayload],
+  description:
+    "CC-52: required with action VENDOR_STEEP_DISCOUNT and refused with VENDOR_ONBOARDING_SUBMIT. The exact offer or bundle the code confirms: percentOff 50 or more (422 otherwise), previewConfirmed true (422 PREVIEW_REQUIRED otherwise) and this shop's own APPROVED products (404 for another shop's).",
+};
+contract.paths["/vendor/step-up"].post.description +=
+  " CC-52: action VENDOR_STEEP_DISCOUNT e-mails a code bound to one exact offer or bundle (payload) of an APPROVED shop, for a discount of 50% or more. Issuing it replaces this shop's earlier open steep-discount code. The same one-minute wait and limits apply.";
+
+const productNotes =
+  " Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.";
+contract.paths["/vendor/products"] = {
+  get: vendorOperation({
+    operationId: "listVendorProducts",
+    summary: "CC-52: the signed-in shop's products, newest first, 20 at a time",
+    description: "cursor is the id of the last product of the previous page; an unknown cursor or another shop's product id is 404." + productNotes,
+    parameters: [
+      structuredClone(vendorExpectedSellerQuery),
+      { name: "cursor", in: "query", required: false, schema: vendorUuid },
+    ],
+    response: vendorRef("VendorProductPage"),
+  }),
+  post: vendorOperation({
+    operationId: "submitVendorProduct",
+    summary: "CC-52: submit a new product for review",
+    description:
+      "Versioned against the composer draft when draftId is sent (409 VERSION_CONFLICT) and idempotent. Creates the product as a DRAFT with moderationState PENDING_REVIEW, its options with server-made product codes, its photos (PENDING) and one vendor-managed lot per option at the shop's active dispatch location, with the starting stock recorded as one RECEIPT movement by the seller member (409 ACTION_NOT_ALLOWED when the shop has no active, approved dispatch location). A Trusted shop's product is approved by the system with its own audit row, sends no e-mail, and goes live once its photos are public. Seller-created records are real data (VERIFIED) and reach shoppers only through moderation and, from Milestone 3b, the marketplace." +
+      productNotes,
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorProductSubmitInput"),
+    status: "201",
+    responseDescription: "Submitted",
+    response: vendorRef("VendorProductSubmitted"),
+  }),
+};
+contract.paths["/vendor/products/drafts"] = {
+  get: vendorOperation({
+    operationId: "getVendorProductDraft",
+    summary: "CC-52: the signed-in member's open composer draft",
+    description: "null when there is none. With draftId, that draft only: another member's or a submitted draft is 404." + productNotes,
+    parameters: [
+      structuredClone(vendorExpectedSellerQuery),
+      { name: "draftId", in: "query", required: false, schema: vendorUuid },
+    ],
+    response: vendorRef("VendorProductDraft"),
+  }),
+  put: vendorOperation({
+    operationId: "saveVendorProductDraft",
+    summary: "CC-52: save the composer while the seller types, so a closed tab loses nothing",
+    description:
+      "One open draft per member. Versioned (409 VERSION_CONFLICT); no Idempotency-Key, the version guards replays. A payload over 32 KiB once stored is 422. Photo ids must be this shop's own finished product photos." +
+      productNotes,
+    body: vendorRef("VendorProductDraftInput"),
+    response: vendorRef("VendorProductDraftSaved"),
+  }),
+};
+contract.paths["/vendor/products/{productId}"] = {
+  get: vendorOperation({
+    operationId: "getVendorProduct",
+    summary: "CC-52: one of the signed-in shop's products",
+    description: "A malformed id is 404." + productNotes,
+    parameters: [vendorId("productId"), structuredClone(vendorExpectedSellerQuery)],
+    response: vendorRef("VendorProduct"),
+  }),
+  patch: vendorOperation({
+    operationId: "updateVendorProduct",
+    summary: "CC-52: edit a product's text, photos or prices",
+    description:
+      "Versioned (409 VERSION_CONFLICT) and idempotent. A SUSPENDED or archived product cannot be edited (409 ACTION_NOT_ALLOWED). On an APPROVED product, a change to the title, description, brand or category, or adding or removing a photo, sends it back to PENDING_REVIEW and out of the shop (reReview true); for a Trusted shop the system approves the edit again instead. Price changes and a new photo order or cover keep it live. Any change to a REJECTED product resubmits it for staff review, for a Trusted shop too: once staff send a product back, only staff can approve it again. A PENDING_REVIEW product stays in review." +
+      productNotes,
+    parameters: [vendorId("productId"), ...vendorIdempotency],
+    body: vendorRef("VendorProductUpdateInput"),
+    response: vendorRef("VendorProductUpdated"),
+  }),
+};
+contract.paths["/vendor/products/{productId}/stock"] = {
+  post: vendorOperation({
+    operationId: "changeVendorStock",
+    summary: "CC-52: add or remove stock for one option",
+    description:
+      "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404." +
+      productNotes,
+    parameters: [vendorId("productId"), ...vendorIdempotency],
+    body: vendorRef("VendorStockChangeInput"),
+    response: vendorRef("VendorStockReceipt"),
+  }),
+};
+const promotionNotes =
+  " Discount guard rails are enforced here, not only on the screen: above 20% the request needs previewConfirmed true (422 PREVIEW_REQUIRED); at 50% or more it also needs stepUp with a code issued for this exact payload (422 VALIDATION_ERROR without one, 401 PROOF_REJECTED for a wrong, used or expired code; a retry with the same Idempotency-Key does not spend a second code). Only this shop's APPROVED, unarchived products (another shop's is 404). Idempotent." +
+  productNotes.replace(" product is 404", " product, offer or bundle is 404");
+contract.paths["/vendor/promotions/offers"] = {
+  post: vendorOperation({
+    operationId: "createVendorOffer",
+    summary: "CC-52: start a percentage offer on one of the shop's products",
+    description: "An offer that overlaps another offer on the same product is 422." + promotionNotes,
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorOfferInput"),
+    status: "201",
+    responseDescription: "Created",
+    response: vendorRef("VendorOffer"),
+  }),
+};
+contract.paths["/vendor/promotions/bundles"] = {
+  post: vendorOperation({
+    operationId: "createVendorBundle",
+    summary: "CC-52: start a bundle of two to six of the shop's own products",
+    description: "The bundle and its items carry this shop as seller; the database refuses a bundle that mixes shops." + promotionNotes,
+    parameters: vendorIdempotency,
+    body: vendorRef("VendorBundleInput"),
+    status: "201",
+    responseDescription: "Created",
+    response: vendorRef("VendorBundle"),
+  }),
+};
+for (const [kind, param] of [["offers", "offerId"], ["bundles", "bundleId"]]) {
+  const single = kind === "offers" ? "offer" : "bundle";
+  contract.paths[`/vendor/promotions/${kind}/{${param}}/end`] = {
+    post: vendorOperation({
+      operationId: kind === "offers" ? "endVendorOffer" : "endVendorBundle",
+      summary: `CC-52: end one of the shop's ${single}s now`,
+      description: `Idempotent and audited. ${single === "offer" ? "An" : "A"} ${single} that has already ended is 409 ACTION_NOT_ALLOWED; another shop's is 404.` + productNotes,
+      parameters: [vendorId(param), ...vendorIdempotency],
+      body: vendorRef("VendorEndPromotionInput"),
+      response: vendorRef("VendorPromotionEnded"),
+    }),
+  };
+}
+
+// Staff → Moderation (catalog.moderate: ADMIN and OPERATIONS).
+const moderationQueueState = { type: "string", enum: ["PENDING_REVIEW", "REJECTED", "SUSPENDED"] };
+const moderationCheckId = { type: "string", enum: ["LABEL_PHOTO", "NO_BANNED_INGREDIENTS", "NO_MEDICAL_CLAIMS"] };
+const moderationDecision = { type: "string", enum: ["APPROVE", "REJECT", "SUSPEND"] };
+const moderationTerms = { type: "array", items: { type: "string" }, description: "Words for the reviewer to look at, such as hydroquinone or cure. They never decide anything." };
+Object.assign(schemas, {
+  StaffModerationSummary: {
+    type: "object",
+    additionalProperties: false,
+    required: ["productId", "title", "brand", "sellerId", "shopName", "categoryTitle", "moderationState", "publishState", "submittedAt", "moderatedAt", "photoCount", "coverUrl", "flaggedTerms", "version"],
+    properties: {
+      productId: vendorUuid,
+      title: { type: "string" },
+      brand: { type: "string" },
+      sellerId: vendorUuid,
+      shopName: { type: "string" },
+      categoryTitle: { type: "string" },
+      moderationState: vendorModeration,
+      publishState: vendorPublish,
+      submittedAt: { type: ["string", "null"], format: "date-time" },
+      moderatedAt: { type: ["string", "null"], format: "date-time" },
+      photoCount: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+      coverUrl: { type: ["string", "null"], format: "uri" },
+      flaggedTerms: moderationTerms,
+      version: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+    },
+  },
+  StaffModerationPage: {
+    type: "object",
+    additionalProperties: false,
+    required: ["items", "nextCursor"],
+    properties: {
+      items: { type: "array", maxItems: 50, items: vendorRef("StaffModerationSummary") },
+      nextCursor: { anyOf: [vendorUuid, { type: "null" }] },
+    },
+  },
+  StaffModerationItem: {
+    type: "object",
+    additionalProperties: false,
+    required: ["product", "seller", "photos", "variants", "criteriaText", "checksVersion", "checks", "flaggedTerms", "publicationErrors", "decisions"],
+    properties: {
+      product: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "title", "brand", "description", "slug", "categoryTitle", "optionLabel", "moderationState", "moderationNote", "publishState", "submittedAt", "moderatedAt", "moderatedBy", "lastChecks", "version"],
+        properties: {
+          id: vendorUuid,
+          title: { type: "string" },
+          brand: { type: "string" },
+          description: { type: "string" },
+          slug: { type: "string" },
+          categoryTitle: { type: "string" },
+          optionLabel: { type: ["string", "null"] },
+          moderationState: vendorModeration,
+          moderationNote: { type: ["string", "null"] },
+          publishState: vendorPublish,
+          submittedAt: { type: ["string", "null"], format: "date-time" },
+          moderatedAt: { type: ["string", "null"], format: "date-time" },
+          moderatedBy: { type: ["string", "null"], description: "The reviewer's display name, or \"System (trusted shop)\" for a system approval." },
+          lastChecks: { anyOf: [{ type: "object", additionalProperties: { type: "boolean" } }, { type: "null" }] },
+          version: { type: "integer", minimum: 1, maximum: 9007199254740991, description: "Send as expectedVersion with the decision." },
+        },
+      },
+      seller: {
+        type: "object",
+        additionalProperties: false,
+        required: ["sellerId", "shopName", "slug", "status", "isPaused", "trustedAutoPublish"],
+        properties: {
+          sellerId: vendorUuid,
+          shopName: { type: "string" },
+          slug: { type: ["string", "null"] },
+          status: staffVendorStatus,
+          isPaused: { type: "boolean" },
+          trustedAutoPublish: { type: "boolean" },
+        },
+      },
+      photos: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "url", "alt", "reviewState"],
+          properties: { id: vendorUuid, url: { type: "string", format: "uri" }, alt: { type: "string" }, reviewState: { type: "string", enum: ["PENDING", "APPROVED"] } },
+        },
+      },
+      variants: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "name", "sku", "priceRwf", "available"],
+          properties: {
+            id: vendorUuid,
+            name: { type: "string" },
+            sku: { type: "string" },
+            priceRwf: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+            available: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+          },
+        },
+      },
+      criteriaText: { type: "string", description: "The Rwanda FDA criteria, spec §4.3.C verbatim (founder-owned constant FDA_CRITERIA_TEXT)." },
+      checksVersion: { type: "integer", minimum: 1, description: "MODERATION_CHECKS_VERSION, stored with every decision." },
+      checks: {
+        type: "array",
+        description: "The checks an approval needs for this product's category. The label photo check applies to every category (LABEL_PHOTO_CATEGORY_SLUGS = ALL).",
+        items: { type: "object", additionalProperties: false, required: ["id", "label"], properties: { id: moderationCheckId, label: { type: "string" } } },
+      },
+      flaggedTerms: moderationTerms,
+      publicationErrors: {
+        type: "array",
+        items: { type: "string" },
+        description: "What would still keep the product out of the shop after an approval, such as NO_VERIFIED_STOCK or CATEGORY_UNPUBLISHED.",
+      },
+      decisions: { type: "array", items: moderationDecision, description: "The decisions this product can take now; none for an archived product." },
+    },
+  },
+  StaffModerationDecisionInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["expectedVersion", "decision", "checks"],
+    properties: {
+      expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      decision: moderationDecision,
+      checks: {
+        type: "object",
+        additionalProperties: false,
+        description: "One answer per check on the reviewer's screen; an unknown check is 422. APPROVE needs every required check true (422 with a field error per missing check).",
+        properties: Object.fromEntries(["LABEL_PHOTO", "NO_BANNED_INGREDIENTS", "NO_MEDICAL_CLAIMS"].map((id) => [id, { type: "boolean" }])),
+      },
+      note: {
+        ...staffVendorReason,
+        minLength: 0,
+        description: "Shown to the seller. Required for REJECT and SUSPEND (422 \"Tell the seller why.\"). At most 500 characters; phone numbers, long digit runs, encrypted text or storage paths are 422.",
+      },
+    },
+  },
+});
+const moderationOperation = (spec) => staffVendorOperation(["ADMIN", "OPERATIONS"], spec);
+const moderationNotes =
+  " Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.";
+contract.paths["/staff/moderation"] = {
+  get: moderationOperation({
+    operationId: "listModerationQueue",
+    summary: "CC-52: third-party products in one review state, the one waiting longest first",
+    description: "state defaults to PENDING_REVIEW; limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422." + moderationNotes,
+    parameters: [
+      { name: "state", in: "query", required: false, schema: moderationQueueState },
+      { name: "cursor", in: "query", required: false, schema: vendorUuid },
+      { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50, default: 25 } },
+    ],
+    response: vendorRef("StaffModerationPage"),
+  }),
+};
+contract.paths["/staff/moderation/{productId}"] = {
+  get: moderationOperation({
+    operationId: "getModerationItem",
+    summary: "CC-52: one third-party product for review, with the checks it needs",
+    description: "Photos awaiting review are served to staff through the app's guarded /media address." + moderationNotes,
+    parameters: [vendorId("productId")],
+    response: vendorRef("StaffModerationItem"),
+  }),
+};
+contract.paths["/staff/moderation/{productId}/decision"] = {
+  post: moderationOperation({
+    operationId: "decideModeration",
+    summary: "CC-52: approve, send back or pause a third-party product",
+    description:
+      "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-041); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it." +
+      moderationNotes,
+    parameters: [vendorId("productId"), ...vendorIdempotency],
+    body: vendorRef("StaffModerationDecisionInput"),
+    response: vendorRef("StaffModerationItem"),
+  }),
+};
+
+// Staff catalogue and promotions after M2c: the seller owns a third-party product's prices.
+contract.paths["/staff/offers"].post.description +=
+  " CC-52: a third-party product is 422 \"Only the seller can set this offer.\"; staff offers are for BeautyBOX products only.";
+contract.paths["/staff/offers/{offerId}"].patch.description +=
+  " CC-52: a seller's offer is 404 here; the seller manages it.";
+contract.paths["/staff/bundles"].post.description +=
+  " CC-52: every product must belong to the BeautyBOX shop (422 \"Choose products from the BeautyBOX shop only.\").";
+contract.paths["/staff/bundles/{bundleId}"].patch.description +=
+  " CC-52: every product must belong to the BeautyBOX shop (422 \"Choose products from the BeautyBOX shop only.\").";
+contract.paths["/staff/products/{productId}/publication"].post.description +=
+  " CC-52: a third-party product publishes only after Staff → Moderation approves it (publicationErrors MODERATION_REQUIRED; the database refuses it too).";
+for (const [template, method] of [["/staff/products", "post"], ["/staff/products/{productId}", "put"]]) {
+  const operation = contract.paths[template][method];
+  operation.description = `${operation.description ? `${operation.description} ` : ""}CC-52: a photo uploaded by staff goes only on a BeautyBOX product, and a seller's photo only on that seller's own product (422 otherwise).`;
+}
+schemas.StaffProduct.properties.publicationErrors.description =
+  "CC-52 adds MODERATION_REQUIRED: a third-party product that Staff → Moderation has not approved.";
+schemas.StaffVendorSummary.properties.trustedAutoPublish.description =
+  "CC-52: a Trusted shop's new products, and its edits to approved products, are approved by the system with an audit row and no e-mail. A product staff sent back still needs a staff review. Trusted means automatic publishing only.";
+contract.info.version = "1.2.16";
+contract.info.description +=
+  "\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

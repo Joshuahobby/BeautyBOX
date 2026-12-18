@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeautyBOX Phase 1 application API",
-    "version": "1.2.15",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application."
+    "version": "1.2.16",
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision)."
   },
   "servers": [
     {
@@ -1477,7 +1477,7 @@
       "post": {
         "operationId": "createProductDraft",
         "summary": "Create reviewed-content draft",
-        "description": "",
+        "description": "CC-52: a photo uploaded by staff goes only on a BeautyBOX product, and a seller's photo only on that seller's own product (422 otherwise).",
         "security": [
           {
             "StaffSession": []
@@ -1530,7 +1530,7 @@
       "put": {
         "operationId": "replaceProductDraft",
         "summary": "Replace draft content with version check",
-        "description": "",
+        "description": "CC-52: a photo uploaded by staff goes only on a BeautyBOX product, and a seller's photo only on that seller's own product (422 otherwise).",
         "security": [
           {
             "StaffSession": []
@@ -1654,7 +1654,7 @@
       "post": {
         "operationId": "setProductPublication",
         "summary": "Publish, withdraw to draft or archive a catalog item",
-        "description": "Publication requires reviewed content/media and actual stock at approved origin; synthetic/reference records cannot publish. Archive never deletes order history. CC-33: state DRAFT takes a published product out of the shop without archiving it, and returns an archived product to draft so it can be edited again. Asking for the state the product is already in changes nothing and writes no audit event.",
+        "description": "Publication requires reviewed content/media and actual stock at approved origin; synthetic/reference records cannot publish. Archive never deletes order history. CC-33: state DRAFT takes a published product out of the shop without archiving it, and returns an archived product to draft so it can be edited again. Asking for the state the product is already in changes nothing and writes no audit event. CC-52: a third-party product publishes only after Staff → Moderation approves it (publicationErrors MODERATION_REQUIRED; the database refuses it too).",
         "security": [
           {
             "StaffSession": []
@@ -4588,7 +4588,7 @@
       "post": {
         "operationId": "createOffers",
         "summary": "CC-27: put products on offer for a period",
-        "description": "One offer per product: a percentage off every active variant between startsAt and endsAt. Fails as a whole if a product is archived or already has an offer in that period.",
+        "description": "One offer per product: a percentage off every active variant between startsAt and endsAt. Fails as a whole if a product is archived or already has an offer in that period. CC-52: a third-party product is 422 \"Only the seller can set this offer.\"; staff offers are for BeautyBOX products only.",
         "security": [
           {
             "StaffSession": []
@@ -4702,7 +4702,7 @@
       "patch": {
         "operationId": "updateOffer",
         "summary": "CC-36: edit a scheduled or live offer",
-        "description": "Updates the campaign, percentage off, or start/end window of a scheduled or live offer, recording an audit event with a reason.",
+        "description": "Updates the campaign, percentage off, or start/end window of a scheduled or live offer, recording an audit event with a reason. CC-52: a seller's offer is 404 here; the seller manages it.",
         "security": [
           {
             "StaffSession": []
@@ -4866,7 +4866,7 @@
       "post": {
         "operationId": "createBundle",
         "summary": "CC-28: sell 2 to 6 products together for less",
-        "description": "While live, each complete set in a cart takes percentOff off each product's regular price; a product on a better offer keeps its offer price (savings never stack). Fails if a product is archived, repeated, or if real and demo products are mixed. endsAt null means no end.",
+        "description": "While live, each complete set in a cart takes percentOff off each product's regular price; a product on a better offer keeps its offer price (savings never stack). Fails if a product is archived, repeated, or if real and demo products are mixed. endsAt null means no end. CC-52: every product must belong to the BeautyBOX shop (422 \"Choose products from the BeautyBOX shop only.\").",
         "security": [
           {
             "StaffSession": []
@@ -5250,7 +5250,7 @@
           "ADMIN",
           "OPERATIONS"
         ],
-        "description": "Versioned, audited and idempotent. Edits the name, percentage and schedule of the existing product set. Refuses ended bundles, stale versions, archived products, mixed real/demo membership and expired windows. Paid orders keep their saved prices."
+        "description": "Versioned, audited and idempotent. Edits the name, percentage and schedule of the existing product set. Refuses ended bundles, stale versions, archived products, mixed real/demo membership and expired windows. Paid orders keep their saved prices. CC-52: every product must belong to the BeautyBOX shop (422 \"Choose products from the BeautyBOX shop only.\")."
       }
     },
     "/neza/chat": {
@@ -6627,7 +6627,7 @@
       "post": {
         "operationId": "issueVendorStepUp",
         "summary": "CC-49: e-mail a one-time code that confirms a sensitive action",
-        "description": "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes. CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code.",
+        "description": "The code is sent to the vendor's own address, is bound to this session, the shop and the current draft version, and expires after 10 minutes. It is never returned. It is sent straight after the reply, with the scheduled worker as the retry, so it can take up to a minute to arrive. While e-mail cannot be sent (no provider, or the Customer messages setting off) no code is issued and the answer is 503 PROVIDER_UNAVAILABLE. At most one code per minute and five per 30 minutes. CC-51: a different expectedSellerId returns 409 ACCOUNT_CHANGED before checking, creating or sending a code. CC-52: action VENDOR_STEEP_DISCOUNT e-mails a code bound to one exact offer or bundle (payload) of an APPROVED shop, for a discount of 50% or more. Issuing it replaces this shop's earlier open steep-discount code. The same one-minute wait and limits apply.",
         "security": [
           {
             "VendorSession": []
@@ -6770,7 +6770,7 @@
       "post": {
         "operationId": "createVendorMediaUploadIntent",
         "summary": "CC-49: issue an upload target for a shop logo or banner",
-        "description": "The server chooses the storage location and key. JPEG, PNG and WebP up to 10 MB; never SVG. Branding stays private until a later publication step. CC-51: the optional expectedSellerId in the body refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload.",
+        "description": "The server chooses the storage location and key. JPEG, PNG and WebP up to 10 MB; never SVG. Branding stays private until a later publication step. CC-51: the optional expectedSellerId in the body refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. CC-52: purpose PRODUCT_PHOTO issues a product photo upload for an APPROVED shop only (403 FORBIDDEN \"Your shop needs approval to add products.\" for a draft, pending or rejected shop). Branding is still allowed during onboarding.",
         "security": [
           {
             "VendorSession": []
@@ -6819,7 +6819,7 @@
       "put": {
         "operationId": "uploadVendorMediaContent",
         "summary": "CC-49: upload bytes for a branding intent (local storage target)",
-        "description": "Only the vendor shop that created the intent; another shop's upload is 404. Content-Type and size must match the intent. Hosted storage uses a signed URL instead. CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. Hosted signed upload URLs carry no seller id.",
+        "description": "Only the vendor shop that created the intent; another shop's upload is 404. Content-Type and size must match the intent. Hosted storage uses a signed URL instead. CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. Hosted signed upload URLs carry no seller id. CC-52: the same route takes a PRODUCT_PHOTO upload's bytes. With hosted storage this route answers 404 for every purpose: the bytes go only to the signed URL.",
         "security": [
           {
             "VendorSession": []
@@ -6911,7 +6911,7 @@
       "post": {
         "operationId": "finalizeVendorMedia",
         "summary": "CC-49: validate the uploaded branding image and keep a safe derivative",
-        "description": "Decodes the bytes, checks type and size, strips metadata and stores one WebP derivative. A bad file is answered with state REJECTED and a reason. Calling it again returns the same result. CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. Hosted signed upload URLs carry no seller id.",
+        "description": "Decodes the bytes, checks type and size, strips metadata and stores one WebP derivative. A bad file is answered with state REJECTED and a reason. Calling it again returns the same result. CC-51: the optional expectedSellerId query refuses a screen opened for another account (409 ACCOUNT_CHANGED) before any write or storage upload. Hosted signed upload URLs carry no seller id. CC-52: a PRODUCT_PHOTO upload is re-encoded to WebP at most 1200 px on its longest side, stored at products/<uploadId>.webp and returned with url. It stays private (owner and staff only) until staff approve the product it is attached to and the marketplace is open; an anonymous /media request for it is 404.",
         "security": [
           {
             "VendorSession": []
@@ -7843,6 +7843,772 @@
           }
         }
       }
+    },
+    "/vendor/products": {
+      "get": {
+        "operationId": "listVendorProducts",
+        "summary": "CC-52: the signed-in shop's products, newest first, 20 at a time",
+        "description": "cursor is the id of the last product of the previous page; an unknown cursor or another shop's product id is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "submitVendorProduct",
+        "summary": "CC-52: submit a new product for review",
+        "description": "Versioned against the composer draft when draftId is sent (409 VERSION_CONFLICT) and idempotent. Creates the product as a DRAFT with moderationState PENDING_REVIEW, its options with server-made product codes, its photos (PENDING) and one vendor-managed lot per option at the shop's active dispatch location, with the starting stock recorded as one RECEIPT movement by the seller member (409 ACTION_NOT_ALLOWED when the shop has no active, approved dispatch location). A Trusted shop's product is approved by the system with its own audit row, sends no e-mail, and goes live once its photos are public. Seller-created records are real data (VERIFIED) and reach shoppers only through moderation and, from Milestone 3b, the marketplace. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorProductSubmitInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Submitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductSubmitted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/products/drafts": {
+      "get": {
+        "operationId": "getVendorProductDraft",
+        "summary": "CC-52: the signed-in member's open composer draft",
+        "description": "null when there is none. With draftId, that draft only: another member's or a submitted draft is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          {
+            "name": "draftId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductDraft"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveVendorProductDraft",
+        "summary": "CC-52: save the composer while the seller types, so a closed tab loses nothing",
+        "description": "One open draft per member. Versioned (409 VERSION_CONFLICT); no Idempotency-Key, the version guards replays. A payload over 32 KiB once stored is 422. Photo ids must be this shop's own finished product photos. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorProductDraftInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductDraftSaved"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/products/{productId}": {
+      "get": {
+        "operationId": "getVendorProduct",
+        "summary": "CC-52: one of the signed-in shop's products",
+        "description": "A malformed id is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProduct"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateVendorProduct",
+        "summary": "CC-52: edit a product's text, photos or prices",
+        "description": "Versioned (409 VERSION_CONFLICT) and idempotent. A SUSPENDED or archived product cannot be edited (409 ACTION_NOT_ALLOWED). On an APPROVED product, a change to the title, description, brand or category, or adding or removing a photo, sends it back to PENDING_REVIEW and out of the shop (reReview true); for a Trusted shop the system approves the edit again instead. Price changes and a new photo order or cover keep it live. Any change to a REJECTED product resubmits it for staff review, for a Trusted shop too: once staff send a product back, only staff can approve it again. A PENDING_REVIEW product stays in review. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorProductUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorProductUpdated"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/products/{productId}/stock": {
+      "post": {
+        "operationId": "changeVendorStock",
+        "summary": "CC-52: add or remove stock for one option",
+        "description": "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorStockChangeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorStockReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/promotions/offers": {
+      "post": {
+        "operationId": "createVendorOffer",
+        "summary": "CC-52: start a percentage offer on one of the shop's products",
+        "description": "An offer that overlaps another offer on the same product is 422. Discount guard rails are enforced here, not only on the screen: above 20% the request needs previewConfirmed true (422 PREVIEW_REQUIRED); at 50% or more it also needs stepUp with a code issued for this exact payload (422 VALIDATION_ERROR without one, 401 PROOF_REJECTED for a wrong, used or expired code; a retry with the same Idempotency-Key does not spend a second code). Only this shop's APPROVED, unarchived products (another shop's is 404). Idempotent. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product, offer or bundle is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorOfferInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOffer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/promotions/bundles": {
+      "post": {
+        "operationId": "createVendorBundle",
+        "summary": "CC-52: start a bundle of two to six of the shop's own products",
+        "description": "The bundle and its items carry this shop as seller; the database refuses a bundle that mixes shops. Discount guard rails are enforced here, not only on the screen: above 20% the request needs previewConfirmed true (422 PREVIEW_REQUIRED); at 50% or more it also needs stepUp with a code issued for this exact payload (422 VALIDATION_ERROR without one, 401 PROOF_REJECTED for a wrong, used or expired code; a retry with the same Idempotency-Key does not spend a second code). Only this shop's APPROVED, unarchived products (another shop's is 404). Idempotent. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product, offer or bundle is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorBundleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorBundle"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/promotions/offers/{offerId}/end": {
+      "post": {
+        "operationId": "endVendorOffer",
+        "summary": "CC-52: end one of the shop's offers now",
+        "description": "Idempotent and audited. An offer that has already ended is 409 ACTION_NOT_ALLOWED; another shop's is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorEndPromotionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorPromotionEnded"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/promotions/bundles/{bundleId}/end": {
+      "post": {
+        "operationId": "endVendorBundle",
+        "summary": "CC-52: end one of the shop's bundles now",
+        "description": "Idempotent and audited. A bundle that has already ended is 409 ACTION_NOT_ALLOWED; another shop's is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "bundleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorEndPromotionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorPromotionEnded"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/staff/moderation": {
+      "get": {
+        "operationId": "listModerationQueue",
+        "summary": "CC-52: third-party products in one review state, the one waiting longest first",
+        "description": "state defaults to PENDING_REVIEW; limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PENDING_REVIEW",
+                "REJECTED",
+                "SUSPENDED"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffModerationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/moderation/{productId}": {
+      "get": {
+        "operationId": "getModerationItem",
+        "summary": "CC-52: one third-party product for review, with the checks it needs",
+        "description": "Photos awaiting review are served to staff through the app's guarded /media address. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffModerationItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/moderation/{productId}/decision": {
+      "post": {
+        "operationId": "decideModeration",
+        "summary": "CC-52: approve, send back or pause a third-party product",
+        "description": "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-041); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffModerationDecisionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffModerationItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
     }
   },
   "components": {
@@ -7871,9 +8637,10 @@
               "PUBLICATION_BLOCKED",
               "ACCOUNT_CHANGED",
               "CONFLICT",
+              "PREVIEW_REQUIRED",
               "INTERNAL_ERROR"
             ],
-            "description": "CC-51 adds ACCOUNT_CHANGED (409: the screen was opened for another seller account than the one signed in now; nothing is read or written) and CONFLICT (409: a one-off key, such as a notice dedupe key, was reused with different content)."
+            "description": "CC-51 adds ACCOUNT_CHANGED (409: the screen was opened for another seller account than the one signed in now; nothing is read or written) and CONFLICT (409: a one-off key, such as a notice dedupe key, was reused with different content). CC-52 adds PREVIEW_REQUIRED (422: a seller discount above 20% needs previewConfirmed true after the seller has seen the new price; nothing is written)."
           },
           "message": {
             "type": "string"
@@ -10257,7 +11024,8 @@
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "CC-52 adds MODERATION_REQUIRED: a third-party product that Staff → Moderation has not approved."
           },
           "categoryId": {
             "type": "string",
@@ -13436,13 +14204,100 @@
           "action": {
             "type": "string",
             "enum": [
-              "VENDOR_ONBOARDING_SUBMIT"
+              "VENDOR_ONBOARDING_SUBMIT",
+              "VENDOR_STEEP_DISCOUNT"
             ]
           },
           "expectedSellerId": {
             "type": "string",
             "format": "uuid",
             "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "payload": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "percentOff",
+                  "startsAt",
+                  "endsAt",
+                  "productId"
+                ],
+                "properties": {
+                  "percentOff": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "previewConfirmed": {
+                    "type": "boolean",
+                    "description": "Needed as true above 20%, once the seller has seen the before and after price in RWF; otherwise 422 PREVIEW_REQUIRED."
+                  },
+                  "startsAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "endsAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "After startsAt and in the future."
+                  },
+                  "productId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "One of this shop's APPROVED products that is not archived."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "percentOff",
+                  "startsAt",
+                  "name",
+                  "productIds"
+                ],
+                "properties": {
+                  "percentOff": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 90
+                  },
+                  "previewConfirmed": {
+                    "type": "boolean",
+                    "description": "Needed as true above 20%, once the seller has seen the before and after price in RWF; otherwise 422 PREVIEW_REQUIRED."
+                  },
+                  "startsAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "endsAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "Optional; left out, the bundle runs until ended."
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "productIds": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 6,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "description": "Two to six of this shop's own APPROVED products. A bundle never mixes shops (the database refuses it)."
+                  }
+                }
+              }
+            ],
+            "description": "CC-52: required with action VENDOR_STEEP_DISCOUNT and refused with VENDOR_ONBOARDING_SUBMIT. The exact offer or bundle the code confirms: percentOff 50 or more (422 otherwise), previewConfirmed true (422 PREVIEW_REQUIRED otherwise) and this shop's own APPROVED products (404 for another shop's)."
           }
         }
       },
@@ -13625,8 +14480,10 @@
           "purpose": {
             "type": "string",
             "enum": [
-              "SHOP_BRANDING"
-            ]
+              "SHOP_BRANDING",
+              "PRODUCT_PHOTO"
+            ],
+            "description": "CC-52 adds PRODUCT_PHOTO: a product photo, only for an APPROVED shop (403 FORBIDDEN \"Your shop needs approval to add products.\")."
           },
           "mimeType": {
             "type": "string",
@@ -13727,6 +14584,14 @@
               "string",
               "null"
             ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "CC-52: PRODUCT_PHOTO only. The owner's preview at the app's guarded /media address; null when the photo was rejected."
           }
         }
       },
@@ -13862,7 +14727,7 @@
           },
           "trustedAutoPublish": {
             "type": "boolean",
-            "description": "Products from this shop skip moderation when published."
+            "description": "CC-52: a Trusted shop's new products, and its edits to approved products, are approved by the system with an audit row and no e-mail. A product staff sent back still needs a staff review. Trusted means automatic publishing only."
           },
           "payoutHoldActive": {
             "type": "boolean"
@@ -14102,7 +14967,7 @@
           },
           "trustedAutoPublish": {
             "type": "boolean",
-            "description": "Products from this shop skip moderation when published."
+            "description": "CC-52: a Trusted shop's new products, and its edits to approved products, are approved by the system with an audit row and no e-mail. A product staff sent back still needs a staff review. Trusted means automatic publishing only."
           },
           "payoutHoldActive": {
             "type": "boolean"
@@ -14283,7 +15148,7 @@
               "string",
               "null"
             ],
-            "description": "CC-50: the name on the seller's ID or certificate, as they typed it. M2c Task 9 (N4): null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role."
+            "description": "CC-50: the name on the seller's ID or certificate, as they typed it. CC-52: null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role."
           },
           "holderNameMismatch": {
             "type": "boolean",
@@ -14887,6 +15752,1429 @@
           "attempt": {
             "type": "string",
             "description": "Return this nonce as the attempt query on the fixed callback path. Starting again replaces the previous intent."
+          }
+        }
+      },
+      "VendorProductDraftContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "CC-52: what the composer holds while the seller types. Every field is optional and may be incomplete; only finished photo ids are kept. At most 32 KiB once stored.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "brand": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 12000
+          },
+          "categoryId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ]
+          },
+          "photoUploadIds": {
+            "type": "array",
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Upload ids of this shop's own finalized PRODUCT_PHOTO uploads, cover first. At most 5 (MAX_PRODUCT_PHOTOS). Another shop's upload, an unfinished upload or a photo already attached to another product is refused."
+          },
+          "priceRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stock": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "optionLabel": {
+            "type": "string",
+            "enum": [
+              "Shade",
+              "Size"
+            ]
+          },
+          "variants": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "priceRwf": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "stock": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "VendorProductDraftInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "payload"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "expectedVersion": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of the open draft, or null when there is none yet. Anything else is 409 VERSION_CONFLICT."
+          },
+          "payload": {
+            "$ref": "#/components/schemas/VendorProductDraftContent"
+          }
+        }
+      },
+      "VendorProductDraft": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version",
+              "payload"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "payload": {
+                "$ref": "#/components/schemas/VendorProductDraftContent"
+              }
+            }
+          }
+        ],
+        "description": "CC-52: the signed-in member's open composer draft, or null."
+      },
+      "VendorProductDraftSaved": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Never repeats for this member, even after a draft is submitted."
+          }
+        }
+      },
+      "VendorProductSubmitInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "brand",
+          "categoryId",
+          "description",
+          "photoUploadIds"
+        ],
+        "description": "CC-52: either one price and stock (priceRwf and stock, no optionLabel or variants) or 1 to 100 options (optionLabel and variants with names that differ ignoring case, no top-level priceRwf or stock). draftId and expectedVersion come together or not at all. The shop web link and the product code are made by the server; sellerId, moderationState, trustedAutoPublish, isVendorManaged, supplierId or any other field is 422.",
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "draftId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The open composer draft this submission comes from; it is marked submitted."
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "brand": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A published category."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 12000
+          },
+          "photoUploadIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Upload ids of this shop's own finalized PRODUCT_PHOTO uploads, cover first. At most 5 (MAX_PRODUCT_PHOTOS). Another shop's upload, an unfinished upload or a photo already attached to another product is refused."
+          },
+          "priceRwf": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "stock": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "optionLabel": {
+            "type": "string",
+            "enum": [
+              "Shade",
+              "Size"
+            ]
+          },
+          "variants": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "priceRwf",
+                "stock"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "priceRwf": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "stock": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                }
+              }
+            }
+          }
+        }
+      },
+      "VendorProductSubmitted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "productId",
+          "moderationState"
+        ],
+        "properties": {
+          "productId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "PENDING_REVIEW",
+              "APPROVED"
+            ],
+            "description": "PENDING_REVIEW for staff review; APPROVED when the shop is Trusted (the system approves it, with its own audit row). A replay returns the decision the submission got."
+          }
+        }
+      },
+      "VendorProductUpdateInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion"
+        ],
+        "description": "CC-52: at least one field besides expectedVersion and expectedSellerId. Fields left out keep their value.",
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The product version (VendorProduct.version)."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180
+          },
+          "brand": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A published category."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 12000
+          },
+          "photoUploadIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The full new photo list, cover first, 1 to 5 photos. Adding or removing a photo counts as a content change (see the operation); reordering or a new cover does not. A removed photo is withdrawn from the public copy."
+          },
+          "variants": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "New prices for existing active options. Prices and stock never send a product back for review.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "priceRwf"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "priceRwf": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          }
+        }
+      },
+      "VendorProductUpdated": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "moderationState",
+          "reReview"
+        ],
+        "properties": {
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "NOT_REQUIRED",
+              "PENDING_REVIEW",
+              "APPROVED",
+              "REJECTED",
+              "SUSPENDED"
+            ]
+          },
+          "reReview": {
+            "type": "boolean",
+            "description": "True when the edit sent the product back to PENDING_REVIEW and out of the shop."
+          }
+        }
+      },
+      "VendorProduct": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "description",
+          "brand",
+          "categoryId",
+          "optionLabel",
+          "version",
+          "moderationState",
+          "moderationNote",
+          "publishState",
+          "media",
+          "variants"
+        ],
+        "description": "CC-52: one of the signed-in shop's own products.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slug": {
+            "type": "string",
+            "description": "The shop web link, made by the server from the title."
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "categoryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "optionLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "NOT_REQUIRED",
+              "PENDING_REVIEW",
+              "APPROVED",
+              "REJECTED",
+              "SUSPENDED"
+            ]
+          },
+          "moderationNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The note staff wrote when they sent the product back or paused it."
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED",
+              "ARCHIVED"
+            ]
+          },
+          "media": {
+            "type": "array",
+            "description": "The product's current photos, cover first. Removed photos are not listed.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "alt",
+                "reviewState",
+                "uploadId",
+                "url"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "alt": {
+                  "type": "string"
+                },
+                "reviewState": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "APPROVED"
+                  ]
+                },
+                "uploadId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "The PRODUCT_PHOTO upload this photo came from; send it back in photoUploadIds to keep the photo."
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "description": "The app's guarded /media address: the owner's preview works before approval."
+                }
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "attributes",
+                "sku",
+                "priceRwf",
+                "version",
+                "stock",
+                "reserved",
+                "committed",
+                "lotVersion"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "attributes": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "sku": {
+                  "type": "string",
+                  "description": "The product code, made by the server."
+                },
+                "priceRwf": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "stock": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647,
+                  "description": "On hand in the shop's own vendor-managed lot at its active dispatch location."
+                },
+                "reserved": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "committed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                "lotVersion": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Send as expectedVersion to the stock route; null before the first stock change."
+                }
+              }
+            }
+          }
+        }
+      },
+      "VendorProductPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "nextCursor",
+          "commissionBps"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/VendorProduct"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commissionBps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "The shop's commission in basis points, for the earnings preview."
+          }
+        }
+      },
+      "VendorStockChangeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "variantId",
+          "expectedVersion",
+          "delta"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "variantId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An active option of the product in the path."
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The lot version (VendorProduct.variants[].lotVersion)."
+          },
+          "delta": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647,
+            "not": {
+              "const": 0
+            },
+            "description": "Units to add (positive) or remove (negative)."
+          }
+        }
+      },
+      "VendorStockReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "onHand",
+          "reserved",
+          "available",
+          "version"
+        ],
+        "properties": {
+          "onHand": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "reserved": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Reserved and committed units together: the floor below which stock cannot go."
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The new lot version."
+          }
+        }
+      },
+      "VendorOfferInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "percentOff",
+          "startsAt",
+          "endsAt",
+          "productId"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "percentOff": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "previewConfirmed": {
+            "type": "boolean",
+            "description": "Needed as true above 20%, once the seller has seen the before and after price in RWF; otherwise 422 PREVIEW_REQUIRED."
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "After startsAt and in the future."
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of this shop's APPROVED products that is not archived."
+          },
+          "stepUp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "challengeId",
+              "code"
+            ],
+            "properties": {
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[0-9]{6}$"
+              }
+            },
+            "description": "Needed at 50% or more: a code from POST /vendor/step-up with action VENDOR_STEEP_DISCOUNT, issued for exactly this product or products, percentage and dates. A code for one payload never confirms another (a code for 50% does not confirm 60%)."
+          }
+        }
+      },
+      "VendorBundleInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "percentOff",
+          "startsAt",
+          "name",
+          "productIds"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "percentOff": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "previewConfirmed": {
+            "type": "boolean",
+            "description": "Needed as true above 20%, once the seller has seen the before and after price in RWF; otherwise 422 PREVIEW_REQUIRED."
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optional; left out, the bundle runs until ended."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "productIds": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Two to six of this shop's own APPROVED products. A bundle never mixes shops (the database refuses it)."
+          },
+          "stepUp": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "challengeId",
+              "code"
+            ],
+            "properties": {
+              "challengeId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[0-9]{6}$"
+              }
+            },
+            "description": "Needed at 50% or more: a code from POST /vendor/step-up with action VENDOR_STEEP_DISCOUNT, issued for exactly this product or products, percentage and dates. A code for one payload never confirms another (a code for 50% does not confirm 60%)."
+          }
+        }
+      },
+      "VendorOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "productId",
+          "percentOff",
+          "startsAt",
+          "endsAt",
+          "productTitle"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "productId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "percentOff": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "productTitle": {
+            "type": "string"
+          }
+        }
+      },
+      "VendorBundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "percentOff",
+          "startsAt",
+          "endsAt",
+          "productIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "percentOff": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "productIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "VendorEndPromotionInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          }
+        }
+      },
+      "VendorPromotionEnded": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "StaffModerationSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "productId",
+          "title",
+          "brand",
+          "sellerId",
+          "shopName",
+          "categoryTitle",
+          "moderationState",
+          "publishState",
+          "submittedAt",
+          "moderatedAt",
+          "photoCount",
+          "coverUrl",
+          "flaggedTerms",
+          "version"
+        ],
+        "properties": {
+          "productId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "shopName": {
+            "type": "string"
+          },
+          "categoryTitle": {
+            "type": "string"
+          },
+          "moderationState": {
+            "type": "string",
+            "enum": [
+              "NOT_REQUIRED",
+              "PENDING_REVIEW",
+              "APPROVED",
+              "REJECTED",
+              "SUSPENDED"
+            ]
+          },
+          "publishState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED",
+              "ARCHIVED"
+            ]
+          },
+          "submittedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "moderatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "photoCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "coverUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "flaggedTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Words for the reviewer to look at, such as hydroquinone or cure. They never decide anything."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "StaffModerationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/StaffModerationSummary"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "StaffModerationItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "seller",
+          "photos",
+          "variants",
+          "criteriaText",
+          "checksVersion",
+          "checks",
+          "flaggedTerms",
+          "publicationErrors",
+          "decisions"
+        ],
+        "properties": {
+          "product": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "brand",
+              "description",
+              "slug",
+              "categoryTitle",
+              "optionLabel",
+              "moderationState",
+              "moderationNote",
+              "publishState",
+              "submittedAt",
+              "moderatedAt",
+              "moderatedBy",
+              "lastChecks",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "brand": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "categoryTitle": {
+                "type": "string"
+              },
+              "optionLabel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "moderationState": {
+                "type": "string",
+                "enum": [
+                  "NOT_REQUIRED",
+                  "PENDING_REVIEW",
+                  "APPROVED",
+                  "REJECTED",
+                  "SUSPENDED"
+                ]
+              },
+              "moderationNote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publishState": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "PUBLISHED",
+                  "ARCHIVED"
+                ]
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "moderatedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "moderatedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The reviewer's display name, or \"System (trusted shop)\" for a system approval."
+              },
+              "lastChecks": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "Send as expectedVersion with the decision."
+              }
+            }
+          },
+          "seller": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sellerId",
+              "shopName",
+              "slug",
+              "status",
+              "isPaused",
+              "trustedAutoPublish"
+            ],
+            "properties": {
+              "sellerId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "shopName": {
+                "type": "string"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "PENDING_APPROVAL",
+                  "APPROVED",
+                  "REJECTED",
+                  "SUSPENDED",
+                  "CLOSED"
+                ]
+              },
+              "isPaused": {
+                "type": "boolean"
+              },
+              "trustedAutoPublish": {
+                "type": "boolean"
+              }
+            }
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "url",
+                "alt",
+                "reviewState"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "alt": {
+                  "type": "string"
+                },
+                "reviewState": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "APPROVED"
+                  ]
+                }
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "sku",
+                "priceRwf",
+                "available"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sku": {
+                  "type": "string"
+                },
+                "priceRwf": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "available": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          "criteriaText": {
+            "type": "string",
+            "description": "The Rwanda FDA criteria, spec §4.3.C verbatim (founder-owned constant FDA_CRITERIA_TEXT)."
+          },
+          "checksVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "MODERATION_CHECKS_VERSION, stored with every decision."
+          },
+          "checks": {
+            "type": "array",
+            "description": "The checks an approval needs for this product's category. The label photo check applies to every category (LABEL_PHOTO_CATEGORY_SLUGS = ALL).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "LABEL_PHOTO",
+                    "NO_BANNED_INGREDIENTS",
+                    "NO_MEDICAL_CLAIMS"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "flaggedTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Words for the reviewer to look at, such as hydroquinone or cure. They never decide anything."
+          },
+          "publicationErrors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What would still keep the product out of the shop after an approval, such as NO_VERIFIED_STOCK or CATEGORY_UNPUBLISHED."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "APPROVE",
+                "REJECT",
+                "SUSPEND"
+              ]
+            },
+            "description": "The decisions this product can take now; none for an archived product."
+          }
+        }
+      },
+      "StaffModerationDecisionInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "decision",
+          "checks"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "APPROVE",
+              "REJECT",
+              "SUSPEND"
+            ]
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One answer per check on the reviewer's screen; an unknown check is 422. APPROVE needs every required check true (422 with a field error per missing check).",
+            "properties": {
+              "LABEL_PHOTO": {
+                "type": "boolean"
+              },
+              "NO_BANNED_INGREDIENTS": {
+                "type": "boolean"
+              },
+              "NO_MEDICAL_CLAIMS": {
+                "type": "boolean"
+              }
+            }
+          },
+          "note": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 500,
+            "description": "Shown to the seller. Required for REJECT and SUSPEND (422 \"Tell the seller why.\"). At most 500 characters; phone numbers, long digit runs, encrypted text or storage paths are 422."
           }
         }
       }
