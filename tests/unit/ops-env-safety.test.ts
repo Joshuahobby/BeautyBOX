@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assertAppTarget,
   assertDatabaseProfile,
@@ -13,6 +13,11 @@ import {
   resolveHostedMigrateTarget,
 } from "../../scripts/lib/ops-target";
 import { envNames, envValue } from "../../scripts/lib/env-file";
+
+// Many tests here start an ops script in a child process through tsx/cli: a new Node process and a cold
+// TypeScript compile each time, which can pass the 5 s default under full parallel load. This file gets
+// its own limit; the global one stays as it is (M2c fix wave, C).
+vi.setConfig({ testTimeout: 30_000 });
 
 const staging = {
   envFilePath: ".env.staging.local",
