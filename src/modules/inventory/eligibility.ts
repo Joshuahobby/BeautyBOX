@@ -36,8 +36,11 @@ export function isSellerSellable(seller: SellerVisibilitySubject, settings: Mark
   );
 }
 
+/** Moderation states a shopper may see: first-party records and approved third-party ones. */
+const VISIBLE_MODERATION_STATES = ["NOT_REQUIRED", "APPROVED"] as const satisfies readonly ProductModerationState[];
+
 export function isProductModerationVisible(state: ProductModerationState): boolean {
-  return state === "NOT_REQUIRED" || state === "APPROVED";
+  return (VISIBLE_MODERATION_STATES as readonly ProductModerationState[]).includes(state);
 }
 
 // Only load the seller fields needed for visibility, including on bulk promotion reads.
@@ -77,4 +80,30 @@ export function visibleProductCondition(alias: string, settings: MarketplaceVisi
     AND ${p}.moderation_state IN ('NOT_REQUIRED', 'APPROVED')
     AND EXISTS (SELECT 1 FROM commerce.sellers s
                  WHERE s.id = ${p}.seller_id AND ${sellableSellerCondition("s", settings)})`;
+}
+
+/** Prisma twin of isSellerSellable. */
+export function sellableSellerWhere(settings: MarketplaceVisibilitySettings): Prisma.SellerWhereInput {
+  return {
+    isActive: true,
+    isPaused: false,
+    status: "APPROVED",
+    type: settings.marketplaceEnabled ? { in: ["FIRST_PARTY", "THIRD_PARTY"] } : "FIRST_PARTY",
+  };
+}
+
+/**
+ * Variants staff may pick for the shelf levels and a new staff order: active variants of published
+ * products that pass the same seller and moderation checks as the storefront (isProductEligible), so a
+ * blocked third-party shop's goods, or any third-party goods while the marketplace is off, are not offered.
+ */
+export function staffSellableVariantWhere(settings: MarketplaceVisibilitySettings): Prisma.VariantWhereInput {
+  return {
+    isActive: true,
+    product: {
+      publishState: "PUBLISHED",
+      moderationState: { in: [...VISIBLE_MODERATION_STATES] },
+      seller: sellableSellerWhere(settings),
+    },
+  };
 }

@@ -1,5 +1,7 @@
 import "server-only";
 import { db } from "@/server/db";
+import { staffSellableVariantWhere } from "@/modules/inventory/eligibility";
+import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { toRwf } from "@/modules/shared/money";
 import {
@@ -197,11 +199,13 @@ export type ShelfItem = { variantId: string; sku: string; name: string; product:
 
 /**
  * Available stock (on hand less reserved and committed) for every active variant of a
- * published product, lowest first, so the shelf always shows what runs out soonest.
+ * published product that passes the storefront's shop and moderation checks, lowest first, so
+ * the shelf always shows what runs out soonest. Third-party goods are left out while the
+ * marketplace is off.
  */
 export async function shelfLevels(options: { limit?: number; lowOnly?: boolean } = {}) {
   const variants = await db().variant.findMany({
-    where: { isActive: true, product: { publishState: "PUBLISHED" } },
+    where: staffSellableVariantWhere(await currentSettings()),
     select: {
       id: true,
       sku: true,
@@ -218,6 +222,15 @@ export async function shelfLevels(options: { limit?: number; lowOnly?: boolean }
     .sort((a, b) => a.available - b.available || a.name.localeCompare(b.name));
   const shown = options.lowOnly ? all.filter((i) => i.low) : all;
   return { items: shown.slice(0, options.limit ?? 12), total: all.length, lowCount: all.filter((i) => i.low).length, shownTotal: shown.length };
+}
+
+/** The staff new-order picker: the same variants as the shelf levels, by product code. */
+export async function staffOrderVariants() {
+  return db().variant.findMany({
+    where: staffSellableVariantWhere(await currentSettings()),
+    include: { product: { select: { title: true } } },
+    orderBy: { sku: "asc" },
+  });
 }
 
 export type PromotionItem = { kind: "Offer" | "Bundle"; name: string; detail: string; maxPercentOff: number; live: boolean; startsAt: Date; endsAt: Date | null };

@@ -1,24 +1,18 @@
-import { randomUUID } from "node:crypto";
-import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import * as products from "@/app/api/v1/vendor/products/route";
 import * as detail from "@/app/api/v1/vendor/products/[productId]/route";
-import { POST as intent } from "@/app/api/v1/vendor/media/upload-intents/route";
-import { PUT as content } from "@/app/api/v1/vendor/media/[uploadId]/content/route";
-import { POST as finalize } from "@/app/api/v1/vendor/media/[uploadId]/finalize/route";
-import { mediaStorage, setAdaptersForTests } from "@/adapters/registry";
-import type { MediaStorage } from "@/adapters/storage/types";
-import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
+import { setAdaptersForTests } from "@/adapters/registry";
 import { runDueJobs } from "@/modules/jobs/worker";
 import {
   enqueuePublicSyncBatch, MEDIA_BATCH_SIZE, MEDIA_PAGE_BUDGET_MS, setMediaPageBudgetForTests, type MediaSyncScope,
 } from "@/modules/media/publication";
-import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
 import { applyVendorDecision } from "@/modules/staff/vendors";
 import { db, transaction } from "@/server/db";
 import { key, resetDatabase, seedShop, type Shop } from "./harness";
-import { addProductPhotos, approvedVendor, params, setMarketplaceForTests, vendorRequest, vendorStockProduct } from "./vendor-helpers";
+import {
+  addProductPhotos, approveProduct as approve, approvedVendor, installFakeStorage, params, setMarketplaceForTests, staffIdentity,
+  submitVendorProduct as submitProduct, uploadVendorPhoto as upload, vendorRequest, vendorStockProduct,
+} from "./vendor-helpers";
 
 // Paginated MEDIA_PUBLIC_SYNC_BATCH (Phase 2 M2c, Task 7): one job per change pages through a scope's
 // third-party photos 100 at a time, instead of one job per photo. Also the carried items: removed
@@ -30,52 +24,6 @@ type Vendor = Awaited<ReturnType<typeof approvedVendor>>;
 
 let shop: Shop;
 let storage: ReturnType<typeof installFakeStorage>;
-const ALL_CHECKS = Object.fromEntries(MODERATION_CHECKS.map((check) => [check.id, true]));
-
-/** The public bucket in memory: which keys have a public copy, and how often each key was acted on. */
-function installFakeStorage() {
-  const real = mediaStorage();
-  const state = {
-    publicKeys: new Set<string>(),
-    calls: new Map<string, number>(),
-    down: false,
-    /** Storage starts failing after this many more calls. */
-    failAfter: Number.POSITIVE_INFINITY,
-    onPublish: null as null | ((storageKey: string) => Promise<void>),
-    /** Photos whose private source is missing: publishing them always fails, as in SupabaseMediaStorage. */
-    missingSource: new Set<string>(),
-    /** A slow bucket: each call waits this long. */
-    delayMs: 0,
-  };
-  const touch = async (storageKey: string) => {
-    if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
-    if (state.down || state.failAfter <= 0) throw new Error("storage unavailable");
-    state.failAfter--;
-    state.calls.set(storageKey, (state.calls.get(storageKey) ?? 0) + 1);
-  };
-  const fake: MediaStorage = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
-    publish: async (storageKey: string) => {
-      await touch(storageKey);
-      if (state.missingSource.has(storageKey)) throw new Error("storage_publish_failed: Object not found");
-      await state.onPublish?.(storageKey);
-      state.publicKeys.add(storageKey);
-    },
-    unpublish: async (storageKey: string) => {
-      await touch(storageKey);
-      state.publicKeys.delete(storageKey);
-    },
-  });
-  setAdaptersForTests({ media: fake });
-  return state;
-}
-
-async function staffIdentity(role: "ADMIN" | "OPERATIONS"): Promise<StaffIdentity> {
-  const authUserId = randomUUID();
-  const m = await db().staffMember.create({
-    data: { authUserId, email: `${role.toLowerCase()}-${authUserId.slice(0, 6)}@example.test`, displayName: `Test ${role}`, role },
-  });
-  return { staffId: m.id, authUserId, role: m.role, displayName: m.displayName, email: m.email, roleVersion: m.roleVersion };
-}
 
 const batchJobs = () => db().outboxJob.findMany({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH" }, orderBy: { createdAt: "asc" } });
 const photoJobs = () => db().outboxJob.count({ where: { type: "MEDIA_PUBLIC_SYNC" } });
@@ -108,34 +56,11 @@ async function publicPhotos(vendor: Vendor, count: number) {
   return { productId, photos };
 }
 
-async function upload(vendor: Vendor) {
-  const png = await sharp({ create: { width: 900, height: 900, channels: 3, background: "pink" } }).png().toBuffer();
-  const req = (method: string, body?: unknown) => vendorRequest(vendor.session, method, "/api/v1/vendor/media", body);
-  const started = await intent(req("POST", { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: png.length }), params({}));
-  const { uploadId } = (await started.json()) as { uploadId: string };
-  expect((await content(req("PUT", png), params({ uploadId }))).status).toBe(200);
-  expect((await finalize(req("POST", { alt: "Cream" }), params({ uploadId }))).status).toBe(200);
-  return uploadId;
-}
-
-async function submitProduct(vendor: Vendor, photoUploadIds: string[]) {
-  const categoryId = (await db().category.findUniqueOrThrow({ where: { slug: "makeup" } })).id;
-  const body = { title: "Crème Éclat", brand: "Test", categoryId, description: "A gentle test cream.", photoUploadIds, priceRwf: 15000, stock: 3 };
-  const response = await products.POST(vendorRequest(vendor.session, "POST", "/api/v1/vendor/products", body), params({}));
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { productId: string }).productId;
-}
-
 const vendorPatch = async (vendor: Vendor, productId: string, body: unknown) => {
   const response = await detail.PATCH(vendorRequest(vendor.session, "PATCH", `/api/v1/vendor/products/${productId}`, body), params({ productId }));
   expect(response.status).toBe(200);
   return response.json();
 };
-
-async function approve(productId: string) {
-  const version = (await productRow(productId)).version;
-  return decideModeration(await staffIdentity("OPERATIONS"), productId, { expectedVersion: version, decision: "APPROVE", checks: ALL_CHECKS }, key(), null);
-}
 
 beforeEach(async () => {
   await resetDatabase();

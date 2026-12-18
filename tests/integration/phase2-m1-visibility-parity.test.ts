@@ -4,6 +4,7 @@ import {
   isPublicProduct,
   isSellerSellable,
   sellableSellerCondition,
+  sellableSellerWhere,
   visibleProductCondition,
 } from "@/modules/inventory/eligibility";
 import { db } from "@/server/db";
@@ -51,5 +52,15 @@ it.each(flags)("matches PostgreSQL for 48 seller and 720 product states with mar
       const product = { seller, moderationState, publishState, dataOrigin: "VERIFIED" as const };
       expect(visible, JSON.stringify(product)).toBe(isPublicProduct(product, settings));
     }
+  }
+});
+
+it.each(flags)("the staff pickers' Prisma filter matches isSellerSellable for all 48 seller states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+  const settings = { marketplaceEnabled };
+  const { id } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
+  for (const seller of sellers) {
+    await db().seller.update({ where: { id }, data: seller });
+    const matched = await db().seller.count({ where: { id, ...sellableSellerWhere(settings) } });
+    expect(matched === 1, JSON.stringify(seller)).toBe(isSellerSellable(seller, settings));
   }
 });

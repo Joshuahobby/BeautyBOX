@@ -34,6 +34,7 @@ import { allowedBulkActions } from "@/modules/orders/bulk-actions";
 import { NewStaffOrder } from "./NewStaffOrder";
 import { db } from "@/server/db";
 import { can } from "@/modules/staff/capabilities";
+import { staffOrderVariants } from "@/modules/staff/overview";
 
 export const dynamic = "force-dynamic";
 
@@ -125,11 +126,7 @@ export default async function StaffOrdersPage({
     staffOrderCounts(range),
   ]);
   const options = can(access.staff.role, "orders.payment")
-    ? await db().variant.findMany({
-        where: { isActive: true, product: { publishState: "PUBLISHED" } },
-        include: { product: { select: { title: true } } },
-        orderBy: { sku: "asc" },
-      })
+    ? await staffOrderVariants()
     : [];
   const at = now();
   // Same readiness the order page uses: the total is the current cart plus the current quote.
