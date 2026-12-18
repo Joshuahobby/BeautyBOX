@@ -18,7 +18,9 @@ jobs:
   quality:
     name: Build, data and browser checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # 25 minutes was too tight once M2c added its browser specs: 22.6 min on a normal runner and
+    # cancelled at 25 min on a slower one (run 50281600913, 18 December 2026).
+    timeout-minutes: 40
     env:
       PG_BIN: /usr/lib/postgresql/16/bin
       NEXT_TELEMETRY_DISABLED: "1"
