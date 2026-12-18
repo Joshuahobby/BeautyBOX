@@ -14283,7 +14283,7 @@
               "string",
               "null"
             ],
-            "description": "CC-50: the name on the seller's ID or certificate, as they typed it."
+            "description": "CC-50: the name on the seller's ID or certificate, as they typed it. M2c Task 9 (N4): null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role."
           },
           "holderNameMismatch": {
             "type": "boolean",

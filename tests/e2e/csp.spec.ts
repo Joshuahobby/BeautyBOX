@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures";
 import { adminHeader } from "./helpers";
+import { signInCatalogueSeller } from "./catalogue-helpers";
 
 // Strict style CSP (DR-039). The fixture fails any test that triggers a violation; these
 // tests also prove the policy is the strict one and that dialogs still lock scrolling.
@@ -112,6 +113,32 @@ test("the staff seller queue renders under the strict policy", async ({ page, co
   await page.goto("/staff/vendors");
   await expect(page.getByRole("heading", { name: "Seller shops", exact: true }).filter({ visible: true })).toBeVisible();
   await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+});
+
+test("signed-in catalogue and moderation pages render under the strict policy", async ({ page, context }) => {
+  await signInCatalogueSeller(context);
+  for (const [path, heading] of [
+    ["/vendor/products/new", "Add a product"],
+    ["/vendor/promotions", "Offers and bundles"],
+    ["/staff/moderation", "Moderation"],
+  ] as const) {
+    if (path.startsWith("/staff/")) {
+      await context.clearCookies({ name: "bb_test_vendor" });
+      await context.setExtraHTTPHeaders({ "x-test-staff": await adminHeader() });
+    }
+    // Use the authenticated navigation's own response so a sign-in redirect cannot pass.
+    const response = await page.goto(path);
+    expect(response?.status(), path).toBe(200);
+    await expect(page).toHaveURL(path);
+    await expect(page.getByRole("heading", { name: heading, exact: true }).filter({ visible: true })).toBeVisible();
+    const style = directive(response!.headers()["content-security-policy"] ?? "", "style-src");
+    expect(style, path).toMatch(/'nonce-[^']+'/);
+    expect(style, path).not.toContain("'unsafe-inline'");
+    const html = await response!.text();
+    expect(html.match(/<[a-z][^>]*\sstyle="[^"]*"/gi) ?? [], path).toEqual([]);
+    expect(html.match(/<style(?![^>]*\snonce=)[^>]*>/gi) ?? [], path).toEqual([]);
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+  }
 });
 
 test("a dialog's scroll lock is applied under the strict policy", async ({ page }) => {

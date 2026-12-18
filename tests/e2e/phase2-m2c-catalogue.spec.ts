@@ -1,36 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
-import pg from "pg";
 import sharp from "sharp";
 import { test, expect, type Page } from "./fixtures";
-import { axeViolations, expectNoHorizontalScroll } from "./helpers";
+import { catalogueSql as sql, signInCatalogueSeller } from "./catalogue-helpers";
+import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
 // Phase 2 M2c: the seller's "60-second" product composer and product pages, on a phone.
 // A synthetic approved seller on the local TEST database only, signed in through the TEST-only
-// vendor cookie; photos are generated here with sharp. Every test runs at 360 and 320 px wide.
+// vendor cookie; photos are generated here with sharp. Seller journeys run at 360 and 320 px wide.
 
-const env = parseEnv(readFileSync(".env.test", "utf8"));
-async function sql(query: string, values: string[]) {
-  const url = new URL(env.MIGRATION_DATABASE_URL!);
-  if (env.APP_ENV !== "test" || url.pathname !== "/beautybox_test" || !["localhost", "127.0.0.1"].includes(url.hostname))
-    throw new Error("Local TEST only");
-  const client = new pg.Client({ connectionString: url.href });
-  await client.connect();
-  try { await client.query(query, values); } finally { await client.end(); }
-}
-
-test.beforeEach(async ({ context }) => {
-  const user = randomUUID();
-  const shop = randomUUID();
-  await sql(`INSERT INTO commerce.sellers (id,name,is_active,type,status,slug,commission_bps_override)
-    VALUES ($1,'Synthetic catalogue',true,'THIRD_PARTY','APPROVED',$2,1000)`, [shop, "catalogue-" + shop.slice(0,8)]);
-  await sql(`INSERT INTO commerce.seller_memberships (seller_id,auth_user_id,email,display_name)
-    VALUES ($1,$2,$3,'Synthetic seller')`, [shop,user,user+"@example.test"]);
-  await sql(`INSERT INTO commerce.dispatch_locations (seller_id,label,address_text,lat,lng,parcel_rules,is_active,approval_state,data_origin)
-    VALUES ($1,'Test','Synthetic',-1.94,30.06,'{}',true,'APPROVED','SYNTHETIC_DEMO')`, [shop]);
-  await context.addCookies([{ name: "bb_test_vendor", value: user + ":aal1", url: env.APP_ORIGIN!, httpOnly: true, sameSite: "Lax" }]);
-});
+test.beforeEach(async ({ context }) => { await signInCatalogueSeller(context); });
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true });
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true }).filter({ visible: true });
@@ -83,6 +60,13 @@ async function audit(page: Page) {
   expect(issues.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
 }
 
+/** Staff screens: no overflow and no serious accessibility issue (the seller word rules do not apply). */
+async function staffAudit(page: Page) {
+  await expectNoHorizontalScroll(page);
+  const issues = (await axeViolations(page)).filter(v => v.impact === "serious" || v.impact === "critical");
+  expect(issues.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
+}
+
 async function editApproved(page: Page, count = 1, title = "Synthetic balm") {
   await page.goto("/vendor/products/new");
   await choose(page, count);
@@ -97,11 +81,38 @@ async function editApproved(page: Page, count = 1, title = "Synthetic balm") {
   await expect(text(page,"Approved")).toBeVisible();
 }
 
+test("the moderation queue shows the submitted product as a card at 360px and a table row at 1280px", async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const title = "Synthetic review balm";
+  await page.goto("/vendor/products/new");
+  await choose(page, 1);
+  await expect(uploaded(page)).toHaveCount(1);
+  await submit(page, title);
+  await context.clearCookies({ name: "bb_test_vendor" });
+  await context.setExtraHTTPHeaders({ "x-test-staff": await adminHeader() });
+  await page.goto("/staff/moderation");
+  const cards = page.getByRole("list", { name: "Products to review" }).filter({ visible: true });
+  const table = page.getByRole("table").filter({ visible: true });
+  const card = cards.getByRole("listitem").filter({ visible: true, hasText: title });
+  await expect(card).toContainText("Waiting for review");
+  const link = card.getByRole("link", { name: title, exact: true }).filter({ visible: true });
+  await expect(link).toHaveAttribute("href", /^\/staff\/moderation\/[a-f0-9-]{36}$/);
+  const href = await link.getAttribute("href");
+  await expect(table).toHaveCount(0);
+  await staffAudit(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(cards).toHaveCount(0);
+  const row = table.getByRole("row").filter({ visible: true, hasText: title });
+  await expect(row).toContainText("Waiting for review");
+  await expect(row.getByRole("link", { name: title, exact: true }).filter({ visible: true })).toHaveAttribute("href", href!);
+  await staffAudit(page);
+});
+
 for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
   test.describe(`${viewport.width}px`, () => {
     test.use({viewport});
 
-    test("offers and bundles with a price check and a steep discount code", async ({page}) => {
+    test("offers and bundles with a price check and a step-up dialog that returns focus to its opener", async ({page}) => {
       await editApproved(page);
       await editApproved(page, 1, "Synthetic cream");
       await page.goto("/vendor/products");
@@ -125,13 +136,16 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await field(page, "Discount (%)").fill("50");
       await field(page, "Ends (Kigali time)").fill(end);
       await field(page, "I confirm this price").check();
-      await button(page, "Create offer").click();
+      const opener = button(page, "Create offer");
+      await opener.click();
       const dialog = page.getByRole("dialog").filter({ visible: true });
       await expect(dialog).toContainText("RWF 15,000");
       await expect(dialog).toContainText("RWF 7,500");
       await expect(field(page, "6-digit code")).toBeEnabled();
       await audit(page);
       await button(page, "Cancel").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(opener).toBeFocused();
       await field(page, "Bundle").check();
       await field(page, "Bundle name").fill("Synthetic set");
       await field(page, "Synthetic balm").check();

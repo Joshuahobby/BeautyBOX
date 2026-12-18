@@ -477,6 +477,8 @@ for (const journey of JOURNEYS) {
     await ops.page.getByRole("link", { name: shopName, exact: true }).filter({ visible: true }).click();
     await expect(ops.page.getByRole("heading", { name: shopName, exact: true }).filter({ visible: true })).toBeVisible();
     await expect(ops.page.getByText("Everything an approval needs is in place.").filter({ visible: true })).toBeVisible();
+    await expect(ops.page.getByText(/^1 page, about \d+\.\d MB\. Opening a page is recorded in the audit trail\.$/).filter({ visible: true })).toHaveCount(2);
+    await expect(ops.page.getByRole("status").filter({ visible: true, hasText: "These two names are different" })).toHaveCount(0);
     for (const label of ["Business registration certificate", "Tax (TIN) certificate"]) {
       const pages = ops.page.getByRole("group", { name: `Pages of ${label}` }).filter({ visible: true });
       await pages.getByRole("button", { name: "Show page 1" }).filter({ visible: true }).click();
@@ -485,7 +487,6 @@ for (const journey of JOURNEYS) {
       await expect.poll(() => preview.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0))).toBeGreaterThan(0);
     }
     await expect(ops.page.getByText(journey.hours.shown, { exact: true }).filter({ visible: true })).toBeVisible();
-    await expect(ops.page.getByText(/^Uploaded file: \d/).filter({ visible: true })).toHaveCount(2);
     // Once under the documents' name, and again as the payout name when the two match.
     await expect(ops.page.getByText(documentName, { exact: true }).filter({ visible: true })).toHaveCount(journey.holder === "same" ? 2 : 1);
     await expect(ops.page.getByText("These two names are different").filter({ visible: true })).toHaveCount(journey.holder === "same" ? 0 : 1);

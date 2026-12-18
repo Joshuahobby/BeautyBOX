@@ -60,6 +60,8 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const result = useRef<HTMLParagraphElement>(null);
+  // The code window opens from the form submit, so Radix has no trigger to send the cursor back to.
+  const form = useRef<HTMLFormElement>(null);
   // Read when the code window closes: after a save the cursor goes to the result, not back to the button.
   const announced = useRef("");
   const retry = useRef<{ intent: string; key: string } | null>(null);
@@ -117,11 +119,14 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
   return (
     <div className={`${styles.stack} ${styles.promotion}`}>
       {products.length ? (
-        <form className={styles.stack} onSubmit={event => {
+        <form ref={form} className={styles.stack} onSubmit={event => {
           event.preventDefault();
           if (!valid) return announce(bundle ? copy.chooseMany : copy.chooseOne);
-          if (band === "STEP_UP") setOpen(true);
-          else void create();
+          if (band === "STEP_UP") {
+            // A message from an earlier save must not pull the cursor away when this window is cancelled.
+            announced.current = "";
+            setOpen(true);
+          } else void create();
         }}>
           <fieldset className={`${styles.saveLock} ${styles.stack}`} disabled={busy}>
             <div className={styles.stack} onChangeCapture={() => { setConfirmed(false); setMessage(""); }}>
@@ -183,9 +188,9 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
           email={email} version={1} checkReady promotion={{ payload, preview }}
           onSessionError={error => { setOpen(false); announce(error.message); }}
           onCloseAutoFocus={event => {
-            if (!announced.current) return;
             event.preventDefault();
-            result.current?.focus();
+            if (announced.current) result.current?.focus();
+            else form.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
           }}
           onConfirm={({ challengeId, otp }) => create({ challengeId, code: otp })} />
       )}

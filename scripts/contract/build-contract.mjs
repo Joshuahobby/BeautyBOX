@@ -1921,7 +1921,11 @@ for (const state of [schemas.VendorOnboardingState, schemas.StaffVendorDetail]) 
   dispatch.properties.hours = { anyOf: [vendorRef("WeeklyHours"), { type: "null" }] };
 }
 schemas.StaffVendorDetail.required.push("kycHolderName", "holderNameMismatch");
-schemas.StaffVendorDetail.properties.kycHolderName = holderName;
+schemas.StaffVendorDetail.properties.kycHolderName = {
+  ...holderName,
+  description:
+    "CC-50: the name on the seller's ID or certificate, as they typed it. M2c Task 9 (N4): null for roles without vendors.readKyc or payouts.read (SUPPORT); holderNameMismatch is still returned to every role.",
+};
 schemas.StaffVendorDetail.properties.holderNameMismatch = {
   type: "boolean",
   description: "CC-50: true when both names are present and are not the same words, ignoring case, accents, punctuation and order.",

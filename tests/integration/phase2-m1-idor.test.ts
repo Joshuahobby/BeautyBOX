@@ -1,7 +1,4 @@
-import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import { randomUUID } from "node:crypto";
-import sharp from "sharp";
-import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
@@ -27,48 +24,23 @@ import * as staffDecision from "@/app/api/v1/staff/vendors/[sellerId]/decision/r
 import * as staffKyc from "@/app/api/v1/staff/vendors/[sellerId]/kyc/[docId]/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
 import * as staffSettings from "@/app/api/v1/staff/settings/route";
-import { advanceSeconds, drainJobs, newCustomer, ownerQuery, resetDatabase, seedShop } from "./harness";
+import { advanceSeconds, newCustomer, resetDatabase, seedShop } from "./harness";
+import {
+  call, issueStepUp, png, putDraft, readOnboarding, readyVendor, tokenKey,
+  type CallOptions, type SignedUpVendor,
+} from "./vendor-helpers";
 
 // Phase 2 M1 two-tenant IDOR and persona-isolation suite (Task 7, Review Focus #1). Vendor A and
 // Vendor B are real shops created through the real sign-up route; every attack goes through the real
 // Next route handlers against the real test database. A shop id, upload id or document id that
 // belongs to another tenant must behave exactly like one that does not exist.
 
-type Handler = (request: NextRequest, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
-type CallOptions = {
-  vendor?: string; staff?: string; body?: unknown; raw?: Buffer; contentType?: string; params?: Record<string, string>;
-  origin?: boolean; key?: string | null; headers?: Record<string, string>;
-};
-
-const origin = () => process.env.APP_ORIGIN!;
-const tokenKey = () => `test-${randomUUID()}`;
 const turnstile = { verify: vi.fn(async ({ token }: { token: string }) => token === "test-pass") };
 let authAdmin: FakeAuthAdminAdapter;
 let firstPartyId: string;
 const staffCache = new Map<string, string>();
 
-async function call(handler: unknown, method: string, path: string, opts: CallOptions = {}) {
-  const headers: Record<string, string> = { ...opts.headers };
-  if (opts.origin !== false) headers.origin = origin();
-  if (opts.vendor) headers["x-test-vendor"] = opts.vendor;
-  if (opts.staff) headers["x-test-staff"] = opts.staff;
-  if (method !== "GET") {
-    headers["content-type"] = opts.contentType ?? "application/json";
-    if (opts.key !== null) headers["idempotency-key"] = opts.key ?? tokenKey();
-  }
-  const body = opts.raw ? new Uint8Array(opts.raw) : opts.body === undefined ? undefined : JSON.stringify(opts.body);
-  const response = await (handler as Handler)(
-    new NextRequest(`${origin()}/api/v1${path}`, { method, headers, body }),
-    { params: Promise.resolve(opts.params ?? {}) },
-  );
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const isJson = (response.headers.get("content-type") ?? "").includes("json");
-  // The response shape differs per route; each test asserts the fields it needs.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return { status: response.status, headers: response.headers, bytes, body: (isJson && bytes.length ? JSON.parse(bytes.toString("utf8")) : null) as Record<string, any> };
-}
-
-const png = (background = "teal") => sharp({ create: { width: 400, height: 400, channels: 3, background } }).png().toBuffer();
+type Vendor = SignedUpVendor;
 
 async function staff(role: "ADMIN" | "OPERATIONS") {
   const cached = staffCache.get(role);
@@ -90,102 +62,10 @@ async function enableSignup() {
   expect(saved.status).toBe(200);
 }
 
-type Vendor = { name: string; email: string; authUserId: string; sellerId: string; aal1: string; aal2: string };
-
-async function signUp(name: string): Promise<Vendor> {
-  const address = `${name.toLowerCase().replace(/\W+/g, "-")}-${randomUUID().slice(0, 6)}@example.test`;
-  const response = await call(signupRoute.POST, "POST", "/vendor/signup", {
-    body: { email: address, password: "correct horse 9 staple", displayName: name, turnstileToken: "test-pass" }, key: null,
-  });
-  expect(response.status).toBe(201);
-  const membership = await db().sellerMembership.findFirstOrThrow({ where: { email: address } });
-  return { name, email: address, authUserId: membership.authUserId, sellerId: membership.sellerId, aal1: `${membership.authUserId}:aal1`, aal2: `${membership.authUserId}:aal2` };
-}
-
-const readOnboarding = (vendor: Vendor, as = vendor.aal1, extra: Pick<CallOptions, "headers"> & { query?: string } = {}) =>
-  call(onboardingRoute.GET, "GET", `/vendor/onboarding${extra.query ?? ""}`, { vendor: as, headers: extra.headers });
-
-async function putDraft(vendor: Vendor, patch: Record<string, unknown>, step = 1) {
-  const state = (await readOnboarding(vendor)).body;
-  return call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", {
-    vendor: vendor.aal1, body: { expectedVersion: state.version, onboardingStep: step, ...patch },
-  });
-}
-
 /** A write whose version comes from a session that may read, so only the writing session decides the outcome. */
 async function writeAs(vendor: Vendor, as: string, patch: Record<string, unknown>, headers?: Record<string, string>) {
   const version = (await sellerOf(vendor.sellerId)).version;
   return call(onboardingRoute.PUT, "PUT", "/vendor/onboarding", { vendor: as, headers, body: { expectedVersion: version, onboardingStep: 1, ...patch } });
-}
-
-async function branding(vendor: Vendor, bytes: Buffer, finalize: boolean) {
-  const intent = await call(mediaIntents.POST, "POST", "/vendor/media/upload-intents", {
-    vendor: vendor.aal1, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: bytes.length },
-  });
-  expect(intent.status).toBe(200);
-  const uploadId = intent.body.uploadId as string;
-  expect((await call(mediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, { vendor: vendor.aal1, params: { uploadId }, raw: bytes, contentType: "image/png" })).status).toBe(200);
-  if (finalize) {
-    const done = await call(mediaFinalize.POST, "POST", `/vendor/media/${uploadId}/finalize`, { vendor: vendor.aal1, params: { uploadId }, body: { alt: "Logo" } });
-    expect(done.body).toMatchObject({ state: "FINALIZED" });
-  }
-  return uploadId;
-}
-
-async function kyc(vendor: Vendor, docType: string, bytes: Buffer, finalize: boolean) {
-  const intent = await call(kycIntents.POST, "POST", "/vendor/kyc/upload-intents", {
-    vendor: vendor.aal1, body: { docType, mimeType: "image/png", sizeBytes: bytes.length },
-  });
-  expect(intent.status).toBe(200);
-  const docId = intent.body.docId as string;
-  expect((await call(kycContent.PUT, "PUT", `/vendor/kyc/${docId}/content`, { vendor: vendor.aal1, params: { docId }, raw: bytes, contentType: "image/png" })).status).toBe(200);
-  if (finalize) {
-    const done = await call(kycFinalize.POST, "POST", `/vendor/kyc/${docId}/finalize`, { vendor: vendor.aal1, params: { docId }, body: {} });
-    expect(done.body).toMatchObject({ status: "REVIEW_READY" });
-  }
-  return docId;
-}
-
-const draftFor = (name: string, slug: string) => ({
-  shopName: name, slug, bio: `${name} sells skincare.`, neighborhood: "Remera", entityType: "REGISTERED_BUSINESS",
-  contactPhone: "0788 123 456", businessTin: "123456789",
-  dispatch: { label: `${name} studio`, addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
-  kycHolderName: "Amina Uwase",
-  payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Owner" },
-});
-
-/**
- * A shop with a complete draft: finalized logo and both business documents, plus an unfinished
- * document upload and an unfinished branding upload whose bytes sit in private staging storage.
- */
-async function readyVendor(name: string, slug: string) {
-  const vendor = await signUp(name);
-  const logoUploadId = await branding(vendor, await png(), true);
-  expect((await putDraft(vendor, { ...draftFor(name, slug), logoUploadId }, 4)).status).toBe(200);
-  const rdb = await kyc(vendor, "RDB_CERTIFICATE", await png("white"), true);
-  const tin = await kyc(vendor, "TIN_CERTIFICATE", await png("silver"), true);
-  const pendingDoc = await kyc(vendor, "PASSPORT", await png("navy"), false);
-  const pendingUpload = await branding(vendor, await png("gold"), false);
-  return { vendor, logoUploadId, rdb, tin, pendingDoc, pendingUpload };
-}
-
-async function mailboxCode(address: string) {
-  const { rows } = await ownerQuery(
-    `SELECT body FROM devsim.email_messages WHERE recipient = $1 AND subject = 'BeautyBOX - Your verification code'
-       AND outcome = 'ACCEPTED' ORDER BY created_at DESC LIMIT 1`,
-    [address],
-  );
-  const code = /verification code is (\d{6})\./.exec(rows[0]?.body ?? "")?.[1];
-  if (!code) throw new Error("No verification code in the simulated mailbox");
-  return code;
-}
-
-async function issueStepUp(vendor: Vendor, as = vendor.aal1) {
-  advanceSeconds(61);
-  const issued = await call(stepUpRoute.POST, "POST", "/vendor/step-up", { vendor: as, body: { action: "VENDOR_ONBOARDING_SUBMIT" } });
-  expect(issued.status).toBe(200);
-  await drainJobs();
-  return { challengeId: issued.body.challengeId as string, otp: await mailboxCode(vendor.email) };
 }
 
 const submitBody = async (vendor: Vendor, challengeId: string, otp: string) => ({

@@ -184,7 +184,8 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
       ? { method: seller.payoutMethod!, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
       : null,
     dispatch: asDispatch(seller.draftDispatch),
-    kycHolderName: seller.kycHolderName,
+    // Copied from an identity document: only for roles that read documents or check payout names (N4).
+    kycHolderName: canViewKycHolderName(staff.role) ? seller.kycHolderName : null,
     holderNameMismatch: holderNamesDiffer(seller.kycHolderName, seller.payoutAccountHolderName),
     agreement:
       seller.agreementVersion && seller.agreementAcceptedAt
@@ -212,6 +213,33 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
 }
 
 export type StaffVendorDetail = Awaited<ReturnType<typeof getStaffVendorDetail>>;
+
+/** Roles that may see the name copied from a seller's identity document. Every role sees whether the names differ. */
+export const canViewKycHolderName = (role: StaffIdentity["role"]) => can(role, "vendors.readKyc") || can(role, "payouts.read");
+
+/**
+ * Total bytes of each document's reviewed pages, as recorded when the pages were written (N3), so the
+ * reviewer knows the download size before opening one. Documents promoted before sizes were recorded,
+ * and documents of another shop, are absent.
+ */
+export async function kycPageBytes(staff: StaffIdentity, sellerId: string, docIds: string[]): Promise<Record<string, number>> {
+  if (!can(staff.role, "vendors.readKyc")) throw new DomainError("FORBIDDEN", "Your role cannot open identity documents.");
+  const ids = docIds.filter(isUuid);
+  if (!isUuid(sellerId) || !ids.length) return {};
+  const owned = await db().sellerKycDocument.findMany({ where: { sellerId, id: { in: ids } }, select: { id: true } });
+  if (!owned.length) return {};
+  const events = await db().auditEvent.findMany({
+    where: { entityType: "seller_kyc_document", action: "VENDOR_KYC_PROMOTED", entityId: { in: owned.map((doc) => doc.id) } },
+    select: { entityId: true, afterSummary: true },
+    orderBy: { occurredAt: "asc" }, // the latest promotion of a document wins
+  });
+  const sizes: Record<string, number> = {};
+  for (const event of events) {
+    const bytes = (event.afterSummary as { pageBytes?: unknown } | null)?.pageBytes;
+    if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0) sizes[event.entityId] = bytes;
+  }
+  return sizes;
+}
 
 // ---- Decisions ---------------------------------------------------------------------------------
 

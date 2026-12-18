@@ -332,7 +332,10 @@ export async function createVendorBrandingIntent(
 
 /** Local storage only: hosted storage takes the bytes at the signed URL. */
 export async function receiveVendorBrandingContent(ctx: VendorContext, uploadId: string, contentType: string | null, bytes: Buffer): Promise<void> {
-  await stageUploadBytes(await ownVendorIntent(ctx, uploadId), contentType, bytes);
+  const upload = await ownVendorIntent(ctx, uploadId);
+  // Hosted storage takes the bytes only at its signed URL, as for identity documents.
+  if (mediaStorage().provider !== "LOCAL") throw notFound();
+  await stageUploadBytes(upload, contentType, bytes);
 }
 
 export async function finalizeVendorBranding(ctx: VendorContext, uploadId: string, alt: string, requestId: string | null) {
