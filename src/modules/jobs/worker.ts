@@ -16,7 +16,7 @@ import { handleNotificationSend } from "@/modules/notifications/handler";
 import { handleVendorNotificationSend } from "@/modules/vendors/notifications";
 import { handleVendorPushSend } from "@/modules/vendors/push";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
-import { handleMediaPublicSync, handleMediaPublicSyncBatch } from "@/modules/media/publication";
+import { handleMediaPublicSync, handleMediaPublicSyncBatch, mediaPageBudgetMs } from "@/modules/media/publication";
 import { handleKycPurge } from "@/modules/vendors/kyc-purge";
 import { logEvent } from "@/server/log";
 
@@ -61,6 +61,15 @@ export const handledJobTypes = (): readonly JobType[] => Object.keys(HANDLERS) a
 
 export const LEASE_SECONDS = 60;
 
+/**
+ * Jobs that can run for a whole page budget (MEDIA_PUBLIC_SYNC_BATCH: up to 100 storage calls). A run
+ * takes at most one per claim round, after its live jobs, and only while it has room for a full page
+ * and a margin. So the payment routes' after-response runs (8 to 10 seconds) never take one and a
+ * payment job never waits behind a page, and a page never outlasts the lease of the jobs claimed with it.
+ */
+const LONG_RUNNING: readonly JobType[] = ["MEDIA_PUBLIC_SYNC_BATCH"];
+const LONG_RUNNING_MARGIN_MS = 2_000;
+
 export function registerJobHandler(type: JobType, handler: Handler) {
   HANDLERS[type] = handler;
 }
@@ -84,9 +93,11 @@ export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: numbe
   while (now().getTime() - started < input.maxRuntimeMs) {
     const remaining = input.batchSize - result.claimed;
     if (remaining <= 0) break;
+    const roomForPage = input.maxRuntimeMs - (now().getTime() - started) >= mediaPageBudgetMs() + LONG_RUNNING_MARGIN_MS;
     const jobs = await claimDueJobs({
       batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId,
       deferredTypes: DEFERRED_JOB_TYPES, deferredLimit: deferredBudget,
+      heavyTypes: LONG_RUNNING, heavyLimit: input.onlyJobId || roomForPage ? 1 : 0,
     });
     if (jobs.length === 0) break;
     result.claimed += jobs.length;

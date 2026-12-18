@@ -1,13 +1,13 @@
 import "server-only";
 import type { Prisma, ProductModerationState } from "@/generated/prisma/client";
 import { audit, SYSTEM_ACTOR, type Actor } from "@/modules/audit/audit";
-import { loadStaffProduct, type PublicationError } from "@/modules/catalog/admin";
+import { loadStaffProduct, publishApprovedDraft, type PublicationError } from "@/modules/catalog/admin";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import {
   FDA_CRITERIA_TEXT, flagTerms, MODERATION_CHECKS_VERSION, requiredChecks, type ModerationCheckId,
 } from "@/modules/catalog/moderation-checks";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { enqueuePublicSyncBatch, ensurePublicCopies, publishApprovedDraft, syncPublicCopiesNow } from "@/modules/media/publication";
+import { enqueuePublicSyncBatch, ensurePublicCopies, syncPublicCopiesNow } from "@/modules/media/publication";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";

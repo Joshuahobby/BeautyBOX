@@ -6,10 +6,11 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { audit } from "@/modules/audit/audit";
+import { audit, type Actor } from "@/modules/audit/audit";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { enqueuePublicSync, ensurePublicCopies, syncPublicCopiesNow } from "@/modules/media/publication";
+import { logEvent } from "@/server/log";
 import { staffMediaUrl } from "./media";
 
 // Staff catalog editing (A04, CAT-01..03, API "Admin publication and configuration").
@@ -564,6 +565,34 @@ async function applyPublication(
   });
   await syncPublicCopiesNow(publicChanges);
   return getStaffProduct(productId);
+}
+
+/**
+ * Publishes a product that a moderation approval left as a draft until its photos were public
+ * (DR-041), from the approval's follow-up or its batch job. The same guard as staff publication: the
+ * row is locked and published only if it is still approved, still a draft, still the approved
+ * version, and nothing blocks publication now (stock, category, photos). Otherwise it stays an
+ * approved draft and Staff → Catalog shows why. The caller has made the photos public.
+ */
+export async function publishApprovedDraft(productId: string, approvedVersion: number, actor: Actor, requestId: string | null): Promise<boolean> {
+  return transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM commerce.products WHERE id = ${productId}::uuid AND moderation_state = 'APPROVED' FOR UPDATE`;
+    if (rows.length === 0) return false;
+    const view = await loadStaffProduct(tx, productId);
+    if (view.version !== approvedVersion || view.publishState !== "DRAFT") return false;
+    if (view.publicationErrors.length > 0) {
+      logEvent("info", "approved_draft_not_published", { errors: view.publicationErrors.join(",") });
+      return false;
+    }
+    await tx.product.update({ where: { id: productId }, data: { publishState: "PUBLISHED", publishedAt: now() } });
+    await audit(tx, {
+      actor, entityType: "product", entityId: productId, action: "PRODUCT_PUBLISHED",
+      before: { publishState: "DRAFT" }, after: { publishState: "PUBLISHED", version: approvedVersion },
+      reason: "MODERATION_APPROVED", requestId,
+    });
+    return true;
+  });
 }
 
 export async function listCategoriesForStaff() {

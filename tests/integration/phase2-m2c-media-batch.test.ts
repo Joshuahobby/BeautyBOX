@@ -10,7 +10,9 @@ import { mediaStorage, setAdaptersForTests } from "@/adapters/registry";
 import type { MediaStorage } from "@/adapters/storage/types";
 import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
 import { runDueJobs } from "@/modules/jobs/worker";
-import { enqueuePublicSyncBatch, MEDIA_BATCH_SIZE, type MediaSyncScope } from "@/modules/media/publication";
+import {
+  enqueuePublicSyncBatch, MEDIA_BATCH_SIZE, MEDIA_PAGE_BUDGET_MS, setMediaPageBudgetForTests, type MediaSyncScope,
+} from "@/modules/media/publication";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
 import { applyVendorDecision } from "@/modules/staff/vendors";
@@ -40,20 +42,26 @@ function installFakeStorage() {
     /** Storage starts failing after this many more calls. */
     failAfter: Number.POSITIVE_INFINITY,
     onPublish: null as null | ((storageKey: string) => Promise<void>),
+    /** Photos whose private source is missing: publishing them always fails, as in SupabaseMediaStorage. */
+    missingSource: new Set<string>(),
+    /** A slow bucket: each call waits this long. */
+    delayMs: 0,
   };
-  const touch = (storageKey: string) => {
+  const touch = async (storageKey: string) => {
+    if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
     if (state.down || state.failAfter <= 0) throw new Error("storage unavailable");
     state.failAfter--;
     state.calls.set(storageKey, (state.calls.get(storageKey) ?? 0) + 1);
   };
   const fake: MediaStorage = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
     publish: async (storageKey: string) => {
-      touch(storageKey);
+      await touch(storageKey);
+      if (state.missingSource.has(storageKey)) throw new Error("storage_publish_failed: Object not found");
       await state.onPublish?.(storageKey);
       state.publicKeys.add(storageKey);
     },
     unpublish: async (storageKey: string) => {
-      touch(storageKey);
+      await touch(storageKey);
       state.publicKeys.delete(storageKey);
     },
   });
@@ -134,7 +142,10 @@ beforeEach(async () => {
   shop = await seedShop();
   storage = installFakeStorage();
 });
-afterEach(() => setAdaptersForTests({}));
+afterEach(() => {
+  setAdaptersForTests({});
+  setMediaPageBudgetForTests(null);
+});
 
 describe("paginated public photo sync", () => {
   it("suspending a seller with 1,000 approved photos enqueues one batch job, not 1,000", async () => {
@@ -236,8 +247,75 @@ describe("paginated public photo sync", () => {
   });
 });
 
+describe("bounded pages (fix round 1)", () => {
+  it("a page stops at its time budget and the next page carries on, with no photo skipped or repeated", async () => {
+    await setMarketplaceForTests(true);
+    const vendor = await approvedVendor();
+    const { photos } = await publicPhotos(vendor, 60);
+    await db().seller.update({ where: { id: vendor.sellerId }, data: { status: "SUSPENDED", isPaused: true } });
+    await enqueue({ kind: "SELLER", sellerId: vendor.sellerId });
+    setMediaPageBudgetForTests(300);
+    storage.delayMs = 30;
+    await runOneJob();
+    const done = photos.filter((p) => storage.calls.has(p.storageKey));
+    expect(done.length).toBeGreaterThan(0);
+    expect(done.length).toBeLessThan(photos.length);
+    // In id order, and the next page starts after the last photo this one finished.
+    expect(done).toEqual(photos.slice(0, done.length));
+    const [first, next] = await batchJobs();
+    expect(first).toMatchObject({ state: "SUCCEEDED" });
+    expect(next).toMatchObject({ state: "READY", payload: { afterMediaId: done.at(-1)!.id } });
+    storage.delayMs = 0;
+    await runUntilIdle();
+    for (const p of photos) expect(storage.calls.get(p.storageKey), p.id).toBe(1);
+    expect(storage.publicKeys.size).toBe(0);
+  });
+
+  it("runs too short for a page (the payment routes' after-response runs) never claim a batch page", async () => {
+    const vendor = await approvedVendor();
+    await publicPhotos(vendor, 3);
+    await enqueue({ kind: "SELLER", sellerId: vendor.sellerId });
+    // The pawaPay callback and checkout payment routes run 5 jobs within 10 seconds.
+    expect(await runDueJobs({ batchSize: 5, maxRuntimeMs: 10_000 })).toMatchObject({ claimed: 0 });
+    expect(await batchJobs()).toMatchObject([{ state: "READY", attempts: 0 }]);
+    expect(MEDIA_PAGE_BUDGET_MS).toBeLessThanOrEqual(10_000);
+    // The scheduler's run (40 seconds) and the local worker (15 seconds) do.
+    expect(await runDueJobs({ batchSize: 20, maxRuntimeMs: 15_000 })).toMatchObject({ claimed: 1, completed: 1 });
+  });
+
+  it("one photo with a missing source does not stop the rest of a SELLER batch, and gets its own job", async () => {
+    const vendor = await approvedVendor();
+    const { photos } = await publicPhotos(vendor, 30);
+    storage.publicKeys.clear();
+    const broken = photos[12]!;
+    storage.missingSource.add(broken.storageKey);
+    await setMarketplaceForTests(true);
+    await enqueue({ kind: "SELLER", sellerId: vendor.sellerId });
+    await runOneJob();
+    expect(await batchJobs()).toMatchObject([{ state: "SUCCEEDED" }]);
+    for (const p of photos) expect(storage.publicKeys.has(p.storageKey), p.id).toBe(p.id !== broken.id);
+    expect(await db().outboxJob.findMany({ where: { type: "MEDIA_PUBLIC_SYNC" }, select: { entityId: true, payload: true } }))
+      .toEqual([{ entityId: broken.id, payload: { storageKey: broken.storageKey } }]);
+  });
+});
+
 describe("carried from earlier tasks", () => {
   it("a removed photo's public copy is gone after the PRODUCT batch runs", async () => {
+    // Seeded straight in, so nothing but the batch can withdraw them (no sync right after a commit, no per-photo job).
+    await setMarketplaceForTests(true);
+    const vendor = await approvedVendor();
+    const { productId, photos: shown } = await publicPhotos(vendor, 2);
+    const removed = await addProductPhotos(productId, 3, "REJECTED");
+    for (const p of removed) storage.publicKeys.add(p.storageKey);
+    await enqueue({ kind: "PRODUCT", productId });
+    await runUntilIdle();
+    expect(await photoJobs()).toBe(0);
+    for (const p of removed) expect(storage.publicKeys.has(p.storageKey), p.id).toBe(false);
+    // Positive control: the product's approved photos keep their copies.
+    for (const p of shown) expect(storage.publicKeys.has(p.storageKey), p.id).toBe(true);
+  });
+
+  it("a seller's photo removal on an approved product withdraws the removed copy", async () => {
     await setMarketplaceForTests(true);
     const vendor = await approvedVendor();
     const kept = await upload(vendor);
@@ -350,5 +428,22 @@ describe("approval publishes after the photos are public (DR-041)", () => {
     await runUntilIdle();
     expect(await productRow(productId)).toMatchObject({ moderationState: "REJECTED", publishState: "DRAFT" });
     expect(storage.publicKeys.has(approved.media[0]!.storageKey)).toBe(false);
+  });
+
+  it("the batch does not publish an approved draft that can no longer be published (stock gone)", async () => {
+    await setMarketplaceForTests(true);
+    const vendor = await approvedVendor();
+    const productId = await submitProduct(vendor, [await upload(vendor)]);
+    storage.down = true;
+    expect((await approve(productId)).product).toMatchObject({ moderationState: "APPROVED", publishState: "DRAFT" });
+    // The stock runs out while storage is down: this does not change the product's version.
+    const version = (await productRow(productId)).version;
+    await db().inventoryLot.updateMany({ where: { variant: { productId } }, data: { quantityOnHand: 0 } });
+    storage.down = false;
+    await db().outboxJob.updateMany({ where: { state: "RETRY_DUE" }, data: { dueAt: new Date(Date.now() - 1000) } });
+    await runUntilIdle();
+    expect(await productRow(productId)).toMatchObject({ moderationState: "APPROVED", publishState: "DRAFT", version });
+    expect(await db().auditEvent.count({ where: { entityId: productId, action: "PRODUCT_PUBLISHED" } })).toBe(0);
+    expect(await batchJobs()).toMatchObject([{ state: "SUCCEEDED" }]);
   });
 });
