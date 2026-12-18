@@ -100,7 +100,13 @@ export type StaffOfferView = {
   status: "SCHEDULED" | "LIVE" | "ENDED";
   isDemo: boolean;
   version: number;
+  /** CC-52: the shop of a seller's own offer (staff may end it, not edit it); null for a BeautyBOX offer. */
+  shopName: string | null;
 };
+
+/** The product fields a staff offer view needs, with its seller for shopName. */
+const STAFF_OFFER_PRODUCT = { title: true, brand: true, dataOrigin: true, seller: { select: { type: true, name: true } } } as const;
+const shopNameOf = (seller: { type: string; name: string }) => (seller.type === "THIRD_PARTY" ? seller.name : null);
 
 export const offerInput = z.strictObject({
   productIds: z.array(z.uuid()).min(1).max(100),
@@ -153,7 +159,7 @@ function mapStaffOffer(
     endsAt: Date;
     endedAt: Date | null;
     version: number;
-    product: { title: string; brand: string; dataOrigin: string };
+    product: { title: string; brand: string; dataOrigin: string; seller: { type: string; name: string } };
   },
   at: Date,
 ): StaffOfferView {
@@ -170,13 +176,14 @@ function mapStaffOffer(
     status: statusOf(o, at),
     isDemo: o.product.dataOrigin !== "VERIFIED",
     version: o.version,
+    shopName: shopNameOf(o.product.seller),
   };
 }
 
 export async function getStaffOffer(offerId: string): Promise<StaffOfferView> {
   const row = await db().offer.findUnique({
     where: { id: offerId },
-    include: { product: { select: { title: true, brand: true, dataOrigin: true } } },
+    include: { product: { select: STAFF_OFFER_PRODUCT } },
   });
   if (!row) throw notFound();
   return mapStaffOffer(row, now());
@@ -189,7 +196,7 @@ export async function listStaffOffers(opts: { include?: "current" | "all" } = {}
       opts.include === "all"
         ? {}
         : { endsAt: { gt: at }, OR: [{ endedAt: null }, { endedAt: { gt: at } }] },
-    include: { product: { select: { title: true, brand: true, dataOrigin: true } } },
+    include: { product: { select: STAFF_OFFER_PRODUCT } },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
     take: 500,
   });
@@ -311,7 +318,7 @@ export async function createOffers(
   if (created.length > 0) {
     const rows = await db().offer.findMany({
       where: { id: { in: created } },
-      include: { product: { select: { title: true, brand: true, dataOrigin: true } } },
+      include: { product: { select: STAFF_OFFER_PRODUCT } },
       orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
     });
     return rows.map((o) => mapStaffOffer(o, now()));
@@ -323,7 +330,7 @@ export async function createOffers(
       startsAt,
       endsAt,
     },
-    include: { product: { select: { title: true, brand: true, dataOrigin: true } } },
+    include: { product: { select: STAFF_OFFER_PRODUCT } },
     orderBy: [{ startsAt: "asc" }, { createdAt: "asc" }],
   });
   return rows.map((o) => mapStaffOffer(o, now()));
@@ -671,6 +678,7 @@ export async function staffOfferQueue(
           brand: true,
           dataOrigin: true,
           publishState: true,
+          seller: { select: { type: true, name: true } },
           variants: { where: { isActive: true }, select: { id: true, sku: true, priceRwf: true } },
           media: {
             where: { reviewState: { not: "REJECTED" } },
@@ -865,10 +873,13 @@ export async function staffOfferQueue(
 
 export type OfferableProduct = { id: string; title: string; brand: string; priceRwf: number; isDemo: boolean; published: boolean };
 
-/** Products staff can put on offer: drafts and published products, not archived. */
+/**
+ * Products staff can put on offer: BeautyBOX's own drafts and published products, not archived. A
+ * seller sets the prices of its own products, so staff offers and bundles refuse them (DR-167, R18).
+ */
 export async function offerableProducts(): Promise<OfferableProduct[]> {
   const rows = await db().product.findMany({
-    where: { publishState: { not: "ARCHIVED" } },
+    where: { publishState: { not: "ARCHIVED" }, seller: { type: "FIRST_PARTY" } },
     select: {
       id: true,
       title: true,
@@ -912,11 +923,14 @@ export type StaffOfferableProduct = {
   }[];
 };
 
-/** Richer offerable product data for the Staff → Offers composer: SKUs, photos, stock, and active windows. */
+/**
+ * Richer offerable product data for the Staff → Offers and Staff → Bundles composers: SKUs, photos,
+ * stock, and active windows. BeautyBOX's own products only, as offerableProducts.
+ */
 export async function offerableProductsForStaff(): Promise<StaffOfferableProduct[]> {
   const at = now();
   const rows = await db().product.findMany({
-    where: { publishState: { not: "ARCHIVED" } },
+    where: { publishState: { not: "ARCHIVED" }, seller: { type: "FIRST_PARTY" } },
     select: {
       id: true,
       title: true,

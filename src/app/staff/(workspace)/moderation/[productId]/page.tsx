@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ModerationDecision } from "@/components/staff/ModerationDecision";
-import { MODERATION_STATE_LABEL, MODERATION_STATE_TONE, PUBLICATION_CHECK_ACTION } from "@/components/staff/labels";
+import {
+  MODERATION_BLOCKER_ACTION, MODERATION_STATE_LABEL, MODERATION_STATE_TONE, SHOP_STATUS_LABEL, SHOP_STATUS_TONE, WAITING_FOR_STAFF,
+} from "@/components/staff/labels";
 import { Notice } from "@/components/ui/Notice";
 import { formatKigaliDateTime } from "@/messages";
 import { formatRwf } from "@/modules/shared/money";
@@ -29,6 +31,9 @@ export default async function ModerationItemPage({ params }: { params: Promise<{
   });
   const { product, seller } = item;
   const state = product.moderationState;
+  // Stock is the only blocker that clears on its own (R16): the product goes live when the seller adds
+  // stock, unless staff took it out of the shop. Any other blocker needs staff to publish it afterwards.
+  const onlyStock = item.publicationErrors.length === 1 && item.publicationErrors[0] === "NO_VERIFIED_STOCK" && item.shopStatus !== "UNPUBLISHED";
 
   return (
     <div className={styles.workspace}>
@@ -38,10 +43,17 @@ export default async function ModerationItemPage({ params }: { params: Promise<{
       <div className={styles.titleRow}>
         <h1 className="page-title">{product.title}</h1>
         <span className={BADGE[MODERATION_STATE_TONE[state] ?? "plain"]}>{MODERATION_STATE_LABEL[state] ?? state}</span>
-        {product.publishState === "PUBLISHED" ? <span className={styles.badgeOk}>In the shop</span> : <span className={styles.badge}>Not in the shop</span>}
+        {item.shopStatus ? (
+          <span className={BADGE[SHOP_STATUS_TONE[item.shopStatus] ?? "plain"]}>{SHOP_STATUS_LABEL[item.shopStatus]}</span>
+        ) : product.publishState === "PUBLISHED" ? <span className={styles.badgeOk}>In the shop</span> : <span className={styles.badge}>Not in the shop</span>}
         {seller.trustedAutoPublish ? <span className={styles.badge}>Trusted shop</span> : null}
       </div>
 
+      {item.waitingFor ? (
+        <Notice tone="info" title={SHOP_STATUS_LABEL.WAITING!} role="status">
+          <p>{WAITING_FOR_STAFF[item.waitingFor]}</p>
+        </Notice>
+      ) : null}
       {product.moderationNote && (state === "REJECTED" || state === "SUSPENDED") ? (
         <Notice tone="warning" title="Last note sent to the seller">
           <p>{product.moderationNote}</p>
@@ -130,12 +142,18 @@ export default async function ModerationItemPage({ params }: { params: Promise<{
       {item.publicationErrors.length ? (
         <section className={styles.panel} aria-labelledby="moderation-blockers">
           <h2 id="moderation-blockers">Still needed before it goes live</h2>
-          <p>Approving records your checks, but the product stays out of the shop until these are fixed:</p>
-          <ul>
-            {item.publicationErrors.map((error) => (
-              <li key={error}>{PUBLICATION_CHECK_ACTION[error] ?? error}</li>
-            ))}
-          </ul>
+          {onlyStock ? (
+            <p>The product has no stock. When it is approved and the seller adds stock, it goes in the shop on its own.</p>
+          ) : (
+            <>
+              <p>The product stays out of the shop until these are fixed. Then publish it from Staff → Catalog:</p>
+              <ul>
+                {item.publicationErrors.map((error) => (
+                  <li key={error}>{MODERATION_BLOCKER_ACTION[error] ?? error}</li>
+                ))}
+              </ul>
+            </>
+          )}
         </section>
       ) : null}
 

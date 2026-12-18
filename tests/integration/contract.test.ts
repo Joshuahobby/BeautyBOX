@@ -1874,7 +1874,7 @@ describe("API contract conformance (v1.1)", () => {
     // Staff → Moderation: only catalog.moderate; the decision needs every check and a note to send back.
     const ops = await staffHeader("OPERATIONS");
     await call(moderationQueue.GET, "GET", "/staff/moderation", { staff: await staffHeader("FINANCE"), status: 403 });
-    await call(moderationQueue.GET, "GET", "/staff/moderation?state=APPROVED", { staff: ops, status: 422 });
+    await call(moderationQueue.GET, "GET", "/staff/moderation?state=NOT_REQUIRED", { staff: ops, status: 422 });
     const queue = await call(moderationQueue.GET, "GET", "/staff/moderation?limit=10", { staff: ops });
     expect(queue.body).toMatchObject({ nextCursor: null, items: [{ productId, moderationState: "PENDING_REVIEW", photoCount: 1 }] });
     const decide = async (decision: string, extra: Json = {}, status?: number) => {
@@ -1888,6 +1888,9 @@ describe("API contract conformance (v1.1)", () => {
     await decide("REJECT", {}, 422);
     const approved = await decide("APPROVE");
     expect(approved.body).toMatchObject({ product: { moderationState: "APPROVED", moderatedBy: "Contract OPERATIONS" }, decisions: ["REJECT", "SUSPEND"] });
+    // The Approved tab (R17) lists it with its shop status.
+    const approvedTab = await call(moderationQueue.GET, "GET", "/staff/moderation?state=APPROVED", { staff: ops });
+    expect(approvedTab.body).toMatchObject({ items: [{ productId, moderationState: "APPROVED" }] });
 
     // Edits: a price stays live; a text change or a new photo sends it back; a reorder does not.
     const edit = async (body: Json, status?: number) => {

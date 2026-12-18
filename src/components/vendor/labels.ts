@@ -176,6 +176,17 @@ export const MODERATION_TONE: Record<string, "ok" | "warn" | "danger" | "plain">
   SUSPENDED: "danger",
 };
 
+/**
+ * An approved product that is not in the shop yet (R16): the pill, then why. It goes in the shop on its
+ * own once the reason clears; the seller is never told a product is live when it is not.
+ */
+export const WAITING_LABEL = "Approved · not in the shop yet";
+export const WAITING_REASON: Record<string, string> = {
+  STOCK: "Add stock to put it in the shop.",
+  PHOTOS: "Its photos are being prepared for the shop.",
+  OTHER: "BeautyBOX has one more step to finish before it goes in the shop.",
+};
+
 export const PRODUCT_COPY = {
   add: "Add a product",
   newTitle: "Add a product",

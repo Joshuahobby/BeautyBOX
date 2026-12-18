@@ -3,6 +3,7 @@ import { randomInt } from "node:crypto";
 import { Prisma, type ProductModerationState } from "@/generated/prisma/client";
 import { productCodeFrom, productLinkFrom } from "@/lib/vendor-product-form";
 import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { shopStandings, type WaitingFor } from "@/modules/catalog/admin";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { applyLotDelta } from "@/modules/inventory/stock";
@@ -280,7 +281,7 @@ export async function updateVendorProduct(
 
 const selectProduct = {
   id: true, slug: true, title: true, description: true, brand: true, categoryId: true, optionLabel: true,
-  version: true, moderationState: true, moderationNote: true, publishState: true,
+  version: true, moderationState: true, moderationNote: true, publishState: true, publishedAt: true,
   media: { where: { reviewState: { not: "REJECTED" } }, orderBy: { sortOrder: "asc" },
     select: { id: true, alt: true, storageKey: true, reviewState: true } },
   variants: {
@@ -293,9 +294,17 @@ const selectProduct = {
   },
 } satisfies Prisma.ProductSelect;
 
-function view(product: Prisma.ProductGetPayload<{ select: typeof selectProduct }>) {
+type SelectedProduct = Prisma.ProductGetPayload<{ select: typeof selectProduct }>;
+
+/**
+ * waitingFor (R16): what an approved product that is not in the shop yet waits for, so the seller
+ * knows it is not live (STOCK, PHOTOS or OTHER); null otherwise, including for a product staff took
+ * out of the shop.
+ */
+function view({ publishedAt: _publishedAt, ...product }: SelectedProduct, waitingFor: WaitingFor | null) {
   return {
     ...product,
+    waitingFor,
     // Finalization stores a product upload at products/<upload id>.webp.
     media: product.media.map(({ storageKey, ...photo }) => ({
       ...photo, uploadId: storageKey.slice("products/".length, -".webp".length), url: staffMediaUrl(storageKey),
@@ -308,12 +317,20 @@ function view(product: Prisma.ProductGetPayload<{ select: typeof selectProduct }
 }
 
 export type VendorProductView = ReturnType<typeof view>;
+
+async function views(products: SelectedProduct[]): Promise<VendorProductView[]> {
+  const standings = await shopStandings(db(), products);
+  return products.map((product) => {
+    const standing = standings.get(product.id)!;
+    return view(product, standing.shopStatus === "WAITING" ? standing.waitingFor : null);
+  });
+}
 export type VendorProductPage = { items: VendorProductView[]; nextCursor: string | null; commissionBps: number };
 
 export async function getVendorProduct(ctx: VendorContext, productId: string): Promise<VendorProductView> {
   const product = await db().product.findFirst({ where: { id: productId, sellerId: ctx.sellerId }, select: selectProduct });
   if (!product) throw notFound();
-  return view(product);
+  return (await views([product]))[0]!;
 }
 
 /** The categories a seller may choose, in shop order. The same rule as submission (requireCategory). */
@@ -361,6 +378,6 @@ export async function listVendorProducts(ctx: VendorContext, cursor?: string): P
     ] }) },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1, select: selectProduct,
   });
-  const items = rows.slice(0, limit).map(view);
+  const items = await views(rows.slice(0, limit));
   return { items, nextCursor: rows.length > limit ? items[limit - 1]!.id : null, commissionBps: await vendorCommissionBps(ctx) };
 }

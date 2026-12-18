@@ -308,12 +308,17 @@ schemas.StaffOffer = {
     "status",
     "isDemo",
     "version",
+    "shopName",
   ],
   properties: {
     id: { type: "string", format: "uuid" },
     productId: { type: "string", format: "uuid" },
     productTitle: { type: "string" },
     productBrand: { type: "string" },
+    shopName: {
+      type: ["string", "null"],
+      description: "CC-52: the seller shop that runs this offer on its own product (staff can only end it); null for a BeautyBOX offer.",
+    },
     campaign: { type: "string", minLength: 1, maxLength: 80 },
     percentOff: { type: "integer", minimum: 1, maximum: 90 },
     startsAt: { type: "string", format: "date-time" },
@@ -595,10 +600,14 @@ schemas.OrderLine.properties.bundleSavingRwf = {
 schemas.StaffBundle = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "name", "percentOff", "products", "startsAt", "endsAt", "endedAt", "status", "isDemo", "version"],
+  required: ["id", "name", "percentOff", "products", "startsAt", "endsAt", "endedAt", "status", "isDemo", "version", "shopName"],
   properties: {
     id: { type: "string", format: "uuid" },
     name: { type: "string", minLength: 1, maxLength: 80 },
+    shopName: {
+      type: ["string", "null"],
+      description: "CC-52: the seller shop that runs this bundle of its own products (staff can only end it); null for a BeautyBOX bundle.",
+    },
     percentOff: { type: "integer", minimum: 1, maximum: 90 },
     products: {
       type: "array",
@@ -2219,6 +2228,15 @@ contract.info.version = "1.2.15";
 contract.info.description +=
   "\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.";
 
+// CC-52 (R16): why an approved product is not in the shop yet. STOCK clears when stock is added and
+// PHOTOS when the photos are public (the product then goes in the shop on its own); OTHER needs staff.
+const shopWaitingFor = {
+  type: ["string", "null"],
+  enum: ["STOCK", "PHOTOS", "OTHER", null],
+  description:
+    "CC-52: set only for an APPROVED product that has never been in the shop since its approval: STOCK (no stock yet; it goes in the shop on its own when stock is added), PHOTOS (its photos are being made public; it goes in the shop on its own once they are) or OTHER (another publication check fails; staff publish it from Staff → Catalog once it is fixed). Null otherwise, including a product staff took out of the shop.",
+};
+
 // CC-52 (Phase 2 M2c, DR-164 to DR-168): the seller catalogue (products, composer drafts, product
 // photos and stock), seller offers and same-shop bundles with their discount guard rails, and Staff →
 // Moderation. Additive: new paths and schemas, one new error code, one new upload purpose, one new
@@ -2427,7 +2445,7 @@ Object.assign(schemas, {
   VendorProduct: {
     type: "object",
     additionalProperties: false,
-    required: ["id", "slug", "title", "description", "brand", "categoryId", "optionLabel", "version", "moderationState", "moderationNote", "publishState", "media", "variants"],
+    required: ["id", "slug", "title", "description", "brand", "categoryId", "optionLabel", "version", "moderationState", "moderationNote", "publishState", "waitingFor", "media", "variants"],
     description: "CC-52: one of the signed-in shop's own products.",
     properties: {
       id: vendorUuid,
@@ -2441,6 +2459,7 @@ Object.assign(schemas, {
       moderationState: vendorModeration,
       moderationNote: { type: ["string", "null"], description: "The note staff wrote when they sent the product back or paused it." },
       publishState: vendorPublish,
+      waitingFor: shopWaitingFor,
       media: {
         type: "array",
         description: "The product's current photos, cover first. Removed photos are not listed.",
@@ -2654,7 +2673,7 @@ contract.paths["/vendor/products/{productId}/stock"] = {
     operationId: "changeVendorStock",
     summary: "CC-52: add or remove stock for one option",
     description:
-      "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404." +
+      "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404. Adding stock to an APPROVED draft that has never been in the shop since its approval (waitingFor STOCK) publishes it right after the commit once its photos are public (DR-165), with a SYSTEM audit row; during a storage outage the queued batch job publishes it later. A product staff took out of the shop is never put back." +
       productNotes,
     parameters: [vendorId("productId"), ...vendorIdempotency],
     body: vendorRef("VendorStockChangeInput"),
@@ -2703,7 +2722,13 @@ for (const [kind, param] of [["offers", "offerId"], ["bundles", "bundleId"]]) {
 }
 
 // Staff → Moderation (catalog.moderate: ADMIN and OPERATIONS).
-const moderationQueueState = { type: "string", enum: ["PENDING_REVIEW", "REJECTED", "SUSPENDED"] };
+const moderationQueueState = { type: "string", enum: ["PENDING_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"] };
+const shopStatus = {
+  type: ["string", "null"],
+  enum: ["LIVE", "WAITING", "UNPUBLISHED", null],
+  description:
+    "CC-52 (R17): where an APPROVED, unarchived product stands in the shop: LIVE (published), WAITING (approved but never in the shop since; see waitingFor) or UNPUBLISHED (staff took it out from Staff → Catalog). Null for any other review state.",
+};
 const moderationCheckId = { type: "string", enum: ["LABEL_PHOTO", "NO_BANNED_INGREDIENTS", "NO_MEDICAL_CLAIMS"] };
 const moderationDecision = { type: "string", enum: ["APPROVE", "REJECT", "SUSPEND"] };
 const moderationTerms = { type: "array", items: { type: "string" }, description: "Words for the reviewer to look at, such as hydroquinone or cure. They never decide anything." };
@@ -2711,7 +2736,7 @@ Object.assign(schemas, {
   StaffModerationSummary: {
     type: "object",
     additionalProperties: false,
-    required: ["productId", "title", "brand", "sellerId", "shopName", "categoryTitle", "moderationState", "publishState", "submittedAt", "moderatedAt", "photoCount", "coverUrl", "flaggedTerms", "version"],
+    required: ["productId", "title", "brand", "sellerId", "shopName", "categoryTitle", "moderationState", "publishState", "submittedAt", "moderatedAt", "photoCount", "coverUrl", "flaggedTerms", "version", "shopStatus", "waitingFor"],
     properties: {
       productId: vendorUuid,
       title: { type: "string" },
@@ -2727,6 +2752,8 @@ Object.assign(schemas, {
       coverUrl: { type: ["string", "null"], format: "uri" },
       flaggedTerms: moderationTerms,
       version: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+      shopStatus,
+      waitingFor: shopWaitingFor,
     },
   },
   StaffModerationPage: {
@@ -2741,7 +2768,7 @@ Object.assign(schemas, {
   StaffModerationItem: {
     type: "object",
     additionalProperties: false,
-    required: ["product", "seller", "photos", "variants", "criteriaText", "checksVersion", "checks", "flaggedTerms", "publicationErrors", "decisions"],
+    required: ["product", "seller", "photos", "variants", "criteriaText", "checksVersion", "checks", "flaggedTerms", "publicationErrors", "decisions", "shopStatus", "waitingFor"],
     properties: {
       product: {
         type: "object",
@@ -2816,6 +2843,8 @@ Object.assign(schemas, {
         description: "What would still keep the product out of the shop after an approval, such as NO_VERIFIED_STOCK or CATEGORY_UNPUBLISHED.",
       },
       decisions: { type: "array", items: moderationDecision, description: "The decisions this product can take now; none for an archived product." },
+      shopStatus,
+      waitingFor: shopWaitingFor,
     },
   },
   StaffModerationDecisionInput: {
@@ -2845,8 +2874,8 @@ const moderationNotes =
 contract.paths["/staff/moderation"] = {
   get: moderationOperation({
     operationId: "listModerationQueue",
-    summary: "CC-52: third-party products in one review state, the one waiting longest first",
-    description: "state defaults to PENDING_REVIEW; limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422." + moderationNotes,
+    summary: "CC-52: third-party products in one review state",
+    description: "state defaults to PENDING_REVIEW, ordered by the one waiting longest first. APPROVED (R17) lists approved products with their shopStatus so staff can pause one after a complaint; APPROVED, REJECTED and SUSPENDED are ordered by the latest decision first. Archived products are never listed. limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422." + moderationNotes,
     parameters: [
       { name: "state", in: "query", required: false, schema: moderationQueueState },
       { name: "cursor", in: "query", required: false, schema: vendorUuid },
@@ -2869,7 +2898,7 @@ contract.paths["/staff/moderation/{productId}/decision"] = {
     operationId: "decideModeration",
     summary: "CC-52: approve, send back or pause a third-party product",
     description:
-      "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-041); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it." +
+      "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-165); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it." +
       moderationNotes,
     parameters: [vendorId("productId"), ...vendorIdempotency],
     body: vendorRef("StaffModerationDecisionInput"),

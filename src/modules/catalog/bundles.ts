@@ -84,6 +84,8 @@ export type StaffBundleView = {
   status: "SCHEDULED" | "LIVE" | "ENDED";
   isDemo: boolean;
   version: number;
+  /** CC-52: the shop of a seller's own bundle (staff may end it, not edit it); null for a BeautyBOX bundle. */
+  shopName: string | null;
 };
 
 export const bundleInput = z.strictObject({
@@ -132,6 +134,7 @@ export async function listStaffBundles(
             ],
           },
     include: {
+      seller: { select: { type: true, name: true } },
       items: {
         orderBy: { position: "asc" },
         include: {
@@ -152,6 +155,7 @@ export async function listStaffBundles(
     status: statusOf(b, at),
     isDemo: b.dataOrigin !== "VERIFIED",
     version: b.version,
+    shopName: b.seller.type === "THIRD_PARTY" ? b.seller.name : null,
   }));
 }
 

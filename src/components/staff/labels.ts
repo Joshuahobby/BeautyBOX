@@ -76,3 +76,32 @@ export const MODERATION_STATE_TONE: Record<string, "ok" | "warn" | "danger" | "p
   REJECTED: "danger",
   SUSPENDED: "danger",
 };
+
+/** Where an approved seller product stands in the shop (Staff → Moderation, R17). */
+export const SHOP_STATUS_LABEL: Record<string, string> = {
+  LIVE: "In the shop",
+  WAITING: "Not in the shop yet",
+  UNPUBLISHED: "Taken out of the shop by staff",
+};
+
+export const SHOP_STATUS_TONE: Record<string, "ok" | "warn" | "danger" | "plain"> = {
+  LIVE: "ok",
+  WAITING: "warn",
+  UNPUBLISHED: "plain",
+};
+
+/** Why an approved seller product is not in the shop yet, and what puts it there (R16). */
+export const WAITING_FOR_STAFF: Record<string, string> = {
+  STOCK: "No stock yet. It goes in the shop on its own when the seller adds stock.",
+  PHOTOS: "Its photos are being made ready. It goes in the shop on its own once they are.",
+  OTHER: "A publication check still fails. Fix it, then publish the product from Staff → Catalog.",
+};
+
+/**
+ * What still keeps a seller product out of the shop, as the next step, on the moderation screen. Stock
+ * is the seller's to add, not a count at the BeautyBOX shop.
+ */
+export const MODERATION_BLOCKER_ACTION: Record<string, string> = {
+  ...PUBLICATION_CHECK_ACTION,
+  NO_VERIFIED_STOCK: "The seller adds stock in the seller app.",
+};

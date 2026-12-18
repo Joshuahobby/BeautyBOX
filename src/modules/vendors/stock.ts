@@ -1,11 +1,14 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { MAX_STOCK } from "@/lib/vendor-product-form";
-import { audit } from "@/modules/audit/audit";
+import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { publishApprovedDraft } from "@/modules/catalog/admin";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { applyLotDelta } from "@/modules/inventory/stock";
+import { enqueuePublicSyncBatch, ensurePublicCopies } from "@/modules/media/publication";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { transaction, type Tx } from "@/server/db";
+import { logEvent } from "@/server/log";
 import { lockProductWriter, type VendorContext } from "./identity";
 
 // The database permits only one active location per seller. Reads and writes require approval too.
@@ -36,22 +39,40 @@ export async function ensureVendorLot(tx: Tx, ctx: VendorContext, variantId: str
 }
 
 type StockReceipt = { onHand: number; reserved: number; available: number; version: number };
+type WaitingProduct = { productId: string; version: number };
+
+/**
+ * R16: an approved product that has not been in the shop since its approval goes live once the seller
+ * adds stock. Right after the commit, in DR-041 order: its photos are made public, then it is published
+ * through the catalogue's publication guard, only if it is still that approved, never-published draft
+ * and nothing else blocks it. The batch job queued with the stock change is the durable backstop.
+ */
+async function publishWaitingProduct(waiting: WaitingProduct, requestId: string | null) {
+  try {
+    await ensurePublicCopies(waiting.productId);
+    await publishApprovedDraft(waiting.productId, waiting.version, SYSTEM_ACTOR, requestId, { neverPublished: true });
+  } catch {
+    logEvent("warn", "vendor_stock_publish_deferred", {});
+  }
+}
 
 export async function changeVendorStock(
   ctx: VendorContext,
-  input: { variantId: string; expectedVersion: number; delta: number; productId?: string },
+  input: { variantId: string; expectedVersion: number; delta: number; productId: string },
   key: string,
   requestId: string | null,
 ): Promise<StockReceipt> {
-  return transaction(async tx => {
+  let waiting = null as WaitingProduct | null;
+  const receipt = await transaction(async tx => {
+    waiting = null;
     await lockProductWriter(tx, ctx);
     const { variantId, productId, expectedVersion, delta } = input;
     // Bind the route's product to the option before claiming a key or creating a lot.
-    const [product] = await tx.$queryRaw<{ editable: boolean }[]>`
-      SELECT p.publish_state <> 'ARCHIVED' AND p.moderation_state <> 'SUSPENDED' AS editable
+    const [product] = await tx.$queryRaw<{ editable: boolean; waiting: boolean; version: number }[]>`
+      SELECT p.publish_state <> 'ARCHIVED' AND p.moderation_state <> 'SUSPENDED' AS editable,
+        p.moderation_state = 'APPROVED' AND p.publish_state = 'DRAFT' AND p.published_at IS NULL AS waiting, p.version
       FROM commerce.products p JOIN commerce.variants v ON v.product_id = p.id
-      WHERE p.seller_id = ${ctx.sellerId}::uuid AND v.id = ${variantId}::uuid AND v.is_active
-        AND p.id = COALESCE(${productId ?? null}::uuid, p.id)
+      WHERE p.seller_id = ${ctx.sellerId}::uuid AND v.id = ${variantId}::uuid AND v.is_active AND p.id = ${productId}::uuid
       FOR SHARE OF p`;
     if (!product) throw notFound();
     const claim = await claimIdempotencyKey(tx, {
@@ -79,9 +100,16 @@ export async function changeVendorStock(
     const receipt = { onHand, reserved, available: onHand - reserved, version: lot.version + 1 };
     await audit(tx, { actor, entityType: "inventory_lot", entityId: lotId, action: "VENDOR_STOCK_CHANGED",
       before: { onHand: lot.quantityOnHand, version: lot.version }, after: receipt, reason, requestId });
+    if (delta > 0 && product.waiting) {
+      // A stock change leaves the product's version as it is: the batch publishes it at this version.
+      await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_STOCK_ADDED", product.version, { neverPublished: true });
+      waiting = { productId, version: product.version };
+    }
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "vendor-stock", resourceId: JSON.stringify(receipt), responseStatus: 200,
     });
     return receipt;
   });
+  if (waiting) await publishWaitingProduct(waiting, requestId);
+  return receipt;
 }

@@ -761,6 +761,8 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
 .catalogChecks { padding-left: 1.1em; color: var(--color-warning-text); font-size: 0.875rem; }
 .catalogChecks li + li { margin-top: 2px; }
 .nowrap { white-space: nowrap; }
+/* A secondary link in a table row (Review in Moderation): a 44px target without a button. */
+.rowLink { min-height: 44px; display: inline-flex; align-items: center; font-size: 0.875rem; font-weight: 600; }
 .bulkBar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; padding: 14px 16px; border: 1px solid #e8e7e9; border-radius: 14px; background: #fff; }
 .bulkBar .filterField:nth-of-type(2) { flex: 1 1 260px; }
 .bulkBar .filterField input { width: 100%; }

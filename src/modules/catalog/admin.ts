@@ -574,10 +574,19 @@ async function applyPublication(
  * version, and nothing blocks publication now (stock, category, photos). Otherwise it stays an
  * approved draft and Staff → Catalog shows why. The caller has made the photos public.
  */
-export async function publishApprovedDraft(productId: string, approvedVersion: number, actor: Actor, requestId: string | null): Promise<boolean> {
+export async function publishApprovedDraft(
+  productId: string,
+  approvedVersion: number,
+  actor: Actor,
+  requestId: string | null,
+  opts: { neverPublished?: boolean } = {},
+): Promise<boolean> {
   return transaction(async (tx) => {
+    // neverPublished (R16): only a product that has not been in the shop since its approval. A product
+    // staff took out of the shop keeps its publishedAt and is never put back this way.
     const rows = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM commerce.products WHERE id = ${productId}::uuid AND moderation_state = 'APPROVED' FOR UPDATE`;
+      SELECT id FROM commerce.products WHERE id = ${productId}::uuid AND moderation_state = 'APPROVED'
+        ${opts.neverPublished ? Prisma.sql`AND published_at IS NULL` : Prisma.empty} FOR UPDATE`;
     if (rows.length === 0) return false;
     const view = await loadStaffProduct(tx, productId);
     if (view.version !== approvedVersion || view.publishState !== "DRAFT") return false;
@@ -593,6 +602,44 @@ export async function publishApprovedDraft(productId: string, approvedVersion: n
     });
     return true;
   });
+}
+
+/**
+ * Where an approved seller product stands in the shop (R16, R17):
+ * - LIVE: published.
+ * - WAITING: an approved draft that has not been in the shop since its approval (publishedAt is null).
+ *   It goes live on its own: after the approval once its photos are public, or when the seller adds
+ *   stock (changeVendorStock). `waitingFor` says what it waits for.
+ * - UNPUBLISHED: an approved draft that was in the shop and that staff took out (Staff → Catalog keeps
+ *   publishedAt). Nothing puts it back but staff.
+ * Null for a product that is not approved, or archived.
+ */
+export type ShopStatus = "LIVE" | "WAITING" | "UNPUBLISHED";
+/** STOCK: no stock to sell. PHOTOS: every check passes and only the public photo copies are missing. OTHER: a step for staff. */
+export type WaitingFor = "STOCK" | "PHOTOS" | "OTHER";
+export type ShopStanding = { shopStatus: ShopStatus | null; waitingFor: WaitingFor | null };
+
+type StandingInput = { id: string; moderationState: string; publishState: string; publishedAt: Date | null };
+
+/** The shop standing of each product, by id, with one product query and one stock query for the waiting ones. */
+export async function shopStandings(client: Tx | ReturnType<typeof db>, products: StandingInput[]): Promise<Map<string, ShopStanding>> {
+  const waiting = products.filter((p) => p.moderationState === "APPROVED" && p.publishState === "DRAFT" && p.publishedAt === null);
+  const views = new Map((await loadStaffProducts(client, waiting.map((p) => p.id))).map((v) => [v.product.id, v]));
+  return new Map(products.map((p): [string, ShopStanding] => {
+    if (p.moderationState !== "APPROVED" || p.publishState === "ARCHIVED") return [p.id, { shopStatus: null, waitingFor: null }];
+    if (p.publishState === "PUBLISHED") return [p.id, { shopStatus: "LIVE", waitingFor: null }];
+    if (p.publishedAt !== null) return [p.id, { shopStatus: "UNPUBLISHED", waitingFor: null }];
+    const errors = views.get(p.id)?.publicationErrors ?? [];
+    const waitingFor: WaitingFor = errors.includes("NO_VERIFIED_STOCK") ? "STOCK" : errors.length === 0 ? "PHOTOS" : "OTHER";
+    return [p.id, { shopStatus: "WAITING", waitingFor }];
+  }));
+}
+
+/** Which of these products are seller (third-party) products, reviewed in Staff → Moderation. */
+export async function moderatedProductIds(productIds: string[]): Promise<Set<string>> {
+  if (productIds.length === 0) return new Set();
+  const rows = await db().product.findMany({ where: { id: { in: productIds }, seller: { type: "THIRD_PARTY" } }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
 }
 
 export async function listCategoriesForStaff() {

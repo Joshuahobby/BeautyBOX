@@ -70,15 +70,19 @@ export function setMediaPageBudgetForTests(ms: number | null) {
 /**
  * Records, in the caller's transaction, that every third-party photo in the scope must be brought up
  * to date: one job that pages through them (handleMediaPublicSyncBatch), not one job per photo. With
- * `publishVersion` (PRODUCT scope, from an approval) the job also publishes the approved draft once its
- * photos are public, if the product is still at that version (DR-041).
+ * `publishVersion` (PRODUCT scope, from an approval or a seller's stock change) the job also publishes the
+ * approved draft once its photos are public, if the product is still at that version (DR-041). With
+ * `neverPublished` (R16, the stock change) only if it has not been in the shop since its approval.
  */
-export async function enqueuePublicSyncBatch(tx: Tx, scope: MediaSyncScope, reason: string, publishVersion?: number): Promise<void> {
+export async function enqueuePublicSyncBatch(
+  tx: Tx, scope: MediaSyncScope, reason: string, publishVersion?: number, opts: { neverPublished?: boolean } = {},
+): Promise<void> {
   const id = randomUUID();
+  const publish = scope.kind === "PRODUCT" && publishVersion !== undefined;
   await enqueueJob(tx, {
     type: "MEDIA_PUBLIC_SYNC_BATCH", uniqueIntentKey: `media-batch:${scope.kind}:${id}`,
     entityId: scope.kind === "PRODUCT" ? scope.productId : scope.kind === "SELLER" ? scope.sellerId : id,
-    payload: { scope, afterMediaId: null, ...(scope.kind === "PRODUCT" && publishVersion !== undefined && { publishVersion }) },
+    payload: { scope, afterMediaId: null, ...(publish && { publishVersion }), ...(publish && opts.neverPublished && { neverPublished: true }) },
   });
   logEvent("info", "media_batch_requested", { scope: scope.kind, reason });
 }
@@ -93,6 +97,7 @@ const batchPayload = z.object({
   /** The first page's job id, so every later page has one deterministic key. */
   rootJobId: z.uuid().optional(),
   publishVersion: z.number().int().positive().optional(),
+  neverPublished: z.literal(true).optional(),
 });
 
 /** Third-party photos only: a batch never touches the BeautyBOX shop's own photos. */
@@ -135,7 +140,7 @@ const OUTAGE_RUN = 5;
 export async function handleMediaPublicSyncBatch(job: ClaimedJob): Promise<JobOutcome> {
   const parsed = batchPayload.safeParse(job.payload);
   if (!parsed.success) return { kind: "NEEDS_REVIEW", errorCode: "BAD_PAYLOAD" };
-  const { scope, afterMediaId, publishVersion } = parsed.data;
+  const { scope, afterMediaId, publishVersion, neverPublished } = parsed.data;
   const rootJobId = parsed.data.rootJobId ?? job.id;
   const deadline = Date.now() + pageBudgetMs;
   const rows = await db().productMedia.findMany({
@@ -181,7 +186,7 @@ export async function handleMediaPublicSyncBatch(job: ClaimedJob): Promise<JobOu
       if (cursor) {
         await enqueueJob(tx, {
           type: "MEDIA_PUBLIC_SYNC_BATCH", uniqueIntentKey: `media-batch:${rootJobId}:${cursor}`, entityId: job.entityId,
-          payload: { scope, afterMediaId: cursor, rootJobId, ...(publishVersion !== undefined && { publishVersion }) },
+          payload: { scope, afterMediaId: cursor, rootJobId, ...(publishVersion !== undefined && { publishVersion }), ...(neverPublished && { neverPublished }) },
         });
       }
     });
@@ -191,7 +196,7 @@ export async function handleMediaPublicSyncBatch(job: ClaimedJob): Promise<JobOu
   if (!cursor && failed.length === 0 && publishVersion !== undefined && scope.kind === "PRODUCT") {
     // Imported here because the catalogue imports this module.
     const { publishApprovedDraft } = await import("@/modules/catalog/admin");
-    await publishApprovedDraft(scope.productId, publishVersion, SYSTEM_ACTOR, null);
+    await publishApprovedDraft(scope.productId, publishVersion, SYSTEM_ACTOR, null, { neverPublished });
   }
   return { kind: "DONE" };
 }

@@ -1,7 +1,9 @@
 import "server-only";
 import type { Prisma, ProductModerationState } from "@/generated/prisma/client";
 import { audit, SYSTEM_ACTOR, type Actor } from "@/modules/audit/audit";
-import { loadStaffProduct, publishApprovedDraft, type PublicationError } from "@/modules/catalog/admin";
+import {
+  loadStaffProduct, publishApprovedDraft, shopStandings, type PublicationError, type ShopStanding,
+} from "@/modules/catalog/admin";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import {
   FDA_CRITERIA_TEXT, flagTerms, MODERATION_CHECKS_VERSION, requiredChecks, type ModerationCheckId,
@@ -23,7 +25,7 @@ import { logEvent } from "@/server/log";
 // read or decide. The BeautyBOX seller's products, a malformed id and an unknown id all look like a
 // missing item (404). A Trusted seller's submissions are approved by the system (autoApproveTrusted).
 
-export type ModerationQueueState = "PENDING_REVIEW" | "REJECTED" | "SUSPENDED";
+export type ModerationQueueState = "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "SUSPENDED";
 export type ModerationDecision = "APPROVE" | "REJECT" | "SUSPEND";
 
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
@@ -57,7 +59,7 @@ const optionName = (attributes: Prisma.JsonValue) =>
 
 // ---- Queue ---------------------------------------------------------------------------------------
 
-export type ModerationSummary = {
+export type ModerationSummary = ShopStanding & {
   productId: string;
   title: string;
   brand: string;
@@ -75,21 +77,28 @@ export type ModerationSummary = {
 };
 export type ModerationPage = { items: ModerationSummary[]; nextCursor: string | null };
 
-/** The products in one moderation state, the one waiting longest first. */
+/**
+ * The products in one moderation state, archived ones left out (they take no decision). Waiting for
+ * review: the one waiting longest first. Approved (R17), sent back and paused: the latest decision first.
+ */
 export async function moderationQueue(
   staff: StaffIdentity,
   query: { state?: ModerationQueueState; cursor?: string; limit?: number },
 ): Promise<ModerationPage> {
   requireModerator(staff);
   const limit = Math.min(Math.max(query.limit ?? 25, 1), 50);
-  const where: Prisma.ProductWhereInput = { moderationState: query.state ?? "PENDING_REVIEW", seller: { type: "THIRD_PARTY" } };
+  const state = query.state ?? "PENDING_REVIEW";
+  const where: Prisma.ProductWhereInput = { moderationState: state, publishState: { not: "ARCHIVED" }, seller: { type: "THIRD_PARTY" } };
+  const orderBy: Prisma.ProductOrderByWithRelationInput[] = state === "PENDING_REVIEW"
+    ? [{ moderationSubmittedAt: { sort: "asc", nulls: "last" } }, { id: "asc" }]
+    : [{ moderatedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }];
   // A cursor that no longer matches the filter starts again from the first page.
   const cursorValid = query.cursor && isUuid(query.cursor)
     ? (await db().product.count({ where: { AND: [where, { id: query.cursor }] } })) === 1
     : false;
   const rows = await db().product.findMany({
     where,
-    orderBy: [{ moderationSubmittedAt: { sort: "asc", nulls: "last" } }, { id: "asc" }],
+    orderBy,
     take: limit + 1,
     ...(cursorValid ? { cursor: { id: query.cursor! }, skip: 1 } : {}),
     include: {
@@ -98,7 +107,9 @@ export async function moderationQueue(
       media: { where: { reviewState: { not: "REJECTED" } }, orderBy: { sortOrder: "asc" }, select: { storageKey: true } },
     },
   });
-  const items = rows.slice(0, limit).map((p) => ({
+  const shown = rows.slice(0, limit);
+  const standings = await shopStandings(db(), shown);
+  const items = shown.map((p) => ({
     productId: p.id,
     title: p.title,
     brand: p.brand,
@@ -113,6 +124,7 @@ export async function moderationQueue(
     coverUrl: p.media[0] ? staffMediaUrl(p.media[0].storageKey) : null,
     flaggedTerms: flagTerms([p.title, p.brand, p.description].join("\n")),
     version: p.version,
+    ...standings.get(p.id)!,
   }));
   return { items, nextCursor: rows.length > limit ? items[limit - 1]!.productId : null };
 }
@@ -135,6 +147,7 @@ async function readModerationItem(productId: string) {
     : null;
   if (!p) throw notFound();
   const staffView = await loadStaffProduct(db(), p.id);
+  const standing = (await shopStandings(db(), [p])).get(p.id)!;
   const hasPhoto = p.media.length > 0;
   const lastChecks = p.moderationChecks as { version?: number; checks?: Record<string, boolean>; decidedBy?: string } | null;
   return {
@@ -178,6 +191,7 @@ async function readModerationItem(productId: string) {
       (error) => !RESOLVED_BY_APPROVAL.includes(error) && !(error === "NO_APPROVED_PHOTO" && hasPhoto),
     ),
     decisions: [...decisionsFor(p)],
+    ...standing,
   };
 }
 
@@ -256,6 +270,10 @@ export async function completeApproval(followUp: ApprovalFollowUp | null, actor:
  * resubmissions after rejection. The caller already versioned the product in this transaction,
  * so the system decision leaves the seller's version unchanged. The caller passes the result to
  * completeApproval after its commit.
+ *
+ * An edit keeps the product's place in the shop (R17): a live product stays live, and one that staff
+ * took out of the shop (an approved draft with publishedAt kept) stays out. Only a product that has not
+ * been in the shop since its approval, such as a new listing, is published.
  */
 export async function autoApproveTrusted(tx: Tx, productId: string, requestId: string | null): Promise<ApprovalFollowUp> {
   const [row] = await tx.$queryRaw<{ trusted: boolean }[]>`
@@ -263,7 +281,9 @@ export async function autoApproveTrusted(tx: Tx, productId: string, requestId: s
     WHERE p.id = ${productId}::uuid AND s.type = 'THIRD_PARTY' FOR UPDATE OF p`;
   if (!row) throw notFound();
   if (!row.trusted) throw new DomainError("ACTION_NOT_ALLOWED", "This shop's products need a BeautyBOX review.");
-  const before = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { moderationState: true, publishState: true, version: true } });
+  const before = await tx.product.findUniqueOrThrow({
+    where: { id: productId }, select: { moderationState: true, publishState: true, publishedAt: true, version: true },
+  });
   const at = now();
   await tx.product.update({
     where: { id: productId },
@@ -273,7 +293,7 @@ export async function autoApproveTrusted(tx: Tx, productId: string, requestId: s
       contentReviewedAt: at, contentReviewedBy: null, imageRightsConfirmedAt: at, imageRightsConfirmedBy: null,
     },
   });
-  const publishVersion = (await approvePhotos(tx, productId)) ? before.version : null;
+  const publishVersion = (await approvePhotos(tx, productId)) && before.publishedAt === null ? before.version : null;
   await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "TRUSTED_AUTO_APPROVE", publishVersion ?? undefined);
   await audit(tx, {
     actor: SYSTEM_ACTOR, entityType: "product", entityId: productId, action: "PRODUCT_MODERATION_AUTO_APPROVED",
@@ -348,6 +368,9 @@ export async function decideModeration(
           ...review, moderationState: "APPROVED", moderationNote: note || null,
           moderationChecks: { version: MODERATION_CHECKS_VERSION, checks, decidedBy: "STAFF" },
           contentReviewedAt: at, contentReviewedBy: staff.staffId, imageRightsConfirmedAt: at, imageRightsConfirmedBy: staff.staffId,
+          // A staff approval puts the product back on the way into the shop (R16): it goes live once
+          // nothing blocks it, including when the seller adds stock later.
+          publishedAt: null,
         },
       });
       // Still a draft at this commit: completeApproval publishes it once its photos are public.

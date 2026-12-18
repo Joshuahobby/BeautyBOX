@@ -7,7 +7,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { keepAmount, TEXT_LIMITS, wholeNumber } from "@/lib/vendor-product-form";
-import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY, STOCK_COPY } from "./labels";
+import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY, STOCK_COPY, WAITING_LABEL, WAITING_REASON } from "./labels";
 import { keptPhotoIds, PhotoPicker, type PhotoItem } from "./PhotoPicker";
 import { ProductStatePill } from "./ProductStatePill";
 import { StockStepper } from "./StockStepper";
@@ -30,6 +30,8 @@ export type EditableProduct = {
   moderationState: string;
   moderationNote: string | null;
   publishState: string;
+  /** Approved but not in the shop yet, and why (R16); null otherwise. */
+  waitingFor: string | null;
   media: { uploadId: string; url: string }[];
   variants: { id: string; name: string; sku: string; priceRwf: number; stock: number; reserved: number; committed: number; lotVersion: number | null }[];
 };
@@ -156,8 +158,13 @@ export function ProductEditForm({
     <form className={`${styles.stack} ${styles.composer}`} onSubmit={save} noValidate aria-labelledby="product-title">
       <div className={styles.docHead}>
         <h1 id="product-title" className="page-title">{saved.text.title}</h1>
-        <ProductStatePill state={saved.moderationState} />
+        <ProductStatePill state={saved.moderationState} waitingFor={saved.moderationState === "APPROVED" ? product.waitingFor : null} />
       </div>
+      {saved.moderationState === "APPROVED" && product.waitingFor ? (
+        <Notice tone="info" title={WAITING_LABEL}>
+          <p>{WAITING_REASON[product.waitingFor]}</p>
+        </Notice>
+      ) : null}
       {saved.moderationState === "APPROVED" && !locked && reReviewNotice ? (
         <Notice tone="warning" title="Before you change the details">
           <p>{reReviewNotice}</p>

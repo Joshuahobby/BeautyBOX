@@ -393,7 +393,7 @@ export const staffVendorKycQuery = z.strictObject({
 // ---- Staff moderation of seller products (Phase 2 M2c) ----------------------------------------
 
 export const staffModerationQuery = z.strictObject({
-  state: z.enum(["PENDING_REVIEW", "REJECTED", "SUSPENDED"]).optional(),
+  state: z.enum(["PENDING_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"]).optional(),
   cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });

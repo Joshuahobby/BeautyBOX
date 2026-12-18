@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
-import { PRODUCT_COPY, PROMOTION_COPY, VENDOR_EMPTY, VENDOR_TABS } from "@/components/vendor/labels";
+import { PRODUCT_COPY, PROMOTION_COPY, VENDOR_EMPTY, VENDOR_TABS, WAITING_REASON } from "@/components/vendor/labels";
 import { ProductStatePill } from "@/components/vendor/ProductStatePill";
 import styles from "@/components/vendor/Vendor.module.css";
 import { MODERATION_TYPICAL_WAIT } from "@/modules/catalog/moderation-checks";
@@ -76,7 +76,10 @@ export default async function VendorProductsPage({ searchParams }: { searchParam
                   <Link href={`/vendor/products/${product.id}`} className={styles.productLink}>
                     {product.title}
                   </Link>
-                  <ProductStatePill state={product.moderationState} />
+                  <ProductStatePill state={product.moderationState} waitingFor={product.waitingFor} />
+                  {product.moderationState === "APPROVED" && product.waitingFor ? (
+                    <p className={`label-text ${styles.lead}`}>{WAITING_REASON[product.waitingFor]}</p>
+                  ) : null}
                   {(product.moderationState === "REJECTED" || product.moderationState === "SUSPENDED") && product.moderationNote ? (
                     <p className={`label-text ${styles.lead}`}>{PRODUCT_COPY.noteFromBeautybox(product.moderationNote)}</p>
                   ) : null}

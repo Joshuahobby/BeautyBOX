@@ -29,6 +29,7 @@ function editable(product: VendorProductView): EditableProduct {
     moderationState: product.moderationState,
     moderationNote: product.moderationNote,
     publishState: product.publishState,
+    waitingFor: product.waitingFor,
     media: product.media.map(({ uploadId, url }) => ({ uploadId, url })),
     variants: product.variants.map((variant) => ({
       id: variant.id, name: optionName(variant.attributes), sku: variant.sku, priceRwf: variant.priceRwf,

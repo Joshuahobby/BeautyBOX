@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
-import { MODERATION_STATE_LABEL, MODERATION_STATE_TONE } from "@/components/staff/labels";
+import {
+  MODERATION_STATE_LABEL, MODERATION_STATE_TONE, SHOP_STATUS_LABEL, SHOP_STATUS_TONE, WAITING_FOR_STAFF,
+} from "@/components/staff/labels";
 import { formatKigaliDateTime } from "@/messages";
 import { moderationQueue, type ModerationQueueState, type ModerationSummary } from "@/modules/staff/moderation";
 import { staffPageAccess } from "@/server/staff-page";
@@ -9,14 +11,16 @@ import styles from "@/components/staff/Vendors.module.css";
 
 export const dynamic = "force-dynamic";
 
-const STATES = ["PENDING_REVIEW", "REJECTED", "SUSPENDED"] as const satisfies readonly ModerationQueueState[];
+const STATES = ["PENDING_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"] as const satisfies readonly ModerationQueueState[];
 const TAB_LABEL: Record<ModerationQueueState, string> = {
   PENDING_REVIEW: "Waiting for review",
+  APPROVED: "Approved",
   REJECTED: "Sent back for changes",
   SUSPENDED: "Paused",
 };
 const EMPTY: Record<ModerationQueueState, string> = {
   PENDING_REVIEW: "No seller products are waiting for review.",
+  APPROVED: "No seller products are approved yet.",
   REJECTED: "No products are waiting for the seller's changes.",
   SUSPENDED: "No products are paused.",
 };
@@ -27,7 +31,18 @@ function StateBadge({ state }: { state: string }) {
   return <span className={BADGE[MODERATION_STATE_TONE[state] ?? "plain"]}>{MODERATION_STATE_LABEL[state] ?? state}</span>;
 }
 
-const sent = (item: ModerationSummary) => (item.submittedAt ? formatKigaliDateTime(item.submittedAt) : "Not recorded");
+/** An approved product's place in the shop, and what it waits for when it is not there yet (R16, R17). */
+function ShopStatus({ item }: { item: ModerationSummary }) {
+  if (!item.shopStatus) return null;
+  return (
+    <>
+      <span className={BADGE[SHOP_STATUS_TONE[item.shopStatus] ?? "plain"]}>{SHOP_STATUS_LABEL[item.shopStatus]}</span>
+      {item.waitingFor ? <span className="label-text muted"> {WAITING_FOR_STAFF[item.waitingFor]}</span> : null}
+    </>
+  );
+}
+
+const dateOf = (value: string | null) => (value ? formatKigaliDateTime(value) : "Not recorded");
 const words = (item: ModerationSummary) => (item.flaggedTerms.length ? item.flaggedTerms.join(", ") : "None found");
 
 // Staff → Moderation (Phase 2 M2c, spec §7.3): seller products to review against the Rwanda FDA checks,
@@ -40,6 +55,12 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
   const state = STATES.find((value) => value === sp.state) ?? "PENDING_REVIEW";
   const cursor = typeof sp.cursor === "string" && UUID.test(sp.cursor) ? sp.cursor : undefined;
   const page = await moderationQueue(access.staff, { state, cursor, limit: 25 });
+  // Waiting for review shows when the seller sent it; the other tabs show the latest decision, their order.
+  const pending = state === "PENDING_REVIEW";
+  const approved = state === "APPROVED";
+  const dateLabel = pending ? "Sent" : "Decided";
+  const when = (item: ModerationSummary) => dateOf(pending ? item.submittedAt : item.moderatedAt);
+  const listLabel = approved ? "Approved seller products" : "Products to review";
 
   const href = (changes: { state?: ModerationQueueState; cursor?: string | null }) => {
     const params = new URLSearchParams();
@@ -56,7 +77,7 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
       <div className={styles.header}>
         <h1 className="page-title">Moderation</h1>
         <p className={styles.intro}>
-          Check each seller product against the Rwanda FDA rules before shoppers can see it. Approve it, send it back with a note, or pause it.
+          Check each seller product against the Rwanda FDA rules before shoppers can see it. Approve it, send it back with a note, or pause it. Approved shows the products already approved, so you can pause one after a complaint.
         </p>
       </div>
 
@@ -79,7 +100,7 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
         </div>
       ) : (
         <>
-          <ul className={staff.mobileOrderList} aria-label="Products to review">
+          <ul className={staff.mobileOrderList} aria-label={listLabel}>
             {page.items.map((item) => (
               <li key={item.productId}>
                 <div className={styles.itemHead}>
@@ -93,27 +114,50 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
                   <dd>{item.shopName}</dd>
                   <dt>Category</dt>
                   <dd>{item.categoryTitle}</dd>
-                  <dt>Sent</dt>
-                  <dd>{sent(item)}</dd>
-                  <dt>Photos</dt>
-                  <dd>{item.photoCount}</dd>
-                  <dt>Words to check</dt>
-                  <dd>{words(item)}</dd>
+                  <dt>{dateLabel}</dt>
+                  <dd>{when(item)}</dd>
+                  {approved ? (
+                    <>
+                      <dt>Shop</dt>
+                      <dd><ShopStatus item={item} /></dd>
+                    </>
+                  ) : (
+                    <>
+                      <dt>Photos</dt>
+                      <dd>{item.photoCount}</dd>
+                      <dt>Words to check</dt>
+                      <dd>{words(item)}</dd>
+                    </>
+                  )}
                 </dl>
+                {approved ? (
+                  <Link href={`/staff/moderation/${item.productId}#moderation-decision`} className={styles.rowAction} aria-label={`Pause or send back ${item.title}`}>
+                    Pause or send back
+                  </Link>
+                ) : null}
               </li>
             ))}
           </ul>
-          <div className={`${staff.tableRegion} ${staff.orderTable}`} role="region" aria-label="Products to review" tabIndex={0}>
+          <div className={`${staff.tableRegion} ${staff.orderTable}`} role="region" aria-label={listLabel} tabIndex={0}>
             <table className={staff.table}>
               <thead>
                 <tr>
                   <th scope="col">Product</th>
                   <th scope="col">Shop</th>
                   <th scope="col">Category</th>
-                  <th scope="col">Sent</th>
-                  <th scope="col" className={staff.num}>Photos</th>
-                  <th scope="col">Words to check</th>
-                  <th scope="col">State</th>
+                  <th scope="col">{dateLabel}</th>
+                  {approved ? (
+                    <>
+                      <th scope="col">In the shop</th>
+                      <th scope="col">Action</th>
+                    </>
+                  ) : (
+                    <>
+                      <th scope="col" className={staff.num}>Photos</th>
+                      <th scope="col">Words to check</th>
+                      <th scope="col">State</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -126,12 +170,25 @@ export default async function ModerationPage({ searchParams }: { searchParams: P
                     </td>
                     <td>{item.shopName}</td>
                     <td>{item.categoryTitle}</td>
-                    <td className="tabular">{sent(item)}</td>
-                    <td className={staff.num}>{item.photoCount}</td>
-                    <td>{words(item)}</td>
-                    <td>
-                      <StateBadge state={item.moderationState} />
-                    </td>
+                    <td className="tabular">{when(item)}</td>
+                    {approved ? (
+                      <>
+                        <td><ShopStatus item={item} /></td>
+                        <td>
+                          <Link href={`/staff/moderation/${item.productId}#moderation-decision`} className={styles.rowAction} aria-label={`Pause or send back ${item.title}`}>
+                            Pause or send back
+                          </Link>
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className={staff.num}>{item.photoCount}</td>
+                        <td>{words(item)}</td>
+                        <td>
+                          <StateBadge state={item.moderationState} />
+                        </td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>

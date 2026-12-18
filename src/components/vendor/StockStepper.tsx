@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/TextField";
@@ -14,6 +15,7 @@ type Props = Stock & { sellerId: string; productId: string; variantId: string; o
 
 /** Each option saves independently of the product form. Only confirmed changes advance the lot version. */
 export function StockStepper({ sellerId, productId, variantId, option, onHand, reserved, version }: Props) {
+  const router = useRouter();
   const [stock, setStock] = useState({ onHand, reserved, version });
   const [pending, setPending] = useState(0);
   const [sending, setSending] = useState(false);
@@ -53,6 +55,8 @@ export function StockStepper({ sellerId, productId, variantId, option, onHand, r
       setStock(receipt);
       if (restock) setQuantity("");
       setSaved(true);
+      // Added stock can put an approved product in the shop (R16): reload the page's shop status.
+      if (delta > 0) router.refresh();
     } catch (caught) {
       // Never apply the same delta automatically after a conflict or a lost response.
       setError(isDefiniteRejection(caught) ? caught.message : STOCK_COPY.uncertain);

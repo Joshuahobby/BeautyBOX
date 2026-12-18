@@ -192,6 +192,15 @@
   text-underline-offset: 3px;
 }
 
+/* A row's own action link, such as "Pause or send back" on the Approved tab: a 44 px target. */
+.rowAction {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
 .titleRow {
   display: flex;
   flex-wrap: wrap;

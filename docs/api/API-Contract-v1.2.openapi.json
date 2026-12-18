@@ -8158,7 +8158,7 @@
       "post": {
         "operationId": "changeVendorStock",
         "summary": "CC-52: add or remove stock for one option",
-        "description": "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
+        "description": "Changes the option's vendor-managed lot at the shop's active dispatch location, creating it on first use. Versioned on the lot (409 VERSION_CONFLICT) and idempotent; a replay returns the first receipt. Stock can never go below the units reserved or committed for orders (409 STOCK_CHANGED). Every accepted change writes one inventory movement with actor VENDOR and the member's id. A SUSPENDED or archived product is 409 ACTION_NOT_ALLOWED; an option of another product or shop is 404. Adding stock to an APPROVED draft that has never been in the shop since its approval (waitingFor STOCK) publishes it right after the commit once its photos are public (DR-165), with a SYSTEM audit row; during a storage outage the queued batch job publishes it later. A product staff took out of the shop is never put back. Every route needs an APPROVED shop (403 FORBIDDEN otherwise). The shop comes from the session; another shop's product is 404, exactly like a missing one.",
         "security": [
           {
             "VendorSession": []
@@ -8429,8 +8429,8 @@
     "/staff/moderation": {
       "get": {
         "operationId": "listModerationQueue",
-        "summary": "CC-52: third-party products in one review state, the one waiting longest first",
-        "description": "state defaults to PENDING_REVIEW; limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
+        "summary": "CC-52: third-party products in one review state",
+        "description": "state defaults to PENDING_REVIEW, ordered by the one waiting longest first. APPROVED (R17) lists approved products with their shopStatus so staff can pause one after a complaint; APPROVED, REJECTED and SUSPENDED are ordered by the latest decision first. Archived products are never listed. limit 1 to 50, default 25. A cursor that no longer matches the filter starts again from the first page. An unknown filter is 422. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
         "security": [
           {
             "StaffSession": []
@@ -8445,6 +8445,7 @@
               "type": "string",
               "enum": [
                 "PENDING_REVIEW",
+                "APPROVED",
                 "REJECTED",
                 "SUSPENDED"
               ]
@@ -8552,7 +8553,7 @@
       "post": {
         "operationId": "decideModeration",
         "summary": "CC-52: approve, send back or pause a third-party product",
-        "description": "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-041); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
+        "description": "Versioned (409 VERSION_CONFLICT) and idempotent; a decision the product's state does not allow is 409 ACTION_NOT_ALLOWED. APPROVE approves the photos and, when nothing else blocks publication, publishes the product right after the commit once its photos are public (DR-165); during a storage outage it waits as an approved draft and the queued batch job publishes it later. REJECT and SUSPEND take a published product out of the shop in the same write. Each decision is audited with the checks and their version, queues one paginated public-copy check for the product's photos and e-mails the shop (product approved, changes needed, or paused; the note is not in the e-mail). Returns the product as the reviewer now sees it. Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.",
         "security": [
           {
             "StaffSession": []
@@ -12851,7 +12852,8 @@
           "endedAt",
           "status",
           "isDemo",
-          "version"
+          "version",
+          "shopName"
         ],
         "properties": {
           "id": {
@@ -12867,6 +12869,13 @@
           },
           "productBrand": {
             "type": "string"
+          },
+          "shopName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CC-52: the seller shop that runs this offer on its own product (staff can only end it); null for a BeautyBOX offer."
           },
           "campaign": {
             "type": "string",
@@ -13108,7 +13117,8 @@
           "endedAt",
           "status",
           "isDemo",
-          "version"
+          "version",
+          "shopName"
         ],
         "properties": {
           "id": {
@@ -13119,6 +13129,13 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80
+          },
+          "shopName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CC-52: the seller shop that runs this bundle of its own products (staff can only end it); null for a BeautyBOX bundle."
           },
           "percentOff": {
             "type": "integer",
@@ -16193,6 +16210,7 @@
           "moderationState",
           "moderationNote",
           "publishState",
+          "waitingFor",
           "media",
           "variants"
         ],
@@ -16254,6 +16272,19 @@
               "PUBLISHED",
               "ARCHIVED"
             ]
+          },
+          "waitingFor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "STOCK",
+              "PHOTOS",
+              "OTHER",
+              null
+            ],
+            "description": "CC-52: set only for an APPROVED product that has never been in the shop since its approval: STOCK (no stock yet; it goes in the shop on its own when stock is added), PHOTOS (its photos are being made public; it goes in the shop on its own once they are) or OTHER (another publication check fails; staff publish it from Staff → Catalog once it is fixed). Null otherwise, including a product staff took out of the shop."
           },
           "media": {
             "type": "array",
@@ -16720,7 +16751,9 @@
           "photoCount",
           "coverUrl",
           "flaggedTerms",
-          "version"
+          "version",
+          "shopStatus",
+          "waitingFor"
         ],
         "properties": {
           "productId": {
@@ -16798,6 +16831,32 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "shopStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "LIVE",
+              "WAITING",
+              "UNPUBLISHED",
+              null
+            ],
+            "description": "CC-52 (R17): where an APPROVED, unarchived product stands in the shop: LIVE (published), WAITING (approved but never in the shop since; see waitingFor) or UNPUBLISHED (staff took it out from Staff → Catalog). Null for any other review state."
+          },
+          "waitingFor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "STOCK",
+              "PHOTOS",
+              "OTHER",
+              null
+            ],
+            "description": "CC-52: set only for an APPROVED product that has never been in the shop since its approval: STOCK (no stock yet; it goes in the shop on its own when stock is added), PHOTOS (its photos are being made public; it goes in the shop on its own once they are) or OTHER (another publication check fails; staff publish it from Staff → Catalog once it is fixed). Null otherwise, including a product staff took out of the shop."
           }
         }
       },
@@ -16842,7 +16901,9 @@
           "checks",
           "flaggedTerms",
           "publicationErrors",
-          "decisions"
+          "decisions",
+          "shopStatus",
+          "waitingFor"
         ],
         "properties": {
           "product": {
@@ -17129,6 +17190,32 @@
               ]
             },
             "description": "The decisions this product can take now; none for an archived product."
+          },
+          "shopStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "LIVE",
+              "WAITING",
+              "UNPUBLISHED",
+              null
+            ],
+            "description": "CC-52 (R17): where an APPROVED, unarchived product stands in the shop: LIVE (published), WAITING (approved but never in the shop since; see waitingFor) or UNPUBLISHED (staff took it out from Staff → Catalog). Null for any other review state."
+          },
+          "waitingFor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "STOCK",
+              "PHOTOS",
+              "OTHER",
+              null
+            ],
+            "description": "CC-52: set only for an APPROVED product that has never been in the shop since its approval: STOCK (no stock yet; it goes in the shop on its own when stock is added), PHOTOS (its photos are being made public; it goes in the shop on its own once they are) or OTHER (another publication check fails; staff publish it from Staff → Catalog once it is fixed). Null otherwise, including a product staff took out of the shop."
           }
         }
       },
