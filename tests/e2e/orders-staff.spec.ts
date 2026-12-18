@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, test, type APIRequestContext, type Browser, type Page } from "./fixtures";
 import pg from "pg";
 import sharp from "sharp";
-import { addSimpleToCart, axeViolations, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
+import { addSimpleToCart, appOrigin, axeViolations, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
 
 // I09-I11 in a real browser against the production build: private order links from the
 // simulated SMS inbox (T15), a customer cancellation request decided by staff, and staff
@@ -46,7 +46,7 @@ async function staffMember(role: "OPERATIONS" | "SUPPORT" | "FINANCE" | "ADMIN",
 
 async function staffPage(browser: Browser, role: "OPERATIONS" | "SUPPORT" | "FINANCE" | "ADMIN", name?: string) {
   // Reduced motion: accessibility scans must see settled colours, not a mid-transition frame.
-  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": await staffMember(role, name) }, viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ baseURL: appOrigin(), reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": await staffMember(role, name) }, viewport: { width: 1440, height: 900 } });
   return { context, page: await context.newPage() };
 }
 
@@ -71,7 +71,7 @@ test("T15: the confirmation SMS link opens the order once, on another device", a
   await runJobs(request);
 
   // A second device opens the simulated SMS inbox and follows the private link.
-  const phone = await browser.newContext({ baseURL: env.APP_ORIGIN, viewport: { width: 360, height: 780 } });
+  const phone = await browser.newContext({ baseURL: appOrigin(), viewport: { width: 360, height: 780 } });
   const handset = await phone.newPage();
   await handset.goto("/dev/sms");
   const message = handset.getByRole("listitem").filter({ hasText: reference }).filter({ hasText: "Payment received" });
@@ -88,7 +88,7 @@ test("T15: the confirmation SMS link opens the order once, on another device", a
   await phone.close();
 
   // The same link in a third browser is refused, with a support path.
-  const third = await browser.newContext({ baseURL: env.APP_ORIGIN });
+  const third = await browser.newContext({ baseURL: appOrigin() });
   const other = await third.newPage();
   await other.goto(href);
   await expect(other.getByRole("heading", { name: "This order link can't be used" })).toBeVisible();
@@ -512,7 +512,7 @@ test("bulk preparation uses guarded order commands and shows each result", async
 
 test("bulk processing reports successful and rejected orders separately", async ({ page, browser }) => {
   const first = await buy(page, "detangling-comb");
-  const secondPage = await browser.newPage({ baseURL: env.APP_ORIGIN });
+  const secondPage = await browser.newPage({ baseURL: appOrigin() });
   const second = await buy(secondPage, "makeup-sponge-pair");
   await secondPage.close();
   const { context, page: ops } = await staffPage(browser, "OPERATIONS");
@@ -929,7 +929,7 @@ test("bulk refund checks queue a lookup of the existing refund", async ({ page, 
 
 test("bulk refund decisions keep each order and amount separate", async ({ page, browser }) => {
   const first = await buy(page, "edge-control-gel");
-  const secondPage = await browser.newPage({ baseURL: env.APP_ORIGIN });
+  const secondPage = await browser.newPage({ baseURL: appOrigin() });
   const second = await buy(secondPage, "makeup-sponge-pair");
   await secondPage.close();
   const refs = [first.reference, second.reference];

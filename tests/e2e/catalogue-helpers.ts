@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import pg from "pg";
 import type { BrowserContext } from "@playwright/test";
+import { appOrigin } from "./helpers";
 
 const env = parseEnv(readFileSync(".env.test", "utf8"));
 export async function catalogueSql(query: string, values: string[]) {
@@ -24,5 +25,5 @@ export async function signInCatalogueSeller(context: BrowserContext) {
     VALUES ($1,$2,$3,'Synthetic seller')`, [shop,user,user+"@example.test"]);
   await catalogueSql(`INSERT INTO commerce.dispatch_locations (seller_id,label,address_text,lat,lng,parcel_rules,is_active,approval_state,data_origin)
     VALUES ($1,'Test','Synthetic',-1.94,30.06,'{}',true,'APPROVED','SYNTHETIC_DEMO')`, [shop]);
-  await context.addCookies([{ name: "bb_test_vendor", value: user + ":aal1", url: env.APP_ORIGIN!, httpOnly: true, sameSite: "Lax" }]);
+  await context.addCookies([{ name: "bb_test_vendor", value: user + ":aal1", url: appOrigin(), httpOnly: true, sameSite: "Lax" }]);
 }

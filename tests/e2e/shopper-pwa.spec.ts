@@ -3,6 +3,7 @@ import { expect, test, type Page } from "./fixtures";
 import {
   addSimpleToCart,
   adminHeader,
+  appOrigin,
   axeViolations,
   checkoutToPayment,
   expectNoHorizontalScroll,
@@ -34,7 +35,7 @@ const heading = (page: Page, name: string) =>
 async function configure(request: APIRequestContext, flags: typeof on) {
   const headers = {
     "x-test-staff": await adminHeader(),
-    origin: "http://localhost:3100",
+    origin: appOrigin(),
     "Idempotency-Key": crypto.randomUUID(),
   };
   const response = await request.get("/api/v1/staff/settings", { headers });
@@ -367,7 +368,7 @@ test("the worker reconciles a queued cart from a background sync event without a
   let registrationId = "";
   cdp.on("ServiceWorker.workerRegistrationUpdated", ({ registrations }) => {
     for (const item of registrations) {
-      if (item.scopeURL === "http://localhost:3100/" && !item.isDeleted)
+      if (item.scopeURL === appOrigin() + "/" && !item.isDeleted)
         registrationId = item.registrationId;
     }
   });
@@ -385,7 +386,7 @@ test("the worker reconciles a queued cart from a background sync event without a
   const initial = await liveCart();
   expect(initial.quantities).toEqual([]);
   const dispatch = async () => cdp.send("ServiceWorker.dispatchSyncEvent", {
-    origin:"http://localhost:3100", registrationId, tag:"bb-cart", lastChance:false,
+    origin: appOrigin(), registrationId, tag:"bb-cart", lastChance:false,
   });
   await context.setOffline(false);
   await dispatch();
@@ -660,7 +661,7 @@ test("edits from the open storefront preserve a conflicting live quantity until 
   ).toBeVisible();
   const update = await context.request.post("/api/v1/cart/lines", {
     headers: {
-      origin: "http://localhost:3100",
+      origin: appOrigin(),
       "Idempotency-Key": crypto.randomUUID(),
     },
     data: {
