@@ -16,7 +16,7 @@ import { handleNotificationSend } from "@/modules/notifications/handler";
 import { handleVendorNotificationSend } from "@/modules/vendors/notifications";
 import { handleVendorPushSend } from "@/modules/vendors/push";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
-import { handleMediaPublicSync } from "@/modules/media/publication";
+import { handleMediaPublicSync, handleMediaPublicSyncBatch, mediaPageBudgetMs } from "@/modules/media/publication";
 import { handleKycPurge } from "@/modules/vendors/kyc-purge";
 import { logEvent } from "@/server/log";
 
@@ -39,6 +39,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   REFUND_SUBMIT: handleRefundSubmit,
   REFUND_CHECK: handleRefundCheck,
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
+  MEDIA_PUBLIC_SYNC_BATCH: handleMediaPublicSyncBatch,
   KYC_PURGE: handleKycPurge,
 };
 for (const type of DEFERRED_JOB_TYPES) HANDLERS[type] = deferredHandler();
@@ -60,12 +61,35 @@ export const handledJobTypes = (): readonly JobType[] => Object.keys(HANDLERS) a
 
 export const LEASE_SECONDS = 60;
 
+/**
+ * Jobs that can run for a whole page budget (MEDIA_PUBLIC_SYNC_BATCH: up to 100 storage calls). A run
+ * takes at most one per claim round, after its live jobs, and only while it has room for a full page
+ * and a margin. So the payment routes' after-response runs (8 to 10 seconds) never take one and a
+ * payment job never waits behind a page, and a page never outlasts the lease of the jobs claimed with it.
+ */
+const LONG_RUNNING: readonly JobType[] = ["MEDIA_PUBLIC_SYNC_BATCH"];
+const LONG_RUNNING_MARGIN_MS = 2_000;
+
+// A scheduler run shorter than a page and its margin never claims a photo page, so pages would wait forever.
+// Said once per process, so a misconfigured scheduler is visible without a line on every tick. The payment
+// routes' after-response runs are short on purpose and are not scheduled runs.
+let warnedShortRun = false;
+
 export function registerJobHandler(type: JobType, handler: Handler) {
   HANDLERS[type] = handler;
 }
 
-export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: number; onlyJobId?: string }): Promise<WorkerResult> {
+export async function runDueJobs(input: {
+  batchSize: number; maxRuntimeMs: number; onlyJobId?: string;
+  /** True for the scheduler and the local worker loop: runs that are meant to claim photo pages. */
+  scheduled?: boolean;
+}): Promise<WorkerResult> {
   const started = now().getTime();
+  const neededMs = mediaPageBudgetMs() + LONG_RUNNING_MARGIN_MS;
+  if (input.scheduled && !warnedShortRun && input.maxRuntimeMs < neededMs) {
+    warnedShortRun = true;
+    logEvent("warn", "media_page_run_too_short", { maxRuntimeMs: input.maxRuntimeMs, neededMs });
+  }
   const owner = `worker-${randomUUID()}`;
   if (!input.onlyJobId) {
     // Deletion retries on the next tick. A failed cleanup must never stall payments.
@@ -83,9 +107,11 @@ export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: numbe
   while (now().getTime() - started < input.maxRuntimeMs) {
     const remaining = input.batchSize - result.claimed;
     if (remaining <= 0) break;
+    const roomForPage = input.maxRuntimeMs - (now().getTime() - started) >= neededMs;
     const jobs = await claimDueJobs({
       batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId,
       deferredTypes: DEFERRED_JOB_TYPES, deferredLimit: deferredBudget,
+      heavyTypes: LONG_RUNNING, heavyLimit: input.onlyJobId || roomForPage ? 1 : 0,
     });
     if (jobs.length === 0) break;
     result.claimed += jobs.length;

@@ -27,6 +27,14 @@ import * as kycFinalize from "@/app/api/v1/vendor/kyc/[docId]/finalize/route";
 import * as mediaIntents from "@/app/api/v1/vendor/media/upload-intents/route";
 import * as mediaContent from "@/app/api/v1/vendor/media/[uploadId]/content/route";
 import * as mediaFinalize from "@/app/api/v1/vendor/media/[uploadId]/finalize/route";
+import * as productsRoute from "@/app/api/v1/vendor/products/route";
+import * as productRoute from "@/app/api/v1/vendor/products/[productId]/route";
+import * as productStockRoute from "@/app/api/v1/vendor/products/[productId]/stock/route";
+import * as productDraftsRoute from "@/app/api/v1/vendor/products/drafts/route";
+import * as offersRoute from "@/app/api/v1/vendor/promotions/offers/route";
+import * as endOfferRoute from "@/app/api/v1/vendor/promotions/offers/[offerId]/end/route";
+import * as bundlesRoute from "@/app/api/v1/vendor/promotions/bundles/route";
+import * as endBundleRoute from "@/app/api/v1/vendor/promotions/bundles/[bundleId]/end/route";
 import * as pushRoute from "@/app/api/v1/vendor/push/route";
 import * as pushStatusRoute from "@/app/api/v1/vendor/push/status/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
@@ -196,6 +204,17 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["media/upload-intents/route.ts", mediaIntents.POST, "POST", "/vendor/media/upload-intents", { body: {} }],
   ["media/[uploadId]/content/route.ts", mediaContent.PUT, "PUT", "/vendor/media/x/content", { params: { uploadId: id() }, headers: { "content-type": "image/png" } }],
   ["media/[uploadId]/finalize/route.ts", mediaFinalize.POST, "POST", "/vendor/media/x/finalize", { params: { uploadId: id() }, body: {} }],
+  ["products/route.ts", productsRoute.GET, "GET", "/vendor/products"],
+  ["products/route.ts", productsRoute.POST, "POST", "/vendor/products", { body: {} }],
+  ["products/[productId]/route.ts", productRoute.GET, "GET", "/vendor/products/x", { params: { productId: id() } }],
+  ["products/[productId]/route.ts", productRoute.PATCH, "PATCH", "/vendor/products/x", { params: { productId: id() }, body: {} }],
+  ["products/[productId]/stock/route.ts", productStockRoute.POST, "POST", "/vendor/products/x/stock", { params: { productId: id() }, body: {} }],
+  ["products/drafts/route.ts", productDraftsRoute.GET, "GET", "/vendor/products/drafts"],
+  ["products/drafts/route.ts", productDraftsRoute.PUT, "PUT", "/vendor/products/drafts", { body: {} }],
+  ["promotions/offers/route.ts", offersRoute.POST, "POST", "/vendor/promotions/offers", { body: {} }],
+  ["promotions/offers/[offerId]/end/route.ts", endOfferRoute.POST, "POST", "/vendor/promotions/offers/x/end", { params: { offerId: id() }, body: {} }],
+  ["promotions/bundles/route.ts", bundlesRoute.POST, "POST", "/vendor/promotions/bundles", { body: {} }],
+  ["promotions/bundles/[bundleId]/end/route.ts", endBundleRoute.POST, "POST", "/vendor/promotions/bundles/x/end", { params: { bundleId: id() }, body: {} }],
   ["push/route.ts", pushRoute.POST, "POST", "/vendor/push", { body: { subscription } }],
   ["push/route.ts", pushRoute.DELETE, "DELETE", "/vendor/push", { body: { endpoint: subscription.endpoint } }],
   ["push/status/route.ts", pushStatusRoute.POST, "POST", "/vendor/push/status", { body: { subscription } }],

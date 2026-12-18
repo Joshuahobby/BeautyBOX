@@ -4,7 +4,7 @@ import path from "node:path";
 import pg from "pg";
 import sharp from "sharp";
 import { expect, test, type Browser, type Page } from "./fixtures";
-import { adminHeader, axeViolations, expectNoHorizontalScroll } from "./helpers";
+import { adminHeader, appOrigin, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
 // Phase 2 M1 vendor onboarding in a real browser against the production build: an ADMIN opens
 // seller applications, a new seller walks /sell (test Turnstile, KYC upload, dispatch, payout,
@@ -70,7 +70,7 @@ async function operationsHeader(): Promise<string> {
 
 async function staffSession(browser: Browser, header: string, viewport: Size) {
   // Reduced motion: accessibility scans must see settled colours, not a mid-transition frame.
-  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": header }, viewport });
+  const context = await browser.newContext({ baseURL: appOrigin(), reducedMotion: "reduce", extraHTTPHeaders: { "x-test-staff": header }, viewport });
   return { context, page: await context.newPage() };
 }
 
@@ -99,8 +99,8 @@ async function audit(page: Page, where: string) {
 // test closes them through the Settings page; this closes them through the same audited API if it did not run.
 test.afterAll(async ({ playwright }) => {
   const api = await playwright.request.newContext({
-    baseURL: env.APP_ORIGIN,
-    extraHTTPHeaders: { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! },
+    baseURL: appOrigin(),
+    extraHTTPHeaders: { "x-test-staff": await adminHeader(), origin: appOrigin() },
   });
   try {
     const current = await api.get("/api/v1/staff/settings");
@@ -477,6 +477,8 @@ for (const journey of JOURNEYS) {
     await ops.page.getByRole("link", { name: shopName, exact: true }).filter({ visible: true }).click();
     await expect(ops.page.getByRole("heading", { name: shopName, exact: true }).filter({ visible: true })).toBeVisible();
     await expect(ops.page.getByText("Everything an approval needs is in place.").filter({ visible: true })).toBeVisible();
+    await expect(ops.page.getByText(/^1 page, about \d+\.\d MB\. Opening a page is recorded in the audit trail\.$/).filter({ visible: true })).toHaveCount(2);
+    await expect(ops.page.getByRole("status").filter({ visible: true, hasText: "These two names are different" })).toHaveCount(0);
     for (const label of ["Business registration certificate", "Tax (TIN) certificate"]) {
       const pages = ops.page.getByRole("group", { name: `Pages of ${label}` }).filter({ visible: true });
       await pages.getByRole("button", { name: "Show page 1" }).filter({ visible: true }).click();
@@ -485,7 +487,6 @@ for (const journey of JOURNEYS) {
       await expect.poll(() => preview.evaluate((img: HTMLImageElement) => (img.complete ? img.naturalWidth : 0))).toBeGreaterThan(0);
     }
     await expect(ops.page.getByText(journey.hours.shown, { exact: true }).filter({ visible: true })).toBeVisible();
-    await expect(ops.page.getByText(/^Uploaded file: \d/).filter({ visible: true })).toHaveCount(2);
     // Once under the documents' name, and again as the payout name when the two match.
     await expect(ops.page.getByText(documentName, { exact: true }).filter({ visible: true })).toHaveCount(journey.holder === "same" ? 2 : 1);
     await expect(ops.page.getByText("These two names are different").filter({ visible: true })).toHaveCount(journey.holder === "same" ? 0 : 1);
@@ -517,7 +518,7 @@ for (const journey of JOURNEYS) {
 
 /** Opens seller applications if they are closed, so an autosave test also runs on its own (-g). */
 async function ensureApplicationsOpen(page: Page) {
-  const headers = { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN! };
+  const headers = { "x-test-staff": await adminHeader(), origin: appOrigin() };
   const current = await page.request.get("/api/v1/staff/settings", { headers });
   expect(current.status()).toBe(200);
   const settings = await current.json();
@@ -763,7 +764,7 @@ test("a delayed recovery read cannot overwrite a competing bio", async ({ page }
     await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
     await bio.fill("Local typing");
     const update = await page.request.put("/api/v1/vendor/onboarding", {
-      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      headers: { origin: appOrigin(), "Idempotency-Key": randomUUID() },
       data: { expectedVersion: version, onboardingStep: 1, bio: "Other screen" },
     });
     expect(update.status()).toBe(200);
@@ -820,7 +821,7 @@ test("a save during reload asks the seller to review and try again", async ({ pa
   try {
     await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
     const update = await page.request.put("/api/v1/vendor/onboarding", {
-      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      headers: { origin: appOrigin(), "Idempotency-Key": randomUUID() },
       data: { expectedVersion: version, onboardingStep: 1, bio: "Arrived during reload" },
     });
     expect(update.status()).toBe(200);
@@ -839,7 +840,7 @@ test("a manual conflict keeps the typed phone and moving focus preserves a dispu
   const elsewhere = async (bio: string) => {
     const { version } = await row();
     const update = await page.request.put("/api/v1/vendor/onboarding", {
-      headers: { origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() },
+      headers: { origin: appOrigin(), "Idempotency-Key": randomUUID() },
       data: { expectedVersion: version, onboardingStep: 1, bio },
     });
     expect(update.status()).toBe(200);
@@ -874,7 +875,7 @@ test("a manual conflict keeps the typed phone and moving focus preserves a dispu
 
 test("409 reloads and keeps the field being typed", async ({ browser }) => {
   test.setTimeout(120_000);
-  const context = await browser.newContext({ baseURL: env.APP_ORIGIN, viewport: { width: 360, height: 780 } });
+  const context = await browser.newContext({ baseURL: appOrigin(), viewport: { width: 360, height: 780 } });
   try {
     const here = await context.newPage();
     const { row } = await sellerOnDocuments(here);

@@ -8,9 +8,9 @@ describe("job handlers", () => {
     expect(new Set(handledJobTypes())).toEqual(new Set(Object.values(JobType)));
   });
 
-  it("the deferred types are exactly the three types later milestones enqueue (M2b ships VENDOR_PUSH_SEND)", () => {
+  it("the deferred types are exactly the two types later milestones enqueue (M2b ships VENDOR_PUSH_SEND, M2c MEDIA_PUBLIC_SYNC_BATCH)", () => {
     expect([...DEFERRED_JOB_TYPES].sort()).toEqual(
-      ["MEDIA_PUBLIC_SYNC_BATCH", "VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_EXECUTE"],
+      ["VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_EXECUTE"],
     );
   });
 

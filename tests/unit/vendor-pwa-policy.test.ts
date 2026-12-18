@@ -192,7 +192,10 @@ describe("vendor push", () => {
 
   it("lists only approved seller events with fixed copy and fixed /vendor paths", () => {
     expect(Object.keys(VENDOR_PUSH_COPY).sort()).toEqual(
-      ["VENDOR_APPROVED", "VENDOR_ONBOARDING_SUBMITTED", "VENDOR_REJECTED", "VENDOR_RESUMED", "VENDOR_SUSPENDED"],
+      [
+        "VENDOR_APPROVED", "VENDOR_ONBOARDING_SUBMITTED", "VENDOR_PRODUCT_APPROVED", "VENDOR_PRODUCT_CHANGES_NEEDED",
+        "VENDOR_PRODUCT_SUSPENDED", "VENDOR_REJECTED", "VENDOR_RESUMED", "VENDOR_SUSPENDED",
+      ],
     );
     expect(Object.keys(VENDOR_PUSH_COPY)).not.toContain("VENDOR_STEP_UP_OTP");
     expect(Object.keys(VENDOR_PUSH_COPY)).not.toContain("VENDOR_MFA_RESET");

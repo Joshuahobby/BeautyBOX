@@ -26,7 +26,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   const body = await readJson(request, runJobsInput);
   // First, so slow or failing jobs cannot hold it up: launch-list retention and spent rate-limit counters.
   await runHousekeepingSafely();
-  const result = await runDueJobs({ batchSize: body.batchSize, maxRuntimeMs: body.maxRuntimeSeconds * 1000 });
+  const result = await runDueJobs({ batchSize: body.batchSize, maxRuntimeMs: body.maxRuntimeSeconds * 1000, scheduled: true });
   // Last, so a slow storage service cannot delay the jobs: raw photo uploads nobody can still use.
   if (Date.now() - started < STORAGE_HOUSEKEEPING_LATEST_START_MS) await runStorageHousekeepingSafely();
   return jsonResponse(result, { requestId: ctx.requestId });

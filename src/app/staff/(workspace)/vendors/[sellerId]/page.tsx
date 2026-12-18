@@ -9,7 +9,7 @@ import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
-import { getStaffVendorDetail } from "@/modules/staff/vendors";
+import { canViewKycHolderName, getStaffVendorDetail, kycPageBytes } from "@/modules/staff/vendors";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
 
@@ -27,6 +27,8 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
     throw cause;
   });
   const role = access.staff.role;
+  const pageBytes = detail.canViewKyc ? await kycPageBytes(access.staff, detail.sellerId, detail.kycDocuments.map((doc) => doc.docId)) : {};
+  const documents = detail.kycDocuments.map((doc) => ({ ...doc, pageBytes: pageBytes[doc.docId] ?? null }));
   const canApprove = can(role, "vendors.approve");
   const canConfigure = can(role, "vendors.configureCommercial");
   const canResetMfa = can(role, "staff.manage");
@@ -94,12 +96,12 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
       <section className={styles.panel} aria-labelledby="vendor-names">
         <h2 id="vendor-names">Names to compare</h2>
         {detail.holderNameMismatch ? (
-          <Notice tone="warning" title="These two names are different" role="status">
+          <Notice tone="warning" title="These two names are different">
             <p>Check the documents before approving. A payout to an account in another name can be delayed or go to the wrong person.</p>
           </Notice>
         ) : null}
         <dl className={styles.facts}>
-          <div><dt>Name on ID or RDB certificate</dt><dd>{detail.kycHolderName ?? "Not set"}</dd></div>
+          {canViewKycHolderName(role) ? <div><dt>Name on ID or RDB certificate</dt><dd>{detail.kycHolderName ?? "Not set"}</dd></div> : null}
           <div><dt>Name on the payout account</dt><dd>{detail.payout?.accountHolderName ?? "Not set"}</dd></div>
         </dl>
       </section>
@@ -123,7 +125,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
       {detail.canViewKyc ? (
         <section className={styles.panel} aria-labelledby="vendor-documents">
           <h2 id="vendor-documents">Identity and business documents</h2>
-          <VendorKycDocuments sellerId={detail.sellerId} documents={detail.kycDocuments} />
+          <VendorKycDocuments sellerId={detail.sellerId} documents={documents} />
         </section>
       ) : (
         <section className={styles.panel} aria-labelledby="vendor-documents">

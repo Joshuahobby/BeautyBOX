@@ -1,4 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+// Each test imports the adapter registry again after vi.resetModules(), so it sees its own environment.
+// The first import transforms the whole adapter graph, which can pass the 5 s default under full
+// parallel load: it happens once here, with its own limit, and the tests reuse the transformed modules.
+// The global limit stays as it is (M2c fix wave, C).
+vi.setConfig({ testTimeout: 20_000 });
+beforeAll(async () => {
+  await import("@/adapters/registry");
+}, 60_000);
 
 const saved = { ...process.env };
 afterEach(() => {

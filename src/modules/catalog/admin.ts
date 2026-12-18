@@ -6,10 +6,11 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { audit } from "@/modules/audit/audit";
+import { audit, type Actor } from "@/modules/audit/audit";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { enqueuePublicSync, ensurePublicCopies, syncPublicCopiesNow } from "@/modules/media/publication";
+import { logEvent } from "@/server/log";
 import { staffMediaUrl } from "./media";
 
 // Staff catalog editing (A04, CAT-01..03, API "Admin publication and configuration").
@@ -32,6 +33,7 @@ export type ProductDraftInput = {
 };
 
 export type PublicationError =
+  | "MODERATION_REQUIRED"
   | "SYNTHETIC_RECORD"
   | "CONTENT_NOT_REVIEWED"
   | "DESCRIPTION_MISSING"
@@ -97,15 +99,26 @@ function validateDraft(input: ProductDraftInput) {
   if (errors.length > 0) throw new DomainError("VALIDATION_ERROR", "Check the highlighted product details.", { fieldErrors: errors });
 }
 
+/**
+ * Verified stock that can be sold, per variant, at the product seller's own dispatch point: the
+ * active BeautyBOX location (settings) for a first-party product, and the seller's own active,
+ * approved dispatch locations for a third-party product (the vendor-managed lots of M2c).
+ */
 async function sellableVerifiedStock(client: Tx | ReturnType<typeof db>, variantIds: string[]): Promise<Map<string, number>> {
   if (variantIds.length === 0) return new Map();
   const settings = await currentSettings(client);
   const rows = await client.$queryRaw<{ variant_id: string; available: bigint }[]>`
     SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
       FROM commerce.inventory_lots l
+      JOIN commerce.variants v ON v.id = l.variant_id
+      JOIN commerce.products p ON p.id = v.product_id
+      JOIN commerce.sellers s ON s.id = p.seller_id
+      JOIN commerce.dispatch_locations d ON d.id = l.location_id
      WHERE l.variant_id IN (${Prisma.join(variantIds.map((id) => Prisma.sql`${id}::uuid`))})
        AND l.is_active AND l.review_state = 'VERIFIED' AND l.data_origin = 'VERIFIED'
-       AND l.location_id = ${settings.activeLocationId}::uuid
+       AND CASE WHEN s.type = 'THIRD_PARTY'
+                THEN d.seller_id = p.seller_id AND d.is_active AND d.approval_state = 'APPROVED'
+                ELSE l.location_id = ${settings.activeLocationId}::uuid END
        AND (l.expiry_date IS NULL OR l.expiry_date > ${kigaliToday(now())}::date)
      GROUP BY l.variant_id`;
   return new Map(rows.map((r) => [r.variant_id, Math.max(0, Number(r.available))]));
@@ -113,12 +126,13 @@ async function sellableVerifiedStock(client: Tx | ReturnType<typeof db>, variant
 
 const PRODUCT_INCLUDE = {
   category: true,
+  seller: { select: { type: true } },
   variants: { orderBy: [{ sortOrder: "asc" }, { sku: "asc" }] },
   media: { orderBy: { sortOrder: "asc" } },
 } satisfies Prisma.ProductInclude;
 type LoadedProduct = Prisma.ProductGetPayload<{ include: typeof PRODUCT_INCLUDE }>;
 
-async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: string): Promise<StaffProductView> {
+export async function loadStaffProduct(client: Tx | ReturnType<typeof db>, productId: string): Promise<StaffProductView> {
   const p = await client.product.findUnique({ where: { id: productId }, include: PRODUCT_INCLUDE });
   if (!p) throw notFound();
   const stock = await sellableVerifiedStock(client, p.variants.map((v) => v.id));
@@ -139,6 +153,9 @@ async function loadStaffProducts(client: Tx | ReturnType<typeof db>, productIds:
 
 function buildStaffProductView(p: LoadedProduct, stock: Map<string, number>): StaffProductView {
   const errors: PublicationError[] = [];
+  // A third-party product is published only after Staff → Moderation approves it (the database
+  // refuses it too: products_third_party_moderation).
+  if (p.seller.type === "THIRD_PARTY" && p.moderationState !== "APPROVED") errors.push("MODERATION_REQUIRED");
   if (p.dataOrigin !== "VERIFIED") errors.push("SYNTHETIC_RECORD");
   if (!p.contentReviewedAt) errors.push("CONTENT_NOT_REVIEWED");
   if (!p.description.trim()) errors.push("DESCRIPTION_MISSING");
@@ -253,9 +270,13 @@ export async function staffCatalogCounts(filter: StaffCatalogFilter) {
 }
 
 async function assertMediaUsable(tx: Tx, productId: string, media: DraftMediaInput[]) {
+  const product = await tx.product.findUniqueOrThrow({ where: { id: productId }, select: { sellerId: true, seller: { select: { type: true } } } });
   for (const [i, m] of media.entries()) {
     const upload = await tx.mediaUpload.findUnique({ where: { storageKey: m.storageKey } });
-    if (!upload || upload.state !== "FINALIZED" || upload.purpose !== "PRODUCT_PHOTO") {
+    // A staff upload (no seller) goes only on a first-party product, and a seller's upload only on
+    // that seller's own product. Another shop's photo looks like a missing one.
+    const sellerMatches = upload !== null && (upload.sellerId === null ? product.seller.type === "FIRST_PARTY" : upload.sellerId === product.sellerId);
+    if (!upload || upload.state !== "FINALIZED" || upload.purpose !== "PRODUCT_PHOTO" || !sellerMatches) {
       throw new DomainError("VALIDATION_ERROR", "Use only finalised product photos.", {
         fieldErrors: [{ field: `media.${i}.storageKey`, message: "Upload and finalise this photo first." }],
       });
@@ -544,6 +565,81 @@ async function applyPublication(
   });
   await syncPublicCopiesNow(publicChanges);
   return getStaffProduct(productId);
+}
+
+/**
+ * Publishes a product that a moderation approval left as a draft until its photos were public
+ * (DR-041), from the approval's follow-up or its batch job. The same guard as staff publication: the
+ * row is locked and published only if it is still approved, still a draft, still the approved
+ * version, and nothing blocks publication now (stock, category, photos). Otherwise it stays an
+ * approved draft and Staff → Catalog shows why. The caller has made the photos public.
+ */
+export async function publishApprovedDraft(
+  productId: string,
+  approvedVersion: number,
+  actor: Actor,
+  requestId: string | null,
+  opts: { neverPublished?: boolean } = {},
+): Promise<boolean> {
+  return transaction(async (tx) => {
+    // neverPublished (R16): only a product that has not been in the shop since its approval. A product
+    // staff took out of the shop keeps its publishedAt and is never put back this way.
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM commerce.products WHERE id = ${productId}::uuid AND moderation_state = 'APPROVED'
+        ${opts.neverPublished ? Prisma.sql`AND published_at IS NULL` : Prisma.empty} FOR UPDATE`;
+    if (rows.length === 0) return false;
+    const view = await loadStaffProduct(tx, productId);
+    if (view.version !== approvedVersion || view.publishState !== "DRAFT") return false;
+    if (view.publicationErrors.length > 0) {
+      logEvent("info", "approved_draft_not_published", { errors: view.publicationErrors.join(",") });
+      return false;
+    }
+    await tx.product.update({ where: { id: productId }, data: { publishState: "PUBLISHED", publishedAt: now() } });
+    await audit(tx, {
+      actor, entityType: "product", entityId: productId, action: "PRODUCT_PUBLISHED",
+      before: { publishState: "DRAFT" }, after: { publishState: "PUBLISHED", version: approvedVersion },
+      reason: "MODERATION_APPROVED", requestId,
+    });
+    return true;
+  });
+}
+
+/**
+ * Where an approved seller product stands in the shop (R16, R17):
+ * - LIVE: published.
+ * - WAITING: an approved draft that has not been in the shop since its approval (publishedAt is null).
+ *   It goes live on its own: after the approval once its photos are public, or when the seller adds
+ *   stock (changeVendorStock). `waitingFor` says what it waits for.
+ * - UNPUBLISHED: an approved draft that was in the shop and that staff took out (Staff → Catalog keeps
+ *   publishedAt). Nothing puts it back but staff.
+ * Null for a product that is not approved, or archived.
+ */
+export type ShopStatus = "LIVE" | "WAITING" | "UNPUBLISHED";
+/** STOCK: no stock to sell. PHOTOS: every check passes and only the public photo copies are missing. OTHER: a step for staff. */
+export type WaitingFor = "STOCK" | "PHOTOS" | "OTHER";
+export type ShopStanding = { shopStatus: ShopStatus | null; waitingFor: WaitingFor | null };
+
+type StandingInput = { id: string; moderationState: string; publishState: string; publishedAt: Date | null };
+
+/** The shop standing of each product, by id, with one product query and one stock query for the waiting ones. */
+export async function shopStandings(client: Tx | ReturnType<typeof db>, products: StandingInput[]): Promise<Map<string, ShopStanding>> {
+  const waiting = products.filter((p) => p.moderationState === "APPROVED" && p.publishState === "DRAFT" && p.publishedAt === null);
+  const views = new Map((await loadStaffProducts(client, waiting.map((p) => p.id))).map((v) => [v.product.id, v]));
+  return new Map(products.map((p): [string, ShopStanding] => {
+    if (p.moderationState !== "APPROVED" || p.publishState === "ARCHIVED") return [p.id, { shopStatus: null, waitingFor: null }];
+    if (p.publishState === "PUBLISHED") return [p.id, { shopStatus: "LIVE", waitingFor: null }];
+    if (p.publishedAt !== null) return [p.id, { shopStatus: "UNPUBLISHED", waitingFor: null }];
+    const errors = views.get(p.id)?.publicationErrors ?? [];
+    const waitingFor: WaitingFor = errors.includes("NO_VERIFIED_STOCK") ? "STOCK" : errors.length === 0 ? "PHOTOS" : "OTHER";
+    return [p.id, { shopStatus: "WAITING", waitingFor }];
+  }));
+}
+
+/** Which of these products are seller (third-party) products, reviewed in Staff → Moderation. */
+export async function moderatedProductIds(productIds: string[]): Promise<Set<string>> {
+  if (productIds.length === 0) return new Set();
+  const rows = await db().product.findMany({ where: { id: { in: productIds }, seller: { type: "THIRD_PARTY" } }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
 }
 
 export async function listCategoriesForStaff() {

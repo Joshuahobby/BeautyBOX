@@ -499,6 +499,7 @@ describe("public photo copies follow seller visibility", () => {
   async function photoFor(sellerId: string, locationId: string, slug: string) {
     const { product } = await createProduct({
       sellerId, locationId, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare", slug, title: slug,
+      moderationState: sellerId === firstParty.id ? "NOT_REQUIRED" : "APPROVED",
       variants: [{ sku: `${slug}-sku`, priceRwf: 5000, lots: [] }],
     });
     // A real stored photo, so the immediate public-copy sync settles instead of queueing a follow-up job.
@@ -512,27 +513,37 @@ describe("public photo copies follow seller visibility", () => {
     });
     return approved;
   }
-  const syncKeys = async () => (await jobs("MEDIA_PUBLIC_SYNC")).map((job) => (job.payload as { storageKey: string }).storageKey).sort();
+  // One paginated batch job per change (M2c), never one job per photo.
+  const batchScopes = async () => {
+    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+    const queued = await db().outboxJob.findMany({ where: { type: "MEDIA_PUBLIC_SYNC_BATCH" }, orderBy: { createdAt: "asc" } });
+    return queued.map((job) => (job.payload as { scope: unknown }).scope);
+  };
 
   async function withProduct(status: string) {
-    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
     const vendor = await seedVendor({ status });
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.seller.id } });
     const photo = await photoFor(vendor.seller.id, location.id, `vendor-${randomUUID().slice(0, 6)}`);
     return { vendor, photo, location };
   }
 
-  it("queues a sync for each approved photo when approval, suspension and resumption change what shoppers can see", async () => {
+  it("queues one batch sync of the shop's photos when approval, suspension and resumption change what shoppers can see", async () => {
     await setSettings({ marketplaceEnabled: true });
     const { vendor, photo } = await withProduct("PENDING_APPROVAL");
     const admin = await staff("ADMIN");
     const sellerId = vendor.seller.id;
+    const shop = { kind: "SELLER", sellerId };
 
     await decide(sellerId, { expectedVersion: 1, decision: "APPROVE", reason: "Ok" }, admin);
-    expect(await syncKeys()).toEqual([photo.storageKey]);
+    const isPublic = () => (mediaStorage() as LocalMediaStorage).isPublic(photo.storageKey);
+    expect(await batchScopes()).toEqual([shop]);
+    expect(await isPublic(), "applied right after the commit").toBe(true);
     await decide(sellerId, { expectedVersion: 2, decision: "SUSPEND", reason: "Complaint" }, admin);
-    expect((await syncKeys()).length).toBe(2);
+    expect(await batchScopes()).toEqual([shop, shop]);
+    expect(await isPublic()).toBe(false);
     await decide(sellerId, { expectedVersion: 3, decision: "RESUME", reason: "Resolved" }, admin);
-    expect(await syncKeys()).toEqual([photo.storageKey, photo.storageKey, photo.storageKey]);
+    expect(await batchScopes()).toEqual([shop, shop, shop]);
+    expect(await isPublic()).toBe(true);
   });
 
   it("does not queue syncs for a rejection, or while third-party shops are not yet visible to shoppers", async () => {
@@ -540,15 +551,15 @@ describe("public photo copies follow seller visibility", () => {
     const admin = await staff("ADMIN");
     await decide(vendor.seller.id, { expectedVersion: 1, decision: "APPROVE", reason: "Ok" }, admin);
     await decide(vendor.seller.id, { expectedVersion: 2, decision: "SUSPEND", reason: "Complaint" }, admin);
-    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+    expect(await batchScopes()).toEqual([]);
 
     await setSettings({ marketplaceEnabled: true });
     const second = await withProduct("PENDING_APPROVAL");
     await decide(second.vendor.seller.id, { expectedVersion: 1, decision: "REJECT", reason: "No" }, admin);
-    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+    expect(await batchScopes()).toEqual([]);
   });
 
-  it("also queues syncs from the settings switch, for third-party photos only", async () => {
+  it("also queues one batch sync from the settings switch (third-party photos only, see phase2-m2c-media-batch)", async () => {
     const { photo } = await withProduct("APPROVED");
     const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
     await photoFor(firstParty.id, location.id, "first-party-photo");
@@ -562,33 +573,37 @@ describe("public photo copies follow seller visibility", () => {
     });
     expect(same.status).toBe(200);
     expect(same.body).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
-    expect(await jobs("MEDIA_PUBLIC_SYNC")).toHaveLength(0);
+    expect(await batchScopes()).toEqual([]);
+    const marketplace = { kind: "MARKETPLACE" };
 
     const flipKey = tokenKey();
     const flipBody = { expectedVersion: same.body.version, settings: { ...editable, vendorSignupEnabled: true, marketplaceEnabled: true } as unknown as SettingsInput, reason: "Open the marketplace" };
     const identity = await adminIdentity();
     const flipped = await updateSettings(identity, flipBody, flipKey, null);
     expect(flipped).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
-    expect(await syncKeys()).toEqual([photo.storageKey]);
+    expect(await batchScopes()).toEqual([marketplace]);
+    // The first photos are applied right after the commit; the batch job does the rest.
+    expect(await (mediaStorage() as LocalMediaStorage).isPublic(photo.storageKey)).toBe(true);
     // The audit trail records both switches before and after.
     const flipAudit = await db().auditEvent.findFirstOrThrow({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } });
     expect(flipAudit.beforeSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: false });
     expect(flipAudit.afterSummary).toMatchObject({ vendorSignupEnabled: true, marketplaceEnabled: true });
     // Replaying the same request neither writes a new version nor queues the photos twice.
     expect(await updateSettings(identity, flipBody, flipKey, null)).toMatchObject({ marketplaceEnabled: true, version: flipped.version });
-    expect(await syncKeys()).toEqual([photo.storageKey]);
+    expect(await batchScopes()).toEqual([marketplace]);
     expect(await db().auditEvent.count({ where: { action: "SETTINGS_UPDATED", reason: "Open the marketplace" } })).toBe(1);
 
     // Writing the same value again is not a change.
     await updateSettings(identity, { expectedVersion: flipped.version, settings: { ...editable, marketplaceEnabled: true } as unknown as SettingsInput, reason: "Unchanged" }, tokenKey(), null);
-    expect(await syncKeys()).toEqual([photo.storageKey]);
+    expect(await batchScopes()).toEqual([marketplace]);
 
     // Closing it queues the same photos again so the public copies can be taken away.
     const closed = await call(settingsRoute.GET, "GET", "/staff/settings", { as: admin });
     await call(settingsRoute.PUT, "PUT", "/staff/settings", {
       as: admin, body: { expectedVersion: closed.body.version, settings: { ...editable, marketplaceEnabled: false }, reason: "Close it" },
     });
-    expect(await syncKeys()).toEqual([photo.storageKey, photo.storageKey]);
+    expect(await batchScopes()).toEqual([marketplace, marketplace]);
+    expect(await (mediaStorage() as LocalMediaStorage).isPublic(photo.storageKey)).toBe(false);
   });
 
   it("keeps both switches when an older client leaves them out", async () => {
@@ -1733,10 +1748,11 @@ describe("two-step reset ownership", () => {
 
 describe("a suspension and the marketplace switch", () => {
   it("are serialised, so the public photo copy matches the final state", async () => {
-    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: firstParty.id } });
     const vendor = await seedVendor({ status: "APPROVED" });
+    const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.seller.id } });
     const { product } = await createProduct({
       sellerId: vendor.seller.id, locationId: location.id, dataOrigin: "VERIFIED", brand: "Brand", description: "Reviewed", categorySlug: "skincare",
+      moderationState: "APPROVED",
       slug: `race-${randomUUID().slice(0, 6)}`, title: "Race", variants: [{ sku: `race-${randomUUID().slice(0, 6)}`, priceRwf: 5000, lots: [] }],
     });
     const storageKey = `products/${randomUUID()}.webp`;

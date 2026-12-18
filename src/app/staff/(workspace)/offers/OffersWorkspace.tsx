@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
+import { sellerPromotionLabel } from "@/components/staff/labels";
 import { announceStaff } from "@/components/staff/StaffAnnouncer";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { formatRwf } from "@/modules/shared/money";
@@ -29,6 +30,19 @@ const STATUS_LABEL: Record<StaffOfferQueueItem["status"], string> = {
 function formatPriceRange(minRwf: number, maxRwf: number): string {
   if (minRwf <= 0) return "No price";
   return minRwf === maxRwf ? formatRwf(minRwf) : `${formatRwf(minRwf)} – ${formatRwf(maxRwf)}`;
+}
+
+/**
+ * A seller's own offer reads "Shop offer · <shop name>" (founder, M2c Task 6): staff can only end it,
+ * so it has no campaign link, Edit, Reuse or Offer again. BeautyBOX offers link to their campaign.
+ */
+function OfferCampaign({ offer, href }: { offer: StaffOfferQueueItem; href: string }) {
+  if (offer.shopName !== null) return <span>{sellerPromotionLabel(offer.shopName)}</span>;
+  return (
+    <Link href={href} className={styles.campaignLink}>
+      {offer.campaign}
+    </Link>
+  );
 }
 
 function ProductMeta({ offer }: { offer: StaffOfferQueueItem }) {
@@ -329,9 +343,7 @@ export function OffersWorkspace({
                   <div>
                     <dt>Campaign</dt>
                     <dd>
-                      <Link href={campaignHref(o.campaign)} className={styles.campaignLink}>
-                        {o.campaign}
-                      </Link>
+                      <OfferCampaign offer={o} href={campaignHref(o.campaign)} />
                     </dd>
                   </div>
                   <div>
@@ -365,7 +377,9 @@ export function OffersWorkspace({
 
                 <p className={`label-text ${timing.urgent ? "u-warning u-w-600" : "muted"}`}>{timing.text}</p>
 
-                {canEdit ? (
+                {canEdit && o.shopName !== null ? (
+                  endable ? <div className={styles.row}><EndOfferDialog offer={o} /></div> : null
+                ) : canEdit ? (
                   <div className={styles.row}>
                     {endable ? (
                       <>
@@ -492,9 +506,7 @@ export function OffersWorkspace({
                       </div>
                     </td>
                     <td>
-                      <Link href={campaignHref(o.campaign)} className={styles.campaignLink}>
-                        {o.campaign}
-                      </Link>
+                      <OfferCampaign offer={o} href={campaignHref(o.campaign)} />
                     </td>
                     <td className={styles.num}>
                       <div className={styles.offerPriceCell}>
@@ -555,7 +567,9 @@ export function OffersWorkspace({
                     {canEdit ? (
                       <td>
                         <div className={styles.rowActions}>
-                          {endable ? (
+                          {o.shopName !== null ? (
+                            endable ? <EndOfferDialog offer={o} /> : null
+                          ) : endable ? (
                             <>
                               <EditOfferDialog offer={o} />
                               <EndOfferDialog offer={o} />

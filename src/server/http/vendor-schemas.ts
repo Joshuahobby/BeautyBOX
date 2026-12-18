@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { MAX_PRODUCT_PHOTOS } from "@/lib/vendor-product-form";
 import { CLOCK, DAYS } from "@/lib/weekly-hours";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
 import { allowedEndpoint, pushSubscription } from "@/modules/notifications/push-subscription";
@@ -147,16 +148,96 @@ export const vendorSubmitInput = z.strictObject({
 });
 export type VendorSubmitInput = z.infer<typeof vendorSubmitInput>;
 
-export const vendorStepUpIssueInput = z.strictObject({ expectedSellerId: z.uuid().optional(), action: z.enum(["VENDOR_ONBOARDING_SUBMIT"]) });
-
 export const vendorMediaIntentInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),
-  purpose: z.literal("SHOP_BRANDING"),
+  purpose: z.enum(["SHOP_BRANDING", "PRODUCT_PHOTO"]),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   sizeBytes: z.number().int().min(1).max(MAX_UPLOAD_BYTES),
 });
 
-export const vendorMediaFinalizeInput = z.strictObject({ alt: z.string().max(240) });
+// PostgreSQL text and JSONB cannot store NUL or unpaired UTF-16 surrogates.
+const productString = z.string().refine(value => !value.includes("\0") && !/\p{Cs}/u.test(value));
+
+export const vendorEndPromotionInput = z.strictObject({ expectedSellerId: z.uuid().optional() });
+const dates = { startsAt: z.iso.datetime({ offset: true }), endsAt: z.iso.datetime({ offset: true }) };
+const discount = {
+  percentOff: z.number().int().min(1).max(90),
+  previewConfirmed: z.boolean().optional(),
+};
+const offer = z.strictObject({ ...discount, ...dates, productId: z.uuid().toLowerCase() });
+const bundle = z.strictObject({
+  ...discount, ...dates, endsAt: dates.endsAt.optional(), name: productString.trim().min(1).max(80),
+  productIds: z.array(z.uuid().toLowerCase()).min(2).max(6).refine(ids => new Set(ids).size === ids.length),
+});
+const proof = { stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }).optional() };
+export const vendorOfferInput = offer.extend({ ...vendorEndPromotionInput.shape, ...proof });
+export const vendorBundleInput = bundle.extend({ ...vendorEndPromotionInput.shape, ...proof });
+export type VendorOfferInput = z.infer<typeof vendorOfferInput>;
+export type VendorBundleInput = z.infer<typeof vendorBundleInput>;
+export const onboardingStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_ONBOARDING_SUBMIT") });
+export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
+  onboardingStepUpInput,
+  vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),
+]);
+export const vendorMediaFinalizeInput = z.strictObject({ alt: productString.max(240) });
+
+// Leave room for the JSON envelope and multibyte text. The draft command checks
+// the 32 KiB JSONB limit separately, against the actual PostgreSQL representation.
+export const PRODUCT_BODY_BYTES = 96 * 1024;
+
+const priceRwf = z.number().int().positive();
+const stock = z.int32().nonnegative();
+const optionLabel = z.enum(["Shade", "Size"]);
+const option = z.strictObject({ name: productString.trim().min(1).max(80), priceRwf, stock });
+const photos = z.array(z.uuid().toLowerCase()).max(MAX_PRODUCT_PHOTOS)
+  .refine(ids => new Set(ids).size === ids.length);
+const productText = {
+  title: productString.trim().min(1).max(180), brand: productString.trim().min(1).max(120),
+  categoryId: z.uuid().toLowerCase(), description: productString.trim().max(12000),
+};
+const version = z.int32().positive();
+
+// Incomplete inputs can be saved while the seller types. Only finished photo IDs persist.
+const composerDraft = z.strictObject({
+  title: productString.max(180), brand: productString.max(120), description: productString.max(12000),
+  categoryId: z.union([z.uuid(), z.literal("")]), photoUploadIds: photos,
+  priceRwf: priceRwf.nullable(), stock: stock.nullable(), optionLabel,
+  variants: z.array(z.strictObject({
+    name: productString.max(80), priceRwf: priceRwf.nullable(), stock: stock.nullable(),
+  }).partial()).max(100),
+}).partial();
+export type ComposerDraft = z.infer<typeof composerDraft>;
+export const vendorProductDraftInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(), expectedVersion: version.nullable(), payload: composerDraft,
+});
+
+export const submitVendorProductInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(), draftId: z.uuid().optional(), expectedVersion: version.optional(),
+  ...productText, photoUploadIds: photos.min(1),
+  priceRwf: priceRwf.optional(), stock: stock.optional(), optionLabel: optionLabel.optional(),
+  variants: z.array(option).min(1).max(100).optional(),
+}).refine(v => (v.draftId === undefined) === (v.expectedVersion === undefined))
+  .refine(v => v.variants
+    ? !!v.optionLabel && v.priceRwf === undefined && v.stock === undefined &&
+      new Set(v.variants.map(item => item.name.toLowerCase())).size === v.variants.length
+    : !v.optionLabel && v.priceRwf !== undefined && v.stock !== undefined);
+export type SubmitVendorProduct = z.infer<typeof submitVendorProductInput>;
+
+export const updateVendorProductInput = z.strictObject({
+  ...productText,
+  photoUploadIds: photos.min(1),
+  variants: z.array(z.strictObject({ id: z.uuid().toLowerCase(), priceRwf })).min(1).max(100)
+    .refine(items => new Set(items.map(item => item.id)).size === items.length),
+}).partial().extend({ expectedSellerId: z.uuid().optional(), expectedVersion: version })
+  .refine(v => Object.keys(v).some(k => k !== "expectedVersion" && k !== "expectedSellerId"));
+export type UpdateVendorProduct = z.infer<typeof updateVendorProductInput>;
+
+export const changeVendorStockInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
+  variantId: z.uuid().toLowerCase(),
+  expectedVersion: version,
+  delta: z.int32().refine(delta => delta !== 0),
+});
 
 export const vendorKycIntentInput = z.strictObject({
   expectedSellerId: z.uuid().optional(),

@@ -109,6 +109,18 @@ import * as vendorApp from "@/app/api/v1/vendor/app/route";
 import * as vendorPush from "@/app/api/v1/vendor/push/route";
 import * as vendorPushStatus from "@/app/api/v1/vendor/push/status/route";
 import * as vendorOAuthIntent from "@/app/api/v1/vendor/oauth/intent/route";
+import * as vendorProducts from "@/app/api/v1/vendor/products/route";
+import * as vendorProductDrafts from "@/app/api/v1/vendor/products/drafts/route";
+import * as vendorProduct from "@/app/api/v1/vendor/products/[productId]/route";
+import * as vendorProductStock from "@/app/api/v1/vendor/products/[productId]/stock/route";
+import * as vendorOffers from "@/app/api/v1/vendor/promotions/offers/route";
+import * as vendorOfferEnd from "@/app/api/v1/vendor/promotions/offers/[offerId]/end/route";
+import * as vendorBundles from "@/app/api/v1/vendor/promotions/bundles/route";
+import * as vendorBundleEnd from "@/app/api/v1/vendor/promotions/bundles/[bundleId]/end/route";
+import * as moderationQueue from "@/app/api/v1/staff/moderation/route";
+import * as moderationItem from "@/app/api/v1/staff/moderation/[productId]/route";
+import * as moderationDecision from "@/app/api/v1/staff/moderation/[productId]/decision/route";
+import { approvedVendor, vendorCode, vendorStockProduct } from "./vendor-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -1531,8 +1543,17 @@ describe("API contract conformance (v1.1)", () => {
       vendor, body: { purpose: "SHOP_BRANDING", mimeType: "image/png", sizeBytes: logo.length },
     });
     const uploadId = mediaIntent.body.uploadId as string;
+    // Product photos need an approved shop (M2c requirePhotoAccess); this shop is still a draft.
+    const photoIntent = await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 403, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 5 },
+    });
+    expect(photoIntent.body).toMatchObject({ code: "FORBIDDEN", message: "Your shop needs approval to add products." });
+    // The route still validates its input: an unknown purpose and an unsupported type are refused.
     await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
-      vendor, status: 422, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 5 },
+      vendor, status: 422, body: { purpose: "KYC_DOCUMENT", mimeType: "image/png", sizeBytes: 5 },
+    });
+    await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+      vendor, status: 422, body: { purpose: "SHOP_BRANDING", mimeType: "image/gif", sizeBytes: 5 },
     });
     await call(vendorMediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, {
       vendor, params: { uploadId }, raw: logo, contentType: "image/png",
@@ -1791,6 +1812,143 @@ describe("API contract conformance (v1.1)", () => {
       vi.unstubAllEnvs();
       resetServerEnvForTests();
     }
+    expectConformance();
+  });
+
+  it("seller catalogue, promotions and moderation conform (CC-52)", async () => {
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const vendor = shopA.session;
+    const photo = async () => {
+      const bytes = await sharp({ create: { width: 1600, height: 1000, channels: 3, background: "pink" } }).png().toBuffer();
+      const intent = await call(vendorMediaIntents.POST, "POST", "/vendor/media/upload-intents", {
+        vendor, body: { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: bytes.length },
+      });
+      const uploadId = intent.body.uploadId as string;
+      await call(vendorMediaContent.PUT, "PUT", `/vendor/media/${uploadId}/content`, { vendor, params: { uploadId }, raw: bytes, contentType: "image/png" });
+      const done = await call(vendorMediaFinalize.POST, "POST", `/vendor/media/${uploadId}/finalize`, { vendor, params: { uploadId }, body: { alt: "Contract cream" } });
+      // Re-encoded to at most 1200 px on the longest side (DR-164), with the owner's preview address.
+      expect(done.body).toMatchObject({ state: "FINALIZED", width: 1200, height: 750, url: expect.stringContaining(`/media/products/${uploadId}.webp`) });
+      return uploadId;
+    };
+    const [cover, second] = [await photo(), await photo()];
+    const categoryId = (await db().category.findUniqueOrThrow({ where: { slug: "makeup" } })).id;
+
+    // Composer draft: none yet, then saved and read back; a stale version is refused.
+    expect((await call(vendorProductDrafts.GET, "GET", "/vendor/products/drafts", { vendor })).body).toBeNull();
+    const saved = await call(vendorProductDrafts.PUT, "PUT", "/vendor/products/drafts", {
+      vendor, body: { expectedVersion: null, payload: { title: "Contract cream", photoUploadIds: [cover], categoryId: "", priceRwf: null } },
+    });
+    expect(saved.body).toEqual({ id: expect.any(String), version: 1 });
+    await call(vendorProductDrafts.PUT, "PUT", "/vendor/products/drafts", { vendor, status: 409, body: { expectedVersion: null, payload: {} } });
+    const draftId = saved.body.id as string;
+    expect((await call(vendorProductDrafts.GET, "GET", `/vendor/products/drafts?draftId=${draftId}`, { vendor })).body)
+      .toMatchObject({ id: draftId, version: 1, payload: { title: "Contract cream" } });
+
+    // Submission: privileged fields are refused; the product waits for review as a draft.
+    const listing = { title: "Contract cream", brand: "Contract", categoryId, description: "A synthetic test cream.", photoUploadIds: [cover], priceRwf: 15000, stock: 4 };
+    await call(vendorProducts.POST, "POST", "/vendor/products", { vendor, status: 422, body: { ...listing, moderationState: "APPROVED" } });
+    const submitted = await call(vendorProducts.POST, "POST", "/vendor/products", {
+      vendor, status: 201, body: { ...listing, draftId, expectedVersion: 1 },
+    });
+    expect(submitted.body).toEqual({ productId: expect.any(String), moderationState: "PENDING_REVIEW" });
+    const productId = submitted.body.productId as string;
+    const page = await call(vendorProducts.GET, "GET", "/vendor/products", { vendor });
+    expect(page.body).toMatchObject({ nextCursor: null, items: [{ id: productId, moderationState: "PENDING_REVIEW", publishState: "DRAFT" }] });
+    const read = () => call(vendorProduct.GET, "GET", `/vendor/products/${productId}`, { vendor, params: { productId } });
+    const product = await read();
+    expect(product.body.media).toEqual([expect.objectContaining({ uploadId: cover, reviewState: "PENDING" })]);
+    await call(vendorProduct.GET, "GET", `/vendor/products/${productId}`, { vendor: shopB.session, params: { productId }, status: 404 });
+
+    // Stock: one vendor-managed lot per option, versioned on the lot.
+    const variant = (product.body.variants as Json[])[0]!;
+    const lotVersion = variant.lotVersion as number;
+    const stockPath = `/vendor/products/${productId}/stock`;
+    const stocked = await call(vendorProductStock.POST, "POST", stockPath, {
+      vendor, params: { productId }, body: { variantId: variant.id, expectedVersion: lotVersion, delta: 2 },
+    });
+    expect(stocked.body).toEqual({ onHand: 6, reserved: 0, available: 6, version: lotVersion + 1 });
+    await call(vendorProductStock.POST, "POST", stockPath, { vendor, params: { productId }, status: 409, body: { variantId: variant.id, expectedVersion: lotVersion, delta: 1 } });
+
+    // Staff → Moderation: only catalog.moderate; the decision needs every check and a note to send back.
+    const ops = await staffHeader("OPERATIONS");
+    await call(moderationQueue.GET, "GET", "/staff/moderation", { staff: await staffHeader("FINANCE"), status: 403 });
+    await call(moderationQueue.GET, "GET", "/staff/moderation?state=NOT_REQUIRED", { staff: ops, status: 422 });
+    const queue = await call(moderationQueue.GET, "GET", "/staff/moderation?limit=10", { staff: ops });
+    expect(queue.body).toMatchObject({ nextCursor: null, items: [{ productId, moderationState: "PENDING_REVIEW", photoCount: 1 }] });
+    const decide = async (decision: string, extra: Json = {}, status?: number) => {
+      const item = await call(moderationItem.GET, "GET", `/staff/moderation/${productId}`, { staff: ops, params: { productId } });
+      const checks = Object.fromEntries((item.body.checks as Json[]).map((check) => [check.id, true]));
+      return call(moderationDecision.POST, "POST", `/staff/moderation/${productId}/decision`, {
+        staff: ops, params: { productId }, status, body: { expectedVersion: (item.body.product as Json).version, decision, checks, ...extra },
+      });
+    };
+    await call(moderationItem.GET, "GET", `/staff/moderation/${randomUUID()}`, { staff: ops, params: { productId: randomUUID() }, status: 404 });
+    await decide("REJECT", {}, 422);
+    const approved = await decide("APPROVE");
+    expect(approved.body).toMatchObject({ product: { moderationState: "APPROVED", moderatedBy: "Contract OPERATIONS" }, decisions: ["REJECT", "SUSPEND"] });
+    // The Approved tab (R17) lists it with its shop status.
+    const approvedTab = await call(moderationQueue.GET, "GET", "/staff/moderation?state=APPROVED", { staff: ops });
+    expect(approvedTab.body).toMatchObject({ items: [{ productId, moderationState: "APPROVED" }] });
+
+    // Edits: a price stays live; a text change or a new photo sends it back; a reorder does not.
+    const edit = async (body: Json, status?: number) => {
+      const current = await read();
+      return call(vendorProduct.PATCH, "PATCH", `/vendor/products/${productId}`, {
+        vendor, params: { productId }, status, body: { expectedVersion: current.body.version, ...body },
+      });
+    };
+    await edit({ sellerId: shopB.sellerId }, 422);
+    expect((await edit({ variants: [{ id: variant.id, priceRwf: 16000 }] })).body).toEqual({ moderationState: "APPROVED", reReview: false });
+    expect((await edit({ photoUploadIds: [cover, second] })).body).toEqual({ moderationState: "PENDING_REVIEW", reReview: true });
+    await decide("APPROVE");
+    expect((await edit({ photoUploadIds: [second, cover] })).body).toEqual({ moderationState: "APPROVED", reReview: false });
+
+    // Offers and bundles: guard rails on the server; another shop's product is missing.
+    const at = Date.now();
+    const window = { startsAt: new Date(at - 60_000).toISOString(), endsAt: new Date(at + 86_400_000).toISOString() };
+    const offer = await call(vendorOffers.POST, "POST", "/vendor/promotions/offers", { vendor, status: 201, body: { productId, percentOff: 10, ...window } });
+    expect(offer.body).toMatchObject({ productId, percentOff: 10, productTitle: "Contract cream" });
+    const preview = await call(vendorOffers.POST, "POST", "/vendor/promotions/offers", { vendor, status: 422, body: { productId, percentOff: 30, ...window } });
+    expect(preview.body.code).toBe("PREVIEW_REQUIRED");
+    const offerId = offer.body.id as string;
+    await call(vendorOfferEnd.POST, "POST", `/vendor/promotions/offers/${offerId}/end`, { vendor: shopB.session, params: { offerId }, status: 404, body: {} });
+    expect((await call(vendorOfferEnd.POST, "POST", `/vendor/promotions/offers/${offerId}/end`, { vendor, params: { offerId }, body: {} })).body).toEqual({});
+    await call(vendorOfferEnd.POST, "POST", `/vendor/promotions/offers/${offerId}/end`, { vendor, params: { offerId }, status: 409, body: {} });
+    const steep = { productId, percentOff: 60, previewConfirmed: true, ...window };
+    await call(vendorOffers.POST, "POST", "/vendor/promotions/offers", { vendor, status: 422, body: steep });
+    const challenge = await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor, body: { action: "VENDOR_STEEP_DISCOUNT", payload: steep } });
+    expect(Object.keys(challenge.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    await call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor, status: 422, body: { action: "VENDOR_ONBOARDING_SUBMIT", payload: steep } });
+    const { code } = await vendorCode(challenge.body.challengeId as string);
+    const proven = await call(vendorOffers.POST, "POST", "/vendor/promotions/offers", {
+      vendor, status: 201, body: { ...steep, stepUp: { challengeId: challenge.body.challengeId, code } },
+    });
+    expect(proven.body).toMatchObject({ percentOff: 60 });
+    const pair = await vendorStockProduct(shopA, 2);
+    const foreign = await vendorStockProduct(shopB, 2);
+    const bundleBody = { name: "Contract pair", percentOff: 15, startsAt: window.startsAt };
+    await call(vendorBundles.POST, "POST", "/vendor/promotions/bundles", { vendor, status: 404, body: { ...bundleBody, productIds: [productId, foreign.productId] } });
+    const bundle = await call(vendorBundles.POST, "POST", "/vendor/promotions/bundles", { vendor, status: 201, body: { ...bundleBody, productIds: [productId, pair.productId] } });
+    expect(bundle.body).toMatchObject({ name: "Contract pair", endsAt: null, productIds: [productId, pair.productId] });
+    const bundleId = bundle.body.id as string;
+    expect((await call(vendorBundleEnd.POST, "POST", `/vendor/promotions/bundles/${bundleId}/end`, { vendor, params: { bundleId }, body: {} })).body).toEqual({});
+
+    // Staff promotions refuse a seller's product: the seller owns its prices.
+    const refused = await call(staffOffers.POST, "POST", "/staff/offers", {
+      staff: await staffHeader("ADMIN"), status: 422,
+      body: { productIds: [productId], campaign: "Contract campaign", percentOff: 10, ...window },
+    });
+    expect(refused.body.message).toBe("Only the seller can set this offer.");
+
+    // A paused product cannot be edited and its stock is locked.
+    await decide("SUSPEND", { note: "Check the label photo." });
+    await edit({ title: "Paused cream" }, 409);
+    const locked = await read();
+    await call(vendorProductStock.POST, "POST", stockPath, {
+      vendor, params: { productId }, status: 409, body: { variantId: variant.id, expectedVersion: (locked.body.variants as Json[])[0]!.lotVersion, delta: 1 },
+    });
     expectConformance();
   });
 

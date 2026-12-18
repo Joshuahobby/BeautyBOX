@@ -84,6 +84,8 @@ export type StaffBundleView = {
   status: "SCHEDULED" | "LIVE" | "ENDED";
   isDemo: boolean;
   version: number;
+  /** CC-52: the shop of a seller's own bundle (staff may end it, not edit it); null for a BeautyBOX bundle. */
+  shopName: string | null;
 };
 
 export const bundleInput = z.strictObject({
@@ -132,6 +134,7 @@ export async function listStaffBundles(
             ],
           },
     include: {
+      seller: { select: { type: true, name: true } },
       items: {
         orderBy: { position: "asc" },
         include: {
@@ -152,6 +155,7 @@ export async function listStaffBundles(
     status: statusOf(b, at),
     isDemo: b.dataOrigin !== "VERIFIED",
     version: b.version,
+    shopName: b.seller.type === "THIRD_PARTY" ? b.seller.name : null,
   }));
 }
 
@@ -200,12 +204,17 @@ async function lockBundleProducts(tx: Tx, ids: string[]) {
   }
   const sorted = [...ids].sort();
   const products = await tx.$queryRaw<
-    { id: string; title: string; publish_state: string; data_origin: string }[]
+    { id: string; title: string; publish_state: string; data_origin: string; seller_id: string; official: boolean }[]
   >`
-    SELECT id, title, publish_state, data_origin FROM commerce.products
+    SELECT id, title, publish_state, data_origin, seller_id,
+           seller_id IN (SELECT id FROM commerce.sellers WHERE type = 'FIRST_PARTY') AS official
+      FROM commerce.products
      WHERE id IN (${Prisma.join(sorted.map((id) => Prisma.sql`${id}::uuid`))})
      ORDER BY id FOR UPDATE`;
   if (products.length !== ids.length) throw notFound();
+  if (products.some(p => !p.official || p.seller_id !== products[0]!.seller_id)) {
+    throw new DomainError("VALIDATION_ERROR", "Choose products from the BeautyBOX shop only.");
+  }
   const errors = products
     .filter((p) => p.publish_state === "ARCHIVED")
     .map((p) => ({ field: "productIds", message: `${p.title} is archived.` }));

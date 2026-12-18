@@ -20,6 +20,11 @@ if (fs.existsSync(envFile)) {
 const testPair = createECDH("prime256v1");
 testPair.generateKeys();
 
+// The port the app is served on (default 3100). Another port lets a run start its own build when
+// 3100 is taken; the app's APP_ORIGIN follows it and specs read the origin from baseURL.
+const port = Number(process.env.E2E_PORT ?? 3100);
+const origin = `http://localhost:${port}`;
+
 export default defineConfig({
   testDir: "tests/e2e",
   globalSetup: "./tests/e2e/global-setup.ts",
@@ -33,7 +38,7 @@ export default defineConfig({
     ["html", { open: "never", outputFolder: "playwright-report" }],
   ],
   use: {
-    baseURL: "http://localhost:3100",
+    baseURL: origin,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
@@ -47,14 +52,15 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // A production build: realistic, no on-demand compilation, and it doubles as the clean-build check.
-    command: `"${process.execPath}" node_modules/next/dist/bin/next build && "${process.execPath}" node_modules/next/dist/bin/next start --port 3100`,
+    command: `"${process.execPath}" node_modules/next/dist/bin/next build && "${process.execPath}" node_modules/next/dist/bin/next start --port ${port}`,
     // Readiness probe on a page that needs no shop data: the database is seeded only after
     // the server is up (global setup), so a previously failed seed must not block startup.
-    url: "http://localhost:3100/staff/sign-in",
+    url: `${origin}/staff/sign-in`,
     timeout: 900_000,
     reuseExistingServer: true,
     env: {
       ...testEnv,
+      APP_ORIGIN: origin,
       DATABASE_SSL: "off",
       // Nothing is sent: the fake adapter writes to devsim.email_messages, where the vendor
       // onboarding spec reads the e-mailed step-up code (the default is "disabled").

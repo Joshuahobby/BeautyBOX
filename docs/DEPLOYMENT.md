@@ -234,6 +234,77 @@ At the founder's request, the founder's existing Cloudflare Turnstile widget "be
 - **Not run:** a real token round trip. Seller sign-up is closed (`vendorSignupEnabled` off) and Google sign-in is off, so no live form asks for a token. Run one with an address the founder controls when applications open.
 - `.env.prod.local` does not exist yet. Copy the three lines into it at the split. Never write the key values into any document.
 
+### Phase 2 Milestone 2c: seller catalogue, promotions and moderation (18 December 2026)
+
+M2c adds migration `20261216200000_phase2_m2c_vendor_catalogue` (DR-164 to DR-168, contract CC-52). The M2c build reads the new columns and table on every product, stock, bundle and moderation write, so apply the migration **before** merging M2c to `main`. **Not applied yet:** the hosted apply is an operator step that needs the founder's authorization. Nothing changes for shoppers: `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off, so no third-party product, photo, offer or bundle reaches a shopper.
+
+What it changes:
+
+- a preflight block that first locks `inventory_lots` and `bundle_items` against writes, then stops the migration before any change if an existing lot's product and location belong to different sellers, or an existing bundle item's product is not the first-party shop's;
+- adds `products.created_by_membership_id`, `moderation_submitted_at`, `moderation_checks` and a unique key on `(id, seller_id)`, and the trigger `products_third_party_moderation`: a third-party product can never have `moderation_state` `NOT_REQUIRED`, and can be `PUBLISHED` only when `APPROVED` (DR-165);
+- adds `inventory_lots.is_vendor_managed` (`boolean NOT NULL DEFAULT false`) and the trigger `inventory_lots_tenant_guard`: a lot's product and location must belong to the same seller, and a third-party lot must be vendor-managed, owned and without a supplier (DR-166);
+- adds `offers.created_by_membership_id`, and `bundles.seller_id`, `bundles.created_by_membership_id` and `bundle_items.seller_id`. Both seller columns are filled with the first-party shop and then made `NOT NULL`. Composite foreign keys `(bundle_id, seller_id)` and `(product_id, seller_id)` make a bundle that mixes shops impossible. The single-column keys stay for the M2b build (DR-167). `prisma/schema.prisma` does not model those two single-column keys (`bundle_items_bundle_id_fkey` and `bundle_items_product_id_fkey`), so a later `prisma migrate dev` diff will offer to drop them: never accept that part of a generated migration while an M2b build can still be live;
+- adds the triggers `bundles_fill_seller` and `bundle_items_fill_seller`, which fill a missing `seller_id` on insert (the first-party shop for a bundle, the bundle's seller for an item), so the M2b build's staff bundle inserts keep working (DR-037);
+- adds the table `commerce.vendor_product_drafts` (one composer draft per member, at most 32 KiB, `SELECT, INSERT, UPDATE` for the runtime role and no `DELETE` or `TRUNCATE`, DR-009).
+
+It adds no job type: `MEDIA_PUBLIC_SYNC_BATCH` already exists from M2a (DR-158). The M2c build replaces its deferring handler with the real one (DR-168).
+
+Before the hosted apply:
+
+1. Check DR-037 compatibility: run the live build's integration, checkout, bundle, offer and shopper app checks locally against a database with the M2c migration applied. Read the live build from `X-Beautybox-Revision`. **Done on 18 December 2026 for `5afffcc`** (the build both hosts served at the last live check, on 17 December 2026); `ee57776` (the docs-only merge of PR #104, which reached `main` after the last live check) changes only documentation on top of `5afffcc`, so the result holds for both: the check does not need repeating when the live revision is `5afffcc` or `ee57776`. The results and the reason for each expected failure are in the [evidence](TEST-EVIDENCE.md#phase-2-milestone-2c-seller-catalogue-promotions-and-moderation--18-december-2026). If the live build is any other revision when you apply, repeat the check for that revision first.
+2. Run these read-only checks on the hosted database. **Each must return 0.** A non-zero count means the migration's preflight or a trigger would refuse an existing row: stop and report it; do not edit rows by hand.
+
+   ```sql
+   BEGIN READ ONLY;
+   -- third-party products that are unmoderated, or published without approval
+   SELECT count(*) FROM commerce.products p JOIN commerce.sellers s ON s.id = p.seller_id
+    WHERE s.type = 'THIRD_PARTY'
+      AND (p.moderation_state = 'NOT_REQUIRED' OR (p.publish_state = 'PUBLISHED' AND p.moderation_state <> 'APPROVED'));
+   -- third-party inventory lots (none exist before M2c)
+   SELECT count(*) FROM commerce.inventory_lots l JOIN commerce.variants v ON v.id = l.variant_id
+     JOIN commerce.products p ON p.id = v.product_id JOIN commerce.sellers s ON s.id = p.seller_id
+    WHERE s.type = 'THIRD_PARTY';
+   -- lots whose location belongs to another seller
+   SELECT count(*) FROM commerce.inventory_lots l JOIN commerce.variants v ON v.id = l.variant_id
+     JOIN commerce.products p ON p.id = v.product_id JOIN commerce.dispatch_locations d ON d.id = l.location_id
+    WHERE p.seller_id <> d.seller_id;
+   -- bundle items whose product is not the first-party shop's
+   SELECT count(*) FROM commerce.bundle_items i JOIN commerce.products p ON p.id = i.product_id
+    WHERE p.seller_id IS DISTINCT FROM (SELECT id FROM commerce.sellers WHERE type = 'FIRST_PARTY'
+                                        ORDER BY is_active DESC, created_at, id LIMIT 1);
+   ROLLBACK;
+   ```
+
+3. Run the read-only plan from a checkout of the M2c branch, updated from `main`. It must report 22 applied and list **only** `20261216200000_phase2_m2c_vendor_catalogue` as pending. Stop on anything else, for example PR #3's `20261101000000`.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+The migration runs in one transaction. The preflight takes a `SHARE ROW EXCLUSIVE` lock on `commerce.inventory_lots` and `commerce.bundle_items`, so stock receipts, checkout reservations and bundle edits wait until the transaction ends. Each `ALTER TABLE` takes a brief `ACCESS EXCLUSIVE` lock on `products`, `inventory_lots`, `offers`, `bundles` and `bundle_items`. The new unique key on `products (id, seller_id)` builds an index under that lock, and the bundle backfill, the `NOT NULL` checks and the new foreign keys read every bundle and bundle item. The tables are small (56 products and 4 bundles in the demo seed), so this takes moments, but catalogue reads, checkout and staff product edits wait for it. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires: a failed apply rolls back and changes nothing. The migration locks `inventory_lots` before it alters `products`, while a checkout in progress may already have read `products` and then wait to update a lot, so the two can deadlock. PostgreSQL then stops one of them with error `40P01`. If that is the apply, it rolls back and changes nothing: run the same apply command again.
+
+After the apply, before merging, run these read-only checks on the same database:
+
+```sql
+SELECT count(*) FROM commerce.bundles WHERE seller_id IS NULL;        -- must be 0
+SELECT count(*) FROM commerce.bundle_items WHERE seller_id IS NULL;   -- must be 0
+SELECT count(*) FROM commerce.bundle_items i JOIN commerce.bundles b ON b.id = i.bundle_id
+ WHERE i.seller_id <> b.seller_id;                                    -- must be 0
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN
+  ('products_third_party_moderation', 'inventory_lots_tenant_guard', 'bundles_fill_seller', 'bundle_items_fill_seller'); -- must be 4
+SELECT count(*) FROM commerce.vendor_product_drafts;                  -- must be 0
+```
+
+Repeat the four pre-apply checks too (each still 0), then the read-only plan: 23 applied, 0 pending. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts.
+
+**Rollback to the M2b build.** Leave the schema in place.
+
+- The M2b build ignores the new columns and the drafts table. Its staff bundle inserts omit `seller_id`, and the fill triggers supply the first-party shop, so staff bundles keep working.
+- `MEDIA_PUBLIC_SYNC_BATCH` jobs that are still queued go back to M2a's deferring handler (DR-158): each waits as `RETRY_DUE` with `HANDLER_NOT_ENABLED` and is tried again every 6 hours. Nothing is sent and nothing raises an alert. While the marketplace is off, the photo copies these jobs would check are already private, so waiting changes nothing a shopper sees. After the M2c build is redeployed, the next claim runs them.
+- The M2b build has no seller product routes. Any third-party product created on M2c stays as it is; the M2b staff screens cannot publish one that is not approved, or receive stock for it at the first-party location, because the database refuses both. That is the intended fail-safe.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

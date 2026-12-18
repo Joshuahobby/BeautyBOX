@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db, transaction } from "@/server/db";
 import { createProduct } from "@/modules/dev/fixtures";
+import { evaluateBasket } from "@/modules/cart/basket";
+import { stockScope } from "@/modules/catalog/catalog";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { firstPartySliceState, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
 import { applyVerifiedFailure, applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { setMarketplaceForTests } from "./vendor-helpers";
 import { PHONES, addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M2a: every order snapshot revision gets one FIRST_PARTY Vendor Order slice,
@@ -127,24 +130,46 @@ describe("first-party slices on every snapshot revision", () => {
   ] as const)("a basket with a $sellerType product of another seller is refused with $code and rolls back the whole snapshot", async ({ sellerType, code, message }) => {
     const customer = await newCustomer();
     await addToCart(customer, shop.cleanser.id, 1);
-    await addToCart(customer, shop.lipBrownie.id, 1);
+    const cart = await addToCart(customer, shop.lipBrownie.id, 1);
     await failedPayment(customer);
     const ready = await readyCheckout(customer);
     const before = await counts();
     expect(before).toEqual({ orders: 1, lines: 2, slices: 1 });
+    let thirdPartyLocationId: string | undefined;
 
-    // As table owner, hand one carted product to another seller after the checkout is ready.
+    // Simulate a seller change after checkout. The first-party corruption case
+    // deliberately keeps the original stock in scope to reach planSlices.
     const other = await db().seller.create({ data: { name: "Other shop", type: sellerType, status: "APPROVED", isActive: true } });
-    await ownerQuery(
-      `UPDATE commerce.products SET seller_id = $1 WHERE id = (SELECT product_id FROM commerce.variants WHERE id = $2)`,
-      [other.id, shop.lipBrownie.id],
-    );
+    await db().product.update({
+      where: { id: shop.lipBrownie.productId },
+      data: { sellerId: other.id, moderationState: sellerType === "THIRD_PARTY" ? "APPROVED" : "NOT_REQUIRED" },
+    });
+    if (sellerType === "THIRD_PARTY") {
+      const location = await db().dispatchLocation.create({
+        data: { ...shop.location, id: randomUUID(), sellerId: other.id, hours: undefined, parcelRules: {} },
+      });
+      await db().inventoryLot.updateMany({
+        where: { variantId: shop.lipBrownie.id },
+        data: { locationId: location.id, isVendorManaged: true },
+      });
+      // Even at the stocked location the marketplace switch must hide this line.
+      thirdPartyLocationId = location.id;
+      const basket = await evaluateBasket(db(), cart.id, { ...await stockScope(), locationId: location.id });
+      expect(basket.lines.find((line) => line.variantId === shop.lipBrownie.id)).toMatchObject({ purchasable: false });
+    }
 
     await expect(pay(customer, ready)).rejects.toMatchObject({ code, message: expect.stringContaining(message) });
     expect(await counts()).toEqual(before);
     const order = await db().order.findFirstOrThrow();
     expect(order.snapshotRevision).toBe(1);
     expect((await slicesFor(order.id)).map((s) => s.supersededAt)).toEqual([null]);
+    if (thirdPartyLocationId) {
+      // Positive control, after the refusal so it cannot change it: the same line at the same location is
+      // purchasable once the marketplace is open, so the purchasable:false above comes from the switch.
+      await setMarketplaceForTests(true);
+      const open = await evaluateBasket(db(), cart.id, { ...await stockScope(), locationId: thirdPartyLocationId });
+      expect(open.lines.find((line) => line.variantId === shop.lipBrownie.id)).toMatchObject({ purchasable: true });
+    }
   });
 });
 

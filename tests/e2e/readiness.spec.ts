@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./fixtures";
 import {
   addSimpleToCart,
+  appOrigin,
   checkoutToPayment,
   expectNoHorizontalScroll,
   pay,
@@ -399,7 +400,7 @@ test("route read recovery preserves the cart and accessible outer navigation", a
     {
       name: "bb-test-read-recovered",
       value: "1",
-      url: "http://localhost:3100",
+      url: appOrigin(),
     },
   ]);
   await page.getByRole("button", { name: "Try loading again" }).click();
@@ -444,7 +445,7 @@ test("staff recovery keeps navigation and TEST probe still requires staff authen
     {
       name: "bb-test-read-recovered",
       value: "1",
-      url: "http://localhost:3100",
+      url: appOrigin(),
     },
   ]);
   await page.getByRole("button", { name: "Try loading again" }).click();

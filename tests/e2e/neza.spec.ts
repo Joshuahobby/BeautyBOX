@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import pg from "pg";
 import { expect, test, type Page } from "./fixtures";
-import { axeViolations, expectNoHorizontalScroll } from "./helpers";
+import { appOrigin, axeViolations, expectNoHorizontalScroll } from "./helpers";
 
 // DR-114: Neza's support chat, a floating launcher at the bottom right of every shop page,
 // against the TEST database and the local simulated model only (free, deterministic, never
@@ -85,7 +85,7 @@ test.describe.serial("Neza support chat", () => {
     await expect(page.locator("#main").getByRole("link", { name: "Track an order" })).toBeVisible();
     await expect(launcher(page)).toHaveCount(0);
     const disabled = await page.request.post("/api/v1/neza/chat", {
-      headers: { Origin: "http://localhost:3100" },
+      headers: { Origin: appOrigin() },
       data: { locale: "en", turnId: crypto.randomUUID(), disclosureVersion: "synthetic-v1", messages: [{ role: "user", text: "Hello" }] },
     });
     expect(disabled.status()).toBe(503);

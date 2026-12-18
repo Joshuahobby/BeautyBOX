@@ -38,6 +38,7 @@ export async function applyLotDelta(
     reservationId?: string | null;
     dedupeKey?: string | null;
   },
+  expectedVersion?: number,
 ): Promise<void> {
   const updated = await tx.$executeRaw`
     UPDATE commerce.inventory_lots
@@ -46,6 +47,7 @@ export async function applyLotDelta(
            committed_qty = committed_qty + ${deltas.committed},
            version = version + 1
      WHERE id = ${lotId}::uuid
+       ${expectedVersion === undefined ? Prisma.empty : Prisma.sql`AND version = ${expectedVersion} AND is_active`}
        AND quantity_on_hand + ${deltas.onHand} >= 0
        AND reserved_qty + ${deltas.reserved} >= 0
        AND committed_qty + ${deltas.committed} >= 0

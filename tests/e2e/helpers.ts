@@ -2,7 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import pg from "pg";
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The app's origin for this run, from Playwright's baseURL (E2E_PORT in playwright.config.ts), so no
+ * spec assumes port 3100. Call it inside a test or hook.
+ */
+export const appOrigin = () => new URL(test.info().project.use.baseURL!).origin;
 
 export async function addShadeToCart(
   page: Page,

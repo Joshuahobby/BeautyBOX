@@ -6,7 +6,7 @@ import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { isSellerSellable } from "@/modules/inventory/eligibility";
-import { enqueuePublicSync, syncPublicCopiesNow } from "@/modules/media/publication";
+import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
@@ -184,7 +184,8 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
       ? { method: seller.payoutMethod!, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName! }
       : null,
     dispatch: asDispatch(seller.draftDispatch),
-    kycHolderName: seller.kycHolderName,
+    // Copied from an identity document: only for roles that read documents or check payout names (N4).
+    kycHolderName: canViewKycHolderName(staff.role) ? seller.kycHolderName : null,
     holderNameMismatch: holderNamesDiffer(seller.kycHolderName, seller.payoutAccountHolderName),
     agreement:
       seller.agreementVersion && seller.agreementAcceptedAt
@@ -213,6 +214,33 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
 
 export type StaffVendorDetail = Awaited<ReturnType<typeof getStaffVendorDetail>>;
 
+/** Roles that may see the name copied from a seller's identity document. Every role sees whether the names differ. */
+export const canViewKycHolderName = (role: StaffIdentity["role"]) => can(role, "vendors.readKyc") || can(role, "payouts.read");
+
+/**
+ * Total bytes of each document's reviewed pages, as recorded when the pages were written (N3), so the
+ * reviewer knows the download size before opening one. Documents promoted before sizes were recorded,
+ * and documents of another shop, are absent.
+ */
+export async function kycPageBytes(staff: StaffIdentity, sellerId: string, docIds: string[]): Promise<Record<string, number>> {
+  if (!can(staff.role, "vendors.readKyc")) throw new DomainError("FORBIDDEN", "Your role cannot open identity documents.");
+  const ids = docIds.filter(isUuid);
+  if (!isUuid(sellerId) || !ids.length) return {};
+  const owned = await db().sellerKycDocument.findMany({ where: { sellerId, id: { in: ids } }, select: { id: true } });
+  if (!owned.length) return {};
+  const events = await db().auditEvent.findMany({
+    where: { entityType: "seller_kyc_document", action: "VENDOR_KYC_PROMOTED", entityId: { in: owned.map((doc) => doc.id) } },
+    select: { entityId: true, afterSummary: true },
+    orderBy: { occurredAt: "asc" }, // the latest promotion of a document wins
+  });
+  const sizes: Record<string, number> = {};
+  for (const event of events) {
+    const bytes = (event.afterSummary as { pageBytes?: unknown } | null)?.pageBytes;
+    if (typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0) sizes[event.entityId] = bytes;
+  }
+  return sizes;
+}
+
 // ---- Decisions ---------------------------------------------------------------------------------
 
 async function lockThirdParty(tx: Tx, sellerId: string): Promise<Seller> {
@@ -222,28 +250,33 @@ async function lockThirdParty(tx: Tx, sellerId: string): Promise<Seller> {
   return tx.seller.findUniqueOrThrow({ where: { id: sellerId } });
 }
 
-async function noticeAddress(tx: Tx, seller: Seller): Promise<string | null> {
+/** Where a shop's notices go: the first active owner, else the shop's contact address. */
+export async function noticeAddress(tx: Tx, seller: Pick<Seller, "id" | "contactEmail">): Promise<string | null> {
   const owner = await tx.sellerMembership.findFirst({
     where: { sellerId: seller.id, role: "OWNER", isActive: true }, select: { email: true }, orderBy: { createdAt: "asc" },
   });
   return owner?.email ?? seller.contactEmail;
 }
 
-/** Queues a public-copy check for every approved photo of a shop whose visibility just changed. */
-async function queuePhotoSync(tx: Tx, sellerId: string): Promise<string[]> {
+/**
+ * Queues one paginated public-copy check for every photo of a shop whose visibility just changed, and
+ * returns the first approved ones for the sync right after the commit.
+ */
+async function queuePhotoSync(tx: Tx, sellerId: string, reason: string): Promise<string[]> {
+  await enqueuePublicSyncBatch(tx, { kind: "SELLER", sellerId }, reason);
   const photos = await tx.productMedia.findMany({
     where: { reviewState: "APPROVED", product: { sellerId, publishState: { not: "ARCHIVED" } } },
-    select: { id: true, storageKey: true },
+    select: { storageKey: true },
     orderBy: { id: "asc" },
+    take: SYNC_NOW_LIMIT,
   });
-  for (const photo of photos) await enqueuePublicSync(tx, photo.id, photo.storageKey);
   return photos.map((photo) => photo.storageKey);
 }
 
-/** Right after the commit, like every other public-copy change; the queued jobs finish whatever this does not. */
+/** Right after the commit, like every other public-copy change; the queued batch job finishes whatever this does not. */
 async function syncAfterCommit(storageKeys: string[]) {
   try {
-    await syncPublicCopiesNow(storageKeys.slice(0, SYNC_NOW_LIMIT));
+    await syncPublicCopiesNow(storageKeys);
   } catch {
     logEvent("warn", "vendor_public_sync_failed", {});
   }
@@ -333,7 +366,9 @@ export async function applyVendorDecision(
     const nextVersion = seller.version + 1;
     const updated = await tx.seller.update({ where: { id: sellerId }, data: { ...data, updatedAt: at, version: { increment: 1 } } });
     // Shoppers see a shop's photos only while the shop is sellable (and the marketplace is open).
-    if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) syncKeys = await queuePhotoSync(tx, sellerId);
+    if (isSellerSellable(seller, settings) !== isSellerSellable(updated, settings)) {
+      syncKeys = await queuePhotoSync(tx, sellerId, `VENDOR_${NOTICE_SUFFIX[input.decision]}`);
+    }
 
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: NOTICE[input.decision],

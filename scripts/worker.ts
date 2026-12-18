@@ -18,7 +18,7 @@ async function loop() {
   console.log("[worker] polling due jobs every 2s (Ctrl+C to stop)");
   while (!stopping) {
     try {
-      const result = await runDueJobs({ batchSize: 20, maxRuntimeMs: 15_000 });
+      const result = await runDueJobs({ batchSize: 20, maxRuntimeMs: 15_000, scheduled: true });
       if (result.claimed > 0) console.log(`[worker] ${JSON.stringify(result)}`);
     } catch (error) {
       console.error("[worker] batch failed:", error instanceof Error ? error.name : "unknown");

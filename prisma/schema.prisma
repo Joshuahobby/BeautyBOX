@@ -511,6 +511,8 @@ model Seller {
 
   locations           DispatchLocation[]
   products            Product[]
+  bundles             Bundle[]
+  productDrafts       VendorProductDraft[]
   orders              Order[]
   primaryOrders       Order[]                @relation("PrimarySeller")
   memberships         SellerMembership[]
@@ -546,6 +548,10 @@ model SellerMembership {
 
   seller          Seller                 @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   pushEnrollments VendorPushEnrollment[]
+  productDrafts   VendorProductDraft[]
+  createdProducts Product[]
+  createdOffers   Offer[]
+  createdBundles  Bundle[]
 
   @@unique([id, sellerId])
   @@index([sellerId])
@@ -856,6 +862,25 @@ model Category {
   @@schema("commerce")
 }
 
+model VendorProductDraft {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId     String    @map("seller_id") @db.Uuid
+  membershipId String    @map("membership_id") @db.Uuid
+  /// Non-secret composer fields and finished upload IDs only.
+  payload      Json
+  version      Int       @default(1)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  submittedAt  DateTime? @map("submitted_at") @db.Timestamptz(3)
+
+  seller     Seller           @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  membership SellerMembership @relation(fields: [membershipId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([membershipId, sellerId, submittedAt])
+  @@map("vendor_product_drafts")
+  @@schema("commerce")
+}
+
 model Product {
   id                 String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   sellerId           String                 @map("seller_id") @db.Uuid
@@ -873,6 +898,10 @@ model Product {
   moderatedAt        DateTime?              @map("moderated_at") @db.Timestamptz(3)
   productRatingSum   Int                    @default(0) @map("product_rating_sum")
   productRatingCount Int                    @default(0) @map("product_rating_count")
+
+  moderationSubmittedAt DateTime? @map("moderation_submitted_at") @db.Timestamptz(3)
+  moderationChecks      Json?     @map("moderation_checks")
+  createdByMembershipId String?   @map("created_by_membership_id") @db.Uuid
 
   dataOrigin             DataOrigin @map("data_origin")
   contentVersion         Int        @default(1) @map("content_version")
@@ -892,8 +921,10 @@ model Product {
   offers      Offer[]
   bundleItems BundleItem[]
 
-  moderatedByStaff StaffMember? @relation(fields: [moderatedByStaffId], references: [id], onDelete: Restrict)
+  moderatedByStaff    StaffMember?      @relation(fields: [moderatedByStaffId], references: [id], onDelete: Restrict)
+  createdByMembership SellerMembership? @relation(fields: [createdByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  @@unique([id, sellerId])
   @@index([moderatedByStaffId])
   @@index([sellerId, publishState, moderationState, updatedAt(sort: Desc), id])
   @@index([publishState, categoryId])
@@ -954,6 +985,7 @@ model InventoryLot {
   locationId         String         @map("location_id") @db.Uuid
   supplierId         String?        @map("supplier_id") @db.Uuid
   ownership          LotOwnership
+  isVendorManaged    Boolean        @default(false) @map("is_vendor_managed")
   agreementReference String?        @map("agreement_reference")
   batchReference     String         @map("batch_reference")
   quantityOnHand     Int            @map("quantity_on_hand")
@@ -1770,7 +1802,10 @@ model Offer {
   version    Int        @default(1)
   createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdByMembershipId String? @map("created_by_membership_id") @db.Uuid
+
+  product             Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdByMembership SellerMembership? @relation(fields: [createdByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([productId, startsAt, endsAt])
   @@map("offers")
@@ -1791,19 +1826,31 @@ model Bundle {
   version    Int        @default(1)
   createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  items BundleItem[]
+  /// A BEFORE INSERT trigger supplies the first-party seller for older staff writers.
+  sellerId              String  @default(dbgenerated()) @map("seller_id") @db.Uuid
+  createdByMembershipId String? @map("created_by_membership_id") @db.Uuid
 
+  seller              Seller            @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdByMembership SellerMembership? @relation(fields: [createdByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  items               BundleItem[]
+
+  @@unique([id, sellerId])
   @@map("bundles")
   @@schema("commerce")
 }
 
 model BundleItem {
+  /// Supplied by the bundle when omitted.
+  sellerId  String @default(dbgenerated()) @map("seller_id") @db.Uuid
   bundleId  String @map("bundle_id") @db.Uuid
   productId String @map("product_id") @db.Uuid
   position  Int
 
-  bundle  Bundle  @relation(fields: [bundleId], references: [id], onDelete: Restrict)
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  // The database also keeps the original single-column keys bundle_items_bundle_id_fkey and
+  // bundle_items_product_id_fkey for the M2b build (M2c migration, DR-167). They are not modelled here, so a
+  // generated migration will offer to drop them: never accept that part (docs/DEPLOYMENT.md, M2c).
+  bundle  Bundle  @relation(fields: [bundleId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
+  product Product @relation(fields: [productId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([bundleId, productId])
   @@index([productId])

@@ -66,6 +66,16 @@
   text-underline-offset: 3px;
 }
 
+.promotion {
+  overflow-wrap: anywhere;
+  overscroll-behavior-y: contain;
+}
+
+.promotion input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .stack {
   display: grid;
   gap: var(--space-4);
@@ -614,4 +624,164 @@
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* ---- Products: list, composer and product page (Phase 2 M2c) ---- */
+
+/* Spec 7.0 (a pull down never reloads the composer and loses typing) is met by the page-wide rule in
+   globals.css: the composer does not scroll on its own, so this rule changes nothing today. It is kept so
+   the composer stays safe if it ever becomes its own scroll area. */
+.composer {
+  overscroll-behavior-y: contain;
+}
+
+/* Where focus goes when a submit is refused, so the reason is read first. */
+.focusTarget:focus {
+  outline: none;
+}
+
+/* A status pill: the icon and the words carry the meaning, never the colour alone. */
+.pill {
+  gap: var(--space-1);
+}
+
+.pill svg {
+  flex: none;
+}
+
+.plainFieldset {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.keepLine {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stockControls {
+  display: grid;
+  grid-template-columns: var(--control-primary-height) minmax(0, 1fr) var(--control-primary-height);
+  gap: var(--space-2);
+  align-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.stockControls button {
+  padding: 0;
+}
+
+.restock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.restock > * {
+  flex: 1 1 8rem;
+}
+
+.optionList {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One card per photo; side by side where there is room, one under the other on a phone. */
+.photoList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photoCard {
+  composes: docCard;
+  align-content: start;
+}
+
+.photoHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.photoThumb {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-rule);
+  background: var(--color-canvas);
+}
+
+.photoPlaceholder {
+  composes: photoThumb;
+  display: grid;
+  place-items: center;
+  color: var(--color-muted);
+}
+
+.photoText {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* Four single-tap buttons (WCAG 2.5.7) that wrap instead of pushing a 320 px screen sideways. */
+.photoActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.photoActions > button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline: var(--space-3);
+}
+
+.productList {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.productCard {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.productText {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The product name is the link: a 44 px target that wraps when long. */
+.productLink {
+  composes: actionLink;
+  min-height: var(--control-min-hit-target);
+  overflow-wrap: anywhere;
 }

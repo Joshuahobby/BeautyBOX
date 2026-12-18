@@ -4,7 +4,7 @@ import path from "node:path";
 import pg from "pg";
 import type { APIRequestContext, BrowserContext } from "@playwright/test";
 import { expect, test, type Page } from "./fixtures";
-import { adminHeader, expectNoHorizontalScroll } from "./helpers";
+import { adminHeader, appOrigin, expectNoHorizontalScroll } from "./helpers";
 
 // Phase 2 M2b: the seller app has its own service worker (/vendor/sw.js, scope /vendor), its own
 // cache prefix (bb-vendor-) and its own offline screen. It never stores a seller page, an API answer,
@@ -50,12 +50,12 @@ async function signInSeller(context: BrowserContext): Promise<string> {
     "INSERT INTO commerce.seller_memberships (seller_id, auth_user_id, email, display_name) VALUES ($1, $2, $3, 'Synthetic Seller')",
     [seller!.id, authUserId, email],
   );
-  await context.addCookies([{ name: "bb_test_vendor", value: `${authUserId}:aal1`, url: env.APP_ORIGIN!, httpOnly: true, sameSite: "Lax" }]);
+  await context.addCookies([{ name: "bb_test_vendor", value: `${authUserId}:aal1`, url: appOrigin(), httpOnly: true, sameSite: "Lax" }]);
   return email;
 }
 
 async function settings(request: APIRequestContext, change: Record<string, unknown>, reason: string) {
-  const headers = { "x-test-staff": await adminHeader(), origin: env.APP_ORIGIN!, "Idempotency-Key": randomUUID() };
+  const headers = { "x-test-staff": await adminHeader(), origin: appOrigin(), "Idempotency-Key": randomUUID() };
   const current = await request.get("/api/v1/staff/settings", { headers });
   expect(current.status()).toBe(200);
   const before = await current.json();

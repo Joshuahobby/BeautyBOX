@@ -374,7 +374,8 @@ export async function finalizeKycDocument(ctx: VendorContext, docId: string, req
     }
     await audit(tx, {
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller_kyc_document", entityId: doc.id,
-      action: "VENDOR_KYC_PROMOTED", after: { pages: pages.length, digest, superseded: older.length }, requestId,
+      // pageBytes: what a reviewer downloads to open every page (Staff → Vendors shows it before opening one).
+      action: "VENDOR_KYC_PROMOTED", after: { pages: pages.length, pageBytes: pages.reduce((sum, page) => sum + page.length, 0), digest, superseded: older.length }, requestId,
     });
     return "PROMOTED" as const;
   });

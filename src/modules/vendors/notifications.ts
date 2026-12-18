@@ -11,14 +11,21 @@ import { db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { isVendorPushEvent, vendorPushJobKey } from "./push";
 
-const templates = {
+export const VENDOR_EMAIL_TEMPLATES = {
   VENDOR_ONBOARDING_SUBMITTED: ["Application received", "We received your shop application. We will email you after review."],
   VENDOR_APPROVED: ["Shop approved", "We approved your shop application. Sign in to your vendor account for next steps."],
   VENDOR_REJECTED: ["Shop application update", "We could not approve your application. Sign in to review the feedback."],
   VENDOR_SUSPENDED: ["Shop suspended", "Your shop has been suspended. Please contact BeautyBOX support."],
   VENDOR_RESUMED: ["Shop reinstated", "Your shop suspension has been lifted."],
   VENDOR_MFA_RESET: ["Two-step verification reset", "Your vendor account is in recovery. Contact BeautyBOX support immediately if you did not request this reset."],
+  // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
+  // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
+  // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.
+  VENDOR_PRODUCT_APPROVED: ["Product approved", "BeautyBOX approved your product. Sign in to your seller account to see whether it is in the shop yet."],
+  VENDOR_PRODUCT_CHANGES_NEEDED: ["Product changes needed", "BeautyBOX asked for changes to your product. Sign in to your seller account to see what to change."],
+  VENDOR_PRODUCT_SUSPENDED: ["Product paused", "BeautyBOX paused one of your products. Sign in to your seller account to see why."],
 } as const;
+const templates = VENDOR_EMAIL_TEMPLATES;
 
 type Intent = { sellerId: string; recipientEmail: string; dedupeKey: string } & (
   | { eventType: keyof typeof templates }

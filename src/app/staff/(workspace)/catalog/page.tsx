@@ -2,6 +2,7 @@ import Link from "next/link";
 import { z } from "zod";
 import {
   listCategoriesForStaff,
+  moderatedProductIds,
   staffCatalogCounts,
   staffCatalogQueue,
   type StaffCatalogState,
@@ -84,6 +85,7 @@ export default async function StaffCatalogPage({
     );
   const canWrite = can(access.staff.role, "catalog.write");
   const canPublish = can(access.staff.role, "catalog.publish");
+  const canModerate = can(access.staff.role, "catalog.moderate");
 
   const sp = await searchParams;
   const state = STATES.includes(sp.state as StaffCatalogState)
@@ -101,6 +103,10 @@ export default async function StaffCatalogPage({
     staffCatalogQueue({ ...filter, state, cursor, limit: 25 }),
     staffCatalogCounts(filter),
   ]);
+  // A seller's product is decided in Staff → Moderation (R17): its row links there.
+  const moderated = canModerate
+    ? await moderatedProductIds(page.items.map((p) => p.product.id))
+    : new Set<string>();
 
   const search = {
     ...(q ? { q } : {}),
@@ -312,6 +318,15 @@ export default async function StaffCatalogPage({
                           <div className="label-text muted">
                             {p.product.brand} · {p.product.categoryTitle}
                           </div>
+                          {moderated.has(p.product.id) ? (
+                            <Link
+                              href={`/staff/moderation/${p.product.id}`}
+                              className={styles.rowLink}
+                              aria-label={`Review ${p.product.title} in Moderation`}
+                            >
+                              Review in Moderation
+                            </Link>
+                          ) : null}
                         </div>
                       </div>
                     </td>

@@ -35,8 +35,9 @@ const DATE_THEN_TIME_OR_COUNT = new RegExp(
   `(?<![\\d.\\p{Pd}])(${DATE_BODY})\\s+(?=(?:${CLOCK_TIME_SRC}(?![\\d%])|\\d{1,2}(?:\\s+\\p{L}+|[xX\\u00D7](?=\\s|$|[.,;!?]))))`,
   "gu",
 );
+/** A colon right after a label ("Interview:09:30") starts a time; a colon after a digit is inside one. */
 const TIME_THEN_DATE = new RegExp(
-  `(?<![\\d:.\\p{Pd}])(${CLOCK_RANGE_OR_TIME_SRC})\\s+(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
+  `(?<![\\d.\\p{Pd}])(?<!\\d:)(${CLOCK_RANGE_OR_TIME_SRC})\\s+(?=${DATE_BODY}(?![\\d\\p{Pd}])(?!\\.\\d))`,
   "gu",
 );
 /** Field-encryption ciphertext. */

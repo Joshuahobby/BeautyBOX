@@ -62,11 +62,17 @@ export async function claimDueJobs(input: {
   deferredTypes?: readonly string[];
   /** The most deferred-type rows this claim may take (default: deferredClaimLimit(batchSize)). */
   deferredLimit?: number;
+  /** Long-running types (a page of storage calls): claimed in their own pass, after live jobs, at most `heavyLimit`. */
+  heavyTypes?: readonly string[];
+  /** Default: no limit, as a live type. */
+  heavyLimit?: number;
 }): Promise<ClaimedJob[]> {
   const at = now();
   const deferredTypes = [...(input.deferredTypes ?? DEFERRED_JOB_TYPES)];
+  const heavyTypes = [...(input.heavyTypes ?? [])];
   const leaseUntil = addSeconds(at, input.leaseSeconds);
-  const claim = (deferred: boolean, limit: number) => db().$queryRaw<JobRow[]>`
+  // heavy: true = only heavy types, false = none of them, null = either.
+  const claim = (deferred: boolean, limit: number, heavy: boolean | null = false) => db().$queryRaw<JobRow[]>`
     UPDATE commerce.outbox_jobs AS j
        SET state = 'LEASED'::commerce."JobState", lease_until = ${leaseUntil}, lease_owner = ${input.owner},
            attempts = CASE WHEN j.last_error_code = 'HANDLER_NOT_ENABLED' AND j.type::text <> ALL(${deferredTypes}::text[])
@@ -83,13 +89,16 @@ export async function claimDueJobs(input: {
            OR (state = 'LEASED' AND lease_until < ${at}))
           AND (${input.onlyJobId ?? null}::uuid IS NULL OR id = ${input.onlyJobId ?? null}::uuid)
           AND (type::text = ANY(${deferredTypes}::text[])) = ${deferred}
+          AND (${heavy}::boolean IS NULL OR (type::text = ANY(${heavyTypes}::text[])) = ${heavy}::boolean)
         ORDER BY due_at
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED)
     RETURNING j.id, j.type, j.entity_id, j.payload, j.attempts, j.unique_intent_key`;
   const live = input.batchSize > 0 ? await claim(false, input.batchSize) : [];
-  const room = Math.min(input.batchSize - live.length, input.deferredLimit ?? deferredClaimLimit(input.batchSize));
-  const rows = room > 0 ? [...live, ...(await claim(true, room))] : live;
+  const heavyRoom = Math.min(input.batchSize - live.length, input.heavyLimit ?? Number.MAX_SAFE_INTEGER);
+  const heavy = heavyTypes.length > 0 && heavyRoom > 0 ? await claim(false, heavyRoom, true) : [];
+  const room = Math.min(input.batchSize - live.length - heavy.length, input.deferredLimit ?? deferredClaimLimit(input.batchSize));
+  const rows = [...live, ...heavy, ...(room > 0 ? await claim(true, room, null) : [])];
   return rows.map((r) => ({
     id: r.id,
     type: r.type,

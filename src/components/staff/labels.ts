@@ -36,6 +36,7 @@ export const PUBLISH_STATE_LABEL: Record<string, string> = {
 
 /** Publication checks, short form for the catalog list. */
 export const PUBLICATION_CHECK_SHORT: Record<string, string> = {
+  MODERATION_REQUIRED: "Seller product not approved",
   SYNTHETIC_RECORD: "Demo/reference record",
   CONTENT_NOT_REVIEWED: "Content not reviewed",
   DESCRIPTION_MISSING: "No description",
@@ -48,6 +49,7 @@ export const PUBLICATION_CHECK_SHORT: Record<string, string> = {
 
 /** Publication checks, as the next step to take, for the product screen and bulk results. */
 export const PUBLICATION_CHECK_ACTION: Record<string, string> = {
+  MODERATION_REQUIRED: "Approve this seller's product in Staff → Moderation first.",
   SYNTHETIC_RECORD: "This is a demo/reference record and can never be published.",
   CONTENT_NOT_REVIEWED: "Confirm the content was reviewed against the packaging.",
   DESCRIPTION_MISSING: "Add a verified description.",
@@ -57,3 +59,63 @@ export const PUBLICATION_CHECK_ACTION: Record<string, string> = {
   NO_VERIFIED_STOCK: "Count stock held at the shop (Staff → Stock) before publishing.",
   CATEGORY_UNPUBLISHED: "The category is hidden in the shop.",
 };
+
+/** Where a seller's product is in Staff → Moderation (Phase 2 M2c). */
+export const MODERATION_STATE_LABEL: Record<string, string> = {
+  NOT_REQUIRED: "No review needed",
+  PENDING_REVIEW: "Waiting for review",
+  APPROVED: "Approved",
+  REJECTED: "Sent back for changes",
+  SUSPENDED: "Paused",
+};
+
+export const MODERATION_STATE_TONE: Record<string, "ok" | "warn" | "danger" | "plain"> = {
+  NOT_REQUIRED: "plain",
+  PENDING_REVIEW: "warn",
+  APPROVED: "ok",
+  REJECTED: "danger",
+  SUSPENDED: "danger",
+};
+
+/** Where an approved seller product stands in the shop (Staff → Moderation, R17). */
+export const SHOP_STATUS_LABEL: Record<string, string> = {
+  LIVE: "In the shop",
+  WAITING: "Not in the shop yet",
+  UNPUBLISHED: "Taken out of the shop by staff",
+};
+
+export const SHOP_STATUS_TONE: Record<string, "ok" | "warn" | "danger" | "plain"> = {
+  LIVE: "ok",
+  WAITING: "warn",
+  UNPUBLISHED: "plain",
+};
+
+/** Why an approved seller product is not in the shop yet, and what puts it there (R16). */
+export const WAITING_FOR_STAFF: Record<string, string> = {
+  STOCK: "No stock yet. It goes in the shop on its own when the seller adds stock.",
+  PHOTOS: "Its photos are being made ready. It goes in the shop on its own once they are.",
+  OTHER: "A publication check still fails. Fix it, then publish the product from Staff → Catalog.",
+};
+
+/**
+ * What still keeps a seller product out of the shop, as the next step, on the moderation screen. Stock
+ * is the seller's to add, not a count at the BeautyBOX shop.
+ */
+export const MODERATION_BLOCKER_ACTION: Record<string, string> = {
+  ...PUBLICATION_CHECK_ACTION,
+  NO_VERIFIED_STOCK: "The seller adds stock in the seller app.",
+};
+
+/**
+ * A seller's own offer or bundle in Staff → Offers and Staff → Bundles (founder, M2c Task 6). Staff can
+ * only end it: the seller owns its prices.
+ */
+export const sellerPromotionLabel = (shopName: string) => `Shop offer · ${shopName}`;
+
+const NO_EMAIL = "No e-mail was sent: the shop has no address to send it to.";
+/** What the reviewer hears after a decision (D4): "the seller has been told" only when an e-mail was queued. */
+export function moderationDoneMessage(decision: "APPROVE" | "REJECT" | "SUSPEND", sellerNotified: boolean): string {
+  const done = { APPROVE: "Product approved.", REJECT: "Product sent back.", SUSPEND: "Product paused." }[decision];
+  if (sellerNotified) return decision === "APPROVE" ? `${done} The seller has been told.` : `${done} The seller has been told and can see your note.`;
+  return decision === "APPROVE" ? `${done} ${NO_EMAIL}` : `${done} The seller can see your note in the seller app. ${NO_EMAIL}`;
+}

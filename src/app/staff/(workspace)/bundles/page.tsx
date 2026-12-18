@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
+import { sellerPromotionLabel } from "@/components/staff/labels";
 import { listStaffBundles } from "@/modules/catalog/bundles";
 import { offerableProductsForStaff } from "@/modules/catalog/offers";
 import { now } from "@/modules/shared/clock";
@@ -118,11 +119,12 @@ export default async function StaffBundlesPage({
     ).toString();
     return "/staff/bundles" + (query ? "?" + query : "");
   }
+  // A seller's own bundle is never edited or copied here: staff can only end it (founder, M2c Task 6).
   const editing = canEdit
-    ? bundles.find((b) => b.id === params.edit && b.status !== "ENDED")
+    ? bundles.find((b) => b.id === params.edit && b.status !== "ENDED" && b.shopName === null)
     : undefined;
   const reuse = canEdit
-    ? bundles.find((b) => b.id === params.reuse)
+    ? bundles.find((b) => b.id === params.reuse && b.shopName === null)
     : undefined;
   if (canEdit && params.edit) {
     return (
@@ -255,6 +257,9 @@ export default async function StaffBundlesPage({
                     {statusLabel[b.status]}
                   </span>
                 </div>
+                {b.shopName !== null ? (
+                  <p className="label-text">{sellerPromotionLabel(b.shopName)}</p>
+                ) : null}
                 <p className="label-text muted">
                   {b.percentOff}% off · {b.products.length} products
                   {b.isDemo ? " · demo" : ""}
@@ -330,7 +335,13 @@ export default async function StaffBundlesPage({
                 ) : null}
               </div>
             </div>
-            {canEdit ? (
+            {canEdit && b.shopName !== null ? (
+              b.status !== "ENDED" ? (
+                <div className={local.actions}>
+                  <BundleEndDialog bundle={b} />
+                </div>
+              ) : null
+            ) : canEdit ? (
               <div className={local.actions}>
                 {b.status !== "ENDED" ? (
                   <>

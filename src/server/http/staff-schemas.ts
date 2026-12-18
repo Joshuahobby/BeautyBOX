@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { MODERATION_NOTE_MAX } from "@/modules/catalog/moderation-checks";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
 import { payRequestInput, recipientSchema, pointSchema } from "./schemas";
 
@@ -389,3 +390,27 @@ export const staffVendorKycQuery = z.strictObject({
   meta: z.enum(["1", "true"]).optional(),
   page: z.string().regex(/^(?:[1-9]|10)$/).optional(),
 });
+
+// ---- Staff moderation of seller products (Phase 2 M2c) ----------------------------------------
+
+export const staffModerationQuery = z.strictObject({
+  state: z.enum(["PENDING_REVIEW", "APPROVED", "REJECTED", "SUSPENDED"]).optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+export const staffModerationDecisionInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  decision: z.enum(["APPROVE", "REJECT", "SUSPEND"]),
+  // One answer per check on the reviewer's screen; an unknown check is refused.
+  checks: z.strictObject({
+    LABEL_PHOTO: z.boolean().optional(),
+    NO_BANNED_INGREDIENTS: z.boolean().optional(),
+    NO_MEDICAL_CLAIMS: z.boolean().optional(),
+  }),
+  // Shown to the seller. Required to reject or pause, at most 500 characters and free of sensitive
+  // details: decideModeration checks all three with a message for each (T4), so the route only caps
+  // the size it reads.
+  note: z.string().trim().max(MODERATION_NOTE_MAX * 4).optional(),
+});
+export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;
