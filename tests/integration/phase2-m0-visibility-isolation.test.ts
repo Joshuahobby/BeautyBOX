@@ -80,6 +80,9 @@ async function fixture() {
   }
   const cream = await item(slug);
   const oil = await item("vendor-oil");
+  // Since M2c the database refuses a PUBLISHED third-party product that is not APPROVED (migration
+  // 20261216200000, products_third_party_moderation), so this product stays a DRAFT. The "pending" assertions
+  // below therefore pass on the publish state; the app-level moderation filter is covered by the parity test.
   const pending = await item("pending-cream", seller.id, "PENDING_REVIEW");
   const hidden = await item("inactive-cream", inactive.id);
   const inactiveOil = await item("inactive-oil", inactive.id);

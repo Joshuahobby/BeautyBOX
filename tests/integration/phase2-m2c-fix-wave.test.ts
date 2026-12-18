@@ -12,6 +12,8 @@ import * as decisionRoute from "@/app/api/v1/staff/moderation/[productId]/decisi
 import { MAX_STOCK } from "@/lib/vendor-product-form";
 import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
 import { decideModeration } from "@/modules/staff/moderation";
+import { runDueJobs } from "@/modules/jobs/worker";
+import { logEvent } from "@/server/log";
 import { lockProductWriter } from "@/modules/vendors/identity";
 import { db, transaction, type Tx } from "@/server/db";
 import { vendorFrom } from "@/server/http/vendor";
@@ -34,6 +36,12 @@ vi.mock("@/modules/inventory/stock", async (importOriginal) => {
       return original.applyLotDelta(...args);
     },
   };
+});
+
+// T7: the worker's one-time warning about a scheduler run too short for a photo page.
+vi.mock("@/server/log", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/server/log")>();
+  return { ...original, logEvent: vi.fn(original.logEvent) };
 });
 
 type Vendor = Awaited<ReturnType<typeof approvedVendor>>;
@@ -265,5 +273,17 @@ describe("final-review minors", () => {
     const refused = await issue();
     expect(refused.status).toBe(422);
     expect(await refused.json()).toMatchObject({ message: "This product already has an offer during that time." });
+  });
+
+  it("T7: a scheduled run too short for a photo page is logged once, and a payment-route run is not", async () => {
+    const tooShort = () => vi.mocked(logEvent).mock.calls.filter(([, event]) => event === "media_page_run_too_short");
+    vi.mocked(logEvent).mockClear();
+    // Positive control: a scheduled run with room for a page, and a short after-response run, log nothing.
+    await runDueJobs({ batchSize: 1, maxRuntimeMs: 40_000, scheduled: true });
+    await runDueJobs({ batchSize: 1, maxRuntimeMs: 10_000 });
+    expect(tooShort()).toHaveLength(0);
+    await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000, scheduled: true });
+    await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000, scheduled: true });
+    expect(tooShort()).toEqual([["warn", "media_page_run_too_short", { maxRuntimeMs: 5_000, neededMs: 12_000 }]]);
   });
 });

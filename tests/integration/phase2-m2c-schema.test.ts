@@ -106,6 +106,17 @@ it("refuses a third-party lot with a supplier", async () => {
   await expect(lot(sku, await location(seller), true, supplier)).rejects.toMatchObject({ code: "23514" });
 });
 
+it("refuses a third-party lot that is not vendor-managed on insert", async () => {
+  const seller = await vendor();
+  const sku = await variant(await product(seller, "APPROVED"));
+  const place = await location(seller);
+  await sql.query("SAVEPOINT unmanaged");
+  await expect(lot(sku, place, false)).rejects.toMatchObject({ code: "23514" });
+  await sql.query("ROLLBACK TO SAVEPOINT unmanaged");
+  // Positive control: the same lot, vendor-managed, is accepted.
+  await expect(lot(sku, place, true)).resolves.toEqual(expect.any(String));
+});
+
 it("refuses a lot whose product and location belong to different sellers", async () => {
   const sku = await variant(await product(await firstParty()));
   await expect(lot(sku, await location(await vendor()))).rejects.toMatchObject({ code: "23514" });
@@ -170,6 +181,18 @@ function draft(seller: string, member: string, title: string) {
 it("draft payload above 32 KB is refused", async () => {
   const seller = await vendor();
   await expect(draft(seller, await membership(seller), "a".repeat(32769))).rejects.toMatchObject({ code: "23514" });
+});
+
+it("draft payload just under 32 KB is accepted", async () => {
+  const seller = await vendor();
+  const member = await membership(seller);
+  // Size the title so the stored payload is within 64 bytes of the limit, measured the way the CHECK does.
+  const size = async (length: number) => (await sql.query<{ size: number }>(
+    "SELECT pg_column_size(jsonb_build_object('title', repeat('a', $1::int))) AS size", [length])).rows[0]!.size;
+  const length = 32768 - (await size(0)) - 32;
+  expect(await size(length)).toBeGreaterThan(32768 - 64);
+  expect(await size(length)).toBeLessThanOrEqual(32768);
+  await expect(draft(seller, member, "a".repeat(length))).resolves.toEqual(expect.any(String));
 });
 
 it("allows saving a draft but refuses moving it to another seller", async () => {

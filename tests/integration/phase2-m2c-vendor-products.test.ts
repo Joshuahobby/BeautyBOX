@@ -77,7 +77,9 @@ it("submits a product with variants, photos and stock as PENDING_REVIEW", async 
 });
 
 it.each(["DRAFT", "PENDING_APPROVAL"] as const)("refuses a %s seller", async status => {
-  await db().seller.update({ where: { id: owner.sellerId }, data: { status, isActive: false } });
+  // Only the status changes: the shop stays active, so the refusal proves the status check.
+  await db().seller.update({ where: { id: owner.sellerId }, data: { status } });
+  expect(await db().seller.findUniqueOrThrow({ where: { id: owner.sellerId } })).toMatchObject({ isActive: true, isPaused: false });
   expect((await submit(input())).status).toBe(403);
   expect((await intent(request("POST", { purpose: "PRODUCT_PHOTO", mimeType: "image/png", sizeBytes: 100 }), params({}))).status).toBe(403);
 });

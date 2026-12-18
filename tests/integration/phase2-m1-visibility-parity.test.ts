@@ -1,10 +1,12 @@
 import { beforeEach, expect, it } from "vitest";
-import { SellerStatus, SellerType, type ProductModerationState, type PublishState } from "@/generated/prisma/client";
+import { ProductModerationState, PublishState, SellerStatus, SellerType } from "@/generated/prisma/client";
 import {
+  isProductEligible,
   isPublicProduct,
   isSellerSellable,
   sellableSellerCondition,
   sellableSellerWhere,
+  staffSellableVariantWhere,
   visibleProductCondition,
 } from "@/modules/inventory/eligibility";
 import { db } from "@/server/db";
@@ -64,3 +66,31 @@ it.each(flags)("the staff pickers' Prisma filter matches isSellerSellable for al
     expect(matched === 1, JSON.stringify(seller)).toBe(isSellerSellable(seller, settings));
   }
 });
+
+it.each(flags)("the staff pickers' variant filter matches isProductEligible for 48 seller and 15 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+  const settings = { marketplaceEnabled };
+  const { id: sellerId } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
+  const category = await db().category.create({ data: { slug: "parity", title: "Parity" } });
+  const product = await db().product.create({ data: {
+    sellerId, categoryId: category.id, slug: "parity-product", brand: "Parity", title: "Parity product", description: "Synthetic.",
+    dataOrigin: "VERIFIED", variants: { create: { sku: "PARITY-1", attributes: {}, priceRwf: 1_000n } },
+  }, include: { variants: true } });
+  const variantId = product.variants[0]!.id;
+  let checked = 0;
+  for (const moderationState of Object.values(ProductModerationState)) {
+    for (const publishState of Object.values(PublishState)) {
+      // The product changes while the seller is first-party, so the third-party moderation trigger lets
+      // every state through; the seller states below then change only the seller row.
+      await db().seller.update({ where: { id: sellerId }, data: { type: "FIRST_PARTY" } });
+      await db().product.update({ where: { id: product.id }, data: { moderationState, publishState } });
+      for (const seller of sellers) {
+        await db().seller.update({ where: { id: sellerId }, data: seller });
+        const matched = await db().variant.count({ where: { id: variantId, ...staffSellableVariantWhere(settings) } });
+        const expected = publishState === "PUBLISHED" && isProductEligible({ seller, moderationState, publishState, dataOrigin: "VERIFIED" }, settings);
+        expect(matched === 1, JSON.stringify({ seller, moderationState, publishState })).toBe(expected);
+        checked++;
+      }
+    }
+  }
+  expect(checked).toBe(720);
+}, 120_000);

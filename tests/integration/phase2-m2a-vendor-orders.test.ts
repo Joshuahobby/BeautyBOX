@@ -9,6 +9,7 @@ import { firstPartySliceState, syncFirstPartySlices } from "@/modules/orders/ven
 import { prepareStaffCheckout, requestStaffDraftPayment } from "@/modules/orders/staff-draft";
 import { applyVerifiedFailure, applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { setMarketplaceForTests } from "./vendor-helpers";
 import { PHONES, addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M2a: every order snapshot revision gets one FIRST_PARTY Vendor Order slice,
@@ -134,6 +135,7 @@ describe("first-party slices on every snapshot revision", () => {
     const ready = await readyCheckout(customer);
     const before = await counts();
     expect(before).toEqual({ orders: 1, lines: 2, slices: 1 });
+    let thirdPartyLocationId: string | undefined;
 
     // Simulate a seller change after checkout. The first-party corruption case
     // deliberately keeps the original stock in scope to reach planSlices.
@@ -151,6 +153,7 @@ describe("first-party slices on every snapshot revision", () => {
         data: { locationId: location.id, isVendorManaged: true },
       });
       // Even at the stocked location the marketplace switch must hide this line.
+      thirdPartyLocationId = location.id;
       const basket = await evaluateBasket(db(), cart.id, { ...await stockScope(), locationId: location.id });
       expect(basket.lines.find((line) => line.variantId === shop.lipBrownie.id)).toMatchObject({ purchasable: false });
     }
@@ -160,6 +163,13 @@ describe("first-party slices on every snapshot revision", () => {
     const order = await db().order.findFirstOrThrow();
     expect(order.snapshotRevision).toBe(1);
     expect((await slicesFor(order.id)).map((s) => s.supersededAt)).toEqual([null]);
+    if (thirdPartyLocationId) {
+      // Positive control, after the refusal so it cannot change it: the same line at the same location is
+      // purchasable once the marketplace is open, so the purchasable:false above comes from the switch.
+      await setMarketplaceForTests(true);
+      const open = await evaluateBasket(db(), cart.id, { ...await stockScope(), locationId: thirdPartyLocationId });
+      expect(open.lines.find((line) => line.variantId === shop.lipBrownie.id)).toMatchObject({ purchasable: true });
+    }
   });
 });
 

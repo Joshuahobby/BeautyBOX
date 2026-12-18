@@ -6,7 +6,9 @@ import { GET as getCatalogProduct } from "@/app/api/v1/catalog/products/[slug]/r
 import { POST as postOffer } from "@/app/api/v1/vendor/promotions/offers/route";
 import { POST as postBundle } from "@/app/api/v1/vendor/promotions/bundles/route";
 import { liveBundles } from "@/modules/catalog/bundles";
-import { getProductBySlug, listCategories, listProducts } from "@/modules/catalog/catalog";
+import { evaluateBasket } from "@/modules/cart/basket";
+import { getCartView } from "@/modules/cart/cart";
+import { getProductBySlug, listCategories, listProducts, stockScope } from "@/modules/catalog/catalog";
 import { liveOffers } from "@/modules/catalog/offers";
 import { createCategory } from "@/modules/dev/fixtures";
 import { enqueuePublicSyncBatch } from "@/modules/media/publication";
@@ -139,6 +141,22 @@ describe("cart add", () => {
   });
 });
 
+describe("a basket line added before the marketplace closes", () => {
+  it("cannot be checked out once the marketplace is off, and can be while it is open", async () => {
+    const s = await thirdPartyShelf({ marketplaceEnabled: true });
+    const session = await newCustomer();
+    // Positive control: with the marketplace open the line is added and can be checked out.
+    const cart = await addToCart(session, s.variantId, 1);
+    expect(cart).toMatchObject({ canCheckout: true });
+    expect((await evaluateBasket(db(), cart.id, await stockScope())).lines).toMatchObject([{ variantId: s.variantId, purchasable: true }]);
+    await marketplaceOff();
+    const closed = await evaluateBasket(db(), cart.id, await stockScope());
+    expect(closed.canCheckout).toBe(false);
+    expect(closed.lines).toMatchObject([{ variantId: s.variantId, purchasable: false, offer: null }]);
+    expect((await getCartView(session)).canCheckout).toBe(false);
+  });
+});
+
 describe("live offers", () => {
   it("does not apply the shop's offer while the marketplace is off", async () => {
     const s = await thirdPartyShelf();
@@ -155,6 +173,7 @@ describe("live bundles", () => {
     expect(await liveBundles(db(), [s.productId])).toEqual([]);
     await marketplaceOn();
     expect((await liveBundles(db(), null)).map((b) => b.id)).toEqual([s.bundleId]);
+    expect((await liveBundles(db(), [s.productId])).map((b) => b.id)).toEqual([s.bundleId]);
   });
 });
 
@@ -169,6 +188,7 @@ describe("Neza product search", () => {
     expect(await nezaCategories()).not.toContain(CATEGORY);
     await marketplaceOn();
     expect(await searchShelf({ query: "isolation" })).toMatchObject([{ productId: s.productId, title: TITLE }]);
+    expect(await searchShelf({ category: CATEGORY })).toMatchObject([{ productId: s.productId }]);
     expect(await nezaCategories()).toContain(CATEGORY);
   });
 });

@@ -195,30 +195,32 @@ describe("shop B against shop A's ids", () => {
     const own = { params: { productId: B.pending.productId } };
     const categoryId = (await db().category.findUniqueOrThrow({ where: { slug: "makeup" } })).id;
     const listing = { title: "Synthetic copy", brand: "Test", categoryId, description: "Copied.", priceRwf: 1000, stock: 1 };
-    const attempts: [string, () => ReturnType<typeof call>][] = [
-      ["create with A's photo", () => call(productsRoute.POST, "POST", "/vendor/products", { vendor: b, body: { ...listing, photoUploadIds: [A.loosePhoto] } })],
-      ["create with A's attached photo", () => call(productsRoute.POST, "POST", "/vendor/products", { vendor: b, body: { ...listing, photoUploadIds: [uploadOf(A.pending.photoKey)] } })],
-      ["submit A's draft", () => call(productsRoute.POST, "POST", "/vendor/products", {
-        vendor: b, body: { ...listing, photoUploadIds: [B.loosePhoto], draftId: A.draft.id, expectedVersion: A.draft.version } })],
-      ["edit with A's photo", () => call(productRoute.PATCH, "PATCH", `/vendor/products/${B.pending.productId}`, {
-        vendor: b, ...own, body: { expectedVersion: B.pending.version, photoUploadIds: [A.loosePhoto] } })],
-      ["reprice A's option", () => call(productRoute.PATCH, "PATCH", `/vendor/products/${B.pending.productId}`, {
-        vendor: b, ...own, body: { expectedVersion: B.pending.version, variants: [{ id: A.pending.variantId, priceRwf: 1 }] } })],
-      ["stock on A's option", () => call(stockRoute.POST, "POST", `/vendor/products/${B.approved.productId}/stock`, {
-        vendor: b, params: { productId: B.approved.productId }, body: { variantId: A.approved.variantId, expectedVersion: 1, delta: 5 } })],
-      ["draft with A's photo", () => call(draftsRoute.PUT, "PUT", "/vendor/products/drafts", {
-        vendor: b, body: { expectedVersion: B.draft.version, payload: { title: "Copied", photoUploadIds: [A.loosePhoto] } } })],
-      ["offer on A's product", () => call(offersRoute.POST, "POST", "/vendor/promotions/offers", {
-        vendor: b, body: { productId: A.second.productId, percentOff: 10, ...dates() } })],
-      ["bundle with A's product", () => call(bundlesRoute.POST, "POST", "/vendor/promotions/bundles", {
-        vendor: b, body: { name: "Mixed", productIds: [B.approved.productId, A.second.productId], percentOff: 10, ...dates() } })],
-      ["bundle of A's products", () => call(bundlesRoute.POST, "POST", "/vendor/promotions/bundles", {
-        vendor: b, body: { name: "Theirs", productIds: [A.approved.productId, A.second.productId], percentOff: 10, ...dates() } })],
+    const missing = randomUUID();
+    // Each attempt is paired with the same request naming an id that does not exist: B must not be able to
+    // tell A's real ids from missing ones.
+    const attempts: [string, (id: string) => ReturnType<typeof call>, string][] = [
+      ["create with A's photo", (id) => call(productsRoute.POST, "POST", "/vendor/products", { vendor: b, body: { ...listing, photoUploadIds: [id] } }), A.loosePhoto],
+      ["create with A's attached photo", (id) => call(productsRoute.POST, "POST", "/vendor/products", { vendor: b, body: { ...listing, photoUploadIds: [id] } }), uploadOf(A.pending.photoKey)],
+      ["submit A's draft", (id) => call(productsRoute.POST, "POST", "/vendor/products", {
+        vendor: b, body: { ...listing, photoUploadIds: [B.loosePhoto], draftId: id, expectedVersion: A.draft.version } }), A.draft.id],
+      ["edit with A's photo", (id) => call(productRoute.PATCH, "PATCH", `/vendor/products/${B.pending.productId}`, {
+        vendor: b, ...own, body: { expectedVersion: B.pending.version, photoUploadIds: [id] } }), A.loosePhoto],
+      ["reprice A's option", (id) => call(productRoute.PATCH, "PATCH", `/vendor/products/${B.pending.productId}`, {
+        vendor: b, ...own, body: { expectedVersion: B.pending.version, variants: [{ id, priceRwf: 1 }] } }), A.pending.variantId],
+      ["stock on A's option", (id) => call(stockRoute.POST, "POST", `/vendor/products/${B.approved.productId}/stock`, {
+        vendor: b, params: { productId: B.approved.productId }, body: { variantId: id, expectedVersion: 1, delta: 5 } }), A.approved.variantId],
+      ["draft with A's photo", (id) => call(draftsRoute.PUT, "PUT", "/vendor/products/drafts", {
+        vendor: b, body: { expectedVersion: B.draft.version, payload: { title: "Copied", photoUploadIds: [id] } } }), A.loosePhoto],
+      ["offer on A's product", (id) => call(offersRoute.POST, "POST", "/vendor/promotions/offers", {
+        vendor: b, body: { productId: id, percentOff: 10, ...dates() } }), A.second.productId],
+      ["bundle with A's product", (id) => call(bundlesRoute.POST, "POST", "/vendor/promotions/bundles", {
+        vendor: b, body: { name: "Mixed", productIds: [B.approved.productId, id], percentOff: 10, ...dates() } }), A.second.productId],
+      ["bundle of A's products", (id) => call(bundlesRoute.POST, "POST", "/vendor/promotions/bundles", {
+        vendor: b, body: { name: "Theirs", productIds: [A.approved.productId, id], percentOff: 10, ...dates() } }), A.second.productId],
     ];
-    for (const [label, attempt] of attempts) {
-      const response = await attempt();
-      expect(response.status, label).toBe(404);
-      expect(response.body.code, label).toBe("NOT_FOUND");
+    for (const [label, attempt, theirs] of attempts) {
+      await expectMissing(label, () => attempt(theirs), () => attempt(missing));
+      expect((await attempt(theirs)).body.code, label).toBe("NOT_FOUND");
     }
     expect(await snapshot(A.shop.sellerId)).toEqual(beforeA);
     expect(await snapshot(B.shop.sellerId)).toEqual(beforeB);
@@ -429,6 +431,22 @@ describe("staff and seller identities stay apart", () => {
     expect(refused.body.fieldErrors.map((error: { field: string }) => error.field)).toContain("media.0.storageKey");
     expect(await snapshot(A.shop.sellerId)).toEqual(before);
     expect(await db().productMedia.count({ where: { storageKey } })).toBe(0);
+
+    // Positive control: the same staff photo is accepted on a BeautyBOX product, so the refusal above is about
+    // the third-party product and not about the photo.
+    const own = await db().product.findFirstOrThrow({
+      where: { seller: { type: "FIRST_PARTY" } }, orderBy: { slug: "asc" }, include: { variants: true },
+    });
+    const accepted = await call(staffProduct.PUT, "PUT", `/staff/products/${own.id}`, {
+      staff, params: { productId: own.id }, body: { expectedVersion: own.version, draft: {
+        title: own.title, slug: own.slug, brand: own.brand, categoryId: own.categoryId, description: own.description,
+        variants: own.variants.map((v) => ({ id: v.id, sku: v.sku, attributes: v.attributes, priceRwf: Number(v.priceRwf), isActive: v.isActive })),
+        media: [{ storageKey, alt: "Staff photo", variantId: null, sortOrder: 0 }],
+        contentReviewed: true, imageRightsConfirmed: true, isSynthetic: own.dataOrigin !== "VERIFIED",
+      } },
+    });
+    expect(accepted.status).toBe(200);
+    expect(await db().productMedia.findMany({ where: { storageKey }, select: { productId: true } })).toEqual([{ productId: own.id }]);
   });
 
   it("a staff session opens no seller catalogue route, and a seller session opens no moderation route", async () => {
