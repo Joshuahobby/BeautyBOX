@@ -304,7 +304,8 @@ describe("fields a seller never sets", () => {
     const listing = { title: "Synthetic", brand: "Test", categoryId, description: "Test.", priceRwf: 1000, stock: 1, photoUploadIds: [B.loosePhoto] };
     const offer = { productId: B.second.productId, percentOff: 10, ...dates() };
     const bundle = { name: "Synthetic", productIds: [B.approved.productId, B.second.productId], percentOff: 10, ...dates() };
-    const steep = { productId: B.second.productId, percentOff: 50, previewConfirmed: true, ...dates() };
+    // Not the offer's product: a code is never issued for an offer that would overlap one (T6).
+    const steep = { productId: B.approved.productId, percentOff: 50, previewConfirmed: true, ...dates() };
     const writes: [string, unknown, string, string, CallOptions["params"], (extra: Record<string, unknown>) => unknown][] = [
       ["create product", productsRoute.POST, "POST", "/vendor/products", {}, (extra) => ({ ...listing, ...extra })],
       ["create product option", productsRoute.POST, "POST", "/vendor/products", {}, (extra) => ({

@@ -64,8 +64,9 @@ it("submits a product with variants, photos and stock as PENDING_REVIEW", async 
   expect(p.variants).toHaveLength(2);
   for (const [i, variant] of p.variants.entries()) {
     const quantity = body.variants[i]!.stock;
+    // An option listed with no stock has its lot but no empty receipt (D2).
     expect(variant.lots).toMatchObject([{ isVendorManaged: true, locationId: owner.locationId, supplierId: null, quantityOnHand: quantity,
-      movements: [{ actorType: "VENDOR", actorId: owner.membershipId, type: "RECEIPT", reason: "Seller stock update", onHandDelta: quantity }] }]);
+      movements: quantity ? [{ actorType: "VENDOR", actorId: owner.membershipId, type: "RECEIPT", reason: "Seller stock update", onHandDelta: quantity }] : [] }]);
   }
   expect(await (await products.GET(request("GET"), params({}))).json()).toMatchObject({ items: [{ id: p.id }], commissionBps: 1000 });
   await db().seller.update({ where: { id: owner.sellerId }, data: { commissionBpsOverride: 0 } });

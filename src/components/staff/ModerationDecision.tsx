@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
+import { moderationDoneMessage } from "./labels";
 import { announceStaff } from "./StaffAnnouncer";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
@@ -14,11 +15,6 @@ type Decision = "APPROVE" | "REJECT" | "SUSPEND";
 
 const LABEL: Record<Decision, string> = { APPROVE: "Approve product", REJECT: "Send back for changes", SUSPEND: "Pause product" };
 const BUSY: Record<Decision, string> = { APPROVE: "Approving", REJECT: "Sending back", SUSPEND: "Pausing" };
-const DONE: Record<Decision, string> = {
-  APPROVE: "Product approved. The seller has been told.",
-  REJECT: "Product sent back. The seller has been told and can see your note.",
-  SUSPEND: "Product paused. The seller has been told and can see your note.",
-};
 
 /**
  * The reviewer's decision on one seller product (Staff → Moderation). Approval needs every check
@@ -84,10 +80,12 @@ export function ModerationDecision({
     setBusy(decision);
     setError(null);
     try {
-      await api(`/staff/moderation/${productId}/decision`, { method: "POST", idempotencyKey: current.key, body: current.body });
+      const result = await api<{ sellerNotified: boolean }>(`/staff/moderation/${productId}/decision`, {
+        method: "POST", idempotencyKey: current.key, body: current.body,
+      });
       intent.current = null;
       setUncertain(null);
-      announceStaff(DONE[decision]);
+      announceStaff(moderationDoneMessage(decision, result.sellerNotified));
       router.refresh();
       window.setTimeout(() => document.getElementById("main")?.focus(), 50);
     } catch (cause) {

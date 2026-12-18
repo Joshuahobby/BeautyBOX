@@ -1,4 +1,5 @@
 import { z } from "@/lib/validation";
+import { MODERATION_NOTE_MAX } from "@/modules/catalog/moderation-checks";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
 import { payRequestInput, recipientSchema, pointSchema } from "./schemas";
 
@@ -407,12 +408,9 @@ export const staffModerationDecisionInput = z.strictObject({
     NO_BANNED_INGREDIENTS: z.boolean().optional(),
     NO_MEDICAL_CLAIMS: z.boolean().optional(),
   }),
-  // Shown to the seller. Required to reject or pause (checked with the decision).
-  note: z
-    .string()
-    .trim()
-    .max(500)
-    .refine((value) => !hasSensitiveIdentifier(value), { message: SENSITIVE_REASON_MESSAGE })
-    .optional(),
+  // Shown to the seller. Required to reject or pause, at most 500 characters and free of sensitive
+  // details: decideModeration checks all three with a message for each (T4), so the route only caps
+  // the size it reads.
+  note: z.string().trim().max(MODERATION_NOTE_MAX * 4).optional(),
 });
 export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;

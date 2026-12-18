@@ -108,6 +108,50 @@ test("the moderation queue shows the submitted product as a card at 360px and a 
   await staffAudit(page);
 });
 
+test("staff see an approved seller product in Moderation, reach it from Catalog, and see the seller's offer as a shop offer", async ({ page, context }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const title = "Synthetic approved balm";
+  await editApproved(page, 1, title);
+  await page.goto("/vendor/promotions");
+  await field(page, title).check();
+  await field(page, "Discount (%)").fill("10");
+  await field(page, "Ends (Kigali time)").fill(new Date(Date.now() + 86400000).toISOString().slice(0, 16));
+  await button(page, "Create offer").click();
+  await expect(text(page, "Offer created.")).toBeFocused();
+  await context.clearCookies({ name: "bb_test_vendor" });
+  await context.setExtraHTTPHeaders({ "x-test-staff": await adminHeader() });
+
+  // R17: the Approved tab, as cards at 360px and a table at 1280px.
+  await page.goto("/staff/moderation?state=APPROVED");
+  const cards = page.getByRole("list", { name: "Approved seller products" }).filter({ visible: true });
+  const card = cards.getByRole("listitem").filter({ visible: true, hasText: title });
+  await expect(card).toContainText("In the shop");
+  const pause = card.getByRole("link", { name: `Pause or send back ${title}`, exact: true }).filter({ visible: true });
+  await expect(pause).toHaveAttribute("href", /^\/staff\/moderation\/[a-f0-9-]{36}#moderation-decision$/);
+  await expect(page.getByRole("table").filter({ visible: true })).toHaveCount(0);
+  await staffAudit(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(cards).toHaveCount(0);
+  const row = page.getByRole("table").filter({ visible: true }).getByRole("row").filter({ visible: true, hasText: title });
+  await expect(row).toContainText("In the shop");
+  await expect(row.getByRole("link", { name: `Pause or send back ${title}`, exact: true }).filter({ visible: true })).toBeVisible();
+  await staffAudit(page);
+
+  // R17: Staff → Catalog links a seller's product to Moderation.
+  await page.goto("/staff/catalog?q=" + encodeURIComponent(title));
+  const review = page.getByRole("link", { name: `Review ${title} in Moderation`, exact: true }).filter({ visible: true });
+  await expect(review).toHaveAttribute("href", /^\/staff\/moderation\/[a-f0-9-]{36}$/);
+
+  // Founder, Task 6: the seller's offer reads "Shop offer · <shop name>"; staff can end it, not edit it.
+  await page.goto("/staff/offers");
+  const offer = page.getByRole("table").filter({ visible: true }).getByRole("row").filter({ visible: true, hasText: title });
+  await expect(offer).toContainText("Shop offer · Synthetic catalogue");
+  await expect(offer.getByRole("button", { name: `End now: ${title}`, exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(offer.getByRole("button", { name: `Edit offer: ${title}`, exact: true })).toHaveCount(0);
+  await expect(offer.getByRole("button", { name: /^Reuse/ })).toHaveCount(0);
+  await staffAudit(page);
+});
+
 for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
   test.describe(`${viewport.width}px`, () => {
     test.use({viewport});
@@ -118,7 +162,14 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await page.goto("/vendor/products");
       await page.getByRole("link", { name: "Offers and bundles" }).filter({ visible: true }).click();
       await expect(page).toHaveURL("/vendor/promotions");
+      await expect(page.getByRole("group", { name: "Type of promotion", exact: true }).filter({ visible: true })).toBeVisible();
       await field(page, "Synthetic balm").check();
+      // Founder, Task 6, and D3: each thing left wrong has its own message.
+      await button(page, "Create offer").click();
+      await expect(text(page, "Enter a discount from 1% to 90%.")).toBeFocused();
+      await field(page, "Discount (%)").fill("10");
+      await button(page, "Create offer").click();
+      await expect(text(page, "Choose when the offer ends.")).toBeFocused();
       await field(page, "Discount (%)").fill("25");
       const end = new Date(Date.now() + 86400000).toISOString().slice(0, 16);
       await field(page, "Ends (Kigali time)").fill(end);
@@ -154,6 +205,7 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await button(page, "Create bundle").click();
       await expect(text(page, "Bundle created.")).toBeFocused();
       await expect(button(page, "End bundle")).toBeVisible();
+      await expect(text(page, "Products: Synthetic balm, Synthetic cream")).toBeVisible();
       await audit(page);
       await button(page, "End bundle").click();
       await expect(text(page, "Bundle ended.")).toBeFocused();
@@ -311,6 +363,8 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       const failure = "Retry or remove the photos that failed, then save.";
       const save = button(page, "Save changes");
       await expect(page.locator("#product-photos-error.u-danger").filter({ visible: true })).toHaveText(failure);
+      // Founder, Task 4b: the message is shown once, at the photos.
+      await expect(text(page, failure)).toHaveCount(1);
       await expect(save).toBeDisabled();
       await expect(save).toHaveAccessibleDescription(failure);
       await button(page, "Retry").click();
@@ -369,6 +423,45 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
       await page.reload();
       await expect(text(page, "12 in stock")).toBeVisible();
       await expect(text(page, "3 reserved for active orders")).toBeVisible();
+    });
+
+    test("says Saving stock only while the change is being sent", async ({page}) => {
+      await editApproved(page);
+      const productId = page.url().split("/").pop()!;
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route(`**/api/v1/vendor/products/${productId}/stock`, async route => { await held; await route.continue(); }, { times: 1 });
+      await button(page, "Increase stock").click();
+      // Founder, Task 5: not while taps are still being gathered (600 ms) ...
+      await expect(text(page, "Saving stock…")).toHaveCount(0, { timeout: 300 });
+      // ... only while the request is in flight.
+      await expect(text(page, "Saving stock…")).toBeVisible();
+      release();
+      await expect(page.locator("#stock-announcement").filter({ visible: true })).toHaveText("Stock saved. 4 in stock.");
+      await expect(text(page, "Saving stock…")).toHaveCount(0);
+    });
+
+    test("an approved product without stock says so and goes in the shop once stock is added", async ({page}) => {
+      await editApproved(page);
+      const productId = page.url().split("/").pop()!;
+      await sql("UPDATE commerce.products SET publish_state='DRAFT', published_at=NULL WHERE id=$1", [productId]);
+      await sql(`UPDATE commerce.inventory_lots l SET quantity_on_hand=0, version=l.version+1
+        FROM commerce.variants v WHERE l.variant_id=v.id AND v.product_id=$1`, [productId]);
+      await page.reload();
+      // R16: the pill and the reason, on the product page and the product list.
+      await expect(text(page, "Approved · not in the shop yet")).toHaveCount(2);
+      await expect(text(page, "Add stock to put it in the shop.")).toBeVisible();
+      await audit(page);
+      await page.goto("/vendor/products");
+      await expect(text(page, "Approved · not in the shop yet")).toBeVisible();
+      await expect(text(page, "Add stock to put it in the shop.")).toBeVisible();
+      await audit(page);
+      await page.goBack();
+      await button(page, "Increase stock").click();
+      await expect(page.locator("#stock-announcement").filter({ visible: true })).toHaveText("Stock saved. 1 in stock.");
+      // The page reloads its shop status: the product is in the shop now.
+      await expect(text(page, "Add stock to put it in the shop.")).toHaveCount(0);
+      await expect(text(page, "Approved")).toBeVisible();
     });
 
     test("focus stays in the photo section after removing a photo on the edit page", async ({page}) => {

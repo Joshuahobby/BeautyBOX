@@ -8589,7 +8589,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StaffModerationItem"
+                  "$ref": "#/components/schemas/StaffModerationDecisionResult"
                 }
               }
             }
@@ -17262,6 +17262,342 @@
             "minLength": 0,
             "maxLength": 500,
             "description": "Shown to the seller. Required for REJECT and SUSPEND (422 \"Tell the seller why.\"). At most 500 characters; phone numbers, long digit runs, encrypted text or storage paths are 422."
+          }
+        }
+      },
+      "StaffModerationDecisionResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "seller",
+          "photos",
+          "variants",
+          "criteriaText",
+          "checksVersion",
+          "checks",
+          "flaggedTerms",
+          "publicationErrors",
+          "decisions",
+          "shopStatus",
+          "waitingFor",
+          "sellerNotified"
+        ],
+        "properties": {
+          "product": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "brand",
+              "description",
+              "slug",
+              "categoryTitle",
+              "optionLabel",
+              "moderationState",
+              "moderationNote",
+              "publishState",
+              "submittedAt",
+              "moderatedAt",
+              "moderatedBy",
+              "lastChecks",
+              "version"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string"
+              },
+              "brand": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "categoryTitle": {
+                "type": "string"
+              },
+              "optionLabel": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "moderationState": {
+                "type": "string",
+                "enum": [
+                  "NOT_REQUIRED",
+                  "PENDING_REVIEW",
+                  "APPROVED",
+                  "REJECTED",
+                  "SUSPENDED"
+                ]
+              },
+              "moderationNote": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publishState": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "PUBLISHED",
+                  "ARCHIVED"
+                ]
+              },
+              "submittedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "moderatedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "moderatedBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The reviewer's display name, or \"System (trusted shop)\" for a system approval."
+              },
+              "lastChecks": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "Send as expectedVersion with the decision."
+              }
+            }
+          },
+          "seller": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sellerId",
+              "shopName",
+              "slug",
+              "status",
+              "isPaused",
+              "trustedAutoPublish"
+            ],
+            "properties": {
+              "sellerId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "shopName": {
+                "type": "string"
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "DRAFT",
+                  "PENDING_APPROVAL",
+                  "APPROVED",
+                  "REJECTED",
+                  "SUSPENDED",
+                  "CLOSED"
+                ]
+              },
+              "isPaused": {
+                "type": "boolean"
+              },
+              "trustedAutoPublish": {
+                "type": "boolean"
+              }
+            }
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "url",
+                "alt",
+                "reviewState"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "alt": {
+                  "type": "string"
+                },
+                "reviewState": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "APPROVED"
+                  ]
+                }
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "sku",
+                "priceRwf",
+                "available"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "sku": {
+                  "type": "string"
+                },
+                "priceRwf": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "available": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          },
+          "criteriaText": {
+            "type": "string",
+            "description": "The Rwanda FDA criteria, spec §4.3.C verbatim (founder-owned constant FDA_CRITERIA_TEXT)."
+          },
+          "checksVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "MODERATION_CHECKS_VERSION, stored with every decision."
+          },
+          "checks": {
+            "type": "array",
+            "description": "The checks an approval needs for this product's category. The label photo check applies to every category (LABEL_PHOTO_CATEGORY_SLUGS = ALL).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "LABEL_PHOTO",
+                    "NO_BANNED_INGREDIENTS",
+                    "NO_MEDICAL_CLAIMS"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "flaggedTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Words for the reviewer to look at, such as hydroquinone or cure. They never decide anything."
+          },
+          "publicationErrors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What would still keep the product out of the shop after an approval, such as NO_VERIFIED_STOCK or CATEGORY_UNPUBLISHED."
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "APPROVE",
+                "REJECT",
+                "SUSPEND"
+              ]
+            },
+            "description": "The decisions this product can take now; none for an archived product."
+          },
+          "shopStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "LIVE",
+              "WAITING",
+              "UNPUBLISHED",
+              null
+            ],
+            "description": "CC-52 (R17): where an APPROVED, unarchived product stands in the shop: LIVE (published), WAITING (approved but never in the shop since; see waitingFor) or UNPUBLISHED (staff took it out from Staff → Catalog). Null for any other review state."
+          },
+          "waitingFor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "STOCK",
+              "PHOTOS",
+              "OTHER",
+              null
+            ],
+            "description": "CC-52: set only for an APPROVED product that has never been in the shop since its approval: STOCK (no stock yet; it goes in the shop on its own when stock is added), PHOTOS (its photos are being made public; it goes in the shop on its own once they are) or OTHER (another publication check fails; staff publish it from Staff → Catalog once it is fixed). Null otherwise, including a product staff took out of the shop."
+          },
+          "sellerNotified": {
+            "type": "boolean",
+            "description": "CC-52: true when an e-mail to the shop was queued with this decision (or with the first request, for a replay); false when the shop has no address to send it to."
           }
         }
       }

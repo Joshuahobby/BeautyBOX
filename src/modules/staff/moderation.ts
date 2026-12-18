@@ -6,7 +6,8 @@ import {
 } from "@/modules/catalog/admin";
 import { staffMediaUrl } from "@/modules/catalog/media";
 import {
-  FDA_CRITERIA_TEXT, flagTerms, MODERATION_CHECKS_VERSION, requiredChecks, type ModerationCheckId,
+  FDA_CRITERIA_TEXT, flagTerms, MODERATION_CHECKS_VERSION, requiredChecks, MODERATION_NOTE_MAX, MODERATION_NOTE_TOO_LONG,
+  type ModerationCheckId,
 } from "@/modules/catalog/moderation-checks";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { enqueuePublicSyncBatch, ensurePublicCopies, syncPublicCopiesNow } from "@/modules/media/publication";
@@ -315,23 +316,29 @@ export async function decideModeration(
   input: { expectedVersion: number; decision: ModerationDecision; checks: Partial<Record<string, boolean>>; note?: string },
   key: string,
   requestId: string | null,
-): Promise<ModerationView> {
+): Promise<ModerationView & { sellerNotified: boolean }> {
   requireModerator(staff);
   if (!isUuid(productId)) throw notFound();
   const note = input.note?.trim() ?? "";
   if (input.decision !== "APPROVE" && !note) {
     throw new DomainError("VALIDATION_ERROR", "Tell the seller why.", { fieldErrors: [{ field: "note", message: "Write a note for the seller." }] });
   }
-  if (note.length > 500 || hasSensitiveIdentifier(note)) {
+  if (note.length > MODERATION_NOTE_MAX) {
+    throw new DomainError("VALIDATION_ERROR", MODERATION_NOTE_TOO_LONG, { fieldErrors: [{ field: "note", message: MODERATION_NOTE_TOO_LONG }] });
+  }
+  if (hasSensitiveIdentifier(note)) {
     throw new DomainError("VALIDATION_ERROR", SENSITIVE_REASON_MESSAGE, { fieldErrors: [{ field: "note", message: SENSITIVE_REASON_MESSAGE }] });
   }
   let followUp = null as ApprovalFollowUp | null;
+  // D4: whether an e-mail to the seller was queued, so staff are not told the seller was told when not.
+  let sellerNotified: boolean | null = null;
   await transaction(async (tx) => {
     followUp = null;
     const claim = await claimIdempotencyKey(tx, {
       scope: `staff:${staff.staffId}:moderation:${productId}`, key,
       requestHash: requestHash("decideModeration", { productId, ...input }),
     });
+    sellerNotified = null;
     if (claim.kind === "REPLAY") return;
     const locked = await tx.$queryRaw<{ id: string }[]>`
       SELECT p.id FROM commerce.products p JOIN commerce.sellers s ON s.id = p.seller_id
@@ -401,6 +408,7 @@ export async function decideModeration(
       reason: note || null, requestId,
     });
     const recipient = await noticeAddress(tx, product.seller);
+    sellerNotified = recipient !== null;
     if (recipient) {
       await enqueueVendorNotification(tx, {
         sellerId: product.sellerId, recipientEmail: recipient, eventType: NOTICE[input.decision],
@@ -410,5 +418,9 @@ export async function decideModeration(
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "product", resourceId: productId, responseStatus: 200 });
   });
   await completeApproval(followUp, { type: "STAFF", id: staff.staffId }, requestId);
-  return readModerationItem(productId);
+  // A replay reads back whether the first request queued the notice.
+  sellerNotified ??= (await db().vendorNotification.count({
+    where: { dedupeKey: { startsWith: `vendor-product:${productId}:` }, eventType: NOTICE[input.decision] },
+  })) > 0;
+  return { ...(await readModerationItem(productId)), sellerNotified };
 }

@@ -2871,6 +2871,18 @@ Object.assign(schemas, {
 const moderationOperation = (spec) => staffVendorOperation(["ADMIN", "OPERATIONS"], spec);
 const moderationNotes =
   " Needs catalog.moderate (ADMIN and OPERATIONS; 403 for other roles). Only third-party products: a BeautyBOX product, a malformed id and an unknown id are all 404.";
+// CC-52 (D4): the decision's answer is the item plus whether an e-mail to the seller was queued.
+schemas.StaffModerationDecisionResult = {
+  ...schemas.StaffModerationItem,
+  required: [...schemas.StaffModerationItem.required, "sellerNotified"],
+  properties: {
+    ...schemas.StaffModerationItem.properties,
+    sellerNotified: {
+      type: "boolean",
+      description: "CC-52: true when an e-mail to the shop was queued with this decision (or with the first request, for a replay); false when the shop has no address to send it to.",
+    },
+  },
+};
 contract.paths["/staff/moderation"] = {
   get: moderationOperation({
     operationId: "listModerationQueue",
@@ -2902,7 +2914,7 @@ contract.paths["/staff/moderation/{productId}/decision"] = {
       moderationNotes,
     parameters: [vendorId("productId"), ...vendorIdempotency],
     body: vendorRef("StaffModerationDecisionInput"),
-    response: vendorRef("StaffModerationItem"),
+    response: vendorRef("StaffModerationDecisionResult"),
   }),
 };
 

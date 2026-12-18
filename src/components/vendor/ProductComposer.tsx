@@ -298,10 +298,11 @@ export function ProductComposer({
     }
   }
 
-  const keep = (price: string) => {
+  // Read with the price field (aria-describedby), not announced at every digit (T3).
+  const keep = (price: string, id: string) => {
     const amount = keepAmount(price, commissionBps);
     return (
-      <p className={`label-text ${styles.keepLine}`} aria-live="polite">
+      <p id={id} className={`label-text ${styles.keepLine}`}>
         {amount === null ? PRODUCT_COPY.keepHint : <>You keep <Money amount={amount} /> after {percentFromBasisPoints(commissionBps)} BeautyBOX fee</>}
       </p>
     );
@@ -379,8 +380,9 @@ export function ProductComposer({
             <p className={styles.subheading}>Single item</p>
             <div className={styles.twoUp}>
               <div className={styles.field}>
-                <TextField id="price" label="Price (RWF)" inputMode="numeric" autoComplete="off" value={form.price} onChange={(e) => set("price", e.target.value)} error={errors.price} />
-                {keep(form.price)}
+                <TextField id="price" label="Price (RWF)" inputMode="numeric" autoComplete="off" value={form.price} onChange={(e) => set("price", e.target.value)} error={errors.price}
+                  aria-describedby={[errors.price ? "price-error" : "", "price-keep"].filter(Boolean).join(" ")} />
+                {keep(form.price, "price-keep")}
               </div>
               <TextField id="stock" label="Quantity in stock" inputMode="numeric" autoComplete="off" value={form.stock} onChange={(e) => set("stock", e.target.value)} error={errors.stock} />
             </div>
@@ -412,8 +414,9 @@ export function ProductComposer({
                     <div className={styles.twoUp}>
                       <div className={styles.field}>
                         <TextField id={optionFieldId(option.key, "price")} label={`${name} price (RWF)`} inputMode="numeric" autoComplete="off" value={option.price}
-                          onChange={(e) => setOption(option.key, { price: e.target.value })} error={errors[optionFieldId(option.key, "price")]} />
-                        {keep(option.price)}
+                          onChange={(e) => setOption(option.key, { price: e.target.value })} error={errors[optionFieldId(option.key, "price")]}
+                          aria-describedby={[errors[optionFieldId(option.key, "price")] ? `${optionFieldId(option.key, "price")}-error` : "", `${optionFieldId(option.key, "price")}-keep`].filter(Boolean).join(" ")} />
+                        {keep(option.price, `${optionFieldId(option.key, "price")}-keep`)}
                       </div>
                       <TextField id={optionFieldId(option.key, "stock")} label={`${name} quantity in stock`} inputMode="numeric" autoComplete="off" value={option.stock}
                         onChange={(e) => setOption(option.key, { stock: e.target.value })} error={errors[optionFieldId(option.key, "stock")]} />

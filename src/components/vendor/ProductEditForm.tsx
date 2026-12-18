@@ -72,7 +72,8 @@ export function ProductEditForm({
   const photoHint = photosReady ? null : failed ? PHOTO_COPY.failedToSave
     : photos.length ? PHOTO_COPY.waitingToSave : PHOTO_COPY.keepOne;
   const [saved, setSaved] = useState({
-    version: product.version, moderationState: product.moderationState, text: textOf(product), prices: pricesOf(product), photoUploadIds,
+    version: product.version, moderationState: product.moderationState, publishState: product.publishState,
+    text: textOf(product), prices: pricesOf(product), photoUploadIds,
   });
   const [text, setText] = useState<Text>(saved.text);
   const [prices, setPrices] = useState<Record<string, string>>(saved.prices);
@@ -133,12 +134,17 @@ export function ProductEditForm({
       });
       const nextText = { ...saved.text, ...changedText } as Text;
       const nextPrices = { ...saved.prices, ...Object.fromEntries(changedPrices.map((item) => [item.id, String(item.priceRwf)])) };
-      setSaved({ version: saved.version + 1, moderationState: outcome.moderationState, text: nextText, prices: nextPrices, photoUploadIds });
+      // A product sent for review leaves the shop until BeautyBOX approves it again.
+      setSaved({
+        version: saved.version + 1, moderationState: outcome.moderationState, publishState: outcome.reReview ? "DRAFT" : saved.publishState,
+        text: nextText, prices: nextPrices, photoUploadIds,
+      });
       setText(nextText);
       setPrices(nextPrices);
       setResult(
         outcome.reReview
-          ? { tone: "info", title: "Changes saved and sent for review", body: "Shoppers see this product again once BeautyBOX approves it." }
+          // "Again" only for a product that was in the shop (T4).
+          ? { tone: "info", title: "Changes saved and sent for review", ...(saved.publishState === "PUBLISHED" && { body: "Shoppers see this product again once BeautyBOX approves it." }) }
           : { tone: "success", title: "Changes saved" },
       );
     } catch (error) {
@@ -255,13 +261,20 @@ export function ProductEditForm({
                     {single ? null : <p className={styles.subheading}>{variant.name}</p>}
                     <div className={styles.field}>
                       <TextField id={`price-${variant.id}`} label={single ? "Price (RWF)" : `${variant.name} price (RWF)`} inputMode="numeric" autoComplete="off"
-                        value={prices[variant.id] ?? ""} onChange={(e) => setPrices((current) => ({ ...current, [variant.id]: e.target.value }))} error={errors[variant.id]} />
-                      <p className={`label-text ${styles.keepLine}`} aria-live="polite">
+                        value={prices[variant.id] ?? ""} onChange={(e) => setPrices((current) => ({ ...current, [variant.id]: e.target.value }))} error={errors[variant.id]}
+                        aria-describedby={[errors[variant.id] ? `price-${variant.id}-error` : "", `keep-${variant.id}`].filter(Boolean).join(" ")} />
+                      {/* Read with the price field, not announced at every digit (T3). */}
+                      <p id={`keep-${variant.id}`} className={`label-text ${styles.keepLine}`}>
                         {amount === null ? PRODUCT_COPY.keepHint : <>You keep <Money amount={amount} /> after {percentFromBasisPoints(commissionBps)} BeautyBOX fee</>}
                       </p>
                     </div>
                     {locked ? (
-                      <p className="tabular">{PRODUCT_COPY.inStock(variant.stock)}{held > 0 ? `, ${STOCK_COPY.reserved(held)}` : ""}</p>
+                      <dl className={styles.facts}>
+                        <div>
+                          <dt>{single ? STOCK_COPY.quantity : `${variant.name} · ${STOCK_COPY.quantity}`}</dt>
+                          <dd className="tabular">{PRODUCT_COPY.inStock(variant.stock)}{held > 0 ? `, ${STOCK_COPY.reserved(held)}` : ""}</dd>
+                        </div>
+                      </dl>
                     ) : (
                       <StockStepper sellerId={sellerId} productId={product.id} variantId={variant.id}
                         option={single ? null : variant.name} onHand={variant.stock} reserved={held} version={variant.lotVersion ?? 1} />
@@ -284,11 +297,10 @@ export function ProductEditForm({
 
           {locked ? null : (
             <div className={styles.actions}>
-              {photoHint ? (
-                <p id="save-photo-hint" className={failed ? "label-text u-danger" : styles.lead}>{photoHint}</p>
-              ) : null}
+              {/* After a failed photo the one red message is at the photos (founder, Task 4b); the button points there. */}
+              {photoHint && !failed ? <p id="save-photo-hint" className={styles.lead}>{photoHint}</p> : null}
               <Button type="submit" busy={saving} busyLabel="Saving" disabled={!photosReady}
-                aria-describedby={photoHint ? "save-photo-hint" : undefined}>
+                aria-describedby={failed ? "product-photos-error" : photoHint ? "save-photo-hint" : undefined}>
                 Save changes
               </Button>
             </div>

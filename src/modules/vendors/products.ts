@@ -10,6 +10,7 @@ import { applyLotDelta } from "@/modules/inventory/stock";
 import { enqueuePublicSyncBatch } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
+import { toRwf } from "@/modules/shared/money";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { autoApproveTrusted, completeApproval, photoFollowUp, type ApprovalFollowUp } from "@/modules/staff/moderation";
 import { db, isUniqueViolation, transaction, type Tx } from "@/server/db";
@@ -54,6 +55,9 @@ async function ownPhotos(tx: Tx, ctx: VendorContext, ids: string[], currentProdu
   if (attached) throw attachedPhoto();
   return photos;
 }
+
+/** A product photo is stored at products/<uploadId>.webp. */
+const uploadIdOf = (storageKey: string) => storageKey.slice("products/".length, -".webp".length);
 
 async function photoEdits(tx: Tx, ctx: VendorContext, productId: string, ids: string[]) {
   const photos = await ownPhotos(tx, ctx, ids, productId);
@@ -162,9 +166,13 @@ async function createListing(tx: Tx, ctx: VendorContext, input: SubmitVendorProd
       productId: product.id, sku: productCodeFrom(seller.slug ?? "", suffix()), sortOrder,
       attributes: { [input.optionLabel?.toLowerCase() ?? "option"]: option.name }, priceRwf: BigInt(option.priceRwf),
     } });
+    // The lot exists from the start so the stock control works; a listing with no stock records no
+    // empty receipt (D2).
     const lotId = await ensureVendorLot(tx, ctx, variant.id);
-    await applyLotDelta(tx, lotId, { onHand: option.stock, reserved: 0, committed: 0 },
-      { type: "RECEIPT", actor: actor(ctx), reason: "Seller stock update" });
+    if (option.stock > 0) {
+      await applyLotDelta(tx, lotId, { onHand: option.stock, reserved: 0, committed: 0 },
+        { type: "RECEIPT", actor: actor(ctx), reason: "Seller stock update" });
+    }
   }
   await audit(tx, { actor: actor(ctx), entityType: "product", entityId: product.id, action: "VENDOR_PRODUCT_SUBMITTED",
     after: { moderationState: submitted, variants: options.length, photos: photos.length }, requestId });
@@ -227,11 +235,11 @@ export async function updateVendorProduct(
       categoryId: input.categoryId ?? before.categoryId, description: input.description ?? before.description,
     };
     if (text.categoryId !== before.categoryId) await requireCategory(tx, text.categoryId);
-    const prices: { id: string; priceRwf: bigint }[] = [];
+    const prices: { id: string; priceRwf: bigint; beforeRwf: bigint }[] = [];
     for (const { id, priceRwf } of input.variants ?? []) {
       const variant = await tx.variant.findFirst({ where: { id, productId, isActive: true }, select: { priceRwf: true } });
       if (!variant) throw notFound();
-      if (variant.priceRwf !== BigInt(priceRwf)) prices.push({ id, priceRwf: BigInt(priceRwf) });
+      if (variant.priceRwf !== BigInt(priceRwf)) prices.push({ id, priceRwf: BigInt(priceRwf), beforeRwf: variant.priceRwf });
     }
     const photos = input.photoUploadIds ? await photoEdits(tx, ctx, productId, input.photoUploadIds) : null;
     const photosChanged = !!photos && (photos.added.length > 0 || photos.removed.length > 0);
@@ -261,14 +269,26 @@ export async function updateVendorProduct(
       } });
     }
     if (autoApprove) followUp = await autoApproveTrusted(tx, productId, requestId);
-    // An approved product's photos can be public even while it is a draft (productPhotoAccess).
+    // An approved product's photos can be public even while it is a draft (productPhotoAccess). A
+    // product staff sent back has no public photos, but a resubmission with new or removed photos still
+    // queues the check, so a photo approved earlier and now removed is taken down (resubmission &&
+    // photosChanged); a removal on any product does the same.
     else if (approvedEdit || (resubmission && photosChanged) || photos?.removed.length) {
       await enqueuePublicSyncBatch(tx, { kind: "PRODUCT", productId }, "VENDOR_PRODUCT_EDIT");
       followUp = await photoFollowUp(tx, productId);
     }
+    // The prices and photos the seller changed, before and after (T2, T4b).
+    const changes = {
+      ...(prices.length > 0 && { prices: prices.map(({ id, priceRwf }) => ({ variantId: id, priceRwf: toRwf(priceRwf) })) }),
+      ...(!!photos?.added.length && { photosAdded: photos.added.map(photo => uploadIdOf(photo.storageKey)) }),
+      ...(!!photos?.removed.length && { photosRemoved: photos.removed.map(photo => uploadIdOf(photo.storageKey)) }),
+    };
     await audit(tx, { actor: actor(ctx), entityType: "product", entityId: productId, action: "VENDOR_PRODUCT_UPDATED",
-      before: { moderationState: before.moderationState, version: before.version },
-      after: { moderationState, reReview, version: before.version + 1 }, requestId });
+      before: {
+        moderationState: before.moderationState, version: before.version,
+        ...(prices.length > 0 && { prices: prices.map(({ id, beforeRwf }) => ({ variantId: id, priceRwf: toRwf(beforeRwf) })) }),
+      },
+      after: { moderationState, reReview, version: before.version + 1, ...changes }, requestId });
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "product-edit", resourceId: `${productId}:${moderationState}:${reReview}`, responseStatus: 200,
     });
@@ -307,7 +327,7 @@ function view({ publishedAt: _publishedAt, ...product }: SelectedProduct, waitin
     waitingFor,
     // Finalization stores a product upload at products/<upload id>.webp.
     media: product.media.map(({ storageKey, ...photo }) => ({
-      ...photo, uploadId: storageKey.slice("products/".length, -".webp".length), url: staffMediaUrl(storageKey),
+      ...photo, uploadId: uploadIdOf(storageKey), url: staffMediaUrl(storageKey),
     })),
     variants: product.variants.map(({ lots, ...v }) => ({
       ...v, priceRwf: Number(v.priceRwf), stock: lots[0]?.quantityOnHand ?? 0,

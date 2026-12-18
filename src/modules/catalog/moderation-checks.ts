@@ -24,6 +24,10 @@ export const LABEL_PHOTO_CATEGORY_SLUGS: readonly string[] | "ALL" = "ALL";
 /** Founder decision, 16 December 2026 (replaces the spec's "typically < 2 hours"). */
 export const MODERATION_TYPICAL_WAIT = "within 1 working day";
 
+/** The reviewer's note to the seller: at most 500 characters (T4: its own message, not the sensitive-details one). */
+export const MODERATION_NOTE_MAX = 500;
+export const MODERATION_NOTE_TOO_LONG = "Keep the note to 500 characters or fewer.";
+
 /** The checks an approval needs for a product in this category (and its parent category). */
 export function requiredChecks(categorySlugs: readonly string[]): readonly { id: ModerationCheckId; label: string }[] {
   const labelPhoto = LABEL_PHOTO_CATEGORY_SLUGS === "ALL" || categorySlugs.some((slug) => LABEL_PHOTO_CATEGORY_SLUGS.includes(slug));
