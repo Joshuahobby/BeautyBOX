@@ -628,7 +628,9 @@
 
 /* ---- Products: list, composer and product page (Phase 2 M2c) ---- */
 
-/* A pull down at the top of the composer never reloads the page and loses typing (spec 7.0). */
+/* Spec 7.0 (a pull down never reloads the composer and loses typing) is met by the page-wide rule in
+   globals.css: the composer does not scroll on its own, so this rule changes nothing today. It is kept so
+   the composer stays safe if it ever becomes its own scroll area. */
 .composer {
   overscroll-behavior-y: contain;
 }

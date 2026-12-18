@@ -246,6 +246,8 @@ export const PHOTO_COPY = {
   keepOne: "Keep at least one photo. To replace the last photo, add another one first.",
   waitingToSave: "Saving is available when your photos finish uploading.",
   failedToSave: "Retry or remove the photos that failed, then save.",
+  notSent: (count: number) =>
+    count === 1 ? "1 photo was not sent. Retry or remove it, then submit." : `${count} photos were not sent. Retry or remove them, then submit.`,
   waiting: "Waiting to upload",
   preparing: "Preparing the photo",
   uploading: "Uploading",

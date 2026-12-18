@@ -70,12 +70,26 @@ export const LEASE_SECONDS = 60;
 const LONG_RUNNING: readonly JobType[] = ["MEDIA_PUBLIC_SYNC_BATCH"];
 const LONG_RUNNING_MARGIN_MS = 2_000;
 
+// A scheduler run shorter than a page and its margin never claims a photo page, so pages would wait forever.
+// Said once per process, so a misconfigured scheduler is visible without a line on every tick. The payment
+// routes' after-response runs are short on purpose and are not scheduled runs.
+let warnedShortRun = false;
+
 export function registerJobHandler(type: JobType, handler: Handler) {
   HANDLERS[type] = handler;
 }
 
-export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: number; onlyJobId?: string }): Promise<WorkerResult> {
+export async function runDueJobs(input: {
+  batchSize: number; maxRuntimeMs: number; onlyJobId?: string;
+  /** True for the scheduler and the local worker loop: runs that are meant to claim photo pages. */
+  scheduled?: boolean;
+}): Promise<WorkerResult> {
   const started = now().getTime();
+  const neededMs = mediaPageBudgetMs() + LONG_RUNNING_MARGIN_MS;
+  if (input.scheduled && !warnedShortRun && input.maxRuntimeMs < neededMs) {
+    warnedShortRun = true;
+    logEvent("warn", "media_page_run_too_short", { maxRuntimeMs: input.maxRuntimeMs, neededMs });
+  }
   const owner = `worker-${randomUUID()}`;
   if (!input.onlyJobId) {
     // Deletion retries on the next tick. A failed cleanup must never stall payments.
@@ -93,7 +107,7 @@ export async function runDueJobs(input: { batchSize: number; maxRuntimeMs: numbe
   while (now().getTime() - started < input.maxRuntimeMs) {
     const remaining = input.batchSize - result.claimed;
     if (remaining <= 0) break;
-    const roomForPage = input.maxRuntimeMs - (now().getTime() - started) >= mediaPageBudgetMs() + LONG_RUNNING_MARGIN_MS;
+    const roomForPage = input.maxRuntimeMs - (now().getTime() - started) >= neededMs;
     const jobs = await claimDueJobs({
       batchSize: remaining, leaseSeconds: LEASE_SECONDS, owner, onlyJobId: input.onlyJobId,
       deferredTypes: DEFERRED_JOB_TYPES, deferredLimit: deferredBudget,

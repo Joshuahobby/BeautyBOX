@@ -154,6 +154,20 @@ export type SubmitBody = {
   variants?: { name: string; priceRwf: number; stock: number }[];
 };
 
+export type ComposerBlocker = { kind: "uploading" } | { kind: "notSent"; count: number } | { kind: "details" };
+
+/**
+ * Why the composer cannot submit yet, or null when it can. A photo that failed to upload is never
+ * dropped silently: the seller retries or removes it first, so a missing label photo cannot cost a
+ * rejection. The field errors stay marked on the form either way.
+ */
+export function composerBlocker(photoStates: readonly string[], fieldErrorCount: number): ComposerBlocker | null {
+  if (photoStates.some((state) => state !== "done" && state !== "failed")) return { kind: "uploading" };
+  const notSent = photoStates.filter((state) => state === "failed").length;
+  if (notSent > 0) return { kind: "notSent", count: notSent };
+  return fieldErrorCount > 0 ? { kind: "details" } : null;
+}
+
 /** The product to send for review. Only call it when composerErrors() is empty. */
 export function submitBodyFrom(form: ComposerForm, photoUploadIds: string[]): SubmitBody {
   const text = {

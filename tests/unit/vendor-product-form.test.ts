@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { prepareUploadFile } from "@/lib/image-resize";
 import {
-  composerErrors, composerFormFrom, draftPayloadFrom, emptyComposerForm, keepAfterFee, keepAmount, optionFieldId,
+  composerBlocker, composerErrors, composerFormFrom, draftPayloadFrom, emptyComposerForm, keepAfterFee, keepAmount, optionFieldId,
   productCodeFrom, productDraftKey, productLinkFrom, restoreProductDraft, serializeProductDraft, submitBodyFrom, wholeNumber,
 } from "@/lib/vendor-product-form";
 import { clearSellerDrafts } from "@/lib/seller-draft";
+import { PHOTO_COPY } from "@/components/vendor/labels";
 import { textFieldsChanged } from "@/modules/vendors/products";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -130,4 +131,14 @@ it("the phone's copy is removed with the seller's other drafts at sign-out", () 
   };
   clearSellerDrafts(storage);
   expect([...store.keys()]).toEqual(["other"]);
+});
+
+it("T3: says a photo was not sent before submitting, instead of dropping it", () => {
+  expect(composerBlocker(["done", "done"], 0)).toBeNull();
+  expect(composerBlocker(["done", "uploading", "failed"], 0)).toEqual({ kind: "uploading" });
+  expect(composerBlocker(["done", "failed"], 0)).toEqual({ kind: "notSent", count: 1 });
+  expect(composerBlocker(["failed", "done", "failed"], 2)).toEqual({ kind: "notSent", count: 2 });
+  expect(composerBlocker(["done"], 1)).toEqual({ kind: "details" });
+  expect(PHOTO_COPY.notSent(1)).toBe("1 photo was not sent. Retry or remove it, then submit.");
+  expect(PHOTO_COPY.notSent(2)).toBe("2 photos were not sent. Retry or remove them, then submit.");
 });

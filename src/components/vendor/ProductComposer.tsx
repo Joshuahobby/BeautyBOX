@@ -10,6 +10,7 @@ import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { useSaveQueue, type SaveFailure, type SaveState } from "@/lib/use-debounced-save";
 import {
+  composerBlocker,
   composerErrors,
   composerFormFrom,
   draftPayloadFrom,
@@ -28,7 +29,7 @@ import {
   type OptionLabel,
   type PhotoPreview,
 } from "@/lib/vendor-product-form";
-import { percentFromBasisPoints, PRODUCT_COPY } from "./labels";
+import { percentFromBasisPoints, PHOTO_COPY, PRODUCT_COPY } from "./labels";
 import { keptPhotoIds, PhotoPicker, type PhotoItem } from "./PhotoPicker";
 import styles from "./Vendor.module.css";
 
@@ -251,11 +252,15 @@ export function ProductComposer({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;
-    const busy = photos.some((photo) => photo.state !== "done" && photo.state !== "failed");
     const found = composerErrors(form, keptPhotoIds(photos).length);
     setErrors(found);
-    if (busy || Object.keys(found).length) {
-      setProblem(busy ? "Wait for the photos to finish uploading, then submit." : "Check the details marked below, then submit again.");
+    const blocker = composerBlocker(photos.map((photo) => photo.state), Object.keys(found).length);
+    if (blocker) {
+      setProblem(
+        blocker.kind === "uploading" ? "Wait for the photos to finish uploading, then submit."
+          : blocker.kind === "notSent" ? PHOTO_COPY.notSent(blocker.count)
+          : "Check the details marked below, then submit again.",
+      );
       window.setTimeout(() => problemRef.current?.focus(), 0);
       return;
     }

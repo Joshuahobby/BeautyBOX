@@ -39,6 +39,10 @@ export function isSellerSellable(seller: SellerVisibilitySubject, settings: Mark
 /** Moderation states a shopper may see: first-party records and approved third-party ones. */
 const VISIBLE_MODERATION_STATES = ["NOT_REQUIRED", "APPROVED"] as const satisfies readonly ProductModerationState[];
 
+// The same list as SQL literals, so the storefront query keeps the plan of a constant list. The values are
+// the enum constants above, never input.
+const VISIBLE_MODERATION_SQL = Prisma.raw(VISIBLE_MODERATION_STATES.map((state) => `'${state}'`).join(", "));
+
 export function isProductModerationVisible(state: ProductModerationState): boolean {
   return (VISIBLE_MODERATION_STATES as readonly ProductModerationState[]).includes(state);
 }
@@ -77,7 +81,7 @@ export function visibleProductCondition(alias: string, settings: MarketplaceVisi
   const p = Prisma.raw(alias);
   const demoClause = serverEnv().DEMO_CATALOG_VISIBLE ? Prisma.empty : Prisma.sql`AND ${p}.data_origin = 'VERIFIED'`;
   return Prisma.sql`${p}.publish_state = 'PUBLISHED' ${demoClause}
-    AND ${p}.moderation_state IN ('NOT_REQUIRED', 'APPROVED')
+    AND ${p}.moderation_state IN (${VISIBLE_MODERATION_SQL})
     AND EXISTS (SELECT 1 FROM commerce.sellers s
                  WHERE s.id = ${p}.seller_id AND ${sellableSellerCondition("s", settings)})`;
 }

@@ -1846,6 +1846,9 @@ model BundleItem {
   productId String @map("product_id") @db.Uuid
   position  Int
 
+  // The database also keeps the original single-column keys bundle_items_bundle_id_fkey and
+  // bundle_items_product_id_fkey for the M2b build (M2c migration, DR-167). They are not modelled here, so a
+  // generated migration will offer to drop them: never accept that part (docs/DEPLOYMENT.md, M2c).
   bundle  Bundle  @relation(fields: [bundleId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
   product Product @relation(fields: [productId, sellerId], references: [id, sellerId], onDelete: Restrict, onUpdate: Restrict)
 
