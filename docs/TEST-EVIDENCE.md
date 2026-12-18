@@ -1,5 +1,21 @@
 # Test evidence
 
+## Shopper app update test and CI time limit — 18 December 2026
+
+Source: `171152d` on `t3/phase2-m2c` (`origin/main` still at `ee57776`), plus the uncommitted test, workflow and evidence changes of the commit that adds this entry. Local runs on Windows with Node 22.23.1, against the project cluster on `127.0.0.1:54329` (`.env.test` pointed there for the runs and restored byte for byte, checked with sha256), synthetic data, port 3217. A copy of `ee57776` ran on port 3218. Nothing was pushed or deployed.
+
+**Cause of `shopper-pwa.spec.ts:718` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)).** At 360 px, clicking **Install update** scrolls the Privacy link below it into view, and Next.js prefetches `/help/privacy`. To activate the waiting worker, Chromium first stops the current one. When the prefetch reached the current worker during that stop of about 5 ms, Chromium restarted it and never activated the update; the tab kept the old worker. A temporary probe logged each worker's state through the DevTools protocol over 19 runs on this branch and 15 on `ee57776`. The old worker restarted in every stuck run (6 of 19 on this branch, 8 of 15 on `ee57776`) and in no successful one. When the test scrolled the link into view first and waited until no request was in flight, 20 of 20 probe runs activated. The fault is in the test, not the product: the shop still says "Reopen BeautyBOX when ready", and that holds. Ruled out: the settings `PUT` in `configure` queued 0 jobs over 40 calls and synced no photos, because it does not change `marketplaceEnabled`. Test order was ruled out too: the test also stuck when run alone, and on `ee57776`.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| The old test alone, `--repeat-each=20` | 1 | 10 failed, 10 passed |
+| The fixed test alone, `--repeat-each=20` | 0 | 20 passed |
+| `npx playwright test tests/e2e/shopper-pwa.spec.ts`, three times | 0 | 15 passed each time |
+| `npx playwright test tests/e2e/phase2-m1-onboarding.spec.ts`, twice | 0 | 18 passed each time |
+| `npm run verify` | 0 | Tokens, contract, images, typecheck and lint pass; 1,110 of 1,110 unit tests in 87 files |
+
+Not run: the full browser suite and integration tests. The CI failure of `phase2-m1-onboarding.spec.ts:187` (second attempt of run 50281600913) left no error text, because the job was cancelled before the report was written, and it did not happen locally. The CI job limit was raised from 25 to 40 minutes: the first attempt took 22.6 minutes and the second, on a slower runner, was cancelled at 25 minutes at browser test 265 of 282.
+
 ## Phase 2 Milestone 2c final fix wave — 18 December 2026
 
 Source: `fad5362` on `t3/phase2-m2c` (code), with the documentation commit that adds this entry on top. A fetch on 18 December 2026 found `origin/main` still at `ee57776`, so the branch is 0 commits behind it. Synthetic data only, on the local TEST database (`beautybox_test`, port 55346); no hosted database, storage, provider, Vercel or pawaPay call was made, and no secret file was read.

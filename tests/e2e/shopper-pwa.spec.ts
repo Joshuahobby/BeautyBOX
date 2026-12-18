@@ -8,7 +8,7 @@ import {
   checkoutToPayment,
   expectNoHorizontalScroll,
 } from "./helpers";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Request } from "@playwright/test";
 
 test.use({ viewport: { width: 360, height: 780 } });
 const on = {
@@ -715,15 +715,47 @@ test("clearing downloads and cancelling discard keep a queued cart while offline
   ).toBeVisible();
 });
 
+// Whether the page has fetched `path` and then had no request in flight for 250 ms.
+function quietAfter(page: Page, path: string) {
+  const open = new Set<Request>();
+  let seen = false;
+  let last = Date.now();
+  page.on("request", (r) => {
+    open.add(r);
+    last = Date.now();
+  });
+  const done = (r: Request) => {
+    open.delete(r);
+    last = Date.now();
+    if (new URL(r.url()).pathname === path) seen = true;
+  };
+  page.on("requestfinished", done);
+  page.on("requestfailed", done);
+  return () => seen && open.size === 0 && Date.now() - last >= 250;
+}
+
 test("a waiting update is opt-in and an open tab respects rollback without reloading", async ({
   page,
   request,
 }) => {
+  const quiet = quietAfter(page, "/help/privacy");
   await page.goto("/app-settings");
   await ready(page);
   await installWaitingWorker(page);
   const apply = button(page, "Install update");
   await expect(apply).toBeEnabled();
+  // At 360 px, clicking the button scrolls the Privacy link below it into view, and Next.js
+  // prefetches that page. Chromium stops the current worker before it activates the update. A
+  // prefetch that reaches the worker while it stops restarts it, and the update then waits until
+  // the tab closes (issue #96). The app still tells the shopper to reopen BeautyBOX, which is
+  // correct, but this test needs the open tab to switch now. So scroll first and let the
+  // prefetch finish: then the update is the only work in flight.
+  await page
+    .getByRole("link", { name: "How BeautyBOX uses this device" })
+    .filter({ visible: true })
+    .scrollIntoViewIfNeeded();
+  await apply.scrollIntoViewIfNeeded();
+  await expect.poll(quiet).toBe(true);
   const first = await page.evaluate(() => performance.timeOrigin);
   await apply.click();
   await expect(
