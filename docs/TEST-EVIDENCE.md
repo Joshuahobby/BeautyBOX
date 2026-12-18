@@ -1,5 +1,32 @@
 # Test evidence
 
+## Phase 2 Milestone 2c final fix wave — 18 December 2026
+
+Source: `fad5362` on `t3/phase2-m2c` (code), with the documentation commit that adds this entry on top. A fetch on 18 December 2026 found `origin/main` still at `ee57776`, so the branch is 0 commits behind it. Synthetic data only, on the local TEST database (`beautybox_test`, port 55346); no hosted database, storage, provider, Vercel or pawaPay call was made, and no secret file was read.
+
+What the wave changes: the "approved, not in the shop yet" state for sellers and staff, the Approved tab in Staff → Moderation and the Catalog link to it, auto-publish of a never-published approved draft when stock is added, Trusted edits that keep the publish state, and an approval e-mail that no longer promises the product is live (DR-165 amended, rulings R16 and R17); BeautyBOX-only staff pickers and seller promotions shown as "Shop offer · <shop name>" with End only (DR-167 amended, R18); the founder's copy fixes for photos, stock, offers and bundles; and the final-review minors (D1 to D7, T1 to T10). CC-52 gains `waitingFor`, `shopStatus`, the `APPROVED` queue state, `shopName` and `StaffModerationDecisionResult.sellerNotified`. No migration.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run verify`, three runs in a row with default workers, on `40265b2` | 0, 0, 0 | 87 files, 1109 of 1109 unit tests each time, with the timeout fix for `adapter-isolation.test.ts` and `ops-env-safety.test.ts` (own timeouts and a warm import, no change to the global limit) |
+| `npm run verify` on `fad5362` | 0 | 87 files, 1110 of 1110 unit tests |
+| `npm run test:integration` on `40265b2` | 0 | 806 passed, 8 skipped; 61 files passed, 2 skipped (592 s). The 8 skipped are the opt-in hosted storage and pawaPay sandbox files. |
+| `npm run build` on `40265b2` | 0 | Production build passes |
+| `npm run contract:check` on `40265b2` | 0 | "v1.2 matches generated additions to the pinned v1.1 baseline" |
+| `E2E_PORT=3197 npm run test:e2e` on `40265b2` (full suite, production build) | 1 | 264 passed, 13 skipped, 5 failed in 21.7 min. One failure is the known Windows-only `shopper-pwa.spec.ts:718` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)). The other four were two new fix-wave tests at 360 px and 320 px, and they found real problems: the offer form's browser required-field bubbles stopped it before the founder's discount and end-date messages could show, and the stock test's SQL fixture lacked the content and image-rights confirmations a staff approval records. Both were fixed in `fad5362`. |
+| `E2E_PORT=3197 npx playwright test tests/e2e/phase2-m2c-catalogue.spec.ts` on `fad5362` (its web server made a fresh production build) | 0 | 28 of 28 passed in 1.8 min, at 360 px and 320 px, including the Approved tab at 360 and 1280 px, the Catalog link, "Shop offer · Synthetic catalogue" with End only, the offer messages, "Type of promotion", the bundle's product list, one failed-photo message, "Saving stock…" only while sending and the approved product that goes in the shop once stock is added |
+
+The 13 skipped browser tests need a server the regular suite does not start: 12 need the distance-band server (`playwright.bands.config.ts`) and 1 the invalid payment signer server (`playwright.quote-isolation.config.ts`). Port 3100 was not used: the browser tests now take their origin from Playwright's `baseURL`, and `E2E_PORT` picks the port. `.env.test` was not edited (its SHA-256 is unchanged); the test cluster was started on 55346 and stopped afterwards.
+
+Test-first evidence: each change was written as a failing test first, run, then fixed. The failing runs: the shop-status suite (9 of 9 failed: `moderatedProductIds is not a function`), the approval e-mail test (1 failed), the promotion form module (missing), the decision message (`moderationDoneMessage is not a function`), the fix-wave suite (8 of 12 failed; the other 4 already held: the archived queue, the two Trusted and REJECTED photo tests and the in-SQL version guard), the price audit (1 failed), the composer's photo check (`composerBlocker is not a function`), the short scheduler run log (1 failed), and the bundle name and start messages (1 failed). The browser assertions for one failed-photo message and "Saving stock…" were written after their fixes, so they have no failing run.
+
+**Not run, and why:**
+
+- **The full browser suite on `fad5362`.** Only `phase2-m2c-catalogue.spec.ts` was run again, because `fad5362` changes only the offer form, its rules, its copy and that spec's fixture; no other spec opens the offer form.
+- **Integration, build and contract check on `fad5362`.** `fad5362` changes no server code, schema or contract; its production build was made by the browser run above.
+- **Physical phones, hosted services and the hosted migration.** Not part of this wave; they stay open under P2-G2.
+- **The DR-037 check of the live build against the M2c schema.** Not repeated: the wave adds no migration, and the result recorded below covers `5afffcc` and `ee57776`. The live site was not called; the operator confirms the live revision before the apply.
+
 ## Phase 2 Milestone 2c: seller catalogue, promotions and moderation — 18 December 2026
 
 Source: `3b95a50` on `t3/phase2-m2c`, cut from `main` at `ee57776`. A fetch on 18 December 2026 found `origin/main` still at `ee57776`, so the branch is 0 commits behind it. The runs below used `3b95a50` plus the uncommitted changes of the commit that adds this entry: the CC-52 contract additions, the CC-52 conformance test and these documents. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against local PostgreSQL with synthetic data and simulated providers. Nothing was pushed or deployed, and no hosted database, storage bucket, Vercel setting or live provider was read or written.
@@ -26,7 +53,7 @@ What M2c changes (DR-164 to DR-168, CC-52): migration `20261216200000_phase2_m2c
 | `npm run build` | 0 | Production build compiled successfully |
 | `npm run test:integration` | 0 | 778 passed, 8 skipped; 59 files passed, 2 skipped (569 s). The output still shows the known `pg` "client is already executing a query" deprecation warning. |
 | `npm run audit:optional` | 0 | Read-only preflight, 0 provider requests |
-| `npx playwright test --config playwright.task10.config.ts` (the full suite, production build, port 3197) | 1 | 263 passed, 13 skipped, 1 failed, 19.5 min. The failure is `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)), the same assertion as above. All of `phase2-m2c-catalogue.spec.ts` (including the 360 px and 320 px seller journeys), `csp.spec.ts`, `bundles.spec.ts`, `offers.spec.ts` and the seller app specs passed. |
+| `npx playwright test --config playwright.task10.config.ts` (the full suite, production build, port 3197) | 1 | 263 passed, 13 skipped, 1 failed, 19.5 min. The 13 skipped need a server the regular suite does not start: 12 need the distance-band server (`playwright.bands.config.ts`) and 1 the invalid payment signer server (`playwright.quote-isolation.config.ts`). The failure is `shopper-pwa.spec.ts:717` ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)), the same assertion as above. All of `phase2-m2c-catalogue.spec.ts` (including the 360 px and 320 px seller journeys), `csp.spec.ts`, `bundles.spec.ts`, `offers.spec.ts` and the seller app specs passed. |
 | `git diff --check` | 0 | No whitespace errors |
 
 The M2 exit criteria (spec §9.3) covered by these runs: the cross-tenant IDOR suites (`phase2-m1-idor.test.ts`, `phase2-m2c-idor.test.ts`), the same-shop bundle keys in the database (`phase2-m2c-schema.test.ts`), `/media/[...key]` and `publication.ts` isolation with `marketplaceEnabled=false` (`phase2-m0-visibility-isolation.test.ts`, `phase2-m2c-isolation.test.ts`) and seller push with the five shopper app switches off (`phase2-m2b-vendor-push.test.ts`). Earlier task runs on this branch (17 and 18 December 2026, recorded in each task's report) grew the integration total from 657 to 777 passed; the counts above supersede them.
