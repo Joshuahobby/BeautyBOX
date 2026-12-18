@@ -13,6 +13,8 @@ export const PROMOTION_COPY = {
   /** The radio pair's group name (offer or bundle). */
   kind: "Type of promotion",
   discountRange: "Enter a discount from 1% to 90%.",
+  nameBundle: "Enter a name for the bundle.",
+  chooseStart: "Choose when it starts.",
   chooseEnd: "Choose when the offer ends.",
   needsApproval: "Your shop needs approval to run offers.",
   /** Before a bundle's products in the current list. */

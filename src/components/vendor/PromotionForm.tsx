@@ -70,8 +70,9 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
   const band = discountBand(percentOff);
   const selected = products.filter(p => ids.includes(p.id));
   // The first thing left wrong, in form order; the price preview shows once the products and discount are right.
-  const problem = promotionProblem({ bundle, selected: selected.length, discount, end });
-  const valid = problem === null || problem === copy.chooseEnd;
+  const problem = promotionProblem({ bundle, name, selected: selected.length, discount, start, end });
+  // The price preview needs only the products and the discount, so it ignores the name and the dates.
+  const valid = promotionProblem({ bundle, name: "-", selected: selected.length, discount, start: "-", end: "-" }) === null;
   const shared = { percentOff, startsAt: iso(start), previewConfirmed: confirmed };
   const payload = bundle
     ? { ...shared, name, productIds: ids, ...(end && { endsAt: iso(end) }) }
@@ -121,7 +122,7 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
   return (
     <div className={`${styles.stack} ${styles.promotion}`}>
       {products.length ? (
-        <form ref={form} className={styles.stack} onSubmit={event => {
+        <form ref={form} className={styles.stack} noValidate onSubmit={event => {
           event.preventDefault();
           if (problem) return announce(problem);
           if (band === "STEP_UP") {

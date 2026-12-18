@@ -5,8 +5,8 @@ import { promotionProblem } from "@/lib/vendor-promotion-form";
 // Phase 2 M2c final fix wave: the founder's promotion and stock wording (Task 5 and Task 6), and a
 // specific message for each thing a seller can leave wrong on the offer form (D3).
 
-const offer = { bundle: false, selected: 1, discount: "10", end: "2026-12-30T18:00" };
-const bundle = { bundle: true, selected: 2, discount: "10", end: "" };
+const offer = { bundle: false, name: "", selected: 1, discount: "10", start: "2026-12-20T09:00", end: "2026-12-30T18:00" };
+const bundle = { bundle: true, name: "Synthetic set", selected: 2, discount: "10", start: "2026-12-20T09:00", end: "" };
 
 describe("what the promotion form says before it sends anything", () => {
   it("accepts a complete offer and a bundle without an end", () => {
@@ -33,6 +33,18 @@ describe("what the promotion form says before it sends anything", () => {
     expect(promotionProblem({ ...offer, end: "" })).toBe(PROMOTION_COPY.chooseEnd);
     expect(PROMOTION_COPY.chooseEnd).toBe("Choose when the offer ends.");
     expect(promotionProblem({ ...bundle, end: "" })).toBeNull();
+  });
+
+  // The form does not use the browser's own required-field bubbles (noValidate), so every field it would
+  // have stopped on has a message here: the bundle name and the start too.
+  it("a bundle without a name and a promotion without a start say so, in form order", () => {
+    expect(promotionProblem({ ...bundle, name: "  " })).toBe("Enter a name for the bundle.");
+    expect(promotionProblem({ ...bundle, name: "", selected: 0 })).toBe(PROMOTION_COPY.nameBundle);
+    expect(promotionProblem({ ...offer, start: "" })).toBe("Choose when it starts.");
+    expect(promotionProblem({ ...bundle, start: "" })).toBe(PROMOTION_COPY.chooseStart);
+    expect(promotionProblem({ ...offer, start: "", end: "" })).toBe(PROMOTION_COPY.chooseStart);
+    // An offer has no name field, so its empty name is never a problem.
+    expect(promotionProblem({ ...offer, name: "" })).toBeNull();
   });
 });
 

@@ -444,7 +444,10 @@ for (const viewport of [{width:360,height:780},{width:320,height:568}]) {
     test("an approved product without stock says so and goes in the shop once stock is added", async ({page}) => {
       await editApproved(page);
       const productId = page.url().split("/").pop()!;
-      await sql("UPDATE commerce.products SET publish_state='DRAFT', published_at=NULL WHERE id=$1", [productId]);
+      // What a staff approval leaves behind for a product that never reached the shop (editApproved only sets the
+      // states): a draft with no publishedAt and the content and image-rights confirmations the approval records.
+      await sql(`UPDATE commerce.products SET publish_state='DRAFT', published_at=NULL,
+        content_reviewed_at=now(), image_rights_confirmed_at=now() WHERE id=$1`, [productId]);
       await sql(`UPDATE commerce.inventory_lots l SET quantity_on_hand=0, version=l.version+1
         FROM commerce.variants v WHERE l.variant_id=v.id AND v.product_id=$1`, [productId]);
       await page.reload();
