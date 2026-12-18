@@ -87,7 +87,7 @@ export async function changeVendorStock(
     if (lot.version !== expectedVersion) throw new DomainError("VERSION_CONFLICT", "Stock levels changed. Reload and try again.");
     const onHand = lot.quantityOnHand + delta;
     if (!Number.isInteger(delta) || !delta || onHand > MAX_STOCK || delta < -MAX_STOCK - 1) {
-      throw new DomainError("VALIDATION_ERROR", "Check the adjustment.");
+      throw new DomainError("VALIDATION_ERROR", "Enter a valid stock change.");
     }
     const actor = { type: "VENDOR" as const, id: ctx.membershipId };
     const reason = "Seller stock update";

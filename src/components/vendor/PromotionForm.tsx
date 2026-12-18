@@ -8,6 +8,7 @@ import { TextField } from "@/components/ui/TextField";
 import { api, ApiError, newIdempotencyKey } from "@/lib/api-client";
 import { bundleSetPrice } from "@/lib/bundle-price";
 import { discountBand, offerUnitPrice } from "@/lib/offer-price";
+import { promotionProblem } from "@/lib/vendor-promotion-form";
 import type { promotionProducts, VendorPromotions } from "@/modules/vendors/promotions";
 import { PROMOTION_COPY as copy } from "./labels";
 import { StepUpDialog } from "./StepUpDialog";
@@ -68,8 +69,9 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
   const percentOff = Number(discount);
   const band = discountBand(percentOff);
   const selected = products.filter(p => ids.includes(p.id));
-  const valid = selected.length >= (bundle ? 2 : 1) && selected.length <= 6 &&
-    Number.isInteger(percentOff) && percentOff >= 1 && percentOff <= 90;
+  // The first thing left wrong, in form order; the price preview shows once the products and discount are right.
+  const problem = promotionProblem({ bundle, selected: selected.length, discount, end });
+  const valid = problem === null || problem === copy.chooseEnd;
   const shared = { percentOff, startsAt: iso(start), previewConfirmed: confirmed };
   const payload = bundle
     ? { ...shared, name, productIds: ids, ...(end && { endsAt: iso(end) }) }
@@ -121,7 +123,7 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
       {products.length ? (
         <form ref={form} className={styles.stack} onSubmit={event => {
           event.preventDefault();
-          if (!valid) return announce(bundle ? copy.chooseMany : copy.chooseOne);
+          if (problem) return announce(problem);
           if (band === "STEP_UP") {
             // A message from an earlier save must not pull the cursor away when this window is cancelled.
             announced.current = "";
@@ -130,14 +132,17 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
         }}>
           <fieldset className={`${styles.saveLock} ${styles.stack}`} disabled={busy}>
             <div className={styles.stack} onChangeCapture={() => { setConfirmed(false); setMessage(""); }}>
-              <div className={styles.row}>
-                {[false, true].map(mode => (
-                  <label className={styles.choice} key={String(mode)}>
-                    <input type="radio" name="kind" checked={bundle === mode} onChange={() => { setBundle(mode); setIds([]); }} />
-                    {mode ? copy.bundle : copy.offer}
-                  </label>
-                ))}
-              </div>
+              <fieldset className={styles.plainFieldset}>
+                <legend className={styles.legend}>{copy.kind}</legend>
+                <div className={styles.row}>
+                  {[false, true].map(mode => (
+                    <label className={styles.choice} key={String(mode)}>
+                      <input type="radio" name="kind" checked={bundle === mode} onChange={() => { setBundle(mode); setIds([]); }} />
+                      {mode ? copy.bundle : copy.offer}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
               {bundle && <TextField label={copy.name} value={name} maxLength={80} onChange={e => setName(e.target.value)} />}
               <fieldset className={styles.fieldset}>
                 <legend className={styles.legend}>{bundle ? copy.chooseMany : copy.chooseOne}</legend>
@@ -177,6 +182,9 @@ export function PromotionForm({ sellerId, email, products, promotions, at }: Pro
           <section className={styles.fieldset} key={item.id} aria-labelledby={`promotion-${item.id}`}>
             <h3 id={`promotion-${item.id}`}>{pair ? item.name : item.productTitle} · {item.percentOff}%</h3>
             <p>{date.format(new Date(item.startsAt))}{item.endsAt && <> {copy.range} {date.format(new Date(item.endsAt))}</>}</p>
+            {pair ? (
+              <p>{copy.bundleProducts} {item.productIds.map(id => products.find(p => p.id === id)?.title).filter(Boolean).join(", ")}</p>
+            ) : null}
             <Button variant="secondary" disabled={busy} aria-describedby={`promotion-${item.id}`} onClick={() => void save(
               `${pair ? "bundles" : "offers"}/${item.id}/end`, {}, pair ? copy.endedBundle : copy.endedOffer,
             )}>{pair ? copy.endBundle : copy.endOffer}</Button>

@@ -93,12 +93,12 @@ export function StockStepper({ sellerId, productId, variantId, option, onHand, r
       <legend className="label-text u-w-500">{option ? `${option} · ` : ""}{STOCK_COPY.quantity}</legend>
       {/* aria-disabled keeps the button focused when a tap reaches the floor or starts a save. */}
       <div className={styles.stockControls}>
-        <Button variant="secondary" aria-label={STOCK_COPY.decrease} aria-disabled={blocked || shown <= stock.reserved}
+        <Button variant="secondary" aria-label={STOCK_COPY.decrease(option)} aria-disabled={blocked || shown <= stock.reserved}
           aria-describedby={stock.reserved ? `stock-floor${suffix}` : undefined} onClick={() => step(-1)}>
           <Minus size={20} aria-hidden="true" />
         </Button>
         <strong className="tabular">{PRODUCT_COPY.inStock(shown)}</strong>
-        <Button variant="secondary" aria-label={STOCK_COPY.increase} aria-disabled={blocked || shown >= MAX_STOCK} onClick={() => step(1)}>
+        <Button variant="secondary" aria-label={STOCK_COPY.increase(option)} aria-disabled={blocked || shown >= MAX_STOCK} onClick={() => step(1)}>
           <Plus size={20} aria-hidden="true" />
         </Button>
       </div>
@@ -116,7 +116,8 @@ export function StockStepper({ sellerId, productId, variantId, option, onHand, r
           }} />
         <Button variant="secondary" aria-disabled={blocked || pending !== 0} onClick={restock}>{STOCK_COPY.add}</Button>
       </div>
-      {pending || sending ? <p className={styles.lead}>{STOCK_COPY.saving}</p> : null}
+      {/* Only while the request is in flight, not while taps are still being gathered (founder, Task 5). */}
+      {sending ? <p className={styles.lead}>{STOCK_COPY.saving}</p> : null}
       <p id={`stock-announcement${suffix}`} role="status" className={error ? "label-text u-danger" : "label-text"}>
         {error || (saved ? STOCK_COPY.saved(stock.onHand) : "")}
       </p>

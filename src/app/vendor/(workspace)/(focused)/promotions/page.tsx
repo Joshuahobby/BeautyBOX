@@ -1,5 +1,5 @@
 import { Notice } from "@/components/ui/Notice";
-import { PRODUCT_COPY, PROMOTION_COPY, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
+import { PROMOTION_COPY, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
 import { PromotionForm } from "@/components/vendor/PromotionForm";
 import { VendorBackBar } from "@/components/vendor/VendorBackBar";
@@ -23,7 +23,7 @@ export default async function PromotionsPage() {
       {data ? (
         <PromotionForm key={vendor.membershipId} sellerId={vendor.sellerId} email={vendor.email}
           products={data[0]} promotions={data[1]} at={now().toISOString()} />
-      ) : <Notice tone="info" title={PRODUCT_COPY.needsApproval} />}
+      ) : <Notice tone="info" title={PROMOTION_COPY.needsApproval} />}
     </div>
   );
 }

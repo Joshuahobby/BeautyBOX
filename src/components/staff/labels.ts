@@ -105,3 +105,17 @@ export const MODERATION_BLOCKER_ACTION: Record<string, string> = {
   ...PUBLICATION_CHECK_ACTION,
   NO_VERIFIED_STOCK: "The seller adds stock in the seller app.",
 };
+
+/**
+ * A seller's own offer or bundle in Staff → Offers and Staff → Bundles (founder, M2c Task 6). Staff can
+ * only end it: the seller owns its prices.
+ */
+export const sellerPromotionLabel = (shopName: string) => `Shop offer · ${shopName}`;
+
+const NO_EMAIL = "No e-mail was sent: the shop has no address to send it to.";
+/** What the reviewer hears after a decision (D4): "the seller has been told" only when an e-mail was queued. */
+export function moderationDoneMessage(decision: "APPROVE" | "REJECT" | "SUSPEND", sellerNotified: boolean): string {
+  const done = { APPROVE: "Product approved.", REJECT: "Product sent back.", SUSPEND: "Product paused." }[decision];
+  if (sellerNotified) return decision === "APPROVE" ? `${done} The seller has been told.` : `${done} The seller has been told and can see your note.`;
+  return decision === "APPROVE" ? `${done} ${NO_EMAIL}` : `${done} The seller can see your note in the seller app. ${NO_EMAIL}`;
+}

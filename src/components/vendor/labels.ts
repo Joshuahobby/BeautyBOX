@@ -10,6 +10,13 @@ export const PROMOTION_COPY = {
   name: "Bundle name",
   chooseOne: "Choose one approved product",
   chooseMany: "Choose 2 to 6 approved products",
+  /** The radio pair's group name (offer or bundle). */
+  kind: "Type of promotion",
+  discountRange: "Enter a discount from 1% to 90%.",
+  chooseEnd: "Choose when the offer ends.",
+  needsApproval: "Your shop needs approval to run offers.",
+  /** Before a bundle's products in the current list. */
+  bundleProducts: "Products:",
   empty: "You can create an offer once a product is approved.",
   percent: "Discount (%)",
   start: "Starts (Kigali time)",
@@ -218,8 +225,9 @@ export const PRODUCT_COPY = {
 
 export const STOCK_COPY = {
   quantity: "Quantity in stock",
-  increase: "Increase stock",
-  decrease: "Decrease stock",
+  /** The stepper buttons name the option they change, when there is more than one. */
+  increase: (option: string | null) => option ? `Increase stock for ${option}` : "Increase stock",
+  decrease: (option: string | null) => option ? `Decrease stock for ${option}` : "Decrease stock",
   restock: "Quantity to add",
   add: "Add stock",
   saving: "Saving stock…",

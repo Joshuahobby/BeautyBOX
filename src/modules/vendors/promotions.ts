@@ -62,11 +62,20 @@ async function checkProducts(client: Db | Tx, ctx: VendorContext, input: Promoti
 
 /** A code for one exact steep discount. Only a member who could create it may ask (same gate as create). */
 export async function issueDiscountStepUp(ctx: VendorContext, input: Promotion) {
-  await transaction(tx => lockProductWriter(tx, ctx));
+  await transaction(tx => lockProductWriter(tx, ctx, "offers"));
   if (discountBand(input.percentOff) !== "STEP_UP") throw new DomainError("VALIDATION_ERROR", copy.invalid);
   await checkProducts(db(), ctx, input, false);
+  // No code for an offer the create would refuse anyway: the seller would wait for a useless e-mail.
+  if ("productId" in input) await transaction(tx => refuseOverlap(tx, input));
   const { expiresAt, ...challenge } = await issueStepUpChallenge(ctx, binding(input));
   return { ...challenge, expiresAt: expiresAt.toISOString() };
+}
+
+async function refuseOverlap(tx: Tx, input: Offer) {
+  const overlaps = await findOverlappingOffers(tx, {
+    productIds: [input.productId], startsAt: new Date(input.startsAt), endsAt: new Date(input.endsAt), at: now(),
+  });
+  if (overlaps.length) throw new DomainError("VALIDATION_ERROR", copy.overlap);
 }
 
 async function create(ctx: VendorContext, input: Promotion, key: string, requestId: string | null) {
@@ -87,7 +96,7 @@ async function create(ctx: VendorContext, input: Promotion, key: string, request
     proof = await verifyStepUpChallenge(ctx, { ...bound, challengeId: input.stepUp.challengeId, otp: input.stepUp.code });
   }
   return transaction(async tx => {
-    await lockProductWriter(tx, ctx);
+    await lockProductWriter(tx, ctx, "offers");
     const claim = await claimIdempotencyKey(tx, { scope, key, requestHash: hash });
     if (claim.kind === "REPLAY") return claim.resourceId;
     await checkProducts(tx, ctx, input, true);
@@ -100,10 +109,7 @@ async function create(ctx: VendorContext, input: Promotion, key: string, request
     let id: string;
     if ("productId" in input) {
       const endsAt = new Date(input.endsAt);
-      const overlaps = await findOverlappingOffers(tx, {
-        productIds: [input.productId], startsAt: data.startsAt, endsAt, at: now(),
-      });
-      if (overlaps.length) throw new DomainError("VALIDATION_ERROR", copy.overlap);
+      await refuseOverlap(tx, input);
       const offer = await tx.offer.create({ data: { ...data, endsAt, productId: input.productId, campaign: copy.campaign } });
       id = offer.id;
     } else {
@@ -154,7 +160,7 @@ export async function createVendorBundle(ctx: VendorContext, input: Bundle, key:
 
 async function end(ctx: VendorContext, kind: "offer" | "bundle", id: string, key: string, requestId: string | null) {
   await transaction(async tx => {
-    await lockProductWriter(tx, ctx);
+    await lockProductWriter(tx, ctx, "offers");
     const claim = await claimIdempotencyKey(tx, {
       scope: `vendor:${ctx.sellerId}:${ctx.membershipId}:end-${kind}`, key, requestHash: requestHash(kind, { id }),
     });
