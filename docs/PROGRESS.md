@@ -196,12 +196,11 @@ On 7 December 2026, on the founder's decision (**DR-098**), the pre-launch acces
 
 ### Next actions and post-launch obligations
 
-**Where Phase 2 / M2c stands, 20 December 2026.**
+**Where Phase 2 / M2c stands, 20 December 2026 (updated with DR-169).**
 
 | Blocker | Owner |
 | --- | --- |
 | Legal review of the Rwanda FDA checklist wording before an external seller pilot (CONTENT-REVIEW, 18 December 2026) | Founder |
-| Whether legal must also review the product-decision e-mails; the fix wave's copy was approved on 18 December 2026 (CONTENT-REVIEW) | Founder |
 | The merchant of record, before M3a starts | Founder |
 | The mobile 3G pass on a physical Android phone (360 px, a five-photo upload with the camera and the Gallery picker) and a physical iPhone with `/vendor` installed (P2-G2) | Founder and engineering |
 | The M2b and M1 blockers below still apply | See below |
@@ -210,10 +209,10 @@ Next actions, in this order:
 
 1. **Done on 18 December 2026.** The M2c fix wave: the "approved, not in the shop yet" state for sellers and staff and the Approved tab in Staff → Moderation (DR-165 amended), staff pickers with BeautyBOX products only and seller promotions shown as "Shop offer · <shop name>" with End only (DR-167 amended), the approved copy fixes for photos, stock, offers and bundles, and the review minors. The stock control still asks for a reload after a conflict; making it usable without one was not in the wave.
 2. **Done on 18 December 2026.** The fix wave's scoped re-review found every finding addressed. Draft PR #105 was opened; its CI passed in run 50308836241 after the shopper app update test was fixed ([#96](https://github.com/Joshuahobby/BeautyBOX/issues/96)) and the job limit was raised to 40 minutes.
-3. **Done on 18 December 2026, except one question.** The founder approved the fix wave's copy and the KYC size label as written (CONTENT-REVIEW). Still open: whether legal must also review the product-decision e-mails.
+3. **Done.** On 18 December 2026 the founder approved the fix wave's copy and the KYC size label as written (CONTENT-REVIEW). On 20 December 2026 the founder decided that the product-decision e-mails need no legal review (DR-169).
 4. **Done on 18 December 2026.** With the founder's authorization the operator ran the M2c runbook against the live build `ee57776`: the four pre-apply checks were 0, the read-only plan listed only `20261216200000_phase2_m2c_vendor_catalogue`, the apply succeeded, the post-apply checks passed and the re-run plan reported 23 applied, 0 pending ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2c-hosted-migration--18-december-2026)). PR #105 then merged with a merge commit (`d597df6`); both shop hosts serve `X-Beautybox-Revision` `d597df6`, `/vendor` redirects to the seller sign-in page, `GET /api/v1/vendor/app` answers `"pushKey": null` and the new seller product routes answer 401 without a session ([evidence](TEST-EVIDENCE.md#phase-2-milestone-2c-deployed--19-december-2026)).
 5. **Founder and engineering.** The physical phone checks of P2-G2 for the seller catalogue: a five-photo upload on 3G from the camera and the Gallery picker on a lower-powered Android phone, and the composer, stock and promotions screens on an iPhone with `/vendor` installed.
-6. **Founder.** Decide the merchant of record before M3a starts, and answer the open M3a questions. M3a's decisions start at DR-169 and its contract change is CC-53.
+6. **Founder.** Decide the merchant of record before M3a starts, and answer the open M3a questions. M3a's decisions start at DR-170 and its contract change is CC-53.
 
 **Known limits carried forward:**
 
