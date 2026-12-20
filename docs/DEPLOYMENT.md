@@ -236,7 +236,7 @@ At the founder's request, the founder's existing Cloudflare Turnstile widget "be
 
 ### Phase 2 Milestone 2c: seller catalogue, promotions and moderation (18 December 2026)
 
-M2c adds migration `20261216200000_phase2_m2c_vendor_catalogue` (DR-164 to DR-168, contract CC-52). The M2c build reads the new columns and table on every product, stock, bundle and moderation write, so apply the migration **before** merging M2c to `main`. **Not applied yet:** the hosted apply is an operator step that needs the founder's authorization. Nothing changes for shoppers: `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off, so no third-party product, photo, offer or bundle reaches a shopper.
+M2c adds migration `20261216200000_phase2_m2c_vendor_catalogue` (DR-164 to DR-168, contract CC-52). The M2c build reads the new columns and table on every product, stock, bundle and moderation write, so apply the migration **before** merging M2c to `main`. **Applied to the hosted `PRODUCTION` database on 18 December 2026, before the merge** of [PR #105](https://github.com/Joshuahobby/BeautyBOX/pull/105) (merged as `d597df6`, which both shop hosts serve; [migration evidence](TEST-EVIDENCE.md#phase-2-milestone-2c-hosted-migration--18-december-2026), [deployment evidence](TEST-EVIDENCE.md#phase-2-milestone-2c-deployed--19-december-2026)). The steps below are the record of that apply and the runbook for isolated staging when it exists. Nothing changes for shoppers: `marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off, so no third-party product, photo, offer or bundle reaches a shopper.
 
 What it changes:
 

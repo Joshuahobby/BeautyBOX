@@ -1,5 +1,41 @@
 # Test evidence
 
+## Phase 2 Milestone 2c deployed — 19 December 2026
+
+Source: `main` at `d597df60f1e86ebe4f9b0dbe38bce0ca5c50670c`, the merge commit of [PR #105](https://github.com/Joshuahobby/BeautyBOX/pull/105), merged on 18 December 2026 after the hosted migration had been applied. CI ("Build, data and browser checks") passed on the PR head `4f26aa88663368b499e2075ba519d7789fcf56fe` in GitHub Actions run 50308836241 (18 December 2026, 13:50 to 14:14 UTC). The founder authorized the merge on 18 December 2026.
+
+Read-only checks on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` after the Vercel production deploy. The revision was first read on 19 December 2026; every check below was repeated on 20 December 2026 with the same results.
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | HTTP 200, `X-Beautybox-Revision` `d597df60f1e86ebe4f9b0dbe38bce0ca5c50670c` |
+| `GET /vendor` and `GET /vendor/products/new` | 307 to `/vendor/sign-in` |
+| `GET /vendor/sw.js` | HTTP 200 |
+| `GET /api/v1/vendor/app` | `"pushKey": null` (seller alerts off); support contacts present |
+| `GET /api/v1/vendor/products` and `GET /api/v1/vendor/products/drafts` (new in M2c) | 401 without a seller session |
+| `POST /api/v1/vendor/promotions/offers` (new in M2c), no session and no `Origin` | 403; `GET` on the same path answers 405 |
+| `GET /shop-worker.js` and `GET /api/v1/mobile-app` | HTTP 200 (shopper app unchanged) |
+| `POST /api/v1/vendor/oauth/intent` | 404 (Google sign-in inert) |
+
+Not run: a signed-in seller session on the live shop (adding a product, stock, an offer or a bundle), Staff → Moderation on the live shop, physical phones and real push delivery. No setting was changed and no data was written.
+
+## Phase 2 Milestone 2c hosted migration — 18 December 2026
+
+Source: branch `t3/phase2-m2c` at `4f26aa8` (PR #105 after CI passed), updated from `main` (`ee57776`, no newer commits). The founder authorized the apply on 18 December 2026, once CI had passed. The live build on both shop hosts was `ee57776` (`X-Beautybox-Revision`), which changes only documentation on top of `5afffcc`, the build the DR-037 check ran against ([evidence](#phase-2-milestone-2c-seller-catalogue-promotions-and-moderation--18-december-2026)).
+
+The SQL checks ran from a local, uncommitted script that reads the same target as `hosted:migrate`, confirms the `PRODUCTION` profile, connects to the Supabase pooler with the project CA, runs inside `BEGIN READ ONLY` and prints counts only.
+
+| Step | Command | Result |
+| --- | --- | --- |
+| Pre-apply checks (read-only transaction) | the four queries in the [M2c runbook](DEPLOYMENT.md#phase-2-milestone-2c-seller-catalogue-promotions-and-moderation-18-december-2026) | 0, 0, 0 and 0: no unmoderated or unapproved published third-party product, no third-party lot, no lot at another seller's location, no bundle item outside the first-party shop. |
+| Read-only plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | Deployment profile `PRODUCTION`. 22 applied; 1 pending: `20261216200000_phase2_m2c_vendor_catalogue`. Nothing changed. |
+| Apply | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` | Applied `20261216200000_phase2_m2c_vendor_catalogue` in one transaction. |
+| Post-apply checks (read-only transaction) | the five queries in the runbook | bundles without a seller 0, bundle items without a seller 0, items whose seller differs from their bundle's 0, the four triggers present (4), `vendor_product_drafts` 0 rows. The four pre-apply checks were repeated: still 0 each. |
+| Re-run plan | `npm run hosted:migrate -- --legacy-prod-staging-file` | 23 applied, 0 pending. |
+| Live shop after the apply | `GET /` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` | HTTP 200 on both, `X-Beautybox-Revision` `ee57776`. |
+
+Not run at this point: the post-deploy checks, because M2c was not yet merged; physical phones; any switch change. No setting was changed and no data was written apart from the migration itself.
+
 ## Shopper app update test and CI time limit — 18 December 2026
 
 Source: `171152d` on `t3/phase2-m2c` (`origin/main` still at `ee57776`), plus the uncommitted test, workflow and evidence changes of the commit that adds this entry. Local runs on Windows with Node 22.23.1, against the project cluster on `127.0.0.1:54329` (`.env.test` pointed there for the runs and restored byte for byte, checked with sha256), synthetic data, port 3217. A copy of `ee57776` ran on port 3218. Nothing was pushed or deployed.
