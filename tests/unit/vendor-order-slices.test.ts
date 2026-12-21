@@ -134,10 +134,12 @@ describe("DR-011 lock position of vendor_orders", () => {
     expect(slices).toBeGreaterThan(orders);
     expect(slices).toBeLessThan(attempts);
 
-    const command = body("src/modules/fulfillment/commands.ts", "lockOrder");
-    const commandOrders = command.search(/commerce\.orders WHERE id = .* FOR UPDATE/);
-    expect(commandOrders).toBeGreaterThanOrEqual(0);
-    expect(command.indexOf("lockVendorOrders(")).toBeGreaterThan(commandOrders);
-    expect(command).not.toMatch(/payment_attempts/);
+    // Order commands lock through the shared M3a helper (lockOrder delegates to it).
+    const aggregate = body("src/modules/shared/locks.ts", "lockOrderAggregate");
+    const aggregateOrders = aggregate.search(/commerce\.orders WHERE id = .* FOR UPDATE/);
+    expect(aggregateOrders).toBeGreaterThanOrEqual(0);
+    expect(aggregate.indexOf("lockVendorOrders(")).toBeGreaterThan(aggregateOrders);
+    expect(aggregate).not.toMatch(/payment_attempts/);
+    expect(source("src/modules/fulfillment/commands.ts")).toMatch(/^const lockOrder = lockOrderAggregate;$/m);
   });
 });
