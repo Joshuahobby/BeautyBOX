@@ -4,6 +4,7 @@ import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DEFERRED_JOB_TYPES } from "@/modules/jobs/deferred";
 import { UNRESOLVED_REVIEW_AFTER_SECONDS } from "@/modules/payments/handlers";
+import { countUnslicedRevisions } from "@/modules/orders/slice-reconciliation";
 
 // Operational summary for monitoring and alerting (I13). Counts and ages only: no order
 // references, phone numbers, amounts or provider payloads, so it is safe to send to an
@@ -27,7 +28,8 @@ export type OpsAlert =
   | "STOCK_LEDGER_DRIFT"
   | "REFUNDS_AWAITING_DECISION"
   | "SMS_NOT_DELIVERED"
-  | "CANCELLATION_REQUESTS_WAITING";
+  | "CANCELLATION_REQUESTS_WAITING"
+  | "UNSLICED_ORDER_REVISIONS";
 
 export async function opsSummary() {
   const at = now();
@@ -71,6 +73,8 @@ export async function opsSummary() {
     )[0]!.n,
   );
   const cancellationRequests = await client.operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } });
+  // Phase 2 M3a: every order revision has its seller slices; anything above 0 needs a person.
+  const unslicedOrderRevisions = await countUnslicedRevisions(client);
   const oldestDueSeconds = oldestDue ? Math.max(0, Math.floor((at.getTime() - oldestDue.dueAt.getTime()) / 1000)) : 0;
 
   const alerts: OpsAlert[] = [];
@@ -87,6 +91,7 @@ export async function opsSummary() {
   if (refundsAwaiting > 0) alerts.push("REFUNDS_AWAITING_DECISION");
   if (smsFailed + smsUnknown > 0) alerts.push("SMS_NOT_DELIVERED");
   if (cancellationRequests > 0) alerts.push("CANCELLATION_REQUESTS_WAITING");
+  if (unslicedOrderRevisions > 0) alerts.push("UNSLICED_ORDER_REVISIONS");
 
   return {
     generatedAt: at.toISOString(),
@@ -96,6 +101,7 @@ export async function opsSummary() {
     stock: { ledgerDriftLots: ledgerDrift },
     notifications: { failed: smsFailed, outcomeUnknown: smsUnknown },
     operations: { cancellationRequestsWaiting: cancellationRequests },
+    unslicedOrderRevisions,
     alerts,
   };
 }
