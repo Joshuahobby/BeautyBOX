@@ -560,4 +560,35 @@ describe("Task 8 fix round 1: a mandatory obligation with a platform shortfall (
     expect(await opened(true)).not.toBeNull();
     expect(await returnObligation(p, `return:${randomUUID()}`)).toMatchObject({ payableRwf: 0n, shortfallRwf: 8000n });
   });
+
+  it("an earlier uncovered gap is not inherited: the shortfall is at most the obligation's own amount (ruling R14)", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 3000, "Goodwill");
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+
+    // The old path records no shortfall: 8,000 owed against the 7,000 still refundable leaves 1,000 uncovered.
+    const caseId = await underLocks(p.order.id, p.receipt.id, async (tx) => {
+      const id = (await openRefundCase(tx, { orderId: p.order.id, receiptId: p.receipt.id, source: "PARTIAL_CANCEL", reason: "Cancelled items" }))!;
+      await addObligation(tx, { caseId: id, orderId: p.order.id, receiptId: p.receipt.id, source: "PARTIAL_CANCEL", amountRwf: 8000n, dedupeKey: `partial-cancel:${randomUUID()}` });
+      return id;
+    });
+    expect(await db().refundObligation.count({ where: { source: "SHORTFALL_PLATFORM" } })).toBe(0);
+
+    // A 500 RWF return: the receipt-wide gap is 1,500, but the return records only its own 500.
+    const dedupeKey = `return:${randomUUID()}`;
+    const addReturn = () => underLocks(p.order.id, p.receipt.id, (tx) =>
+      addObligationWithShortfall(tx, { caseId, orderId: p.order.id, receiptId: p.receipt.id, source: "RETURN", amountRwf: 500n, dedupeKey }));
+    const first = await addReturn();
+    expect(first).toMatchObject({ created: true, payableRwf: 0n, shortfallRwf: 500n });
+    expect(first.shortfallRwf).toBeLessThanOrEqual(500n);
+    const shortfall = await db().refundObligation.findUniqueOrThrow({ where: { dedupeKey: `${dedupeKey}:shortfall` } });
+    expect(shortfall).toMatchObject({ source: "SHORTFALL_PLATFORM", amountRwf: 500n, platformFundedRwf: 500n });
+    const recorded = await db().auditEvent.findFirstOrThrow({ where: { action: "REFUND_SHORTFALL_RECORDED", entityId: shortfall.id } });
+    expect(recorded.afterSummary).toMatchObject({ amountRwf: 500 });
+
+    const before = { obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() };
+    expect(await addReturn()).toEqual({ obligationId: first.obligationId, created: false, payableRwf: 0n, shortfallRwf: 500n });
+    expect({ obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() }).toEqual(before);
+  });
 });

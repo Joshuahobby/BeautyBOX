@@ -145,9 +145,13 @@ export async function addObligation(
  * SHORTFALL_PLATFORM obligation (`{dedupeKey}:shortfall`, platform-funded, audited
  * REFUND_SHORTFALL_RECORDED) that Finance pays outside pawaPay. Nothing throws.
  *
- * Returns `payableRwf`: how much a pawaPay refund may now be requested for (the amount minus this
- * obligation's shortfall, never below 0), and `shortfallRwf`. Idempotent: a replay returns the
- * same numbers and writes nothing.
+ * The shortfall recorded is this obligation's own, at most its amount: `min(amount, max(0, gap))`
+ * (ruling R14). Every mandatory obligation records its own shortfall when it is inserted, so a
+ * later obligation never inherits a gap an earlier one left uncovered.
+ *
+ * Returns `payableRwf`: how much a pawaPay refund may now be requested for (the amount minus that
+ * capped shortfall, never below 0), and `shortfallRwf`. Idempotent: a replay returns the same
+ * numbers and writes nothing.
  *
  * Unlike the full-cancel residual (addResidualOrShortfall), this never defers while a goodwill
  * refund is in flight. The obligation's amount is fixed whatever goodwill does; only the split
@@ -163,8 +167,9 @@ export async function addObligationWithShortfall(
   const shortfallKey = `${input.dedupeKey}:shortfall`;
   if (created) {
     const gap = await shortfallGap(tx, input.receiptId);
-    if (gap.shortfall > 0n) {
-      await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: shortfallKey, gap });
+    const own = min(input.amountRwf, gap.shortfall > 0n ? gap.shortfall : 0n);
+    if (own > 0n) {
+      await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: shortfallKey, gap: { ...gap, shortfall: own } });
     }
   }
   const obligation = await tx.refundObligation.findUniqueOrThrow({ where: { id: obligationId }, select: { amountRwf: true } });
