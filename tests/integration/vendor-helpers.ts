@@ -23,7 +23,7 @@ import type { OrderState, Seller, VendorOrderState } from "@/generated/prisma/cl
 import { SYSTEM_ACTOR } from "@/modules/audit/audit";
 import { applyLotDelta, reserveTakes } from "@/modules/inventory/stock";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
-import { vendorOrderReference } from "@/modules/orders/vendor-orders";
+import { firstPartySliceState, vendorOrderReference } from "@/modules/orders/vendor-orders";
 import { newOrderReference } from "@/modules/orders/reference";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
@@ -326,6 +326,11 @@ export type ThirdPartySellerSeed = {
   fastPayoutEnabled?: boolean;
   /** The slice's own delivery leg (Task 7's cancel math). */
   legDeliveryRwf?: bigint;
+  /**
+   * Task 7: this entry is BeautyBOX's own slice (the active location's FIRST_PARTY seller, 0 bps,
+   * stock at the active location), making a mixed order. At most one entry; it becomes slice 1.
+   */
+  firstParty?: boolean;
 };
 
 // Where a third-party slice stands for each order state. A DELIVERED order is written as
@@ -374,9 +379,20 @@ export async function seedThirdPartyOrder(opts: {
 
   // Shops, products and lots first: they are ordinary catalogue rows.
   const shops: { seed: ThirdPartySellerSeed; seller: Seller; variants: { id: string; sku: string }[]; lineTotals: bigint[]; bps: number }[] = [];
+  if (opts.sellers.filter((s) => s.firstParty).length > 1) throw new Error("A mixed order has at most one first-party slice");
   for (const seed of opts.sellers) {
     const lineTotals = seed.lines.map((l) => l.unitPriceRwf * BigInt(l.quantity) - (l.bundleSavingRwf ?? 0n));
     if (lineTotals.reduce((sum, total) => sum + total, 0n) !== seed.subtotalRwf) throw new Error("subtotalRwf must equal the sum of the line totals");
+    if (seed.firstParty) {
+      const seller = await db().seller.findUniqueOrThrow({ where: { id: origin.sellerId } });
+      const { variants } = await createProduct({
+        sellerId: seller.id, locationId: origin.id, categorySlug: "makeup", slug: `synthetic-own-${randomUUID()}`,
+        title: "Synthetic own product", brand: "Synthetic", description: "Synthetic test product", dataOrigin: "SYNTHETIC_DEMO",
+        variants: seed.lines.map((line) => ({ sku: `OWN-${randomUUID()}`, priceRwf: Number(line.unitPriceRwf), lots: [{ quantity: line.quantity }] })),
+      });
+      shops.push({ seed, seller, variants, lineTotals, bps: 0 });
+      continue;
+    }
     const vendor = await approvedVendor();
     const seller = await db().seller.update({
       where: { id: vendor.sellerId },
@@ -390,7 +406,9 @@ export async function seedThirdPartyOrder(opts: {
     const bps = seller.commissionBpsOverride ?? settings.defaultCommissionBps;
     shops.push({ seed, seller, variants, lineTotals, bps });
   }
-  const bySellerId = [...shops].sort((a, b) => (a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0));
+  // BeautyBOX's own slice first, then ascending seller id, as planSlices does.
+  const bySellerId = [...shops].sort((a, b) =>
+    a.seed.firstParty !== b.seed.firstParty ? (a.seed.firstParty ? -1 : 1) : a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0);
   const productsRwf = shops.reduce((sum, s) => sum + s.seed.subtotalRwf, 0n);
   const legs = shops.map((s) => s.seed.legDeliveryRwf).filter((leg): leg is bigint => leg !== undefined);
   const deliveryRwf = legs.length === shops.length
@@ -433,9 +451,10 @@ export async function seedThirdPartyOrder(opts: {
         unitPriceRwf: line.unitPriceRwf, quantity: line.quantity, bundleSavingRwf: line.bundleSavingRwf ?? 0n, lineTotalRwf: shop.lineTotals[i]!,
       })) });
       const commissionRwf = commissionFor(shop.seed.subtotalRwf, shop.bps);
-      const sliceState = SEEDED_SLICE_STATE[state];
+      // A first-party slice mirrors its order (DR-156); a delivered order is written as dispatched first.
+      const sliceState = shop.seller.type === "FIRST_PARTY" ? firstPartySliceState({ state: state === "DELIVERED" ? "DISPATCHED" : state }) : SEEDED_SLICE_STATE[state];
       const slice = await tx.vendorOrder.create({ data: {
-        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: "THIRD_PARTY", sliceIndex: index + 1,
+        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: shop.seller.type, sliceIndex: index + 1,
         reference: vendorOrderReference(order.reference, 1, index + 1), state: sliceState, subtotalRwf: shop.seed.subtotalRwf, lineCount: shop.seed.lines.length,
         acceptedAt: sliceState === "ACCEPTED" || sliceState === "IN_TRANSIT" ? at : null,
         commissionBps: shop.bps, commissionRwf, vendorNetRwf: shop.seed.subtotalRwf - commissionRwf, commissionRule: "LR1",

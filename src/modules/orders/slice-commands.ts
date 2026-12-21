@@ -5,7 +5,7 @@ import { transaction, type Tx } from "@/server/db";
 import { audit, SYSTEM_ACTOR, type Actor } from "@/modules/audit/audit";
 import { cancelOrder } from "@/modules/fulfillment/commands";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
+import { lockReservationForAttempt, reallocateAndCommit } from "@/modules/inventory/reservations";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { queueAlerts } from "@/modules/notifications/push";
 import { closeCaseIfDone, openRefundCase } from "@/modules/refunds/cases";
@@ -24,9 +24,11 @@ import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 // and seller surfaces are M3b.
 //
 // A slice cancel, in one transaction and in DR-011 lock order:
+// 0. Refused while the payment is unfinished (the order AWAITING_PAYMENT, or any attempt CREATED
+//    or PENDING; ruling R10): an ACTIVE reservation commits every line or none, so a slice of it
+//    cannot be cancelled on its own. The whole order can still be cancelled.
 // 1. Stock: the slice's committed allocations are UNCOMMITted and RELEASED (their supplier
-//    obligations voided), or an ACTIVE reservation is RELEASEd. Never both: allocations exist only
-//    once a reservation was committed.
+//    obligations voided).
 // 2. Delivery: the remaining fee over the active slices' legs (spec §5.1). The fee never rises, so
 //    the drop is never negative. orders.delivery_rwf, products_rwf and total_rwf never change; only
 //    effective_delivery_rwf does, set explicitly so the M3a fill trigger keeps it.
@@ -47,11 +49,16 @@ type StockHoldResult = {
   state: OrderState;
   allocated: boolean;
   orderCancelled: boolean;
+  /** F1 (DR-149), evaluated once after every named slice is cancelled. */
+  needsShopperChoice: boolean;
   cancelled: (SliceCancelResult & { vendorOrderId: string })[];
 };
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 const versionConflict = () => new DomainError("VERSION_CONFLICT", "This order changed since you opened it. Reload to see its current state.");
+const forbidden = (message: string) => new DomainError("FORBIDDEN", message);
+const ROLE_REFUSAL = "Your role does not allow this action.";
+const PAYMENT_UNFINISHED = "This order's payment is not finished yet. Cancel the whole order, or try again once the payment is confirmed.";
 
 export const VENDOR_ORDER_CANCELLED = "VENDOR_ORDER_CANCELLED";
 export const PARTIAL_CANCEL_NEEDS_CHOICE = "PARTIAL_CANCEL_NEEDS_CHOICE";
@@ -80,10 +87,14 @@ function sliceLines(tx: Tx, order: Order, slice: VendorOrder) {
   });
 }
 
-/** Refuses a slice that is not this order's, not current, already cancelled, or past pickup. */
-async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string): Promise<VendorOrder> {
+/**
+ * Refuses a slice that is not this order's, one the actor may not cancel, and one that is not
+ * current, already cancelled, or past pickup.
+ */
+async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, actor: Actor): Promise<VendorOrder> {
   const slice = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
   if (!slice || slice.orderId !== order.id) throw notFound();
+  await authorizeSliceCancel(tx, actor, slice);
   if (slice.supersededAt || slice.snapshotRevision !== order.snapshotRevision) throw notAllowed("These items belong to an earlier version of the order.");
   if (slice.state === "CANCELLED_BEFORE_PICKUP") throw notAllowed("This shop's items are already cancelled.");
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
@@ -94,29 +105,54 @@ async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string): Pr
 }
 
 /**
- * Locks every payment attempt of the order and its reservation (DR-011: before allocations and
- * lots), then moves the slice's stock exactly once.
- *
- * An ACTIVE reservation is released whole: its lines can be neither removed nor committed in part
- * (commitReservation commits every line), so releasing only this slice's lines would make a later
- * verified payment fail. This is what an expiry does while a payment is unresolved; a later success
- * reallocates in the payment path.
+ * Who may cancel a slice: a SYSTEM job; staff with orders.cancel (an active staff member); a vendor
+ * actor only for its own shop's slice (an active membership of the slice's seller).
  */
-async function releaseSliceStock(tx: Tx, order: Order, slice: VendorOrder, actor: Actor): Promise<void> {
-  const lineIds = new Set((await sliceLines(tx, order, slice)).map((l) => l.id));
+async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: VendorOrder): Promise<void> {
+  if (actor.type === "SYSTEM") return;
+  if (actor.type === "STAFF" && actor.id) {
+    const staff = await tx.staffMember.findUnique({ where: { id: actor.id }, select: { isActive: true, role: true } });
+    if (staff?.isActive && can(staff.role, "orders.cancel")) return;
+    throw forbidden(ROLE_REFUSAL);
+  }
+  if (actor.type === "VENDOR" && actor.id) {
+    const member = await tx.sellerMembership.findUnique({ where: { id: actor.id }, select: { isActive: true, sellerId: true } });
+    if (member?.isActive && member.sellerId === slice.sellerId) return;
+  }
+  throw forbidden("You can cancel only your own shop's items.");
+}
+
+/**
+ * Locks the order's fulfillment rows, every payment attempt and its reservation (DR-011: after the
+ * order and slices, before allocations and lots), then refuses while the payment is unfinished
+ * (ruling R10). Changes nothing, so a refusal leaves the order exactly as it was.
+ */
+async function lockPaymentSide(tx: Tx, order: Order): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM commerce.fulfillments WHERE order_id = ${order.id}::uuid ORDER BY id FOR UPDATE`;
   const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" }, select: { id: true } });
   for (const attempt of attempts) {
     await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attempt.id}::uuid FOR UPDATE`;
-    const reservation = await lockReservationForAttempt(tx, attempt.id);
-    if (reservation?.state !== "ACTIVE") continue;
-    const held = await tx.reservationLine.count({ where: { reservationId: reservation.id, orderLineId: { in: [...lineIds] } } });
-    if (held > 0) await releaseReservation(tx, reservation.id, order.id, "RELEASED", "A shop's items were cancelled before payment was verified", actor);
+    await lockReservationForAttempt(tx, attempt.id);
   }
-  const allocations = await tx.allocation.findMany({
-    where: { orderLineId: { in: [...lineIds] }, state: "COMMITTED" },
-    orderBy: [{ lotId: "asc" }, { id: "asc" }],
-  });
-  for (const allocation of allocations) {
+  const unfinished = await tx.paymentAttempt.count({ where: { orderId: order.id, state: { in: ["CREATED", "PENDING"] } } });
+  if (order.state === "AWAITING_PAYMENT" || unfinished > 0) throw notAllowed(PAYMENT_UNFINISHED);
+}
+
+/** The committed allocations of a slice's lines, in lot order. */
+async function committedAllocations(tx: Tx, order: Order, slice: VendorOrder) {
+  const lineIds = (await sliceLines(tx, order, slice)).map((l) => l.id);
+  return tx.allocation.findMany({ where: { orderLineId: { in: lineIds }, state: "COMMITTED" }, orderBy: [{ lotId: "asc" }, { id: "asc" }] });
+}
+
+/** Locks the given lots in one ascending pass (DR-011), so later per-lot moves never wait out of order. */
+async function lockLots(tx: Tx, lotIds: string[]): Promise<void> {
+  const ids = [...new Set(lotIds)].sort();
+  if (ids.length > 0) await tx.$queryRaw`SELECT id FROM commerce.inventory_lots WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+}
+
+/** UNCOMMITs and RELEASEs the slice's committed stock, voiding its supplier obligations. */
+async function uncommitSliceStock(tx: Tx, order: Order, slice: VendorOrder, actor: Actor): Promise<void> {
+  for (const allocation of await committedAllocations(tx, order, slice)) {
     await applyLotDelta(tx, allocation.lotId, { onHand: 0, reserved: 0, committed: -allocation.quantity }, {
       type: "UNCOMMIT",
       reason: "A shop's items were cancelled before pickup",
@@ -144,7 +180,7 @@ async function cancelSliceState(
   actor: Actor,
   settings: SettingsVersion,
 ): Promise<{ order: Order; dropRwf: bigint; active: VendorOrder[] }> {
-  await releaseSliceStock(tx, order, slice, actor);
+  await uncommitSliceStock(tx, order, slice, actor);
   const active = (await currentSlices(tx, order)).filter((s) => s.id !== slice.id && s.state !== "CANCELLED_BEFORE_PICKUP");
   const overridden = (await tx.auditEvent.count({ where: { entityType: "order", entityId: order.id, action: DELIVERY_OVERRIDDEN } })) > 0;
   const currentEffective = order.effectiveDeliveryRwf ?? order.deliveryRwf;
@@ -200,8 +236,12 @@ async function recordSliceObligation(tx: Tx, order: Order, slice: VendorOrder, a
   return amountRwf;
 }
 
-/** F1 (DR-149): more than half of the products cancelled, or what remains costs less than its delivery. */
-async function recordShopperChoice(tx: Tx, order: Order, slice: VendorOrder, actor: Actor, requestId: string | null): Promise<boolean> {
+/**
+ * F1 (DR-149): more than half of the products cancelled, or what remains costs less than its
+ * delivery. Evaluated once per command, after every slice it cancels.
+ */
+async function recordShopperChoice(tx: Tx, orderId: string, vendorOrderIds: string[], actor: Actor, requestId: string | null): Promise<boolean> {
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
   const slices = await currentSlices(tx, order);
   const cancelledRwf = slices.filter((s) => s.state === "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
   const remainingSubtotalRwf = slices.filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
@@ -214,7 +254,7 @@ async function recordShopperChoice(tx: Tx, order: Order, slice: VendorOrder, act
       entityId: order.id,
       action: PARTIAL_CANCEL_NEEDS_CHOICE,
       after: {
-        vendorOrderId: slice.id,
+        vendorOrderIds,
         cancelledRwf: Number(cancelledRwf),
         originalProductsRwf: Number(order.productsRwf),
         remainingSubtotalRwf: Number(remainingSubtotalRwf),
@@ -227,23 +267,22 @@ async function recordShopperChoice(tx: Tx, order: Order, slice: VendorOrder, act
 }
 
 /**
- * The refund, last-slice and shopper-choice steps of a slice already cancelled by cancelSliceState.
- * Runs after every stock move of the command (DR-011: the receipt and case are locked after lots).
+ * The refund and last-slice steps of a slice already cancelled by cancelSliceState. Runs after
+ * every stock move of the command (DR-011: the receipt and case are locked after lots).
+ * needsShopperChoice is the command's single F1 evaluation (recordShopperChoice).
  */
 async function finishSliceCancel(
   tx: Tx,
-  input: { orderId: string; slice: VendorOrder; dropRwf: bigint; lastSlice: boolean; orderEnds: boolean; reason: string; actor: Actor; requestId: string | null },
+  input: { orderId: string; slice: VendorOrder; dropRwf: bigint; lastSlice: boolean; needsShopperChoice: boolean; reason: string; actor: Actor; requestId: string | null },
 ): Promise<SliceCancelResult> {
   let order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId } });
   const obligationRwf = await recordSliceObligation(tx, order, input.slice, input.slice.subtotalRwf + input.dropRwf, input.reason);
-  let needsShopperChoice = false;
   if (input.lastSlice) {
     order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId } });
     await cancelOrder(tx, order, input.reason, input.actor);
     await syncFirstPartySlices(tx, order.id);
-  } else if (!input.orderEnds) {
-    needsShopperChoice = await recordShopperChoice(tx, order, input.slice, input.actor, input.requestId);
   }
+  const needsShopperChoice = input.needsShopperChoice;
   const result: SliceCancelResult = {
     state: "CANCELLED_BEFORE_PICKUP",
     deliveryDropRwf: Number(input.dropRwf),
@@ -272,7 +311,8 @@ async function cancelledResult(tx: Tx, vendorOrderId: string): Promise<SliceCanc
 
 /**
  * Cancels one shop's slice of an order before pickup. Refused once the slice is picked up (or the
- * order handed to the rider) and when it is already cancelled. A concurrent hand-over locks the
+ * order handed to the rider), when it is already cancelled, and while the payment is unfinished.
+ * A vendor may cancel only its own shop's slice; staff need orders.cancel. A concurrent hand-over locks the
  * same order row, so exactly one wins and the other gets VERSION_CONFLICT. A replay with the same
  * key returns the first result.
  */
@@ -293,10 +333,14 @@ export async function cancelVendorOrder(
     if (claim.kind === "REPLAY") return cancelledResult(tx, claim.resourceId);
     const order = await lockOrderAggregate(tx, input.orderId);
     if (order.version !== input.expectedVersion) throw versionConflict();
-    const slice = await cancellableSlice(tx, order, input.vendorOrderId);
+    const slice = await cancellableSlice(tx, order, input.vendorOrderId, actor);
+    await lockPaymentSide(tx, order);
     const settings = await currentSettings(tx);
+    await lockLots(tx, (await committedAllocations(tx, order, slice)).map((a) => a.lotId));
     const { dropRwf, active } = await cancelSliceState(tx, order, slice, reason, actor, settings);
-    const result = await finishSliceCancel(tx, { orderId: order.id, slice, dropRwf, lastSlice: active.length === 0, orderEnds: active.length === 0, reason, actor, requestId });
+    const lastSlice = active.length === 0;
+    const needsShopperChoice = lastSlice ? false : await recordShopperChoice(tx, order.id, [slice.id], actor, requestId);
+    const result = await finishSliceCancel(tx, { orderId: order.id, slice, dropRwf, lastSlice, needsShopperChoice, reason, actor, requestId });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_order", resourceId: slice.id, responseStatus: 200 });
     return result;
   });
@@ -314,7 +358,7 @@ export async function resolveStockHold(
   idempotencyKey: string,
   requestId: string | null,
 ): Promise<StockHoldResult> {
-  if (!can(staff.role, "orders.cancel")) throw new DomainError("FORBIDDEN", "Your role does not allow this action.");
+  if (!can(staff.role, "orders.cancel")) throw forbidden(ROLE_REFUSAL);
   const reason = requireReason(input.reason);
   const actor: Actor = { type: "STAFF", id: staff.staffId };
   const sliceIds = [...new Set(input.cancelVendorOrderIds)].sort();
@@ -327,8 +371,8 @@ export async function resolveStockHold(
     });
     if (claim.kind === "REPLAY") {
       const event = await tx.auditEvent.findFirstOrThrow({ where: { entityType: "order", entityId: input.orderId, action: STOCK_HOLD_RESOLVED, afterSummary: { path: ["resultId"], equals: claim.resourceId } } });
-      const { state, allocated, orderCancelled, cancelled } = event.afterSummary as StockHoldResult;
-      return { state, allocated, orderCancelled, cancelled };
+      const { state, allocated, orderCancelled, needsShopperChoice, cancelled } = event.afterSummary as StockHoldResult;
+      return { state, allocated, orderCancelled, needsShopperChoice, cancelled };
     }
     let order = await lockOrderAggregate(tx, input.orderId);
     if (order.version !== input.expectedVersion) throw versionConflict();
@@ -336,22 +380,34 @@ export async function resolveStockHold(
     const before = { state: order.state, holdReason: order.holdReason };
     const settings = await currentSettings(tx);
 
-    // Every stock move first (DR-011: lots before the receipt and refund cases).
+    // Every check before any change: the named slices, then the payment side (fulfillments,
+    // attempts, reservation). Then every lot the command can move, in one ascending pass: the
+    // cancelled slices' committed lots and every lot of the survivors' variants.
+    const toCancel: VendorOrder[] = [];
+    for (const id of sliceIds) toCancel.push(await cancellableSlice(tx, order, id, actor));
+    await lockPaymentSide(tx, order);
+    const cancelIds = new Set(toCancel.map((s) => s.id));
+    const survivors = (await currentSlices(tx, order)).filter((s) => !cancelIds.has(s.id) && s.state !== "CANCELLED_BEFORE_PICKUP");
+    const lines = [];
+    for (const survivor of survivors) lines.push(...(await sliceLines(tx, order, survivor)));
+    const lotIds: string[] = [];
+    for (const slice of toCancel) lotIds.push(...(await committedAllocations(tx, order, slice)).map((a) => a.lotId));
+    const survivorVariants = [...new Set(lines.map((l) => l.variantId))];
+    if (survivorVariants.length > 0) {
+      lotIds.push(...(await tx.inventoryLot.findMany({ where: { variantId: { in: survivorVariants } }, select: { id: true } })).map((l) => l.id));
+    }
+    await lockLots(tx, lotIds);
+
+    // Every stock move before the receipt and refund cases (DR-011).
     const pending: { slice: VendorOrder; dropRwf: bigint }[] = [];
-    let survivors: VendorOrder[] = [];
-    for (const id of sliceIds) {
-      const slice = await cancellableSlice(tx, order, id);
+    for (const slice of toCancel) {
       const step = await cancelSliceState(tx, order, slice, reason, actor, settings);
       order = step.order;
-      survivors = step.active;
       pending.push({ slice, dropRwf: step.dropRwf });
     }
-    if (pending.length === 0) survivors = (await currentSlices(tx, order)).filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP");
 
     let allocated = false;
     if (survivors.length > 0) {
-      const lines = [];
-      for (const survivor of survivors) lines.push(...(await sliceLines(tx, order, survivor)));
       const committed = await tx.allocation.findMany({ where: { orderLineId: { in: lines.map((l) => l.id) }, state: "COMMITTED" } });
       const demand = lines
         .map((l) => ({ orderLineId: l.id, variantId: l.variantId, quantity: l.quantity - committed.filter((a) => a.orderLineId === l.id).reduce((n, a) => n + a.quantity, 0) }))
@@ -364,19 +420,23 @@ export async function resolveStockHold(
       });
     }
 
+    // F1 once, after the last named slice is cancelled (not when the order ends).
+    const orderCancelled = survivors.length === 0;
+    const needsShopperChoice = orderCancelled || pending.length === 0
+      ? false
+      : await recordShopperChoice(tx, order.id, pending.map((p) => p.slice.id), actor, requestId);
     const cancelled: StockHoldResult["cancelled"] = [];
     for (const [index, step] of pending.entries()) {
-      const lastSlice = survivors.length === 0 && index === pending.length - 1;
-      cancelled.push({ vendorOrderId: step.slice.id, ...(await finishSliceCancel(tx, { orderId: order.id, ...step, lastSlice, orderEnds: survivors.length === 0, reason, actor, requestId })) });
+      const lastSlice = orderCancelled && index === pending.length - 1;
+      cancelled.push({ vendorOrderId: step.slice.id, ...(await finishSliceCancel(tx, { orderId: order.id, ...step, lastSlice, needsShopperChoice, reason, actor, requestId })) });
     }
-    const orderCancelled = survivors.length === 0;
     if (allocated) {
       await tx.order.update({ where: { id: order.id }, data: { state: "PAID", holdReason: null, version: { increment: 1 } } });
       await syncFirstPartySlices(tx, order.id);
       await queueAlerts(tx, order.id, "CONFIRMED");
     }
     const state = (await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { state: true } })).state;
-    const result: StockHoldResult = { state, allocated, orderCancelled, cancelled };
+    const result: StockHoldResult = { state, allocated, orderCancelled, needsShopperChoice, cancelled };
     const resultId = randomUUID();
     await audit(tx, { actor, entityType: "order", entityId: order.id, action: STOCK_HOLD_RESOLVED, before, after: { resultId, ...result }, reason, requestId });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "stock_hold_resolution", resourceId: resultId, responseStatus: 200 });

@@ -61,6 +61,24 @@ async function lotOfSlice(vendorOrderId: string) {
   return db().inventoryLot.findFirstOrThrow({ where: { variantId: line.variantId } });
 }
 
+/** Everything a refused cancel must leave untouched. */
+async function orderSnapshot(orderId: string) {
+  const variantIds = (await db().orderLine.findMany({ where: { orderId }, select: { variantId: true } })).map((l) => l.variantId);
+  return {
+    order: await orderOf(orderId),
+    slices: await db().vendorOrder.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    reservations: await db().reservation.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    lots: await db().inventoryLot.findMany({ where: { variantId: { in: variantIds } }, orderBy: { id: "asc" } }),
+    allocations: await db().allocation.findMany({ where: { orderLine: { orderId } }, orderBy: { id: "asc" } }),
+    movements: await db().inventoryMovement.count({ where: { orderId } }),
+    obligations: await db().refundObligation.count({ where: { orderId } }),
+    audits: await db().auditEvent.count(),
+  };
+}
+
+const membershipOf = async (vendorOrderId: string) =>
+  db().sellerMembership.findFirstOrThrow({ where: { sellerId: (await sliceOf(vendorOrderId)).sellerId } });
+
 const movements = (lotId: string, type: "UNCOMMIT" | "RELEASE") => db().inventoryMovement.count({ where: { lotId, type } });
 const obligationsOf = (orderId: string) => db().refundObligation.findMany({ where: { orderId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
 
@@ -141,27 +159,59 @@ describe("cancelVendorOrder", () => {
     expect(await db().allocation.findFirstOrThrow({ where: { lotId: lotB.id } })).toMatchObject({ state: "COMMITTED" });
   });
 
-  it("RELEASE only for active reservation", async () => {
-    const { orderId, receiptId, vendorOrderIds: [a, b] } = await twoShops({ state: "AWAITING_PAYMENT", paid: false, allocations: "RESERVED" });
-    expect(receiptId).toBeNull();
-    const lotA = await lotOfSlice(a!);
-    const lotB = await lotOfSlice(b!);
-    expect(lotA.reservedQty).toBe(2);
+  it("refuses while the payment is unfinished and changes nothing (R10)", async () => {
+    // An active reservation for a pending payment: a slice of it cannot be cancelled on its own.
+    const reserved = await twoShops({ state: "AWAITING_PAYMENT", paid: false, allocations: "RESERVED" });
+    expect((await lotOfSlice(reserved.vendorOrderIds[0]!)).reservedQty).toBe(2);
+    const before = await orderSnapshot(reserved.orderId);
+    const refusal = await cancelSlice(reserved.orderId, reserved.vendorOrderIds[0]!).catch((e: unknown) => e);
+    expect(refusal).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: "This order's payment is not finished yet. Cancel the whole order, or try again once the payment is confirmed." });
+    expect(await orderSnapshot(reserved.orderId)).toEqual(before);
+    expect(before.reservations).toMatchObject([{ state: "ACTIVE" }]);
 
-    const result = await cancelSlice(orderId, a!);
+    // Unpaid with no attempt at all.
+    const unpaid = await twoShops({ state: "AWAITING_PAYMENT", paid: false });
+    const unpaidBefore = await orderSnapshot(unpaid.orderId);
+    await expectDomainError(cancelSlice(unpaid.orderId, unpaid.vendorOrderIds[0]!), "ACTION_NOT_ALLOWED");
+    expect(await orderSnapshot(unpaid.orderId)).toEqual(unpaidBefore);
 
-    expect(result).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", deliveryDropRwf: 1_000, obligationRwf: 0, orderCancelled: false });
-    expect(await movements(lotA.id, "RELEASE")).toBe(1);
-    expect(await db().inventoryMovement.count({ where: { orderId, type: "UNCOMMIT" } })).toBe(0);
-    expect(await db().inventoryLot.findUniqueOrThrow({ where: { id: lotA.id } })).toMatchObject({ reservedQty: 0, committedQty: 0 });
-    // A reservation is released whole (its lines can be neither removed nor committed in part):
-    // every reserved unit moves exactly once, and the payment keeps reconciling.
-    expect(await db().reservation.findFirstOrThrow({ where: { orderId } })).toMatchObject({ state: "RELEASED" });
-    expect(await movements(lotB.id, "RELEASE")).toBe(1);
-    expect(await db().inventoryLot.findUniqueOrThrow({ where: { id: lotB.id } })).toMatchObject({ reservedQty: 0 });
-    expect(await db().paymentAttempt.findFirstOrThrow({ where: { orderId } })).toMatchObject({ state: "PENDING" });
-    // Nothing collected yet, so nothing is owed.
-    expect(await obligationsOf(orderId)).toHaveLength(0);
+    // Paid, but a second attempt is still pending.
+    const paid = await twoShops();
+    const attempt = await db().paymentAttempt.findFirstOrThrow({ where: { orderId: paid.orderId } });
+    const { id: _id, providerDepositId: _deposit, createdAt: _created, updatedAt: _updated, ...copy } = attempt;
+    await db().paymentAttempt.create({ data: { ...copy, providerDepositId: randomUUID(), state: "PENDING", resolvedAt: null, verificationFlag: null } });
+    const paidBefore = await orderSnapshot(paid.orderId);
+    await expectDomainError(cancelSlice(paid.orderId, paid.vendorOrderIds[0]!), "ACTION_NOT_ALLOWED");
+    expect(await orderSnapshot(paid.orderId)).toEqual(paidBefore);
+  });
+
+  it("a vendor cancels only its own shop's slice; staff need orders.cancel", async () => {
+    const { orderId, vendorOrderIds: [a, b] } = await twoShops();
+    const memberA = await membershipOf(a!);
+    const memberB = await membershipOf(b!);
+    const cancelAs = async (who: Actor, vendorOrderId: string) => {
+      const order = await orderOf(orderId);
+      return cancelVendorOrder(who, { orderId, vendorOrderId, expectedVersion: order.version, reason: "The shop ran out" }, key(), null);
+    };
+    const before = await orderSnapshot(orderId);
+
+    // Shop B's member cannot cancel shop A's slice.
+    await expectDomainError(cancelAs({ type: "VENDOR", id: memberB.id }, a!), "FORBIDDEN");
+    // An inactive member of shop A cannot either.
+    await db().sellerMembership.update({ where: { id: memberA.id }, data: { isActive: false } });
+    await expectDomainError(cancelAs({ type: "VENDOR", id: memberA.id }, a!), "FORBIDDEN");
+    // Staff without orders.cancel.
+    for (const role of ["FINANCE", "SUPPORT"] as const) {
+      const staff = await staffIdentity(role);
+      await expectDomainError(cancelAs({ type: "STAFF", id: staff.staffId }, a!), "FORBIDDEN");
+    }
+    expect(await orderSnapshot(orderId)).toEqual(before);
+
+    // An active member of the slice's own shop may.
+    await db().sellerMembership.update({ where: { id: memberA.id }, data: { isActive: true } });
+    expect(await cancelAs({ type: "VENDOR", id: memberA.id }, a!)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", obligationRwf: 5_000 });
+    const event = await db().auditEvent.findFirstOrThrow({ where: { entityId: a, action: "VENDOR_ORDER_CANCELLED" } });
+    expect(event).toMatchObject({ actorType: "VENDOR", actorId: memberA.id });
   });
 
   it("cancel after pickup refused", async () => {
@@ -238,7 +288,7 @@ describe("cancelVendorOrder", () => {
     const result = await cancelSlice(orderId, b!);
     expect(result).toMatchObject({ needsShopperChoice: true, orderCancelled: false, deliveryDropRwf: 1_500, obligationRwf: 7_500 });
     const choice = await db().auditEvent.findFirstOrThrow({ where: { entityType: "order", entityId: orderId, action: "PARTIAL_CANCEL_NEEDS_CHOICE" } });
-    expect(choice.afterSummary).toMatchObject({ vendorOrderId: b, cancelledRwf: 6_000, originalProductsRwf: 10_000, remainingSubtotalRwf: 4_000, effectiveDeliveryRwf: 1_500 });
+    expect(choice.afterSummary).toMatchObject({ vendorOrderIds: [b], cancelledRwf: 6_000, originalProductsRwf: 10_000, remainingSubtotalRwf: 4_000, effectiveDeliveryRwf: 1_500 });
   });
 
   it("flags shopper choice when what remains costs less than its delivery", async () => {
@@ -348,6 +398,70 @@ describe("resolveStockHold", () => {
     const obligations = await obligationsOf(orderId);
     expect(obligations.map((o) => [o.caseId, o.source, o.amountRwf])).toEqual([[caseId, "PARTIAL_CANCEL", 5_000n]]);
     expect(await db().refundCase.count({ where: { receiptId: receiptId! } })).toBe(1);
+  });
+
+  it("several slices cancelled while survivors remain", async () => {
+    // Shops A 4,000 (leg 1,500), B 6,000 (leg 2,000), C 3,000 (leg 1,000): delivery 2,000 + 2 x 1,000
+    // = 4,000, total 17,000. Cancelling A and B leaves C's 1,000 leg.
+    const seeded = await seedThirdPartyOrder({
+      state: "ON_HOLD",
+      sellers: [
+        { subtotalRwf: 4_000n, lines: [{ quantity: 2, unitPriceRwf: 2_000n }], legDeliveryRwf: 1_500n },
+        { subtotalRwf: 6_000n, lines: [{ quantity: 1, unitPriceRwf: 6_000n }], legDeliveryRwf: 2_000n },
+        { subtotalRwf: 3_000n, lines: [{ quantity: 1, unitPriceRwf: 3_000n }], legDeliveryRwf: 1_000n },
+      ],
+    });
+    const { orderId } = seeded;
+    await db().order.update({ where: { id: orderId }, data: { holdReason: "STOCK_UNAVAILABLE" } });
+    const slices = await Promise.all(seeded.vendorOrderIds.map(sliceOf));
+    const bySubtotal = (rwf: bigint) => slices.find((s) => s.subtotalRwf === rwf)!.id;
+    const [a, b, c] = [bySubtotal(4_000n), bySubtotal(6_000n), bySubtotal(3_000n)];
+    const before = await orderOf(orderId);
+    expect(before).toMatchObject({ effectiveDeliveryRwf: 4_000n, totalRwf: 17_000n });
+    await setMarketplaceForTests(false, { activeLocationId: (await lotOfSlice(c)).locationId });
+
+    const result = await resolveHold(orderId, [b, a]);
+
+    expect(result).toMatchObject({ state: "PAID", allocated: true, orderCancelled: false, needsShopperChoice: true });
+    expect(result.cancelled.map((r) => r.vendorOrderId)).toEqual([a, b].sort());
+    expect(result.cancelled.every((r) => r.needsShopperChoice && !r.orderCancelled)).toBe(true);
+    expect(await orderOf(orderId)).toMatchObject({ state: "PAID", effectiveDeliveryRwf: 1_000n, totalRwf: 17_000n });
+    // A and B owe their subtotals (10,000) plus the 3,000 delivery drop; C's 4,000 stays paid for.
+    const obligations = await obligationsOf(orderId);
+    expect(obligations.every((o) => o.source === "PARTIAL_CANCEL")).toBe(true);
+    expect(obligations.reduce((n, o) => n + o.amountRwf, 0n)).toBe(13_000n);
+    expect(new Set(obligations.map((o) => o.vendorOrderId))).toEqual(new Set([a, b]));
+    // One shopper-choice evaluation for the whole command, naming both slices.
+    const choices = await db().auditEvent.findMany({ where: { entityId: orderId, action: "PARTIAL_CANCEL_NEEDS_CHOICE" } });
+    expect(choices).toHaveLength(1);
+    expect(choices[0]!.afterSummary).toMatchObject({ vendorOrderIds: [a, b].sort(), cancelledRwf: 10_000, remainingSubtotalRwf: 3_000, effectiveDeliveryRwf: 1_000 });
+    // Only C's line is allocated.
+    const allocations = await db().allocation.findMany({ where: { orderLine: { orderId } } });
+    expect(allocations).toMatchObject([{ state: "COMMITTED", quantity: 1 }]);
+  });
+
+  it("a cancelled first-party slice stays cancelled when the hold resolves", async () => {
+    // BeautyBOX's own slice is short; the shop's slice survives and allocates.
+    const seeded = await seedThirdPartyOrder({
+      state: "ON_HOLD",
+      sellers: [
+        { firstParty: true, subtotalRwf: 4_000n, lines: [{ quantity: 2, unitPriceRwf: 2_000n }], legDeliveryRwf: 1_500n },
+        { subtotalRwf: 6_000n, lines: [{ quantity: 1, unitPriceRwf: 6_000n }], legDeliveryRwf: 2_000n },
+      ],
+    });
+    const { orderId, vendorOrderIds: [own, shop] } = seeded;
+    await db().order.update({ where: { id: orderId }, data: { holdReason: "STOCK_UNAVAILABLE" } });
+    expect(await sliceOf(own!)).toMatchObject({ sellerType: "FIRST_PARTY", state: "ON_HOLD" });
+    await setMarketplaceForTests(false, { activeLocationId: (await lotOfSlice(shop!)).locationId });
+
+    const result = await resolveHold(orderId, [own!]);
+
+    expect(result).toMatchObject({ state: "PAID", allocated: true, orderCancelled: false });
+    expect(await orderOf(orderId)).toMatchObject({ state: "PAID", holdReason: null });
+    // The order moved to PAID, which maps a first-party slice to ACCEPTED: the cancelled one stays cancelled.
+    expect(await sliceOf(own!)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+    expect(await sliceOf(shop!)).toMatchObject({ sellerType: "THIRD_PARTY" });
+    expect((await obligationsOf(orderId)).map((o) => [o.vendorOrderId, o.amountRwf])).toEqual([[own, 5_000n]]);
   });
 
   it("stays on hold when they do not", async () => {

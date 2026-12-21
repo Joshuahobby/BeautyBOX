@@ -378,20 +378,21 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
     where: { id: order.id },
     data: { state: "CANCELLED", cancelledAt: now(), cancellationReason: reason, holdReason: null, version: { increment: 1 } },
   });
+  await queueAlerts(tx, order.id, "CANCELLED");
+  // The customer cannot pay this checkout any more; their cart stays editable.
+  await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
+  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
   // A receipt that already owes specific amounts (a cancelled slice, M3a) follows the obligation
   // rule, so the rest of the order must be owed too: record only the incremental residual
   // (FULL_CANCEL), or a platform shortfall when goodwill used the headroom. After the order is
-  // CANCELLED, in this transaction: a residual deferred by an in-flight goodwill refund resumes
+  // CANCELLED and after the fulfillment row (DR-011: fulfillments before receipts and cases), in
+  // this transaction: a residual deferred by an in-flight goodwill refund resumes
   // only for a cancelled order. A receipt without obligations keeps today's case rule. An order
   // has at most one APPLIED receipt (a later collection is an OVERPAYMENT), so the key is per order.
   for (const { receiptId, caseId } of cases) {
     if (!caseId || (await tx.refundObligation.count({ where: { receiptId } })) === 0) continue;
     await addResidualOrShortfall(tx, { caseId, orderId: order.id, receiptId, source: "FULL_CANCEL", dedupeKey: `full-cancel:${order.id}` });
   }
-  await queueAlerts(tx, order.id, "CANCELLED");
-  // The customer cannot pay this checkout any more; their cart stays editable.
-  await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
-  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
   await resolveOperations(tx, { orderId: order.id, type: "CANCELLATION_REQUEST" }, "SUCCEEDED", unresolved ? "Your order is cancelled. We are still checking the payment and will help with any refund needed." : applied.length > 0 ? "Your order is cancelled. A refund of your payment is being arranged." : "Your order is cancelled.");
   return { state: "CANCELLED", refundCases: applied.length, paymentStillReconciling: unresolved };
 }
