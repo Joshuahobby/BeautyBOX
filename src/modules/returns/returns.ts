@@ -360,7 +360,8 @@ async function recordReturn(
         select: { id: true },
       });
       refundId = refund.id;
-      await allocateRefund(tx, refund.id);
+      // This return's own obligation, never an older one still open on the same case.
+      await allocateRefund(tx, refund.id, { targetObligationId: owed.obligationId });
     } else {
       // Nothing for pawaPay: a case whose whole gap is platform-funded has no refund to wait for.
       await closeCaseIfDone(tx, caseId);

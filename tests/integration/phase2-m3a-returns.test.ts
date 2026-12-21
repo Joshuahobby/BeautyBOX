@@ -259,6 +259,21 @@ describe("acceptReturn: refunds and seller clawbacks", () => {
     const audits = await db().auditEvent.findMany({ where: { action: "RETURN_ACCEPTED" } });
     expect(audits).toMatchObject([{ entityType: "return_record", entityId: view.id, actorType: "STAFF", actorId: ops.staffId, reason: "Pump broken on arrival" }]);
   });
+
+  it("B5: a return's refund pays that return's own obligation, even when an earlier one is still open", async () => {
+    const { orderId, linesBySeller } = await deliveredThirdPartyOrder([bundleSeller()]);
+    const line = linesBySeller[0]![0]!;
+    const first = await record(ops, input(orderId, [{ orderLineId: line.id, quantity: 1 }], { disposition: "RETURN_TO_SELLER" }));
+    const finance = await staffIdentity("FINANCE");
+    const rejected = await db().refund.findUniqueOrThrow({ where: { id: first.refundId! } });
+    await decideRefund(finance, rejected.id, { expectedVersion: rejected.version, decision: "REJECT", reason: "Checking with the shop" }, key(), null);
+
+    const second = await record(ops, input(orderId, [{ orderLineId: line.id, quantity: 1 }], { reason: "DAMAGED", disposition: "RETURN_TO_SELLER" }));
+    expect(second.caseId).toBe(first.caseId);
+    const refund = await db().refund.findFirstOrThrow({ where: { caseId: second.caseId!, state: "REQUESTED" }, include: { allocations: { include: { obligation: true } } } });
+    expect(second.refundId).toBe(refund.id);
+    expect(refund.allocations.map((a) => [a.obligation.dedupeKey, a.intendedAmountRwf])).toEqual([[`return:${second.id}`, 1_000n]]);
+  });
 });
 
 describe("acceptReturn: collection fee", () => {
