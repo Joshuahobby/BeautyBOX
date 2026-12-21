@@ -8,14 +8,14 @@ describe("job handlers", () => {
     expect(new Set(handledJobTypes())).toEqual(new Set(Object.values(JobType)));
   });
 
-  it("the deferred types are exactly the two types later milestones enqueue (M2b ships VENDOR_PUSH_SEND, M2c MEDIA_PUBLIC_SYNC_BATCH)", () => {
+  it("the deferred types are exactly the three types later milestones enqueue (M2b ships VENDOR_PUSH_SEND, M2c MEDIA_PUBLIC_SYNC_BATCH, M3a VENDOR_PAYOUT_EXECUTE)", () => {
     expect([...DEFERRED_JOB_TYPES].sort()).toEqual(
-      ["VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_EXECUTE"],
+      ["ORDER_CHOICE_DEADLINE", "VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_BATCH"],
     );
   });
 
   it("a deferred handler never returns DONE", async () => {
-    const job = { id: "j", type: "VENDOR_PAYOUT_EXECUTE", entityId: "e", payload: {}, attempts: 3, uniqueIntentKey: "k", leaseOwner: "w" } as const;
+    const job = { id: "j", type: "VENDOR_PAYOUT_BATCH", entityId: "e", payload: {}, attempts: 3, uniqueIntentKey: "k", leaseOwner: "w" } as const;
     await expect(deferredHandler()(job)).resolves.toEqual({ kind: "RETRY", afterSeconds: 21_600, errorCode: "HANDLER_NOT_ENABLED" });
     expect(DEFERRED_RETRY_SECONDS).toBe(21_600);
     expect(HANDLER_NOT_ENABLED).toBe("HANDLER_NOT_ENABLED");
