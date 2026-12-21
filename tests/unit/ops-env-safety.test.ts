@@ -8,6 +8,7 @@ import {
   assertAppTarget,
   assertDatabaseProfile,
   assertDatabaseUrlNotOwner,
+  hasNonTransactionalSql,
   opsFailure,
   assertVercelPushTargetSafe,
   resolveHostedMigrateTarget,
@@ -427,5 +428,34 @@ describe("settings the env push does not know", () => {
     expect(envNames(file).join(" ")).not.toMatch(/secret-value|other-value/);
     // Reading a known setting is unchanged: a lower-case or exported line does not set it.
     expect(envValue(file, "TURNSTILE_SECRET_KEY")).toBeUndefined();
+  });
+});
+
+describe("hasNonTransactionalSql", () => {
+  it("detects real CONCURRENTLY and VACUUM statements", () => {
+    expect(hasNonTransactionalSql("CREATE UNIQUE INDEX CONCURRENTLY idx ON commerce.orders (id);")).toBe(true);
+    expect(hasNonTransactionalSql("DROP INDEX CONCURRENTLY idx;")).toBe(true);
+    expect(hasNonTransactionalSql("VACUUM ANALYZE commerce.orders;")).toBe(true);
+  });
+
+  it("ignores CONCURRENTLY and VACUUM inside comments and literals", () => {
+    expect(hasNonTransactionalSql("-- No CONCURRENTLY; safe in a transaction\nSELECT 1;")).toBe(false);
+    expect(hasNonTransactionalSql("/* outer /* VACUUM */ CONCURRENTLY */ SELECT 1;")).toBe(false);
+    expect(hasNonTransactionalSql("SELECT 'VACUUM';")).toBe(false);
+    expect(hasNonTransactionalSql("SELECT E'don\\'t CONCURRENTLY';")).toBe(false);
+    expect(hasNonTransactionalSql("DO $$ BEGIN -- CONCURRENTLY\n RETURN; END $$;")).toBe(false);
+  });
+
+  it("accepts both M3a migration files", () => {
+    const core = readFileSync(
+      resolve("prisma/migrations/20261221000000_phase2_m3a_financial_core/migration.sql"),
+      "utf8",
+    );
+    const backfill = readFileSync(
+      resolve("prisma/migrations/20261221000100_phase2_m3a_slice_backfill/migration.sql"),
+      "utf8",
+    );
+    expect(hasNonTransactionalSql(core)).toBe(false);
+    expect(hasNonTransactionalSql(backfill)).toBe(false);
   });
 });

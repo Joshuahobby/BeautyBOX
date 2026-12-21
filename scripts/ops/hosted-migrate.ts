@@ -23,7 +23,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import pg from "pg";
-import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseProfile, OpsError, resolveHostedMigrateTarget, assertAppTarget } from "../lib/ops-target";
+import { parseOpsArgs, readOpsSettings, opsFailure, assertDatabaseProfile, OpsError, resolveHostedMigrateTarget, assertAppTarget, hasNonTransactionalSql } from "../lib/ops-target";
 import { envValue } from "../lib/env-file";
 
 const MIGRATIONS = path.resolve("prisma", "migrations");
@@ -103,7 +103,7 @@ async function main() {
     const applied = new Set(recorded.rows.filter((r) => r.finished_at && !r.rolled_back_at).map((r) => r.migration_name));
     const pending = local.filter((m) => !applied.has(m.name));
     say(`${applied.size} applied; ${pending.length} pending${pending.length ? ": " + pending.map((m) => m.name).join(", ") : ""}`);
-    const unsafe = pending.filter((m) => /\bCONCURRENTLY\b|\bVACUUM\b/i.test(m.sql));
+    const unsafe = pending.filter((m) => hasNonTransactionalSql(m.sql));
     if (unsafe.length) {
       say(`STOP: cannot run inside a transaction: ${unsafe.map((m) => m.name).join(", ")}. Apply those by hand.`);
       process.exitCode = 1;

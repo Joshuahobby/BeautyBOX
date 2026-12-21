@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { NextRequest } from "next/server";
 import sharp from "sharp";
 import { expect } from "vitest";
@@ -19,8 +21,18 @@ import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
 import { createProduct } from "@/modules/dev/fixtures";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
-import { db } from "@/server/db";
-import { decryptField } from "@/server/crypto";
+import { PrismaClient, type OrderState, type Seller, type VendorOrderState } from "@/generated/prisma/client";
+import { SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { applyLotDelta, reserveTakes } from "@/modules/inventory/stock";
+import { postDeliveryEarnings } from "@/modules/ledger/earnings";
+import { firstPartySliceState, vendorOrderReference } from "@/modules/orders/vendor-orders";
+import { newOrderReference } from "@/modules/orders/reference";
+import { currentSettings } from "@/modules/settings/settings";
+import { now } from "@/modules/shared/clock";
+import { commissionFor, remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
+import { maskPhone } from "@/modules/shared/phone";
+import { db, setDbForTests, transaction } from "@/server/db";
+import { decryptField, encryptField } from "@/server/crypto";
 import { advanceSeconds, drainJobs, key, ownerQuery } from "./harness";
 
 // ---- Route calls and signed-up shops (moved from the M1 IDOR suite, ruling R5) ------------------
@@ -306,6 +318,209 @@ export async function submitVendorProduct(
   return ((await response.json()) as { productId: string }).productId;
 }
 
+// ---- Synthetic third-party orders (M3a) ---------------------------------------------------------
+
+export type ThirdPartySellerSeed = {
+  /** Must equal the sum of the line totals. */
+  subtotalRwf: bigint;
+  lines: { quantity: number; unitPriceRwf: bigint; bundleSavingRwf?: bigint }[];
+  commissionBpsOverride?: number;
+  fastPayoutEnabled?: boolean;
+  /** The slice's own delivery leg (Task 7's cancel math). */
+  legDeliveryRwf?: bigint;
+  /**
+   * Task 7: this entry is BeautyBOX's own slice (the active location's FIRST_PARTY seller, 0 bps,
+   * stock at the active location), making a mixed order. At most one entry; it becomes slice 1.
+   */
+  firstParty?: boolean;
+};
+
+// Where a third-party slice stands for each order state. A DELIVERED order is written as
+// dispatched and then confirmed through postDeliveryEarnings, so its earnings are real.
+const SEEDED_SLICE_STATE: Record<OrderState, VendorOrderState> = {
+  AWAITING_PAYMENT: "AWAITING_PAYMENT",
+  PAID: "PAID_PENDING_ACCEPT",
+  PREPARING: "ACCEPTED",
+  ON_HOLD: "ON_HOLD",
+  DISPATCHED: "IN_TRANSIT",
+  DELIVERED: "IN_TRANSIT",
+  CANCELLED: "CANCELLED_BEFORE_PICKUP",
+};
+
+/**
+ * A synthetic order whose every line belongs to a new THIRD_PARTY shop (one shop per entry
+ * of `sellers`), written straight to the database: checkout cannot sell third-party goods
+ * while the marketplace is off (DR-156). Run `seedShop()` first (settings, tariff, origin,
+ * the "makeup" category). Lines and slices are written in one transaction; each slice has an
+ * explicit commission (the shop's override, else the settings default). With `paid` (the
+ * default for every state but AWAITING_PAYMENT and CANCELLED) a SUCCEEDED attempt and a
+ * verified APPLIED receipt for the whole total are written. Stock is vendor-managed: each
+ * line gets its own lot with exactly its quantity, and no allocations.
+ *
+ * Returns ids in the order of `sellers`. Slice numbers follow ascending seller id, as planSlices does.
+ *
+ * `allocations` (Task 7) puts every line's units on its lot, through the real stock primitives:
+ * - "COMMITTED": a COMMITTED allocation per line (committed stock, as after a verified payment).
+ * - "RESERVED": an unpaid order whose PENDING payment attempt holds an ACTIVE reservation of
+ *   every line (reserved stock, as while a payment is being checked). Needs `paid: false`.
+ * Without it (the default) no stock is allocated, as before.
+ */
+export async function seedThirdPartyOrder(opts: {
+  sellers: ThirdPartySellerSeed[];
+  state?: OrderState;
+  paid?: boolean;
+  allocations?: "COMMITTED" | "RESERVED";
+}) {
+  const state = opts.state ?? "PAID";
+  const paid = opts.paid ?? (state !== "AWAITING_PAYMENT" && state !== "CANCELLED");
+  if (opts.sellers.length === 0) throw new Error("seedThirdPartyOrder needs at least one seller");
+  if (opts.allocations === "RESERVED" && paid) throw new Error("A reservation is held only while the payment is unresolved: pass paid: false");
+  const settings = await currentSettings();
+  const tariff = await db().tariff.findUniqueOrThrow({ where: { id: settings.activeTariffId } });
+  const origin = await db().dispatchLocation.findUniqueOrThrow({ where: { id: settings.activeLocationId } });
+
+  // Shops, products and lots first: they are ordinary catalogue rows.
+  const shops: { seed: ThirdPartySellerSeed; seller: Seller; variants: { id: string; sku: string }[]; lineTotals: bigint[]; bps: number }[] = [];
+  if (opts.sellers.filter((s) => s.firstParty).length > 1) throw new Error("A mixed order has at most one first-party slice");
+  for (const seed of opts.sellers) {
+    const lineTotals = seed.lines.map((l) => l.unitPriceRwf * BigInt(l.quantity) - (l.bundleSavingRwf ?? 0n));
+    if (lineTotals.reduce((sum, total) => sum + total, 0n) !== seed.subtotalRwf) throw new Error("subtotalRwf must equal the sum of the line totals");
+    if (seed.firstParty) {
+      const seller = await db().seller.findUniqueOrThrow({ where: { id: origin.sellerId } });
+      const { variants } = await createProduct({
+        sellerId: seller.id, locationId: origin.id, categorySlug: "makeup", slug: `synthetic-own-${randomUUID()}`,
+        title: "Synthetic own product", brand: "Synthetic", description: "Synthetic test product", dataOrigin: "SYNTHETIC_DEMO",
+        variants: seed.lines.map((line) => ({ sku: `OWN-${randomUUID()}`, priceRwf: Number(line.unitPriceRwf), lots: [{ quantity: line.quantity }] })),
+      });
+      shops.push({ seed, seller, variants, lineTotals, bps: 0 });
+      continue;
+    }
+    const vendor = await approvedVendor();
+    const seller = await db().seller.update({
+      where: { id: vendor.sellerId },
+      data: { commissionBpsOverride: seed.commissionBpsOverride ?? null, fastPayoutEnabled: seed.fastPayoutEnabled ?? false },
+    });
+    const { variants } = await createProduct({
+      sellerId: seller.id, locationId: vendor.locationId, categorySlug: "makeup", slug: `synthetic-${randomUUID()}`,
+      title: "Synthetic shop product", brand: "Synthetic", description: "Synthetic test product", dataOrigin: "SYNTHETIC_DEMO", moderationState: "APPROVED",
+      variants: seed.lines.map((line) => ({ sku: `SYN-${randomUUID()}`, priceRwf: Number(line.unitPriceRwf), lots: [{ quantity: line.quantity, isVendorManaged: true }] })),
+    });
+    const bps = seller.commissionBpsOverride ?? settings.defaultCommissionBps;
+    shops.push({ seed, seller, variants, lineTotals, bps });
+  }
+  // BeautyBOX's own slice first, then ascending seller id, as planSlices does.
+  const bySellerId = [...shops].sort((a, b) =>
+    a.seed.firstParty !== b.seed.firstParty ? (a.seed.firstParty ? -1 : 1) : a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0);
+  const productsRwf = shops.reduce((sum, s) => sum + s.seed.subtotalRwf, 0n);
+  const legs = shops.map((s) => s.seed.legDeliveryRwf).filter((leg): leg is bigint => leg !== undefined);
+  const deliveryRwf = legs.length === shops.length
+    ? remainingDeliveryRwf({ activeLegs: legs, extraStopRateRwf: settingRwf(settings.extraStopDeliveryRwf), overridden: false, currentEffectiveRwf: 0n })
+    : 2_000n;
+  const totalRwf = productsRwf + deliveryRwf;
+  const phone = "+250788555111";
+  const destination = { lat: -1.95, lng: 30.09 };
+
+  return transaction(async (tx) => {
+    const at = now();
+    const later = new Date(at.getTime() + 24 * 3_600_000);
+    const guest = await tx.guestSession.create({ data: { tokenHash: randomUUID(), expiresAt: later } });
+    const cart = await tx.cart.create({ data: { guestSessionId: guest.id, state: "CONVERTED", expiresAt: later } });
+    const recipient = { recipientName: "Synthetic Recipient", recipientPhone: phone, recipientEmail: "buyer@example.com", landmark: "Blue gate" };
+    const checkout = await tx.checkout.create({ data: {
+      cartId: cart.id, guestSessionId: guest.id, state: "CONVERTED", ...recipient,
+      destinationLat: destination.lat, destinationLng: destination.lng, destinationConfirmedAt: at, expiresAt: later,
+    } });
+    const quote = await tx.deliveryQuote.create({ data: {
+      checkoutId: checkout.id, checkoutRevision: checkout.revision, basketFingerprint: "synthetic", originLocationId: origin.id, originVersion: origin.version,
+      originLat: origin.lat, originLng: origin.lng, destinationLat: destination.lat, destinationLng: destination.lng, distanceMetres: 5_000,
+      amountRwf: deliveryRwf, tariffId: tariff.id, tariffVersion: tariff.version, routeProvider: "SYNTHETIC", state: "USED", validUntil: later, usedAt: at,
+    } });
+    await tx.checkout.update({ where: { id: checkout.id }, data: { currentQuoteId: quote.id } });
+    const order = await tx.order.create({ data: {
+      reference: newOrderReference(), sellerId: origin.sellerId, checkoutId: checkout.id, guestSessionId: guest.id,
+      state: state === "DELIVERED" ? "DISPATCHED" : state, paymentState: paid ? "PAID" : "PENDING", holdReason: state === "ON_HOLD" ? "MANUAL" : null,
+      snapshotRevision: 1, ...recipient, destinationLat: destination.lat, destinationLng: destination.lng,
+      originLocationId: origin.id, originVersion: origin.version, originLabel: origin.label, originLat: origin.lat, originLng: origin.lng,
+      deliveryQuoteId: quote.id, tariffVersion: tariff.version, distanceMetres: 5_000, productsRwf, deliveryRwf, totalRwf,
+      dataOrigin: "SYNTHETIC_DEMO", paidAt: paid ? at : null,
+      ...(state === "CANCELLED" ? { cancelledAt: at, cancellationReason: "Synthetic cancellation" } : {}),
+    } });
+
+    const sliceIds = new Map<string, string>();
+    for (const [index, shop] of bySellerId.entries()) {
+      await tx.orderLine.createMany({ data: shop.seed.lines.map((line, i) => ({
+        orderId: order.id, snapshotRevision: 1, variantId: shop.variants[i]!.id, sku: shop.variants[i]!.sku, title: "Synthetic shop product", attributes: {},
+        unitPriceRwf: line.unitPriceRwf, quantity: line.quantity, bundleSavingRwf: line.bundleSavingRwf ?? 0n, lineTotalRwf: shop.lineTotals[i]!,
+      })) });
+      const commissionRwf = commissionFor(shop.seed.subtotalRwf, shop.bps);
+      // A first-party slice mirrors its order (DR-156); a delivered order is written as dispatched first.
+      const sliceState = shop.seller.type === "FIRST_PARTY" ? firstPartySliceState({ state: state === "DELIVERED" ? "DISPATCHED" : state }) : SEEDED_SLICE_STATE[state];
+      const slice = await tx.vendorOrder.create({ data: {
+        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: shop.seller.type, sliceIndex: index + 1,
+        reference: vendorOrderReference(order.reference, 1, index + 1), state: sliceState, subtotalRwf: shop.seed.subtotalRwf, lineCount: shop.seed.lines.length,
+        acceptedAt: sliceState === "ACCEPTED" || sliceState === "IN_TRANSIT" ? at : null,
+        commissionBps: shop.bps, commissionRwf, vendorNetRwf: shop.seed.subtotalRwf - commissionRwf, commissionRule: "LR1",
+        legDeliveryRwf: shop.seed.legDeliveryRwf ?? null,
+        ...(state === "CANCELLED" ? { cancelledAt: at, cancellationReason: "Synthetic cancellation" } : {}),
+      } });
+      sliceIds.set(shop.seller.id, slice.id);
+    }
+
+    let receiptId: string | null = null;
+    if (paid) {
+      const attempt = await tx.paymentAttempt.create({ data: {
+        orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+        payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "SUCCEEDED", initiationAcceptedAt: at, resolvedAt: at,
+      } });
+      receiptId = (await tx.paymentReceipt.create({ data: {
+        attemptId: attempt.id, orderId: order.id, providerTransactionId: `synthetic-${randomUUID()}`, verifiedAmountRwf: totalRwf, currency: "RWF",
+        disposition: "APPLIED", evidenceRef: "synthetic", verifiedAt: at,
+      } })).id;
+    }
+
+    if (opts.allocations) {
+      const lines = await tx.orderLine.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" } });
+      const lots = await tx.inventoryLot.findMany({ where: { variantId: { in: lines.map((l) => l.variantId) } } });
+      const lotFor = (variantId: string) => lots.find((l) => l.variantId === variantId)!;
+      if (opts.allocations === "COMMITTED") {
+        for (const line of lines) {
+          const lot = lotFor(line.variantId);
+          await applyLotDelta(tx, lot.id, { onHand: 0, reserved: 0, committed: line.quantity }, {
+            type: "COMMIT", reason: "Synthetic committed stock", actor: SYSTEM_ACTOR, orderId: order.id,
+          });
+          await tx.allocation.create({ data: { orderLineId: line.id, lotId: lot.id, quantity: line.quantity, state: "COMMITTED" } });
+        }
+      } else {
+        const attempt = await tx.paymentAttempt.create({ data: {
+          orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+          payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "PENDING", initiationAcceptedAt: at,
+        } });
+        const reservation = await tx.reservation.create({ data: { checkoutId: checkout.id, orderId: order.id, paymentAttemptId: attempt.id, expiresAt: later } });
+        await reserveTakes(tx, {
+          takes: lines.map((line) => ({ orderLineId: line.id, variantId: line.variantId, lotId: lotFor(line.variantId).id, quantity: line.quantity })),
+          reservationId: reservation.id, orderId: order.id, actor: SYSTEM_ACTOR,
+        });
+      }
+    }
+
+    if (state === "PREPARING") await tx.fulfillment.create({ data: { orderId: order.id } });
+    if (state === "DISPATCHED" || state === "DELIVERED") {
+      await tx.fulfillment.create({ data: { orderId: order.id, state: "COLLECTED", riderReference: "RIDER-SYN", assignedAt: at, collectedAt: at } });
+    }
+    if (state === "DELIVERED") {
+      await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "DELIVERED", deliveredAt: at, deliveredConfirmedAt: at, version: { increment: 1 } } });
+      await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+      await postDeliveryEarnings(tx, order.id, at);
+    }
+    return {
+      orderId: order.id,
+      receiptId,
+      vendorOrderIds: shops.map((s) => sliceIds.get(s.seller.id)!),
+      sellerIds: shops.map((s) => s.seller.id),
+    };
+  });
+}
+
 const ALL_CHECKS = Object.fromEntries(MODERATION_CHECKS.map((check) => [check.id, true]));
 
 /** A staff approval with every moderation check ticked. */
@@ -313,3 +528,65 @@ export async function approveProduct(productId: string) {
   const { version } = await db().product.findUniqueOrThrow({ where: { id: productId } });
   return decideModeration(await staffIdentity("OPERATIONS"), productId, { expectedVersion: version, decision: "APPROVE", checks: ALL_CHECKS }, key(), null);
 }
+
+// ---- Query plans (Task 11) ----------------------------------------------------------------------
+
+export type CapturedQuery = { query: string; params: unknown[] };
+/** What captureSql saw: every statement sent, and what fn threw (undefined when it returned). */
+export type CapturedRun = { queries: CapturedQuery[]; error: unknown };
+
+/**
+ * Runs fn with db() swapped for a one-connection client that records every SQL statement Prisma
+ * sends (raw SQL included), then puts the usual client back. A refused command still records the
+ * reads it made before it refused; its error is returned, so the caller asserts the one it expects.
+ */
+export async function captureSql(fn: () => Promise<unknown>): Promise<CapturedRun> {
+  const original = db();
+  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL!, max: 1 }), log: [{ emit: "event", level: "query" }] });
+  const seen: CapturedQuery[] = [];
+  let error: unknown = undefined;
+  client.$on("query", (event) => seen.push({ query: event.query, params: JSON.parse(event.params) as unknown[] }));
+  setDbForTests(client);
+  try {
+    await fn().catch((e: unknown) => {
+      error = e ?? new Error("captureSql: fn rejected without an error");
+    });
+  } finally {
+    setDbForTests(original);
+    await client.$disconnect();
+  }
+  return { queries: seen, error };
+}
+
+export type PlanSummary = { nodes: { type: string; index?: string; relation?: string }[]; executionMs: number; sharedHit: number; sharedRead: number; text: string };
+type PlanNode = { "Node Type": string; "Index Name"?: string; "Relation Name"?: string; Plans?: PlanNode[] };
+
+/**
+ * EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) of a captured query, as the owner, with its own
+ * parameters. `settings` are SET LOCAL first (inside a transaction that is rolled back).
+ */
+export async function explainPlan({ query, params }: CapturedQuery, settings: string[] = []): Promise<PlanSummary> {
+  const client = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    for (const setting of settings) await client.query(`SET LOCAL ${setting}`);
+    const result = await client.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query}`, params);
+    await client.query("ROLLBACK");
+    const [top] = result.rows[0]!["QUERY PLAN"] as [{ Plan: PlanNode & { "Shared Hit Blocks": number; "Shared Read Blocks": number }; "Execution Time": number }];
+    const nodes: PlanSummary["nodes"] = [];
+    const walk = (node: PlanNode) => {
+      nodes.push({ type: node["Node Type"], index: node["Index Name"], relation: node["Relation Name"] });
+      node.Plans?.forEach(walk);
+    };
+    walk(top.Plan);
+    const text = nodes.map((n) => `${n.type}${n.index ? ` on ${n.index}` : n.relation ? ` on ${n.relation}` : ""}`).join(" > ");
+    return { nodes, executionMs: top["Execution Time"], sharedHit: top.Plan["Shared Hit Blocks"], sharedRead: top.Plan["Shared Read Blocks"], text };
+  } finally {
+    await client.end();
+  }
+}
+
+/** True when the plan reads `indexName` with an index, index-only or bitmap index scan. */
+export const planReadsIndex = (plan: PlanSummary, indexName: string) =>
+  plan.nodes.some((n) => ["Index Scan", "Index Only Scan", "Bitmap Index Scan"].includes(n.type) && n.index === indexName);

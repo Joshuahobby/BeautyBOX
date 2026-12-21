@@ -9,8 +9,11 @@ import { audit, type Actor } from "@/modules/audit/audit";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { lockReservationForAttempt, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
+import { addResidualOrShortfall } from "@/modules/refunds/obligations";
 import { createNotificationIntent } from "@/modules/notifications/intents";
-import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { lockOrderAggregate, lockReceipt, setCommandTimeouts } from "@/modules/shared/locks";
+import { postDeliveryEarnings } from "@/modules/ledger/earnings";
 import { can } from "@/modules/staff/capabilities";
 import { validateRecipient } from "@/modules/checkout/checkout";
 import { resolveOperations } from "@/modules/operations/operations";
@@ -48,15 +51,8 @@ function occurred(iso: string): Date {
   return at;
 }
 
-async function lockOrder(tx: Tx, orderId: string): Promise<Order> {
-  const ref = await tx.order.findUnique({ where: { id: orderId }, select: { checkoutId: true } });
-  if (!ref) throw notFound();
-  // Same lock order as payments (DR-011): checkout -> order -> vendor_orders (-> attempts in cancelOrder).
-  await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
-  await lockVendorOrders(tx, orderId);
-  return tx.order.findUniqueOrThrow({ where: { id: orderId } });
-}
+// Same lock order as payments (DR-011): checkout -> order -> vendor_orders (-> attempts in cancelOrder).
+const lockOrder = lockOrderAggregate;
 
 async function currentAllocations(tx: Tx, order: Order) {
   return tx.allocation.findMany({
@@ -82,7 +78,21 @@ async function assertDispatchable(tx: Tx, order: Order) {
   // Callers check the order state they need; this re-checks money and stock.
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled. It cannot be prepared or handed over.");
   if (order.paymentState !== "PAID" && order.paymentState !== "PARTIALLY_REFUNDED") throw notAllowed("Payment is not verified for this order.");
-  const lines = await tx.orderLine.findMany({ where: { orderId: order.id, snapshotRevision: order.snapshotRevision } });
+  // A shop slice cancelled before pickup released its stock: its lines are not dispatched, so they
+  // do not block the other shops' items (cancelVendorOrder, resolveStockHold).
+  const cancelledSellers = (
+    await tx.vendorOrder.findMany({
+      where: { orderId: order.id, snapshotRevision: order.snapshotRevision, supersededAt: null, state: "CANCELLED_BEFORE_PICKUP" },
+      select: { sellerId: true },
+    })
+  ).map((s) => s.sellerId);
+  const lines = await tx.orderLine.findMany({
+    where: {
+      orderId: order.id,
+      snapshotRevision: order.snapshotRevision,
+      ...(cancelledSellers.length > 0 ? { variant: { product: { sellerId: { notIn: cancelledSellers } } } } : {}),
+    },
+  });
   const allocations = await currentAllocations(tx, order);
   for (const line of lines) {
     const allocated = allocations.filter((a) => a.orderLineId === line.id && a.state === "COMMITTED").reduce((n, a) => n + a.quantity, 0);
@@ -106,6 +116,8 @@ export async function applyOrderCommand(
   const actor: Actor = { type: "STAFF", id: staff.staffId };
 
   await transaction(async (tx) => {
+    // Delivery confirmation locks sellers for the earnings (R18): a stuck lock fails fast.
+    if (command.action === "CONFIRM_DELIVERY") await setCommandTimeouts(tx);
     const claim = await claimIdempotencyKey(tx, { scope: `staff:${staff.staffId}:order-command:${orderId}`, key: idempotencyKey, requestHash: requestHash("orderCommand", command) });
     if (claim.kind === "REPLAY") return;
     const order = await lockOrder(tx, orderId);
@@ -220,11 +232,16 @@ export async function applyOrderCommand(
           throw notAllowed("The goods are back at BeautyBOX after a failed attempt. Assign a rider and record a new handover first.");
         }
         const deliveredAt = occurred(command.occurredAt);
+        // The server clock, never occurredAt: the payout hold runs from this moment.
+        const confirmedAt = now();
         await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "DELIVERED", reason: command.confirmationReference.trim() || null, recordedByStaffId: staff.staffId, occurredAt: deliveredAt } });
-        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: now(), version: { increment: 1 } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: confirmedAt, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+        await syncFirstPartySlices(tx, order.id);
+        // Third-party slices earn their seller net, held from confirmedAt (locks sellers, DR-011).
+        const earnings = await postDeliveryEarnings(tx, order.id, confirmedAt);
         await queueAlerts(tx, order.id, "DELIVERED");
-        after = { state: "DELIVERED" };
+        after = { state: "DELIVERED", ...(earnings ? { sellerEarnings: earnings } : {}) };
         break;
       }
       case "RECORD_FAILED_ATTEMPT": {
@@ -341,6 +358,8 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   if (order.state === "DISPATCHED" || order.state === "DELIVERED") {
     throw notAllowed("This order has already been handed to the rider. Handle it through the returns process.");
   }
+  // DR-011: fulfillments come before payment attempts, receipts and refund cases.
+  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
   // Active reservation of an unresolved attempt: release it (the payment keeps reconciling).
   const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id } });
   for (const attempt of attempts) {
@@ -367,9 +386,12 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
       data: { settlementState: "VOID", version: { increment: 1 } },
     });
   }
-  const applied = await tx.paymentReceipt.findMany({ where: { orderId: order.id, disposition: "APPLIED" } });
+  const applied = await tx.paymentReceipt.findMany({ where: { orderId: order.id, disposition: "APPLIED" }, orderBy: [{ verifiedAt: "asc" }, { id: "asc" }] });
+  const cases: { receiptId: string; caseId: string | null }[] = [];
   for (const receipt of applied) {
-    await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: `Cancelled before dispatch: ${reason}` });
+    // The receipt before its refund case (DR-011).
+    await lockReceipt(tx, receipt.id);
+    cases.push({ receiptId: receipt.id, caseId: await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: `Cancelled before dispatch: ${reason}` }) });
   }
   const unresolved = attempts.some((a) => a.state === "CREATED" || a.state === "PENDING");
   await tx.order.update({
@@ -379,7 +401,18 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.
   await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
-  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
+  // A receipt that already owes specific amounts (a cancelled slice, M3a) follows the obligation
+  // rule, so the rest of the order must be owed too: record only the incremental residual
+  // (FULL_CANCEL), or a platform shortfall when goodwill used the headroom. After the order is
+  // CANCELLED and after the fulfillment row (DR-011: fulfillments before receipts and cases, so the
+  // fulfillment is written first, above), in
+  // this transaction: a residual deferred by an in-flight goodwill refund resumes
+  // only for a cancelled order. A receipt without obligations keeps today's case rule. An order
+  // has at most one APPLIED receipt (a later collection is an OVERPAYMENT), so the key is per order.
+  for (const { receiptId, caseId } of cases) {
+    if (!caseId || (await tx.refundObligation.count({ where: { receiptId } })) === 0) continue;
+    await addResidualOrShortfall(tx, { caseId, orderId: order.id, receiptId, source: "FULL_CANCEL", dedupeKey: `full-cancel:${order.id}` });
+  }
   await resolveOperations(tx, { orderId: order.id, type: "CANCELLATION_REQUEST" }, "SUCCEEDED", unresolved ? "Your order is cancelled. We are still checking the payment and will help with any refund needed." : applied.length > 0 ? "Your order is cancelled. A refund of your payment is being arranged." : "Your order is cancelled.");
   return { state: "CANCELLED", refundCases: applied.length, paymentStillReconciling: unresolved };
 }

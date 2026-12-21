@@ -18,6 +18,7 @@ import { handleVendorPushSend } from "@/modules/vendors/push";
 import { handleRefundCheck, handleRefundSubmit } from "@/modules/refunds/refunds";
 import { handleMediaPublicSync, handleMediaPublicSyncBatch, mediaPageBudgetMs } from "@/modules/media/publication";
 import { handleKycPurge } from "@/modules/vendors/kyc-purge";
+import { handleVendorPayoutExecute } from "@/modules/payouts/payouts";
 import { logEvent } from "@/server/log";
 
 // Bounded worker: claims a batch of due jobs, runs each handler outside any lock, and
@@ -41,6 +42,7 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   MEDIA_PUBLIC_SYNC: handleMediaPublicSync,
   MEDIA_PUBLIC_SYNC_BATCH: handleMediaPublicSyncBatch,
   KYC_PURGE: handleKycPurge,
+  VENDOR_PAYOUT_EXECUTE: handleVendorPayoutExecute,
 };
 for (const type of DEFERRED_JOB_TYPES) HANDLERS[type] = deferredHandler();
 

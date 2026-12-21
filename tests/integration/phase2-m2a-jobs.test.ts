@@ -32,7 +32,7 @@ async function row(intent: string) {
 
 describe("deferring job handlers", () => {
   it("a deferred job survives 60 claims", async () => {
-    const intent = await enqueue("VENDOR_PAYOUT_EXECUTE");
+    const intent = await enqueue("VENDOR_PAYOUT_BATCH");
     for (let i = 0; i < 60; i++) {
       advanceSeconds(21_601);
       await runDueJobs({ batchSize: 1, maxRuntimeMs: 5_000 });
@@ -91,7 +91,7 @@ describe("deferring job handlers", () => {
   });
 
   describe("activation of a deferred type", () => {
-    const TYPE = "VENDOR_PAYOUT_EXECUTE" as const;
+    const TYPE = "VENDOR_PAYOUT_BATCH" as const;
     const original = [...DEFERRED_JOB_TYPES];
     afterEach(() => {
       restoreDeferredSetForTests(original);
@@ -174,7 +174,7 @@ describe("deferring job handlers", () => {
 
     async function backlog(count: number) {
       const intents: string[] = [];
-      for (let i = 0; i < count; i++) intents.push(await enqueue("VENDOR_PAYOUT_EXECUTE"));
+      for (let i = 0; i < count; i++) intents.push(await enqueue("VENDOR_PAYOUT_BATCH"));
       advanceSeconds(60);
       const payment = key();
       // Due later than every deferred row, so due-time order alone would leave it out of the batch.
@@ -191,14 +191,14 @@ describe("deferring job handlers", () => {
       expect(await row(payment)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
       // The deferred share of one run is bounded; the rest wait for the next run.
       expect(result.claimed).toBe(1 + deferredClaimLimit(10));
-      expect(await db().outboxJob.count({ where: { type: "VENDOR_PAYOUT_EXECUTE", state: "READY" } })).toBe(15 - deferredClaimLimit(10));
+      expect(await db().outboxJob.count({ where: { type: "VENDOR_PAYOUT_BATCH", state: "READY" } })).toBe(15 - deferredClaimLimit(10));
     });
 
     it("a direct claim puts live jobs first and keeps the deferred share bounded", async () => {
       const { payment } = await backlog(15);
       const jobs = await claimDueJobs({ batchSize: 10, leaseSeconds: 60, owner: "worker-a" });
       expect(jobs[0]).toMatchObject({ type: "PAYMENT_CHECK", uniqueIntentKey: payment });
-      expect(jobs.filter((job) => job.type === "VENDOR_PAYOUT_EXECUTE")).toHaveLength(deferredClaimLimit(10));
+      expect(jobs.filter((job) => job.type === "VENDOR_PAYOUT_BATCH")).toHaveLength(deferredClaimLimit(10));
     });
 
     it("deferred rows still fill the run when no live job is due, up to their share", async () => {
@@ -214,7 +214,7 @@ describe("deferring job handlers", () => {
       const { intents, payment } = await backlog(3);
       const target = await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: intents[2]! } });
       const [only] = await claimDueJobs({ batchSize: 1, leaseSeconds: 60, owner: "worker-a", onlyJobId: target.id });
-      expect(only).toMatchObject({ id: target.id, type: "VENDOR_PAYOUT_EXECUTE" });
+      expect(only).toMatchObject({ id: target.id, type: "VENDOR_PAYOUT_BATCH" });
       const live = await db().outboxJob.findUniqueOrThrow({ where: { uniqueIntentKey: payment } });
       let ran = 0;
       registerJobHandler("PAYMENT_CHECK", async () => (ran++, { kind: "DONE" }));

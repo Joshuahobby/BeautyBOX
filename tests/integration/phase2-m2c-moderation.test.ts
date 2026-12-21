@@ -169,7 +169,7 @@ describe("staff moderation decisions", () => {
     await approve(productId);
     const version = (await productRow(productId)).version;
     const note = "Paused while we check a customer report.";
-    expect((await decide(productId, { expectedVersion: version, decision: "SUSPEND", checks: {}, note })).status).toBe(200);
+    expect((await decide(productId, { expectedVersion: version, decision: "SUSPEND", checks: {}, note, fdaConcern: false })).status).toBe(200);
     expect(await productRow(productId)).toMatchObject({ moderationState: "SUSPENDED", publishState: "DRAFT", moderationNote: note });
     expect(await db().vendorNotification.count({ where: { sellerId: seller.sellerId, eventType: "VENDOR_PRODUCT_SUSPENDED" } })).toBe(1);
     const edit = await vendorPatch(seller, productId, { expectedVersion: version + 1, title: "Renamed" });
@@ -207,7 +207,7 @@ describe("staff moderation decisions", () => {
     const firstParty = (await db().variant.findUniqueOrThrow({ where: { id: shop.cleanser.id } })).productId;
     for (const productId of [firstParty, randomUUID(), "not-a-uuid"]) {
       expect((await call(itemRoute.GET, "GET", `/staff/moderation/${productId}`, { as: "ADMIN", params: { productId } })).status).toBe(404);
-      expect((await decide(productId, { expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "x" }, "ADMIN")).status).toBe(404);
+      expect((await decide(productId, { expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "x", fdaConcern: false }, "ADMIN")).status).toBe(404);
     }
   });
 

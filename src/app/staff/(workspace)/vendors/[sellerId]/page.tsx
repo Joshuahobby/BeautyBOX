@@ -69,6 +69,13 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <p>{detail.pauseReason}</p>
         </Notice>
       ) : null}
+      {detail.negativeBalanceSince ? (
+        <Notice tone="warning" title="Shop owes BeautyBOX money">
+          <p>
+            Balance has been below zero since {formatKigaliDateTime(detail.negativeBalanceSince)}. Faster payout is removed when money is owed for more than 14 days.
+          </p>
+        </Notice>
+      ) : null}
 
       <section className={styles.panel} aria-labelledby="vendor-summary">
         <h2 id="vendor-summary">Shop</h2>
@@ -88,9 +95,26 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           </div>
           <div><dt>Application sent</dt><dd>{detail.lastSubmittedAt ? formatKigaliDateTime(detail.lastSubmittedAt) : "Not sent yet"}</dd></div>
           <div><dt>Commission</dt><dd>{detail.commissionBpsOverride === null ? "Standard rate" : `${percentFromBasisPoints(detail.commissionBpsOverride)} for this shop`}</dd></div>
-          <div><dt>New products</dt><dd>{detail.trustedAutoPublish ? "Go live without a review" : "Reviewed by BeautyBOX first"}</dd></div>
+          <div><dt>Products approved without review</dt><dd>{detail.trustedAutoPublish ? "On" : "Off"}</dd></div>
+          <div><dt>Faster payout (48 hours after delivery)</dt><dd>{detail.fastPayoutEnabled ? "On" : "Off"}</dd></div>
         </dl>
         {detail.bio ? <p>{detail.bio}</p> : null}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="vendor-trusted-guide">
+        <div className={styles.docHead}>
+          <h2 id="vendor-trusted-guide">Trusted guide</h2>
+          <span className={detail.trustedGuide.meetsGuide ? styles.badgeOk : styles.badge}>
+            {detail.trustedGuide.meetsGuide ? "Meets guide" : "Below guide"}
+          </span>
+        </div>
+        <p>Trusted guide: 60 days selling, 20 delivered orders, under 5% returned, no product paused in the last 30 days</p>
+        <dl className={styles.facts}>
+          <div><dt>Days selling</dt><dd>{detail.trustedGuide.daysSelling}</dd></div>
+          <div><dt>Delivered orders</dt><dd>{detail.trustedGuide.deliveredOrders}</dd></div>
+          <div><dt>Returned</dt><dd>{detail.trustedGuide.returnedPercent}%</dd></div>
+          <div><dt>Product paused in the last 30 days</dt><dd>{detail.trustedGuide.pausedInLast30Days ? "Yes" : "No"}</dd></div>
+        </dl>
       </section>
 
       <section className={styles.panel} aria-labelledby="vendor-names">
@@ -187,6 +211,8 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
               version={detail.version}
               commissionBpsOverride={detail.commissionBpsOverride}
               trustedAutoPublish={detail.trustedAutoPublish}
+              fastPayoutEnabled={detail.fastPayoutEnabled}
+              trustedGuide={detail.trustedGuide}
             />
           ) : null}
           {canResetMfa ? (

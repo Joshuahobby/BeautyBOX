@@ -3,7 +3,7 @@ import addFormats from "ajv-formats";
 import { describe, expect, it } from "vitest";
 import contract from "../../docs/api/API-Contract-v1.2.openapi.json";
 import {
-  staffVendorCommercialInput, staffVendorDecisionInput, staffVendorKycQuery, staffVendorMfaResetInput, staffVendorQuery,
+  staffModerationDecisionInput, staffVendorCommercialInput, staffVendorDecisionInput, staffVendorKycQuery, staffVendorMfaResetInput, staffVendorQuery,
 } from "@/server/http/staff-schemas";
 import { hasSensitiveIdentifier } from "@/modules/shared/sensitive-text";
 
@@ -27,11 +27,22 @@ describe("staff vendor request schemas", () => {
     expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: 800 }).success).toBe(true);
     expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: null }).success).toBe(true);
     expect(staffVendorCommercialInput.safeParse({ ...base, trustedAutoPublish: false }).success).toBe(true);
-    expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: 0, trustedAutoPublish: true }).success).toBe(true);
+    expect(staffVendorCommercialInput.safeParse({ ...base, fastPayoutEnabled: true }).success).toBe(true);
+    expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride: 0, trustedAutoPublish: true, fastPayoutEnabled: false }).success).toBe(true);
     for (const commissionBpsOverride of [-1, 5001, 12.5]) {
       expect(staffVendorCommercialInput.safeParse({ ...base, commissionBpsOverride }).success, String(commissionBpsOverride)).toBe(false);
     }
     expect(staffVendorCommercialInput.safeParse({ ...base, trustedAutoPublish: true, extra: 1 }).success).toBe(false);
+
+    // Moderation decision requires fdaConcern on SUSPEND, refuses it on APPROVE/REJECT, and rejects unknown fields.
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "FDA check", fdaConcern: true }).success).toBe(true);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "Other check", fdaConcern: false }).success).toBe(true);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "Missing flag" }).success).toBe(false);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "APPROVE", checks: {} }).success).toBe(true);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "REJECT", checks: {}, note: "Fix label" }).success).toBe(true);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "APPROVE", checks: {}, fdaConcern: true }).success).toBe(false);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "REJECT", checks: {}, note: "Fix label", fdaConcern: false }).success).toBe(false);
+    expect(staffModerationDecisionInput.safeParse({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "x", fdaConcern: true, extra: 1 }).success).toBe(false);
   });
 
   it("validates the reset body, the queue query and the document query", () => {
@@ -57,14 +68,26 @@ describe("published contract for the commercial update", () => {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   addFormats(ajv);
   const valid = ajv.compile({ $ref: "#/components/schemas/StaffVendorCommercialInput", components: contract.components });
+  const validModeration = ajv.compile({ $ref: "#/components/schemas/StaffModerationDecisionInput", components: contract.components });
 
   it("requires at least one commercial field, like the runtime schema", () => {
     const base = { expectedVersion: 1, reason: "Founding partner." };
     expect(valid(base)).toBe(false);
     expect(valid({ ...base, commissionBpsOverride: null })).toBe(true);
     expect(valid({ ...base, trustedAutoPublish: false })).toBe(true);
-    expect(valid({ ...base, commissionBpsOverride: 800, trustedAutoPublish: true })).toBe(true);
+    expect(valid({ ...base, fastPayoutEnabled: true })).toBe(true);
+    expect(valid({ ...base, commissionBpsOverride: 800, trustedAutoPublish: true, fastPayoutEnabled: true })).toBe(true);
     expect(valid({ ...base, commissionBpsOverride: 5001 })).toBe(false);
+  });
+
+  it("requires fdaConcern on moderation SUSPEND and refuses it on APPROVE and REJECT", () => {
+    expect(validModeration({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "Check", fdaConcern: true })).toBe(true);
+    expect(validModeration({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "Check", fdaConcern: false })).toBe(true);
+    expect(validModeration({ expectedVersion: 1, decision: "SUSPEND", checks: {}, note: "Missing" })).toBe(false);
+    expect(validModeration({ expectedVersion: 1, decision: "APPROVE", checks: {} })).toBe(true);
+    expect(validModeration({ expectedVersion: 1, decision: "REJECT", checks: {}, note: "Fix" })).toBe(true);
+    expect(validModeration({ expectedVersion: 1, decision: "APPROVE", checks: {}, fdaConcern: false })).toBe(false);
+    expect(validModeration({ expectedVersion: 1, decision: "REJECT", checks: {}, note: "Fix", fdaConcern: true })).toBe(false);
   });
 });
 

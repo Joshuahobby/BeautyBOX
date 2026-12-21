@@ -284,6 +284,8 @@ enum RefundCaseSource {
   CANCELLATION
   STOCK_HOLD
   PAYMENT_REVIEW
+  PARTIAL_CANCEL
+  RETURN
 
   @@schema("commerce")
 }
@@ -367,6 +369,70 @@ enum JobType {
   MEDIA_PUBLIC_SYNC_BATCH
   VENDOR_ORDER_SLA_CHECK
   VENDOR_PAYOUT_EXECUTE
+  ORDER_CHOICE_DEADLINE // DR-158: deferred until M3b
+  VENDOR_PAYOUT_BATCH // DR-158: deferred until M3b
+
+  @@schema("commerce")
+}
+
+/// What a refund obligation pays for (M3a).
+enum RefundObligationSource {
+  PARTIAL_CANCEL
+  FULL_CANCEL
+  RETURN
+  OVERPAYMENT
+  MISMATCH
+  GOODWILL
+  SHORTFALL_PLATFORM // BeautyBOX funds what the receipt can no longer cover
+
+  @@schema("commerce")
+}
+
+enum ReturnReason {
+  CHANGE_OF_MIND
+  FAULTY
+  DAMAGED
+  WRONG_ITEM
+  EXPIRED
+
+  @@schema("commerce")
+}
+
+enum ReturnDisposition {
+  RESTOCK
+  RETURN_TO_SELLER
+  WRITE_OFF
+
+  @@schema("commerce")
+}
+
+/// Seller ledger entry types: credits are positive, debits negative.
+enum LedgerEntryType {
+  EARNING
+  RETURN_CLAWBACK
+  RETURN_COLLECTION_FEE
+  RETURN_DELIVERY_REFUND
+  PAYOUT_DEBIT
+  PAYOUT_REVERSAL
+  MANUAL_ADJUSTMENT
+
+  @@schema("commerce")
+}
+
+enum PayoutState {
+  DRAFT
+  PROCESSING
+  PAID
+  NEEDS_REVIEW
+  FAILED
+  CANCELLED
+
+  @@schema("commerce")
+}
+
+enum PayoutAdapter {
+  MANUAL_FINANCE
+  PAWAPAY_PAYOUT
 
   @@schema("commerce")
 }
@@ -484,6 +550,10 @@ model Seller {
   isPaused                      Boolean           @default(false) @map("is_paused")
   pauseReason                   String?           @map("pause_reason")
   trustedAutoPublish            Boolean           @default(false) @map("trusted_auto_publish")
+  /// DR-171 "Faster payout": the 48-hour hold, granted by an ADMIN.
+  fastPayoutEnabled             Boolean           @default(false) @map("fast_payout_enabled")
+  /// Set while the seller's ledger balance is below 0; cleared when it is back to 0 or more.
+  negativeBalanceSince          DateTime?         @map("negative_balance_since") @db.Timestamptz(3)
   commissionBpsOverride         Int?              @map("commission_bps_override")
   payoutHoldActive              Boolean           @default(false) @map("payout_hold_active")
   payoutMethod                  String?           @map("payout_method")
@@ -521,6 +591,8 @@ model Seller {
   vendorNotifications VendorNotification[]
   pushEnrollments     VendorPushEnrollment[]
   vendorOrders        VendorOrder[]
+  ledgerEntries       VendorLedgerEntry[]
+  payouts             VendorPayout[]
   mediaUploads        MediaUpload[]
   reviewedByStaff     StaffMember?           @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
@@ -1183,6 +1255,8 @@ model Order {
   distanceMetres       Int?              @map("distance_metres")
   productsRwf          BigInt            @map("products_rwf")
   deliveryRwf          BigInt            @map("delivery_rwf")
+  /// Delivery still owed after slice cancellations; filled from deliveryRwf on insert (M3a).
+  effectiveDeliveryRwf BigInt?           @map("effective_delivery_rwf")
   totalRwf             BigInt            @map("total_rwf")
   currency             String            @default("RWF")
   dataOrigin           DataOrigin        @map("data_origin")
@@ -1196,23 +1270,25 @@ model Order {
   createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller           Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  primarySeller    Seller?            @relation("PrimarySeller", fields: [primarySellerId], references: [id], onDelete: Restrict)
-  checkout         Checkout           @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
-  guestSession     GuestSession       @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
-  lines            OrderLine[]
-  attempts         PaymentAttempt[]
-  receipts         PaymentReceipt[]
-  reservations     Reservation[]
-  refundCases      RefundCase[]
-  fulfillment      Fulfillment?
-  deliveryAttempts DeliveryAttempt[]
-  links            PrivateOrderLink[]
-  orderSessions    OrderSession[]
-  operations       Operation[]
-  notifications    Notification[]
-  pushEnrollments  PushEnrollment[]
+  seller            Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  primarySeller     Seller?            @relation("PrimarySeller", fields: [primarySellerId], references: [id], onDelete: Restrict)
+  checkout          Checkout           @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  guestSession      GuestSession       @relation(fields: [guestSessionId], references: [id], onDelete: Restrict)
+  lines             OrderLine[]
+  attempts          PaymentAttempt[]
+  receipts          PaymentReceipt[]
+  reservations      Reservation[]
+  refundCases       RefundCase[]
+  fulfillment       Fulfillment?
+  deliveryAttempts  DeliveryAttempt[]
+  links             PrivateOrderLink[]
+  orderSessions     OrderSession[]
+  operations        Operation[]
+  notifications     Notification[]
+  pushEnrollments   PushEnrollment[]
   vendorOrders      VendorOrder[]
+  refundObligations RefundObligation[]
+  returnRecords     ReturnRecord[]
 
   @@index([primarySellerId])
   @@index([state, createdAt])
@@ -1237,25 +1313,40 @@ enum VendorOrderState {
 
 /// One seller's slice of one order revision. First-party slices mirror the order state.
 model VendorOrder {
-  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orderId          String           @map("order_id") @db.Uuid
-  snapshotRevision Int              @map("snapshot_revision")
-  sellerId         String           @map("seller_id") @db.Uuid
-  sellerType       SellerType       @map("seller_type")
-  sliceIndex       Int              @map("slice_index")
-  reference        String           @unique
-  state            VendorOrderState @default(AWAITING_PAYMENT)
-  subtotalRwf      BigInt           @map("subtotal_rwf")
-  lineCount        Int              @map("line_count")
-  slaDeadlineAt    DateTime?        @map("sla_deadline_at") @db.Timestamptz(3)
-  acceptedAt       DateTime?        @map("accepted_at") @db.Timestamptz(3)
-  supersededAt     DateTime?        @map("superseded_at") @db.Timestamptz(3)
-  version          Int              @default(1)
-  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                      String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId                 String           @map("order_id") @db.Uuid
+  snapshotRevision        Int              @map("snapshot_revision")
+  sellerId                String           @map("seller_id") @db.Uuid
+  sellerType              SellerType       @map("seller_type")
+  sliceIndex              Int              @map("slice_index")
+  reference               String           @unique
+  state                   VendorOrderState @default(AWAITING_PAYMENT)
+  subtotalRwf             BigInt           @map("subtotal_rwf")
+  lineCount               Int              @map("line_count")
+  slaDeadlineAt           DateTime?        @map("sla_deadline_at") @db.Timestamptz(3)
+  acceptedAt              DateTime?        @map("accepted_at") @db.Timestamptz(3)
+  supersededAt            DateTime?        @map("superseded_at") @db.Timestamptz(3)
+  /// Commission snapshot (M3a). A trigger fills all four when an insert omits them:
+  /// (subtotalRwf * commissionBps + 5000) / 10000, rule "LR1".
+  commissionBps           Int?             @map("commission_bps")
+  commissionRwf           BigInt?          @map("commission_rwf")
+  vendorNetRwf            BigInt?          @map("vendor_net_rwf")
+  commissionRule          String?          @map("commission_rule")
+  legDeliveryRwf          BigInt?          @map("leg_delivery_rwf")
+  /// Server clock at delivery confirmation; the payout hold runs from it, never from occurredAt.
+  deliveredConfirmedAt    DateTime?        @map("delivered_confirmed_at") @db.Timestamptz(3)
+  payoutHoldHoursSnapshot Int?             @map("payout_hold_hours_snapshot")
+  cancelledAt             DateTime?        @map("cancelled_at") @db.Timestamptz(3)
+  cancellationReason      String?          @map("cancellation_reason")
+  version                 Int              @default(1)
+  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  order  Order  @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  order             Order               @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  seller            Seller              @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  refundObligations RefundObligation[]
+  returnLines       ReturnLine[]
+  ledgerEntries     VendorLedgerEntry[]
 
   @@unique([orderId, snapshotRevision, sellerId])
   @@unique([orderId, snapshotRevision, sliceIndex])
@@ -1263,6 +1354,7 @@ model VendorOrder {
   @@map("vendor_orders")
   @@schema("commerce")
 }
+
 /// Immutable price/product snapshot. A new payment intent after a verified failure
 /// writes a new snapshot revision; earlier revisions stay as history.
 model OrderLine {
@@ -1283,6 +1375,7 @@ model OrderLine {
   variant          Variant           @relation(fields: [variantId], references: [id], onDelete: Restrict)
   allocations      Allocation[]
   reservationLines ReservationLine[]
+  returnLines      ReturnLine[]
 
   @@unique([orderId, snapshotRevision, variantId])
   @@map("order_lines")
@@ -1393,9 +1486,11 @@ model PaymentReceipt {
   verifiedAt            DateTime           @map("verified_at") @db.Timestamptz(3)
   createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  attempt PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
-  order   Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  refunds Refund[]
+  attempt           PaymentAttempt     @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  order             Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refunds           Refund[]
+  refundObligations RefundObligation[]
+  returnRecords     ReturnRecord[]
 
   @@index([orderId])
   @@map("payment_receipts")
@@ -1413,9 +1508,11 @@ model RefundCase {
   createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   closedAt           DateTime?        @map("closed_at") @db.Timestamptz(3)
 
-  order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  refunds Refund[]
+  order       Order              @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refunds     Refund[]
+  obligations RefundObligation[]
 
+  // Partial unique index refund_cases_one_open_per_receipt (receipt_id) WHERE state = 'OPEN' lives in SQL.
   @@index([state, createdAt])
   @@map("refund_cases")
   @@schema("commerce")
@@ -1444,11 +1541,176 @@ model Refund {
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  refundCase RefundCase     @relation(fields: [caseId], references: [id], onDelete: Restrict)
-  receipt    PaymentReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  refundCase  RefundCase         @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  receipt     PaymentReceipt     @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  allocations RefundAllocation[]
 
   @@index([receiptId, state])
   @@map("refunds")
+  @@schema("commerce")
+}
+
+// ---------------------------------------------------------------- M3a financial core
+// Append-only tables (forbid_mutation): refund_obligations, return_records, return_lines,
+// vendor_ledger_entries; refund_allocations except verifiedAmountRwf and releasedAt, each set
+// once. Tenant guards, CHECKs and the partial unique index on vendor_payouts live in
+// 20261221000000_phase2_m3a_financial_core/migration.sql.
+
+/// What a refund case owes the shopper, and for what (append-only).
+model RefundObligation {
+  id                String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  caseId            String                 @map("case_id") @db.Uuid
+  orderId           String                 @map("order_id") @db.Uuid
+  receiptId         String                 @map("receipt_id") @db.Uuid
+  vendorOrderId     String?                @map("vendor_order_id") @db.Uuid
+  returnRecordId    String?                @map("return_record_id") @db.Uuid
+  source            RefundObligationSource
+  amountRwf         BigInt                 @map("amount_rwf")
+  vendorClawbackRwf BigInt                 @default(0) @map("vendor_clawback_rwf")
+  platformFundedRwf BigInt                 @default(0) @map("platform_funded_rwf")
+  dedupeKey         String                 @unique @map("dedupe_key")
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  refundCase   RefundCase         @relation(fields: [caseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  order        Order              @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receipt      PaymentReceipt     @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorOrder  VendorOrder?       @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  returnRecord ReturnRecord?      @relation(fields: [returnRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allocations  RefundAllocation[]
+
+  @@index([caseId, id])
+  @@index([receiptId, id])
+  @@map("refund_obligations")
+  @@schema("commerce")
+}
+
+/// How much of a refund pays which obligation.
+model RefundAllocation {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  refundId          String    @map("refund_id") @db.Uuid
+  obligationId      String    @map("obligation_id") @db.Uuid
+  intendedAmountRwf BigInt    @map("intended_amount_rwf")
+  /// Set once, 0..intended, when the provider confirms the refund.
+  verifiedAmountRwf BigInt?   @map("verified_amount_rwf")
+  /// Set once when the refund fails without review or is rejected.
+  releasedAt        DateTime? @map("released_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  refund     Refund           @relation(fields: [refundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  obligation RefundObligation @relation(fields: [obligationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([refundId, obligationId])
+  @@index([obligationId, refundId])
+  @@map("refund_allocations")
+  @@schema("commerce")
+}
+
+/// One staff-recorded customer return (append-only).
+model ReturnRecord {
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId             String            @map("order_id") @db.Uuid
+  receiptId           String            @map("receipt_id") @db.Uuid
+  reason              ReturnReason
+  sealedAttested      Boolean           @map("sealed_attested")
+  disposition         ReturnDisposition
+  collectionFeeRwf    BigInt            @map("collection_fee_rwf")
+  deliveryRefundRwf   BigInt            @default(0) @map("delivery_refund_rwf")
+  refundRwf           BigInt            @map("refund_rwf")
+  outsideWindowReason String?           @map("outside_window_reason")
+  recordedByStaffId   String            @map("recorded_by_staff_id") @db.Uuid
+  idempotencyKey      String            @unique @map("idempotency_key")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order             Order               @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receipt           PaymentReceipt      @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines             ReturnLine[]
+  refundObligations RefundObligation[]
+  ledgerEntries     VendorLedgerEntry[]
+
+  @@index([orderId])
+  @@map("return_records")
+  @@schema("commerce")
+}
+
+/// The units of one order line taken back by one return: units firstUnit..lastUnit.
+model ReturnLine {
+  id             String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  returnRecordId String @map("return_record_id") @db.Uuid
+  orderLineId    String @map("order_line_id") @db.Uuid
+  vendorOrderId  String @map("vendor_order_id") @db.Uuid
+  quantity       Int
+  firstUnit      Int    @map("first_unit")
+  lastUnit       Int    @map("last_unit")
+  netRwf         BigInt @map("net_rwf")
+  commissionRwf  BigInt @map("commission_rwf")
+
+  returnRecord ReturnRecord @relation(fields: [returnRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orderLine    OrderLine    @relation(fields: [orderLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorOrder  VendorOrder  @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([orderLineId, returnRecordId])
+  @@index([returnRecordId])
+  @@index([vendorOrderId])
+  @@map("return_lines")
+  @@schema("commerce")
+}
+
+/// A third-party seller's money, append-only. Credits > 0, debits < 0.
+model VendorLedgerEntry {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId         String          @map("seller_id") @db.Uuid
+  type             LedgerEntryType
+  amountRwf        BigInt          @map("amount_rwf")
+  availableAt      DateTime        @map("available_at") @db.Timestamptz(3)
+  vendorOrderId    String?         @map("vendor_order_id") @db.Uuid
+  returnRecordId   String?         @map("return_record_id") @db.Uuid
+  vendorPayoutId   String?         @map("vendor_payout_id") @db.Uuid
+  dedupeKey        String          @unique @map("dedupe_key")
+  note             String?
+  createdByStaffId String?         @map("created_by_staff_id") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  seller       Seller        @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorOrder  VendorOrder?  @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  returnRecord ReturnRecord? @relation(fields: [returnRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorPayout VendorPayout? @relation(fields: [vendorPayoutId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([sellerId, availableAt, id])
+  @@index([vendorOrderId, type])
+  @@index([vendorPayoutId])
+  @@index([returnRecordId])
+  @@map("vendor_ledger_entries")
+  @@schema("commerce")
+}
+
+/// One Finance payout to a third-party seller. At most one DRAFT, PROCESSING or NEEDS_REVIEW
+/// payout per seller (partial unique index vendor_payouts_one_outstanding_per_seller).
+model VendorPayout {
+  id                           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId                     String        @map("seller_id") @db.Uuid
+  state                        PayoutState   @default(DRAFT)
+  adapter                      PayoutAdapter @default(MANUAL_FINANCE)
+  amountRwf                    BigInt        @map("amount_rwf")
+  destinationVersion           Int           @map("destination_version")
+  destinationMasked            String        @map("destination_masked")
+  destinationSnapshotEncrypted String        @map("destination_snapshot_encrypted")
+  createdByStaffId             String        @map("created_by_staff_id") @db.Uuid
+  approvedByStaffId            String?       @map("approved_by_staff_id") @db.Uuid
+  soloApprovalNote             String?       @map("solo_approval_note")
+  approvedAt                   DateTime?     @map("approved_at") @db.Timestamptz(3)
+  providerReference            String?       @map("provider_reference")
+  failureNote                  String?       @map("failure_note")
+  resolvedAt                   DateTime?     @map("resolved_at") @db.Timestamptz(3)
+  version                      Int           @default(1)
+  createdAt                    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  seller        Seller              @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  ledgerEntries VendorLedgerEntry[]
+
+  @@index([state, createdAt, id])
+  @@index([sellerId, createdAt])
+  @@map("vendor_payouts")
   @@schema("commerce")
 }
 

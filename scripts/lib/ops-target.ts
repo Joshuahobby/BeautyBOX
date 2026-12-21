@@ -162,6 +162,104 @@ export function parseOpsArgs<const T extends ParseArgsOptionsConfig>({
   }
 }
 
+export function hasNonTransactionalSql(sql: string): boolean {
+  let out = "";
+  let i = 0;
+  const len = sql.length;
+  const isIdentChar = (ch: string | undefined) =>
+    ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+
+  while (i < len) {
+    const ch = sql[i]!;
+    const next = sql[i + 1];
+
+    // Single-line comment: -- ... \n (or EOF)
+    if (ch === "-" && next === "-") {
+      i += 2;
+      while (i < len && sql[i] !== "\n") i += 1;
+      out += " ";
+      continue;
+    }
+
+    // Nested block comment: /* ... */
+    if (ch === "/" && next === "*") {
+      let depth = 1;
+      i += 2;
+      while (i < len && depth > 0) {
+        if (sql[i] === "/" && sql[i + 1] === "*") {
+          depth += 1;
+          i += 2;
+        } else if (sql[i] === "*" && sql[i + 1] === "/") {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      out += " ";
+      continue;
+    }
+
+    // Escape string literal: E'...' / e'...'
+    if ((ch === "E" || ch === "e") && next === "'" && !isIdentChar(sql[i - 1])) {
+      i += 2;
+      while (i < len) {
+        const cur = sql[i]!;
+        if (cur === "\\") {
+          i += 2;
+        } else if (cur === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2;
+          } else {
+            i += 1;
+            break;
+          }
+        } else {
+          i += 1;
+        }
+      }
+      out += " ";
+      continue;
+    }
+
+    // Single-quoted string literal: '...'
+    if (ch === "'") {
+      i += 1;
+      while (i < len) {
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2;
+          } else {
+            i += 1;
+            break;
+          }
+        } else {
+          i += 1;
+        }
+      }
+      out += " ";
+      continue;
+    }
+
+    // Dollar-quoted literal: $tag$...$tag$ or $$...$$
+    if (ch === "$" && !isIdentChar(sql[i - 1])) {
+      const match = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (match) {
+        const tag = match[0];
+        const end = sql.indexOf(tag, i + tag.length);
+        i = end === -1 ? len : end + tag.length;
+        out += " ";
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return /\bCONCURRENTLY\b|\bVACUUM\b/i.test(out);
+}
+
 export function opsFailure(error: unknown): string {
   if (error instanceof OpsError) return error.message;
   const code =

@@ -38,6 +38,23 @@ const REVIEWABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED", "REJECTED"] as const;
 const USABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED"] as const;
 /** Every reviewed page is served as a PNG, whatever the vendor uploaded. */
 const PAGE_MIME_TYPE = "image/png";
+const DAY_MS = 86_400_000;
+
+/** Advisory thresholds for the two Trusted settings (DR-171). The administrator still decides. */
+export const TRUSTED_GUIDE = {
+  days: 60,
+  deliveredOrders: 20,
+  maxReturnedPercent: 5,
+  pauseWindowDays: 30,
+} as const;
+
+export type TrustedGuide = {
+  daysSelling: number;
+  deliveredOrders: number;
+  returnedPercent: number;
+  pausedInLast30Days: boolean;
+  meetsGuide: boolean;
+};
 
 export type StaffVendorQuery = { status?: SellerStatus; q?: string; cursor?: string | null; limit?: number };
 
@@ -158,23 +175,84 @@ async function findThirdParty(sellerId: string): Promise<Seller> {
   return seller;
 }
 
+async function trustedGuideFor(seller: Seller): Promise<TrustedGuide> {
+  const at = now();
+  const pauseCutoff = new Date(at.getTime() - TRUSTED_GUIDE.pauseWindowDays * DAY_MS);
+
+  let daysSelling = 0;
+  if (seller.status === "APPROVED" || seller.status === "SUSPENDED" || seller.status === "CLOSED") {
+    const firstApproved = await db().auditEvent.findFirst({
+      where: { entityType: "seller", entityId: seller.id, action: "VENDOR_APPROVED" },
+      select: { occurredAt: true },
+      orderBy: { occurredAt: "asc" },
+    });
+    const since = firstApproved?.occurredAt ?? seller.reviewedAt ?? seller.createdAt;
+    daysSelling = Math.max(0, Math.floor((at.getTime() - since.getTime()) / DAY_MS));
+  }
+
+  const [deliveredOrders, returnedRows, pausedNow, pausedAuditRows] = await Promise.all([
+    db().vendorOrder.count({
+      where: { sellerId: seller.id, state: "DELIVERED", supersededAt: null },
+    }),
+    db().$queryRaw<{ count: number }[]>`
+      SELECT COUNT(DISTINCT rl.vendor_order_id)::int AS count
+        FROM commerce.return_lines rl
+        JOIN commerce.vendor_orders vo ON vo.id = rl.vendor_order_id
+       WHERE vo.seller_id = ${seller.id}::uuid
+         AND vo.state = 'DELIVERED'
+         AND vo.superseded_at IS NULL`,
+    db().product.count({
+      where: { sellerId: seller.id, moderationState: "SUSPENDED", moderatedAt: { gte: pauseCutoff } },
+    }),
+    db().$queryRaw<{ paused: boolean }[]>`
+      SELECT EXISTS (
+        SELECT 1
+          FROM commerce.audit_events a
+          JOIN commerce.products p ON p.id::text = a.entity_id
+         WHERE p.seller_id = ${seller.id}::uuid
+           AND a.entity_type = 'product'
+           AND a.action = 'PRODUCT_MODERATION_SUSPENDED'
+           AND a.occurred_at >= ${pauseCutoff}
+      ) AS paused`,
+  ]);
+
+  const returnedSlices = returnedRows[0]?.count ?? 0;
+  const returnedPercent =
+    deliveredOrders === 0 ? 0 : Math.round((returnedSlices * 10_000) / deliveredOrders) / 100;
+  const pausedInLast30Days = pausedNow > 0 || pausedAuditRows[0]?.paused === true;
+  const meetsGuide =
+    daysSelling >= TRUSTED_GUIDE.days &&
+    deliveredOrders >= TRUSTED_GUIDE.deliveredOrders &&
+    returnedSlices * 100 < deliveredOrders * TRUSTED_GUIDE.maxReturnedPercent &&
+    !pausedInLast30Days;
+
+  return { daysSelling, deliveredOrders, returnedPercent, pausedInLast30Days, meetsGuide };
+}
+
 export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: string) {
   if (!can(staff.role, "vendors.read")) throw new DomainError("FORBIDDEN", "Your role cannot view vendors.");
   const seller = await findThirdParty(sellerId);
   const canViewKyc = can(staff.role, "vendors.readKyc");
-  const documents = await db().sellerKycDocument.findMany({
-    // Only documents staff can actually open. A file refused at upload never produced pages.
-    where: {
-      sellerId: seller.id, status: { in: [...REVIEWABLE_DOCUMENTS] },
-      reviewedStorageKey: { not: null }, artifactPages: { not: null }, artifactDigestSha256: { not: null },
-    },
-    orderBy: { createdAt: "asc" },
-  });
-  const hasLocation = (await db().dispatchLocation.count({ where: { sellerId: seller.id, isActive: true } })) > 0;
+  const [documents, activeLocations, trustedGuide] = await Promise.all([
+    db().sellerKycDocument.findMany({
+      // Only documents staff can actually open. A file refused at upload never produced pages.
+      where: {
+        sellerId: seller.id, status: { in: [...REVIEWABLE_DOCUMENTS] },
+        reviewedStorageKey: { not: null }, artifactPages: { not: null }, artifactDigestSha256: { not: null },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    db().dispatchLocation.count({ where: { sellerId: seller.id, isActive: true } }),
+    trustedGuideFor(seller),
+  ]);
+  const hasLocation = activeLocations > 0;
   const missing = approvalGaps(seller, documents, hasLocation);
   const payoutReady = seller.payoutMethod && seller.payoutDestinationMasked && seller.payoutAccountHolderName;
   return {
     ...summaryOf(seller),
+    fastPayoutEnabled: seller.fastPayoutEnabled,
+    negativeBalanceSince: seller.negativeBalanceSince?.toISOString() ?? null,
+    trustedGuide,
     bio: seller.bio,
     pauseReason: seller.pauseReason,
     reviewNote: seller.reviewNote,
@@ -403,7 +481,11 @@ export async function updateVendorCommercial(
   const reason = input.reason.trim();
   if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason for the change.", { fieldErrors: [{ field: "reason", message: "Required." }] });
   assertSafeStaffReason(reason);
-  if (input.commissionBpsOverride === undefined && input.trustedAutoPublish === undefined) {
+  if (
+    input.commissionBpsOverride === undefined &&
+    input.trustedAutoPublish === undefined &&
+    input.fastPayoutEnabled === undefined
+  ) {
     throw new DomainError("VALIDATION_ERROR", "Change at least one commercial setting.", {
       fieldErrors: [{ field: "commissionBpsOverride", message: "Change at least one commercial setting." }],
     });
@@ -422,14 +504,28 @@ export async function updateVendorCommercial(
     const next = {
       commissionBpsOverride: input.commissionBpsOverride === undefined ? seller.commissionBpsOverride : input.commissionBpsOverride,
       trustedAutoPublish: input.trustedAutoPublish ?? seller.trustedAutoPublish,
+      fastPayoutEnabled: input.fastPayoutEnabled ?? seller.fastPayoutEnabled,
     };
     await tx.seller.update({ where: { id: sellerId }, data: { ...next, version: { increment: 1 } } });
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: "VENDOR_COMMERCIAL_UPDATED",
-      before: { commissionBpsOverride: seller.commissionBpsOverride, trustedAutoPublish: seller.trustedAutoPublish, version: seller.version },
+      before: {
+        commissionBpsOverride: seller.commissionBpsOverride,
+        trustedAutoPublish: seller.trustedAutoPublish,
+        fastPayoutEnabled: seller.fastPayoutEnabled,
+        version: seller.version,
+      },
       after: { ...next, version: seller.version + 1 },
       reason, requestId,
     });
+    if (next.fastPayoutEnabled !== seller.fastPayoutEnabled) {
+      await audit(tx, {
+        actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: "SELLER_FAST_PAYOUT_CHANGED",
+        before: { fastPayoutEnabled: seller.fastPayoutEnabled, version: seller.version },
+        after: { fastPayoutEnabled: next.fastPayoutEnabled, version: seller.version + 1 },
+        reason, requestId,
+      });
+    }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
   });
   return getStaffVendorDetail(staff, sellerId);

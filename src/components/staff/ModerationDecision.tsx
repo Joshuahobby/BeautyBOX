@@ -37,6 +37,8 @@ export function ModerationDecision({
   const router = useRouter();
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState("");
+  // The FDA answer is a real choice: nothing is selected until the reviewer says yes or no.
+  const [fdaConcern, setFdaConcern] = useState<boolean | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -73,7 +75,13 @@ export function ModerationDecision({
       current = {
         key: newIdempotencyKey(),
         decision,
-        body: { expectedVersion: version, decision, checks: Object.fromEntries(checks.map((c) => [c.id, ticked[c.id] === true])), ...(note.trim() ? { note: note.trim() } : {}) },
+        body: {
+          expectedVersion: version,
+          decision,
+          checks: Object.fromEntries(checks.map((c) => [c.id, ticked[c.id] === true])),
+          ...(note.trim() ? { note: note.trim() } : {}),
+          ...(decision === "SUSPEND" ? { fdaConcern } : {}),
+        },
       };
       intent.current = current;
     }
@@ -85,6 +93,7 @@ export function ModerationDecision({
       });
       intent.current = null;
       setUncertain(null);
+      setFdaConcern(null);
       announceStaff(moderationDoneMessage(decision, result.sellerNotified));
       router.refresh();
       window.setTimeout(() => document.getElementById("main")?.focus(), 50);
@@ -144,6 +153,22 @@ export function ModerationDecision({
         disabled={locked}
         error={errors.note}
       />
+      {decisions.includes("SUSPEND") ? (
+        <fieldset className={styles.fieldset} disabled={locked} aria-describedby="moderation-fda-help">
+          <legend>This pause is for a Rwanda FDA reason</legend>
+          <label className={styles.choice}>
+            <input type="radio" name="moderation-fda" checked={fdaConcern === true} onChange={() => setFdaConcern(true)} />
+            <span>Yes</span>
+          </label>
+          <label className={styles.choice}>
+            <input type="radio" name="moderation-fda" checked={fdaConcern === false} onChange={() => setFdaConcern(false)} />
+            <span>No</span>
+          </label>
+          <p id="moderation-fda-help" className="label-text muted">
+            When the answer is Yes, the shop&apos;s &ldquo;Products approved without review&rdquo; setting is turned off. Faster payout stays unchanged.
+          </p>
+        </fieldset>
+      ) : null}
       <div ref={problem} tabIndex={-1}>
         {uncertain ? (
           <Notice tone="warning" title="Outcome not confirmed" role="status">
@@ -167,7 +192,13 @@ export function ModerationDecision({
             variant={decision === "APPROVE" ? "primary" : "secondary"}
             busy={busy === decision}
             busyLabel={BUSY[decision]}
-            disabled={conflict || (busy !== null && busy !== decision) || (uncertain !== null && uncertain !== decision)}
+            disabled={
+              conflict ||
+              (busy !== null && busy !== decision) ||
+              (uncertain !== null && uncertain !== decision) ||
+              // A pause waits for the FDA answer.
+              (decision === "SUSPEND" && fdaConcern === null && uncertain !== "SUSPEND")
+            }
             onClick={() => void decide(decision)}
           >
             {LABEL[decision]}
