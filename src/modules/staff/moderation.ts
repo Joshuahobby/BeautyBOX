@@ -13,6 +13,7 @@ import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modu
 import { enqueuePublicSyncBatch, ensurePublicCopies, syncPublicCopiesNow } from "@/modules/media/publication";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
+import { lockSellers } from "@/modules/shared/locks";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -313,12 +314,23 @@ export async function autoApproveTrusted(tx: Tx, productId: string, requestId: s
 export async function decideModeration(
   staff: StaffIdentity,
   productId: string,
-  input: { expectedVersion: number; decision: ModerationDecision; checks: Partial<Record<string, boolean>>; note?: string },
+  input: { expectedVersion: number; decision: ModerationDecision; checks: Partial<Record<string, boolean>>; note?: string; fdaConcern?: boolean },
   key: string,
   requestId: string | null,
 ): Promise<ModerationView & { sellerNotified: boolean }> {
   requireModerator(staff);
   if (!isUuid(productId)) throw notFound();
+  if (input.decision === "SUSPEND" && typeof input.fdaConcern !== "boolean") {
+    throw new DomainError("VALIDATION_ERROR", "Say whether this pause is for a Rwanda FDA reason.", {
+      fieldErrors: [{ field: "fdaConcern", message: "Say whether this pause is for a Rwanda FDA reason." }],
+    });
+  }
+  if (input.decision !== "SUSPEND" && input.fdaConcern !== undefined) {
+    throw new DomainError("VALIDATION_ERROR", "Rwanda FDA pause flag applies only when pausing a product.", {
+      fieldErrors: [{ field: "fdaConcern", message: "Only valid when pausing a product." }],
+    });
+  }
+  const fdaConcern = input.decision === "SUSPEND" ? input.fdaConcern === true : false;
   const note = input.note?.trim() ?? "";
   if (input.decision !== "APPROVE" && !note) {
     throw new DomainError("VALIDATION_ERROR", "Tell the seller why.", { fieldErrors: [{ field: "note", message: "Write a note for the seller." }] });
@@ -404,9 +416,38 @@ export async function decideModeration(
       after: {
         moderationState: RESULT_STATE[input.decision], publishState, publishPending: publishVersion !== null,
         version: nextVersion, checks, checksVersion: MODERATION_CHECKS_VERSION,
+        ...(input.decision === "SUSPEND" ? { fdaConcern } : {}),
       },
       reason: note || null, requestId,
     });
+    if (fdaConcern) {
+      const [lockedSeller] = await lockSellers(tx, [product.sellerId]);
+      if (lockedSeller?.trustedAutoPublish) {
+        await tx.seller.update({
+          where: { id: lockedSeller.id },
+          data: { trustedAutoPublish: false, version: { increment: 1 } },
+        });
+        await audit(tx, {
+          actor: { type: "STAFF", id: staff.staffId },
+          entityType: "seller",
+          entityId: lockedSeller.id,
+          action: "SELLER_AUTO_APPROVAL_REMOVED",
+          before: {
+            trustedAutoPublish: true,
+            fastPayoutEnabled: lockedSeller.fastPayoutEnabled,
+            version: lockedSeller.version,
+          },
+          after: {
+            trustedAutoPublish: false,
+            fastPayoutEnabled: lockedSeller.fastPayoutEnabled,
+            version: lockedSeller.version + 1,
+            productId,
+          },
+          reason: note,
+          requestId,
+        });
+      }
+    }
     const recipient = await noticeAddress(tx, product.seller);
     sellerNotified = recipient !== null;
     if (recipient) {

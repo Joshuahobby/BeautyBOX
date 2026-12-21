@@ -90,8 +90,12 @@ async function staffGet(path: string) {
 }
 const decide = async (productId: string, decision: string, note?: string) => {
   const { version } = await db().product.findUniqueOrThrow({ where: { id: productId } });
-  return staffPost(decisionRoute.POST, `/staff/moderation/${productId}/decision`,
-    { expectedVersion: version, decision, checks: ALL_CHECKS, ...(note !== undefined && { note }) }, { productId });
+  return staffPost(
+    decisionRoute.POST,
+    `/staff/moderation/${productId}/decision`,
+    { expectedVersion: version, decision, checks: ALL_CHECKS, ...(note !== undefined && { note }), ...(decision === "SUSPEND" && { fdaConcern: false }) },
+    { productId },
+  );
 };
 const refusal = async (promise: Promise<unknown>) => {
   try {

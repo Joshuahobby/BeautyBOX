@@ -2941,6 +2941,59 @@ contract.info.version = "1.2.16";
 contract.info.description +=
   "\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).";
 
+// CC-53 (part 1, Phase 2 M3a Task 6, DR-171): split shop Trusted settings into two ADMIN-only
+// controls — "Products approved without review" (trustedAutoPublish) and "Faster payout"
+// (fastPayoutEnabled) — return the advisory Trusted eligibility guide and negativeBalanceSince on
+// StaffVendorDetail, and allow moderation SUSPEND to record a Rwanda FDA reason that removes
+// auto-approval in the same transaction.
+schemas.StaffVendorCommercialInput.properties.fastPayoutEnabled = {
+  type: "boolean",
+  description: "CC-53: Faster payout (48 hours after delivery). ADMIN only; audited as SELLER_FAST_PAYOUT_CHANGED when changed.",
+};
+schemas.StaffVendorCommercialInput.anyOf.push({ required: ["fastPayoutEnabled"] });
+schemas.StaffVendorCommercialInput.description =
+  "At least one of commissionBpsOverride, trustedAutoPublish and fastPayoutEnabled must be present (422 otherwise). A left-out field keeps its value; a null commissionBpsOverride returns to the platform rate.";
+schemas.TrustedGuide = {
+  type: "object",
+  additionalProperties: false,
+  required: ["daysSelling", "deliveredOrders", "returnedPercent", "pausedInLast30Days", "meetsGuide"],
+  description:
+    "CC-53: advisory eligibility guide for Trusted settings (60 days selling, 20 delivered orders, under 5% returned, no product paused in the last 30 days). The administrator still decides.",
+  properties: {
+    daysSelling: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+    deliveredOrders: { type: "integer", minimum: 0, maximum: 9007199254740991 },
+    returnedPercent: { type: "number", minimum: 0, maximum: 100 },
+    pausedInLast30Days: { type: "boolean" },
+    meetsGuide: { type: "boolean" },
+  },
+};
+schemas.StaffVendorDetail.required.push("fastPayoutEnabled", "negativeBalanceSince", "trustedGuide");
+schemas.StaffVendorDetail.properties.fastPayoutEnabled = {
+  type: "boolean",
+  description: "CC-53: Faster payout (48 hours after delivery), independent of trustedAutoPublish.",
+};
+schemas.StaffVendorDetail.properties.negativeBalanceSince = {
+  type: ["string", "null"],
+  format: "date-time",
+  description: "CC-53: when the shop's ledger balance fell below zero, or null while at or above zero.",
+};
+schemas.StaffVendorDetail.properties.trustedGuide = vendorRef("TrustedGuide");
+schemas.StaffModerationDecisionInput.properties.fdaConcern = {
+  type: "boolean",
+  description:
+    "CC-53: required for SUSPEND (422 if omitted) and refused on APPROVE or REJECT (422). True when the pause is for a Rwanda FDA reason; clears the shop's trustedAutoPublish in the same transaction (audited as SELLER_AUTO_APPROVAL_REMOVED) while leaving fastPayoutEnabled unchanged.",
+};
+schemas.StaffModerationDecisionInput.allOf = [
+  {
+    if: { properties: { decision: { const: "SUSPEND" } }, required: ["decision"] },
+    then: { required: ["fdaConcern"] },
+    else: { not: { required: ["fdaConcern"] } },
+  },
+];
+contract.info.version = "1.2.17";
+contract.info.description +=
+  "\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

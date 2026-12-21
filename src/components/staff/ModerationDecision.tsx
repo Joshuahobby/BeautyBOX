@@ -37,6 +37,7 @@ export function ModerationDecision({
   const router = useRouter();
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState("");
+  const [fdaConcern, setFdaConcern] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -73,7 +74,13 @@ export function ModerationDecision({
       current = {
         key: newIdempotencyKey(),
         decision,
-        body: { expectedVersion: version, decision, checks: Object.fromEntries(checks.map((c) => [c.id, ticked[c.id] === true])), ...(note.trim() ? { note: note.trim() } : {}) },
+        body: {
+          expectedVersion: version,
+          decision,
+          checks: Object.fromEntries(checks.map((c) => [c.id, ticked[c.id] === true])),
+          ...(note.trim() ? { note: note.trim() } : {}),
+          ...(decision === "SUSPEND" ? { fdaConcern } : {}),
+        },
       };
       intent.current = current;
     }
@@ -85,6 +92,7 @@ export function ModerationDecision({
       });
       intent.current = null;
       setUncertain(null);
+      setFdaConcern(false);
       announceStaff(moderationDoneMessage(decision, result.sellerNotified));
       router.refresh();
       window.setTimeout(() => document.getElementById("main")?.focus(), 50);
@@ -144,6 +152,22 @@ export function ModerationDecision({
         disabled={locked}
         error={errors.note}
       />
+      {decisions.includes("SUSPEND") ? (
+        <div className={styles.field}>
+          <label className={styles.choice}>
+            <input
+              type="checkbox"
+              checked={fdaConcern}
+              onChange={(event) => setFdaConcern(event.target.checked)}
+              disabled={locked}
+            />
+            <span>This pause is for a Rwanda FDA reason</span>
+          </label>
+          <p className="label-text muted">
+            When ticked while pausing, the shop&apos;s &ldquo;Products approved without review&rdquo; setting is turned off. Faster payout stays unchanged.
+          </p>
+        </div>
+      ) : null}
       <div ref={problem} tabIndex={-1}>
         {uncertain ? (
           <Notice tone="warning" title="Outcome not confirmed" role="status">

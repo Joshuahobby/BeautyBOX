@@ -376,11 +376,18 @@ export const staffVendorCommercialInput = z
     reason: staffReason,
     commissionBpsOverride: z.number().int().min(0).max(5000).nullable().optional(),
     trustedAutoPublish: z.boolean().optional(),
+    fastPayoutEnabled: z.boolean().optional(),
   })
-  .refine((input) => input.commissionBpsOverride !== undefined || input.trustedAutoPublish !== undefined, {
-    message: "Change at least one commercial setting.",
-    path: ["commissionBpsOverride"],
-  });
+  .refine(
+    (input) =>
+      input.commissionBpsOverride !== undefined ||
+      input.trustedAutoPublish !== undefined ||
+      input.fastPayoutEnabled !== undefined,
+    {
+      message: "Change at least one commercial setting.",
+      path: ["commissionBpsOverride"],
+    },
+  );
 export type StaffVendorCommercialInput = z.infer<typeof staffVendorCommercialInput>;
 
 export const staffVendorMfaResetInput = z.strictObject({ reason: staffReason });
@@ -399,18 +406,38 @@ export const staffModerationQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });
 
-export const staffModerationDecisionInput = z.strictObject({
-  expectedVersion: safeInt(1),
-  decision: z.enum(["APPROVE", "REJECT", "SUSPEND"]),
-  // One answer per check on the reviewer's screen; an unknown check is refused.
-  checks: z.strictObject({
-    LABEL_PHOTO: z.boolean().optional(),
-    NO_BANNED_INGREDIENTS: z.boolean().optional(),
-    NO_MEDICAL_CLAIMS: z.boolean().optional(),
-  }),
-  // Shown to the seller. Required to reject or pause, at most 500 characters and free of sensitive
-  // details: decideModeration checks all three with a message for each (T4), so the route only caps
-  // the size it reads.
-  note: z.string().trim().max(MODERATION_NOTE_MAX * 4).optional(),
-});
+export const staffModerationDecisionInput = z
+  .strictObject({
+    expectedVersion: safeInt(1),
+    decision: z.enum(["APPROVE", "REJECT", "SUSPEND"]),
+    // One answer per check on the reviewer's screen; an unknown check is refused.
+    checks: z.strictObject({
+      LABEL_PHOTO: z.boolean().optional(),
+      NO_BANNED_INGREDIENTS: z.boolean().optional(),
+      NO_MEDICAL_CLAIMS: z.boolean().optional(),
+    }),
+    // Shown to the seller. Required to reject or pause, at most 500 characters and free of sensitive
+    // details: decideModeration checks all three with a message for each (T4), so the route only caps
+    // the size it reads.
+    note: z.string().trim().max(MODERATION_NOTE_MAX * 4).optional(),
+    // Required for SUSPEND and refused for APPROVE/REJECT: when true, clears the shop's
+    // trustedAutoPublish flag in the same transaction.
+    fdaConcern: z.boolean().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.decision === "SUSPEND" && typeof input.fdaConcern !== "boolean") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["fdaConcern"],
+        message: "Say whether this pause is for a Rwanda FDA reason.",
+      });
+    }
+    if (input.decision !== "SUSPEND" && input.fdaConcern !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["fdaConcern"],
+        message: "Rwanda FDA pause flag applies only when pausing a product.",
+      });
+    }
+  });
 export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;

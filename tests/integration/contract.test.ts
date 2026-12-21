@@ -1943,7 +1943,7 @@ describe("API contract conformance (v1.1)", () => {
     expect(refused.body.message).toBe("Only the seller can set this offer.");
 
     // A paused product cannot be edited and its stock is locked.
-    await decide("SUSPEND", { note: "Check the label photo." });
+    await decide("SUSPEND", { note: "Check the label photo.", fdaConcern: false });
     await edit({ title: "Paused cream" }, 409);
     const locked = await read();
     await call(vendorProductStock.POST, "POST", stockPath, {

@@ -2,10 +2,21 @@
 // that went wrong (a page refresh that arrives while the window is open and pairs old entries with
 // the newer version) is covered by tests.
 
-export type CommercialDetail = { version: number; commissionBpsOverride: number | null; trustedAutoPublish: boolean };
+export type CommercialDetail = {
+  version: number;
+  commissionBpsOverride: number | null;
+  trustedAutoPublish: boolean;
+  fastPayoutEnabled: boolean;
+};
 
 /** What the window was opened on: the entries and the version they belong to, kept together. */
-export type CommercialOpening = { openedVersion: number; custom: boolean; percent: string; trusted: boolean };
+export type CommercialOpening = {
+  openedVersion: number;
+  custom: boolean;
+  percent: string;
+  trusted: boolean;
+  fastPayout: boolean;
+};
 
 export function openCommercialForm(detail: CommercialDetail): CommercialOpening {
   return {
@@ -13,6 +24,7 @@ export function openCommercialForm(detail: CommercialDetail): CommercialOpening 
     custom: detail.commissionBpsOverride !== null,
     percent: detail.commissionBpsOverride === null ? "" : String(detail.commissionBpsOverride / 100),
     trusted: detail.trustedAutoPublish,
+    fastPayout: detail.fastPayoutEnabled,
   };
 }
 
@@ -26,13 +38,14 @@ export function commercialIsStale(openedVersion: number | null, liveVersion: num
   return liveVersion !== openedVersion;
 }
 
-export type CommercialEntries = { custom: boolean; percent: string; trusted: boolean; reason: string };
+export type CommercialEntries = { custom: boolean; percent: string; trusted: boolean; fastPayout: boolean; reason: string };
 
 export type CommercialBody = {
   expectedVersion: number;
   reason: string;
   commissionBpsOverride: number | null;
   trustedAutoPublish: boolean;
+  fastPayoutEnabled: boolean;
 };
 
 /** Checks the entries and builds the request. It carries the version the window was opened on. */
@@ -51,6 +64,12 @@ export function buildCommercialBody(
   if (Object.keys(errors).length) return { ok: false, errors };
   return {
     ok: true,
-    body: { expectedVersion: opening.openedVersion, reason: entries.reason.trim(), commissionBpsOverride: commission, trustedAutoPublish: entries.trusted },
+    body: {
+      expectedVersion: opening.openedVersion,
+      reason: entries.reason.trim(),
+      commissionBpsOverride: commission,
+      trustedAutoPublish: entries.trusted,
+      fastPayoutEnabled: entries.fastPayout,
+    },
   };
 }

@@ -105,26 +105,41 @@ export function VendorKycDocuments({ sellerId, documents }: { sellerId: string; 
   );
 }
 
-/** Admin only: this shop's commission rate and whether its products go live without a review. */
+type TrustedGuide = {
+  daysSelling: number;
+  deliveredOrders: number;
+  returnedPercent: number;
+  pausedInLast30Days: boolean;
+  meetsGuide: boolean;
+};
+
+/** Admin only: this shop's commission rate and its two separate Trusted settings. */
 export function VendorCommercialDialog({
   sellerId,
   version,
   commissionBpsOverride,
   trustedAutoPublish,
+  fastPayoutEnabled,
+  trustedGuide,
 }: {
   sellerId: string;
   version: number;
   commissionBpsOverride: number | null;
   trustedAutoPublish: boolean;
+  fastPayoutEnabled: boolean;
+  trustedGuide: TrustedGuide;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   // What the window was opened on. The entries and the version they belong to are kept together, so a
   // page refresh that arrives while the window is open cannot pair these entries with a newer version.
-  const [opening, setOpening] = useState<CommercialOpening>(() => openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish }));
+  const [opening, setOpening] = useState<CommercialOpening>(() =>
+    openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish, fastPayoutEnabled }),
+  );
   const [custom, setCustom] = useState(opening.custom);
   const [percent, setPercent] = useState(opening.percent);
   const [trusted, setTrusted] = useState(opening.trusted);
+  const [fastPayout, setFastPayout] = useState(opening.fastPayout);
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -138,11 +153,12 @@ export function VendorCommercialDialog({
 
   /** Starts from what is saved now, so a refresh that changed the shop never leaves old entries behind. */
   function loadSaved() {
-    const fresh = openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish });
+    const fresh = openCommercialForm({ version, commissionBpsOverride, trustedAutoPublish, fastPayoutEnabled });
     setOpening(fresh);
     setCustom(fresh.custom);
     setPercent(fresh.percent);
     setTrusted(fresh.trusted);
+    setFastPayout(fresh.fastPayout);
     setReason("");
     setErrors({});
     setError(null);
@@ -161,7 +177,7 @@ export function VendorCommercialDialog({
   const stale = open && commercialIsStale(opening.openedVersion, version, uncertain);
 
   function buildBody(): Record<string, unknown> | null {
-    const built = buildCommercialBody(opening, { custom, percent, trusted, reason });
+    const built = buildCommercialBody(opening, { custom, percent, trusted, fastPayout, reason });
     setErrors(built.ok ? {} : built.errors);
     return built.ok ? { ...built.body } : null;
   }
@@ -262,10 +278,38 @@ export function VendorCommercialDialog({
                 />
               ) : null}
             </fieldset>
-            <label className={styles.choice}>
-              <input type="checkbox" checked={trusted} onChange={(event) => setTrusted(event.target.checked)} disabled={busy || uncertain} />
-              <span>Trusted shop: new products go live without a BeautyBOX review</span>
-            </label>
+            <fieldset className={styles.fieldset}>
+              <legend>Trusted settings</legend>
+              <p className="label-text">
+                Trusted guide: 60 days selling, 20 delivered orders, under 5% returned, no product paused in the last 30 days
+              </p>
+              <p className="label-text muted">
+                This shop: {trustedGuide.daysSelling} days selling, {trustedGuide.deliveredOrders} delivered orders, {trustedGuide.returnedPercent}% returned,{" "}
+                {trustedGuide.pausedInLast30Days ? "product paused in the last 30 days" : "no product paused in the last 30 days"}.
+              </p>
+              <label className={styles.choice}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className={styles.switchInput}
+                  checked={trusted}
+                  onChange={(event) => setTrusted(event.target.checked)}
+                  disabled={busy || uncertain}
+                />
+                <span>Products approved without review</span>
+              </label>
+              <label className={styles.choice}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className={styles.switchInput}
+                  checked={fastPayout}
+                  onChange={(event) => setFastPayout(event.target.checked)}
+                  disabled={busy || uncertain}
+                />
+                <span>Faster payout (48 hours after delivery)</span>
+              </label>
+            </fieldset>
             <TextAreaField id="vendor-commercial-reason" label="Reason" rows={3} value={reason} onChange={(event) => setReason(event.target.value)} disabled={busy || uncertain} error={errors.reason} />
             <div className={styles.dialogActions}>
               <Button variant="secondary" onClick={() => changeOpen(false)} disabled={busy}>
