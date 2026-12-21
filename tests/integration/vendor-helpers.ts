@@ -20,8 +20,10 @@ import { createProduct } from "@/modules/dev/fixtures";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
 import type { OrderState, Seller, VendorOrderState } from "@/generated/prisma/client";
+import { SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { applyLotDelta, reserveTakes } from "@/modules/inventory/stock";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
-import { vendorOrderReference } from "@/modules/orders/vendor-orders";
+import { firstPartySliceState, vendorOrderReference } from "@/modules/orders/vendor-orders";
 import { newOrderReference } from "@/modules/orders/reference";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
@@ -324,6 +326,11 @@ export type ThirdPartySellerSeed = {
   fastPayoutEnabled?: boolean;
   /** The slice's own delivery leg (Task 7's cancel math). */
   legDeliveryRwf?: bigint;
+  /**
+   * Task 7: this entry is BeautyBOX's own slice (the active location's FIRST_PARTY seller, 0 bps,
+   * stock at the active location), making a mixed order. At most one entry; it becomes slice 1.
+   */
+  firstParty?: boolean;
 };
 
 // Where a third-party slice stands for each order state. A DELIVERED order is written as
@@ -349,20 +356,43 @@ const SEEDED_SLICE_STATE: Record<OrderState, VendorOrderState> = {
  * line gets its own lot with exactly its quantity, and no allocations.
  *
  * Returns ids in the order of `sellers`. Slice numbers follow ascending seller id, as planSlices does.
+ *
+ * `allocations` (Task 7) puts every line's units on its lot, through the real stock primitives:
+ * - "COMMITTED": a COMMITTED allocation per line (committed stock, as after a verified payment).
+ * - "RESERVED": an unpaid order whose PENDING payment attempt holds an ACTIVE reservation of
+ *   every line (reserved stock, as while a payment is being checked). Needs `paid: false`.
+ * Without it (the default) no stock is allocated, as before.
  */
-export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[]; state?: OrderState; paid?: boolean }) {
+export async function seedThirdPartyOrder(opts: {
+  sellers: ThirdPartySellerSeed[];
+  state?: OrderState;
+  paid?: boolean;
+  allocations?: "COMMITTED" | "RESERVED";
+}) {
   const state = opts.state ?? "PAID";
   const paid = opts.paid ?? (state !== "AWAITING_PAYMENT" && state !== "CANCELLED");
   if (opts.sellers.length === 0) throw new Error("seedThirdPartyOrder needs at least one seller");
+  if (opts.allocations === "RESERVED" && paid) throw new Error("A reservation is held only while the payment is unresolved: pass paid: false");
   const settings = await currentSettings();
   const tariff = await db().tariff.findUniqueOrThrow({ where: { id: settings.activeTariffId } });
   const origin = await db().dispatchLocation.findUniqueOrThrow({ where: { id: settings.activeLocationId } });
 
   // Shops, products and lots first: they are ordinary catalogue rows.
   const shops: { seed: ThirdPartySellerSeed; seller: Seller; variants: { id: string; sku: string }[]; lineTotals: bigint[]; bps: number }[] = [];
+  if (opts.sellers.filter((s) => s.firstParty).length > 1) throw new Error("A mixed order has at most one first-party slice");
   for (const seed of opts.sellers) {
     const lineTotals = seed.lines.map((l) => l.unitPriceRwf * BigInt(l.quantity) - (l.bundleSavingRwf ?? 0n));
     if (lineTotals.reduce((sum, total) => sum + total, 0n) !== seed.subtotalRwf) throw new Error("subtotalRwf must equal the sum of the line totals");
+    if (seed.firstParty) {
+      const seller = await db().seller.findUniqueOrThrow({ where: { id: origin.sellerId } });
+      const { variants } = await createProduct({
+        sellerId: seller.id, locationId: origin.id, categorySlug: "makeup", slug: `synthetic-own-${randomUUID()}`,
+        title: "Synthetic own product", brand: "Synthetic", description: "Synthetic test product", dataOrigin: "SYNTHETIC_DEMO",
+        variants: seed.lines.map((line) => ({ sku: `OWN-${randomUUID()}`, priceRwf: Number(line.unitPriceRwf), lots: [{ quantity: line.quantity }] })),
+      });
+      shops.push({ seed, seller, variants, lineTotals, bps: 0 });
+      continue;
+    }
     const vendor = await approvedVendor();
     const seller = await db().seller.update({
       where: { id: vendor.sellerId },
@@ -376,7 +406,9 @@ export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[
     const bps = seller.commissionBpsOverride ?? settings.defaultCommissionBps;
     shops.push({ seed, seller, variants, lineTotals, bps });
   }
-  const bySellerId = [...shops].sort((a, b) => (a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0));
+  // BeautyBOX's own slice first, then ascending seller id, as planSlices does.
+  const bySellerId = [...shops].sort((a, b) =>
+    a.seed.firstParty !== b.seed.firstParty ? (a.seed.firstParty ? -1 : 1) : a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0);
   const productsRwf = shops.reduce((sum, s) => sum + s.seed.subtotalRwf, 0n);
   const legs = shops.map((s) => s.seed.legDeliveryRwf).filter((leg): leg is bigint => leg !== undefined);
   const deliveryRwf = legs.length === shops.length
@@ -419,9 +451,10 @@ export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[
         unitPriceRwf: line.unitPriceRwf, quantity: line.quantity, bundleSavingRwf: line.bundleSavingRwf ?? 0n, lineTotalRwf: shop.lineTotals[i]!,
       })) });
       const commissionRwf = commissionFor(shop.seed.subtotalRwf, shop.bps);
-      const sliceState = SEEDED_SLICE_STATE[state];
+      // A first-party slice mirrors its order (DR-156); a delivered order is written as dispatched first.
+      const sliceState = shop.seller.type === "FIRST_PARTY" ? firstPartySliceState({ state: state === "DELIVERED" ? "DISPATCHED" : state }) : SEEDED_SLICE_STATE[state];
       const slice = await tx.vendorOrder.create({ data: {
-        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: "THIRD_PARTY", sliceIndex: index + 1,
+        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: shop.seller.type, sliceIndex: index + 1,
         reference: vendorOrderReference(order.reference, 1, index + 1), state: sliceState, subtotalRwf: shop.seed.subtotalRwf, lineCount: shop.seed.lines.length,
         acceptedAt: sliceState === "ACCEPTED" || sliceState === "IN_TRANSIT" ? at : null,
         commissionBps: shop.bps, commissionRwf, vendorNetRwf: shop.seed.subtotalRwf - commissionRwf, commissionRule: "LR1",
@@ -441,6 +474,31 @@ export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[
         attemptId: attempt.id, orderId: order.id, providerTransactionId: `synthetic-${randomUUID()}`, verifiedAmountRwf: totalRwf, currency: "RWF",
         disposition: "APPLIED", evidenceRef: "synthetic", verifiedAt: at,
       } })).id;
+    }
+
+    if (opts.allocations) {
+      const lines = await tx.orderLine.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" } });
+      const lots = await tx.inventoryLot.findMany({ where: { variantId: { in: lines.map((l) => l.variantId) } } });
+      const lotFor = (variantId: string) => lots.find((l) => l.variantId === variantId)!;
+      if (opts.allocations === "COMMITTED") {
+        for (const line of lines) {
+          const lot = lotFor(line.variantId);
+          await applyLotDelta(tx, lot.id, { onHand: 0, reserved: 0, committed: line.quantity }, {
+            type: "COMMIT", reason: "Synthetic committed stock", actor: SYSTEM_ACTOR, orderId: order.id,
+          });
+          await tx.allocation.create({ data: { orderLineId: line.id, lotId: lot.id, quantity: line.quantity, state: "COMMITTED" } });
+        }
+      } else {
+        const attempt = await tx.paymentAttempt.create({ data: {
+          orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+          payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "PENDING", initiationAcceptedAt: at,
+        } });
+        const reservation = await tx.reservation.create({ data: { checkoutId: checkout.id, orderId: order.id, paymentAttemptId: attempt.id, expiresAt: later } });
+        await reserveTakes(tx, {
+          takes: lines.map((line) => ({ orderLineId: line.id, variantId: line.variantId, lotId: lotFor(line.variantId).id, quantity: line.quantity })),
+          reservationId: reservation.id, orderId: order.id, actor: SYSTEM_ACTOR,
+        });
+      }
     }
 
     if (state === "PREPARING") await tx.fulfillment.create({ data: { orderId: order.id } });

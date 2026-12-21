@@ -175,6 +175,9 @@ export async function syncFirstPartySlices(tx: Tx, orderId: string): Promise<voi
   });
   const at = now();
   for (const slice of slices) {
+    // A slice cancelled on its own (cancelVendorOrder, resolveStockHold) stays cancelled whatever
+    // the order does next: its stock is released and its refund is owed.
+    if (slice.state === "CANCELLED_BEFORE_PICKUP") continue;
     const missingAcceptedAt = target === "ACCEPTED" && slice.acceptedAt === null;
     if (slice.state === target && !missingAcceptedAt) continue;
     await tx.vendorOrder.update({
