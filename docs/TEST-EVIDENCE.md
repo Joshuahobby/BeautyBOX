@@ -1,5 +1,39 @@
 # Test evidence
 
+## Phase 2 Milestone 3a deployed — 22 December 2026
+
+Source: `main` at `035f659e95e267c4c02b858f899d833fc0564608`, the merge commit of [PR #108](https://github.com/Joshuahobby/BeautyBOX/pull/108), merged with a merge commit on 22 December 2026 after both hosted migrations had been applied. All three checks passed on the PR head `8491876ca9b89d663b684193f5e48ba515e5016b` (`Build, data and browser checks` in GitHub Actions run `50913413493`, job `157163645929`; `Vercel`; and `Vercel Preview Comments`).
+
+Read-only checks on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` after the Vercel production deploy:
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | HTTP 200, `X-Beautybox-Revision: 035f659e95e267c4c02b858f899d833fc0564608` |
+| `GET /api/v1/vendor/app` | HTTP 200, `{"pushKey":null,"support":{"whatsapp":"+250788641811","phone":"+250788641811"}}` (seller alerts off) |
+| `GET /api/v1/staff/orders/00000000-0000-4000-8000-000000000000/returns` (new in M3a) | HTTP 401 without a staff session |
+| `POST /api/v1/staff/orders/00000000-0000-4000-8000-000000000000/returns` (no session, no `Origin`) | HTTP 403 |
+| `GET /api/v1/vendor/products` | HTTP 401 without a seller session |
+| `GET /shop-worker.js` and `GET /api/v1/mobile-app` | HTTP 200 (shopper app unchanged) |
+
+**Not run, and why:** a signed-in staff return recording on the live shop, physical Android and iPhone checks, real pawaPay refunds or payouts, and any switch change (`marketplaceEnabled`, `vendorSignupEnabled`, `vendorPushEnabled`, `VENDOR_GOOGLE_SIGN_IN` and the five shopper app switches all stay off). No setting was changed and no data was written.
+
+## Phase 2 Milestone 3a hosted migration — 22 December 2026
+
+Source: branch `t3/phase2-m3a` at `8491876ca9b89d663b684193f5e48ba515e5016b` (PR #108 after CI passed), up to date with `main` (`1c58166d780f1eea08a2440612d8be4fdc83d16f`, 0 commits behind). Both live shop hosts served `1c58166d780f1eea08a2440612d8be4fdc83d16f` before the apply, matching the DR-037 compatibility re-run ([evidence](#phase-2-milestone-3a-final-head--21-december-2026)).
+
+The SQL checks ran inside `BEGIN READ ONLY; ... ROLLBACK;` through the same target resolution, TLS CA verification and `PRODUCTION` profile guard as `hosted:migrate`, printing JSON counts only (no secrets).
+
+| Step | Command / check | Result |
+| --- | --- | --- |
+| Pre-apply read-only plan | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` | Deployment profile `PRODUCTION`; `23 applied; 2 pending: 20261221000000_phase2_m3a_financial_core, 20261221000100_phase2_m3a_slice_backfill`; `read-only run: nothing changed` |
+| Pre-apply SQL checks (`BEGIN READ ONLY`) | M3a runbook queries | `twoOpenCasesPerReceipt`: `0`; `thirdPartyUnslicedLines`: `0`; `thirdPartySlices`: `0`; `badOrderRefUnsliced`: `0`; `backfilledWithoutPaidAt`: `0`. Counts: `10` orders, `0` existing slices |
+| Apply | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file --apply --confirm PRODUCTION` | Exit `0`: `applied 20261221000000_phase2_m3a_financial_core`, `applied 20261221000100_phase2_m3a_slice_backfill` |
+| Post-apply SQL checks (`BEGIN READ ONLY`) | M3a runbook queries | `slicesMissingCommission`: `0`; `vendorLedgerEntries`: `0`; `vendorPayouts`: `0`; `refundObligations`: `0`; `m3aTriggers`: `3`; `ordersMissingEffectiveDelivery`: `0`; `unslicedOrderRevisions`: `0`. Repeated four blocking pre-apply checks: `0, 0, 0, 0`. Counts: `10` orders, `11` backfilled slices |
+| Re-run read-only plan | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` | Deployment profile `PRODUCTION`; `25 applied; 0 pending` |
+| Live shop before merge | `curl.exe -sI` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` | HTTP 200 on both, `X-Beautybox-Revision: 1c58166d780f1eea08a2440612d8be4fdc83d16f` |
+
+**Not run, and why:** isolated `STAGING` apply (isolated staging does not exist yet), dark runs on the live database (DR-175 allows M3a dark runs only after the isolated staging split is verified), and any switch change.
+
 ## Phase 2 Milestone 3a pre-PR fixes and read-only hosted pre-checks — 22 December 2026
 
 Source: `t3/phase2-m3a` from `bb568fa` (`main` at `1c58166`), plus the changes committed with this entry. All local checks ran on Windows with Node 22.23.1. Hosted checks were strictly read-only against `PRODUCTION` through `.env.staging.local` (`--legacy-prod-staging-file`); nothing was applied or written to any hosted database.
