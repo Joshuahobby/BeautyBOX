@@ -1,0 +1,67 @@
+import "server-only";
+import type { Order, PaymentReceipt, RefundCase, Seller } from "@/generated/prisma/client";
+import type { Tx } from "@/server/db";
+import { notFound } from "@/modules/shared/errors";
+import { lockVendorOrders } from "@/modules/orders/vendor-orders";
+
+// Row-lock helpers for the Phase 2 M3a financial commands. DR-011 fixes one global lock order:
+//
+//   checkout -> order -> vendor_orders (ASC id) -> fulfillments -> payment_attempt -> reservation
+//   -> allocations -> inventory_lots (ASC id) -> payment_receipt -> refund_cases
+//   -> refund_obligations -> refunds (ASC id) -> operations -> sellers (ASC id) -> vendor_payouts (ASC id)
+//
+// A command takes the locks it needs in that order and never goes back up. Each helper is one
+// raw `SELECT ... FOR UPDATE`, then reads the row it locked.
+
+/** Call first in every new financial command: a stuck lock or query fails fast instead of queueing. */
+export async function setCommandTimeouts(tx: Tx): Promise<void> {
+  await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+  await tx.$executeRaw`SET LOCAL statement_timeout = '15s'`;
+}
+
+/** checkout -> order -> every vendor_orders slice of the order (ASC id). Returns the locked order. */
+export async function lockOrderAggregate(tx: Tx, orderId: string): Promise<Order> {
+  const ref = await tx.order.findUnique({ where: { id: orderId }, select: { checkoutId: true } });
+  if (!ref) throw notFound();
+  await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+  await lockVendorOrders(tx, orderId);
+  return tx.order.findUniqueOrThrow({ where: { id: orderId } });
+}
+
+/** Locks one payment receipt. Take it after the order, allocations and lots. */
+export async function lockReceipt(tx: Tx, receiptId: string): Promise<PaymentReceipt> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.payment_receipts WHERE id = ${receiptId}::uuid FOR UPDATE`;
+  if (rows.length === 0) throw notFound();
+  return tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
+}
+
+/** Locks one refund case. Take it after the receipt, before refund obligations and refunds. */
+export async function lockRefundCase(tx: Tx, caseId: string): Promise<RefundCase> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.refund_cases WHERE id = ${caseId}::uuid FOR UPDATE`;
+  if (rows.length === 0) throw notFound();
+  return tx.refundCase.findUniqueOrThrow({ where: { id: caseId } });
+}
+
+/**
+ * Locks the given sellers in ascending id order, whatever order the caller lists them in, so
+ * two commands that touch the same sellers queue the same way. Repeated ids are locked once.
+ * Returns the locked rows in that order.
+ */
+export async function lockSellers(tx: Tx, sellerIds: string[]): Promise<Seller[]> {
+  const ids = [...new Set(sellerIds)].sort();
+  if (ids.length === 0) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.sellers WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+  if (rows.length !== ids.length) throw notFound();
+  return tx.seller.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } });
+}
+
+/**
+ * Locks one payout row (the last lock in DR-011). Written as raw SQL on purpose: the payout
+ * table belongs to the schema migration, not to this module. Returns the locked id, or null
+ * when no such payout exists.
+ */
+export async function lockPayout(tx: Tx, payoutId: string): Promise<string | null> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.vendor_payouts WHERE id = ${payoutId}::uuid FOR UPDATE`;
+  return rows[0]?.id ?? null;
+}
