@@ -2,18 +2,18 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Order, OrderState, SettingsVersion, VendorOrder, VendorOrderState } from "@/generated/prisma/client";
 import { transaction, type Tx } from "@/server/db";
-import { audit, SYSTEM_ACTOR, type Actor } from "@/modules/audit/audit";
+import { audit, type Actor } from "@/modules/audit/audit";
 import { cancelOrder } from "@/modules/fulfillment/commands";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { lockReservationForAttempt, reallocateAndCommit } from "@/modules/inventory/reservations";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { queueAlerts } from "@/modules/notifications/push";
 import { closeCaseIfDone, openRefundCase } from "@/modules/refunds/cases";
-import { addObligation } from "@/modules/refunds/obligations";
+import { addObligationWithShortfall } from "@/modules/refunds/obligations";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { lockOrderAggregate, lockReceipt, setCommandTimeouts } from "@/modules/shared/locks";
+import { lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
 import { remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -33,7 +33,8 @@ import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 //    the drop is never negative. orders.delivery_rwf, products_rwf and total_rwf never change; only
 //    effective_delivery_rwf does, set explicitly so the M3a fill trigger keeps it.
 // 3. Refund: with an applied receipt, a PARTIAL_CANCEL obligation for the slice subtotal plus the
-//    delivery drop, on the receipt's refund case.
+//    delivery drop, on the receipt's refund case, and the slice's own platform shortfall when
+//    goodwill already used (or holds) the headroom (rulings R11, R14).
 // 4. Last slice: the order is cancelled through cancelOrder, which adds the full-cancel residual.
 // 5. Shopper choice (F1, DR-149): recorded as an audit; the message and deadline job are M3b.
 
@@ -203,36 +204,35 @@ async function cancelSliceState(
 
 /**
  * Records what the cancelled slice owes the shopper: its subtotal plus the delivery drop, on the
- * receipt's refund case. When the receipt has nothing refundable left (a goodwill refund used it),
- * no case can be opened for it, so one is opened here and the amount is recorded as owed and as a
- * SHORTFALL_PLATFORM obligation: BeautyBOX funds it outside pawaPay and the case closes.
+ * receipt's refund case. The obligation is mandatory, so the case opens even when goodwill used the
+ * whole receipt (evenWhenExhausted). addObligationWithShortfall records the PARTIAL_CANCEL in full
+ * and, when the receipt can no longer pay all it owes, this slice's own SHORTFALL_PLATFORM (at most
+ * its amount, platform-funded; R14). An in-flight goodwill refund counts as if it will succeed, so
+ * nothing is deferred. No pawaPay refund is requested here: staff refund the payable part from the
+ * case. When nothing is payable the case may already be done, so it is closed if so.
  */
 async function recordSliceObligation(tx: Tx, order: Order, slice: VendorOrder, amountRwf: bigint, reason: string): Promise<bigint> {
   if (amountRwf <= 0n) return 0n;
   const receipt = await tx.paymentReceipt.findFirst({ where: { orderId: order.id, disposition: "APPLIED" }, orderBy: [{ verifiedAt: "asc" }, { id: "asc" }] });
   if (!receipt) return 0n;
   await lockReceipt(tx, receipt.id);
-  const caseReason = `A shop's items were cancelled before pickup: ${reason}`.slice(0, 500);
-  const dedupeKey = `partial-cancel:${slice.id}:${slice.snapshotRevision}`;
-  const owed = { orderId: order.id, receiptId: receipt.id, amountRwf, vendorOrderId: slice.id };
-  const caseId = await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "PARTIAL_CANCEL", reason: caseReason });
-  if (caseId) {
-    await addObligation(tx, { ...owed, caseId, source: "PARTIAL_CANCEL", dedupeKey });
-    return amountRwf;
-  }
-  const opened = await tx.refundCase.create({ data: { orderId: order.id, receiptId: receipt.id, source: "PARTIAL_CANCEL", reason: caseReason, createdAt: now() } });
-  await addObligation(tx, { ...owed, caseId: opened.id, source: "PARTIAL_CANCEL", dedupeKey });
-  const shortfall = await addObligation(tx, { ...owed, caseId: opened.id, source: "SHORTFALL_PLATFORM", dedupeKey: `${dedupeKey}:shortfall` });
-  if (shortfall.created) {
-    await audit(tx, {
-      actor: SYSTEM_ACTOR,
-      entityType: "refund_obligation",
-      entityId: shortfall.obligationId,
-      action: "REFUND_SHORTFALL_RECORDED",
-      after: { caseId: opened.id, orderId: order.id, receiptId: receipt.id, vendorOrderId: slice.id, amountRwf: Number(amountRwf), remainingRwf: 0 },
-    });
-  }
-  await closeCaseIfDone(tx, opened.id);
+  const caseId = await openRefundCase(
+    tx,
+    { orderId: order.id, receiptId: receipt.id, source: "PARTIAL_CANCEL", reason: `A shop's items were cancelled before pickup: ${reason}`.slice(0, 500) },
+    { evenWhenExhausted: true },
+  );
+  if (!caseId) throw new Error("A refund case must open for a cancelled slice.");
+  await lockRefundCase(tx, caseId);
+  const owed = await addObligationWithShortfall(tx, {
+    caseId,
+    orderId: order.id,
+    receiptId: receipt.id,
+    source: "PARTIAL_CANCEL",
+    amountRwf,
+    vendorOrderId: slice.id,
+    dedupeKey: `partial-cancel:${slice.id}:${slice.snapshotRevision}`,
+  });
+  if (owed.payableRwf === 0n) await closeCaseIfDone(tx, caseId);
   return amountRwf;
 }
 

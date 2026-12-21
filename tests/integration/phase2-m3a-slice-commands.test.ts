@@ -99,6 +99,25 @@ class SettlesRefunds extends FakePaymentAdapter {
   }
 }
 
+/** A staff refund of the order's receipt, requested and approved; not yet submitted to the provider. */
+async function approvedRefund(orderId: string, receiptId: string, amountRwf: number, reason = "Goodwill") {
+  const finance = await staffIdentity("FINANCE");
+  const requested = await requestRefund(finance, { orderId, receiptId, amountRwf, reason }, key(), null);
+  await decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason: "ok" }, key(), null);
+  return requested.id;
+}
+
+/** Runs the refund jobs until the refund succeeds (the provider settles at once). */
+async function settle(refundId: string) {
+  for (let i = 0; i < 8 && (await db().refund.findUniqueOrThrow({ where: { id: refundId } })).state !== "SUCCEEDED"; i++) {
+    await drainJobs();
+    advanceSeconds(10);
+  }
+  expect(await db().refund.findUniqueOrThrow({ where: { id: refundId } })).toMatchObject({ state: "SUCCEEDED" });
+}
+
+const caseOf = (caseId: string) => db().refundCase.findUniqueOrThrow({ where: { id: caseId } });
+
 /** A paid order on hold because stock could not be allocated, with the refund case the payment path opens. */
 async function stockHeldOrder() {
   const seeded = await twoShops({ state: "ON_HOLD" });
@@ -310,29 +329,89 @@ describe("cancelVendorOrder", () => {
     const { orderId, receiptId, vendorOrderIds: [a] } = await twoShops();
     // A staff goodwill refund of the whole 13,000 succeeds first: nothing is left to refund.
     setAdaptersForTests({ payments: new SettlesRefunds() });
-    const finance = await staffIdentity("FINANCE");
-    const requested = await requestRefund(finance, { orderId, receiptId: receiptId!, amountRwf: 13_000, reason: "Goodwill" }, key(), null);
-    await decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason: "ok" }, key(), null);
-    for (let i = 0; i < 8 && (await db().refund.findUniqueOrThrow({ where: { id: requested.id } })).state !== "SUCCEEDED"; i++) {
-      await drainJobs();
-      advanceSeconds(10);
-    }
-    expect(await db().refund.findUniqueOrThrow({ where: { id: requested.id } })).toMatchObject({ state: "SUCCEEDED" });
+    await settle(await approvedRefund(orderId, receiptId!, 13_000));
     expect(await db().refundCase.count({ where: { orderId, state: "OPEN" } })).toBe(0);
 
     const result = await cancelSlice(orderId, a!);
 
-    // The shopper is still owed 5,000; BeautyBOX funds it outside pawaPay.
+    // The shopper is still owed 5,000; BeautyBOX funds all of it outside pawaPay.
     expect(result).toMatchObject({ obligationRwf: 5_000, orderCancelled: false });
     const owed = (await obligationsOf(orderId)).filter((o) => o.source !== "GOODWILL");
-    expect(owed.map((o) => [o.source, o.amountRwf, o.dedupeKey])).toEqual([
-      ["PARTIAL_CANCEL", 5_000n, `partial-cancel:${a}:1`],
-      ["SHORTFALL_PLATFORM", 5_000n, `partial-cancel:${a}:1:shortfall`],
+    expect(owed.map((o) => [o.source, o.amountRwf, o.platformFundedRwf, o.dedupeKey])).toEqual([
+      ["PARTIAL_CANCEL", 5_000n, 0n, `partial-cancel:${a}:1`],
+      ["SHORTFALL_PLATFORM", 5_000n, 5_000n, `partial-cancel:${a}:1:shortfall`],
     ]);
-    const shortfallCase = await db().refundCase.findUniqueOrThrow({ where: { id: owed[0]!.caseId } });
+    // Only the shortfall is left, so the case closes at once and no pawaPay refund exists for it.
+    const shortfallCase = await caseOf(owed[0]!.caseId);
     expect(shortfallCase).toMatchObject({ source: "PARTIAL_CANCEL", receiptId, state: "CLOSED" });
     expect(owed[1]!.caseId).toBe(shortfallCase.id);
+    expect(await db().refund.count({ where: { caseId: shortfallCase.id } })).toBe(0);
     expect(await db().auditEvent.count({ where: { entityType: "refund_obligation", entityId: owed[1]!.id, action: "REFUND_SHORTFALL_RECORDED" } })).toBe(1);
+
+    // A later full cancel (R8, unchanged): the residual counts the succeeded goodwill as paying the
+    // order, so nothing more is owed and no case is left open.
+    await command(orderId, { action: "CANCEL", reason: "Shopper cancelled the rest" });
+    expect((await obligationsOf(orderId)).filter((o) => o.source !== "GOODWILL")).toHaveLength(2);
+    expect(await db().refundCase.count({ where: { orderId, state: "OPEN" } })).toBe(0);
+  });
+
+  it("records only the slice's own shortfall when goodwill used part of the headroom", async () => {
+    const { orderId, receiptId, vendorOrderIds: [a] } = await twoShops();
+    // Goodwill 10,000 of 13,000 succeeded: 3,000 is still refundable through pawaPay.
+    setAdaptersForTests({ payments: new SettlesRefunds() });
+    await settle(await approvedRefund(orderId, receiptId!, 10_000));
+
+    await cancelSlice(orderId, a!);
+
+    // Slice A owes 5,000: 3,000 through pawaPay, 2,000 funded by BeautyBOX.
+    const owed = (await obligationsOf(orderId)).filter((o) => o.source !== "GOODWILL");
+    expect(owed.map((o) => [o.source, o.amountRwf, o.platformFundedRwf])).toEqual([
+      ["PARTIAL_CANCEL", 5_000n, 0n],
+      ["SHORTFALL_PLATFORM", 2_000n, 2_000n],
+    ]);
+    const caseId = owed[0]!.caseId;
+    expect(owed[1]!.caseId).toBe(caseId);
+    expect(await caseOf(caseId)).toMatchObject({ state: "OPEN" });
+
+    // The 3,000 refund, once verified, covers what the receipt can pay: the case closes.
+    const refundId = await approvedRefund(orderId, receiptId!, 3_000, "Shop A cancelled");
+    expect(await db().refund.findUniqueOrThrow({ where: { id: refundId } })).toMatchObject({ caseId });
+    await settle(refundId);
+    expect(await caseOf(caseId)).toMatchObject({ state: "CLOSED" });
+  });
+
+  it("goodwill in flight counts as paid: the shortfall is sized at once and the case closes later", async () => {
+    setAdaptersForTests({ payments: new SettlesRefunds() });
+
+    // Goodwill 10,000 approved, not yet paid, on an OPEN staff-request case.
+    const part = await twoShops();
+    const goodwill = await approvedRefund(part.orderId, part.receiptId!, 10_000);
+    const goodwillCase = (await db().refund.findUniqueOrThrow({ where: { id: goodwill } })).caseId;
+    await cancelSlice(part.orderId, part.vendorOrderIds[0]!);
+    const owed = (await obligationsOf(part.orderId)).filter((o) => o.source !== "GOODWILL");
+    // No deferral: the obligation lands on that case with its 2,000 shortfall at once.
+    expect(owed.map((o) => [o.caseId, o.source, o.amountRwf, o.platformFundedRwf])).toEqual([
+      [goodwillCase, "PARTIAL_CANCEL", 5_000n, 0n],
+      [goodwillCase, "SHORTFALL_PLATFORM", 2_000n, 2_000n],
+    ]);
+    await settle(goodwill);
+    // The goodwill paid nothing of the slice: 3,000 is still owed through pawaPay.
+    expect(await caseOf(goodwillCase)).toMatchObject({ state: "OPEN" });
+    const sliceRefund = await approvedRefund(part.orderId, part.receiptId!, 3_000, "Shop A cancelled");
+    await settle(sliceRefund);
+    expect(await caseOf(goodwillCase)).toMatchObject({ state: "CLOSED" });
+
+    // Goodwill of the whole 13,000 in flight: the slice is all shortfall, and the case closes
+    // as soon as the goodwill succeeds, with no other refund.
+    const whole = await twoShops();
+    const all = await approvedRefund(whole.orderId, whole.receiptId!, 13_000);
+    const allCase = (await db().refund.findUniqueOrThrow({ where: { id: all } })).caseId;
+    await cancelSlice(whole.orderId, whole.vendorOrderIds[0]!);
+    expect((await obligationsOf(whole.orderId)).filter((o) => o.source === "SHORTFALL_PLATFORM").map((o) => [o.amountRwf, o.platformFundedRwf])).toEqual([[5_000n, 5_000n]]);
+    expect(await caseOf(allCase)).toMatchObject({ state: "OPEN" });
+    await settle(all);
+    expect(await caseOf(allCase)).toMatchObject({ state: "CLOSED" });
+    expect(await db().refund.count({ where: { caseId: allCase } })).toBe(1);
   });
 
   it("replay with the same idempotency key returns the same result", async () => {
