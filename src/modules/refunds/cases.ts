@@ -1,6 +1,6 @@
 import "server-only";
 import type { Tx } from "@/server/db";
-import type { RefundCaseSource } from "@/generated/prisma/client";
+import type { RefundCaseSource, RefundObligationSource } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
 
 // Refund/resolution cases. Opening a case moves no money: refunds are requested,
@@ -18,6 +18,17 @@ import { now } from "@/modules/shared/clock";
  */
 export function holdsRefundBudget(r: { state: string; verificationFlag: string | null }): boolean {
   return ["APPROVED", "QUEUED", "SUBMITTED", "PENDING", "SUCCEEDED"].includes(r.state) || (r.state === "FAILED" && r.verificationFlag === "NEEDS_REVIEW");
+}
+
+/**
+ * An obligation the shopper is owed and a case must see paid before it closes. GOODWILL is
+ * defined by its own refund, and SHORTFALL_PLATFORM is paid by Finance outside pawaPay, so
+ * neither is a debt the case's refunds must cover (Phase 2 M3a).
+ */
+export const NOT_OWED_OBLIGATION_SOURCES = ["GOODWILL", "SHORTFALL_PLATFORM"] as const satisfies readonly RefundObligationSource[];
+
+export function isOwedObligation(source: RefundObligationSource): boolean {
+  return !(NOT_OWED_OBLIGATION_SOURCES as readonly RefundObligationSource[]).includes(source);
 }
 
 /** Money still refundable from a receipt: verified amount minus succeeded and reserved refunds. */
@@ -61,19 +72,37 @@ export async function openRefundCase(
 }
 
 /**
- * Closes a case when its purpose is fulfilled. A case created by a staff request (a
- * discretionary, possibly partial refund) closes when all its refunds are final. Every
- * other case (cancellation, stock hold, overpayment, payment review) means the customer
- * is owed the collected money, so it stays open until the receipt is fully refunded:
- * a partial refund never silently closes it (RF-16).
+ * Closes a case when its purpose is fulfilled.
+ * - A case that owes specific amounts (refund obligations other than goodwill and a platform
+ *   shortfall: a cancelled slice, the rest of a cancelled order, a return) closes when all its
+ *   refunds are final and the provider-verified allocations of its succeeded refunds cover every
+ *   such obligation. Only what the case records as a platform shortfall may stay unpaid by
+ *   refunds: Finance settles it outside pawaPay.
+ * - Otherwise, today's rule. A case created by a staff request (a discretionary, possibly
+ *   partial refund) closes when all its refunds are final. Every other case (cancellation,
+ *   stock hold, overpayment, payment review) means the customer is owed the collected money,
+ *   so it stays open until the receipt is fully refunded: a partial refund never silently
+ *   closes it (RF-16).
  */
 export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   const refundCase = await tx.refundCase.findUniqueOrThrow({ where: { id: caseId }, include: { refunds: true } });
   if (refundCase.state !== "OPEN") return;
   // A failed refund still under finance review is not final: money may have left (DR-043).
   const allFinal = refundCase.refunds.every((r) => r.state === "SUCCEEDED" || r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW"));
+  const obligations = await tx.refundObligation.findMany({
+    where: { caseId },
+    include: { allocations: { select: { verifiedAmountRwf: true, refund: { select: { state: true } } } } },
+  });
+  const owed = obligations.filter((o) => isOwedObligation(o.source));
   let done: boolean;
-  if (refundCase.source === "STAFF_REQUEST") {
+  if (owed.length > 0) {
+    const uncovered = owed.reduce((n, o) => {
+      const verified = o.allocations.reduce((v, a) => (a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null ? v + a.verifiedAmountRwf : v), 0n);
+      return verified >= o.amountRwf ? n : n + (o.amountRwf - verified);
+    }, 0n);
+    const platformFunded = obligations.reduce((n, o) => (o.source === "SHORTFALL_PLATFORM" ? n + o.amountRwf : n), 0n);
+    done = allFinal && uncovered <= platformFunded;
+  } else if (refundCase.source === "STAFF_REQUEST") {
     done = refundCase.refunds.length > 0 && allFinal;
   } else if (refundCase.receiptId) {
     const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: refundCase.receiptId } });
