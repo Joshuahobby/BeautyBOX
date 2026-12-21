@@ -67,6 +67,7 @@ export async function receiptRemaining(tx: Tx, receiptId: string): Promise<numbe
 export async function openRefundCase(
   tx: Tx,
   input: { orderId: string; receiptId: string | null; source: RefundCaseSource; reason: string; requestedByStaffId?: string | null },
+  options: { evenWhenExhausted?: boolean } = {},
 ): Promise<string | null> {
   const existing = await tx.refundCase.findFirst({
     where: input.receiptId
@@ -83,7 +84,9 @@ export async function openRefundCase(
     }
     return existing.id;
   }
-  if (input.receiptId && (await receiptRemaining(tx, input.receiptId)) <= 0) return null;
+  // A mandatory obligation (a return) is owed even when goodwill used the whole receipt: with
+  // evenWhenExhausted the case is opened anyway, to carry its platform shortfall.
+  if (input.receiptId && !options.evenWhenExhausted && (await receiptRemaining(tx, input.receiptId)) <= 0) return null;
   const created = await tx.refundCase.create({
     data: {
       orderId: input.orderId,
