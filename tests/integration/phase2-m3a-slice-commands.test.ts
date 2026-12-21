@@ -665,3 +665,42 @@ describe("final fix wave: order commands around cancelled slices, timeouts and l
     expect(caseLock).toBeLessThan(refundLock);
   });
 });
+
+describe("final fix wave: a slice cancel authorizes the actor first (C1)", () => {
+  it("an actor who may not cancel is refused before the version is checked or the order is locked", async () => {
+    const { orderId, vendorOrderIds: [a, b] } = await twoShops();
+    const memberB = await membershipOf(b!);
+    const order = await orderOf(orderId);
+    const stale = { orderId, vendorOrderId: a!, expectedVersion: order.version - 1, reason: "The shop ran out" };
+    // A stale version from someone with no right to cancel is still a refusal of the person, not a conflict.
+    await expectDomainError(cancelVendorOrder({ type: "VENDOR", id: memberB.id }, stale, key(), null), "FORBIDDEN");
+    const finance = await staffIdentity("FINANCE");
+    await expectDomainError(cancelVendorOrder({ type: "STAFF", id: finance.staffId }, stale, key(), null), "FORBIDDEN");
+    // The refusal claims no idempotency key and takes no order lock.
+    const { queries } = await captureSql(() => cancelVendorOrder({ type: "VENDOR", id: memberB.id }, stale, key(), null));
+    expect(queries.filter((q) => /idempotency_records|FROM commerce\.orders .*FOR UPDATE/.test(q.query))).toEqual([]);
+  });
+
+  it("a replay by an actor who is no longer allowed is refused", async () => {
+    const { orderId, vendorOrderIds: [a] } = await twoShops();
+    const memberA = await membershipOf(a!);
+    const vendor: Actor = { type: "VENDOR", id: memberA.id };
+    const order = await orderOf(orderId);
+    const value = { orderId, vendorOrderId: a!, expectedVersion: order.version, reason: "The shop ran out" };
+    const k = key();
+    expect(await cancelVendorOrder(vendor, value, k, null)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+    await db().sellerMembership.update({ where: { id: memberA.id }, data: { isActive: false } });
+    await expectDomainError(cancelVendorOrder(vendor, value, k, null), "FORBIDDEN");
+
+    // The same for staff who lost orders.cancel.
+    const two = await twoShops();
+    const staff = await staffIdentity("OPERATIONS");
+    const staffActor: Actor = { type: "STAFF", id: staff.staffId };
+    const twoOrder = await orderOf(two.orderId);
+    const staffValue = { orderId: two.orderId, vendorOrderId: two.vendorOrderIds[0]!, expectedVersion: twoOrder.version, reason: "The shop ran out" };
+    const sk = key();
+    await cancelVendorOrder(staffActor, staffValue, sk, null);
+    await db().staffMember.update({ where: { id: staff.staffId }, data: { isActive: false } });
+    await expectDomainError(cancelVendorOrder(staffActor, staffValue, sk, null), "FORBIDDEN");
+  });
+});

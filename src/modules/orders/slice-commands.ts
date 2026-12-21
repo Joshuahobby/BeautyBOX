@@ -109,7 +109,7 @@ async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, act
  * Who may cancel a slice: a SYSTEM job; staff with orders.cancel (an active staff member); a vendor
  * actor only for its own shop's slice (an active membership of the slice's seller).
  */
-async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: VendorOrder): Promise<void> {
+async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: { sellerId: string }): Promise<void> {
   if (actor.type === "SYSTEM") return;
   if (actor.type === "STAFF" && actor.id) {
     const staff = await tx.staffMember.findUnique({ where: { id: actor.id }, select: { isActive: true, role: true } });
@@ -325,6 +325,12 @@ export async function cancelVendorOrder(
   const reason = requireReason(input.reason);
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
+    // Who may cancel comes first (a plain read of the slice): before the idempotency key, so a
+    // replay by someone who has since lost the right is refused, and before the lock and the
+    // version check, so a refusal takes no lock and reveals nothing about the order.
+    const target = await tx.vendorOrder.findUnique({ where: { id: input.vendorOrderId }, select: { orderId: true, sellerId: true } });
+    if (!target || target.orderId !== input.orderId) throw notFound();
+    await authorizeSliceCancel(tx, actor, target);
     const claim = await claimIdempotencyKey(tx, {
       scope: `${actor.type.toLowerCase()}:${actor.id ?? "system"}:vendor-order-cancel:${input.vendorOrderId}`,
       key: idempotencyKey,
