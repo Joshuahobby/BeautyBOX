@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
+import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { db } from "@/server/db";
-import { addToCart, drainJobs, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain } from "./harness";
+import { PHONES, addToCart, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain } from "./harness";
 
 // Phase 2 M3a Task 1: the financial core schema. Each test states the rule it pins.
 
@@ -279,6 +280,55 @@ describe("effective delivery", () => {
     await expect(set("delivery_rwf + 1")).rejects.toMatchObject(ownerError("23514", "orders_effective_delivery_bounds"));
     await expect(set("0")).resolves.toBeDefined();
   });
+
+  it("follows delivery_rwf when the live build rewrites the fee, and keeps an explicit change (DR-037)", async () => {
+    const order = await paidOrder();
+    const read = () => ownerQuery(`SELECT effective_delivery_rwf::text AS e, delivery_rwf::text AS d FROM commerce.orders WHERE id = $1`, [order.order_id]).then((r) => r.rows[0]);
+    // The M2c build changes delivery_rwf together with total_rwf (OVERRIDE_DELIVERY_FEE, a new payment intent).
+    const setFee = (fee: number) => asRuntime(
+      `UPDATE commerce.orders SET delivery_rwf = $2::bigint, total_rwf = products_rwf + $2::bigint WHERE id = $1::uuid RETURNING effective_delivery_rwf::text AS e`,
+      [order.order_id, fee],
+    );
+    await expect(setFee(1000)).resolves.toEqual([{ e: "1000" }]);
+    await expect(setFee(4000)).resolves.toEqual([{ e: "4000" }]);
+    // An update that leaves delivery_rwf alone keeps an explicit effective fee (Task 7's path).
+    const update = (set: string) => asRuntime(`UPDATE commerce.orders SET ${set} WHERE id = $1::uuid RETURNING effective_delivery_rwf::text AS e`, [order.order_id]);
+    await expect(update("effective_delivery_rwf = 2500")).resolves.toEqual([{ e: "2500" }]);
+    await expect(update("version = version + 1")).resolves.toEqual([{ e: "2500" }]);
+    await expect(update("delivery_rwf = 4000, total_rwf = products_rwf + 4000")).resolves.toEqual([{ e: "2500" }]);
+    // Setting both in one statement keeps the explicit value.
+    await expect(update("delivery_rwf = 3000, total_rwf = products_rwf + 3000, effective_delivery_rwf = 1200")).resolves.toEqual([{ e: "1200" }]);
+    expect(await read()).toEqual({ e: "1200", d: "3000" });
+  });
+
+  it("a staff delivery-fee override to a lower fee on an unpaid order still works and moves the effective fee", async () => {
+    const shop = await seedShop();
+    const session = await newCustomer();
+    await addToCart(session, shop.cleanser.id, 1);
+    const ready = await readyCheckout(session);
+    const started = await pay(session, ready, { phone: PHONES.fail });
+    await drainJobs();
+    await settleAndDrain();
+    const attempt = await db().paymentAttempt.findUniqueOrThrow({ where: { id: started.attemptId } });
+    const before = await db().order.findUniqueOrThrow({ where: { id: attempt.orderId } });
+    expect(before.state).toBe("AWAITING_PAYMENT");
+    expect(before.effectiveDeliveryRwf).toBe(before.deliveryRwf);
+    const lower = Number(before.deliveryRwf) - 500;
+    expect(lower).toBeGreaterThan(0);
+
+    const authUserId = crypto.randomUUID();
+    const member = await db().staffMember.create({
+      data: { authUserId, email: `ops-${authUserId.slice(0, 6)}@example.test`, displayName: "Ops", role: "OPERATIONS" },
+    });
+    const ops = { staffId: member.id, authUserId, role: member.role, displayName: member.displayName, email: member.email, roleVersion: member.roleVersion };
+    await applyOrderCommand(
+      ops, before.id, { action: "OVERRIDE_DELIVERY_FEE", expectedVersion: before.version, reason: "Fee correction", deliveryRwf: lower }, key(), null,
+    );
+
+    const after = await db().order.findUniqueOrThrow({ where: { id: before.id } });
+    expect(after.deliveryRwf).toBe(BigInt(lower));
+    expect(after.effectiveDeliveryRwf).toBe(BigInt(lower));
+  });
 });
 
 // ---------------------------------------------------------------- seller ledger
@@ -312,6 +362,10 @@ describe("vendor_ledger_entries", () => {
       .rejects.toMatchObject(pgError("23505", "vendor_ledger_entries_dedupe_key_key"));
     await expect(ledgerInsert({ sellerId: sellerB.id, type: "PAYOUT_DEBIT", amount: -5000, vendorPayoutId: payoutB, dedupeKey: `payout-debit:${payoutB}` }))
       .resolves.toHaveLength(1);
+    // A return link always comes with its vendor order, so the return's seller check always runs.
+    const record = await insertReturnRecord(order, staff);
+    await expect(ledgerInsert({ sellerId: sellerA.id, type: "MANUAL_ADJUSTMENT", amount: -50, returnRecordId: record, dedupeKey: `adjustment:${crypto.randomUUID()}` }))
+      .rejects.toMatchObject(pgError("23514", "vendor_ledger_entries_links"));
     await expect(ledgerInsert({ sellerId: sellerA.id, type: "MANUAL_ADJUSTMENT", amount: -50, dedupeKey: `adjustment:${crypto.randomUUID()}` }))
       .resolves.toHaveLength(1);
   });

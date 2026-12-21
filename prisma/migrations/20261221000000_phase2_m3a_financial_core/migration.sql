@@ -29,12 +29,45 @@ CREATE TYPE "commerce"."LedgerEntryType" AS ENUM (
 CREATE TYPE "commerce"."PayoutState" AS ENUM ('DRAFT', 'PROCESSING', 'PAID', 'NEEDS_REVIEW', 'FAILED', 'CANCELLED');
 CREATE TYPE "commerce"."PayoutAdapter" AS ENUM ('MANUAL_FINANCE', 'PAWAPAY_PAYOUT');
 
--- ---------------------------------------------------------------- sellers
+-- The live tables are altered in the DR-011 lock order the running build also follows: orders,
+-- then vendor_orders, then sellers. Altering them in another order could deadlock with a live
+-- payment start that holds an order and waits on its slices.
 
--- "Faster payout" (DR-171). negative_balance_since is set while the seller owes BeautyBOX money.
-ALTER TABLE commerce.sellers
-  ADD COLUMN fast_payout_enabled boolean NOT NULL DEFAULT false,
-  ADD COLUMN negative_balance_since timestamptz(3);
+-- ---------------------------------------------------------------- orders
+
+-- What the shopper still owes for delivery after slice cancellations. Only the slice-cancel
+-- command (Task 7) sets it below delivery_rwf.
+ALTER TABLE commerce.orders
+  ADD COLUMN effective_delivery_rwf bigint,
+  ADD CONSTRAINT orders_effective_delivery_bounds CHECK (effective_delivery_rwf BETWEEN 0 AND delivery_rwf);
+
+-- DR-037. The M2c build neither sets nor knows effective_delivery_rwf, and it rewrites
+-- delivery_rwf on an unpaid order (a staff fee override, and a new payment attempt after a
+-- verified failure). So an insert without a value takes delivery_rwf, and an update that changes
+-- delivery_rwf without itself changing effective_delivery_rwf moves the effective fee with it.
+-- An update that sets effective_delivery_rwf explicitly keeps that value.
+CREATE FUNCTION commerce.orders_fill_effective_delivery() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.effective_delivery_rwf := COALESCE(NEW.effective_delivery_rwf, NEW.delivery_rwf);
+  ELSIF NEW.delivery_rwf IS DISTINCT FROM OLD.delivery_rwf
+    AND NEW.effective_delivery_rwf IS NOT DISTINCT FROM OLD.effective_delivery_rwf THEN
+    NEW.effective_delivery_rwf := NEW.delivery_rwf;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER orders_fill_effective_delivery
+  BEFORE INSERT OR UPDATE OF delivery_rwf ON commerce.orders
+  FOR EACH ROW EXECUTE FUNCTION commerce.orders_fill_effective_delivery();
+
+-- Begin delivery backfill
+UPDATE commerce.orders SET effective_delivery_rwf = delivery_rwf WHERE effective_delivery_rwf IS NULL;
+-- End delivery backfill
 
 -- ---------------------------------------------------------------- vendor_orders
 
@@ -125,31 +158,12 @@ UPDATE commerce.vendor_orders v
  WHERE s.id = v.seller_id AND s.type = 'FIRST_PARTY' AND v.commission_bps IS NULL;
 -- End commission backfill
 
--- ---------------------------------------------------------------- orders
+-- ---------------------------------------------------------------- sellers
 
--- What the shopper still owes for delivery after slice cancellations. Only the slice-cancel
--- command (Task 7) lowers it; products_rwf, delivery_rwf and total_rwf stay immutable.
-ALTER TABLE commerce.orders
-  ADD COLUMN effective_delivery_rwf bigint,
-  ADD CONSTRAINT orders_effective_delivery_bounds CHECK (effective_delivery_rwf BETWEEN 0 AND delivery_rwf);
-
-CREATE FUNCTION commerce.orders_fill_effective_delivery() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-BEGIN
-  NEW.effective_delivery_rwf := COALESCE(NEW.effective_delivery_rwf, NEW.delivery_rwf);
-  RETURN NEW;
-END;
-$$;
-
-CREATE TRIGGER orders_fill_effective_delivery
-  BEFORE INSERT ON commerce.orders
-  FOR EACH ROW EXECUTE FUNCTION commerce.orders_fill_effective_delivery();
-
--- Begin delivery backfill
-UPDATE commerce.orders SET effective_delivery_rwf = delivery_rwf WHERE effective_delivery_rwf IS NULL;
--- End delivery backfill
+-- "Faster payout" (DR-171). negative_balance_since is set while the seller owes BeautyBOX money.
+ALTER TABLE commerce.sellers
+  ADD COLUMN fast_payout_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN negative_balance_since timestamptz(3);
 
 -- ---------------------------------------------------------------- refund_cases
 
@@ -170,7 +184,8 @@ CREATE UNIQUE INDEX refund_cases_one_open_per_receipt ON commerce.refund_cases (
 
 -- ---------------------------------------------------------------- return_records, return_lines
 
--- One staff-recorded return. Append-only: a correction is a new record.
+-- One staff-recorded return. Append-only: a recorded return is never edited or deleted. Its units
+-- stay returned, so a mistake is corrected with a ledger adjustment, not by recording them again.
 CREATE TABLE commerce.return_records (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL,
@@ -283,6 +298,9 @@ BEGIN
   IF NEW.last_unit > line_quantity THEN
     RAISE EXCEPTION 'Returned units must lie within the order line''s quantity' USING ERRCODE = '23514';
   END IF;
+  -- Race-safe only when the caller serialises returns of the order first: Task 8's acceptReturn
+  -- must lock the order (and its lines) before it inserts. Two concurrent inserts that skip that
+  -- lock cannot see each other's uncommitted rows here, and both would pass.
   IF EXISTS (
     SELECT 1 FROM commerce.return_lines r
     WHERE r.order_line_id = NEW.order_line_id AND r.first_unit <= NEW.last_unit AND r.last_unit >= NEW.first_unit
@@ -580,6 +598,9 @@ CREATE TABLE commerce.vendor_ledger_entries (
       WHEN 'PAYOUT_REVERSAL' THEN vendor_payout_id IS NOT NULL
       ELSE true
     END
+    -- A linked return is checked against the seller through its vendor order, so a return link
+    -- needs a vendor order on every entry type, MANUAL_ADJUSTMENT included.
+    AND (return_record_id IS NULL OR vendor_order_id IS NOT NULL)
   )
 );
 CREATE UNIQUE INDEX vendor_ledger_entries_dedupe_key_key ON commerce.vendor_ledger_entries (dedupe_key);
@@ -618,6 +639,7 @@ BEGIN
       RAISE EXCEPTION 'Ledger entry and payout belong to different sellers' USING ERRCODE = '23514';
     END IF;
   END IF;
+  -- vendor_ledger_entries_links requires a vendor order whenever a return is linked.
   IF NEW.return_record_id IS NOT NULL AND slice_order IS NOT NULL THEN
     SELECT order_id INTO record_order FROM commerce.return_records WHERE id = NEW.return_record_id;
     IF record_order <> slice_order THEN

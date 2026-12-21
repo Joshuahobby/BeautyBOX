@@ -2121,15 +2121,15 @@ model BundleItem {
 }
 
 model PushEnrollment {
-  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orderId      String         @map("order_id") @db.Uuid
-  deviceHash   String         @map("device_hash")
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId      String   @map("order_id") @db.Uuid
+  deviceHash   String   @map("device_hash")
   /// Authenticated ciphertext. Cleared on unsubscribe, revocation, expiry or completion.
   subscription String?
   locale       String
-  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(3)
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  order        Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
   deliveries   PushDelivery[]
 
   @@unique([orderId, deviceHash])
@@ -2140,11 +2140,11 @@ model PushEnrollment {
 }
 
 model PushDelivery {
-  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  enrollmentId String         @map("enrollment_id") @db.Uuid
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  enrollmentId String   @map("enrollment_id") @db.Uuid
   event        String
-  state        String         @default("QUEUED")
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  state        String   @default("QUEUED")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   enrollment   PushEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
 
   @@unique([enrollmentId, event])
