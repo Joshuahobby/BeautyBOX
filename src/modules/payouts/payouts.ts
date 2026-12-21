@@ -345,7 +345,10 @@ export async function resolvePayout(
   if (input.outcome === "PAID" && !reference) {
     throw new PayoutRefusal("PAYOUT_REFERENCE_REQUIRED", "Enter the transfer reference before marking a payout paid.", "VALIDATION_ERROR");
   }
-  if (reference) assertSafeStaffReason(reference);
+  // A transfer reference is an identifier (often a long run of digits), not free text, so it is length-checked only.
+  if (reference.length > 120) {
+    throw new DomainError("VALIDATION_ERROR", "The transfer reference is too long.", { fieldErrors: [{ field: "providerReference", message: "Use at most 120 characters." }] });
+  }
 
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);

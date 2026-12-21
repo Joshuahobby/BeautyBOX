@@ -349,6 +349,12 @@ describe("resolvePayout", () => {
     expect((await balance(sellerId)).maturedRwf).toBe(18_000n);
   });
 
+  it("a numeric mobile-money transfer id is accepted as the reference", async () => {
+    const { payout } = await processing();
+    await expect(resolve(payout, "PAID", { providerReference: "x".repeat(121) })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(await resolve(payout, "PAID", { providerReference: "MP261221184523456789" })).toMatchObject({ state: "PAID", providerReference: "MP261221184523456789" });
+  });
+
   it("needs-review can be paid", async () => {
     const { payout } = await processing();
     const review = await resolve(payout, "NEEDS_REVIEW");
