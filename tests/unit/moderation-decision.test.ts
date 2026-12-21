@@ -23,6 +23,8 @@ describe("the moderation decision's Rwanda FDA answer", () => {
     // Pause waits for the answer; the other decisions do not.
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Pause product/);
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Approve product/);
+    expect(html).toContain("When the answer is Yes,");
+    expect(html).not.toContain("When ticked while pausing");
   });
 
   it("shows no FDA question when pausing is not available", () => {

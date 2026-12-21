@@ -1,5 +1,28 @@
 # Test evidence
 
+## Phase 2 Milestone 3a pre-PR fixes and read-only hosted pre-checks — 22 December 2026
+
+Source: `t3/phase2-m3a` from `bb568fa` (`main` at `1c58166`), plus the changes committed with this entry. All local checks ran on Windows with Node 22.23.1. Hosted checks were strictly read-only against `PRODUCTION` through `.env.staging.local` (`--legacy-prod-staging-file`); nothing was applied or written to any hosted database.
+
+What changed:
+
+- `scripts/lib/ops-target.ts` and `scripts/ops/hosted-migrate.ts`: added `hasNonTransactionalSql(sql)` so `--` comments, nested `/* ... */` comments, `'...'` literals, `E'...'` escape strings and `$tag$...$tag$` dollar-quoted blocks containing `CONCURRENTLY` or `VACUUM` do not falsely block transactional migrations. Neither M3a `migration.sql` file was edited. Added unit tests in `tests/unit/ops-env-safety.test.ts` (including both real M3a migration files).
+- `src/components/staff/ModerationDecision.tsx`: replaced `"When ticked while pausing,"` with `"When the answer is Yes,"` to match the Yes/No Rwanda FDA choice, with matching assertions in `tests/unit/moderation-decision.test.ts`.
+- Docs updated: `docs/CONTENT-REVIEW.md` (remaining M3a copy approved on 22 December 2026), `AGENTS.md` (synthetic-data rule updated past G2 / DR-105), `docs/PROGRESS.md` and `docs/RELEASE-CHECKLIST.md` (stale final-review/final-head wording replaced).
+
+| Check | Exit | Result |
+| --- | --- | --- |
+| Live revision check (`curl.exe -sI`) | 0 | `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` both returned HTTP 200 with `X-Beautybox-Revision: 1c58166d780f1eea08a2440612d8be4fdc83d16f` |
+| Read-only pre-apply SQL checks (`BEGIN READ ONLY`) on `PRODUCTION` | 0 | Two OPEN refund cases per receipt: `0`; third-party unsliced order lines: `0`; third-party slices: `0`; non-standard unsliced order references: `0`; past-acceptance revisions without `paid_at`: `0`. Database counts: `10` orders, `0` existing slices |
+| `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` (before scanner fix) | 1 | `PRODUCTION`, `23 applied; 2 pending`, stopped falsely on `-- No CONCURRENTLY;` comments in both M3a migrations |
+| `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` (after scanner fix) | 0 | `deployment profile PRODUCTION`; `23 applied; 2 pending: 20261221000000_phase2_m3a_financial_core, 20261221000100_phase2_m3a_slice_backfill`; `read-only run: nothing changed. To apply, add --apply --confirm PRODUCTION` |
+| `npm run verify` | 0 | Design tokens up to date; contract v1.2 matches; 64 image sources and 192 variants match; `next typegen` and `tsc --noEmit` pass; ESLint passes; unit tests: 89 files passed, 1,140/1,140 tests passed |
+
+**Not run, and why:**
+
+- **Hosted migration `--apply`.** Waits for GitHub Actions CI to pass on the draft PR.
+- **Full integration and Playwright suites.** Run by GitHub Actions CI on the draft PR; neither M3a `migration.sql` file changed since `1528e43` (1,020/1,028 integration with 8 external skips, 35/35 returns/catalogue/CSP browser tests, and DR-037 re-run 806/814 on `1c58166`).
+
 ## Phase 2 Milestone 3a final head — 21 December 2026
 
 Source: `1528e43` on `t3/phase2-m3a`, which merges the final fix wave (`7f29605`) into `f6dc848`; `main` was at `1c58166`. The commit that adds this entry changes documents only. Controller runs, local on Windows with Node 22.23.1, synthetic data and simulated providers; nothing was run against a hosted database, pawaPay or a real e-mail or SMS service.

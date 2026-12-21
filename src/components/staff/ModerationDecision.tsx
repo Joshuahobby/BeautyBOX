@@ -165,7 +165,7 @@ export function ModerationDecision({
             <span>No</span>
           </label>
           <p id="moderation-fda-help" className="label-text muted">
-            When ticked while pausing, the shop&apos;s &ldquo;Products approved without review&rdquo; setting is turned off. Faster payout stays unchanged.
+            When the answer is Yes, the shop&apos;s &ldquo;Products approved without review&rdquo; setting is turned off. Faster payout stays unchanged.
           </p>
         </fieldset>
       ) : null}

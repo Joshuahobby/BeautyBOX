@@ -43,7 +43,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 ## Safety rules
 
 - **Data and providers:**
-  - Synthetic data only, in every environment, until gate G2 passes.
+  - Synthetic data only in local, test and isolated staging environments. Gate G2 passed on 26 November 2026 (DR-063) and the live shop opened on 10 December 2026 (DR-105), so the hosted PRODUCTION database holds real shop data; never seed demo data or run dark runs there.
   - pawaPay **sandbox** only. Never call production pawaPay or move real money.
   - No real SMS; SMS is a phase after launch (DR-057).
   - Real e-mail goes only from staging, and only to addresses the founder controls.

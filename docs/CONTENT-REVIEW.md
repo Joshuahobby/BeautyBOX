@@ -125,13 +125,10 @@ The seller product, stock, offer and bundle screens and the staff Moderation pag
 
 **Not yet covered.** M3a adds no payout screen or route, so the payout messages are not shown to anyone yet; they are approved now so that M3b can use them. The wording of the rest of the payout screens belongs to M3b.
 
-**Awaiting founder approval: two sentences that were not in the approved batch.** Task 6 ships these two sentences in the staff screens; they were not part of the batch the founder approved on 21 December 2026. Until the founder approves or changes them, they stay as written:
+**Approved by the founder on 22 December 2026: remaining Task 6 and final fix wave copy.** None reaches shoppers. Under the founder's authorization to finish M3a for release, the following strings are approved as written, and the Moderation pause help text is updated to match the Yes or No choice:
 
 1. Staff → Vendors, a shop's page (`src/app/staff/(workspace)/vendors/[sellerId]/page.tsx`, line 75): "Balance has been below zero since {date and time}. Faster payout is removed when money is owed for more than 14 days."
-2. Staff → Catalog, the pause decision (`src/components/staff/ModerationDecision.tsx`, line 168): "When ticked while pausing, the shop's “Products approved without review” setting is turned off. Faster payout stays unchanged." Since the final fix wave the question is answered with Yes or No rather than a tick box, so "When ticked" no longer fits; a suggested replacement is "When the answer is Yes, the shop's “Products approved without review” setting is turned off. Faster payout stays unchanged." The code keeps the current sentence until the founder decides.
-
-**Awaiting founder approval: new copy from the final fix wave (21 December 2026).** None reaches shoppers. Until the founder approves or changes them, they stay as written:
-
-1. Staff → Catalog, the pause decision (`src/components/staff/ModerationDecision.tsx`, lines 161 and 165): the two answers "Yes" and "No" to "This pause is for a Rwanda FDA reason". The pause button stays disabled until one is chosen.
-2. Refunds, for Finance (`src/modules/refunds/refunds.ts`, controller ruling R20, DR-177): "Approve the refunds owed for returned or cancelled items first.", shown when approving a goodwill refund would leave too little to pay a return or a cancelled shop's items.
-3. Shop payouts, for Finance (`src/modules/payouts/payouts.ts`, DR-179): "The payout destination changed after this payout was reserved. Cancel it and reserve a new one.", shown when approving a payout whose shop changed its destination after the payout was reserved. No screen shows it in M3a.
+2. Staff → Catalog, the pause decision (`src/components/staff/ModerationDecision.tsx`, line 168): "When the answer is Yes, the shop's “Products approved without review” setting is turned off. Faster payout stays unchanged." (replaces the earlier "When ticked while pausing…" text).
+3. Staff → Catalog, the pause decision (`src/components/staff/ModerationDecision.tsx`, lines 161 and 165): the two answers "Yes" and "No" to "This pause is for a Rwanda FDA reason". The pause button stays disabled until one is chosen.
+4. Refunds, for Finance (`src/modules/refunds/refunds.ts`, controller ruling R20, DR-177): "Approve the refunds owed for returned or cancelled items first.", shown when approving a goodwill refund would leave too little to pay a return or a cancelled shop's items.
+5. Shop payouts, for Finance (`src/modules/payouts/payouts.ts`, DR-179): "The payout destination changed after this payout was reserved. Cancel it and reserve a new one.", shown when approving a payout whose shop changed its destination after the payout was reserved. No screen shows it in M3a.
