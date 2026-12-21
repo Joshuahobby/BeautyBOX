@@ -12,10 +12,11 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { lineCommissions, splitLargestRemainder, sumUnits, takeUnits, unitAmounts } from "@/modules/shared/money-split";
-import { toRwf } from "@/modules/shared/money";
+import { formatRwf, toRwf } from "@/modules/shared/money";
+import { findPrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { canReturn } from "./policy";
+import { canReturn, returnWindowStart } from "./policy";
 
 // Unit-level returns (Phase 2 M3a, spec §3.3 acceptReturn and §4.3.E). Staff record a return
 // after a rider collected the goods and Ops inspected them. One command, one transaction:
@@ -203,8 +204,7 @@ async function recordReturn(
   const order: Order = await lockOrderAggregate(tx, input.orderId);
   if (order.state !== "DELIVERED") throw notAllowed("Only a delivered order can have a return.");
   const at = now();
-  const fulfillment = await tx.fulfillment.findUnique({ where: { orderId: order.id }, select: { deliveredConfirmedAt: true } });
-  const outsideWindow = checkPolicy(input, fulfillment?.deliveredConfirmedAt ?? null, at, checked.outsideWindowReason);
+  const outsideWindow = checkPolicy(input, returnWindowStart(await findPrimaryFulfillment(tx, order.id)), at, checked.outsideWindowReason);
 
   const orderLines = await tx.orderLine.findMany({
     where: { orderId: order.id, snapshotRevision: order.snapshotRevision },
@@ -218,7 +218,7 @@ async function recordReturn(
 
   const fee = BigInt(input.collectionFeeRwf);
   if (fee > order.deliveryRwf) {
-    throw invalid(`The collection fee can be at most the order's delivery fee (${order.deliveryRwf} RWF).`, [{ field: "collectionFeeRwf", message: "Too high." }]);
+    throw invalid(`The collection fee can be at most the order's delivery fee (${formatRwf(toRwf(order.deliveryRwf))}).`, [{ field: "collectionFeeRwf", message: "Too high." }]);
   }
 
   const commissionsBySlice = new Map<string, Map<string, bigint>>();

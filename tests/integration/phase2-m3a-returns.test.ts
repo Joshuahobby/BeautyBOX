@@ -8,11 +8,12 @@ import { maskPhone } from "@/modules/shared/phone";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { canReturn, RETURN_WINDOW_HOURS } from "@/modules/returns/policy";
+import { getOrderReturns } from "@/modules/returns/read";
 import { now } from "@/modules/shared/clock";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { NextRequest } from "next/server";
 import { GET as getReturns, POST as postReturn } from "@/app/api/v1/staff/orders/[orderId]/returns/route";
-import { params, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
+import { captureSql, params, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
 import { addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M3a Task 8: unit-level returns. A return refunds exactly the returned units (bundle
@@ -480,6 +481,64 @@ describe("acceptReturn: window and policy", () => {
     // The real return then gives the same amounts, even with the preview's key.
     const real = await record(ops, input(orderId, [{ orderLineId: line.id, quantity: 1 }], { disposition: "RETURN_TO_SELLER" }), k);
     expect(real).toMatchObject({ dryRun: false, netRwf: 999, deliveryRefundRwf: 2_000, refundRwf: 2_999, lines: preview.lines, sellerCharges: preview.sellerCharges });
+  });
+});
+
+describe("final fix wave: the delivery time that starts the window (ruling R19) and the fee wording", () => {
+  /** An order delivered before the M0 build: no server-confirmed time, only the recorded delivery time. */
+  async function legacyDelivered(deliveredAt: Date | null) {
+    const delivered = await deliveredThirdPartyOrder([bundleSeller()]);
+    await ownerQuery(`UPDATE commerce.fulfillments SET delivered_confirmed_at = NULL, delivered_at = $2 WHERE order_id = $1`, [delivered.orderId, deliveredAt]);
+    return delivered;
+  }
+  const one = (d: Awaited<ReturnType<typeof legacyDelivered>>, extra: Partial<AcceptReturnInput> = {}) =>
+    input(d.orderId, [{ orderLineId: d.linesBySeller[0]![0]!.id, quantity: 1 }], { disposition: "RETURN_TO_SELLER", ...extra });
+
+  it("A5: with no confirmed time, the window starts at the recorded delivery time, in the command and the read", async () => {
+    const deliveredAt = new Date(now().getTime() - HOUR);
+    const legacy = await legacyDelivered(deliveredAt);
+    const view = await getOrderReturns(ops, legacy.orderId);
+    expect(view).toMatchObject({ deliveredConfirmedAt: deliveredAt.toISOString(), withinWindow: true, canRecord: true });
+    expect((await record(ops, one(legacy))).id).not.toBeNull();
+  });
+
+  it("A5: with neither time, nothing can be returned and the dialog agrees", async () => {
+    const legacy = await legacyDelivered(null);
+    expect(await getOrderReturns(ops, legacy.orderId)).toMatchObject({ deliveredConfirmedAt: null, withinWindow: false, canRecord: false });
+    const error = await record(ops, one(legacy)).then(() => null, (e: unknown) => e);
+    expect(error).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: "This order's delivery has not been confirmed, so nothing can be returned yet." });
+  });
+
+  it("A5: the window boundary is the same from the recorded delivery time", async () => {
+    // The test clock follows real time, so the order is put 10 seconds inside the window.
+    const legacy = await legacyDelivered(new Date(now().getTime() - RETURN_WINDOW_HOURS * HOUR + 10_000));
+    // Just under 7 days: still open.
+    expect(await getOrderReturns(ops, legacy.orderId)).toMatchObject({ withinWindow: true, canRecord: true });
+    expect((await record(ops, one(legacy, { dryRun: true }))).dryRun).toBe(true);
+    // 20 seconds later it is just over 7 days: closed, for both the command and the dialog.
+    advanceSeconds(20);
+    expect(await getOrderReturns(ops, legacy.orderId)).toMatchObject({ withinWindow: false, canRecord: false });
+    await expect(record(ops, one(legacy))).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+  });
+
+  it("M1: the command and the read address the primary fulfillment (order_id, sequence = 1)", async () => {
+    const { orderId, linesBySeller } = await deliveredThirdPartyOrder([bundleSeller()]);
+    const reads = async (fn: () => Promise<unknown>) => {
+      const { queries, error } = await captureSql(fn);
+      expect(error).toBeUndefined();
+      return queries.map((q) => q.query).filter((q) => /FROM "?commerce"?\."?fulfillments"?/.test(q));
+    };
+    const commandReads = await reads(() => record(ops, input(orderId, [{ orderLineId: linesBySeller[0]![0]!.id, quantity: 1 }], { disposition: "RETURN_TO_SELLER", dryRun: true })));
+    const viewReads = await reads(() => getOrderReturns(ops, orderId));
+    for (const q of [...commandReads, ...viewReads]) expect(q).toMatch(/"?sequence"?\s*=/);
+    expect(commandReads.length).toBeGreaterThan(0);
+    expect(viewReads.length).toBeGreaterThan(0);
+  });
+
+  it("A1: the collection fee cap is written as RWF 2,000", async () => {
+    const { orderId, linesBySeller } = await deliveredThirdPartyOrder([bundleSeller()]);
+    const error = await record(ops, input(orderId, [{ orderLineId: linesBySeller[0]![0]!.id, quantity: 1 }], { collectionFeeRwf: 2_001 })).then(() => null, (e: unknown) => e);
+    expect(error).toMatchObject({ code: "VALIDATION_ERROR", message: "The collection fee can be at most the order's delivery fee (RWF 2,000)." });
   });
 });
 
