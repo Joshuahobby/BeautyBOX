@@ -1,5 +1,27 @@
 # Test evidence
 
+## Phase 2 Milestone 3a final head — 21 December 2026
+
+Source: `1528e43` on `t3/phase2-m3a`, which merges the final fix wave (`7f29605`) into `f6dc848`; `main` was at `1c58166`. The commit that adds this entry changes documents only. Controller runs, local on Windows with Node 22.23.1, synthetic data and simulated providers; nothing was run against a hosted database, pawaPay or a real e-mail or SMS service.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `LOCAL_PG_PORT=55346 npm run setup:local -- --reset`, then `npm run db:generate` | 0 | both databases rebuilt from empty with every migration, including the edited `20261221000000` and `20261221000100` |
+| `npm run typecheck` | 0 | pass |
+| `npm run lint` | 0 | pass |
+| `npm run contract:check` | 0 | v1.2 matches |
+| `npm run test:unit` | 0 | 89 files; 1,137/1,137 tests |
+| `npm run test:integration` (full suite) | 0 | 71 files passed, 2 skipped (73); 1,020 tests passed, 8 skipped (1,028); the race suite passed, so 0 deadlocks |
+| `E2E_PORT=3148 npx playwright test tests/e2e/phase2-m3a-returns.spec.ts tests/e2e/phase2-m2c-catalogue.spec.ts tests/e2e/csp.spec.ts`, after the integration run and not alongside it | 0 | 35 passed (3.1 min) |
+| **DR-037 compatibility re-run.** The live build `1c58166` in a separate local worktree, with both migrations copied in exactly as at `1528e43`; `LOCAL_PG_PORT=54350 npm run setup:local -- --reset` applied both to its dev and test databases; then `npm run test:integration` | 0 | 61 files passed, 2 skipped (63); 806 tests passed, 8 skipped (814). The same as the first run before the fix wave, so no live-build test depends on what the fix wave changed in the migrations |
+
+**Not run, and why:**
+
+- **The full Playwright suite.** Only the returns spec and the two specs that open the moderation pages were run; the FDA Yes or No answer is covered by a unit test of the markup, not by a browser test.
+- **A rollback to the M2c build.** The Prisma enum failure in the DEPLOYMENT rollback notes was found by reading the runtime.
+- **The 8 skipped integration tests,** which need sandbox or hosted-storage credentials.
+- **The hosted migration.** It waits for the founder (DR-037 checkpoint): first the read-only plan with the M3a pre-checks in DEPLOYMENT, then `--apply`.
+
 ## Phase 2 Milestone 3a final fix wave — 21 December 2026
 
 Source: branch `t3/phase2-m3a-final-fix`, from `f6dc848`. The code under test is `19bdb32`; the commit after it adds only this entry and two document lines. All runs were local, on Windows with Node 22.23.1, against local PostgreSQL on port 54343 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service.
