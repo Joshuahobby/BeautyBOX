@@ -1,5 +1,5 @@
 import "server-only";
-import { Prisma, type PayoutState, type Seller, type StaffRole, type VendorPayout } from "@/generated/prisma/client";
+import { Prisma, StaffRole, type PayoutState, type Seller, type VendorPayout } from "@/generated/prisma/client";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { postLedgerEntry, sellerBalances } from "@/modules/ledger/ledger";
@@ -7,6 +7,7 @@ import { enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/out
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type ErrorCode } from "@/modules/shared/errors";
+import { formatRwf, toRwf } from "@/modules/shared/money";
 import { lockPayout, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { settingRwf } from "@/modules/shared/money-split";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
@@ -155,7 +156,7 @@ export async function reservePayout(
   requireCapability(staff);
   if (!isUuid(input.sellerId)) throw notFound();
   if (input.amountRwf !== undefined && (!Number.isSafeInteger(input.amountRwf) || input.amountRwf < 1)) {
-    throw new DomainError("VALIDATION_ERROR", "Enter a payout amount of at least 1 RWF.", {
+    throw new DomainError("VALIDATION_ERROR", "Enter a payout amount of at least RWF 1.", {
       fieldErrors: [{ field: "amountRwf", message: "Enter a whole number of RWF, at least 1." }],
     });
   }
@@ -192,9 +193,9 @@ export async function reservePayout(
     const minimum = settingRwf(settings.minPayoutRwf);
     const { maturedRwf } = await sellerBalances(tx, seller.id, at);
     const amount = input.amountRwf === undefined ? maturedRwf : BigInt(input.amountRwf);
-    if (maturedRwf < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The matured balance is below the minimum payout of ${minimum} RWF.`);
-    if (amount > maturedRwf) throw new PayoutRefusal("PAYOUT_OVER_BALANCE", `At most ${maturedRwf} RWF can be paid out now.`);
-    if (amount < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The minimum payout is ${minimum} RWF.`);
+    if (maturedRwf < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The matured balance is below the minimum payout of ${formatRwf(toRwf(minimum))}.`);
+    if (amount > maturedRwf) throw new PayoutRefusal("PAYOUT_OVER_BALANCE", `At most ${formatRwf(toRwf(maturedRwf))} can be paid out now.`);
+    if (amount < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The minimum payout is ${formatRwf(toRwf(minimum))}.`);
 
     const payout = await tx.vendorPayout.create({
       data: {
@@ -247,7 +248,7 @@ function destinationSnapshot(seller: Seller) {
 
 /** How many staff roles hold `payouts.execute`, counted over ACTIVE members. */
 async function activeExecutors(tx: Tx): Promise<number> {
-  const roles = (["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"] as const).filter((role: StaffRole) => can(role, "payouts.execute"));
+  const roles = Object.values(StaffRole).filter((role) => can(role, "payouts.execute"));
   return tx.staffMember.count({ where: { isActive: true, role: { in: roles } } });
 }
 
@@ -255,7 +256,9 @@ async function activeExecutors(tx: Tx): Promise<number> {
  * DRAFT -> PROCESSING, and the VENDOR_PAYOUT_EXECUTE job is queued in the same transaction.
  * Dual control: the approver must differ from the creator while two or more ACTIVE staff can
  * execute payouts. With fewer, the creator may approve their own payout only as an ADMIN and
- * with a note (PAYOUT_SOLO_NOTE_REQUIRED); the note is audited.
+ * with a note (PAYOUT_SOLO_NOTE_REQUIRED); the note is audited. Locks the seller, then the payout
+ * (DR-011), and refuses while the shop's payouts are on hold (PAYOUT_ON_HOLD) or when the
+ * destination changed after the payout was reserved.
  */
 export async function approvePayout(
   staff: StaffIdentity,
@@ -275,12 +278,21 @@ export async function approvePayout(
     });
     if (claim.kind === "REPLAY") return viewOf(await tx.vendorPayout.findUniqueOrThrow({ where: { id: claim.resourceId } }));
 
-    if (!(await lockPayout(tx, payoutId))) throw notFound();
+    // The seller comes first in the lock order (DR-011), so read it from the payout (it never changes), lock, then lock the payout.
+    const ref = await tx.vendorPayout.findUnique({ where: { id: payoutId }, select: { sellerId: true } });
+    if (!ref) throw notFound();
+    const [seller] = await lockSellers(tx, [ref.sellerId]);
+    if (!seller || !(await lockPayout(tx, payoutId))) throw notFound();
     const payout = await tx.vendorPayout.findUniqueOrThrow({ where: { id: payoutId } });
     if (payout.version !== input.expectedVersion) {
       throw new DomainError("VERSION_CONFLICT", "This payout changed since you opened it. Reload to see the current state.");
     }
     if (payout.state !== "DRAFT") throw new PayoutRefusal("PAYOUT_NOT_DRAFT", "Only a draft payout can be approved.");
+    if (seller.payoutHoldActive) throw new PayoutRefusal("PAYOUT_ON_HOLD", "Payouts to this shop are on hold.");
+    // Defence in depth: a destination change cancels the draft (invalidateDraftPayouts), so this should never be reached.
+    if (seller.payoutDestinationVersion !== payout.destinationVersion) {
+      throw new PayoutRefusal("PAYOUT_DESTINATION_UNVERIFIED", "The payout destination changed after this payout was reserved. Cancel it and reserve a new one.");
+    }
 
     let soloNote: string | null = null;
     if (payout.createdByStaffId === staff.staffId) {
@@ -342,8 +354,9 @@ const FROM: Record<PayoutOutcome, readonly PayoutState[]> = {
  *  - FAILED (from PROCESSING or NEEDS_REVIEW) and CANCELLED (from DRAFT) post exactly one
  *    PAYOUT_REVERSAL `payout-reversal:{id}` that puts the money back on the seller's balance.
  *  - NEEDS_REVIEW (from PROCESSING) keeps the debit.
- * A payout already in the requested outcome returns as it is, whatever the key or version: a
- * final state never changes again, so a replay or a race writes nothing twice.
+ * A payout already in the requested final outcome (PAID, FAILED, CANCELLED) returns as it is,
+ * whatever the key or version: a final state never changes again, so a replay or a race writes
+ * nothing twice. NEEDS_REVIEW is not final, so a repeat of it is checked like any other change.
  */
 export async function resolvePayout(
   staff: StaffIdentity,
@@ -380,8 +393,9 @@ export async function resolvePayout(
     if (!(await lockPayout(tx, payoutId))) throw notFound();
     const payout = await tx.vendorPayout.findUniqueOrThrow({ where: { id: payoutId } });
 
-    // Already where the caller wants it (a replay under another key, or the loser of a race): the same result.
-    if (payout.state === input.outcome) {
+    // Already in the final state the caller wants (a replay under another key, or the loser of a race): the same result.
+    // NEEDS_REVIEW is not final, so a repeat of it goes through the version and transition checks below.
+    if (FINAL.includes(input.outcome) && payout.state === input.outcome) {
       await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_payout", resourceId: payoutId, responseStatus: 200 });
       return viewOf(payout);
     }
@@ -389,6 +403,9 @@ export async function resolvePayout(
       throw new DomainError("VERSION_CONFLICT", "This payout changed since you opened it. Reload to see the current state.");
     }
     if (!FROM[input.outcome].includes(payout.state)) {
+      if (payout.state === "NEEDS_REVIEW" && input.outcome === "CANCELLED") {
+        throw new PayoutRefusal("PAYOUT_TRANSITION_NOT_ALLOWED", "This payout is being reviewed. Resolve the review first.");
+      }
       throw new PayoutRefusal("PAYOUT_TRANSITION_NOT_ALLOWED", `A ${payout.state.toLowerCase().replace("_", " ")} payout cannot be marked ${input.outcome.toLowerCase().replace("_", " ")}.`);
     }
 
