@@ -670,3 +670,16 @@ describe("schema surface", () => {
     for (const row of rows) expect(row.proconfig, row.proname).toEqual(["search_path=\"\""]);
   });
 });
+
+describe("final fix wave: the obligation tenant guard (M3)", () => {
+  it("refuses an obligation on a case that has no receipt", async () => {
+    const order = await paidOrder();
+    const { rows } = await ownerQuery(
+      `INSERT INTO commerce.refund_cases (order_id, receipt_id, source, state, reason) VALUES ($1, NULL, 'STAFF_REQUEST', 'OPEN', 'No receipt') RETURNING id`,
+      [order.order_id],
+    );
+    await expect(insertObligation(rows[0].id as string, order, 100)).rejects.toMatchObject({ code: "23514", message: expect.stringContaining("same order") });
+    // The same obligation on the order's receipt case is accepted.
+    await expect(insertObligation(await openCase(order), order, 100)).resolves.toEqual(expect.any(String));
+  });
+});
