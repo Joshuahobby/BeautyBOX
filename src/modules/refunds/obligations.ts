@@ -138,6 +138,48 @@ export async function addObligation(
 }
 
 /**
+ * Records a mandatory obligation whose amount is fixed (a return; later a cancelled slice), and
+ * the part of it the receipt can no longer pay. The obligation is always recorded in full. When
+ * what the receipt owes and has not yet refunded is more than it can still refund (an earlier
+ * discretionary goodwill refund used the headroom), the difference is recorded as a
+ * SHORTFALL_PLATFORM obligation (`{dedupeKey}:shortfall`, platform-funded, audited
+ * REFUND_SHORTFALL_RECORDED) that Finance pays outside pawaPay. Nothing throws.
+ *
+ * The shortfall recorded is this obligation's own, at most its amount: `min(amount, max(0, gap))`
+ * (ruling R14). Every mandatory obligation records its own shortfall when it is inserted, so a
+ * later obligation never inherits a gap an earlier one left uncovered.
+ *
+ * Returns `payableRwf`: how much a pawaPay refund may now be requested for (the amount minus that
+ * capped shortfall, never below 0), and `shortfallRwf`. Idempotent: a replay returns the same
+ * numbers and writes nothing.
+ *
+ * Unlike the full-cancel residual (addResidualOrShortfall), this never defers while a goodwill
+ * refund is in flight. The obligation's amount is fixed whatever goodwill does; only the split
+ * between the pawaPay refund and BeautyBOX's platform-funded part depends on the timing, so the
+ * shopper is paid the same total either way. An in-flight goodwill refund that holds budget
+ * counts as if it will succeed; if it later fails, its own amount becomes refundable again.
+ */
+export async function addObligationWithShortfall(
+  tx: Tx,
+  input: Parameters<typeof addObligation>[1],
+): Promise<{ obligationId: string; created: boolean; payableRwf: bigint; shortfallRwf: bigint }> {
+  const { obligationId, created } = await insertObligation(tx, input);
+  const shortfallKey = `${input.dedupeKey}:shortfall`;
+  if (created) {
+    const gap = await shortfallGap(tx, input.receiptId);
+    const own = min(input.amountRwf, gap.shortfall > 0n ? gap.shortfall : 0n);
+    if (own > 0n) {
+      await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: shortfallKey, gap: { ...gap, shortfall: own } });
+    }
+  }
+  const obligation = await tx.refundObligation.findUniqueOrThrow({ where: { id: obligationId }, select: { amountRwf: true } });
+  const shortfall = await tx.refundObligation.findUnique({ where: { dedupeKey: shortfallKey }, select: { amountRwf: true } });
+  const shortfallRwf = shortfall?.amountRwf ?? 0n;
+  const payableRwf = obligation.amountRwf > shortfallRwf ? obligation.amountRwf - shortfallRwf : 0n;
+  return { obligationId, created, payableRwf, shortfallRwf };
+}
+
+/**
  * The receipt's verified amount minus everything already owed from it: every obligation (a
  * goodwill one only for what its SUCCEEDED refund paid; never a platform shortfall, which the
  * receipt does not pay), and any refund holding budget that no obligation accounts for (refunds
