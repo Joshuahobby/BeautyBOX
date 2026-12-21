@@ -55,51 +55,50 @@ Each task was reviewed by a separate reviewer before its merge; the merged state
 
 ## Phase 2 Milestone 3a exit-gate races and index plans (Task 11) — 21 December 2026
 
-**This evidence comes from the Task 11 branch before its merge.** Branch `t3/phase2-m3a-task11`, commit `9048f66`, from base `2fc5de5` (Tasks 1 to 9; the milestone branch has since moved to `d34fa56` with Task 10, which touches none of the five files this branch changes, and the two merge cleanly according to the task report). **These runs were not repeated on the merged tree: the controller re-runs the two new files after merging them, and this entry does not claim that re-run happened.** The figures below are from the Task 11 report; I did not run these files myself. All runs were local, Node 22.23.1, PostgreSQL 16.16 on port 54341, synthetic data, the simulated payment provider.
+**This evidence comes from the Task 11 branch before its merge.** Branch `t3/phase2-m3a-task11`, final commit `7b0cde3` (it keeps `f4b9d39` and `9048f66`), from base `2fc5de5` (Tasks 1 to 9; the milestone branch has since moved to `d34fa56` with Task 10, which touches none of the files this branch changes, and the two merge cleanly according to the task report). **These runs were not repeated on the merged tree: the controller re-runs the two new files after merging them, and this entry does not claim that re-run happened.** The figures below are from the Task 11 report, including its polish round; I did not run these files myself. All runs were local, Node 22.23.1, PostgreSQL 16.16 on port 54341, synthetic data, the simulated payment provider.
 
-Commits: `f4b9d39` (the outstanding-payout lookup reads through the one-outstanding-per-seller index: `payouts.ts`, its test and `vendor-helpers.ts`) and `9048f66` (`phase2-m3a-races.test.ts` with 9 tests and `phase2-m3a-indexes.test.ts` with 7 tests).
+Commits: `f4b9d39` (the outstanding-payout lookup reads through the one-outstanding-per-seller index: `payouts.ts`, its test and `vendor-helpers.ts`), `9048f66` (`phase2-m3a-races.test.ts` and `phase2-m3a-indexes.test.ts`) and `7b0cde3` (the polish round, test files only: the payout-listing plan now runs over PAID rows and must read in index order with no sort; every race asserts that no statement timeout or other stray error occurred; `captureSql` returns the error so the outstanding-lookup captures also assert `PAYOUT_OUTSTANDING`; the lock-order tally is split by round kind). No product code changed in the polish round.
 
 | Command | Result |
 | --- | --- |
-| `npx vitest run --project integration tests/integration/phase2-m3a-payouts.test.ts -t "one-outstanding-per-seller"`, before the fix | **Failed** (red): `Limit > Index Scan on vendor_payouts_seller_id_created_at_idx: expected false to be true`. The captured lookup read every payout of the shop through two bitmap scans instead of the partial index. |
-| `npx vitest run --project integration tests/integration/phase2-m3a-payouts.test.ts`, after the fix | 30/30 passed |
-| `npx vitest run --project integration tests/integration/phase2-m3a-indexes.test.ts --reporter=verbose --silent=false` | 7/7 passed |
-| `npx vitest run --project integration tests/integration/phase2-m3a-races.test.ts --reporter=verbose --silent=false` | 9/9 passed (after three expected values in the test itself were corrected to match the approved rules; no product bug) |
-| Both new files together | 2 files, 16/16 passed |
-| `npm run test:integration` (full suite, once, 1,390 s) | 71 files passed, 2 skipped; 978 tests passed, 8 skipped; exit 0 |
-| `npm run test:unit` | 88 files, 1,135/1,135 passed |
-| `npm run typecheck` and `npm run lint` | clean |
+| `npx vitest run --project integration tests/integration/phase2-m3a-payouts.test.ts -t "one-outstanding-per-seller"`, before the fix `f4b9d39` | **Failed** (red): `Limit > Index Scan on vendor_payouts_seller_id_created_at_idx: expected false to be true`. The captured lookup read every payout of the shop through two bitmap scans instead of the partial index. |
+| `npx vitest run --project integration tests/integration/phase2-m3a-races.test.ts tests/integration/phase2-m3a-indexes.test.ts tests/integration/phase2-m3a-payouts.test.ts --reporter=verbose --silent=false`, at `7b0cde3` | **3 files passed, 46/46.** The lock-order test was also re-run twice on its own (`-t "lock order"`) and passed both times. |
+| `npm run test:integration` (full suite, once, 1,390 s), at `9048f66` | 71 files passed, 2 skipped; 978 tests passed, 8 skipped; exit 0. **Not repeated after the polish round**, which changed test files only (see below). |
+| `npm run test:unit`, at `9048f66` | 88 files, 1,135/1,135 passed |
+| `npm run typecheck` and `npm run lint`, at `7b0cde3` | clean |
 
-**The races.** Each runs through a pool of only 3 database connections, so commands queue for connections as well as for row locks. A wrapper records the SQLSTATE of every failed transaction attempt, including the ones the app retries silently (`40001`, `40P01`), and `pg_stat_database.deadlocks` is read before and after. An unexpected failure (a raw database error, a lock timeout or a deadlock reaching the caller) fails the test. Last full run of both files:
+The first attempt of the final run failed with `ECONNREFUSED 127.0.0.1:54341` because the local database cluster had stopped. It was restarted with `LOCAL_PG_PORT=54341 npm run db:local -- start` (about 91 seconds of recovery); nothing was reset, and the run above was made after that.
 
-| Race | Outcomes | 40P01 | `pg_stat` deadlocks | 55P03 lock timeouts |
-| --- | --- | --- | --- | --- |
-| Lock order: 30 rounds of six concurrent commands (shop cancel, return, refund check, refund callback, payout, delivery confirmation) | Cancel: 15 ok, 11 refused `ACTION_NOT_ALLOWED`, 4 `VERSION_CONFLICT`. Return: 15 ok, 15 refused. Refund check and callback: 30 ok each. Payout: 30 ok. Confirm delivery: 15 ok, 11 `VERSION_CONFLICT`, 4 refused. Every round: exactly one payout and one debit, the ledger total and the matured and pending balances exact, the earning matures at the server confirmation time plus 168 h, one `UNCOMMIT` and no `RELEASE` for committed stock | 0 | +0 | 0 |
-| 20 parallel payout reservations by 4 Finance staff for one shop | 1 payout of 18,000 RWF, one debit, 19 refused `PAYOUT_OUTSTANDING`, balance 0 | 0 | +0 | 0 |
-| A stock hold resolved while a late payment succeeds, 10 rounds | The late collection became its own overpayment receipt every time; one PARTIAL_CANCEL obligation of 5,000 on the receipt that paid; one audit; both budgets hold | 0 | +0 | 0 |
-| A slice cancel racing the whole-order cancel, 10 rounds | Each lot: one `UNCOMMIT`, no `RELEASE`; committed stock back to 0 | 0 | +0 | 0 |
-| Two slice cancels racing, 10 rounds | 20 ok after `VERSION_CONFLICT` retries; obligations total 13,000 | 0 | +0 | 0 |
-| DR-043: a refund check racing a contradicting callback, 10 rounds | Callback first 8, check first 2; the contradiction was never lost (every round FAILED with NEEDS_REVIEW and 4,000 reserved) | 0 | +0 | 0 |
+**The races.** Each runs through a pool of only 3 database connections, so commands queue for connections as well as for row locks. A wrapper records the SQLSTATE of every failed transaction attempt, including the ones the app retries silently (`40001`, `40P01`), and `pg_stat_database.deadlocks` is read before and after. An unexpected failure (a raw database error, a lock timeout or a deadlock reaching the caller) fails the test, and after the polish round every race also asserts that statement timeouts are 0 and that no other error of any kind occurred. **Across every race: no deadlocks, no lock timeouts, no statement timeouts and no unclassified errors.** Final run of the three files:
+
+| Race | Outcomes |
+| --- | --- |
+| Lock order: 30 rounds of six concurrent commands (shop cancel, return, refund check, refund callback, payout, delivery confirmation) | Delivered 13, returned 13, cancelled 15 rounds. Payouts: 11,500 RWF four times and 18,000 RWF 26 times. Domain refusals: `ACTION_NOT_ALLOWED` 89 and `VERSION_CONFLICT` 17. Deadlocks 0, lock timeouts 0, serialization retries 0, `pg_stat` deadlocks +0. Every round: exactly one payout and one debit, the ledger total and the matured and pending balances exact, the earning matures at the server confirmation time plus 168 h, one `UNCOMMIT` and no `RELEASE` for committed stock |
+| 20 parallel payout reservations by 4 Finance staff for one shop | 1 won; 19 refused `PAYOUT_OUTSTANDING`; one debit; balance 0 |
+| A stock hold resolved while a late payment succeeds, 10 rounds | `resolveStockHold` was refused in all 10 rounds while the late payment was in flight (R10) and succeeded when run again; the late collection became its own overpayment receipt ten times; one PARTIAL_CANCEL obligation of 5,000 on the receipt that paid; one audit; both budgets hold |
+| A slice cancel racing the whole-order cancel, 10 rounds | Slice cancel ok 2, refused `ACTION_NOT_ALLOWED` 8; order cancel ok 10. Each lot: one `UNCOMMIT`, no `RELEASE`; committed stock back to 0 |
+| Two slice cancels racing, 10 rounds | 20 ok after `VERSION_CONFLICT` retries; obligations total 13,000 |
+| DR-043: a refund check racing a contradicting callback, 10 rounds | Callback first 8, check first 2; the contradiction was never lost (every round FAILED with NEEDS_REVIEW and 4,000 reserved) |
+
+**About the `VERSION_CONFLICT` refusals.** They are correct optimistic-concurrency behaviour, not faults. Most come from the slice cancel and from the delivery confirmation in rounds where the cancel changed the order first (it raises `orders.version`). The refund success also raises `orders.version`, so now and then (1 to 2 times in 30 rounds) it costs a delivery confirmation or a cancel its version. In each case the staff member reloads the order and tries again.
 
 Also: a delivery confirmed through the real staff route with a staff-entered time 10 days in the past returned 200 and was still held. The earning matured at the server's confirmation time plus 168 h; a payout was refused at once and at 167 h, and reserved at 168 h. `commerce.enforce_refund_budget()` is unchanged, and the existing schema test pins its definition.
 
-**Index plans** (10,000 rows in each of the six new tables, after `ANALYZE`, `EXPLAIN (ANALYZE, BUFFERS)` of the exact SQL the app sends; no planner settings forced; no sequential scan):
+**Index plans** (the six new tables hold about 10,000 rows each, and the payout table holds 7,920 PAID payouts for the listing; after `ANALYZE`; `EXPLAIN (ANALYZE, BUFFERS)` of the exact SQL the app sends; no planner settings forced; no sequential scan):
 
 | Query | Plan | Time | Buffers |
 | --- | --- | --- | --- |
-| `sellerBalances` | Aggregate over an index scan on `vendor_ledger_entries_seller_id_available_at_id_idx` | 0.10 to 0.19 ms | 3 |
-| Outstanding payout (`reservePayout`), after the fix | Limit over an index scan on `vendor_payouts_one_outstanding_per_seller` | 0.025 to 0.033 ms | 2 |
-| Payout listing by state and date, 50 rows | Bitmap scan on `vendor_payouts_state_created_at_id_idx`, then a sort | 0.14 to 0.22 ms | 41 |
-| Obligations by receipt | Bitmap scan on `refund_obligations_receipt_id_id_idx` | 0.10 to 0.12 ms | 13 to 14 |
-| Allocations by obligation | Bitmap scan on `refund_allocations_obligation_id_refund_id_idx` | 0.10 to 0.13 ms | 18 to 35 |
-| Obligations by case | Index scan on `refund_obligations_case_id_id_idx` | 0.07 to 0.13 ms | 6 |
-| Return lines by order line | Index scan on `return_lines_order_line_id_return_record_id_idx` | 0.11 to 0.13 ms | 10 |
+| `sellerBalances` | Aggregate over an index scan on `vendor_ledger_entries_seller_id_available_at_id_idx` | 0.104 ms | 3 |
+| Outstanding payout (`reservePayout`), after the fix | Limit over an index scan on `vendor_payouts_one_outstanding_per_seller` | 0.029 ms | 2 |
+| Payout listing by state and date, 50 rows, over 7,920 PAID rows | `Limit > Index Scan` on `vendor_payouts_state_created_at_id_idx`, with no sort and no bitmap scan (asserted exactly) | 0.129 ms | 46 |
+| Obligations by receipt | Index plan on `refund_obligations_receipt_id_id_idx` | 0.089 ms | 13 |
+| Allocations by obligation | Index plan on `refund_allocations_obligation_id_refund_id_idx` | 0.100 ms | 24 |
+| Obligations by case | Index scan on `refund_obligations_case_id_id_idx` | 0.095 ms | 6 |
+| Return lines by order line | Index scan on `return_lines_order_line_id_return_record_id_idx` | 0.081 ms | 10 |
 
-The payout listing does not exist in M3a (the Finance queue is M3b); its plan is for the shape it will have.
+The payout listing does not exist in M3a (the Finance queue is M3b); its plan is for the shape it will have. An earlier version of this test listed about 2,500 PROCESSING payouts; that count was wrong (only about 33 payouts are PROCESSING), and the test now lists the PAID rows.
 
-**Report status:** these figures are from the Task 11 report as first delivered. The task is correcting the report and tightening two of its tests in a polish round that was not finished when this entry was written; when it lands, this entry is updated from it.
-
-**Not run, and why:** the eight skipped integration tests (no sandbox or hosted-storage credentials); Playwright (no UI changed); `npm run contract:check` (no API changed); anything against a hosted database or a real provider (never); the merged tree (the controller's re-run, see above). **Limits of the fixtures:** the lock-order race funds the shop's matured balance with a manual adjustment, because each seeded order creates a new shop; the double-withdraw and backdated-delivery tests use real delivered earnings. A few synthetic rows (a second pending attempt, the stock-hold flag, the adjustment) are written directly through the runtime role, with all triggers on.
+**Not run, and why:** the full integration suite and the unit tests after the polish round (it changed four test files only and no product code; the three affected files were run, 46/46, and typecheck and lint were run); the eight skipped integration tests (no sandbox or hosted-storage credentials); Playwright (no UI changed); `npm run contract:check` (no API changed); anything against a hosted database or a real provider (never); the merged tree (the controller's re-run, see above). **Known limit found by the task:** several lock-taking paths do not set their own lock and statement timeouts; controller ruling R18 gives `CONFIRM_DELIVERY` them in the final fix wave of M3a (DR-181), and the race suite showed no need for the others. **Limits of the fixtures:** the lock-order race funds the shop's matured balance with a manual adjustment, because each seeded order creates a new shop; the double-withdraw and backdated-delivery tests use real delivered earnings. A few synthetic rows (a second pending attempt, the stock-hold flag, the adjustment) are written directly through the runtime role, with all triggers on.
 
 ## Phase 2 Milestone 2c deployed — 19 December 2026
 
