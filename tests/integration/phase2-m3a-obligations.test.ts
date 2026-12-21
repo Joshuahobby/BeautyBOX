@@ -6,7 +6,7 @@ import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { InitiationResult, RefundRequest, RefundStatus } from "@/adapters/payments/types";
 import { createProduct } from "@/modules/dev/fixtures";
 import { openRefundCase } from "@/modules/refunds/cases";
-import { addObligation, addObligationWithShortfall, addResidualOrShortfall, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
+import { addObligation, addObligationWithShortfall, addResidualOrShortfall, allocateRefund, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { decideRefund, handleRefundCheck, requestRefund, resolveRefundReview, type RefundView } from "@/modules/refunds/refunds";
 import { lockOrderAggregate, lockReceipt } from "@/modules/shared/locks";
@@ -590,5 +590,177 @@ describe("Task 8 fix round 1: a mandatory obligation with a platform shortfall (
     const before = { obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() };
     expect(await addReturn()).toEqual({ obligationId: first.obligationId, created: false, payableRwf: 0n, shortfallRwf: 500n });
     expect({ obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() }).toEqual(before);
+  });
+});
+
+describe("final fix wave: refunds never pay what is platform-funded, and never count past what a refund paid", () => {
+  /** A mandatory obligation recorded the way a return or a slice cancel records it, on the receipt's case. */
+  function mandatory(p: Awaited<ReturnType<typeof paidOrder>>, source: "RETURN" | "PARTIAL_CANCEL", amountRwf: bigint) {
+    return underLocks(p.order.id, p.receipt.id, async (tx) => {
+      const caseId = (await openRefundCase(tx, { orderId: p.order.id, receiptId: p.receipt.id, source, reason: "Owed items" }, { evenWhenExhausted: true }))!;
+      const dedupeKey = `${source === "RETURN" ? "return" : "partial-cancel"}:${randomUUID()}`;
+      const owed = await addObligationWithShortfall(tx, { caseId, orderId: p.order.id, receiptId: p.receipt.id, source, amountRwf, dedupeKey });
+      return { caseId, dedupeKey, ...owed };
+    });
+  }
+
+  /** The REQUESTED refund acceptReturn creates for a return's payable part, allocated to its own obligation. */
+  function returnRefund(p: Awaited<ReturnType<typeof paidOrder>>, caseId: string, obligationId: string, amountRwf: bigint) {
+    return underLocks(p.order.id, p.receipt.id, async (tx) => {
+      const refund = await tx.refund.create({ data: { caseId, receiptId: p.receipt.id, amountRwf, reason: "Return" }, select: { id: true } });
+      await allocateRefund(tx, refund.id, { targetObligationId: obligationId });
+      return refund.id;
+    });
+  }
+
+  it("B1: goodwill in flight, a cancelled slice's shortfall, then the goodwill fails: pawaPay pays only the payable part", async () => {
+    setAdaptersForTests({ payments: new RefusesAmounts([7000]) });
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 7000, "Goodwill for a late delivery");
+    const owed = await mandatory(p, "PARTIAL_CANCEL", 5000n);
+    expect(owed).toMatchObject({ payableRwf: 3000n, shortfallRwf: 2000n });
+    expect((await settleRefund(goodwill.id)).state).toBe("FAILED");
+
+    // 10,000 is refundable again, but 2,000 of the 5,000 is BeautyBOX's to pay outside pawaPay.
+    const refused = await expectDomainError(requestRefund(staff, { orderId: p.order.id, receiptId: p.receipt.id, amountRwf: 5000, reason: "Cancelled items" }, k(), null), "REFUND_LIMIT");
+    expect((refused as Error).message).toBe("At most RWF 3,000 is still owed on this refund case.");
+    const rest = await approvedRefund(staff, p, 3000, "Cancelled items");
+    expect((await settleRefund(rest.id)).state).toBe("SUCCEEDED");
+    expect(await caseState(owed.caseId)).toBe("CLOSED");
+  });
+
+  it("B1: a staff refund requested before the return's refund is approved cannot claim the platform-funded part", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 6000, "Goodwill");
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+    const owed = await mandatory(p, "RETURN", 6000n);
+    expect(owed).toMatchObject({ payableRwf: 4000n, shortfallRwf: 2000n });
+    await returnRefund(p, owed.caseId, owed.obligationId, owed.payableRwf);
+
+    const refused = await expectDomainError(requestRefund(staff, { orderId: p.order.id, receiptId: p.receipt.id, amountRwf: 2000, reason: "More" }, k(), null), "REFUND_LIMIT");
+    expect((refused as Error).message).toBe("Nothing more is owed on this refund case.");
+    expect(await db().refund.count({ where: { receiptId: p.receipt.id } })).toBe(2);
+  });
+
+  it("B2: after a lower PAID_BY_PROVIDER amount, the rest of the obligation can still be refunded and the case closes", async () => {
+    class LateSuccess extends FakePaymentAdapter {
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        const r = await db().refund.findUniqueOrThrow({ where: { providerRefundId: refundId } });
+        if (r.amountRwf !== 4000n) return super.getRefund(refundId);
+        await db().refund.update({ where: { providerRefundId: refundId }, data: { state: "FAILED", failureCode: "UNSPECIFIED_FAILURE", verificationFlag: "NEEDS_REVIEW", verifiedAt: new Date() } });
+        return succeededWith(refundId, 4000);
+      }
+    }
+    setAdaptersForTests({ payments: new LateSuccess() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const { caseId, obligationId } = await caseWithObligation(p, 4000n);
+    const refund = await approvedRefund(staff, p, 4000, "Cancelled items");
+    await settleRefund(refund.id);
+    const flagged = await db().refund.findUniqueOrThrow({ where: { id: refund.id } });
+    await resolveRefundReview(staff, refund.id, { expectedVersion: flagged.version, outcome: "PAID_BY_PROVIDER", providerReference: "PP-3000", paidAmountRwf: 3000, reason: "Dashboard shows 3,000" }, k(), null);
+    expect(await caseState(caseId)).toBe("OPEN");
+
+    const rest = await approvedRefund(staff, p, 1000, "The rest of the cancelled items");
+    expect(await allocationsOf(rest.id)).toMatchObject([{ obligationId, intendedAmountRwf: 1000n }]);
+    expect((await settleRefund(rest.id)).state).toBe("SUCCEEDED");
+    expect(await caseState(caseId)).toBe("CLOSED");
+  });
+
+  it("B2: a goodwill refund recorded as paid for less consumes only what it paid", async () => {
+    class LateSuccess extends FakePaymentAdapter {
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        await db().refund.update({ where: { providerRefundId: refundId }, data: { state: "FAILED", failureCode: "UNSPECIFIED_FAILURE", verificationFlag: "NEEDS_REVIEW", verifiedAt: new Date() } });
+        return succeededWith(refundId, 4000);
+      }
+    }
+    setAdaptersForTests({ payments: new LateSuccess() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 4000, "Goodwill");
+    await settleRefund(goodwill.id);
+    const flagged = await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } });
+    await resolveRefundReview(staff, goodwill.id, { expectedVersion: flagged.version, outcome: "PAID_BY_PROVIDER", providerReference: "PP-3000", paidAmountRwf: 3000, reason: "Dashboard shows 3,000" }, k(), null);
+    // 10,000 collected, 3,000 paid back as goodwill: 7,000 is still owed to the shopper on a full cancel.
+    expect(await underLocks(p.order.id, p.receipt.id, (tx) => owedUnallocatedRwf(tx, p.receipt.id))).toBe(7000n);
+  });
+
+  it("B3 (ruling R20): a requested goodwill refund cannot use the headroom a return still needs", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await requestRefund(staff, { orderId: p.order.id, receiptId: p.receipt.id, amountRwf: 3000, reason: "Goodwill" }, k(), null);
+    const owed = await mandatory(p, "RETURN", 8000n);
+    expect(owed.caseId).toBe((await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } })).caseId);
+    expect(owed).toMatchObject({ payableRwf: 8000n, shortfallRwf: 0n });
+    const returned = await returnRefund(p, owed.caseId, owed.obligationId, 8000n);
+
+    const refused = await expectDomainError(decideRefund(staff, goodwill.id, { expectedVersion: goodwill.version, decision: "APPROVE", reason: "ok" }, k(), null), "REFUND_LIMIT");
+    expect((refused as Error).message).toBe("Approve the refunds owed for returned or cancelled items first.");
+    expect(await db().refundObligation.count({ where: { source: "SHORTFALL_PLATFORM" } })).toBe(0);
+    expect((await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } })).state).toBe("REQUESTED");
+
+    // The return's refund goes first; the goodwill then fits only within what is left.
+    const r2 = await db().refund.findUniqueOrThrow({ where: { id: returned } });
+    await decideRefund(staff, returned, { expectedVersion: r2.version, decision: "APPROVE", reason: "ok" }, k(), null);
+    expect((await settleRefund(returned)).state).toBe("SUCCEEDED");
+    await expectDomainError(decideRefund(staff, goodwill.id, { expectedVersion: goodwill.version, decision: "APPROVE", reason: "ok" }, k(), null), "REFUND_LIMIT");
+    await decideRefund(staff, goodwill.id, { expectedVersion: goodwill.version, decision: "REJECT", reason: "Over budget" }, k(), null);
+    expect(await caseState(owed.caseId)).toBe("CLOSED");
+  });
+
+  it("B3 (ruling R20): goodwill that leaves enough for what is owed is approved", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await requestRefund(staff, { orderId: p.order.id, receiptId: p.receipt.id, amountRwf: 2000, reason: "Goodwill" }, k(), null);
+    const owed = await mandatory(p, "RETURN", 8000n);
+    await returnRefund(p, owed.caseId, owed.obligationId, 8000n);
+    expect(await decideRefund(staff, goodwill.id, { expectedVersion: goodwill.version, decision: "APPROVE", reason: "ok" }, k(), null)).toMatchObject({ state: "QUEUED" });
+  });
+
+  it("B4: a refund the provider confirms in another currency verifies nothing and keeps the case open", async () => {
+    class OtherCurrency extends FakePaymentAdapter {
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        return { kind: "SUCCEEDED", providerStatus: "COMPLETED", amountRwf: 4000, currency: "UGX", evidence: evidence(refundId) };
+      }
+    }
+    setAdaptersForTests({ payments: new OtherCurrency() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const { caseId } = await caseWithObligation(p, 4000n);
+    const refund = await approvedRefund(staff, p, 4000, "Cancelled items");
+    expect(await settleRefund(refund.id)).toMatchObject({ state: "SUCCEEDED", verificationFlag: "MISMATCH", providerAmountRwf: null });
+    expect(await allocationsOf(refund.id)).toMatchObject([{ intendedAmountRwf: 4000n, verifiedAmountRwf: null }]);
+    expect(await caseState(caseId)).toBe("OPEN");
+  });
+
+  it("B4: a refund the provider confirms for more than was sent does not close the case", async () => {
+    class PaysMore extends FakePaymentAdapter {
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        return succeededWith(refundId, 5000);
+      }
+    }
+    setAdaptersForTests({ payments: new PaysMore() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const { caseId } = await caseWithObligation(p, 4000n);
+    const refund = await approvedRefund(staff, p, 4000, "Cancelled items");
+    expect(await settleRefund(refund.id)).toMatchObject({ state: "SUCCEEDED", verificationFlag: "MISMATCH", providerAmountRwf: 5000n });
+    expect(await caseState(caseId)).toBe("OPEN");
+  });
+
+  it("B4: an unresolved over-amount MISMATCH also keeps a staff-request case open", async () => {
+    class PaysMore extends FakePaymentAdapter {
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        return succeededWith(refundId, 3000);
+      }
+    }
+    setAdaptersForTests({ payments: new PaysMore() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const refund = await approvedRefund(staff, p, 2000, "Goodwill");
+    expect(await settleRefund(refund.id)).toMatchObject({ state: "SUCCEEDED", verificationFlag: "MISMATCH", providerAmountRwf: 3000n });
+    expect(await caseState((await db().refund.findUniqueOrThrow({ where: { id: refund.id } })).caseId)).toBe("OPEN");
   });
 });

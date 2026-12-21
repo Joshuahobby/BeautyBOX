@@ -12,7 +12,7 @@ import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { closeCaseIfDone, holdsRefundBudget, openRefundCase } from "./cases";
-import { allocateRefund, hasOwedObligations, resumeDeferredResidual, settleAllocations } from "./obligations";
+import { allocateRefund, hasOwedObligations, mandatoryOutstandingRwf, resumeDeferredResidual, settleAllocations } from "./obligations";
 import { lockOrderAggregate, lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import { REFUND_CHECK_KEY } from "@/modules/payments/handlers";
 import { openOperation, operationView, resolveOperations, type OperationView } from "@/modules/operations/operations";
@@ -172,6 +172,15 @@ export async function decideRefund(
       const budget = await receiptBudget(tx, refund.receiptId);
       if (Number(refund.amountRwf) > budget.remaining) {
         throw new DomainError("REFUND_LIMIT", `Only ${budget.remaining} RWF remains refundable from this payment.`);
+      }
+      // Ruling R20: a goodwill refund is discretionary, a return or a cancelled slice is owed. A
+      // goodwill refund is approved only if the receipt can still pay what those mandatory
+      // obligations are owed (less their platform shortfalls). Nothing is recorded here.
+      const goodwillRwf = (
+        await tx.refundAllocation.findMany({ where: { refundId, releasedAt: null, obligation: { source: "GOODWILL" } }, select: { intendedAmountRwf: true } })
+      ).reduce((n, a) => n + a.intendedAmountRwf, 0n);
+      if (goodwillRwf > 0n && BigInt(budget.remaining) - goodwillRwf < (await mandatoryOutstandingRwf(tx, refund.receiptId))) {
+        throw new DomainError("REFUND_LIMIT", "Approve the refunds owed for returned or cancelled items first.");
       }
       const providerRefundId = randomUUID();
       await tx.refund.update({
@@ -468,7 +477,8 @@ async function checkRefund(job: ClaimedJob): Promise<JobOutcome> {
       // sent (a different, fractional or unreadable amount). Record it as done (so the deposit
       // is no longer blocked), keep the provider's amount as evidence when there is one and
       // flag it for finance; the customer is not told a confirmed amount (RF-11, DR-042).
-      await finishRefund(refund.id, { kind: "SUCCEEDED", mismatch: { providerAmountRwf: status.amountRwf } });
+      // An amount in another currency is never read as RWF: no amount is kept, nothing is verified.
+      await finishRefund(refund.id, { kind: "SUCCEEDED", mismatch: { providerAmountRwf: status.currency === "RWF" ? status.amountRwf : null } });
       return { kind: "DONE" };
     }
     await finishRefund(refund.id, { kind: "SUCCEEDED" });
