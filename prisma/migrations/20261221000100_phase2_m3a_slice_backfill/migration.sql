@@ -8,13 +8,17 @@
 -- its vendor_orders_fill_commission trigger (first-party shop: 0 bps).
 
 -- DR-156 state mapping, as syncFirstPartySlices applies it to a current slice:
---   AWAITING_PAYMENT -> AWAITING_PAYMENT     PAID, PREPARING -> ACCEPTED (accepted_at = paid_at)
+--   AWAITING_PAYMENT -> AWAITING_PAYMENT     PAID, PREPARING -> ACCEPTED
 --   ON_HOLD -> ON_HOLD     DISPATCHED -> IN_TRANSIT     DELIVERED -> DELIVERED
 --   CANCELLED -> CANCELLED_BEFORE_PICKUP
+-- A slice past acceptance (ACCEPTED, IN_TRANSIT, DELIVERED) gets accepted_at = paid_at, or the
+-- backfill time when an old order has no paid_at, so M2a's vendor_orders_accepted_at check holds.
 -- A revision that is no longer the order's current one gets AWAITING_PAYMENT and is marked
--- superseded now, as writeRevisionSlices does for the revisions it replaces.
+-- superseded now, as writeRevisionSlices does for the revisions it replaces; so is a slice of an
+-- older revision that is still live.
 --
--- Re-runnable: the INSERT only adds slices for a revision that has none. Written as plain
+-- Re-runnable: the INSERT only adds slices for a revision that has none, and the UPDATE only
+-- touches slices of an older revision that are not yet superseded. Written as plain
 -- statements so the integration test can replay exactly this text.
 
 -- Begin slice backfill
@@ -66,8 +70,8 @@ SELECT g.order_id,
        END,
        g.subtotal_rwf,
        g.line_count,
-       CASE WHEN g.snapshot_revision = o.snapshot_revision AND o.state IN ('PAID', 'PREPARING')
-            THEN o.paid_at END,
+       CASE WHEN g.snapshot_revision = o.snapshot_revision AND o.state IN ('PAID', 'PREPARING', 'DISPATCHED', 'DELIVERED')
+            THEN COALESCE(o.paid_at, now()) END,
        CASE WHEN g.snapshot_revision < o.snapshot_revision THEN now() END
   FROM (
     SELECT ol.order_id, ol.snapshot_revision, p.seller_id,
@@ -82,6 +86,14 @@ SELECT g.order_id,
  WHERE NOT EXISTS (
          SELECT 1 FROM commerce.vendor_orders vo
           WHERE vo.order_id = g.order_id AND vo.snapshot_revision = g.snapshot_revision);
+
+-- A live slice of a revision the order has moved past is superseded, as writeRevisionSlices does.
+UPDATE commerce.vendor_orders vo
+   SET superseded_at = now(), version = vo.version + 1
+  FROM commerce.orders o
+ WHERE o.id = vo.order_id
+   AND vo.snapshot_revision < o.snapshot_revision
+   AND vo.superseded_at IS NULL;
 -- End slice backfill
 
 -- A revision's order lines must have their seller's slice by the end of the transaction that wrote

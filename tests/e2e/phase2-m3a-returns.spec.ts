@@ -138,15 +138,15 @@ test("record a change-of-mind return at 360px and 1280px", async ({ page, browse
   await expectDialogFits(dialog);
   await expectNoHorizontalScroll(ops);
   // The details step, with the stepper at its lower limit: the button stays focusable and says so.
-  const oneFewer = dialog.getByRole("button", { name: /^One fewer Brow Pencil/ });
+  const oneFewer = dialog.getByRole("button", { name: /^One fewer Brow Pencil/ }).filter({ visible: true });
   await expect(oneFewer).toHaveAttribute("aria-disabled", "true");
   // Playwright counts aria-disabled as disabled, so read the native property: the button must stay focusable.
   expect(await oneFewer.evaluate((el: HTMLButtonElement) => el.disabled)).toBe(false);
   expect(await axeViolations(ops)).toEqual([]);
   // Reviewing with nothing chosen names the problem and moves focus to the first "One more" button.
-  await dialog.getByRole("button", { name: "Review refund" }).click();
-  await expect(dialog.getByText("Choose at least one item to return.")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /^One more Brow Pencil/ })).toBeFocused();
+  await dialog.getByRole("button", { name: "Review refund" }).filter({ visible: true }).click();
+  await expect(dialog.getByText("Choose at least one item to return.").filter({ visible: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^One more Brow Pencil/ }).filter({ visible: true })).toBeFocused();
   expect(await axeViolations(ops)).toEqual([]);
   const narrow = await fillAndReview(ops, dialog, deliveryRwf);
   expect(narrow.refundRwf).toBe(wide.refundRwf);

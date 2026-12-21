@@ -378,7 +378,10 @@ BEGIN
   IF NEW.return_record_id IS NOT NULL THEN
     SELECT order_id INTO record_order FROM commerce.return_records WHERE id = NEW.return_record_id;
   END IF;
-  IF case_order <> NEW.order_id OR receipt_order <> NEW.order_id OR case_receipt <> NEW.receipt_id
+  -- A case with no receipt cannot carry a receipt-bearing obligation (IS DISTINCT FROM catches
+  -- the NULL that <> would let through); a missing case still falls through to its foreign key.
+  IF case_order <> NEW.order_id OR receipt_order <> NEW.order_id
+     OR (case_order IS NOT NULL AND case_receipt IS DISTINCT FROM NEW.receipt_id)
      OR slice_order <> NEW.order_id OR record_order <> NEW.order_id THEN
     RAISE EXCEPTION 'A refund obligation, its case, receipt, vendor order and return must belong to the same order'
       USING ERRCODE = '23514';

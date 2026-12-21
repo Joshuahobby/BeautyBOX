@@ -12,7 +12,7 @@ import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { closeCaseIfDone, holdsRefundBudget, openRefundCase } from "./cases";
-import { allocateRefund, hasOwedObligations, resumeDeferredResidual, settleAllocations } from "./obligations";
+import { allocateRefund, hasOwedObligations, mandatoryOutstandingRwf, resumeDeferredResidual, settleAllocations } from "./obligations";
 import { lockOrderAggregate, lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import { REFUND_CHECK_KEY } from "@/modules/payments/handlers";
 import { openOperation, operationView, resolveOperations, type OperationView } from "@/modules/operations/operations";
@@ -83,11 +83,17 @@ async function refundView(id: string): Promise<RefundView> {
 export async function receiptBudget(client: Tx | ReturnType<typeof db>, receiptId: string) {
   const receipt = await client.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
   const refunds = await client.refund.findMany({ where: { receiptId } });
-  const sum = (rows: typeof refunds) => rows.reduce((n, r) => n + Number(r.amountRwf), 0);
-  const collected = Number(receipt.verifiedAmountRwf);
-  const refunded = sum(refunds.filter((r) => r.state === "SUCCEEDED"));
-  const reserved = sum(refunds.filter((r) => r.state !== "SUCCEEDED" && holdsRefundBudget(r)));
-  return { receipt, collected, refunded, reserved, remaining: Math.max(0, collected - refunded - reserved) };
+  // Exact bigint arithmetic; the number fields are the same amounts for display, through toRwf.
+  const sum = (rows: typeof refunds) => rows.reduce((n, r) => n + r.amountRwf, 0n);
+  const collectedRwf = receipt.verifiedAmountRwf;
+  const refundedRwf = sum(refunds.filter((r) => r.state === "SUCCEEDED"));
+  const reservedRwf = sum(refunds.filter((r) => r.state !== "SUCCEEDED" && holdsRefundBudget(r)));
+  const left = collectedRwf - refundedRwf - reservedRwf;
+  const remainingRwf = left > 0n ? left : 0n;
+  return {
+    receipt, collectedRwf, refundedRwf, reservedRwf, remainingRwf,
+    collected: toRwf(collectedRwf), refunded: toRwf(refundedRwf), reserved: toRwf(reservedRwf), remaining: toRwf(remainingRwf),
+  };
 }
 
 export async function receiptView(receiptId: string): Promise<ReceiptView> {
@@ -123,7 +129,7 @@ export async function requestRefund(
     await lockOrderAggregate(tx, input.orderId);
     const receipt = await lockReceipt(tx, input.receiptId);
     const budget = await receiptBudget(tx, receipt.id);
-    if (input.amountRwf < 1 || input.amountRwf > budget.remaining) {
+    if (!Number.isSafeInteger(input.amountRwf) || input.amountRwf < 1 || BigInt(input.amountRwf) > budget.remainingRwf) {
       throw new DomainError("REFUND_LIMIT", `At most ${budget.remaining} RWF can still be refunded from this payment.`);
     }
     const caseId = await openRefundCase(tx, { orderId: input.orderId, receiptId: receipt.id, source: "STAFF_REQUEST", reason: input.reason.trim(), requestedByStaffId: staff.staffId });
@@ -154,7 +160,7 @@ export async function decideRefund(
     if (claim.kind === "REPLAY") return;
     const ref = await tx.refund.findUnique({ where: { id: refundId } });
     if (!ref) throw notFound();
-    // Lock order: checkout -> order -> receipt -> refund. The receipt lock serializes every budget
+    // Lock order: checkout -> order -> receipt -> refund case -> refund. The receipt lock serializes every budget
     // decision; the order lock comes first because a rejection may record a deferred residual.
     await lockRefundAggregate(tx, refundId);
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
@@ -170,8 +176,17 @@ export async function decideRefund(
       if (await hasOwedObligations(tx, refund.caseId)) await closeCaseIfDone(tx, refund.caseId);
     } else {
       const budget = await receiptBudget(tx, refund.receiptId);
-      if (Number(refund.amountRwf) > budget.remaining) {
+      if (refund.amountRwf > budget.remainingRwf) {
         throw new DomainError("REFUND_LIMIT", `Only ${budget.remaining} RWF remains refundable from this payment.`);
+      }
+      // Ruling R20: a goodwill refund is discretionary, a return or a cancelled slice is owed. A
+      // goodwill refund is approved only if the receipt can still pay what those mandatory
+      // obligations are owed (less their platform shortfalls). Nothing is recorded here.
+      const goodwillRwf = (
+        await tx.refundAllocation.findMany({ where: { refundId, releasedAt: null, obligation: { source: "GOODWILL" } }, select: { intendedAmountRwf: true } })
+      ).reduce((n, a) => n + a.intendedAmountRwf, 0n);
+      if (goodwillRwf > 0n && budget.remainingRwf - goodwillRwf < (await mandatoryOutstandingRwf(tx, refund.receiptId))) {
+        throw new DomainError("REFUND_LIMIT", "Approve the refunds owed for returned or cancelled items first.");
       }
       const providerRefundId = randomUUID();
       await tx.refund.update({
@@ -185,7 +200,7 @@ export async function decideRefund(
       entityType: "refund",
       entityId: refundId,
       action: input.decision === "APPROVE" ? "REFUND_APPROVED" : "REFUND_REJECTED",
-      after: { amountRwf: Number(refund.amountRwf) },
+      after: { amountRwf: toRwf(refund.amountRwf) },
       reason: input.reason.trim(),
       requestId,
     });
@@ -304,7 +319,7 @@ export async function resolveRefundReview(
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
     if (refund.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This refund changed. Reload before resolving.");
     if (refund.verificationFlag !== "NEEDS_REVIEW") throw new DomainError("ACTION_NOT_ALLOWED", "This refund is not waiting for a finance review.");
-    const amount = Number(refund.amountRwf);
+    const amount = toRwf(refund.amountRwf);
     const paid = input.paidAmountRwf ?? amount;
     if (input.outcome === "PAID_BY_PROVIDER") {
       if (refund.state !== "FAILED") throw new DomainError("ACTION_NOT_ALLOWED", "Only a refund recorded as failed can be recorded as paid; the provider's status settles the others.");
@@ -386,7 +401,7 @@ export async function handleRefundSubmit(job: ClaimedJob): Promise<JobOutcome> {
     if (!moved) return { kind: "RETRY", afterSeconds: backoffSeconds(job.attempts, 30, 300), errorCode: "REFUND_SERIALIZED_WAIT" };
   }
 
-  const result = await adapter.initiateRefund({ refundId: refund.providerRefundId, depositId: refund.receipt.attempt.providerDepositId, amountRwf: Number(refund.amountRwf) });
+  const result = await adapter.initiateRefund({ refundId: refund.providerRefundId, depositId: refund.receipt.attempt.providerDepositId, amountRwf: toRwf(refund.amountRwf) });
   switch (result.kind) {
     case "ACCEPTED":
     case "DUPLICATE":
@@ -463,12 +478,13 @@ async function checkRefund(job: ClaimedJob): Promise<JobOutcome> {
   const status = await paymentAdapter().getRefund(refund.providerRefundId);
   const delay = backoffSeconds(job.attempts, 5, 600);
   if (status.kind === "SUCCEEDED") {
-    if (status.amountRwf === null || status.amountRwf !== Number(refund.amountRwf) || status.currency !== "RWF") {
+    if (status.amountRwf === null || status.amountRwf !== toRwf(refund.amountRwf) || status.currency !== "RWF") {
       // The provider completed the refund, but not visibly for the amount and currency we
       // sent (a different, fractional or unreadable amount). Record it as done (so the deposit
       // is no longer blocked), keep the provider's amount as evidence when there is one and
       // flag it for finance; the customer is not told a confirmed amount (RF-11, DR-042).
-      await finishRefund(refund.id, { kind: "SUCCEEDED", mismatch: { providerAmountRwf: status.amountRwf } });
+      // An amount in another currency is never read as RWF: no amount is kept, nothing is verified.
+      await finishRefund(refund.id, { kind: "SUCCEEDED", mismatch: { providerAmountRwf: status.currency === "RWF" ? status.amountRwf : null } });
       return { kind: "DONE" };
     }
     await finishRefund(refund.id, { kind: "SUCCEEDED" });
@@ -481,13 +497,15 @@ async function checkRefund(job: ClaimedJob): Promise<JobOutcome> {
   return { kind: "RETRY", afterSeconds: delay, errorCode: status.kind === "PENDING" ? "REFUND_PENDING" : `REFUND_${status.kind}` };
 }
 
-/** Locks a refund's checkout, order and receipt in the global lock order (checkout -> order -> ... -> receipt -> refund). */
+/** Locks a refund's checkout, order, receipt and case, then the refund, in the global lock order (checkout -> order -> ... -> receipt -> refund case -> refund). */
 async function lockRefundAggregate(tx: Tx, refundId: string) {
   const ref = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, include: { refundCase: true } });
   const order = await tx.order.findUniqueOrThrow({ where: { id: ref.refundCase.orderId }, select: { checkoutId: true } });
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${order.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.refundCase.orderId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.payment_receipts WHERE id = ${ref.receiptId}::uuid FOR UPDATE`;
+  // DR-011: refund_cases between the receipt and the refunds (obligation writers lock the case too).
+  await lockRefundCase(tx, ref.caseId);
   await tx.$queryRaw`SELECT id FROM commerce.refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
   return { orderId: ref.refundCase.orderId, caseId: ref.caseId, receiptId: ref.receiptId };
 }
@@ -499,8 +517,8 @@ async function applyRefundMoneyLeft(tx: Tx, refundId: string, receiptId: string,
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
   if ((ORDER_MONEY_DISPOSITIONS as readonly string[]).includes(receipt.disposition)) {
     const receipts = await tx.paymentReceipt.findMany({ where: { orderId, disposition: { in: [...ORDER_MONEY_DISPOSITIONS] } } });
-    const collected = receipts.reduce((n, r) => n + Number(r.verifiedAmountRwf), 0);
-    const refunded = (await tx.refund.findMany({ where: { receiptId: { in: receipts.map((r) => r.id) }, state: "SUCCEEDED" } })).reduce((n, r) => n + Number(r.amountRwf), 0);
+    const collected = receipts.reduce((n, r) => n + r.verifiedAmountRwf, 0n);
+    const refunded = (await tx.refund.findMany({ where: { receiptId: { in: receipts.map((r) => r.id) }, state: "SUCCEEDED" } })).reduce((n, r) => n + r.amountRwf, 0n);
     const current = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { paymentState: true } });
     const next = refunded >= collected ? "REFUNDED" : current.paymentState === "EXCEPTION" ? "EXCEPTION" : "PARTIALLY_REFUNDED";
     await tx.order.update({ where: { id: orderId }, data: { paymentState: next, version: { increment: 1 } } });
@@ -597,7 +615,7 @@ async function finishRefund(
       after:
         outcome.kind === "FAILED"
           ? { failureCode: outcome.failureCode, ...(review ? { verificationFlag: "NEEDS_REVIEW" } : {}) }
-          : { amountRwf: Number(refund.amountRwf), ...(mismatch ? { providerAmountRwf } : {}) },
+          : { amountRwf: toRwf(refund.amountRwf), ...(mismatch ? { providerAmountRwf } : {}) },
     });
   });
 }

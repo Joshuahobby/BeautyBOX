@@ -179,6 +179,16 @@ describe("earnings at delivery", () => {
     expect(skipped.every((e) => e.entityType === "vendor_order" && e.actorType === "SYSTEM")).toBe(true);
   });
 
+  it("M5.4: a replay does not audit a skipped slice twice", async () => {
+    const seeded = await seedThirdPartyOrder({ sellers: [oneSeller(), oneSeller()], state: "DISPATCHED", paid: true });
+    await db().vendorOrder.update({ where: { id: seeded.vendorOrderIds[0]! }, data: { state: "ON_HOLD" } });
+    await confirmDelivery(seeded.orderId);
+    const skippedCount = () => db().auditEvent.count({ where: { action: "VENDOR_ORDER_EARNING_SKIPPED", entityId: seeded.vendorOrderIds[0]! } });
+    expect(await skippedCount()).toBe(1);
+    expect(await transaction((tx) => postDeliveryEarnings(tx, seeded.orderId, new Date()))).toBe(0);
+    expect(await skippedCount()).toBe(1);
+  });
+
   it("earning posted once", async () => {
     const seeded = await seedThirdPartyOrder({ sellers: [oneSeller(), oneSeller()], state: "DISPATCHED", paid: true });
     await confirmDelivery(seeded.orderId);

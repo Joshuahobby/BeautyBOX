@@ -4,8 +4,10 @@ import type { RefundObligationSource } from "@/generated/prisma/client";
 import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
+import { formatRwf, toRwf } from "@/modules/shared/money";
 import { lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import {
+  allocationAmounts,
   closeCaseIfDone,
   holdsRefundBudget,
   isOwedObligation,
@@ -37,8 +39,8 @@ import {
 // commerce.enforce_refund_budget() (DR-043) is unchanged: these rows never move money.
 
 type AllocationWithRefund = {
-  intendedAmountRwf: bigint;
-  verifiedAmountRwf: bigint | null;
+  /** What the allocation paid or will pay (allocationAmounts). */
+  effectiveRwf: bigint;
   refund: { state: string; verificationFlag: string | null };
 };
 
@@ -49,10 +51,11 @@ function isDead(r: { state: string; verificationFlag: string | null }): boolean 
 
 const sum = (values: bigint[]) => values.reduce((n, v) => n + v, 0n);
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
+const atLeastZero = (v: bigint) => (v > 0n ? v : 0n);
 
-/** What an allocation paid or will pay: a succeeded refund's verified amount (never above intended), else the intended amount. */
+/** What an allocation paid or will pay, never past what its refund records (allocationAmounts). */
 function effective(a: AllocationWithRefund): bigint {
-  return a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null ? min(a.intendedAmountRwf, a.verifiedAmountRwf) : a.intendedAmountRwf;
+  return a.effectiveRwf;
 }
 
 /** How much of an obligation an allocation claims, so a second refund is never allocated to it. */
@@ -70,12 +73,26 @@ function consumedGoodwill(a: AllocationWithRefund): bigint {
   return a.refund.state === "SUCCEEDED" ? effective(a) : 0n;
 }
 
-function obligationsWithAllocations(tx: Tx, where: { caseId: string } | { receiptId: string }) {
-  return tx.refundObligation.findMany({
+/**
+ * A case's (or a receipt's) obligations, oldest first, each allocation with what it paid or will
+ * pay. Every allocation of a refund is on its own case, so each refund's cap sees all of them.
+ */
+async function obligationsWithAllocations(tx: Tx, where: { caseId: string } | { receiptId: string }) {
+  const rows = await tx.refundObligation.findMany({
     where,
-    include: { allocations: { include: { refund: { select: { state: true, verificationFlag: true } } } } },
+    include: { allocations: { include: { refund: { select: { state: true, verificationFlag: true, amountRwf: true } } } } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  const amounts = allocationAmounts(rows.flatMap((o) => o.allocations));
+  return rows.map((o) => ({ ...o, allocations: o.allocations.map((a) => ({ ...a, effectiveRwf: amounts.get(a.id)! })) }));
+}
+
+/** The platform-funded shortfall recorded for each obligation, by the obligation's dedupe key (`{key}:shortfall`). */
+function ownShortfalls(obligations: { source: RefundObligationSource; dedupeKey: string; amountRwf: bigint }[]): Map<string, bigint> {
+  const suffix = ":shortfall";
+  return new Map(
+    obligations.filter((o) => o.source === "SHORTFALL_PLATFORM" && o.dedupeKey.endsWith(suffix)).map((o) => [o.dedupeKey.slice(0, -suffix.length), o.amountRwf]),
+  );
 }
 
 async function insertObligation(
@@ -240,7 +257,7 @@ export async function addResidualOrShortfall(tx: Tx, input: ResidualInput): Prom
     await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: `${input.dedupeKey}:shortfall`, gap });
   }
   if (deferredBefore) {
-    await audit(tx, { actor: SYSTEM_ACTOR, entityType: "refund_case", entityId: input.caseId, action: RESIDUAL_RESUMED, after: { ...input, residualRwf: Number(residual > 0n ? residual : 0n) } });
+    await audit(tx, { actor: SYSTEM_ACTOR, entityType: "refund_case", entityId: input.caseId, action: RESIDUAL_RESUMED, after: { ...input, residualRwf: toRwf(residual > 0n ? residual : 0n) } });
   }
   // A case whose whole gap is now platform-funded has no refund to wait for.
   await closeCaseIfDone(tx, input.caseId);
@@ -275,7 +292,8 @@ async function shortfallGap(tx: Tx, receiptId: string) {
     obligations.filter((o) => isOwedObligation(o.source)).map((o) => o.amountRwf - min(o.amountRwf, sum(o.allocations.map(reserved)))),
   );
   const recorded = sum(obligations.filter((o) => o.source === "SHORTFALL_PLATFORM").map((o) => o.amountRwf));
-  const remaining = BigInt(Math.max(0, await receiptRemaining(tx, receiptId)));
+  const left = await receiptRemaining(tx, receiptId);
+  const remaining = left > 0n ? left : 0n;
   return { outstanding, recorded, remaining, shortfall: outstanding - recorded - remaining };
 }
 
@@ -302,34 +320,49 @@ async function recordShortfall(
       caseId: input.caseId,
       orderId: input.orderId,
       receiptId: input.receiptId,
-      amountRwf: Number(input.gap.shortfall),
-      outstandingRwf: Number(input.gap.outstanding),
-      remainingRwf: Number(input.gap.remaining),
+      amountRwf: toRwf(input.gap.shortfall),
+      outstandingRwf: toRwf(input.gap.outstanding),
+      remainingRwf: toRwf(input.gap.remaining),
     },
   });
 }
 
 /**
- * On refund creation: the refund's amount goes to the case's open obligations, oldest first.
- * Any excess is a staff discretionary refund: on a STAFF_REQUEST case it becomes a GOODWILL
- * obligation (`goodwill:{refundId}`). A case that owes nothing specific (no obligations, today's
- * cancellation, overpayment and review cases) keeps its refunds unallocated. A case that owes
- * specific amounts refuses a refund beyond them.
+ * On refund creation: the refund's amount goes to the case's open obligations, oldest first (or,
+ * with `targetObligationId`, only to that one: a return's own refund pays its own RETURN
+ * obligation). Any excess is a staff discretionary refund: on a STAFF_REQUEST case it becomes a
+ * GOODWILL obligation (`goodwill:{refundId}`). A case that owes nothing specific (no obligations,
+ * today's cancellation, overpayment and review cases) keeps its refunds unallocated. A case that
+ * owes specific amounts refuses a refund beyond them.
+ *
+ * What pawaPay may pay of an obligation is its amount minus its own platform shortfall
+ * (`{key}:shortfall`), which Finance pays outside pawaPay and which never shrinks once recorded,
+ * even when a goodwill refund that caused it later fails. Across the case, the refunds never claim
+ * more than the owed obligations minus every platform shortfall on the case (a full-cancel
+ * shortfall covers several obligations). So the shopper is never paid the same money twice.
  */
-export async function allocateRefund(tx: Tx, refundId: string): Promise<void> {
+export async function allocateRefund(tx: Tx, refundId: string, options: { targetObligationId?: string } = {}): Promise<void> {
   const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, include: { refundCase: true } });
   await lockReceipt(tx, refund.receiptId);
   await lockRefundCase(tx, refund.caseId);
   if ((await tx.refundAllocation.count({ where: { refundId } })) > 0) return;
-  const owed = (await obligationsWithAllocations(tx, { caseId: refund.caseId })).filter((o) => isOwedObligation(o.source));
+  const obligations = await obligationsWithAllocations(tx, { caseId: refund.caseId });
+  const owed = obligations.filter((o) => isOwedObligation(o.source));
+  const shortfallOf = ownShortfalls(obligations);
+  const claimedOf = (o: (typeof owed)[number]) => min(o.amountRwf, sum(o.allocations.map(claimed)));
+  let caseLeft = atLeastZero(
+    sum(owed.map((o) => o.amountRwf - claimedOf(o))) - sum(obligations.filter((o) => o.source === "SHORTFALL_PLATFORM").map((o) => o.amountRwf)),
+  );
   let left = refund.amountRwf;
   for (const o of owed) {
-    if (left === 0n) break;
-    const open = o.amountRwf - sum(o.allocations.map(claimed));
+    if (left === 0n || caseLeft === 0n) break;
+    if (options.targetObligationId && o.id !== options.targetObligationId) continue;
+    const open = o.amountRwf - claimedOf(o) - (shortfallOf.get(o.dedupeKey) ?? 0n);
     if (open <= 0n) continue;
-    const take = min(open, left);
+    const take = min(min(open, left), caseLeft);
     await tx.refundAllocation.create({ data: { refundId, obligationId: o.id, intendedAmountRwf: take, createdAt: now() }, select: { id: true } });
     left -= take;
+    caseLeft -= take;
   }
   if (left === 0n) return;
   if (refund.refundCase.source === "STAFF_REQUEST") {
@@ -345,7 +378,18 @@ export async function allocateRefund(tx: Tx, refundId: string): Promise<void> {
     return;
   }
   if (owed.length === 0) return;
-  throw new DomainError("REFUND_LIMIT", `At most ${refund.amountRwf - left} RWF is still owed on this refund case.`);
+  const stillOwed = refund.amountRwf - left;
+  throw new DomainError("REFUND_LIMIT", stillOwed > 0n ? `At most ${formatRwf(toRwf(stillOwed))} is still owed on this refund case.` : "Nothing more is owed on this refund case.");
+}
+
+/**
+ * What the receipt must still be able to refund for its mandatory obligations (a return, a slice
+ * cancel, a full-cancel residual): what they owe, less what refunds holding budget already cover,
+ * less what BeautyBOX pays outside pawaPay as platform shortfalls. Never below 0.
+ */
+export async function mandatoryOutstandingRwf(tx: Tx, receiptId: string): Promise<bigint> {
+  const gap = await shortfallGap(tx, receiptId);
+  return atLeastZero(gap.outstanding - gap.recorded);
 }
 
 /**

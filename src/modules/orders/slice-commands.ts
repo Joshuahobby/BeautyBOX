@@ -15,6 +15,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
 import { remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
+import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
@@ -109,7 +110,7 @@ async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, act
  * Who may cancel a slice: a SYSTEM job; staff with orders.cancel (an active staff member); a vendor
  * actor only for its own shop's slice (an active membership of the slice's seller).
  */
-async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: VendorOrder): Promise<void> {
+async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: { sellerId: string }): Promise<void> {
   if (actor.type === "SYSTEM") return;
   if (actor.type === "STAFF" && actor.id) {
     const staff = await tx.staffMember.findUnique({ where: { id: actor.id }, select: { isActive: true, role: true } });
@@ -255,10 +256,10 @@ async function recordShopperChoice(tx: Tx, orderId: string, vendorOrderIds: stri
       action: PARTIAL_CANCEL_NEEDS_CHOICE,
       after: {
         vendorOrderIds,
-        cancelledRwf: Number(cancelledRwf),
-        originalProductsRwf: Number(order.productsRwf),
-        remainingSubtotalRwf: Number(remainingSubtotalRwf),
-        effectiveDeliveryRwf: Number(effectiveDeliveryRwf),
+        cancelledRwf: toRwf(cancelledRwf),
+        originalProductsRwf: toRwf(order.productsRwf),
+        remainingSubtotalRwf: toRwf(remainingSubtotalRwf),
+        effectiveDeliveryRwf: toRwf(effectiveDeliveryRwf),
       },
       requestId,
     });
@@ -285,8 +286,8 @@ async function finishSliceCancel(
   const needsShopperChoice = input.needsShopperChoice;
   const result: SliceCancelResult = {
     state: "CANCELLED_BEFORE_PICKUP",
-    deliveryDropRwf: Number(input.dropRwf),
-    obligationRwf: Number(obligationRwf),
+    deliveryDropRwf: toRwf(input.dropRwf),
+    obligationRwf: toRwf(obligationRwf),
     orderCancelled: input.lastSlice,
     needsShopperChoice,
   };
@@ -325,6 +326,12 @@ export async function cancelVendorOrder(
   const reason = requireReason(input.reason);
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
+    // Who may cancel comes first (a plain read of the slice): before the idempotency key, so a
+    // replay by someone who has since lost the right is refused, and before the lock and the
+    // version check, so a refusal takes no lock and reveals nothing about the order.
+    const target = await tx.vendorOrder.findUnique({ where: { id: input.vendorOrderId }, select: { orderId: true, sellerId: true } });
+    if (!target || target.orderId !== input.orderId) throw notFound();
+    await authorizeSliceCancel(tx, actor, target);
     const claim = await claimIdempotencyKey(tx, {
       scope: `${actor.type.toLowerCase()}:${actor.id ?? "system"}:vendor-order-cancel:${input.vendorOrderId}`,
       key: idempotencyKey,

@@ -1,5 +1,38 @@
 # Test evidence
 
+## Phase 2 Milestone 3a final fix wave — 21 December 2026
+
+Source: branch `t3/phase2-m3a-final-fix`, from `f6dc848`. The code under test is `19bdb32`; the commit after it adds only this entry and two document lines. All runs were local, on Windows with Node 22.23.1, against local PostgreSQL on port 54343 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service.
+
+What the wave changes (DR-177, DR-178 and DR-181 amended; CC-53 amended):
+
+- the approved RWF wording;
+- the refund money rules B1 to B5 and ruling R20;
+- ruling R19's delivery-time fallback for returns;
+- a shop cancel that checks the actor first;
+- payout approval that honours holds and destination changes;
+- the lock-order fixes and the `CONFIRM_DELIVERY` timeouts;
+- the backfill and tenant-guard migration edits;
+- the Yes or No answer for a Rwanda FDA reason.
+
+Each code fix was first proven by a new test that failed on the old code. The failing and passing runs are listed in the fix-wave report.
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `npm run typecheck` | 0 | pass |
+| `npm run lint` | 0 | pass |
+| `npm run contract:check`, after `node scripts/contract/build-contract.mjs` regenerated the CC-53 descriptions | 0 | v1.2 matches |
+| `npm run test:unit` | 0 | 89 files; 1,137/1,137 tests |
+| `npx vitest run --project integration` (full suite, once) | 0 | 71 files passed, 2 skipped (73); 1,020 tests passed, 8 skipped (1,028); 960 s. `phase2-m3a-races.test.ts` passed; it fails on any deadlock (it reads PostgreSQL's counter and every failed attempt), so there were 0 deadlocks |
+| `E2E_PORT=3147 npx playwright test tests/e2e/phase2-m3a-returns.spec.ts tests/e2e/phase2-m2c-catalogue.spec.ts tests/e2e/csp.spec.ts`, after the integration run and not alongside it | 0 | 35 passed (3.1 min) |
+
+**Not run, and why:**
+
+- **The DR-037 re-run and the final-head evidence.** The controller runs them after this wave.
+- **The full Playwright suite.** Only the returns spec and the two specs that open the moderation pages were run. None of them chooses the FDA answer. That answer is covered by `tests/unit/moderation-decision.test.ts`, which checks the markup, not a browser.
+- **A rollback to the M2c build.** The Prisma enum failure in the DEPLOYMENT rollback notes was found by reading the runtime, not by running an M2c build.
+- **The 8 skipped integration tests,** which need sandbox or hosted-storage credentials. As before, nothing was run against a hosted service, no physical devices were used and no screen reader was used.
+
 ## Phase 2 Milestone 3a: the financial core — 21 December 2026
 
 Source: `d34fa56` on `t3/phase2-m3a` (Tasks 1 to 10 merged; Task 11 was merged afterwards as `c942536`, see the next entry), from `main` at `1c58166`. The runs below were made on branch `t3/phase2-m3a-task12` at `d34fa56` plus the uncommitted changes of the commit that adds this entry, which are documents only (`AGENTS.md` and the files under `docs/`); `git diff --stat` over `src`, `tests`, `prisma`, `scripts` and `docs/api` was empty, so the code under test is `d34fa56`. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against local PostgreSQL on port 54342 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service. I did not fetch `origin/main` again for this entry; the milestone branch was cut from `main` at `1c58166`.
@@ -47,7 +80,7 @@ Each task was reviewed by a separate reviewer before its merge; the merged state
 - First-party orders get no ledger entries (`phase2-m3a-ledger`).
 - A refund pays for exactly what is owed: partial cancel, residual, goodwill headroom and shortfall, and the DR-043 contradictory callback (`phase2-m3a-obligations`, `phase2-m3a-slice-commands`).
 - Three returns of one line add up to the line exactly, with the bundle saving, and cumulative clawbacks never exceed the shop's net (`phase2-m3a-returns`).
-- Stock moves once: one `UNCOMMIT` per committed allocation, or a release for an active reservation, never both (`phase2-m3a-slice-commands`, and the races below).
+- Stock moves once: a shop cancel moves committed stock out with one `UNCOMMIT` per allocation. It is refused while the payment is unfinished (controller ruling R10), so it never touches an active reservation (`phase2-m3a-slice-commands`, and the races below). Corrected in the final fix wave: this line used to say a shop cancel could release an active reservation.
 - A payout is never reserved twice (`phase2-m3a-payouts` and the races below).
 
 **Not run, and why:**

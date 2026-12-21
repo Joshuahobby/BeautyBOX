@@ -10,7 +10,7 @@ import { cancelVendorOrder, resolveStockHold } from "@/modules/orders/slice-comm
 import { openRefundCase } from "@/modules/refunds/cases";
 import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { seedThirdPartyOrder, setMarketplaceForTests, staffIdentity } from "./vendor-helpers";
+import { captureSql, seedThirdPartyOrder, setMarketplaceForTests, staffIdentity } from "./vendor-helpers";
 import { advanceSeconds, drainJobs, expectDomainError, key, resetDatabase, seedShop } from "./harness";
 
 // Phase 2 M3a Task 7: cancelling one shop's slice of an order before pickup (exact stock moves,
@@ -597,5 +597,110 @@ describe("resolveStockHold", () => {
     expect(second).toEqual(first);
     expect(await obligationsOf(orderId)).toHaveLength(1);
     expect(await db().auditEvent.count({ where: { entityId: orderId, action: "ORDER_STOCK_HOLD_RESOLVED" } })).toBe(1);
+  });
+});
+
+describe("final fix wave: order commands around cancelled slices, timeouts and lock order", () => {
+  const sqlOf = async (fn: () => Promise<unknown>) => {
+    const { queries, error } = await captureSql(fn);
+    expect(error).toBeUndefined();
+    return queries.map((q) => q.query);
+  };
+  const firstIndex = (queries: string[], pattern: RegExp) => queries.findIndex((q) => pattern.test(q));
+
+  it("M4: the surviving shop's items can be prepared and handed over after another shop's slice was cancelled", async () => {
+    const { orderId, vendorOrderIds: [a, b] } = await twoShops({ state: "PAID", allocations: "COMMITTED" });
+    await cancelSlice(orderId, a!);
+    await command(orderId, { action: "START_PREPARATION", reason: "Packed" });
+    await command(orderId, { action: "ASSIGN_RIDER", reason: "Rider", riderReference: "RIDER-7" });
+    await command(orderId, { action: "HAND_OVER", reason: "Collected", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
+    expect(await orderOf(orderId)).toMatchObject({ state: "DISPATCHED" });
+    // Only the surviving shop's units left the shelf.
+    expect(await db().inventoryMovement.count({ where: { orderId, type: "SHIP" } })).toBe(1);
+    expect(await db().inventoryMovement.count({ where: { lotId: (await lotOfSlice(b!)).id, type: "SHIP" } })).toBe(1);
+  });
+
+  it("M4: a line still short of stock on a live slice keeps blocking dispatch", async () => {
+    const { orderId, vendorOrderIds: [a] } = await twoShops({ state: "PAID" });
+    await cancelSlice(orderId, a!).catch(() => undefined);
+    await expectDomainError(command(orderId, { action: "START_PREPARATION", reason: "Packed" }), "ACTION_NOT_ALLOWED");
+  });
+
+  it("A2: confirming delivery sets the command lock and statement timeouts", async () => {
+    const { orderId } = await twoShops({ state: "DISPATCHED" });
+    const queries = await sqlOf(() => command(orderId, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: new Date().toISOString(), confirmationReference: "Signed" }));
+    const lockTimeout = firstIndex(queries, /SET LOCAL lock_timeout/);
+    expect(lockTimeout).toBeGreaterThanOrEqual(0);
+    expect(firstIndex(queries, /SET LOCAL statement_timeout/)).toBeGreaterThanOrEqual(0);
+    // Set before the sellers are locked for the earnings.
+    expect(lockTimeout).toBeLessThan(firstIndex(queries, /FROM commerce\.sellers .*FOR UPDATE/));
+  });
+
+  it("C3: a full cancel touches the fulfillment before the payment, and locks the receipt before the refund case", async () => {
+    const { orderId, vendorOrderIds: [a] } = await twoShops({ state: "PAID", allocations: "COMMITTED" });
+    await cancelSlice(orderId, a!);
+    const queries = await sqlOf(() => command(orderId, { action: "CANCEL", reason: "The customer cancelled" }));
+    const fulfillment = firstIndex(queries, /UPDATE "?commerce"?\."?fulfillments"?/);
+    const attempts = firstIndex(queries, /FROM commerce\.payment_attempts .*FOR UPDATE/);
+    const receiptLock = firstIndex(queries, /FROM commerce\.payment_receipts .*FOR UPDATE/);
+    const firstCase = firstIndex(queries, /"?commerce"?\."?refund_cases"?/);
+    expect(fulfillment).toBeGreaterThanOrEqual(0);
+    expect(fulfillment, "fulfillments before payment_attempts").toBeLessThan(attempts);
+    expect(receiptLock, "receipt locked before the first refund case read").toBeGreaterThanOrEqual(0);
+    expect(receiptLock).toBeLessThan(firstCase);
+    expect(fulfillment).toBeLessThan(receiptLock);
+    expect(await orderOf(orderId)).toMatchObject({ state: "CANCELLED" });
+  });
+
+  it("C3: a refund decision locks the refund case between the receipt and the refund", async () => {
+    const { orderId } = await twoShops({ state: "PAID" });
+    const receipt = await db().paymentReceipt.findFirstOrThrow({ where: { orderId } });
+    const finance = await staffIdentity("FINANCE");
+    const requested = await requestRefund(finance, { orderId, receiptId: receipt.id, amountRwf: 1_000, reason: "Goodwill" }, key(), null);
+    const queries = await sqlOf(() => decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason: "ok" }, key(), null));
+    const receiptLock = firstIndex(queries, /FROM commerce\.payment_receipts .*FOR UPDATE/);
+    const caseLock = firstIndex(queries, /FROM commerce\.refund_cases .*FOR UPDATE/);
+    const refundLock = firstIndex(queries, /FROM commerce\.refunds .*FOR UPDATE/);
+    expect(caseLock, queries.filter((q) => /FOR UPDATE/.test(q)).join("\n")).toBeGreaterThan(receiptLock);
+    expect(caseLock).toBeLessThan(refundLock);
+  });
+});
+
+describe("final fix wave: a slice cancel authorizes the actor first (C1)", () => {
+  it("an actor who may not cancel is refused before the version is checked or the order is locked", async () => {
+    const { orderId, vendorOrderIds: [a, b] } = await twoShops();
+    const memberB = await membershipOf(b!);
+    const order = await orderOf(orderId);
+    const stale = { orderId, vendorOrderId: a!, expectedVersion: order.version - 1, reason: "The shop ran out" };
+    // A stale version from someone with no right to cancel is still a refusal of the person, not a conflict.
+    await expectDomainError(cancelVendorOrder({ type: "VENDOR", id: memberB.id }, stale, key(), null), "FORBIDDEN");
+    const finance = await staffIdentity("FINANCE");
+    await expectDomainError(cancelVendorOrder({ type: "STAFF", id: finance.staffId }, stale, key(), null), "FORBIDDEN");
+    // The refusal claims no idempotency key and takes no order lock.
+    const { queries } = await captureSql(() => cancelVendorOrder({ type: "VENDOR", id: memberB.id }, stale, key(), null));
+    expect(queries.filter((q) => /idempotency_records|FROM commerce\.orders .*FOR UPDATE/.test(q.query))).toEqual([]);
+  });
+
+  it("a replay by an actor who is no longer allowed is refused", async () => {
+    const { orderId, vendorOrderIds: [a] } = await twoShops();
+    const memberA = await membershipOf(a!);
+    const vendor: Actor = { type: "VENDOR", id: memberA.id };
+    const order = await orderOf(orderId);
+    const value = { orderId, vendorOrderId: a!, expectedVersion: order.version, reason: "The shop ran out" };
+    const k = key();
+    expect(await cancelVendorOrder(vendor, value, k, null)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+    await db().sellerMembership.update({ where: { id: memberA.id }, data: { isActive: false } });
+    await expectDomainError(cancelVendorOrder(vendor, value, k, null), "FORBIDDEN");
+
+    // The same for staff who lost orders.cancel.
+    const two = await twoShops();
+    const staff = await staffIdentity("OPERATIONS");
+    const staffActor: Actor = { type: "STAFF", id: staff.staffId };
+    const twoOrder = await orderOf(two.orderId);
+    const staffValue = { orderId: two.orderId, vendorOrderId: two.vendorOrderIds[0]!, expectedVersion: twoOrder.version, reason: "The shop ran out" };
+    const sk = key();
+    await cancelVendorOrder(staffActor, staffValue, sk, null);
+    await db().staffMember.update({ where: { id: staff.staffId }, data: { isActive: false } });
+    await expectDomainError(cancelVendorOrder(staffActor, staffValue, sk, null), "FORBIDDEN");
   });
 });

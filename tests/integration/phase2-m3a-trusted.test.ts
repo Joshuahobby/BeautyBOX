@@ -13,7 +13,7 @@ import { now } from "@/modules/shared/clock";
 import { TRUSTED_GUIDE } from "@/modules/staff/vendors";
 import { db } from "@/server/db";
 import { advanceSeconds, key, resetDatabase, seedShop } from "./harness";
-import { approvedVendor, params, vendorRequest } from "./vendor-helpers";
+import { approvedVendor, captureSql, params, vendorRequest } from "./vendor-helpers";
 
 // Phase 2 M3a Task 6: split Trusted settings ("Products approved without review" vs "Faster payout"),
 // advisory eligibility guide, and Rwanda FDA moderation pause removing auto-approval only.
@@ -719,5 +719,29 @@ describe("strict bodies reject unknown fields", () => {
       },
     );
     expect(fdaOnApprove.status).toBe(422);
+  });
+});
+
+describe("final fix wave: the FDA pause locks the seller before the product (C4)", () => {
+  it("locks the seller, then the product, as the vendor product writer does", async () => {
+    const vendor = await approvedVendor();
+    await db().seller.update({ where: { id: vendor.sellerId }, data: { trustedAutoPublish: true } });
+    const { productId } = await submitProduct(vendor, "Whitening serum");
+    const product = await db().product.findUniqueOrThrow({ where: { id: productId } });
+    await staff("OPERATIONS");
+    const { queries, error } = await captureSql(() =>
+      call(moderationDecisionRoute.POST, "POST", `/staff/moderation/${productId}/decision`, {
+        as: "OPERATIONS",
+        params: { productId },
+        body: { expectedVersion: product.version, decision: "SUSPEND", checks: {}, note: "Possible banned ingredient flagged under Rwanda FDA rules.", fdaConcern: true },
+      }).then((r) => expect(r.status).toBe(200)),
+    );
+    expect(error).toBeUndefined();
+    const locks = queries.map((q) => q.query).filter((q) => /FOR UPDATE/.test(q));
+    const sellerAt = locks.findIndex((q) => /FROM commerce\.sellers/.test(q));
+    const productAt = locks.findIndex((q) => /FROM commerce\.products/.test(q));
+    expect(sellerAt, locks.join("\n")).toBeGreaterThanOrEqual(0);
+    expect(sellerAt, locks.join("\n")).toBeLessThan(productAt);
+    expect(await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } })).toMatchObject({ trustedAutoPublish: false });
   });
 });

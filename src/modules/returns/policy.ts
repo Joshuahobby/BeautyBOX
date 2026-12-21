@@ -5,10 +5,22 @@ import type { ReturnReason } from "@/generated/prisma/client";
 // sealed item; an opened item only when it is faulty, damaged, wrong or expired. Pure: the
 // caller passes the server clock and the delivery confirmation time.
 
-/** 7 days, counted from the server clock at delivery confirmation (never the staff-entered time). */
+/**
+ * 7 days, counted from the server clock at delivery confirmation (never the staff-entered time),
+ * except for orders delivered before that time was recorded (see returnWindowStart).
+ */
 export const RETURN_WINDOW_HOURS = 168;
 
 const HOUR_MS = 3_600_000;
+
+/**
+ * When the return window starts (ruling R19): the server-confirmed delivery time, or, for an
+ * order delivered before the M0 build of 15 December 2026 (no confirmed time), the recorded
+ * delivery time. null when neither exists: nothing can be returned yet.
+ */
+export function returnWindowStart(fulfillment: { deliveredConfirmedAt: Date | null; deliveredAt: Date | null } | null): Date | null {
+  return fulfillment?.deliveredConfirmedAt ?? fulfillment?.deliveredAt ?? null;
+}
 
 export type ReturnPolicyRefusal = "OUTSIDE_WINDOW" | "NOT_SEALED" | "NOT_DELIVERED";
 

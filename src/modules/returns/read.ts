@@ -6,7 +6,8 @@ import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { canReturn, RETURN_WINDOW_HOURS } from "./policy";
+import { findPrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { canReturn, RETURN_WINDOW_HOURS, returnWindowStart } from "./policy";
 
 // What the staff "Record a return" dialog needs (Phase 2 M3a Task 10, CC-53 part 2): the units of
 // each line that can still be returned, the returns already recorded, the delivery fee that
@@ -47,7 +48,10 @@ export type OrderReturnsView = {
   orderId: string;
   state: OrderState;
   currency: "RWF";
-  /** The server-confirmed delivery time, which starts the return window. */
+  /**
+   * When the return window started: the server-confirmed delivery time or, for an order delivered
+   * before 15 December 2026 without one, the recorded delivery time (ruling R19).
+   */
   deliveredConfirmedAt: string | null;
   windowHours: number;
   /** True while the 7-day window is open (a faulty item, so the sealed rule is not in play). */
@@ -69,7 +73,6 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
   const order = await db().order.findUnique({
     where: { id: orderId },
     include: {
-      fulfillment: { select: { deliveredConfirmedAt: true } },
       lines: { include: { variant: { select: { product: { select: { sellerId: true } } } } }, orderBy: { id: "asc" } },
       vendorOrders: true,
       returnRecords: { include: { lines: { orderBy: [{ orderLineId: "asc" }, { firstUnit: "asc" }] } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
@@ -89,7 +92,8 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
     for (const line of record.lines) returnedBy.set(line.orderLineId, (returnedBy.get(line.orderLineId) ?? 0) + line.quantity);
   }
 
-  const deliveredConfirmedAt = order.fulfillment?.deliveredConfirmedAt ?? null;
+  // The same window start as acceptReturn (ruling R19), from the primary fulfillment (DR-037).
+  const deliveredConfirmedAt = returnWindowStart(await findPrimaryFulfillment(db(), order.id));
   const withinWindow = canReturn({ reason: "FAULTY", sealed: true, deliveredConfirmedAt, at: now() }).ok;
   const allowedRole = can(staff.role, "fulfillment.write") && can(staff.role, "refunds.request");
 

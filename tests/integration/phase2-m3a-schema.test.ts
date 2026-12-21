@@ -270,7 +270,8 @@ describe("effective delivery", () => {
     expect(filled.e).toBe(filled.d);
     expect(Number(filled.d)).toBeGreaterThan(0);
 
-    // The trigger fires on insert only, so an update recreates a pre-migration row.
+    // The trigger fires on insert and on a change of delivery_rwf only, so an update of
+    // effective_delivery_rwf alone recreates a pre-migration row.
     await ownerQuery(`UPDATE commerce.orders SET effective_delivery_rwf = NULL WHERE id = $1`, [order.order_id]);
     await ownerQuery(migrationBlock("delivery backfill"));
     expect((await read()).e).toBe(filled.d);
@@ -668,5 +669,18 @@ describe("schema surface", () => {
     );
     expect(rows).toHaveLength(9);
     for (const row of rows) expect(row.proconfig, row.proname).toEqual(["search_path=\"\""]);
+  });
+});
+
+describe("final fix wave: the obligation tenant guard (M3)", () => {
+  it("refuses an obligation on a case that has no receipt", async () => {
+    const order = await paidOrder();
+    const { rows } = await ownerQuery(
+      `INSERT INTO commerce.refund_cases (order_id, receipt_id, source, state, reason) VALUES ($1, NULL, 'STAFF_REQUEST', 'OPEN', 'No receipt') RETURNING id`,
+      [order.order_id],
+    );
+    await expect(insertObligation(rows[0].id as string, order, 100)).rejects.toMatchObject({ code: "23514", message: expect.stringContaining("same order") });
+    // The same obligation on the order's receipt case is accepted.
+    await expect(insertObligation(await openCase(order), order, 100)).resolves.toEqual(expect.any(String));
   });
 });

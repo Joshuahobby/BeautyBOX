@@ -392,6 +392,72 @@ describe("resolvePayout", () => {
   });
 });
 
+describe("final fix wave: payout wording, holds and review replays", () => {
+  async function message(promise: Promise<unknown>) {
+    const error = await promise.then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    return (error as Error).message;
+  }
+
+  it("A1: amounts are written as RWF 5,000", async () => {
+    const small = await maturedSeller(4_000n);
+    expect(await message(reserve(small.sellerId))).toBe("The matured balance is below the minimum payout of RWF 5,000.");
+    const { sellerId } = await maturedSeller();
+    expect(await message(reserve(sellerId, 0))).toBe("Enter a payout amount of at least RWF 1.");
+    expect(await message(reserve(sellerId, 18_001))).toBe("At most RWF 18,000 can be paid out now.");
+    expect(await message(reserve(sellerId, 4_999))).toBe("The minimum payout is RWF 5,000.");
+  });
+
+  it("A1: cancelling a payout in review says to resolve the review first", async () => {
+    const { sellerId } = await maturedSeller();
+    const review = await resolve(await approve(await reserve(sellerId)), "NEEDS_REVIEW");
+    const error = await resolve(review, "CANCELLED").then(() => null, (e: unknown) => e);
+    expect(error).toBeInstanceOf(PayoutRefusal);
+    expect(error).toMatchObject({ payoutCode: "PAYOUT_TRANSITION_NOT_ALLOWED", message: "This payout is being reviewed. Resolve the review first." });
+  });
+
+  it("C2: a payout is not approved while the shop's payouts are on hold, or after its destination changed", async () => {
+    const { sellerId } = await maturedSeller();
+    const draft = await reserve(sellerId);
+    await db().seller.update({ where: { id: sellerId }, data: { payoutHoldActive: true } });
+    await refusal(approve(draft), "PAYOUT_ON_HOLD");
+    expect((await db().vendorPayout.findUniqueOrThrow({ where: { id: draft.id } })).state).toBe("DRAFT");
+
+    await db().seller.update({ where: { id: sellerId }, data: { payoutHoldActive: false, payoutDestinationVersion: 2 } });
+    const changed = await approve(draft).then(() => null, (e: unknown) => e);
+    expect(changed).toMatchObject({ payoutCode: "PAYOUT_DESTINATION_UNVERIFIED", message: "The payout destination changed after this payout was reserved. Cancel it and reserve a new one." });
+    expect((await db().vendorPayout.findUniqueOrThrow({ where: { id: draft.id } })).state).toBe("DRAFT");
+
+    await db().seller.update({ where: { id: sellerId }, data: { payoutDestinationVersion: 1 } });
+    expect((await approve(draft)).state).toBe("PROCESSING");
+  });
+
+  it("C2: approval locks the seller before the payout (DR-011)", async () => {
+    const { sellerId } = await maturedSeller();
+    const draft = await reserve(sellerId);
+    const { queries, error } = await captureSql(() => approve(draft));
+    expect(error).toBeUndefined();
+    const locks = queries.map((q) => q.query).filter((q) => /FOR UPDATE/.test(q));
+    const sellerAt = locks.findIndex((q) => /"?sellers"?/.test(q));
+    const payoutAt = locks.findIndex((q) => /"?vendor_payouts"?/.test(q));
+    expect(sellerAt, locks.join("\n")).toBeGreaterThanOrEqual(0);
+    expect(sellerAt).toBeLessThan(payoutAt);
+  });
+
+  it("M5.3: a payout already in review is not silently returned for a stale or repeated review", async () => {
+    const { payout } = await (async () => {
+      const seller = await maturedSeller();
+      return { payout: await approve(await reserve(seller.sellerId)) };
+    })();
+    const review = await resolve(payout, "NEEDS_REVIEW", { note: "First look" });
+    // A stale version is a conflict, not the same result.
+    await expect(resolve(payout, "NEEDS_REVIEW", { note: "A new note" })).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+    // The current version cannot move review to review.
+    await refusal(resolve(review, "NEEDS_REVIEW", { note: "A new note" }), "PAYOUT_TRANSITION_NOT_ALLOWED");
+    expect(await db().vendorPayout.findUniqueOrThrow({ where: { id: payout.id } })).toMatchObject({ state: "NEEDS_REVIEW", failureNote: "First look", version: review.version });
+  });
+});
+
 describe("destination change", () => {
   it("destination change invalidates a draft", async () => {
     const { sellerId } = await maturedSeller();

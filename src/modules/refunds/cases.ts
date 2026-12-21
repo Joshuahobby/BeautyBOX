@@ -31,6 +31,46 @@ export function isOwedObligation(source: RefundObligationSource): boolean {
   return !(NOT_OWED_OBLIGATION_SOURCES as readonly RefundObligationSource[]).includes(source);
 }
 
+/** An allocation with what its refund records: enough to say what it paid (allocationAmounts). */
+export type CappableAllocation = {
+  id: string;
+  refundId: string;
+  createdAt: Date;
+  intendedAmountRwf: bigint;
+  verifiedAmountRwf: bigint | null;
+  refund: { state: string; amountRwf: bigint };
+};
+
+/**
+ * What each allocation paid or will pay: a succeeded refund's verified amount (never above the
+ * intended amount), else the intended amount. A refund's allocations, oldest first, never add up
+ * to more than the refund's recorded amount: a finance review can record a refund as paid for
+ * less after the provider's evidence was written on its allocations (DR-043). Every reader of
+ * allocations (case closing, open amounts, budget, goodwill consumed) uses this one rule.
+ */
+export function allocationAmounts(allocations: readonly CappableAllocation[]): Map<string, bigint> {
+  const ordered = [...allocations].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const left = new Map<string, bigint>();
+  const amounts = new Map<string, bigint>();
+  for (const a of ordered) {
+    const cap = left.get(a.refundId) ?? a.refund.amountRwf;
+    const paid = a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null && a.verifiedAmountRwf < a.intendedAmountRwf ? a.verifiedAmountRwf : a.intendedAmountRwf;
+    const amount = paid > cap ? (cap > 0n ? cap : 0n) : paid;
+    left.set(a.refundId, cap - amount);
+    amounts.set(a.id, amount);
+  }
+  return amounts;
+}
+
+/**
+ * A provider-confirmed amount finance must still check: confirmed in a currency other than RWF or
+ * unreadable (no amount kept), or for more than the refund. A case never closes over one (spec
+ * §4.3.E). A confirmed amount below the refund is verified as paid, and the rest stays owed.
+ */
+export function hasUnresolvedMismatch(r: { verificationFlag: string | null; providerAmountRwf: bigint | null; amountRwf: bigint }): boolean {
+  return r.verificationFlag === "MISMATCH" && (r.providerAmountRwf === null || r.providerAmountRwf > r.amountRwf);
+}
+
 /** The inputs of a full-cancel residual (refunds/obligations.ts addResidualOrShortfall). */
 export type ResidualInput = { caseId: string; orderId: string; receiptId: string; source: "FULL_CANCEL"; dedupeKey: string };
 
@@ -58,10 +98,10 @@ export async function pendingResidualDeferrals(tx: Tx, caseId: string): Promise<
 }
 
 /** Money still refundable from a receipt: verified amount minus succeeded and reserved refunds. */
-export async function receiptRemaining(tx: Tx, receiptId: string): Promise<number> {
+export async function receiptRemaining(tx: Tx, receiptId: string): Promise<bigint> {
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
   const refunds = await tx.refund.findMany({ where: { receiptId } });
-  return Number(receipt.verifiedAmountRwf) - refunds.filter(holdsRefundBudget).reduce((n, r) => n + Number(r.amountRwf), 0);
+  return receipt.verifiedAmountRwf - refunds.filter(holdsRefundBudget).reduce((n, r) => n + r.amountRwf, 0n);
 }
 
 export async function openRefundCase(
@@ -86,7 +126,7 @@ export async function openRefundCase(
   }
   // A mandatory obligation (a return) is owed even when goodwill used the whole receipt: with
   // evenWhenExhausted the case is opened anyway, to carry its platform shortfall.
-  if (input.receiptId && !options.evenWhenExhausted && (await receiptRemaining(tx, input.receiptId)) <= 0) return null;
+  if (input.receiptId && !options.evenWhenExhausted && (await receiptRemaining(tx, input.receiptId)) <= 0n) return null;
   const created = await tx.refundCase.create({
     data: {
       orderId: input.orderId,
@@ -118,6 +158,8 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   if (refundCase.state !== "OPEN") return;
   // A failed refund still under finance review is not final: money may have left (DR-043).
   const allFinal = refundCase.refunds.every((r) => r.state === "SUCCEEDED" || r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW"));
+  // An amount the provider confirmed that finance must still check (spec §4.3.E).
+  if (refundCase.refunds.some(hasUnresolvedMismatch)) return;
   // A deferred full-cancel residual is still owed but not yet recorded: never close before it is.
   if ((await pendingResidualDeferrals(tx, caseId)).length > 0) return;
   const obligations = await tx.refundObligation.findMany({ where: { caseId } });
@@ -131,17 +173,10 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
     const succeeded = refundCase.refunds.filter((r) => r.state === "SUCCEEDED").map((r) => r.id);
     const allocations = await tx.refundAllocation.findMany({
       where: { refundId: { in: succeeded }, verifiedAmountRwf: { not: null } },
-      include: { refund: { select: { amountRwf: true } } },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      include: { refund: { select: { state: true, amountRwf: true } } },
     });
-    const refundCap = new Map<string, bigint>();
-    for (const a of allocations) {
-      const cap = refundCap.get(a.refundId) ?? a.refund.amountRwf;
-      let v = a.verifiedAmountRwf! < a.intendedAmountRwf ? a.verifiedAmountRwf! : a.intendedAmountRwf;
-      if (v > cap) v = cap;
-      refundCap.set(a.refundId, cap - v);
-      covered.set(a.obligationId, (covered.get(a.obligationId) ?? 0n) + v);
-    }
+    const amounts = allocationAmounts(allocations);
+    for (const a of allocations) covered.set(a.obligationId, (covered.get(a.obligationId) ?? 0n) + amounts.get(a.id)!);
     const uncovered = owed.reduce((n, o) => {
       const verified = covered.get(o.id) ?? 0n;
       return verified >= o.amountRwf ? n : n + (o.amountRwf - verified);
@@ -153,7 +188,7 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   } else if (refundCase.receiptId) {
     const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: refundCase.receiptId } });
     const succeeded = await tx.refund.findMany({ where: { receiptId: refundCase.receiptId, state: "SUCCEEDED" } });
-    done = allFinal && succeeded.reduce((n, r) => n + Number(r.amountRwf), 0) >= Number(receipt.verifiedAmountRwf);
+    done = allFinal && succeeded.reduce((n, r) => n + r.amountRwf, 0n) >= receipt.verifiedAmountRwf;
   } else {
     done = refundCase.refunds.length > 0 && allFinal;
   }
