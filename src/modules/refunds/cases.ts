@@ -1,6 +1,6 @@
 import "server-only";
 import type { Tx } from "@/server/db";
-import type { RefundCaseSource } from "@/generated/prisma/client";
+import type { RefundCaseSource, RefundObligationSource } from "@/generated/prisma/client";
 import { now } from "@/modules/shared/clock";
 
 // Refund/resolution cases. Opening a case moves no money: refunds are requested,
@@ -18,6 +18,43 @@ import { now } from "@/modules/shared/clock";
  */
 export function holdsRefundBudget(r: { state: string; verificationFlag: string | null }): boolean {
   return ["APPROVED", "QUEUED", "SUBMITTED", "PENDING", "SUCCEEDED"].includes(r.state) || (r.state === "FAILED" && r.verificationFlag === "NEEDS_REVIEW");
+}
+
+/**
+ * An obligation the shopper is owed and a case must see paid before it closes. GOODWILL is
+ * defined by its own refund, and SHORTFALL_PLATFORM is paid by Finance outside pawaPay, so
+ * neither is a debt the case's refunds must cover (Phase 2 M3a).
+ */
+export const NOT_OWED_OBLIGATION_SOURCES = ["GOODWILL", "SHORTFALL_PLATFORM"] as const satisfies readonly RefundObligationSource[];
+
+export function isOwedObligation(source: RefundObligationSource): boolean {
+  return !(NOT_OWED_OBLIGATION_SOURCES as readonly RefundObligationSource[]).includes(source);
+}
+
+/** The inputs of a full-cancel residual (refunds/obligations.ts addResidualOrShortfall). */
+export type ResidualInput = { caseId: string; orderId: string; receiptId: string; source: "FULL_CANCEL"; dedupeKey: string };
+
+export const RESIDUAL_DEFERRED = "REFUND_RESIDUAL_DEFERRED";
+export const RESIDUAL_RESUMED = "REFUND_RESIDUAL_RESUMED";
+
+/**
+ * Full-cancel residuals deferred on this case (a goodwill refund was in flight) and not yet
+ * computed: a REFUND_RESIDUAL_DEFERRED audit with no REFUND_RESIDUAL_RESUMED audit for the same
+ * dedupe key. The audit rows are the record, written in the same transaction as the decision.
+ */
+export async function pendingResidualDeferrals(tx: Tx, caseId: string): Promise<ResidualInput[]> {
+  const rows = await tx.auditEvent.findMany({
+    where: { entityType: "refund_case", entityId: caseId, action: { in: [RESIDUAL_DEFERRED, RESIDUAL_RESUMED] } },
+    orderBy: { occurredAt: "asc" },
+    select: { action: true, afterSummary: true },
+  });
+  const pending = new Map<string, ResidualInput>();
+  for (const row of rows) {
+    const input = row.afterSummary as ResidualInput;
+    if (row.action === RESIDUAL_DEFERRED) pending.set(input.dedupeKey, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, source: "FULL_CANCEL", dedupeKey: input.dedupeKey });
+    else pending.delete(input.dedupeKey);
+  }
+  return [...pending.values()];
 }
 
 /** Money still refundable from a receipt: verified amount minus succeeded and reserved refunds. */
@@ -61,19 +98,54 @@ export async function openRefundCase(
 }
 
 /**
- * Closes a case when its purpose is fulfilled. A case created by a staff request (a
- * discretionary, possibly partial refund) closes when all its refunds are final. Every
- * other case (cancellation, stock hold, overpayment, payment review) means the customer
- * is owed the collected money, so it stays open until the receipt is fully refunded:
- * a partial refund never silently closes it (RF-16).
+ * Closes a case when its purpose is fulfilled.
+ * - A case that owes specific amounts (refund obligations other than goodwill and a platform
+ *   shortfall: a cancelled slice, the rest of a cancelled order, a return) closes when all its
+ *   refunds are final and the provider-verified allocations of its succeeded refunds cover every
+ *   such obligation. Only what the case records as a platform shortfall may stay unpaid by
+ *   refunds: Finance settles it outside pawaPay.
+ * - Otherwise, today's rule. A case created by a staff request (a discretionary, possibly
+ *   partial refund) closes when all its refunds are final. Every other case (cancellation,
+ *   stock hold, overpayment, payment review) means the customer is owed the collected money,
+ *   so it stays open until the receipt is fully refunded: a partial refund never silently
+ *   closes it (RF-16).
  */
 export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   const refundCase = await tx.refundCase.findUniqueOrThrow({ where: { id: caseId }, include: { refunds: true } });
   if (refundCase.state !== "OPEN") return;
   // A failed refund still under finance review is not final: money may have left (DR-043).
   const allFinal = refundCase.refunds.every((r) => r.state === "SUCCEEDED" || r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW"));
+  // A deferred full-cancel residual is still owed but not yet recorded: never close before it is.
+  if ((await pendingResidualDeferrals(tx, caseId)).length > 0) return;
+  const obligations = await tx.refundObligation.findMany({ where: { caseId } });
+  const owed = obligations.filter((o) => isOwedObligation(o.source));
   let done: boolean;
-  if (refundCase.source === "STAFF_REQUEST") {
+  if (owed.length > 0) {
+    // Verified coverage per obligation, from succeeded refunds only. Each allocation counts at most
+    // its intended amount, and each refund at most what it is recorded to have paid back: evidence
+    // from a late provider success never covers more than finance later records as paid.
+    const covered = new Map<string, bigint>();
+    const succeeded = refundCase.refunds.filter((r) => r.state === "SUCCEEDED").map((r) => r.id);
+    const allocations = await tx.refundAllocation.findMany({
+      where: { refundId: { in: succeeded }, verifiedAmountRwf: { not: null } },
+      include: { refund: { select: { amountRwf: true } } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const refundCap = new Map<string, bigint>();
+    for (const a of allocations) {
+      const cap = refundCap.get(a.refundId) ?? a.refund.amountRwf;
+      let v = a.verifiedAmountRwf! < a.intendedAmountRwf ? a.verifiedAmountRwf! : a.intendedAmountRwf;
+      if (v > cap) v = cap;
+      refundCap.set(a.refundId, cap - v);
+      covered.set(a.obligationId, (covered.get(a.obligationId) ?? 0n) + v);
+    }
+    const uncovered = owed.reduce((n, o) => {
+      const verified = covered.get(o.id) ?? 0n;
+      return verified >= o.amountRwf ? n : n + (o.amountRwf - verified);
+    }, 0n);
+    const platformFunded = obligations.reduce((n, o) => (o.source === "SHORTFALL_PLATFORM" ? n + o.amountRwf : n), 0n);
+    done = allFinal && uncovered <= platformFunded;
+  } else if (refundCase.source === "STAFF_REQUEST") {
     done = refundCase.refunds.length > 0 && allFinal;
   } else if (refundCase.receiptId) {
     const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: refundCase.receiptId } });
