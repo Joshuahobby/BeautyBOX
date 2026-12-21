@@ -89,15 +89,30 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   if (refundCase.state !== "OPEN") return;
   // A failed refund still under finance review is not final: money may have left (DR-043).
   const allFinal = refundCase.refunds.every((r) => r.state === "SUCCEEDED" || r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW"));
-  const obligations = await tx.refundObligation.findMany({
-    where: { caseId },
-    include: { allocations: { select: { verifiedAmountRwf: true, refund: { select: { state: true } } } } },
-  });
+  const obligations = await tx.refundObligation.findMany({ where: { caseId } });
   const owed = obligations.filter((o) => isOwedObligation(o.source));
   let done: boolean;
   if (owed.length > 0) {
+    // Verified coverage per obligation, from succeeded refunds only. Each allocation counts at most
+    // its intended amount, and each refund at most what it is recorded to have paid back: evidence
+    // from a late provider success never covers more than finance later records as paid.
+    const covered = new Map<string, bigint>();
+    const succeeded = refundCase.refunds.filter((r) => r.state === "SUCCEEDED").map((r) => r.id);
+    const allocations = await tx.refundAllocation.findMany({
+      where: { refundId: { in: succeeded }, verifiedAmountRwf: { not: null } },
+      include: { refund: { select: { amountRwf: true } } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const refundCap = new Map<string, bigint>();
+    for (const a of allocations) {
+      const cap = refundCap.get(a.refundId) ?? a.refund.amountRwf;
+      let v = a.verifiedAmountRwf! < a.intendedAmountRwf ? a.verifiedAmountRwf! : a.intendedAmountRwf;
+      if (v > cap) v = cap;
+      refundCap.set(a.refundId, cap - v);
+      covered.set(a.obligationId, (covered.get(a.obligationId) ?? 0n) + v);
+    }
     const uncovered = owed.reduce((n, o) => {
-      const verified = o.allocations.reduce((v, a) => (a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null ? v + a.verifiedAmountRwf : v), 0n);
+      const verified = covered.get(o.id) ?? 0n;
       return verified >= o.amountRwf ? n : n + (o.amountRwf - verified);
     }, 0n);
     const platformFunded = obligations.reduce((n, o) => (o.source === "SHORTFALL_PLATFORM" ? n + o.amountRwf : n), 0n);

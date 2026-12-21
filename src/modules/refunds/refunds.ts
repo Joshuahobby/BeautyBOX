@@ -12,7 +12,7 @@ import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { closeCaseIfDone, holdsRefundBudget, openRefundCase } from "./cases";
-import { allocateRefund, hasOwedObligations, settleAllocations } from "./obligations";
+import { allocateRefund, hasOwedObligations, settleAllocations, topUpShortfallForGoodwill } from "./obligations";
 import { lockOrderAggregate, lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import { REFUND_CHECK_KEY } from "@/modules/payments/handlers";
 import { openOperation, operationView, resolveOperations, type OperationView } from "@/modules/operations/operations";
@@ -316,6 +316,7 @@ export async function resolveRefundReview(
       });
       await settleAllocations(tx, refundId, "SUCCEEDED", BigInt(paid));
       await applyRefundMoneyLeft(tx, refundId, ref.receiptId, ref.orderId, true);
+      await topUpShortfallForGoodwill(tx, refundId);
     } else {
       await tx.refund.update({ where: { id: refundId }, data: { verificationFlag: null, version: { increment: 1 } } });
       // A failed refund the provider agrees failed pays nothing: its allocations are released.
@@ -567,10 +568,15 @@ async function finishRefund(
             }
           : { state: "FAILED", failureCode: outcome.failureCode, verifiedAt: at, version: { increment: 1 }, ...(review ? { verificationFlag: "NEEDS_REVIEW" as const } : {}) },
     });
+    // Released only when the refund ends unflagged: a review flag set earlier (for instance while it
+    // was with a busy provider) keeps its amount and its allocations reserved (DR-043).
     if (outcome.kind === "SUCCEEDED") await verifyAllocations(tx, refund, outcome);
-    else if (!review) await settleAllocations(tx, refundId, "RELEASED");
+    else if (!(review || refund.verificationFlag === "NEEDS_REVIEW")) await settleAllocations(tx, refundId, "RELEASED");
     // A refund confirmed for a different amount is not announced with an amount.
-    if (outcome.kind === "SUCCEEDED") await applyRefundMoneyLeft(tx, refundId, ref.receiptId, ref.orderId, !mismatch);
+    if (outcome.kind === "SUCCEEDED") {
+      await applyRefundMoneyLeft(tx, refundId, ref.receiptId, ref.orderId, !mismatch);
+      await topUpShortfallForGoodwill(tx, refundId);
+    }
     await closeCaseIfDone(tx, ref.caseId);
     // The deposit is free again: submit the next approved refund for it right away.
     const next = await tx.refund.findFirst({ where: { receiptId: ref.receiptId, state: "QUEUED", id: { not: refundId } }, orderBy: { approvedAt: "asc" } });

@@ -5,7 +5,7 @@ import { audit, SYSTEM_ACTOR } from "@/modules/audit/audit";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { lockReceipt, lockRefundCase } from "@/modules/shared/locks";
-import { holdsRefundBudget, isOwedObligation, NOT_OWED_OBLIGATION_SOURCES, receiptRemaining } from "./cases";
+import { closeCaseIfDone, holdsRefundBudget, isOwedObligation, NOT_OWED_OBLIGATION_SOURCES, receiptRemaining } from "./cases";
 
 // Refund obligations say what a refund case owes the shopper, and for what (a cancelled slice,
 // the rest of a cancelled order, a return, goodwill). Allocations say how much of each refund
@@ -14,7 +14,10 @@ import { holdsRefundBudget, isOwedObligation, NOT_OWED_OBLIGATION_SOURCES, recei
 //
 // Two kinds of obligation are records rather than debts:
 // - GOODWILL: the part of a staff refund beyond what the case owed. It is defined by its own
-//   refund, so it counts only while that refund holds budget, and never keeps a case open.
+//   refund and never keeps a case open. It consumes the receipt's headroom only once its refund
+//   has finally SUCCEEDED: a goodwill refund still in flight never shrinks a full-cancel residual,
+//   and if it later succeeds on a case that owes specific amounts, the platform shortfall is
+//   topped up at that moment (controller ruling, M3a Task 4 fix round 1).
 // - SHORTFALL_PLATFORM: what the receipt can no longer cover (a goodwill refund already used
 //   the headroom). Finance pays it outside pawaPay; it closes the gap when a case is closed.
 //
@@ -33,19 +36,33 @@ function isDead(r: { state: string; verificationFlag: string | null }): boolean 
   return r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW");
 }
 
-/** How much of an obligation an allocation claims, so a second refund is never allocated to it. */
-function claimed(a: AllocationWithRefund): bigint {
-  if (isDead(a.refund)) return 0n;
-  return a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null ? a.verifiedAmountRwf : a.intendedAmountRwf;
-}
-
-/** How much of an obligation an allocation reserves from the receipt, counted as receiptRemaining counts it. */
-function reserved(a: AllocationWithRefund): bigint {
-  return holdsRefundBudget(a.refund) ? a.intendedAmountRwf : 0n;
-}
-
 const sum = (values: bigint[]) => values.reduce((n, v) => n + v, 0n);
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
+
+/** What an allocation paid or will pay: a succeeded refund's verified amount (never above intended), else the intended amount. */
+function effective(a: AllocationWithRefund): bigint {
+  return a.refund.state === "SUCCEEDED" && a.verifiedAmountRwf !== null ? min(a.intendedAmountRwf, a.verifiedAmountRwf) : a.intendedAmountRwf;
+}
+
+/** How much of an obligation an allocation claims, so a second refund is never allocated to it. */
+function claimed(a: AllocationWithRefund): bigint {
+  return isDead(a.refund) ? 0n : effective(a);
+}
+
+/** How much of an obligation an allocation covers from the receipt's budget (as receiptRemaining counts refunds). */
+function reserved(a: AllocationWithRefund): bigint {
+  return holdsRefundBudget(a.refund) ? effective(a) : 0n;
+}
+
+/** How much of the receipt's headroom a goodwill allocation has consumed: only once its refund SUCCEEDED. */
+function consumedGoodwill(a: AllocationWithRefund): bigint {
+  return a.refund.state === "SUCCEEDED" ? effective(a) : 0n;
+}
+
+/** A goodwill allocation whose refund holds budget but has not succeeded: its amount is still headroom. */
+function inFlightGoodwill(a: AllocationWithRefund): bigint {
+  return holdsRefundBudget(a.refund) && a.refund.state !== "SUCCEEDED" ? a.intendedAmountRwf : 0n;
+}
 
 function obligationsWithAllocations(tx: Tx, where: { caseId: string } | { receiptId: string }) {
   return tx.refundObligation.findMany({
@@ -116,15 +133,15 @@ export async function addObligation(
 
 /**
  * The receipt's verified amount minus everything already owed from it: every obligation (a
- * goodwill one while its refund holds budget; never a platform shortfall, which the receipt does
- * not pay), and any refund holding budget that no obligation accounts for (refunds made before
- * obligations existed). Negative when goodwill used more than the receipt can still cover.
+ * goodwill one only for what its SUCCEEDED refund paid; never a platform shortfall, which the
+ * receipt does not pay), and any refund holding budget that no obligation accounts for (refunds
+ * made before obligations existed). Negative when goodwill used more than the receipt can still cover.
  */
 export async function owedUnallocatedRwf(tx: Tx, receiptId: string): Promise<bigint> {
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId }, select: { verifiedAmountRwf: true } });
   const obligations = await obligationsWithAllocations(tx, { receiptId });
   const owed = sum(
-    obligations.map((o) => (o.source === "SHORTFALL_PLATFORM" ? 0n : o.source === "GOODWILL" ? sum(o.allocations.map(reserved)) : o.amountRwf)),
+    obligations.map((o) => (o.source === "SHORTFALL_PLATFORM" ? 0n : o.source === "GOODWILL" ? sum(o.allocations.map(consumedGoodwill)) : o.amountRwf)),
   );
   const refunds = await tx.refund.findMany({ where: { receiptId }, include: { allocations: { select: { intendedAmountRwf: true } } } });
   const unaccounted = sum(
@@ -150,33 +167,88 @@ export async function addResidualOrShortfall(
   await lockRefundCase(tx, input.caseId);
   const residual = await owedUnallocatedRwf(tx, input.receiptId);
   if (residual > 0n) await insertObligation(tx, { ...input, amountRwf: residual });
+  const gap = await shortfallGap(tx, input.receiptId);
+  if (gap.shortfall > 0n) {
+    await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: `${input.dedupeKey}:shortfall`, gap });
+  }
+  // A case whose whole gap is now platform-funded has no refund to wait for.
+  await closeCaseIfDone(tx, input.caseId);
+}
 
-  const obligations = await obligationsWithAllocations(tx, { receiptId: input.receiptId });
+/**
+ * What the receipt's refunds can no longer pay of what is owed: owed obligations not yet covered
+ * by budget-holding allocations, minus the shortfall already recorded, minus the refundable
+ * remainder (in-flight goodwill counted back as headroom: it has not consumed it yet).
+ */
+async function shortfallGap(tx: Tx, receiptId: string) {
+  const obligations = await obligationsWithAllocations(tx, { receiptId });
   const outstanding = sum(
     obligations.filter((o) => isOwedObligation(o.source)).map((o) => o.amountRwf - min(o.amountRwf, sum(o.allocations.map(reserved)))),
   );
   const recorded = sum(obligations.filter((o) => o.source === "SHORTFALL_PLATFORM").map((o) => o.amountRwf));
-  const remaining = BigInt(Math.max(0, await receiptRemaining(tx, input.receiptId)));
-  const shortfall = outstanding - recorded - remaining;
-  if (shortfall <= 0n) return;
+  const inFlight = sum(obligations.filter((o) => o.source === "GOODWILL").flatMap((o) => o.allocations.map(inFlightGoodwill)));
+  const headroom = BigInt(Math.max(0, await receiptRemaining(tx, receiptId))) + inFlight;
+  return { outstanding, recorded, headroom, shortfall: outstanding - recorded - headroom };
+}
+
+async function recordShortfall(
+  tx: Tx,
+  input: { caseId: string; orderId: string; receiptId: string; dedupeKey: string; refundId?: string; gap: Awaited<ReturnType<typeof shortfallGap>> },
+) {
   const { obligationId, created } = await insertObligation(tx, {
     caseId: input.caseId,
     orderId: input.orderId,
     receiptId: input.receiptId,
     source: "SHORTFALL_PLATFORM",
-    amountRwf: shortfall,
-    platformFundedRwf: shortfall,
-    dedupeKey: `${input.dedupeKey}:shortfall`,
+    amountRwf: input.gap.shortfall,
+    platformFundedRwf: input.gap.shortfall,
+    dedupeKey: input.dedupeKey,
   });
-  if (created) {
-    await audit(tx, {
-      actor: SYSTEM_ACTOR,
-      entityType: "refund_obligation",
-      entityId: obligationId,
-      action: "REFUND_SHORTFALL_RECORDED",
-      after: { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, amountRwf: Number(shortfall), outstandingRwf: Number(outstanding), remainingRwf: Number(remaining) },
-    });
-  }
+  if (!created) return;
+  await audit(tx, {
+    actor: SYSTEM_ACTOR,
+    entityType: "refund_obligation",
+    entityId: obligationId,
+    action: "REFUND_SHORTFALL_RECORDED",
+    after: {
+      caseId: input.caseId,
+      orderId: input.orderId,
+      receiptId: input.receiptId,
+      ...(input.refundId ? { goodwillRefundId: input.refundId } : {}),
+      amountRwf: Number(input.gap.shortfall),
+      outstandingRwf: Number(input.gap.outstanding),
+      remainingRwf: Number(input.gap.headroom),
+    },
+  });
+}
+
+/**
+ * A goodwill refund has just SUCCEEDED (finishRefund, or finance recording it paid). If its case
+ * owes specific amounts, the headroom it consumed may leave them unpayable from the receipt: the
+ * platform shortfall is topped up by max(0, owed − refundable remaining − shortfall already
+ * recorded), once per goodwill refund (`shortfall:{caseId}:goodwill:{refundId}`). It only ever
+ * increases. The caller runs closeCaseIfDone afterwards. A goodwill refund that fails or is
+ * rejected needs nothing: it never consumed headroom.
+ */
+export async function topUpShortfallForGoodwill(tx: Tx, refundId: string): Promise<void> {
+  const refund = await tx.refund.findUniqueOrThrow({
+    where: { id: refundId },
+    include: { refundCase: true, allocations: { select: { obligation: { select: { source: true } } } } },
+  });
+  if (refund.state !== "SUCCEEDED" || !refund.allocations.some((a) => a.obligation.source === "GOODWILL")) return;
+  await lockReceipt(tx, refund.receiptId);
+  const refundCase = await lockRefundCase(tx, refund.caseId);
+  if (refundCase.state !== "OPEN" || !(await hasOwedObligations(tx, refund.caseId))) return;
+  const gap = await shortfallGap(tx, refund.receiptId);
+  if (gap.shortfall <= 0n) return;
+  await recordShortfall(tx, {
+    caseId: refund.caseId,
+    orderId: refund.refundCase.orderId,
+    receiptId: refund.receiptId,
+    dedupeKey: `shortfall:${refund.caseId}:goodwill:${refundId}`,
+    refundId,
+    gap,
+  });
 }
 
 /**
