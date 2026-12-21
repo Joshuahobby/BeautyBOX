@@ -20,6 +20,8 @@ import { createProduct } from "@/modules/dev/fixtures";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
 import type { OrderState, Seller, VendorOrderState } from "@/generated/prisma/client";
+import { SYSTEM_ACTOR } from "@/modules/audit/audit";
+import { applyLotDelta, reserveTakes } from "@/modules/inventory/stock";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
 import { vendorOrderReference } from "@/modules/orders/vendor-orders";
 import { newOrderReference } from "@/modules/orders/reference";
@@ -349,11 +351,23 @@ const SEEDED_SLICE_STATE: Record<OrderState, VendorOrderState> = {
  * line gets its own lot with exactly its quantity, and no allocations.
  *
  * Returns ids in the order of `sellers`. Slice numbers follow ascending seller id, as planSlices does.
+ *
+ * `allocations` (Task 7) puts every line's units on its lot, through the real stock primitives:
+ * - "COMMITTED": a COMMITTED allocation per line (committed stock, as after a verified payment).
+ * - "RESERVED": an unpaid order whose PENDING payment attempt holds an ACTIVE reservation of
+ *   every line (reserved stock, as while a payment is being checked). Needs `paid: false`.
+ * Without it (the default) no stock is allocated, as before.
  */
-export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[]; state?: OrderState; paid?: boolean }) {
+export async function seedThirdPartyOrder(opts: {
+  sellers: ThirdPartySellerSeed[];
+  state?: OrderState;
+  paid?: boolean;
+  allocations?: "COMMITTED" | "RESERVED";
+}) {
   const state = opts.state ?? "PAID";
   const paid = opts.paid ?? (state !== "AWAITING_PAYMENT" && state !== "CANCELLED");
   if (opts.sellers.length === 0) throw new Error("seedThirdPartyOrder needs at least one seller");
+  if (opts.allocations === "RESERVED" && paid) throw new Error("A reservation is held only while the payment is unresolved: pass paid: false");
   const settings = await currentSettings();
   const tariff = await db().tariff.findUniqueOrThrow({ where: { id: settings.activeTariffId } });
   const origin = await db().dispatchLocation.findUniqueOrThrow({ where: { id: settings.activeLocationId } });
@@ -441,6 +455,31 @@ export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[
         attemptId: attempt.id, orderId: order.id, providerTransactionId: `synthetic-${randomUUID()}`, verifiedAmountRwf: totalRwf, currency: "RWF",
         disposition: "APPLIED", evidenceRef: "synthetic", verifiedAt: at,
       } })).id;
+    }
+
+    if (opts.allocations) {
+      const lines = await tx.orderLine.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" } });
+      const lots = await tx.inventoryLot.findMany({ where: { variantId: { in: lines.map((l) => l.variantId) } } });
+      const lotFor = (variantId: string) => lots.find((l) => l.variantId === variantId)!;
+      if (opts.allocations === "COMMITTED") {
+        for (const line of lines) {
+          const lot = lotFor(line.variantId);
+          await applyLotDelta(tx, lot.id, { onHand: 0, reserved: 0, committed: line.quantity }, {
+            type: "COMMIT", reason: "Synthetic committed stock", actor: SYSTEM_ACTOR, orderId: order.id,
+          });
+          await tx.allocation.create({ data: { orderLineId: line.id, lotId: lot.id, quantity: line.quantity, state: "COMMITTED" } });
+        }
+      } else {
+        const attempt = await tx.paymentAttempt.create({ data: {
+          orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+          payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "PENDING", initiationAcceptedAt: at,
+        } });
+        const reservation = await tx.reservation.create({ data: { checkoutId: checkout.id, orderId: order.id, paymentAttemptId: attempt.id, expiresAt: later } });
+        await reserveTakes(tx, {
+          takes: lines.map((line) => ({ orderLineId: line.id, variantId: line.variantId, lotId: lotFor(line.variantId).id, quantity: line.quantity })),
+          reservationId: reservation.id, orderId: order.id, actor: SYSTEM_ACTOR,
+        });
+      }
     }
 
     if (state === "PREPARING") await tx.fulfillment.create({ data: { orderId: order.id } });

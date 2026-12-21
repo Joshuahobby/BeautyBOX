@@ -9,6 +9,7 @@ import { audit, type Actor } from "@/modules/audit/audit";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { lockReservationForAttempt, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
+import { addResidualOrShortfall } from "@/modules/refunds/obligations";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { lockOrderAggregate } from "@/modules/shared/locks";
@@ -367,15 +368,26 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
       data: { settlementState: "VOID", version: { increment: 1 } },
     });
   }
-  const applied = await tx.paymentReceipt.findMany({ where: { orderId: order.id, disposition: "APPLIED" } });
+  const applied = await tx.paymentReceipt.findMany({ where: { orderId: order.id, disposition: "APPLIED" }, orderBy: [{ verifiedAt: "asc" }, { id: "asc" }] });
+  const cases: { receiptId: string; caseId: string | null }[] = [];
   for (const receipt of applied) {
-    await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: `Cancelled before dispatch: ${reason}` });
+    cases.push({ receiptId: receipt.id, caseId: await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: `Cancelled before dispatch: ${reason}` }) });
   }
   const unresolved = attempts.some((a) => a.state === "CREATED" || a.state === "PENDING");
   await tx.order.update({
     where: { id: order.id },
     data: { state: "CANCELLED", cancelledAt: now(), cancellationReason: reason, holdReason: null, version: { increment: 1 } },
   });
+  // A receipt that already owes specific amounts (a cancelled slice, M3a) follows the obligation
+  // rule, so the rest of the order must be owed too: record only the incremental residual
+  // (FULL_CANCEL), or a platform shortfall when goodwill used the headroom. After the order is
+  // CANCELLED, in this transaction: a residual deferred by an in-flight goodwill refund resumes
+  // only for a cancelled order. A receipt without obligations keeps today's case rule. An order
+  // has at most one APPLIED receipt (a later collection is an OVERPAYMENT), so the key is per order.
+  for (const { receiptId, caseId } of cases) {
+    if (!caseId || (await tx.refundObligation.count({ where: { receiptId } })) === 0) continue;
+    await addResidualOrShortfall(tx, { caseId, orderId: order.id, receiptId, source: "FULL_CANCEL", dedupeKey: `full-cancel:${order.id}` });
+  }
   await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.
   await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });
