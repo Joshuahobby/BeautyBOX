@@ -206,6 +206,52 @@ describe("slice backfill", () => {
   });
 });
 
+describe("final fix wave: slice backfill states, acceptance times and superseded revisions (A4)", () => {
+  it("maps ON_HOLD to ON_HOLD and DISPATCHED to IN_TRANSIT, with the acceptance time of a slice past acceptance", async () => {
+    const ops = await staffMember();
+    const held = await paidOrder();
+    await command(ops, held.id, { action: "HOLD", reason: "Customer asked to wait" });
+    const dispatched = await paidOrder();
+    await command(ops, dispatched.id, { action: "START_PREPARATION", reason: "Packed" });
+    await command(ops, dispatched.id, { action: "ASSIGN_RIDER", reason: "Rider booked", riderReference: "RIDER-7" });
+    await command(ops, dispatched.id, { action: "HAND_OVER", reason: "Collected", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
+    await removeAllSlices();
+    await ownerQuery(migrationBlock("slice backfill"));
+
+    const [heldSlice] = await slicesOf(held.id);
+    expect(heldSlice).toMatchObject({ state: "ON_HOLD", supersededAt: null, acceptedAt: null });
+    const [dispatchedSlice] = await slicesOf(dispatched.id);
+    const dispatchedRow = await db().order.findUniqueOrThrow({ where: { id: dispatched.id } });
+    expect(dispatchedSlice).toMatchObject({ state: "IN_TRANSIT", supersededAt: null });
+    expect(dispatchedSlice!.acceptedAt).toEqual(dispatchedRow.paidAt);
+  });
+
+  it("an accepted slice of an order with no paid_at gets the backfill time, so the accepted_at check holds", async () => {
+    const order = await paidOrder();
+    await removeAllSlices();
+    await ownerQuery(`UPDATE commerce.orders SET paid_at = NULL WHERE id = $1`, [order.id]);
+    await ownerQuery(migrationBlock("slice backfill"));
+    const [slice] = await slicesOf(order.id);
+    expect(slice).toMatchObject({ state: "ACCEPTED" });
+    expect(slice!.acceptedAt).not.toBeNull();
+  });
+
+  it("a live slice of an older revision is marked superseded, once", async () => {
+    const delivered = await deliveredTwoRevisionOrder();
+    // A past where revision 2 has no slices yet and revision 1's slice is still live.
+    await ownerQuery(`DELETE FROM commerce.vendor_orders WHERE order_id = $1 AND snapshot_revision = 2`, [delivered.id]);
+    await ownerQuery(`UPDATE commerce.vendor_orders SET superseded_at = NULL WHERE order_id = $1`, [delivered.id]);
+    await ownerQuery(migrationBlock("slice backfill"));
+    const slices = await slicesOf(delivered.id);
+    expect(slices.map((s) => [s.snapshotRevision, s.state])).toEqual([[1, "AWAITING_PAYMENT"], [2, "DELIVERED"]]);
+    expect(slices[0]!.supersededAt).not.toBeNull();
+    expect(slices[1]!.supersededAt).toBeNull();
+    // Running it again changes nothing.
+    await ownerQuery(migrationBlock("slice backfill"));
+    expect(await slicesOf(delivered.id)).toEqual(slices);
+  });
+});
+
 describe("a revision without slices cannot commit", () => {
   /** One more order line for a revision of an existing order, as a plain owner statement. */
   const insertLine = (orderId: string, revision: number) => `
