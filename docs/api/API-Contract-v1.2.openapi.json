@@ -3,7 +3,7 @@
   "info": {
     "title": "BeautyBOX Phase 1 application API",
     "version": "1.2.17",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval."
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval. CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf)."
   },
   "servers": [
     {
@@ -8590,6 +8590,127 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StaffModerationDecisionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/returns": {
+      "get": {
+        "operationId": "listOrderReturns",
+        "summary": "CC-53: the units still returnable on an order and the returns already recorded",
+        "description": "Feeds the Record a return dialog: units per line that can still be returned, the delivery fee that pre-fills the collection fee, whether the 7-day window is open and whether this person may record a return now. Needs orders.read to read; recording needs fulfillment.write and refunds.request (ADMIN and OPERATIONS; 403 for SUPPORT and FINANCE). An unknown or malformed order id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReturns"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS",
+          "FINANCE",
+          "SUPPORT"
+        ]
+      },
+      "post": {
+        "operationId": "recordOrderReturn",
+        "summary": "CC-53: record a customer return under the approved policy (DR-172)",
+        "description": "Requires an Idempotency-Key; a replay returns the first return (409 IDEMPOTENCY_CONFLICT for the same key with a different body). One transaction: the returned units, the RETURN refund obligation and a REQUESTED refund for the part pawaPay can pay (Finance approves it in Staff → Finance), a platform shortfall when goodwill used the payment's headroom, the shops' seller-ledger clawbacks, collection fee and delivery share, the stock disposition and the audit. Only a DELIVERED order, within 7 days of the server-confirmed delivery (an ADMIN may accept one later, with outsideWindowReason), and a change of mind only for a sealed item (403 FORBIDDEN, 409 ACTION_NOT_ALLOWED or 422 otherwise). Unknown fields are 422. With dryRun true the answer is 200 and nothing is written. Needs orders.read to read; recording needs fulfillment.write and refunds.request (ADMIN and OPERATIONS; 403 for SUPPORT and FINANCE). An unknown or malformed order id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordReturnInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A dry run: the return as it would be recorded (id null, dryRun true). Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Return recorded (200 for a dry run).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnView"
                 }
               }
             }
@@ -17690,6 +17811,563 @@
           },
           "meetsGuide": {
             "type": "boolean"
+          }
+        }
+      },
+      "ReturnLineInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderLineId",
+          "quantity"
+        ],
+        "properties": {
+          "orderLineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "RecordReturnInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lines",
+          "reason",
+          "sealed",
+          "disposition",
+          "collectionFeeRwf",
+          "note"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineInput"
+            },
+            "description": "Each order line once. Units are taken from the highest unit number down, cumulatively across returns."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "CHANGE_OF_MIND",
+              "FAULTY",
+              "DAMAGED",
+              "WRONG_ITEM",
+              "EXPIRED"
+            ],
+            "description": "CHANGE_OF_MIND is accepted only for an item that is unopened and sealed (sealed must be true). The other reasons accept an opened item."
+          },
+          "sealed": {
+            "type": "boolean",
+            "description": "Staff attest that the returned item is unopened and sealed."
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "RESTOCK",
+              "RETURN_TO_SELLER",
+              "WRITE_OFF"
+            ],
+            "description": "RESTOCK puts BeautyBOX's own goods back into the lots they were shipped from; RETURN_TO_SELLER is for a shop's goods; WRITE_OFF is allowed for both. A third-party return never changes stock."
+          },
+          "collectionFeeRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The rider's collection fee, at most the order's delivery fee. Staff screens pre-fill the order's delivery fee (founder decision, 21 December 2026) and may lower it to 0; the API does not default it. The shopper pays it for a change of mind (deducted from the refund); otherwise the shop pays it, and BeautyBOX for its own products."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; about the returned items. Recorded in the audit trail."
+          },
+          "outsideWindowReason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "ADMIN only (403 for other roles): why a return after the 7-day window is accepted. Stored only when the return really is outside the window."
+          },
+          "dryRun": {
+            "type": "boolean",
+            "description": "True computes and validates the return, including every database check, and rolls everything back: nothing is written, not even the idempotency record or the audit. Answers 200 with id null and dryRun true."
+          }
+        }
+      },
+      "ReturnLineView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderLineId",
+          "vendorOrderId",
+          "quantity",
+          "firstUnit",
+          "lastUnit",
+          "netRwf",
+          "commissionRwf"
+        ],
+        "properties": {
+          "orderLineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "firstUnit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lastUnit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "netRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "What the returned units paid, bundle saving included."
+          },
+          "commissionRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The returned units' share of the slice's commission."
+          }
+        }
+      },
+      "SellerChargeView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "sellerId",
+          "clawbackRwf",
+          "collectionFeeRwf",
+          "deliveryRefundRwf"
+        ],
+        "description": "What one shop is charged for the return, as positive amounts (the seller ledger holds them as debits).",
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "clawbackRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "collectionFeeRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deliveryRefundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "ReturnView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "dryRun",
+          "orderId",
+          "receiptId",
+          "reason",
+          "sealed",
+          "disposition",
+          "currency",
+          "netRwf",
+          "collectionFeeRwf",
+          "deliveryRefundRwf",
+          "refundRwf",
+          "shortfallRwf",
+          "outsideWindowReason",
+          "caseId",
+          "refundId",
+          "lines",
+          "sellerCharges",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Null for a dry run, which records nothing."
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "receiptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "CHANGE_OF_MIND",
+              "FAULTY",
+              "DAMAGED",
+              "WRONG_ITEM",
+              "EXPIRED"
+            ]
+          },
+          "sealed": {
+            "type": "boolean"
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "RESTOCK",
+              "RETURN_TO_SELLER",
+              "WRITE_OFF"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RWF"
+            ]
+          },
+          "netRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "What the returned units paid."
+          },
+          "collectionFeeRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deliveryRefundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The delivery fee refunded: on the order's first return that is not a change of mind, once per order."
+          },
+          "refundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The full amount owed to the customer: net, less the collection fee for a change of mind (never below 0), plus the delivery fee refunded."
+          },
+          "shortfallRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay, because an earlier goodwill refund used the payment's refund headroom. The pawaPay refund is refundRwf minus shortfallRwf."
+          },
+          "outsideWindowReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "caseId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The refund case; null when the return refunds 0, and for a dry run."
+          },
+          "refundId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The REQUESTED pawaPay refund; null when the return refunds 0, when the shortfall is the whole amount, and for a dry run."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReturnLineView"
+            }
+          },
+          "sellerCharges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SellerChargeView"
+            }
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "ReturnableLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderLineId",
+          "title",
+          "sku",
+          "attributes",
+          "quantity",
+          "unitPriceRwf",
+          "lineTotalRwf",
+          "sellerType",
+          "returnedQuantity",
+          "returnableQuantity"
+        ],
+        "properties": {
+          "orderLineId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "unitPriceRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lineTotalRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sellerType": {
+            "type": "string",
+            "enum": [
+              "FIRST_PARTY",
+              "THIRD_PARTY"
+            ]
+          },
+          "returnedQuantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "returnableQuantity": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0 for a line whose shop's slice was cancelled before delivery."
+          }
+        }
+      },
+      "RecordedReturn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "createdAt",
+          "reason",
+          "disposition",
+          "sealed",
+          "netRwf",
+          "collectionFeeRwf",
+          "deliveryRefundRwf",
+          "refundRwf",
+          "shortfallRwf",
+          "outsideWindowReason",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "CHANGE_OF_MIND",
+              "FAULTY",
+              "DAMAGED",
+              "WRONG_ITEM",
+              "EXPIRED"
+            ]
+          },
+          "disposition": {
+            "type": "string",
+            "enum": [
+              "RESTOCK",
+              "RETURN_TO_SELLER",
+              "WRITE_OFF"
+            ]
+          },
+          "sealed": {
+            "type": "boolean"
+          },
+          "netRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "collectionFeeRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "deliveryRefundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "refundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "shortfallRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay. The pawaPay refund is refundRwf minus shortfallRwf."
+          },
+          "outsideWindowReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "orderLineId",
+                "quantity"
+              ],
+              "properties": {
+                "orderLineId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "OrderReturns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "state",
+          "currency",
+          "deliveredConfirmedAt",
+          "windowHours",
+          "withinWindow",
+          "deliveryRwf",
+          "effectiveDeliveryRwf",
+          "canRecord",
+          "lines",
+          "returns"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RWF"
+            ]
+          },
+          "deliveredConfirmedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The server-confirmed delivery time (never the staff-entered one), which starts the return window."
+          },
+          "windowHours": {
+            "type": "integer",
+            "description": "168: seven days."
+          },
+          "withinWindow": {
+            "type": "boolean"
+          },
+          "deliveryRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The order's delivery fee: the most a collection fee can be."
+          },
+          "effectiveDeliveryRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "What the shopper paid for delivery after any slice cancellation. Staff screens pre-fill the collection fee with it."
+          },
+          "canRecord": {
+            "type": "boolean",
+            "description": "True when the order is delivered and this staff role may record a return now: fulfillment.write and refunds.request, and after the window an ADMIN."
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReturnableLine"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordedReturn"
+            },
+            "description": "Oldest first."
           }
         }
       }

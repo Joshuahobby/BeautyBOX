@@ -2994,6 +2994,181 @@ contract.info.version = "1.2.17";
 contract.info.description +=
   "\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval.";
 
+// CC-53 (part 2, Phase 2 M3a Task 10, DR-172): Staff → Orders → Record a return. The version stays
+// 1.2.17 (part 1 already raised it).
+const returnReasonEnum = { type: "string", enum: ["CHANGE_OF_MIND", "FAULTY", "DAMAGED", "WRONG_ITEM", "EXPIRED"] };
+const returnDispositionEnum = { type: "string", enum: ["RESTOCK", "RETURN_TO_SELLER", "WRITE_OFF"] };
+const returnRwf = { type: "integer", minimum: 0, maximum: 9007199254740991 };
+Object.assign(schemas, {
+  ReturnLineInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["orderLineId", "quantity"],
+    properties: {
+      orderLineId: { type: "string", format: "uuid" },
+      quantity: { type: "integer", minimum: 1, maximum: 9007199254740991 },
+    },
+  },
+  RecordReturnInput: {
+    type: "object",
+    additionalProperties: false,
+    required: ["lines", "reason", "sealed", "disposition", "collectionFeeRwf", "note"],
+    properties: {
+      lines: { type: "array", minItems: 1, maxItems: 100, items: vendorRef("ReturnLineInput"), description: "Each order line once. Units are taken from the highest unit number down, cumulatively across returns." },
+      reason: { ...returnReasonEnum, description: "CHANGE_OF_MIND is accepted only for an item that is unopened and sealed (sealed must be true). The other reasons accept an opened item." },
+      sealed: { type: "boolean", description: "Staff attest that the returned item is unopened and sealed." },
+      disposition: { ...returnDispositionEnum, description: "RESTOCK puts BeautyBOX's own goods back into the lots they were shipped from; RETURN_TO_SELLER is for a shop's goods; WRITE_OFF is allowed for both. A third-party return never changes stock." },
+      collectionFeeRwf: { type: "integer", minimum: 0, maximum: 9007199254740991, description: "The rider's collection fee, at most the order's delivery fee. Staff screens pre-fill the order's delivery fee (founder decision, 21 December 2026) and may lower it to 0; the API does not default it. The shopper pays it for a change of mind (deducted from the refund); otherwise the shop pays it, and BeautyBOX for its own products." },
+      note: { type: "string", minLength: 1, maxLength: 500, description: "Trimmed; about the returned items. Recorded in the audit trail." },
+      outsideWindowReason: { type: "string", minLength: 1, maxLength: 500, description: "ADMIN only (403 for other roles): why a return after the 7-day window is accepted. Stored only when the return really is outside the window." },
+      dryRun: { type: "boolean", description: "True computes and validates the return, including every database check, and rolls everything back: nothing is written, not even the idempotency record or the audit. Answers 200 with id null and dryRun true." },
+    },
+  },
+  ReturnLineView: {
+    type: "object",
+    additionalProperties: false,
+    required: ["orderLineId", "vendorOrderId", "quantity", "firstUnit", "lastUnit", "netRwf", "commissionRwf"],
+    properties: {
+      orderLineId: { type: "string", format: "uuid" },
+      vendorOrderId: { type: "string", format: "uuid" },
+      quantity: { type: "integer", minimum: 1 },
+      firstUnit: { type: "integer", minimum: 1 },
+      lastUnit: { type: "integer", minimum: 1 },
+      netRwf: { ...returnRwf, description: "What the returned units paid, bundle saving included." },
+      commissionRwf: { ...returnRwf, description: "The returned units' share of the slice's commission." },
+    },
+  },
+  SellerChargeView: {
+    type: "object",
+    additionalProperties: false,
+    required: ["vendorOrderId", "sellerId", "clawbackRwf", "collectionFeeRwf", "deliveryRefundRwf"],
+    description: "What one shop is charged for the return, as positive amounts (the seller ledger holds them as debits).",
+    properties: {
+      vendorOrderId: { type: "string", format: "uuid" },
+      sellerId: { type: "string", format: "uuid" },
+      clawbackRwf: returnRwf,
+      collectionFeeRwf: returnRwf,
+      deliveryRefundRwf: returnRwf,
+    },
+  },
+  ReturnView: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "dryRun", "orderId", "receiptId", "reason", "sealed", "disposition", "currency", "netRwf", "collectionFeeRwf", "deliveryRefundRwf", "refundRwf", "shortfallRwf", "outsideWindowReason", "caseId", "refundId", "lines", "sellerCharges", "createdAt"],
+    properties: {
+      id: { type: ["string", "null"], format: "uuid", description: "Null for a dry run, which records nothing." },
+      dryRun: { type: "boolean" },
+      orderId: { type: "string", format: "uuid" },
+      receiptId: { type: "string", format: "uuid" },
+      reason: returnReasonEnum,
+      sealed: { type: "boolean" },
+      disposition: returnDispositionEnum,
+      currency: { type: "string", enum: ["RWF"] },
+      netRwf: { ...returnRwf, description: "What the returned units paid." },
+      collectionFeeRwf: returnRwf,
+      deliveryRefundRwf: { ...returnRwf, description: "The delivery fee refunded: on the order's first return that is not a change of mind, once per order." },
+      refundRwf: { ...returnRwf, description: "The full amount owed to the customer: net, less the collection fee for a change of mind (never below 0), plus the delivery fee refunded." },
+      shortfallRwf: { ...returnRwf, description: "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay, because an earlier goodwill refund used the payment's refund headroom. The pawaPay refund is refundRwf minus shortfallRwf." },
+      outsideWindowReason: { type: ["string", "null"] },
+      caseId: { type: ["string", "null"], format: "uuid", description: "The refund case; null when the return refunds 0, and for a dry run." },
+      refundId: { type: ["string", "null"], format: "uuid", description: "The REQUESTED pawaPay refund; null when the return refunds 0, when the shortfall is the whole amount, and for a dry run." },
+      lines: { type: "array", items: vendorRef("ReturnLineView") },
+      sellerCharges: { type: "array", items: vendorRef("SellerChargeView") },
+      createdAt: { type: ["string", "null"], format: "date-time" },
+    },
+  },
+  ReturnableLine: {
+    type: "object",
+    additionalProperties: false,
+    required: ["orderLineId", "title", "sku", "attributes", "quantity", "unitPriceRwf", "lineTotalRwf", "sellerType", "returnedQuantity", "returnableQuantity"],
+    properties: {
+      orderLineId: { type: "string", format: "uuid" },
+      title: { type: "string" },
+      sku: { type: "string" },
+      attributes: { type: "object", additionalProperties: { type: "string" } },
+      quantity: { type: "integer", minimum: 1 },
+      unitPriceRwf: returnRwf,
+      lineTotalRwf: returnRwf,
+      sellerType: { type: "string", enum: ["FIRST_PARTY", "THIRD_PARTY"] },
+      returnedQuantity: { type: "integer", minimum: 0 },
+      returnableQuantity: { type: "integer", minimum: 0, description: "0 for a line whose shop's slice was cancelled before delivery." },
+    },
+  },
+  RecordedReturn: {
+    type: "object",
+    additionalProperties: false,
+    required: ["id", "createdAt", "reason", "disposition", "sealed", "netRwf", "collectionFeeRwf", "deliveryRefundRwf", "refundRwf", "shortfallRwf", "outsideWindowReason", "lines"],
+    properties: {
+      id: { type: "string", format: "uuid" },
+      createdAt: { type: "string", format: "date-time" },
+      reason: returnReasonEnum,
+      disposition: returnDispositionEnum,
+      sealed: { type: "boolean" },
+      netRwf: returnRwf,
+      collectionFeeRwf: returnRwf,
+      deliveryRefundRwf: returnRwf,
+      refundRwf: returnRwf,
+      shortfallRwf: { ...returnRwf, description: "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay. The pawaPay refund is refundRwf minus shortfallRwf." },
+      outsideWindowReason: { type: ["string", "null"] },
+      lines: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["orderLineId", "quantity"],
+          properties: { orderLineId: { type: "string", format: "uuid" }, quantity: { type: "integer", minimum: 1 } },
+        },
+      },
+    },
+  },
+  OrderReturns: {
+    type: "object",
+    additionalProperties: false,
+    required: ["orderId", "state", "currency", "deliveredConfirmedAt", "windowHours", "withinWindow", "deliveryRwf", "effectiveDeliveryRwf", "canRecord", "lines", "returns"],
+    properties: {
+      orderId: { type: "string", format: "uuid" },
+      state: { type: "string" },
+      currency: { type: "string", enum: ["RWF"] },
+      deliveredConfirmedAt: { type: ["string", "null"], format: "date-time", description: "The server-confirmed delivery time (never the staff-entered one), which starts the return window." },
+      windowHours: { type: "integer", description: "168: seven days." },
+      withinWindow: { type: "boolean" },
+      deliveryRwf: { ...returnRwf, description: "The order's delivery fee: the most a collection fee can be." },
+      effectiveDeliveryRwf: { ...returnRwf, description: "What the shopper paid for delivery after any slice cancellation. Staff screens pre-fill the collection fee with it." },
+      canRecord: { type: "boolean", description: "True when the order is delivered and this staff role may record a return now: fulfillment.write and refunds.request, and after the window an ADMIN." },
+      lines: { type: "array", items: vendorRef("ReturnableLine") },
+      returns: { type: "array", items: vendorRef("RecordedReturn"), description: "Oldest first." },
+    },
+  },
+});
+const orderReturnNotes =
+  " Needs orders.read to read; recording needs fulfillment.write and refunds.request (ADMIN and OPERATIONS; 403 for SUPPORT and FINANCE). An unknown or malformed order id is 404.";
+contract.paths["/staff/orders/{orderId}/returns"] = {
+  get: staffVendorOperation(["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"], {
+    operationId: "listOrderReturns",
+    summary: "CC-53: the units still returnable on an order and the returns already recorded",
+    description: "Feeds the Record a return dialog: units per line that can still be returned, the delivery fee that pre-fills the collection fee, whether the 7-day window is open and whether this person may record a return now." + orderReturnNotes,
+    parameters: [vendorId("orderId")],
+    response: vendorRef("OrderReturns"),
+  }),
+  post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+    operationId: "recordOrderReturn",
+    summary: "CC-53: record a customer return under the approved policy (DR-172)",
+    description:
+      "Requires an Idempotency-Key; a replay returns the first return (409 IDEMPOTENCY_CONFLICT for the same key with a different body). One transaction: the returned units, the RETURN refund obligation and a REQUESTED refund for the part pawaPay can pay (Finance approves it in Staff → Finance), a platform shortfall when goodwill used the payment's headroom, the shops' seller-ledger clawbacks, collection fee and delivery share, the stock disposition and the audit. Only a DELIVERED order, within 7 days of the server-confirmed delivery (an ADMIN may accept one later, with outsideWindowReason), and a change of mind only for a sealed item (403 FORBIDDEN, 409 ACTION_NOT_ALLOWED or 422 otherwise). Unknown fields are 422. With dryRun true the answer is 200 and nothing is written." + orderReturnNotes,
+    parameters: [vendorId("orderId"), ...vendorIdempotency],
+    body: vendorRef("RecordReturnInput"),
+    status: "201",
+    responseDescription: "Return recorded (200 for a dry run).",
+    response: vendorRef("ReturnView"),
+  }),
+};
+contract.paths["/staff/orders/{orderId}/returns"].post.responses["200"] = {
+  description: "A dry run: the return as it would be recorded (id null, dryRun true). Nothing was written.",
+  content: vendorJson(vendorRef("ReturnView")),
+};
+contract.info.description +=
+  " CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf).";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

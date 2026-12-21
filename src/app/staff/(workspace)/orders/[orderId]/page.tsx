@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { Notice } from "@/components/ui/Notice";
 import { ActionDialog, type ActionDialogProps } from "@/components/staff/ActionDialog";
+import { RecordReturnDialog } from "@/components/staff/RecordReturnDialog";
 import { EXCEPTION_LABEL, humanize, ORDER_STATE_LABEL } from "@/components/staff/labels";
 import { formatKigaliDateTime } from "@/messages";
 import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
+import { getOrderReturns } from "@/modules/returns/read";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import { can, type Capability } from "@/modules/staff/capabilities";
@@ -240,6 +242,8 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   const canApprove = can(staff.role, "refunds.approve");
   const canReconcile = can(staff.role, "payments.reconcile");
   const canSeePayments = can(staff.role, "payments.read") || canRefund;
+  // Returns exist only once delivery is confirmed (Phase 2 M3a Task 10).
+  const returns = order.state === "DELIVERED" ? await getOrderReturns(staff, order.id) : null;
   const appliedReceipt = order.receipts.find((r) => r.disposition === "APPLIED");
   const paid = appliedReceipt !== undefined;
   const itemCount = order.lines.reduce((n, l) => n + l.quantity, 0);
@@ -414,6 +418,64 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           </ul>
         ) : null}
       </section>
+
+      {returns ? (
+        <section className={styles.stack} aria-labelledby="returns-title">
+          <h2 id="returns-title" className="section-title">
+            Returns
+          </h2>
+          {returns.returns.length === 0 ? <p className="muted">No returns recorded.</p> : (
+            <div className={styles.tableRegion} role="region" aria-label="Recorded returns" tabIndex={0}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th scope="col">Recorded</th>
+                    <th scope="col">Reason</th>
+                    <th scope="col" className={styles.num}>
+                      Units
+                    </th>
+                    <th scope="col" className={styles.num}>
+                      Refund
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {returns.returns.map((r) => (
+                    <tr key={r.id}>
+                      <td>{formatKigaliDateTime(r.createdAt)}</td>
+                      <td>{humanize(r.reason)}</td>
+                      <td className={styles.num}>{r.lines.reduce((n, l) => n + l.quantity, 0)}</td>
+                      <td className={styles.num}>
+                        {formatRwf(r.refundRwf)}
+                        {r.shortfallRwf > 0 ? (
+                          <>
+                            <br />
+                            <span className="label-text muted">Through pawaPay {formatRwf(r.refundRwf - r.shortfallRwf)}</span>
+                            <br />
+                            <span className="label-text muted">Paid by BeautyBOX directly {formatRwf(r.shortfallRwf)}</span>
+                          </>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {returns.canRecord && returns.lines.some((l) => l.returnableQuantity > 0) ? (
+            <div>
+              <RecordReturnDialog
+                orderId={order.id}
+                orderReference={order.reference}
+                lines={returns.lines}
+                deliveryRwf={returns.deliveryRwf}
+                defaultCollectionFeeRwf={returns.effectiveDeliveryRwf}
+                withinWindow={returns.withinWindow}
+              />
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {canSeePayments ? (
         <section className={styles.stack} aria-labelledby="payments-title">
