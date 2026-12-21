@@ -46,7 +46,7 @@ export default async function ModerationItemPage({ params }: { params: Promise<{
         {item.shopStatus ? (
           <span className={BADGE[SHOP_STATUS_TONE[item.shopStatus] ?? "plain"]}>{SHOP_STATUS_LABEL[item.shopStatus]}</span>
         ) : product.publishState === "PUBLISHED" ? <span className={styles.badgeOk}>In the shop</span> : <span className={styles.badge}>Not in the shop</span>}
-        {seller.trustedAutoPublish ? <span className={styles.badge}>Trusted shop</span> : null}
+        {seller.trustedAutoPublish ? <span className={styles.badge}>Products approved without review</span> : null}
       </div>
 
       {item.waitingFor ? (
