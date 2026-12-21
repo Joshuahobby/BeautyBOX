@@ -484,6 +484,82 @@ describe("Rwanda FDA pause removes auto-approval only", () => {
       }),
     ).toBe(0);
   });
+
+  it("FDA pause on a seller without auto-approval writes no removal audit and leaves seller version unchanged", async () => {
+    const vendor = await approvedVendor();
+    await db().seller.update({
+      where: { id: vendor.sellerId },
+      data: { trustedAutoPublish: false, fastPayoutEnabled: true },
+    });
+    const beforeSeller = await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } });
+    const { productId } = await submitProduct(vendor, "Untrusted cream");
+    const product = await db().product.findUniqueOrThrow({ where: { id: productId } });
+
+    const paused = await call(
+      moderationDecisionRoute.POST,
+      "POST",
+      `/staff/moderation/${productId}/decision`,
+      {
+        as: "OPERATIONS",
+        params: { productId },
+        body: {
+          expectedVersion: product.version,
+          decision: "SUSPEND",
+          checks: {},
+          note: "Flagged under Rwanda FDA criteria.",
+          fdaConcern: true,
+        },
+      },
+    );
+    expect(paused.status).toBe(200);
+    expect(paused.body).toMatchObject({
+      product: { moderationState: "SUSPENDED" },
+      seller: { trustedAutoPublish: false },
+    });
+
+    const afterSeller = await db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } });
+    expect(afterSeller).toMatchObject({
+      trustedAutoPublish: false,
+      fastPayoutEnabled: true,
+      version: beforeSeller.version,
+    });
+    expect(
+      await db().auditEvent.count({
+        where: { entityType: "seller", entityId: vendor.sellerId, action: "SELLER_AUTO_APPROVAL_REMOVED" },
+      }),
+    ).toBe(0);
+  });
+
+  it("SUSPEND without fdaConcern is rejected with 422", async () => {
+    const vendor = await approvedVendor();
+    const { productId } = await submitProduct(vendor, "Missing flag cream");
+    const product = await db().product.findUniqueOrThrow({ where: { id: productId } });
+
+    const missingFlag = await call(
+      moderationDecisionRoute.POST,
+      "POST",
+      `/staff/moderation/${productId}/decision`,
+      {
+        as: "OPERATIONS",
+        params: { productId },
+        body: {
+          expectedVersion: product.version,
+          decision: "SUSPEND",
+          checks: {},
+          note: "Paused without saying if FDA.",
+        },
+      },
+    );
+    expect(missingFlag.status).toBe(422);
+    expect(missingFlag.body.fieldErrors).toContainEqual({
+      field: "fdaConcern",
+      message: expect.any(String),
+    });
+    expect(await db().product.findUniqueOrThrow({ where: { id: productId } })).toMatchObject({
+      moderationState: "PENDING_REVIEW",
+      version: product.version,
+    });
+  });
 });
 
 describe("trusted guide counts", () => {

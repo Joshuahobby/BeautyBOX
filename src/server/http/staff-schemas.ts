@@ -420,11 +420,24 @@ export const staffModerationDecisionInput = z
     // details: decideModeration checks all three with a message for each (T4), so the route only caps
     // the size it reads.
     note: z.string().trim().max(MODERATION_NOTE_MAX * 4).optional(),
-    // SUSPEND only: when true, clears the shop's trustedAutoPublish flag in the same transaction.
+    // Required for SUSPEND and refused for APPROVE/REJECT: when true, clears the shop's
+    // trustedAutoPublish flag in the same transaction.
     fdaConcern: z.boolean().optional(),
   })
-  .refine((input) => input.decision === "SUSPEND" || input.fdaConcern === undefined, {
-    message: "Rwanda FDA pause flag applies only when pausing a product.",
-    path: ["fdaConcern"],
+  .superRefine((input, ctx) => {
+    if (input.decision === "SUSPEND" && typeof input.fdaConcern !== "boolean") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["fdaConcern"],
+        message: "Say whether this pause is for a Rwanda FDA reason.",
+      });
+    }
+    if (input.decision !== "SUSPEND" && input.fdaConcern !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["fdaConcern"],
+        message: "Rwanda FDA pause flag applies only when pausing a product.",
+      });
+    }
   });
 export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;

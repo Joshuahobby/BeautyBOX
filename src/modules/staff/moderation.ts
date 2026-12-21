@@ -320,12 +320,17 @@ export async function decideModeration(
 ): Promise<ModerationView & { sellerNotified: boolean }> {
   requireModerator(staff);
   if (!isUuid(productId)) throw notFound();
+  if (input.decision === "SUSPEND" && typeof input.fdaConcern !== "boolean") {
+    throw new DomainError("VALIDATION_ERROR", "Say whether this pause is for a Rwanda FDA reason.", {
+      fieldErrors: [{ field: "fdaConcern", message: "Say whether this pause is for a Rwanda FDA reason." }],
+    });
+  }
   if (input.decision !== "SUSPEND" && input.fdaConcern !== undefined) {
     throw new DomainError("VALIDATION_ERROR", "Rwanda FDA pause flag applies only when pausing a product.", {
       fieldErrors: [{ field: "fdaConcern", message: "Only valid when pausing a product." }],
     });
   }
-  const fdaConcern = input.decision === "SUSPEND" && input.fdaConcern === true;
+  const fdaConcern = input.decision === "SUSPEND" ? input.fdaConcern === true : false;
   const note = input.note?.trim() ?? "";
   if (input.decision !== "APPROVE" && !note) {
     throw new DomainError("VALIDATION_ERROR", "Tell the seller why.", { fieldErrors: [{ field: "note", message: "Write a note for the seller." }] });

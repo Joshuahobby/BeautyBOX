@@ -17292,9 +17292,35 @@
           },
           "fdaConcern": {
             "type": "boolean",
-            "description": "CC-53: SUSPEND only (422 on APPROVE or REJECT). True when the pause is for a Rwanda FDA reason; clears the shop's trustedAutoPublish in the same transaction (audited as SELLER_AUTO_APPROVAL_REMOVED) while leaving fastPayoutEnabled unchanged."
+            "description": "CC-53: required for SUSPEND (422 if omitted) and refused on APPROVE or REJECT (422). True when the pause is for a Rwanda FDA reason; clears the shop's trustedAutoPublish in the same transaction (audited as SELLER_AUTO_APPROVAL_REMOVED) while leaving fastPayoutEnabled unchanged."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "decision": {
+                  "const": "SUSPEND"
+                }
+              },
+              "required": [
+                "decision"
+              ]
+            },
+            "then": {
+              "required": [
+                "fdaConcern"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "fdaConcern"
+                ]
+              }
+            }
+          }
+        ]
       },
       "StaffModerationDecisionResult": {
         "type": "object",
