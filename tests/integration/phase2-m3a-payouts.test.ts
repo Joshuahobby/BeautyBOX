@@ -20,7 +20,7 @@ import {
   type PayoutView,
 } from "@/modules/payouts/payouts";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { seedThirdPartyOrder, staffIdentity } from "./vendor-helpers";
+import { captureSql, explainPlan, planReadsIndex, seedThirdPartyOrder, staffIdentity } from "./vendor-helpers";
 import { advanceSeconds, key, ownerQuery, resetDatabase, seedShop } from "./harness";
 
 // Phase 2 M3a Task 9: Finance payouts. A seller is never paid twice and never paid early: the
@@ -204,6 +204,21 @@ describe("reservePayout", () => {
     await expect(reserve(firstParty)).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(reserve(randomUUID())).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(reserve(sellerId, 0)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("the outstanding-payout lookup can use the one-outstanding-per-seller index", async () => {
+    // Task 11 regression: Prisma sent the states as CAST($n::text AS "PayoutState"), which the
+    // planner cannot fold, so it could never prove the partial index's WHERE state IN (...).
+    const { sellerId } = await maturedSeller();
+    await reserve(sellerId);
+    const { queries, error } = await captureSql(() => reserve(sellerId)); // refused right after the lookup
+    expect(error).toBeInstanceOf(PayoutRefusal);
+    expect((error as PayoutRefusal).payoutCode).toBe("PAYOUT_OUTSTANDING");
+    const lookups = queries.filter((c) => /FROM "?commerce"?\."?vendor_payouts"?/.test(c.query) && !/FOR UPDATE|INSERT/.test(c.query));
+    expect(lookups).toHaveLength(1);
+    // A handful of rows: sequential scans are switched off so the plan shows which index the query can use.
+    const plan = await explainPlan(lookups[0]!, ["enable_seqscan = off"]);
+    expect(planReadsIndex(plan, "vendor_payouts_one_outstanding_per_seller"), plan.text).toBe(true);
   });
 });
 

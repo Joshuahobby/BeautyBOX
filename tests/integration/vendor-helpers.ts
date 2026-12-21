@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { NextRequest } from "next/server";
 import sharp from "sharp";
 import { expect } from "vitest";
@@ -19,7 +21,7 @@ import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
 import { createProduct } from "@/modules/dev/fixtures";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
-import type { OrderState, Seller, VendorOrderState } from "@/generated/prisma/client";
+import { PrismaClient, type OrderState, type Seller, type VendorOrderState } from "@/generated/prisma/client";
 import { SYSTEM_ACTOR } from "@/modules/audit/audit";
 import { applyLotDelta, reserveTakes } from "@/modules/inventory/stock";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
@@ -29,7 +31,7 @@ import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { commissionFor, remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
 import { maskPhone } from "@/modules/shared/phone";
-import { db, transaction } from "@/server/db";
+import { db, setDbForTests, transaction } from "@/server/db";
 import { decryptField, encryptField } from "@/server/crypto";
 import { advanceSeconds, drainJobs, key, ownerQuery } from "./harness";
 
@@ -526,3 +528,65 @@ export async function approveProduct(productId: string) {
   const { version } = await db().product.findUniqueOrThrow({ where: { id: productId } });
   return decideModeration(await staffIdentity("OPERATIONS"), productId, { expectedVersion: version, decision: "APPROVE", checks: ALL_CHECKS }, key(), null);
 }
+
+// ---- Query plans (Task 11) ----------------------------------------------------------------------
+
+export type CapturedQuery = { query: string; params: unknown[] };
+/** What captureSql saw: every statement sent, and what fn threw (undefined when it returned). */
+export type CapturedRun = { queries: CapturedQuery[]; error: unknown };
+
+/**
+ * Runs fn with db() swapped for a one-connection client that records every SQL statement Prisma
+ * sends (raw SQL included), then puts the usual client back. A refused command still records the
+ * reads it made before it refused; its error is returned, so the caller asserts the one it expects.
+ */
+export async function captureSql(fn: () => Promise<unknown>): Promise<CapturedRun> {
+  const original = db();
+  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL!, max: 1 }), log: [{ emit: "event", level: "query" }] });
+  const seen: CapturedQuery[] = [];
+  let error: unknown = undefined;
+  client.$on("query", (event) => seen.push({ query: event.query, params: JSON.parse(event.params) as unknown[] }));
+  setDbForTests(client);
+  try {
+    await fn().catch((e: unknown) => {
+      error = e ?? new Error("captureSql: fn rejected without an error");
+    });
+  } finally {
+    setDbForTests(original);
+    await client.$disconnect();
+  }
+  return { queries: seen, error };
+}
+
+export type PlanSummary = { nodes: { type: string; index?: string; relation?: string }[]; executionMs: number; sharedHit: number; sharedRead: number; text: string };
+type PlanNode = { "Node Type": string; "Index Name"?: string; "Relation Name"?: string; Plans?: PlanNode[] };
+
+/**
+ * EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) of a captured query, as the owner, with its own
+ * parameters. `settings` are SET LOCAL first (inside a transaction that is rolled back).
+ */
+export async function explainPlan({ query, params }: CapturedQuery, settings: string[] = []): Promise<PlanSummary> {
+  const client = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    for (const setting of settings) await client.query(`SET LOCAL ${setting}`);
+    const result = await client.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query}`, params);
+    await client.query("ROLLBACK");
+    const [top] = result.rows[0]!["QUERY PLAN"] as [{ Plan: PlanNode & { "Shared Hit Blocks": number; "Shared Read Blocks": number }; "Execution Time": number }];
+    const nodes: PlanSummary["nodes"] = [];
+    const walk = (node: PlanNode) => {
+      nodes.push({ type: node["Node Type"], index: node["Index Name"], relation: node["Relation Name"] });
+      node.Plans?.forEach(walk);
+    };
+    walk(top.Plan);
+    const text = nodes.map((n) => `${n.type}${n.index ? ` on ${n.index}` : n.relation ? ` on ${n.relation}` : ""}`).join(" > ");
+    return { nodes, executionMs: top["Execution Time"], sharedHit: top.Plan["Shared Hit Blocks"], sharedRead: top.Plan["Shared Read Blocks"], text };
+  } finally {
+    await client.end();
+  }
+}
+
+/** True when the plan reads `indexName` with an index, index-only or bitmap index scan. */
+export const planReadsIndex = (plan: PlanSummary, indexName: string) =>
+  plan.nodes.some((n) => ["Index Scan", "Index Only Scan", "Bitmap Index Scan"].includes(n.type) && n.index === indexName);

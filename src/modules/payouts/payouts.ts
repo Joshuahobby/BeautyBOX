@@ -1,5 +1,5 @@
 import "server-only";
-import type { PayoutState, Seller, StaffRole, VendorPayout } from "@/generated/prisma/client";
+import { Prisma, type PayoutState, type Seller, type StaffRole, type VendorPayout } from "@/generated/prisma/client";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { postLedgerEntry, sellerBalances } from "@/modules/ledger/ledger";
@@ -35,6 +35,20 @@ const HOUR_MS = 3_600_000;
 export const DESTINATION_COOLDOWN_MS = 24 * HOUR_MS;
 
 const OUTSTANDING: readonly PayoutState[] = ["DRAFT", "PROCESSING", "NEEDS_REVIEW"];
+
+/**
+ * The seller's outstanding payout, if any, read through the partial unique index
+ * vendor_payouts_one_outstanding_per_seller. The states are written into the SQL as literals: a
+ * Prisma `state: { in: [...] }` sends them as CAST($n::text AS "PayoutState"), which the planner
+ * cannot fold, so it can never prove the index's WHERE clause and reads every payout of the
+ * seller instead (found by the Task 11 index-plan test).
+ */
+async function findOutstandingPayout(tx: Tx, sellerId: string): Promise<{ id: string } | null> {
+  const states = Prisma.raw(OUTSTANDING.map((state) => `'${state}'`).join(", "));
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM commerce.vendor_payouts WHERE seller_id = ${sellerId}::uuid AND state IN (${states}) LIMIT 1`;
+  return rows[0] ?? null;
+}
 
 export type PayoutRefusalCode =
   | "PAYOUT_OUTSTANDING"
@@ -157,7 +171,7 @@ export async function reservePayout(
     const [seller] = await lockSellers(tx, [input.sellerId]);
     if (!seller || seller.type !== "THIRD_PARTY") throw notFound();
 
-    const outstanding = await tx.vendorPayout.findFirst({ where: { sellerId: seller.id, state: { in: [...OUTSTANDING] } }, select: { id: true } });
+    const outstanding = await findOutstandingPayout(tx, seller.id);
     if (outstanding) throw new PayoutRefusal("PAYOUT_OUTSTANDING", "This shop already has a payout in progress. Finish or cancel it first.");
     if (seller.payoutHoldActive) throw new PayoutRefusal("PAYOUT_ON_HOLD", "Payouts to this shop are on hold.");
     if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutAccountHolderName || !seller.payoutDestinationMasked) {
