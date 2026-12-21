@@ -6,7 +6,8 @@ import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { InitiationResult, RefundRequest, RefundStatus } from "@/adapters/payments/types";
 import { createProduct } from "@/modules/dev/fixtures";
 import { openRefundCase } from "@/modules/refunds/cases";
-import { addObligation, addResidualOrShortfall, owedUnallocatedRwf, topUpShortfallForGoodwill } from "@/modules/refunds/obligations";
+import { addObligation, addResidualOrShortfall, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
+import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { decideRefund, handleRefundCheck, requestRefund, resolveRefundReview, type RefundView } from "@/modules/refunds/refunds";
 import { lockOrderAggregate, lockReceipt } from "@/modules/shared/locks";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -38,10 +39,19 @@ beforeEach(async () => {
   variantId = product.variants[0]!.id;
 });
 
-async function finance(): Promise<StaffIdentity> {
+async function staffAs(role: "FINANCE" | "OPERATIONS"): Promise<StaffIdentity> {
   const authUserId = randomUUID();
-  const m = await db().staffMember.create({ data: { authUserId, email: `finance-${authUserId.slice(0, 6)}@example.test`, displayName: "Test FINANCE", role: "FINANCE" } });
+  const m = await db().staffMember.create({ data: { authUserId, email: `${role.toLowerCase()}-${authUserId.slice(0, 6)}@example.test`, displayName: `Test ${role}`, role } });
   return { staffId: m.id, authUserId, role: m.role, displayName: m.displayName, email: m.email, roleVersion: m.roleVersion };
+}
+const finance = () => staffAs("FINANCE");
+
+/** Cancels the order through the real command (operations staff). */
+async function cancelOrder(orderId: string) {
+  const ops = await staffAs("OPERATIONS");
+  const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  await applyOrderCommand(ops, orderId, { action: "CANCEL", expectedVersion: order.version, reason: "Customer asked" }, k(), null);
+  expect((await db().order.findUniqueOrThrow({ where: { id: orderId } })).state).toBe("CANCELLED");
 }
 
 async function paidOrder() {
@@ -273,7 +283,7 @@ describe("refund obligations and allocations", () => {
 });
 
 describe("fix round 1: goodwill in flight, verification amounts, releases", () => {
-  it("goodwill in flight at full cancel, then FAILED: the case owes the whole remainder and closes only when it is refunded", async () => {
+  it("goodwill in flight at full cancel, then FAILED: the deferred residual is the whole remainder and the case closes only when it is refunded", async () => {
     setAdaptersForTests({ payments: new RefusesAmounts([7000]) });
     const staff = await finance();
     const p = await paidOrder();
@@ -281,15 +291,20 @@ describe("fix round 1: goodwill in flight, verification amounts, releases", () =
     expect(goodwill.state).toBe("QUEUED");
     const { caseId } = await caseWithObligation(p, 4000n);
     expect(caseId).toBe((await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } })).caseId);
+    await cancelOrder(p.order.id);
     await underLocks(p.order.id, p.receipt.id, (tx) => addResidualOrShortfall(tx, fullCancel(p, caseId)));
-    // In-flight goodwill does not consume headroom: the full cancel owes the rest of the receipt.
-    let owed = await db().refundObligation.findMany({ where: { caseId, source: { not: "GOODWILL" } }, orderBy: { createdAt: "asc" } });
+    // Goodwill is in flight: nothing is recorded yet, the deferral is audited.
+    expect(await db().refundObligation.count({ where: { caseId, source: { in: ["FULL_CANCEL", "SHORTFALL_PLATFORM"] } } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_DEFERRED", entityId: caseId } })).toBe(1);
+
+    // The goodwill fails: its allocation is released and the residual is computed from final state.
+    expect((await settleRefund(goodwill.id)).state).toBe("FAILED");
+    const owed = await db().refundObligation.findMany({ where: { caseId, source: { not: "GOODWILL" } }, orderBy: { createdAt: "asc" } });
     expect(owed.map((o) => [o.source, o.amountRwf])).toEqual([
       ["PARTIAL_CANCEL", 4000n],
       ["FULL_CANCEL", 6000n],
     ]);
-
-    expect((await settleRefund(goodwill.id)).state).toBe("FAILED");
+    expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_RESUMED", entityId: caseId } })).toBe(1);
     expect(await caseState(caseId)).toBe("OPEN");
     const first = await approvedRefund(staff, p, 6000, "Cancelled order");
     expect((await settleRefund(first.id)).state).toBe("SUCCEEDED");
@@ -297,31 +312,42 @@ describe("fix round 1: goodwill in flight, verification amounts, releases", () =
     const second = await approvedRefund(staff, p, 4000, "Cancelled order");
     expect((await settleRefund(second.id)).state).toBe("SUCCEEDED");
     expect(await caseState(caseId)).toBe("CLOSED");
-    owed = await db().refundObligation.findMany({ where: { caseId, source: "SHORTFALL_PLATFORM" } });
-    expect(owed).toHaveLength(0);
   });
 
-  it("goodwill in flight at full cancel, then SUCCEEDED: the shortfall is topped up once", async () => {
+  it("goodwill in flight at full cancel, then SUCCEEDED: residual 0 and shortfall 1,000, the same as goodwill that succeeded first", async () => {
     const staff = await finance();
     const p = await paidOrder();
     const goodwill = await approvedRefund(staff, p, 7000, "Goodwill for a late delivery");
     const { caseId } = await caseWithObligation(p, 4000n);
+    await cancelOrder(p.order.id);
     await underLocks(p.order.id, p.receipt.id, (tx) => addResidualOrShortfall(tx, fullCancel(p, caseId)));
-    expect(await db().refundObligation.count({ where: { caseId, source: "SHORTFALL_PLATFORM" } })).toBe(0);
+    expect(await db().refundObligation.count({ where: { caseId, source: { in: ["FULL_CANCEL", "SHORTFALL_PLATFORM"] } } })).toBe(0);
 
     expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
-    // Owed 4,000 + 6,000; the receipt can still refund 3,000: the platform funds 7,000.
-    const key = `shortfall:${caseId}:goodwill:${goodwill.id}`;
-    expect(await db().refundObligation.findUniqueOrThrow({ where: { dedupeKey: key } })).toMatchObject({ source: "SHORTFALL_PLATFORM", amountRwf: 7000n, platformFundedRwf: 7000n });
-    expect(await db().auditEvent.count({ where: { action: "REFUND_SHORTFALL_RECORDED" } })).toBe(1);
-    await underLocks(p.order.id, p.receipt.id, (tx) => topUpShortfallForGoodwill(tx, goodwill.id));
-    expect(await db().refundObligation.count({ where: { source: "SHORTFALL_PLATFORM" } })).toBe(1);
+    // 10,000 paid; goodwill 7,000 consumed; the partial 4,000 is owed; 3,000 is left: the
+    // residual is 0 and the platform funds 1,000. Total to the shopper 7,000 + 3,000 + 1,000.
+    const recorded = async () =>
+      (await db().refundObligation.findMany({ where: { caseId, source: { not: "GOODWILL" } }, orderBy: { createdAt: "asc" } })).map((o) => [o.source, o.amountRwf, o.platformFundedRwf, o.dedupeKey]);
+    const expected = [
+      ["PARTIAL_CANCEL", 4000n, 0n, `partial-cancel:${p.slice.id}`],
+      ["SHORTFALL_PLATFORM", 1000n, 1000n, `full-cancel:${p.order.id}:shortfall`],
+    ];
+    expect(await recorded()).toEqual(expected);
     expect(await db().auditEvent.count({ where: { action: "REFUND_SHORTFALL_RECORDED" } })).toBe(1);
     expect(await caseState(caseId)).toBe("OPEN");
+
+    // A replay of the finishing hook, or of the full cancel, adds nothing.
+    await underLocks(p.order.id, p.receipt.id, (tx) => resumeDeferredResidual(tx, p.receipt.id));
+    await underLocks(p.order.id, p.receipt.id, (tx) => addResidualOrShortfall(tx, fullCancel(p, caseId)));
+    expect(await recorded()).toEqual(expected);
+    expect(await db().auditEvent.count({ where: { action: "REFUND_SHORTFALL_RECORDED" } })).toBe(1);
+    expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_RESUMED" } })).toBe(1);
 
     const rest = await approvedRefund(staff, p, 3000, "Cancelled order");
     expect((await settleRefund(rest.id)).state).toBe("SUCCEEDED");
     expect(await caseState(caseId)).toBe("CLOSED");
+    const paid = await db().refund.findMany({ where: { receiptId: p.receipt.id, state: "SUCCEEDED" } });
+    expect(paid.reduce((n, r) => n + r.amountRwf, 0n) + 1000n).toBe(11000n);
   });
 
   it("MISMATCH verifies the provider's amount; a full cancel then platform-funds the gap and closes the case", async () => {
@@ -410,6 +436,79 @@ describe("fix round 1: goodwill in flight, verification amounts, releases", () =
 
     // Finance finds only 3,000 actually paid back: the allocation's 4,000 evidence cannot count beyond it.
     await resolveRefundReview(staff, refund.id, { expectedVersion: flagged.version, outcome: "PAID_BY_PROVIDER", providerReference: "PP-3000", paidAmountRwf: 3000, reason: "Dashboard shows 3,000" }, k(), null);
+    expect(await caseState(caseId)).toBe("OPEN");
+  });
+});
+
+describe("fix round 2: a full-cancel residual waits for final goodwill (ruling R8)", () => {
+  it("while the residual is deferred, covering the partial does not close the case", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    // Goodwill requested (it can still be approved): in flight.
+    const goodwill = await requestRefund(staff, { orderId: p.order.id, receiptId: p.receipt.id, amountRwf: 2000, reason: "Goodwill" }, k(), null);
+    const { caseId } = await caseWithObligation(p, 4000n);
+    await underLocks(p.order.id, p.receipt.id, (tx) => addResidualOrShortfall(tx, fullCancel(p, caseId)));
+    expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_DEFERRED", entityId: caseId } })).toBe(1);
+
+    const partial = await approvedRefund(staff, p, 4000, "Cancelled items");
+    expect((await settleRefund(partial.id)).state).toBe("SUCCEEDED");
+    expect(await caseState(caseId)).toBe("OPEN");
+
+    // The goodwill is rejected while the order is not cancelled yet: the residual cannot be
+    // computed, every refund is final and the partial is covered, and the case still stays open.
+    const g = await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } });
+    await decideRefund(staff, goodwill.id, { expectedVersion: g.version, decision: "REJECT", reason: "Not owed" }, k(), null);
+    expect(await caseState(caseId)).toBe("OPEN");
+    expect(await db().refundObligation.count({ where: { caseId, source: "FULL_CANCEL" } })).toBe(0);
+
+    await cancelOrder(p.order.id);
+    await underLocks(p.order.id, p.receipt.id, (tx) => resumeDeferredResidual(tx, p.receipt.id));
+    expect(await db().refundObligation.findFirstOrThrow({ where: { caseId, source: "FULL_CANCEL" } })).toMatchObject({ amountRwf: 6000n });
+    // A replay adds nothing.
+    await underLocks(p.order.id, p.receipt.id, (tx) => resumeDeferredResidual(tx, p.receipt.id));
+    expect(await db().refundObligation.count({ where: { caseId, source: { not: "GOODWILL" } } })).toBe(2);
+    expect(await caseState(caseId)).toBe("OPEN");
+
+    const rest = await approvedRefund(staff, p, 6000, "Cancelled order");
+    expect((await settleRefund(rest.id)).state).toBe("SUCCEEDED");
+    expect(await caseState(caseId)).toBe("CLOSED");
+  });
+
+  it("a goodwill refund that fails under review keeps its allocation and the deferral, until finance resolves it as recorded", async () => {
+    /** First submission: the provider is busy with a refund made outside the app (flagged for review); then a plain refusal. */
+    class BusyThenRefuses extends FakePaymentAdapter {
+      private calls = 0;
+      override async initiateRefund(request: RefundRequest): Promise<InitiationResult> {
+        if (request.amountRwf !== 7000) return super.initiateRefund(request);
+        this.calls += 1;
+        return this.calls === 1 ? { kind: "UNKNOWN", reason: "busy", refusedForNow: "BUSY" } : { kind: "REJECTED", failureCode: "INVALID_AMOUNT" };
+      }
+    }
+    setAdaptersForTests({ payments: new BusyThenRefuses() });
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 7000, "Goodwill for a late delivery");
+    const { caseId } = await caseWithObligation(p, 4000n);
+    await cancelOrder(p.order.id);
+    await underLocks(p.order.id, p.receipt.id, (tx) => addResidualOrShortfall(tx, fullCancel(p, caseId)));
+
+    let failed = await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } });
+    for (let i = 0; i < 12 && failed.state !== "FAILED"; i++) {
+      await drainJobs();
+      advanceSeconds(310);
+      failed = await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } });
+    }
+    expect(failed).toMatchObject({ state: "FAILED", verificationFlag: "NEEDS_REVIEW" });
+    // The release follows the refund's own flag: a refund failed under review is not released,
+    // is not final, and the residual stays deferred.
+    expect(await allocationsOf(goodwill.id)).toMatchObject([{ releasedAt: null, verifiedAmountRwf: null }]);
+    expect(await db().refundObligation.count({ where: { caseId, source: { in: ["FULL_CANCEL", "SHORTFALL_PLATFORM"] } } })).toBe(0);
+    expect(await caseState(caseId)).toBe("OPEN");
+
+    await resolveRefundReview(staff, goodwill.id, { expectedVersion: failed.version, outcome: "AS_RECORDED", reason: "Provider confirms it failed" }, k(), null);
+    expect((await allocationsOf(goodwill.id))[0]!.releasedAt).not.toBeNull();
+    expect(await db().refundObligation.findFirstOrThrow({ where: { caseId, source: "FULL_CANCEL" } })).toMatchObject({ amountRwf: 6000n });
+    expect(await db().refundObligation.count({ where: { caseId, source: "SHORTFALL_PLATFORM" } })).toBe(0);
     expect(await caseState(caseId)).toBe("OPEN");
   });
 });

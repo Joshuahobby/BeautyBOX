@@ -12,7 +12,7 @@ import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { closeCaseIfDone, holdsRefundBudget, openRefundCase } from "./cases";
-import { allocateRefund, hasOwedObligations, settleAllocations, topUpShortfallForGoodwill } from "./obligations";
+import { allocateRefund, hasOwedObligations, resumeDeferredResidual, settleAllocations } from "./obligations";
 import { lockOrderAggregate, lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import { REFUND_CHECK_KEY } from "@/modules/payments/handlers";
 import { openOperation, operationView, resolveOperations, type OperationView } from "@/modules/operations/operations";
@@ -154,9 +154,9 @@ export async function decideRefund(
     if (claim.kind === "REPLAY") return;
     const ref = await tx.refund.findUnique({ where: { id: refundId } });
     if (!ref) throw notFound();
-    // Lock order: receipt -> refund. The receipt lock serializes every budget decision.
-    await tx.$queryRaw`SELECT id FROM commerce.payment_receipts WHERE id = ${ref.receiptId}::uuid FOR UPDATE`;
-    await tx.$queryRaw`SELECT id FROM commerce.refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
+    // Lock order: checkout -> order -> receipt -> refund. The receipt lock serializes every budget
+    // decision; the order lock comes first because a rejection may record a deferred residual.
+    await lockRefundAggregate(tx, refundId);
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
     if (refund.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This refund changed. Reload before deciding.");
     if (refund.state !== "REQUESTED") throw new DomainError("ACTION_NOT_ALLOWED", "Only a requested refund can be approved or rejected.");
@@ -164,6 +164,8 @@ export async function decideRefund(
     if (input.decision === "REJECT") {
       await tx.refund.update({ where: { id: refundId }, data: { state: "REJECTED", version: { increment: 1 } } });
       await settleAllocations(tx, refundId, "RELEASED");
+      // A rejected goodwill refund may be the last one a deferred full-cancel residual waits for.
+      await resumeDeferredResidual(tx, refund.receiptId);
       // A case that owes specific amounts may now be settled by its other refunds.
       if (await hasOwedObligations(tx, refund.caseId)) await closeCaseIfDone(tx, refund.caseId);
     } else {
@@ -316,12 +318,13 @@ export async function resolveRefundReview(
       });
       await settleAllocations(tx, refundId, "SUCCEEDED", BigInt(paid));
       await applyRefundMoneyLeft(tx, refundId, ref.receiptId, ref.orderId, true);
-      await topUpShortfallForGoodwill(tx, refundId);
     } else {
       await tx.refund.update({ where: { id: refundId }, data: { verificationFlag: null, version: { increment: 1 } } });
       // A failed refund the provider agrees failed pays nothing: its allocations are released.
       if (refund.state === "FAILED") await settleAllocations(tx, refundId, "RELEASED");
     }
+    // The refund is final now: a full-cancel residual deferred on it is computed.
+    await resumeDeferredResidual(tx, ref.receiptId);
     // Every open case on this payment may now be settled; and money released for a cancelled
     // order (or an overpayment or review receipt) must have a case again.
     const open = await tx.refundCase.findMany({ where: { receiptId: ref.receiptId, state: "OPEN" }, select: { id: true } });
@@ -575,8 +578,10 @@ async function finishRefund(
     // A refund confirmed for a different amount is not announced with an amount.
     if (outcome.kind === "SUCCEEDED") {
       await applyRefundMoneyLeft(tx, refundId, ref.receiptId, ref.orderId, !mismatch);
-      await topUpShortfallForGoodwill(tx, refundId);
     }
+    // A refund that ended succeeded or released may be the last goodwill a deferred full-cancel
+    // residual waits for (one that failed under review is not final and resumes nothing).
+    await resumeDeferredResidual(tx, ref.receiptId);
     await closeCaseIfDone(tx, ref.caseId);
     // The deposit is free again: submit the next approved refund for it right away.
     const next = await tx.refund.findFirst({ where: { receiptId: ref.receiptId, state: "QUEUED", id: { not: refundId } }, orderBy: { approvedAt: "asc" } });

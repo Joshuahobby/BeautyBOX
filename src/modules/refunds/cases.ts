@@ -31,6 +31,32 @@ export function isOwedObligation(source: RefundObligationSource): boolean {
   return !(NOT_OWED_OBLIGATION_SOURCES as readonly RefundObligationSource[]).includes(source);
 }
 
+/** The inputs of a full-cancel residual (refunds/obligations.ts addResidualOrShortfall). */
+export type ResidualInput = { caseId: string; orderId: string; receiptId: string; source: "FULL_CANCEL"; dedupeKey: string };
+
+export const RESIDUAL_DEFERRED = "REFUND_RESIDUAL_DEFERRED";
+export const RESIDUAL_RESUMED = "REFUND_RESIDUAL_RESUMED";
+
+/**
+ * Full-cancel residuals deferred on this case (a goodwill refund was in flight) and not yet
+ * computed: a REFUND_RESIDUAL_DEFERRED audit with no REFUND_RESIDUAL_RESUMED audit for the same
+ * dedupe key. The audit rows are the record, written in the same transaction as the decision.
+ */
+export async function pendingResidualDeferrals(tx: Tx, caseId: string): Promise<ResidualInput[]> {
+  const rows = await tx.auditEvent.findMany({
+    where: { entityType: "refund_case", entityId: caseId, action: { in: [RESIDUAL_DEFERRED, RESIDUAL_RESUMED] } },
+    orderBy: { occurredAt: "asc" },
+    select: { action: true, afterSummary: true },
+  });
+  const pending = new Map<string, ResidualInput>();
+  for (const row of rows) {
+    const input = row.afterSummary as ResidualInput;
+    if (row.action === RESIDUAL_DEFERRED) pending.set(input.dedupeKey, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, source: "FULL_CANCEL", dedupeKey: input.dedupeKey });
+    else pending.delete(input.dedupeKey);
+  }
+  return [...pending.values()];
+}
+
 /** Money still refundable from a receipt: verified amount minus succeeded and reserved refunds. */
 export async function receiptRemaining(tx: Tx, receiptId: string): Promise<number> {
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
@@ -89,6 +115,8 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   if (refundCase.state !== "OPEN") return;
   // A failed refund still under finance review is not final: money may have left (DR-043).
   const allFinal = refundCase.refunds.every((r) => r.state === "SUCCEEDED" || r.state === "REJECTED" || (r.state === "FAILED" && r.verificationFlag !== "NEEDS_REVIEW"));
+  // A deferred full-cancel residual is still owed but not yet recorded: never close before it is.
+  if ((await pendingResidualDeferrals(tx, caseId)).length > 0) return;
   const obligations = await tx.refundObligation.findMany({ where: { caseId } });
   const owed = obligations.filter((o) => isOwedObligation(o.source));
   let done: boolean;
