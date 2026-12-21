@@ -47,7 +47,7 @@ Each task was reviewed by a separate reviewer before its merge; the merged state
 - First-party orders get no ledger entries (`phase2-m3a-ledger`).
 - A refund pays for exactly what is owed: partial cancel, residual, goodwill headroom and shortfall, and the DR-043 contradictory callback (`phase2-m3a-obligations`, `phase2-m3a-slice-commands`).
 - Three returns of one line add up to the line exactly, with the bundle saving, and cumulative clawbacks never exceed the shop's net (`phase2-m3a-returns`).
-- Stock moves once: one `UNCOMMIT` per committed allocation, or a release for an active reservation, never both (`phase2-m3a-slice-commands`, and the races below).
+- Stock moves once: a shop cancel moves committed stock out with one `UNCOMMIT` per allocation. It is refused while the payment is unfinished (controller ruling R10), so it never touches an active reservation (`phase2-m3a-slice-commands`, and the races below). Corrected in the final fix wave: this line used to say a shop cancel could release an active reservation.
 - A payout is never reserved twice (`phase2-m3a-payouts` and the races below).
 
 **Not run, and why:**
