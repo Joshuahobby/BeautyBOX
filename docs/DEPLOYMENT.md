@@ -305,6 +305,95 @@ Repeat the four pre-apply checks too (each still 0), then the read-only plan: 23
 - `MEDIA_PUBLIC_SYNC_BATCH` jobs that are still queued go back to M2a's deferring handler (DR-158): each waits as `RETRY_DUE` with `HANDLER_NOT_ENABLED` and is tried again every 6 hours. Nothing is sent and nothing raises an alert. While the marketplace is off, the photo copies these jobs would check are already private, so waiting changes nothing a shopper sees. After the M2c build is redeployed, the next claim runs them.
 - The M2b build has no seller product routes. Any third-party product created on M2c stays as it is; the M2b staff screens cannot publish one that is not approved, or receive stock for it at the first-party location, because the database refuses both. That is the intended fail-safe.
 
+### Phase 2 Milestone 3a: the financial core (21 December 2026)
+
+M3a adds two migrations (DR-170 to DR-181, contract CC-53): `20261221000000_phase2_m3a_financial_core` and `20261221000100_phase2_m3a_slice_backfill`. They are **not applied to any hosted database yet.** Every marketplace switch stays off, so shoppers see nothing new. The one thing that works at once is Staff → Orders → "Record a return" on a delivered BeautyBOX order (DR-172, DR-178). Third-party money (commission, the seller ledger, payouts) is proven only on synthetic test data.
+
+**Founder decision of 17 December 2026 (DR-175): marketplace dark runs of M3a happen only after the isolated staging split is verified, never on the live database.** Until then the only hosted step is the migrations themselves, applied before the merge, and nothing in them writes a ledger entry or a payout.
+
+What the two migrations change:
+
+- **`20261221000000_phase2_m3a_financial_core`.** It adds nullable columns on `commerce.vendor_orders` (`commission_bps`, `commission_rwf`, `vendor_net_rwf`, `commission_rule`, `leg_delivery_rwf`, `delivered_confirmed_at`, `payout_hold_hours_snapshot`, `cancelled_at`, `cancellation_reason`) and the `BEFORE INSERT` trigger `vendor_orders_fill_commission`, which fills the commission columns when a build leaves them empty (the M2c build does; DR-037). It fills the commission columns of every existing slice (all BeautyBOX's own: 0 bps, net equal to the subtotal) and stops if an existing slice belongs to a third-party seller. It adds `orders.effective_delivery_rwf` (with a fill trigger and a backfill), `sellers.fast_payout_enabled` (default `false`) and `sellers.negative_balance_since`, and two job types (`ORDER_CHOICE_DEADLINE`, `VENDOR_PAYOUT_BATCH`). It adds six tables with immutability and tenant triggers and runtime grants (DR-009): `refund_obligations`, `refund_allocations`, `return_records`, `return_lines`, `vendor_ledger_entries` and `vendor_payouts`. It also adds the partial unique index `refund_cases_one_open_per_receipt` (one OPEN case per receipt). The migration locks `commerce.refund_cases` (`SHARE ROW EXCLUSIVE`) before building that index and stops if a receipt already has two OPEN cases. `commerce.enforce_refund_budget()` is not changed (DR-043).
+- **`20261221000100_phase2_m3a_slice_backfill`.** It inserts one slice per seller for every past order revision that has lines and no slices, and stops if such a revision has a line of a third-party product. It then adds the deferred constraint trigger `order_lines_have_slice`: at commit, an order line whose seller has no slice for that revision is refused (error 23514) (DR-180). The live checkout writes lines and slices in one transaction, so it is not refused.
+
+Each migration runs in one transaction under `hosted:migrate`. Neither uses `CONCURRENTLY`. Apply them from a checkout of the M3a branch, updated from `main`: the command stops if the database has a migration this checkout lacks, and applies every pending one.
+
+Before the hosted apply:
+
+1. **Check DR-037 compatibility.** Run the live build's integration, checkout and shopper app checks locally against a database with both M3a migrations applied. Read the live build from `X-Beautybox-Revision`. At the time of writing it is `d597df6` (M2c, or a later docs-only merge). **This check has not been run yet** (see [the M3a evidence](TEST-EVIDENCE.md#phase-2-milestone-3a-the-financial-core--21-december-2026)); do it before the apply, and expect only test fixtures that write what the live build never writes to fail.
+2. Run these read-only checks on the hosted database. **Each must return 0.** A non-zero count means a migration would stop: report it, and do not edit rows by hand.
+
+   ```sql
+   BEGIN READ ONLY;
+   -- a payment receipt with two OPEN refund cases
+   SELECT count(*) FROM (SELECT receipt_id FROM commerce.refund_cases
+                          WHERE state = 'OPEN' AND receipt_id IS NOT NULL
+                          GROUP BY receipt_id HAVING count(*) > 1) t;
+   -- third-party lines in order revisions that have no slices
+   SELECT count(*) FROM commerce.order_lines ol
+     JOIN commerce.variants v ON v.id = ol.variant_id
+     JOIN commerce.products p ON p.id = v.product_id
+     JOIN commerce.sellers s ON s.id = p.seller_id
+    WHERE s.type = 'THIRD_PARTY'
+      AND NOT EXISTS (SELECT 1 FROM commerce.vendor_orders vo
+                       WHERE vo.order_id = ol.order_id AND vo.snapshot_revision = ol.snapshot_revision);
+   -- existing slices that belong to a third-party seller
+   SELECT count(*) FROM commerce.vendor_orders vo JOIN commerce.sellers s ON s.id = vo.seller_id
+    WHERE s.type = 'THIRD_PARTY';
+   ROLLBACK;
+   ```
+
+3. Run the read-only plan from the branch checkout. It must report 23 applied and list **exactly** `20261221000000_phase2_m3a_financial_core` and `20261221000100_phase2_m3a_slice_backfill` as pending, in that order. Stop on anything else, for example PR #3's `20261101000000`.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+The first migration takes brief `ACCESS EXCLUSIVE` locks on `orders`, `vendor_orders` and `sellers` (in that order) and a `SHARE ROW EXCLUSIVE` lock on `refund_cases`, which blocks refund writes until it ends. The tables are small, so this takes moments, but checkout and refunds wait for it. The backfill inserts into `vendor_orders` and creates a trigger on `order_lines`. Apply in a quiet window and allow one retry if the 5-second `lock_timeout` fires or PostgreSQL stops a statement with `40P01`: a failed apply rolls back and changes nothing.
+
+After the apply, before merging, run these read-only checks on the same database:
+
+```sql
+SELECT count(*) FROM commerce.vendor_orders WHERE commission_bps IS NULL OR commission_rwf IS NULL
+   OR vendor_net_rwf IS NULL OR commission_rule IS NULL;               -- must be 0 (commission filled on every slice)
+SELECT count(*) FROM commerce.vendor_ledger_entries;                   -- must be 0
+SELECT count(*) FROM commerce.vendor_payouts;                          -- must be 0
+SELECT count(*) FROM commerce.refund_obligations;                      -- must be 0 until a cancel or return is recorded
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN
+  ('vendor_orders_fill_commission', 'orders_fill_effective_delivery', 'order_lines_have_slice'); -- must be 3
+SELECT count(*) FROM commerce.orders WHERE effective_delivery_rwf IS NULL;  -- must be 0
+```
+
+The unsliced-revision count must also be 0. Read it from the ops summary (`unslicedOrderRevisions` is 0 and there is no `UNSLICED_ORDER_REVISIONS` alert), or run this read-only query, which is the rule `countUnslicedRevisions` applies:
+
+```sql
+SELECT count(*) FROM (SELECT DISTINCT ol.order_id, ol.snapshot_revision
+  FROM commerce.order_lines ol
+  JOIN commerce.variants v ON v.id = ol.variant_id
+  JOIN commerce.products p ON p.id = v.product_id
+ WHERE NOT EXISTS (SELECT 1 FROM commerce.vendor_orders vo
+                    WHERE vo.order_id = ol.order_id AND vo.snapshot_revision = ol.snapshot_revision
+                      AND vo.seller_id = p.seller_id)) t;               -- must be 0
+```
+
+Repeat the pre-apply checks (each still 0), then the read-only plan: 25 applied, 0 pending. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts.
+
+**The unsliced-revision alert.** The ops summary (`GET /api/v1/internal/ops-summary`) raises the alert `UNSLICED_ORDER_REVISIONS` whenever its `unslicedOrderRevisions` count is above 0. After the backfill and the deferred check it should stay 0. A hit cannot come from the app, because slices are written with their lines; it would need a person or a manual SQL change. Do not delete the check or edit rows by hand: report it, and slice that order revision with the same rule as the backfill.
+
+**Finance procedure note.** A refund for a cancelled shop's items or a return, flagged for review after a failed status check was followed by a provider success (DR-043), still counts against its obligation while it is under review, so a second refund for the same items is refused. The only effect is that a return's refund can disappear from the return view until Finance resolves the flagged refund. The steps are in [RUNBOOKS.md, Refunds, step 9](RUNBOOKS.md#refunds).
+
+**Phase 1 delivered orders cannot take a return.** An order delivered before this build has `fulfillments.delivered_confirmed_at` empty, so "Record a return" refuses it ("This order's delivery has not been confirmed, so nothing can be returned yet."), even for an ADMIN. Data is synthetic until gate G2 (see AGENTS.md), so this has no effect now. Decide how real past orders are handled before any real order needs a return.
+
+**Rollback to the M2c build.** Leave the schema in place; do not roll back to a build older than M2a.
+
+- The M2c build ignores the new columns and tables. Its slice inserts omit the commission columns and its order inserts omit `effective_delivery_rwf`; the fill triggers supply them. A delivery-fee override by the M2c build resets `effective_delivery_rwf` to the new fee, so a shop cancellation's fee drop would be lost, but no shop can cancel its part on M2c.
+- The deferred check `order_lines_have_slice` does not refuse the M2c checkout, which writes slices with its lines.
+- **The rollback floor is the M2a build.** A build older than M2a writes order lines without slices, so its checkout fails at commit once the deferred check exists.
+- Returns recorded on M3a stay as they are: refund obligations, a `REQUESTED` refund, ledger rows (none for BeautyBOX's own products) and stock movements. The M2c build does not show them in Staff → Orders. Finance still sees the refund in its queue.
+- The job types `ORDER_CHOICE_DEADLINE` and `VENDOR_PAYOUT_BATCH` are never enqueued in M3a. `VENDOR_PAYOUT_EXECUTE` is queued only when a payout is approved, and M3a has no payout route, so nothing is queued.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

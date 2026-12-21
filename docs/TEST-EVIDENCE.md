@@ -1,5 +1,106 @@
 # Test evidence
 
+## Phase 2 Milestone 3a: the financial core — 21 December 2026
+
+Source: `d34fa56` on `t3/phase2-m3a` (Tasks 1 to 10 merged; Task 11 is not in it, see the next entry), from `main` at `1c58166`. The runs below were made on branch `t3/phase2-m3a-task12` at `d34fa56` plus the uncommitted changes of the commit that adds this entry, which are documents only (`AGENTS.md` and the files under `docs/`); `git diff --stat` over `src`, `tests`, `prisma`, `scripts` and `docs/api` was empty, so the code under test is `d34fa56`. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against local PostgreSQL on port 54342 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service. I did not fetch `origin/main` again for this entry; the milestone branch was cut from `main` at `1c58166`.
+
+What M3a changes (DR-170 to DR-181, CC-53): migrations `20261221000000_phase2_m3a_financial_core` and `20261221000100_phase2_m3a_slice_backfill`; exact commission and the `LR1` split; the seller ledger and the payout hold; refund obligations and allocations; shop slice cancellation and stock-hold resolution; unit-level returns; shop payouts with dual control; the two Trusted settings; Staff → Orders → "Record a return".
+
+| Command | Exit | Result |
+| --- | --- | --- |
+| `node scripts/contract/build-contract.mjs`, then `npm run contract:check` | 0 | Contract 1.2.17 written; `docs/api/API-Contract-v1.2.openapi.json` is byte-identical to the committed file (no diff); the check matches. The generator holds no separate CC-53 text to finalise: both parts of CC-53 are already in its `info.description`. |
+| `npm run verify` (run twice: before the documents were edited, and again on the final documents) | 0 | Both runs: design tokens up to date, contract v1.2 matches, 64 image sources and 192 variants match, typecheck and lint pass, 1,135/1,135 unit tests in 88 files. |
+| `npm run test:integration` (full suite, once, on the final documents) | 0 | 69 files passed, 2 skipped (71); 969 tests passed, 8 skipped (977); 1,161 s |
+
+The output of the integration run still shows the known `pg` "client is already executing a query" deprecation warning. Both skipped files, `pawapay-sandbox.test.ts` and `storage-supabase.test.ts`, skip by design without sandbox or hosted-storage credentials.
+
+**Earlier runs by the task authors, on the task branches before the merges** (taken from their reports; not repeated here):
+
+| Task | Run | Result |
+| --- | --- | --- |
+| 1 (schema) | `phase2-m3a-schema.test.ts`; full integration | 23/23; 62 files passed, 829 tests passed, 8 skipped |
+| 2 (money math, locks) | `phase2-m3a-money-split.test.ts` | 24/24 |
+| 3 (backfill) | `phase2-m3a-backfill.test.ts`; full integration | 11/11; 63 files passed, 842 tests passed, 8 skipped |
+| 4 (obligations) | `phase2-m3a-obligations.test.ts`; full integration | 8/8; 839 passed, 8 skipped |
+| 5 (ledger) | ledger tests and full integration | passed (counts in its report) |
+| 6 (Trusted) | `phase2-m3a-trusted.test.ts` | passed after one fix round |
+| 7 (slice cancel) | `phase2-m3a-slice-commands.test.ts` 18 tests; full integration | 961 passed, 8 skipped |
+| 8 (returns) | `phase2-m3a-returns.test.ts`; full integration | 26 tests in the first run; 908 passed, 8 skipped in the full run after the first fix round (the second round re-ran the focused files only: 64/64) |
+| 9 (payouts) | `phase2-m3a-payouts.test.ts`; full integration | 29 tests; 903 passed, 8 skipped (before a one-line reference fix) |
+| 10 (Record a return) | integration returns tests; `E2E_PORT=3147 npx playwright test tests/e2e/phase2-m3a-returns.spec.ts` | 6 route tests; the one e2e spec passed (360 and 1280 px, no overflow, controls at least 43.5 px high, no axe violations on the details and review steps); full integration 945 passed, 8 skipped |
+
+Each task was reviewed by a separate reviewer before its merge; the merged states were re-run by the controller (for example, the merged Wave B: 875 tests passed, 8 skipped, after a test-only follow-up).
+
+**M3a behaviour covered by these suites (spec §9.3):**
+
+- The live checkout path still writes orders, lines and slices, and the commission columns get filled (`phase2-m3a-schema`).
+- An order revision without slices cannot commit, and the backfill leaves `findUnslicedRevisions()` at 0 (`phase2-m3a-backfill`).
+- First-party orders get no ledger entries (`phase2-m3a-ledger`).
+- A refund pays for exactly what is owed: partial cancel, residual, goodwill headroom and shortfall, and the DR-043 contradictory callback (`phase2-m3a-obligations`, `phase2-m3a-slice-commands`).
+- Three returns of one line add up to the line exactly, with the bundle saving, and cumulative clawbacks never exceed the shop's net (`phase2-m3a-returns`).
+- Stock moves once: one `UNCOMMIT` per committed allocation, or a release for an active reservation, never both (`phase2-m3a-slice-commands`, and the races below).
+- A payout is never reserved twice (`phase2-m3a-payouts` and the races below).
+
+**Not run, and why:**
+
+- **Hosted dark runs.** None: the isolated staging split is not verified, and the founder's decision of 17 December 2026 (DR-175) allows M3a dark runs only after it. No part of M3a was run against a hosted database.
+- **The hosted migrations and their pre- and post-apply checks.** An operator step that needs the founder's authorization ([runbook](DEPLOYMENT.md#phase-2-milestone-3a-the-financial-core-21-december-2026)). Neither migration has been applied anywhere except local test databases.
+- **DR-037 compatibility of the live M2c build** (`d597df6`) against the M3a schema. The integration, checkout and shopper app checks of that build against a database with both migrations were not run. Do it before the hosted apply.
+- **Staging `EXPLAIN`.** The query plans below were taken on a local database with 10,000 rows per new table. They were not taken on the isolated staging database, which does not exist yet, nor on hosted data.
+- **Physical devices.** No physical Android phone or iPhone was used. The Record a return dialog was checked only in desktop Chromium at 360 and 1280 px, without network throttling; the Trusted settings and moderation pages were not checked in a browser at 320 to 1440 px; VoiceOver and TalkBack were not used (P2-G3).
+- **The full Playwright suite.** Only `phase2-m3a-returns.spec.ts` was run, by Task 10. This task was told not to run Playwright. `npm run build` and `npm run audit:optional` were not run for this entry.
+- **Shop returns in a browser.** The dialog was exercised on a BeautyBOX order only; a shop's return (RETURN_TO_SELLER) is covered by integration tests, not the browser.
+- **Real pawaPay refunds, real payouts, real e-mail or SMS.** Never: refunds ran against the simulated provider, and payouts have no provider (`MANUAL_FINANCE` only).
+- **The 8 skipped integration tests,** as described above.
+
+## Phase 2 Milestone 3a exit-gate races and index plans (Task 11) — 21 December 2026
+
+**This evidence comes from the Task 11 branch before its merge.** Branch `t3/phase2-m3a-task11`, commit `9048f66`, from base `2fc5de5` (Tasks 1 to 9; the milestone branch has since moved to `d34fa56` with Task 10, which touches none of the five files this branch changes, and the two merge cleanly according to the task report). **These runs were not repeated on the merged tree: the controller re-runs the two new files after merging them, and this entry does not claim that re-run happened.** The figures below are from the Task 11 report; I did not run these files myself. All runs were local, Node 22.23.1, PostgreSQL 16.16 on port 54341, synthetic data, the simulated payment provider.
+
+Commits: `f4b9d39` (the outstanding-payout lookup reads through the one-outstanding-per-seller index: `payouts.ts`, its test and `vendor-helpers.ts`) and `9048f66` (`phase2-m3a-races.test.ts` with 9 tests and `phase2-m3a-indexes.test.ts` with 7 tests).
+
+| Command | Result |
+| --- | --- |
+| `npx vitest run --project integration tests/integration/phase2-m3a-payouts.test.ts -t "one-outstanding-per-seller"`, before the fix | **Failed** (red): `Limit > Index Scan on vendor_payouts_seller_id_created_at_idx: expected false to be true`. The captured lookup read every payout of the shop through two bitmap scans instead of the partial index. |
+| `npx vitest run --project integration tests/integration/phase2-m3a-payouts.test.ts`, after the fix | 30/30 passed |
+| `npx vitest run --project integration tests/integration/phase2-m3a-indexes.test.ts --reporter=verbose --silent=false` | 7/7 passed |
+| `npx vitest run --project integration tests/integration/phase2-m3a-races.test.ts --reporter=verbose --silent=false` | 9/9 passed (after three expected values in the test itself were corrected to match the approved rules; no product bug) |
+| Both new files together | 2 files, 16/16 passed |
+| `npm run test:integration` (full suite, once, 1,390 s) | 71 files passed, 2 skipped; 978 tests passed, 8 skipped; exit 0 |
+| `npm run test:unit` | 88 files, 1,135/1,135 passed |
+| `npm run typecheck` and `npm run lint` | clean |
+
+**The races.** Each runs through a pool of only 3 database connections, so commands queue for connections as well as for row locks. A wrapper records the SQLSTATE of every failed transaction attempt, including the ones the app retries silently (`40001`, `40P01`), and `pg_stat_database.deadlocks` is read before and after. An unexpected failure (a raw database error, a lock timeout or a deadlock reaching the caller) fails the test. Last full run of both files:
+
+| Race | Outcomes | 40P01 | `pg_stat` deadlocks | 55P03 lock timeouts |
+| --- | --- | --- | --- | --- |
+| Lock order: 30 rounds of six concurrent commands (shop cancel, return, refund check, refund callback, payout, delivery confirmation) | Cancel: 15 ok, 11 refused `ACTION_NOT_ALLOWED`, 4 `VERSION_CONFLICT`. Return: 15 ok, 15 refused. Refund check and callback: 30 ok each. Payout: 30 ok. Confirm delivery: 15 ok, 11 `VERSION_CONFLICT`, 4 refused. Every round: exactly one payout and one debit, the ledger total and the matured and pending balances exact, the earning matures at the server confirmation time plus 168 h, one `UNCOMMIT` and no `RELEASE` for committed stock | 0 | +0 | 0 |
+| 20 parallel payout reservations by 4 Finance staff for one shop | 1 payout of 18,000 RWF, one debit, 19 refused `PAYOUT_OUTSTANDING`, balance 0 | 0 | +0 | 0 |
+| A stock hold resolved while a late payment succeeds, 10 rounds | The late collection became its own overpayment receipt every time; one PARTIAL_CANCEL obligation of 5,000 on the receipt that paid; one audit; both budgets hold | 0 | +0 | 0 |
+| A slice cancel racing the whole-order cancel, 10 rounds | Each lot: one `UNCOMMIT`, no `RELEASE`; committed stock back to 0 | 0 | +0 | 0 |
+| Two slice cancels racing, 10 rounds | 20 ok after `VERSION_CONFLICT` retries; obligations total 13,000 | 0 | +0 | 0 |
+| DR-043: a refund check racing a contradicting callback, 10 rounds | Callback first 8, check first 2; the contradiction was never lost (every round FAILED with NEEDS_REVIEW and 4,000 reserved) | 0 | +0 | 0 |
+
+Also: a delivery confirmed through the real staff route with a staff-entered time 10 days in the past returned 200 and was still held. The earning matured at the server's confirmation time plus 168 h; a payout was refused at once and at 167 h, and reserved at 168 h. `commerce.enforce_refund_budget()` is unchanged, and the existing schema test pins its definition.
+
+**Index plans** (10,000 rows in each of the six new tables, after `ANALYZE`, `EXPLAIN (ANALYZE, BUFFERS)` of the exact SQL the app sends; no planner settings forced; no sequential scan):
+
+| Query | Plan | Time | Buffers |
+| --- | --- | --- | --- |
+| `sellerBalances` | Aggregate over an index scan on `vendor_ledger_entries_seller_id_available_at_id_idx` | 0.10 to 0.19 ms | 3 |
+| Outstanding payout (`reservePayout`), after the fix | Limit over an index scan on `vendor_payouts_one_outstanding_per_seller` | 0.025 to 0.033 ms | 2 |
+| Payout listing by state and date, 50 rows | Bitmap scan on `vendor_payouts_state_created_at_id_idx`, then a sort | 0.14 to 0.22 ms | 41 |
+| Obligations by receipt | Bitmap scan on `refund_obligations_receipt_id_id_idx` | 0.10 to 0.12 ms | 13 to 14 |
+| Allocations by obligation | Bitmap scan on `refund_allocations_obligation_id_refund_id_idx` | 0.10 to 0.13 ms | 18 to 35 |
+| Obligations by case | Index scan on `refund_obligations_case_id_id_idx` | 0.07 to 0.13 ms | 6 |
+| Return lines by order line | Index scan on `return_lines_order_line_id_return_record_id_idx` | 0.11 to 0.13 ms | 10 |
+
+The payout listing does not exist in M3a (the Finance queue is M3b); its plan is for the shape it will have.
+
+**Report status:** these figures are from the Task 11 report as first delivered. The task is correcting the report and tightening two of its tests in a polish round that was not finished when this entry was written; when it lands, this entry is updated from it.
+
+**Not run, and why:** the eight skipped integration tests (no sandbox or hosted-storage credentials); Playwright (no UI changed); `npm run contract:check` (no API changed); anything against a hosted database or a real provider (never); the merged tree (the controller's re-run, see above). **Limits of the fixtures:** the lock-order race funds the shop's matured balance with a manual adjustment, because each seeded order creates a new shop; the double-withdraw and backdated-delivery tests use real delivered earnings. A few synthetic rows (a second pending attempt, the stock-hold flag, the adjustment) are written directly through the runtime role, with all triggers on.
+
 ## Phase 2 Milestone 2c deployed — 19 December 2026
 
 Source: `main` at `d597df60f1e86ebe4f9b0dbe38bce0ca5c50670c`, the merge commit of [PR #105](https://github.com/Joshuahobby/BeautyBOX/pull/105), merged on 18 December 2026 after the hosted migration had been applied. CI ("Build, data and browser checks") passed on the PR head `4f26aa88663368b499e2075ba519d7789fcf56fe` in GitHub Actions run 50308836241 (18 December 2026, 13:50 to 14:14 UTC). The founder authorized the merge on 18 December 2026.
