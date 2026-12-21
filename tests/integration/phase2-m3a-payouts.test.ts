@@ -211,8 +211,10 @@ describe("reservePayout", () => {
     // planner cannot fold, so it could never prove the partial index's WHERE state IN (...).
     const { sellerId } = await maturedSeller();
     await reserve(sellerId);
-    const captured = await captureSql(() => reserve(sellerId)); // refused PAYOUT_OUTSTANDING right after the lookup
-    const lookups = captured.filter((c) => /FROM "?commerce"?\."?vendor_payouts"?/.test(c.query) && !/FOR UPDATE|INSERT/.test(c.query));
+    const { queries, error } = await captureSql(() => reserve(sellerId)); // refused right after the lookup
+    expect(error).toBeInstanceOf(PayoutRefusal);
+    expect((error as PayoutRefusal).payoutCode).toBe("PAYOUT_OUTSTANDING");
+    const lookups = queries.filter((c) => /FROM "?commerce"?\."?vendor_payouts"?/.test(c.query) && !/FOR UPDATE|INSERT/.test(c.query));
     expect(lookups).toHaveLength(1);
     // A handful of rows: sequential scans are switched off so the plan shows which index the query can use.
     const plan = await explainPlan(lookups[0]!, ["enable_seqscan = off"]);

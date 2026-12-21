@@ -532,25 +532,30 @@ export async function approveProduct(productId: string) {
 // ---- Query plans (Task 11) ----------------------------------------------------------------------
 
 export type CapturedQuery = { query: string; params: unknown[] };
+/** What captureSql saw: every statement sent, and what fn threw (undefined when it returned). */
+export type CapturedRun = { queries: CapturedQuery[]; error: unknown };
 
 /**
  * Runs fn with db() swapped for a one-connection client that records every SQL statement Prisma
  * sends (raw SQL included), then puts the usual client back. A refused command still records the
- * reads it made before it refused.
+ * reads it made before it refused; its error is returned, so the caller asserts the one it expects.
  */
-export async function captureSql(fn: () => Promise<unknown>): Promise<CapturedQuery[]> {
+export async function captureSql(fn: () => Promise<unknown>): Promise<CapturedRun> {
   const original = db();
   const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL!, max: 1 }), log: [{ emit: "event", level: "query" }] });
   const seen: CapturedQuery[] = [];
+  let error: unknown = undefined;
   client.$on("query", (event) => seen.push({ query: event.query, params: JSON.parse(event.params) as unknown[] }));
   setDbForTests(client);
   try {
-    await fn().catch(() => undefined);
+    await fn().catch((e: unknown) => {
+      error = e ?? new Error("captureSql: fn rejected without an error");
+    });
   } finally {
     setDbForTests(original);
     await client.$disconnect();
   }
-  return seen;
+  return { queries: seen, error };
 }
 
 export type PlanSummary = { nodes: { type: string; index?: string; relation?: string }[]; executionMs: number; sharedHit: number; sharedRead: number; text: string };

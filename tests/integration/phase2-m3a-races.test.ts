@@ -130,6 +130,12 @@ async function underPool3<T>(fn: () => Promise<T>): Promise<{ value: T; log: TxE
   return { value, log, deadlockStatDelta: (await deadlockStat()) - before };
 }
 
+/** No statement timeout and no unclassified transaction error, whatever else the race recorded. */
+function expectNoStrayErrors(log: TxErrorLog) {
+  expect(log.statementTimeouts, "statement timeouts").toBe(0);
+  expect(log.other, "unclassified transaction errors").toEqual([]);
+}
+
 /** What one raced call ended with: "ok", a domain refusal code, or the raw failure. */
 type Outcome = { ok: true; value: unknown } | { ok: false; code: string | null; error: unknown };
 const settle = (p: Promise<unknown>): Promise<Outcome> =>
@@ -274,8 +280,9 @@ describe("lock order holds under pool 3", () => {
       });
 
       const outcomes = ran.value;
+      expectNoStrayErrors(ran.log);
       for (const [op, o] of Object.entries(outcomes)) {
-        tally(counts, op, o);
+        tally(counts, `${dispatched ? "dispatched" : "paid"}.${op}`, o);
         if (unexpected(o)) failures.push(`round ${round} ${op}: ${describeFailure(o)}`);
       }
       totalDeadlocks += ran.log.deadlocks;
@@ -380,6 +387,7 @@ describe("reservePayout double-withdraw", () => {
       })())),
     );
     const outcomes = ran.value;
+    expectNoStrayErrors(ran.log);
     const won = outcomes.filter((o) => o.ok);
     const refusedCodes = outcomes.filter((o) => !o.ok).map((o) => (!o.ok && o.error instanceof PayoutRefusal ? o.error.payoutCode : describeFailure(o)));
     console.log(`[races] double-withdraw x20: ${won.length} won, refusals ${JSON.stringify(refusedCodes.reduce<Record<string, number>>((m, c) => ({ ...m, [c]: (m[c] ?? 0) + 1 }), {}))}, deadlocks ${ran.log.deadlocks}, lock timeouts ${ran.log.lockTimeouts}, serialization retries ${ran.log.serialization}, pg_stat deadlocks +${ran.deadlockStatDelta}`);
@@ -439,6 +447,7 @@ describe("resolveStockHold racing a late payment success", () => {
         return { resolved: resolved!, paid: paid! };
       });
       const { resolved, paid } = ran.value;
+      expectNoStrayErrors(ran.log);
       tally(counts, "resolveStockHold", resolved);
       tally(counts, "lateSuccess", paid);
       deadlocks += ran.log.deadlocks + ran.log.lockTimeouts;
@@ -522,6 +531,7 @@ describe("UNCOMMIT only under a concurrent cancel", () => {
         return { slice: slice!, whole: whole! };
       });
       const { slice, whole } = ran.value;
+      expectNoStrayErrors(ran.log);
       tally(counts, "sliceCancel", slice);
       tally(counts, "orderCancel", whole);
       deadlocks += ran.log.deadlocks + ran.log.lockTimeouts;
@@ -552,6 +562,7 @@ describe("UNCOMMIT only under a concurrent cancel", () => {
       const cancel = (vendorOrderId: string) =>
         untilSettled((v) => cancelVendorOrder(opsActor, { orderId, vendorOrderId, expectedVersion: v, reason: "The shop ran out" }, key(), null), orderId);
       const ran = await underPool3(() => Promise.all(vendorOrderIds.map(cancel)));
+      expectNoStrayErrors(ran.log);
       for (const o of ran.value) {
         tally(counts, "sliceCancel", o);
         expect(o.ok, describeFailure(o)).toBe(true);
@@ -689,6 +700,7 @@ describe("DR-043 contradictory callback", () => {
         // On odd rounds the callback may arrive well after the check.
         (async () => { await jitter(round % 2 ? 80 : 15); return settle(refundCallback(p.refund.providerRefundId!, "COMPLETED")); })(),
       ]));
+      expectNoStrayErrors(ran.log);
       for (const o of ran.value) expect(o.ok, describeFailure(o)).toBe(true);
       deadlocks += ran.log.deadlocks + ran.log.lockTimeouts + ran.deadlockStatDelta;
       const refund = await refundOf(p.refund.id);

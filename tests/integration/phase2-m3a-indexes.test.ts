@@ -2,7 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db, transaction } from "@/server/db";
 import { sellerBalances } from "@/modules/ledger/ledger";
-import { reservePayout } from "@/modules/payouts/payouts";
+import { PayoutRefusal, reservePayout } from "@/modules/payouts/payouts";
 import { owedUnallocatedRwf } from "@/modules/refunds/obligations";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { captureSql, explainPlan, planReadsIndex, seedThirdPartyOrder, staffIdentity, type CapturedQuery } from "./vendor-helpers";
@@ -152,46 +152,59 @@ describe("M3a index plans over 10,000 rows per table", () => {
   });
 
   it("sellerBalances reads the seller's entries through (seller_id, available_at, id)", async () => {
-    const captured = await captureSql(() => transaction((tx) => sellerBalances(tx, seeded.sellerId)));
-    await expectIndex("sellerBalances", only(captured, /vendor_ledger_entries/), "vendor_ledger_entries_seller_id_available_at_id_idx");
+    const { queries, error } = await captureSql(() => transaction((tx) => sellerBalances(tx, seeded.sellerId)));
+    expect(error).toBeUndefined();
+    await expectIndex("sellerBalances", only(queries, /vendor_ledger_entries/), "vendor_ledger_entries_seller_id_available_at_id_idx");
   });
 
   it("the outstanding-payout lookup reads the one-outstanding-per-seller index", async () => {
     // reservePayout itself: the shop has a PROCESSING payout, so it is refused (PAYOUT_OUTSTANDING)
     // right after the lookup and writes nothing.
-    const captured = await captureSql(() => reservePayout(seeded.finance, { sellerId: seeded.outstandingSellerId }, key(), null));
-    await expectIndex("outstanding payout", only(captured, /FROM commerce\.vendor_payouts WHERE seller_id/), "vendor_payouts_one_outstanding_per_seller");
+    const { queries, error } = await captureSql(() => reservePayout(seeded.finance, { sellerId: seeded.outstandingSellerId }, key(), null));
+    expect(error).toBeInstanceOf(PayoutRefusal);
+    expect((error as PayoutRefusal).payoutCode).toBe("PAYOUT_OUTSTANDING");
+    await expectIndex("outstanding payout", only(queries, /FROM commerce\.vendor_payouts WHERE seller_id/), "vendor_payouts_one_outstanding_per_seller");
   });
 
   it("the payout queue lists one state oldest first through (state, created_at, id)", async () => {
     // No listing ships in M3a (Staff -> Finance is M3b); this is the keyset page the index exists for.
-    const captured = await captureSql(() =>
-      db().vendorPayout.findMany({ where: { state: "PROCESSING" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 50, select: { id: true, sellerId: true, amountRwf: true, createdAt: true } }),
+    // PAID is the well-populated state, so LIMIT 50 stops an ordered scan of the index early.
+    const [paid] = (await ownerScript([[`SELECT count(*)::int AS n FROM commerce.vendor_payouts WHERE state = 'PAID'`]]))[0]!.rows;
+    console.info(`[indexes] payout listing: ${paid.n} PAID payouts in the table`);
+    expect(paid.n).toBeGreaterThan(5_000);
+    const { queries, error } = await captureSql(() =>
+      db().vendorPayout.findMany({ where: { state: "PAID" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 50, select: { id: true, sellerId: true, amountRwf: true, createdAt: true } }),
     );
-    await expectIndex("payout listing", only(captured, /vendor_payouts/), "vendor_payouts_state_created_at_id_idx");
+    expect(error).toBeUndefined();
+    const plan = await expectIndex("payout listing", only(queries, /vendor_payouts/), "vendor_payouts_state_created_at_id_idx");
+    // The ordered scan itself: a LIMIT straight over the index, no sort and no bitmap of every match.
+    expect(plan.nodes.map((n) => n.type)).toEqual(["Limit", "Index Scan"]);
   });
 
   it("owedUnallocatedRwf reads obligations by receipt and allocations by obligation", async () => {
-    const captured = await captureSql(() => transaction((tx) => owedUnallocatedRwf(tx, seeded.receiptId)));
-    await expectIndex("obligations by receipt", only(captured, /FROM "commerce"\."refund_obligations"/), "refund_obligations_receipt_id_id_idx");
-    await expectIndex("allocations by obligation", only(captured, /FROM "commerce"\."refund_allocations" WHERE .*"obligation_id" IN/), "refund_allocations_obligation_id_refund_id_idx");
+    const { queries, error } = await captureSql(() => transaction((tx) => owedUnallocatedRwf(tx, seeded.receiptId)));
+    expect(error).toBeUndefined();
+    await expectIndex("obligations by receipt", only(queries, /FROM "commerce"\."refund_obligations"/), "refund_obligations_receipt_id_id_idx");
+    await expectIndex("allocations by obligation", only(queries, /FROM "commerce"\."refund_allocations" WHERE .*"obligation_id" IN/), "refund_allocations_obligation_id_refund_id_idx");
   });
 
   it("closeCaseIfDone reads a case's obligations through (case_id, id)", async () => {
     // The obligation read of closeCaseIfDone (src/modules/refunds/cases.ts); the seeded cases are
     // closed, so the call itself returns before it.
-    const captured = await captureSql(() => db().refundObligation.findMany({ where: { caseId: seeded.caseId } }));
-    await expectIndex("obligations by case", only(captured, /refund_obligations/), "refund_obligations_case_id_id_idx");
+    const { queries, error } = await captureSql(() => db().refundObligation.findMany({ where: { caseId: seeded.caseId } }));
+    expect(error).toBeUndefined();
+    await expectIndex("obligations by case", only(queries, /refund_obligations/), "refund_obligations_case_id_id_idx");
   });
 
   it("acceptReturn reads earlier returns of its lines through (order_line_id, return_record_id)", async () => {
     // The earlier-returns read of acceptReturn (src/modules/returns/returns.ts), for a 3-line return.
-    const captured = await captureSql(() =>
+    const { queries, error } = await captureSql(() =>
       db().returnLine.findMany({
         where: { orderLineId: { in: seeded.orderLineIds } },
         select: { orderLineId: true, quantity: true, returnRecord: { select: { disposition: true } } },
       }),
     );
-    await expectIndex("return lines by order line", only(captured, /FROM "commerce"\."return_lines"/), "return_lines_order_line_id_return_record_id_idx");
+    expect(error).toBeUndefined();
+    await expectIndex("return lines by order line", only(queries, /FROM "commerce"\."return_lines"/), "return_lines_order_line_id_return_record_id_idx");
   });
 });
