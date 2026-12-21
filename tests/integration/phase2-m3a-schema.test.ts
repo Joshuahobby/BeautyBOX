@@ -270,7 +270,8 @@ describe("effective delivery", () => {
     expect(filled.e).toBe(filled.d);
     expect(Number(filled.d)).toBeGreaterThan(0);
 
-    // The trigger fires on insert only, so an update recreates a pre-migration row.
+    // The trigger fires on insert and on a change of delivery_rwf only, so an update of
+    // effective_delivery_rwf alone recreates a pre-migration row.
     await ownerQuery(`UPDATE commerce.orders SET effective_delivery_rwf = NULL WHERE id = $1`, [order.order_id]);
     await ownerQuery(migrationBlock("delivery backfill"));
     expect((await read()).e).toBe(filled.d);
