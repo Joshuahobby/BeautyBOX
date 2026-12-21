@@ -154,7 +154,7 @@ export async function decideRefund(
     if (claim.kind === "REPLAY") return;
     const ref = await tx.refund.findUnique({ where: { id: refundId } });
     if (!ref) throw notFound();
-    // Lock order: checkout -> order -> receipt -> refund. The receipt lock serializes every budget
+    // Lock order: checkout -> order -> receipt -> refund case -> refund. The receipt lock serializes every budget
     // decision; the order lock comes first because a rejection may record a deferred residual.
     await lockRefundAggregate(tx, refundId);
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId } });
@@ -491,13 +491,15 @@ async function checkRefund(job: ClaimedJob): Promise<JobOutcome> {
   return { kind: "RETRY", afterSeconds: delay, errorCode: status.kind === "PENDING" ? "REFUND_PENDING" : `REFUND_${status.kind}` };
 }
 
-/** Locks a refund's checkout, order and receipt in the global lock order (checkout -> order -> ... -> receipt -> refund). */
+/** Locks a refund's checkout, order, receipt and case, then the refund, in the global lock order (checkout -> order -> ... -> receipt -> refund case -> refund). */
 async function lockRefundAggregate(tx: Tx, refundId: string) {
   const ref = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, include: { refundCase: true } });
   const order = await tx.order.findUniqueOrThrow({ where: { id: ref.refundCase.orderId }, select: { checkoutId: true } });
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${order.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.refundCase.orderId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.payment_receipts WHERE id = ${ref.receiptId}::uuid FOR UPDATE`;
+  // DR-011: refund_cases between the receipt and the refunds (obligation writers lock the case too).
+  await lockRefundCase(tx, ref.caseId);
   await tx.$queryRaw`SELECT id FROM commerce.refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
   return { orderId: ref.refundCase.orderId, caseId: ref.caseId, receiptId: ref.receiptId };
 }
