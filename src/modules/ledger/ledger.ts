@@ -1,5 +1,5 @@
 import "server-only";
-import type { LedgerEntryType, Seller, SettingsVersion } from "@/generated/prisma/client";
+import type { LedgerEntryType, Seller, SettingsVersion, VendorLedgerEntry } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { now } from "@/modules/shared/clock";
@@ -10,8 +10,10 @@ import type { SignedRwf } from "@/modules/shared/money-split";
 // fact twice writes it once. Only THIRD_PARTY sellers have a ledger; BeautyBOX's own sales
 // never post here (the database trigger vendor_ledger_tenant_guard enforces it too).
 //
-// Callers hold the seller's row lock (lockSellers, DR-011) before posting: the balance read
-// and the negative_balance_since update below must not race another posting.
+// postLedgerEntry takes the seller's row lock itself before it reads the balance, so the
+// negative_balance_since update cannot race another posting. Commands that post for several
+// sellers still lock them all first with lockSellers (ASC, DR-011); taking a lock this
+// transaction already holds again is a no-op.
 
 export type LedgerEntryInput = {
   sellerId: string;
@@ -33,16 +35,22 @@ export const FAST_PAYOUT_OWED_LIMIT_MS = 14 * 24 * 3_600_000;
 
 /**
  * Posts one ledger entry, idempotent on `dedupeKey`: a replay returns `{ created: false }`
- * and writes nothing. A replay whose seller, type or amount differs from the stored entry is
- * a bug and throws. A zero amount is never written. After a new entry, the seller's
- * `negativeBalanceSince` is set when the total balance went below 0 and cleared when it is
- * back to 0 or more.
+ * and writes nothing. A replay whose seller, type, amount or links (vendor order, return,
+ * payout) differ from the stored entry is a bug and throws. A zero amount is never written.
+ * The seller row is locked first (`FOR UPDATE`, sellers' place in DR-011). After a new
+ * entry, the seller's `negativeBalanceSince` is set when the total balance went below 0 and
+ * cleared when it is back to 0 or more.
  */
 export async function postLedgerEntry(tx: Tx, input: LedgerEntryInput): Promise<{ created: boolean }> {
   if (input.amountRwf === 0n) return { created: false };
+  const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.sellers WHERE id = ${input.sellerId}::uuid FOR UPDATE`;
+  if (locked.length === 0) throw new Error(`Seller ${input.sellerId} does not exist.`);
   const seller = await tx.seller.findUniqueOrThrow({ where: { id: input.sellerId }, select: { type: true, negativeBalanceSince: true } });
   if (seller.type !== "THIRD_PARTY") throw new Error("Ledger entries are for third-party sellers only.");
 
+  // Checked before the insert, so a reused key is reported as such and not as a trigger error.
+  const existing = await tx.vendorLedgerEntry.findUnique({ where: { dedupeKey: input.dedupeKey } });
+  if (existing) return assertReplay(existing, input);
   const { count } = await tx.vendorLedgerEntry.createMany({
     data: [{
       sellerId: input.sellerId,
@@ -59,13 +67,8 @@ export async function postLedgerEntry(tx: Tx, input: LedgerEntryInput): Promise<
     }],
     skipDuplicates: true,
   });
-  if (count === 0) {
-    const stored = await tx.vendorLedgerEntry.findUniqueOrThrow({ where: { dedupeKey: input.dedupeKey } });
-    if (stored.sellerId !== input.sellerId || stored.type !== input.type || stored.amountRwf !== input.amountRwf) {
-      throw new Error(`Ledger dedupe key ${input.dedupeKey} is already used by a different entry.`);
-    }
-    return { created: false };
-  }
+  // Another seller's transaction took the same key meanwhile.
+  if (count === 0) return assertReplay(await tx.vendorLedgerEntry.findUniqueOrThrow({ where: { dedupeKey: input.dedupeKey } }), input);
 
   const { totalRwf } = await sellerBalances(tx, input.sellerId);
   if (totalRwf < 0n && seller.negativeBalanceSince === null) {
@@ -74,6 +77,19 @@ export async function postLedgerEntry(tx: Tx, input: LedgerEntryInput): Promise<
     await tx.seller.update({ where: { id: input.sellerId }, data: { negativeBalanceSince: null } });
   }
   return { created: true };
+}
+
+/** A stored entry with the same dedupe key must be the same fact: same seller, type, amount and links. */
+function assertReplay(stored: VendorLedgerEntry, input: LedgerEntryInput): { created: false } {
+  const same =
+    stored.sellerId === input.sellerId &&
+    stored.type === input.type &&
+    stored.amountRwf === input.amountRwf &&
+    stored.vendorOrderId === (input.vendorOrderId ?? null) &&
+    stored.returnRecordId === (input.returnRecordId ?? null) &&
+    stored.vendorPayoutId === (input.vendorPayoutId ?? null);
+  if (!same) throw new Error(`Ledger dedupe key ${input.dedupeKey} is already used by a different entry.`);
+  return { created: false };
 }
 
 /**

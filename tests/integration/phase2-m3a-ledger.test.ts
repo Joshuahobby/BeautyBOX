@@ -157,6 +157,28 @@ describe("earnings at delivery", () => {
     }))).rejects.toThrow("third-party");
   });
 
+  it("only a slice with the rider earns; ON_HOLD and ACCEPTED slices are skipped and audited", async () => {
+    const seeded = await seedThirdPartyOrder({ sellers: [oneSeller(), oneSeller(), oneSeller()], state: "DISPATCHED", paid: true });
+    const [onHoldId, acceptedId, inTransitId] = seeded.vendorOrderIds as [string, string, string];
+    await db().vendorOrder.update({ where: { id: onHoldId }, data: { state: "ON_HOLD" } });
+    await db().vendorOrder.update({ where: { id: acceptedId }, data: { state: "ACCEPTED" } });
+    const untouched = await db().vendorOrder.findMany({ where: { id: { in: [onHoldId, acceptedId] } }, orderBy: { id: "asc" } });
+    await confirmDelivery(seeded.orderId);
+
+    // The delivery itself goes through; the slices not with the rider are left as they were.
+    expect((await db().order.findUniqueOrThrow({ where: { id: seeded.orderId } })).state).toBe("DELIVERED");
+    expect(await db().vendorOrder.findMany({ where: { id: { in: [onHoldId, acceptedId] } }, orderBy: { id: "asc" } })).toEqual(untouched);
+    const posted = await db().vendorLedgerEntry.findMany({ where: { type: "EARNING" } });
+    expect(posted).toMatchObject([{ vendorOrderId: inTransitId, amountRwf: 18_000n }]);
+    expect(await db().vendorOrder.findUniqueOrThrow({ where: { id: inTransitId } })).toMatchObject({ state: "DELIVERED", payoutHoldHoursSnapshot: 168 });
+
+    const skipped = await db().auditEvent.findMany({ where: { action: "VENDOR_ORDER_EARNING_SKIPPED" }, orderBy: { entityId: "asc" } });
+    expect(skipped.map((e) => [e.entityId, (e.beforeSummary as { state: string }).state]).sort()).toEqual(
+      [[onHoldId, "ON_HOLD"], [acceptedId, "ACCEPTED"]].sort(),
+    );
+    expect(skipped.every((e) => e.entityType === "vendor_order" && e.actorType === "SYSTEM")).toBe(true);
+  });
+
   it("earning posted once", async () => {
     const seeded = await seedThirdPartyOrder({ sellers: [oneSeller(), oneSeller()], state: "DISPATCHED", paid: true });
     await confirmDelivery(seeded.orderId);
@@ -172,6 +194,10 @@ describe("earnings at delivery", () => {
     expect(await transaction((tx) => postLedgerEntry(tx, replay))).toEqual({ created: false });
     // The same key with a different amount is a bug, not a replay.
     await expect(transaction((tx) => postLedgerEntry(tx, { ...replay, amountRwf: 1n }))).rejects.toThrow("dedupe key");
+    // So is the same key with different links.
+    await expect(transaction((tx) => postLedgerEntry(tx, { ...replay, vendorOrderId: first[1]!.id }))).rejects.toThrow("dedupe key");
+    await expect(transaction((tx) => postLedgerEntry(tx, { ...replay, vendorPayoutId: randomUUID() }))).rejects.toThrow("dedupe key");
+    await expect(transaction((tx) => postLedgerEntry(tx, { ...replay, returnRecordId: randomUUID() }))).rejects.toThrow("dedupe key");
   });
 });
 
