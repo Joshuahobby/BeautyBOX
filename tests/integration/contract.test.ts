@@ -46,6 +46,7 @@ import * as me from "@/app/api/v1/staff/me/route";
 import * as staffOrders from "@/app/api/v1/staff/orders/route";
 import * as staffOrder from "@/app/api/v1/staff/orders/[orderId]/route";
 import * as commands from "@/app/api/v1/staff/orders/[orderId]/commands/route";
+import * as orderReturns from "@/app/api/v1/staff/orders/[orderId]/returns/route";
 import * as accessLinks from "@/app/api/v1/staff/orders/[orderId]/access-links/route";
 import * as staffOrderPayment from "@/app/api/v1/staff/orders/[orderId]/payment/route";
 import * as staffOrderQuote from "@/app/api/v1/staff/orders/[orderId]/quote/route";
@@ -1949,6 +1950,41 @@ describe("API contract conformance (v1.1)", () => {
     await call(vendorProductStock.POST, "POST", stockPath, {
       vendor, params: { productId }, status: 409, body: { variantId: variant.id, expectedVersion: (locked.body.variants as Json[])[0]!.lotVersion, delta: 1 },
     });
+    expectConformance();
+  });
+
+  it("staff returns on a delivered order (CC-53)", async () => {
+    const { orderId } = await purchase();
+    const admin = await staffHeader("ADMIN");
+    const support = await staffHeader("SUPPORT");
+    let view = await call(staffOrder.GET, "GET", `/staff/orders/${orderId}`, { staff: admin, params: { orderId } });
+    const advance = async (body: Record<string, unknown>) => {
+      view = await call(commands.POST, "POST", `/staff/orders/${orderId}/commands`, {
+        staff: admin,
+        params: { orderId },
+        body: { ...body, expectedVersion: view.body.version, reason: "Contract" },
+      });
+    };
+    await advance({ action: "START_PREPARATION" });
+    await advance({ action: "ASSIGN_RIDER", riderReference: "RIDER-C" });
+    await advance({ action: "HAND_OVER", riderReference: "RIDER-C", occurredAt: new Date().toISOString() });
+    await advance({ action: "CONFIRM_DELIVERY", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+
+    const path = `/staff/orders/${orderId}/returns`;
+    const listed = await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
+    const line = (listed.body.lines as Json[])[0]!;
+    const body = {
+      lines: [{ orderLineId: line.orderLineId, quantity: 1 }],
+      reason: "FAULTY", sealed: false, disposition: "WRITE_OFF", collectionFeeRwf: 0, note: "Pump broken on arrival",
+    };
+    await call(orderReturns.POST, "POST", path, { staff: admin, params: { orderId }, status: 200, body: { ...body, dryRun: true } });
+    await call(orderReturns.POST, "POST", path, { staff: admin, params: { orderId }, status: 201, body });
+    await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
+    // Errors keep the contract Error shape: a role without the capability, an unknown field, an unknown order.
+    await call(orderReturns.POST, "POST", path, { staff: support, params: { orderId }, status: 403, body });
+    await call(orderReturns.POST, "POST", path, { staff: admin, params: { orderId }, status: 422, body: { ...body, refundRwf: 1 } });
+    const unknown = randomUUID();
+    await call(orderReturns.GET, "GET", `/staff/orders/${unknown}/returns`, { staff: admin, params: { orderId: unknown }, status: 404 });
     expectConformance();
   });
 

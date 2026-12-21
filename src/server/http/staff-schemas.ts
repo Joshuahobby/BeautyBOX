@@ -194,6 +194,19 @@ export const refundRequestInput = z.strictObject({
   reason,
 });
 
+// CC-53 (part 2): record a customer return (Phase 2 M3a Task 10). `dryRun` computes the refund
+// and writes nothing.
+export const recordReturnInput = z.strictObject({
+  lines: z.array(z.strictObject({ orderLineId: z.uuid(), quantity: safeInt(1) })).min(1).max(100),
+  reason: z.enum(["CHANGE_OF_MIND", "FAULTY", "DAMAGED", "WRONG_ITEM", "EXPIRED"]),
+  sealed: z.boolean(),
+  disposition: z.enum(["RESTOCK", "RETURN_TO_SELLER", "WRITE_OFF"]),
+  collectionFeeRwf: safeInt(0),
+  note: reason,
+  outsideWindowReason: reason.optional(),
+  dryRun: z.boolean().optional(),
+});
+
 export const refundDecisionInput = z.strictObject({
   expectedVersion: version,
   decision: z.enum(["APPROVE", "REJECT"]),

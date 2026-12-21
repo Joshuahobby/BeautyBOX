@@ -10,7 +10,9 @@ import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns"
 import { canReturn, RETURN_WINDOW_HOURS } from "@/modules/returns/policy";
 import { now } from "@/modules/shared/clock";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
+import { NextRequest } from "next/server";
+import { GET as getReturns, POST as postReturn } from "@/app/api/v1/staff/orders/[orderId]/returns/route";
+import { params, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
 import { addToCart, advanceSeconds, drainJobs, key, newCustomer, ownerQuery, pay, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
 
 // Phase 2 M3a Task 8: unit-level returns. A return refunds exactly the returned units (bundle
@@ -594,5 +596,92 @@ describe("acceptReturn: refund headroom used by goodwill (ruling R11)", () => {
     expect(await db().refund.findUniqueOrThrow({ where: { id: view.refundId! } })).toMatchObject({ amountRwf: 2_999n, state: "REQUESTED" });
     expect(await db().returnRecord.count()).toBe(1);
     expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_DEFERRED" } })).toBe(0);
+  });
+});
+
+// ---- Task 10: the staff route (GET the returnable units, POST a return or a dry run) -------------
+
+function routeRequest(method: "GET" | "POST", orderId: string, staff: StaffIdentity, body?: unknown, idempotencyKey = key()) {
+  const origin = process.env.APP_ORIGIN!;
+  const headers: Record<string, string> = { origin, "x-test-staff": `${staff.authUserId}:aal2` };
+  if (method === "POST") {
+    headers["content-type"] = "application/json";
+    headers["idempotency-key"] = idempotencyKey;
+  }
+  return new NextRequest(`${origin}/api/v1/staff/orders/${orderId}/returns`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+
+const routeBody = (lines: { orderLineId: string; quantity: number }[], extra: Record<string, unknown> = {}) => ({
+  lines, reason: "FAULTY", sealed: false, disposition: "WRITE_OFF", collectionFeeRwf: 0, note: "Pump broken on arrival", ...extra,
+});
+
+describe("Staff returns route (Task 10)", () => {
+  it("route refuses SUPPORT", async () => {
+    const { orderId, lines } = await deliveredFirstPartyOrder(2);
+    const support = await staffIdentity("SUPPORT");
+    const post = await postReturn(routeRequest("POST", orderId, support, routeBody([{ orderLineId: lines[0]!.id, quantity: 1 }])), params({ orderId }));
+    expect(post.status).toBe(403);
+    expect(await db().returnRecord.count()).toBe(0);
+    // SUPPORT may read orders, so it may read what is returnable; it cannot record anything.
+    const get = await getReturns(routeRequest("GET", orderId, support), params({ orderId }));
+    expect(get.status).toBe(200);
+  });
+
+  it("route rejects unknown fields", async () => {
+    const { orderId, lines } = await deliveredFirstPartyOrder(2);
+    const res = await postReturn(routeRequest("POST", orderId, ops, routeBody([{ orderLineId: lines[0]!.id, quantity: 1 }], { refundRwf: 1 })), params({ orderId }));
+    expect(res.status).toBe(422);
+    const nested = await postReturn(routeRequest("POST", orderId, ops, routeBody([{ orderLineId: lines[0]!.id, quantity: 1, extra: true } as never])), params({ orderId }));
+    expect(nested.status).toBe(422);
+    expect(await db().returnRecord.count()).toBe(0);
+  });
+
+  it("dryRun writes nothing", async () => {
+    const { orderId, lines } = await deliveredFirstPartyOrder(2);
+    const before = { audit: await db().auditEvent.count(), keys: await db().idempotencyRecord.count(), refunds: await db().refund.count(), movements: await db().inventoryMovement.count() };
+    const res = await postReturn(routeRequest("POST", orderId, ops, routeBody([{ orderLineId: lines[0]!.id, quantity: 1 }], { dryRun: true })), params({ orderId }));
+    expect(res.status).toBe(200);
+    const preview = await res.json();
+    expect(preview).toMatchObject({ id: null, dryRun: true, reason: "FAULTY", refundRwf: expect.any(Number), shortfallRwf: 0 });
+    expect(preview.refundRwf).toBeGreaterThan(0);
+    expect(await db().returnRecord.count()).toBe(0);
+    expect({ audit: await db().auditEvent.count(), keys: await db().idempotencyRecord.count(), refunds: await db().refund.count(), movements: await db().inventoryMovement.count() }).toEqual(before);
+
+    // The recorded return refunds exactly what the preview said.
+    const real = await postReturn(routeRequest("POST", orderId, ops, routeBody([{ orderLineId: lines[0]!.id, quantity: 1 }])), params({ orderId }));
+    expect(real.status).toBe(201);
+    expect(await real.json()).toMatchObject({ dryRun: false, refundRwf: preview.refundRwf, shortfallRwf: preview.shortfallRwf });
+  });
+
+  it("GET lists what can still be returned and the returns already recorded", async () => {
+    const { orderId, lines } = await deliveredFirstPartyOrder(3);
+    const first = await postReturn(routeRequest("POST", orderId, ops, routeBody([{ orderLineId: lines[0]!.id, quantity: 2 }])), params({ orderId }));
+    expect(first.status).toBe(201);
+    const res = await getReturns(routeRequest("GET", orderId, ops), params({ orderId }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ orderId, state: "DELIVERED", withinWindow: true, canRecord: true, lines: [{ orderLineId: lines[0]!.id, quantity: 3, returnedQuantity: 2, returnableQuantity: 1, sellerType: "FIRST_PARTY" }] });
+    expect(body.returns).toHaveLength(1);
+    expect(body.returns[0]).toMatchObject({ reason: "FAULTY", disposition: "WRITE_OFF", lines: [{ orderLineId: lines[0]!.id, quantity: 2 }] });
+    expect(body.deliveredConfirmedAt).toEqual(expect.any(String));
+  });
+
+  it("GET says the window has passed after 7 days", async () => {
+    const { orderId } = await deliveredFirstPartyOrder(1);
+    advanceSeconds(RETURN_WINDOW_HOURS * 3_600 + 60);
+    const body = await (await getReturns(routeRequest("GET", orderId, ops), params({ orderId }))).json();
+    expect(body).toMatchObject({ withinWindow: false, canRecord: false });
+    const admin = await staffIdentity("ADMIN");
+    expect(await (await getReturns(routeRequest("GET", orderId, admin), params({ orderId }))).json()).toMatchObject({ withinWindow: false, canRecord: true });
+  });
+
+  it("a replayed POST returns the first return", async () => {
+    const { orderId, lines } = await deliveredFirstPartyOrder(2);
+    const idem = key();
+    const body = routeBody([{ orderLineId: lines[0]!.id, quantity: 1 }]);
+    const a = await (await postReturn(routeRequest("POST", orderId, ops, body, idem), params({ orderId }))).json();
+    const b = await (await postReturn(routeRequest("POST", orderId, ops, body, idem), params({ orderId }))).json();
+    expect(b.id).toBe(a.id);
+    expect(await db().returnRecord.count()).toBe(1);
   });
 });
