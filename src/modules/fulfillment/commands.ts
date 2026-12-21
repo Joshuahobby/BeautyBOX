@@ -10,7 +10,9 @@ import { applyLotDelta } from "@/modules/inventory/stock";
 import { lockReservationForAttempt, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
-import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { lockOrderAggregate } from "@/modules/shared/locks";
+import { postDeliveryEarnings } from "@/modules/ledger/earnings";
 import { can } from "@/modules/staff/capabilities";
 import { validateRecipient } from "@/modules/checkout/checkout";
 import { resolveOperations } from "@/modules/operations/operations";
@@ -48,15 +50,8 @@ function occurred(iso: string): Date {
   return at;
 }
 
-async function lockOrder(tx: Tx, orderId: string): Promise<Order> {
-  const ref = await tx.order.findUnique({ where: { id: orderId }, select: { checkoutId: true } });
-  if (!ref) throw notFound();
-  // Same lock order as payments (DR-011): checkout -> order -> vendor_orders (-> attempts in cancelOrder).
-  await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
-  await lockVendorOrders(tx, orderId);
-  return tx.order.findUniqueOrThrow({ where: { id: orderId } });
-}
+// Same lock order as payments (DR-011): checkout -> order -> vendor_orders (-> attempts in cancelOrder).
+const lockOrder = lockOrderAggregate;
 
 async function currentAllocations(tx: Tx, order: Order) {
   return tx.allocation.findMany({
@@ -220,11 +215,16 @@ export async function applyOrderCommand(
           throw notAllowed("The goods are back at BeautyBOX after a failed attempt. Assign a rider and record a new handover first.");
         }
         const deliveredAt = occurred(command.occurredAt);
+        // The server clock, never occurredAt: the payout hold runs from this moment.
+        const confirmedAt = now();
         await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "DELIVERED", reason: command.confirmationReference.trim() || null, recordedByStaffId: staff.staffId, occurredAt: deliveredAt } });
-        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: now(), version: { increment: 1 } });
+        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: confirmedAt, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+        await syncFirstPartySlices(tx, order.id);
+        // Third-party slices earn their seller net, held from confirmedAt (locks sellers, DR-011).
+        const earnings = await postDeliveryEarnings(tx, order.id, confirmedAt);
         await queueAlerts(tx, order.id, "DELIVERED");
-        after = { state: "DELIVERED" };
+        after = { state: "DELIVERED", ...(earnings ? { sellerEarnings: earnings } : {}) };
         break;
       }
       case "RECORD_FAILED_ATTEMPT": {
