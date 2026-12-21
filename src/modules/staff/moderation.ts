@@ -352,6 +352,13 @@ export async function decideModeration(
     });
     sellerNotified = null;
     if (claim.kind === "REPLAY") return;
+    // An FDA pause changes the seller too: lock the seller before the product, the order the
+    // vendor product writer takes (seller, then product), so the two cannot deadlock.
+    if (fdaConcern) {
+      const owner = await tx.product.findUnique({ where: { id: productId }, select: { sellerId: true } });
+      if (!owner) throw notFound();
+      await lockSellers(tx, [owner.sellerId]);
+    }
     const locked = await tx.$queryRaw<{ id: string }[]>`
       SELECT p.id FROM commerce.products p JOIN commerce.sellers s ON s.id = p.seller_id
       WHERE p.id = ${productId}::uuid AND s.type = 'THIRD_PARTY' FOR UPDATE OF p`;
@@ -421,6 +428,7 @@ export async function decideModeration(
       reason: note || null, requestId,
     });
     if (fdaConcern) {
+      // Already locked above, before the product; this reads the locked row.
       const [lockedSeller] = await lockSellers(tx, [product.sellerId]);
       if (lockedSeller?.trustedAutoPublish) {
         await tx.seller.update({
