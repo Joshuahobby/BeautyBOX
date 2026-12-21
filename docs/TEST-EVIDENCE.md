@@ -2,7 +2,7 @@
 
 ## Phase 2 Milestone 3a: the financial core — 21 December 2026
 
-Source: `d34fa56` on `t3/phase2-m3a` (Tasks 1 to 10 merged; Task 11 is not in it, see the next entry), from `main` at `1c58166`. The runs below were made on branch `t3/phase2-m3a-task12` at `d34fa56` plus the uncommitted changes of the commit that adds this entry, which are documents only (`AGENTS.md` and the files under `docs/`); `git diff --stat` over `src`, `tests`, `prisma`, `scripts` and `docs/api` was empty, so the code under test is `d34fa56`. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against local PostgreSQL on port 54342 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service. I did not fetch `origin/main` again for this entry; the milestone branch was cut from `main` at `1c58166`.
+Source: `d34fa56` on `t3/phase2-m3a` (Tasks 1 to 10 merged; Task 11 was merged afterwards as `c942536`, see the next entry), from `main` at `1c58166`. The runs below were made on branch `t3/phase2-m3a-task12` at `d34fa56` plus the uncommitted changes of the commit that adds this entry, which are documents only (`AGENTS.md` and the files under `docs/`); `git diff --stat` over `src`, `tests`, `prisma`, `scripts` and `docs/api` was empty, so the code under test is `d34fa56`. All runs were local, on Windows with Node 22.23.1 and Next.js 16.4.6, against local PostgreSQL on port 54342 with synthetic data and simulated providers. Nothing was run against a hosted database, pawaPay or a real e-mail or SMS service. I did not fetch `origin/main` again for this entry; the milestone branch was cut from `main` at `1c58166`.
 
 What M3a changes (DR-170 to DR-181, CC-53): migrations `20261221000000_phase2_m3a_financial_core` and `20261221000100_phase2_m3a_slice_backfill`; exact commission and the `LR1` split; the seller ledger and the payout hold; refund obligations and allocations; shop slice cancellation and stock-hold resolution; unit-level returns; shop payouts with dual control; the two Trusted settings; Staff → Orders → "Record a return".
 
@@ -11,6 +11,8 @@ What M3a changes (DR-170 to DR-181, CC-53): migrations `20261221000000_phase2_m3
 | `node scripts/contract/build-contract.mjs`, then `npm run contract:check` | 0 | Contract 1.2.17 written; `docs/api/API-Contract-v1.2.openapi.json` is byte-identical to the committed file (no diff); the check matches. The generator holds no separate CC-53 text to finalise: both parts of CC-53 are already in its `info.description`. |
 | `npm run verify` (run twice: before the documents were edited, and again on the final documents) | 0 | Both runs: design tokens up to date, contract v1.2 matches, 64 image sources and 192 variants match, typecheck and lint pass, 1,135/1,135 unit tests in 88 files. |
 | `npm run test:integration` (full suite, once, on the final documents) | 0 | 69 files passed, 2 skipped (71); 969 tests passed, 8 skipped (977); 1,161 s |
+
+After the review of this documentation (fix round 1, documents only, 21 December 2026) `npm run verify` and `npm run contract:check` were run again: both exit 0, 1,135/1,135 unit tests in 88 files. The integration suite was not repeated for those document edits.
 
 The output of the integration run still shows the known `pg` "client is already executing a query" deprecation warning. Both skipped files, `pawapay-sandbox.test.ts` and `storage-supabase.test.ts`, skip by design without sandbox or hosted-storage credentials.
 
@@ -21,15 +23,22 @@ The output of the integration run still shows the known `pg` "client is already 
 | 1 (schema) | `phase2-m3a-schema.test.ts`; full integration | 23/23; 62 files passed, 829 tests passed, 8 skipped |
 | 2 (money math, locks) | `phase2-m3a-money-split.test.ts` | 24/24 |
 | 3 (backfill) | `phase2-m3a-backfill.test.ts`; full integration | 11/11; 63 files passed, 842 tests passed, 8 skipped |
-| 4 (obligations) | `phase2-m3a-obligations.test.ts`; full integration | 8/8; 839 passed, 8 skipped |
+| 4 (obligations) | `phase2-m3a-obligations.test.ts` (16 tests after fix round 2); full integration, final run | 16/16; 63 files passed, 2 skipped; 847 passed, 8 skipped (the first run, before the fix rounds, was 8/8 and 839 passed) |
 | 5 (ledger) | ledger tests and full integration | passed (counts in its report) |
 | 6 (Trusted) | `phase2-m3a-trusted.test.ts` | passed after one fix round |
-| 7 (slice cancel) | `phase2-m3a-slice-commands.test.ts` 18 tests; full integration | 961 passed, 8 skipped |
+| 7 (slice cancel) | `phase2-m3a-slice-commands.test.ts` (23 tests after the fix rounds); full integration, final run | 23/23; 69 files passed, 2 skipped; 961 passed, 8 skipped (the first run was 18/18 and 893 passed) |
 | 8 (returns) | `phase2-m3a-returns.test.ts`; full integration | 26 tests in the first run; 908 passed, 8 skipped in the full run after the first fix round (the second round re-ran the focused files only: 64/64) |
 | 9 (payouts) | `phase2-m3a-payouts.test.ts`; full integration | 29 tests; 903 passed, 8 skipped (before a one-line reference fix) |
 | 10 (Record a return) | integration returns tests; `E2E_PORT=3147 npx playwright test tests/e2e/phase2-m3a-returns.spec.ts` | 6 route tests; the one e2e spec passed (360 and 1280 px, no overflow, controls at least 43.5 px high, no axe violations on the details and review steps); full integration 945 passed, 8 skipped |
 
 Each task was reviewed by a separate reviewer before its merge; the merged states were re-run by the controller (for example, the merged Wave B: 875 tests passed, 8 skipped, after a test-only follow-up).
+
+**Controller runs after the merges** (reported by the controller; I did not run them):
+
+| Run | Result |
+| --- | --- |
+| DR-037 compatibility of the live build `1c58166` (`main`, put live on both hosts by PR #107) against the M3a schema, in a separate local worktree: the two migrations `20261221000000` and `20261221000100` copied in uncommitted; `LOCAL_PG_PORT=54350 npm run setup:local` applied both to its development and test databases; `npm run db:generate` with that build's own schema; then `npx vitest run --project integration`. 21 December 2026. | **Passed.** Exit 0; 61 files passed, 2 skipped; 806 tests passed, 8 skipped (the skips are tests gated on sandbox or hosted-storage credentials). |
+| Task 11 after its merge, on `c942536` (`t3/phase2-m3a`): `npm run typecheck`, then `npx vitest run --project integration` on `phase2-m3a-races.test.ts`, `phase2-m3a-indexes.test.ts`, `phase2-m3a-payouts.test.ts` and `phase2-m3a-returns.test.ts` | Typecheck passed; 4 files passed, 83 tests passed. The full integration suite was not re-run on `c942536`. |
 
 **M3a behaviour covered by these suites (spec §9.3):**
 
@@ -45,7 +54,7 @@ Each task was reviewed by a separate reviewer before its merge; the merged state
 
 - **Hosted dark runs.** None: the isolated staging split is not verified, and the founder's decision of 17 December 2026 (DR-175) allows M3a dark runs only after it. No part of M3a was run against a hosted database.
 - **The hosted migrations and their pre- and post-apply checks.** An operator step that needs the founder's authorization ([runbook](DEPLOYMENT.md#phase-2-milestone-3a-the-financial-core-21-december-2026)). Neither migration has been applied anywhere except local test databases.
-- **DR-037 compatibility of the live M2c build** (`d597df6`) against the M3a schema. The integration, checkout and shopper app checks of that build against a database with both migrations were not run. Do it before the hosted apply.
+- **DR-037 compatibility of the live build:** it was not run by this task; the controller ran it on 21 December 2026 and it passed (see "Controller runs" above).
 - **Staging `EXPLAIN`.** The query plans below were taken on a local database with 10,000 rows per new table. They were not taken on the isolated staging database, which does not exist yet, nor on hosted data.
 - **Physical devices.** No physical Android phone or iPhone was used. The Record a return dialog was checked only in desktop Chromium at 360 and 1280 px, without network throttling; the Trusted settings and moderation pages were not checked in a browser at 320 to 1440 px; VoiceOver and TalkBack were not used (P2-G3).
 - **The full Playwright suite.** Only `phase2-m3a-returns.spec.ts` was run, by Task 10. This task was told not to run Playwright. `npm run build` and `npm run audit:optional` were not run for this entry.
@@ -55,7 +64,7 @@ Each task was reviewed by a separate reviewer before its merge; the merged state
 
 ## Phase 2 Milestone 3a exit-gate races and index plans (Task 11) — 21 December 2026
 
-**This evidence comes from the Task 11 branch before its merge.** Branch `t3/phase2-m3a-task11`, final commit `7b0cde3` (it keeps `f4b9d39` and `9048f66`), from base `2fc5de5` (Tasks 1 to 9; the milestone branch has since moved to `d34fa56` with Task 10, which touches none of the files this branch changes, and the two merge cleanly according to the task report). **These runs were not repeated on the merged tree: the controller re-runs the two new files after merging them, and this entry does not claim that re-run happened.** The figures below are from the Task 11 report, including its polish round; I did not run these files myself. All runs were local, Node 22.23.1, PostgreSQL 16.16 on port 54341, synthetic data, the simulated payment provider.
+**This evidence comes from the Task 11 branch before its merge.** Branch `t3/phase2-m3a-task11`, final commit `7b0cde3` (it keeps `f4b9d39` and `9048f66`), from base `2fc5de5` (Tasks 1 to 9; the milestone branch has since moved to `d34fa56` with Task 10, which touches none of the files this branch changes, and the two merge cleanly according to the task report). **The figures in this entry are from the task branch, before its merge.** After the merge (`c942536` on `t3/phase2-m3a`) the controller ran `npm run typecheck` (pass) and the races, indexes, payouts and returns files: 4 files passed, 83 tests passed. That re-run is the controller's; I did not run it, and it did not include the full integration suite. The figures below are from the Task 11 report, including its polish round; I did not run these files myself. All runs were local, Node 22.23.1, PostgreSQL 16.16 on port 54341, synthetic data, the simulated payment provider.
 
 Commits: `f4b9d39` (the outstanding-payout lookup reads through the one-outstanding-per-seller index: `payouts.ts`, its test and `vendor-helpers.ts`), `9048f66` (`phase2-m3a-races.test.ts` and `phase2-m3a-indexes.test.ts`) and `7b0cde3` (the polish round, test files only: the payout-listing plan now runs over PAID rows and must read in index order with no sort; every race asserts that no statement timeout or other stray error occurred; `captureSql` returns the error so the outstanding-lookup captures also assert `PAYOUT_OUTSTANDING`; the lock-order tally is split by round kind). No product code changed in the polish round.
 
@@ -98,7 +107,7 @@ Also: a delivery confirmed through the real staff route with a staff-entered tim
 
 The payout listing does not exist in M3a (the Finance queue is M3b); its plan is for the shape it will have. An earlier version of this test listed about 2,500 PROCESSING payouts; that count was wrong (only about 33 payouts are PROCESSING), and the test now lists the PAID rows.
 
-**Not run, and why:** the full integration suite and the unit tests after the polish round (it changed four test files only and no product code; the three affected files were run, 46/46, and typecheck and lint were run); the eight skipped integration tests (no sandbox or hosted-storage credentials); Playwright (no UI changed); `npm run contract:check` (no API changed); anything against a hosted database or a real provider (never); the merged tree (the controller's re-run, see above). **Known limit found by the task:** several lock-taking paths do not set their own lock and statement timeouts; controller ruling R18 gives `CONFIRM_DELIVERY` them in the final fix wave of M3a (DR-181), and the race suite showed no need for the others. **Limits of the fixtures:** the lock-order race funds the shop's matured balance with a manual adjustment, because each seeded order creates a new shop; the double-withdraw and backdated-delivery tests use real delivered earnings. A few synthetic rows (a second pending attempt, the stock-hold flag, the adjustment) are written directly through the runtime role, with all triggers on.
+**Not run, and why:** the full integration suite and the unit tests after the polish round (it changed four test files only and no product code; the three affected files were run, 46/46, and typecheck and lint were run); the eight skipped integration tests (no sandbox or hosted-storage credentials); Playwright (no UI changed); `npm run contract:check` (no API changed); anything against a hosted database or a real provider (never); the full integration suite on the merged tree (the controller's re-run covered typecheck and four files). **Known limit found by the task:** several lock-taking paths do not set their own lock and statement timeouts; controller ruling R18 gives `CONFIRM_DELIVERY` them in the final fix wave of M3a (DR-181), and the race suite showed no need for the others. **Limits of the fixtures:** the lock-order race funds the shop's matured balance with a manual adjustment, because each seeded order creates a new shop; the double-withdraw and backdated-delivery tests use real delivered earnings. A few synthetic rows (a second pending attempt, the stock-hold flag, the adjustment) are written directly through the runtime role, with all triggers on.
 
 ## Phase 2 Milestone 2c deployed — 19 December 2026
 

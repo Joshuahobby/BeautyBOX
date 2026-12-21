@@ -313,14 +313,14 @@ M3a adds two migrations (DR-170 to DR-181, contract CC-53): `20261221000000_phas
 
 What the two migrations change:
 
-- **`20261221000000_phase2_m3a_financial_core`.** It adds nullable columns on `commerce.vendor_orders` (`commission_bps`, `commission_rwf`, `vendor_net_rwf`, `commission_rule`, `leg_delivery_rwf`, `delivered_confirmed_at`, `payout_hold_hours_snapshot`, `cancelled_at`, `cancellation_reason`) and the `BEFORE INSERT` trigger `vendor_orders_fill_commission`, which fills the commission columns when a build leaves them empty (the M2c build does; DR-037). It fills the commission columns of every existing slice (all BeautyBOX's own: 0 bps, net equal to the subtotal) and stops if an existing slice belongs to a third-party seller. It adds `orders.effective_delivery_rwf` (with a fill trigger and a backfill), `sellers.fast_payout_enabled` (default `false`) and `sellers.negative_balance_since`, and two job types (`ORDER_CHOICE_DEADLINE`, `VENDOR_PAYOUT_BATCH`). It adds six tables with immutability and tenant triggers and runtime grants (DR-009): `refund_obligations`, `refund_allocations`, `return_records`, `return_lines`, `vendor_ledger_entries` and `vendor_payouts`. It also adds the partial unique index `refund_cases_one_open_per_receipt` (one OPEN case per receipt). The migration locks `commerce.refund_cases` (`SHARE ROW EXCLUSIVE`) before building that index and stops if a receipt already has two OPEN cases. `commerce.enforce_refund_budget()` is not changed (DR-043).
+- **`20261221000000_phase2_m3a_financial_core`.** It adds nullable columns on `commerce.vendor_orders` (`commission_bps`, `commission_rwf`, `vendor_net_rwf`, `commission_rule`, `leg_delivery_rwf`, `delivered_confirmed_at`, `payout_hold_hours_snapshot`, `cancelled_at`, `cancellation_reason`) and the `BEFORE INSERT` trigger `vendor_orders_fill_commission`, which fills the commission columns when a build leaves them empty (the M2c build does; DR-037). It fills the commission columns of every existing slice (all BeautyBOX's own: 0 bps, net equal to the subtotal) and stops if an existing slice belongs to a third-party seller. It adds `orders.effective_delivery_rwf` (with a fill trigger and a backfill), `sellers.fast_payout_enabled` (default `false`) and `sellers.negative_balance_since`, and two job types (`ORDER_CHOICE_DEADLINE`, `VENDOR_PAYOUT_BATCH`). It adds six tables with immutability and tenant triggers and runtime grants (DR-009): `refund_obligations`, `refund_allocations`, `return_records`, `return_lines`, `vendor_ledger_entries` and `vendor_payouts`. It adds two values to the `RefundCaseSource` enum, `PARTIAL_CANCEL` and `RETURN` (`ADD VALUE IF NOT EXISTS`; a build that does not know them never writes them). It also adds the partial unique index `refund_cases_one_open_per_receipt` (one OPEN case per receipt). The migration locks `commerce.refund_cases` (`SHARE ROW EXCLUSIVE`) before building that index and stops if a receipt already has two OPEN cases. `commerce.enforce_refund_budget()` is not changed (DR-043).
 - **`20261221000100_phase2_m3a_slice_backfill`.** It inserts one slice per seller for every past order revision that has lines and no slices, and stops if such a revision has a line of a third-party product. It then adds the deferred constraint trigger `order_lines_have_slice`: at commit, an order line whose seller has no slice for that revision is refused (error 23514) (DR-180). The live checkout writes lines and slices in one transaction, so it is not refused.
 
 Each migration runs in one transaction under `hosted:migrate`. Neither uses `CONCURRENTLY`. Apply them from a checkout of the M3a branch, updated from `main`: the command stops if the database has a migration this checkout lacks, and applies every pending one.
 
 Before the hosted apply:
 
-1. **Check DR-037 compatibility.** Run the live build's integration, checkout and shopper app checks locally against a database with both M3a migrations applied. Read the live build from `X-Beautybox-Revision`. At the time of writing it is `d597df6` (M2c, or a later docs-only merge). **This check has not been run yet** (see [the M3a evidence](TEST-EVIDENCE.md#phase-2-milestone-3a-the-financial-core--21-december-2026)); do it before the apply, and expect only test fixtures that write what the live build never writes to fail.
+1. **DR-037 compatibility: passed on 21 December 2026.** The live build is `main` at `1c58166` (PR #107 put it live on both hosts). The controller ran this check in a separate local worktree: the two M3a migrations, `20261221000000` and `20261221000100`, were copied in uncommitted; `LOCAL_PG_PORT=54350 npm run setup:local` applied both to its development and test databases; `npm run db:generate` ran with that build's own schema; then `npx vitest run --project integration` gave **61 files passed, 2 skipped; 806 tests passed, 8 skipped** (the skips are tests gated on sandbox or hosted-storage credentials); exit 0 ([evidence](TEST-EVIDENCE.md#phase-2-milestone-3a-the-financial-core--21-december-2026)). Read the live build from `X-Beautybox-Revision` again before the apply. If it is no longer `1c58166` and the code differs, repeat the check for that revision.
 2. Run these read-only checks on the hosted database. **Each must return 0.** A non-zero count means a migration would stop: report it, and do not edit rows by hand.
 
    ```sql
@@ -356,6 +356,7 @@ The first migration takes brief `ACCESS EXCLUSIVE` locks on `orders`, `vendor_or
 After the apply, before merging, run these read-only checks on the same database:
 
 ```sql
+BEGIN READ ONLY;
 SELECT count(*) FROM commerce.vendor_orders WHERE commission_bps IS NULL OR commission_rwf IS NULL
    OR vendor_net_rwf IS NULL OR commission_rule IS NULL;               -- must be 0 (commission filled on every slice)
 SELECT count(*) FROM commerce.vendor_ledger_entries;                   -- must be 0
@@ -364,11 +365,13 @@ SELECT count(*) FROM commerce.refund_obligations;                      -- must b
 SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN
   ('vendor_orders_fill_commission', 'orders_fill_effective_delivery', 'order_lines_have_slice'); -- must be 3
 SELECT count(*) FROM commerce.orders WHERE effective_delivery_rwf IS NULL;  -- must be 0
+ROLLBACK;
 ```
 
 The unsliced-revision count must also be 0. Read it from the ops summary (`unslicedOrderRevisions` is 0 and there is no `UNSLICED_ORDER_REVISIONS` alert), or run this read-only query, which is the rule `countUnslicedRevisions` applies:
 
 ```sql
+BEGIN READ ONLY;
 SELECT count(*) FROM (SELECT DISTINCT ol.order_id, ol.snapshot_revision
   FROM commerce.order_lines ol
   JOIN commerce.variants v ON v.id = ol.variant_id
@@ -376,6 +379,7 @@ SELECT count(*) FROM (SELECT DISTINCT ol.order_id, ol.snapshot_revision
  WHERE NOT EXISTS (SELECT 1 FROM commerce.vendor_orders vo
                     WHERE vo.order_id = ol.order_id AND vo.snapshot_revision = ol.snapshot_revision
                       AND vo.seller_id = p.seller_id)) t;               -- must be 0
+ROLLBACK;
 ```
 
 Repeat the pre-apply checks (each still 0), then the read-only plan: 25 applied, 0 pending. After the deploy, confirm `X-Beautybox-Revision` on both shop hosts.
@@ -384,7 +388,7 @@ Repeat the pre-apply checks (each still 0), then the read-only plan: 25 applied,
 
 **Finance procedure note.** A refund for a cancelled shop's items or a return, flagged for review after a failed status check was followed by a provider success (DR-043), still counts against its obligation while it is under review, so a second refund for the same items is refused. The only effect is that a return's refund can disappear from the return view until Finance resolves the flagged refund. The steps are in [RUNBOOKS.md, Refunds, step 9](RUNBOOKS.md#refunds).
 
-**Phase 1 delivered orders cannot take a return.** An order delivered before this build has `fulfillments.delivered_confirmed_at` empty, so "Record a return" refuses it ("This order's delivery has not been confirmed, so nothing can be returned yet."), even for an ADMIN. Data is synthetic until gate G2 (see AGENTS.md), so this has no effect now. Decide how real past orders are handled before any real order needs a return.
+**Orders delivered before the M0 build of 15 December 2026 and returns (controller ruling R19).** Such an order has no `fulfillments.delivered_confirmed_at`. From the final fix wave of M3a, "Record a return" and the returns engine use `fulfillments.delivered_at` when `delivered_confirmed_at` is empty, so real shoppers keep the 7-day policy of DR-172. When both are empty, the order cannot be returned ("This order's delivery has not been confirmed, so nothing can be returned yet."), even for an ADMIN. Until the final fix wave merges, the code refuses every order that has no `delivered_confirmed_at`, including these: do not merge M3a without that wave if staff need to record a return on an order delivered before 15 December 2026.
 
 **Rollback to the M2c build.** Leave the schema in place; do not roll back to a build older than M2a.
 
