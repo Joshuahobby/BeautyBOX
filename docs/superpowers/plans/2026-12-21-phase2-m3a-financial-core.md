@@ -79,6 +79,7 @@ Engineering decisions: DR-176 to DR-181 (below). The next decision after this pl
   - `earning:{vendorOrderId}`
   - `clawback:{returnRecordId}:{vendorOrderId}`
   - `return-fee:{returnRecordId}:{vendorOrderId}`
+  - `return-delivery:{returnRecordId}:{vendorOrderId}`
   - `payout-debit:{payoutId}`
   - `payout-reversal:{payoutId}`
   - `adjustment:{auditEventId}`
@@ -146,7 +147,7 @@ Engineering decisions: DR-176 to DR-181 (below). The next decision after this pl
     - `RefundObligationSource { PARTIAL_CANCEL FULL_CANCEL RETURN OVERPAYMENT MISMATCH GOODWILL SHORTFALL_PLATFORM }`
     - `ReturnReason { CHANGE_OF_MIND FAULTY DAMAGED WRONG_ITEM EXPIRED }`
     - `ReturnDisposition { RESTOCK RETURN_TO_SELLER WRITE_OFF }`
-    - `LedgerEntryType { EARNING RETURN_CLAWBACK RETURN_COLLECTION_FEE PAYOUT_DEBIT PAYOUT_REVERSAL MANUAL_ADJUSTMENT }`
+    - `LedgerEntryType { EARNING RETURN_CLAWBACK RETURN_COLLECTION_FEE RETURN_DELIVERY_REFUND PAYOUT_DEBIT PAYOUT_REVERSAL MANUAL_ADJUSTMENT }`
     - `PayoutState { DRAFT PROCESSING PAID NEEDS_REVIEW FAILED CANCELLED }`
     - `PayoutAdapter { MANUAL_FINANCE PAWAPAY_PAYOUT }`
     - `RefundCaseSource` gains `PARTIAL_CANCEL` and `RETURN`.
@@ -168,7 +169,7 @@ Engineering decisions: DR-176 to DR-181 (below). The next decision after this pl
     - unique `(refund_id, obligation_id)`; index `(obligation_id, refund_id)`;
     - trigger `refund_allocations_settle_once`: allows only `verified_amount_rwf` from NULL to a value in `0..intended`, or `released_at` from NULL to a timestamp; everything else is refused.
   - **`ReturnRecord` → `commerce.return_records`:**
-    - columns `id`, `orderId`, `receiptId`, `reason`, `sealedAttested Boolean`, `disposition`, `collectionFeeRwf BigInt`, `refundRwf BigInt`, `outsideWindowReason String?`, `recordedByStaffId`, `idempotencyKey`, `createdAt`;
+    - columns `id`, `orderId`, `receiptId`, `reason`, `sealedAttested Boolean`, `disposition`, `collectionFeeRwf BigInt`, `deliveryRefundRwf BigInt @default(0)`, `refundRwf BigInt`, `outsideWindowReason String?`, `recordedByStaffId`, `idempotencyKey`, `createdAt`;
     - `forbid_mutation`.
   - **`ReturnLine` → `commerce.return_lines`:**
     - columns `id`, `returnRecordId`, `orderLineId`, `vendorOrderId`, `quantity Int`, `firstUnit Int`, `lastUnit Int`, `netRwf BigInt`, `commissionRwf BigInt`;
@@ -418,7 +419,8 @@ Before you write UI, run `ui-consistency:adjusting` on each page.
     - **Money.**
       - Each line's units are taken with `takeUnits`.
       - `netRwf` is the sum of `unitAmounts(lineTotalRwf)`. The unit commission is the sum of `unitAmounts(lineCommission)`, where `lineCommission` comes from `lineCommissions(slice.commissionRwf, slice lines)`.
-      - The refund is the sum of net, minus `collectionFeeRwf` when the reason is `CHANGE_OF_MIND` (floored at 0).
+      - The refund is the sum of net, minus `collectionFeeRwf` when the reason is `CHANGE_OF_MIND` (floored at 0), plus `deliveryRefundRwf`.
+      - `deliveryRefundRwf` is the order's `effectiveDeliveryRwf` on the first return of the order whose reason is not `CHANGE_OF_MIND`, and 0 otherwise. The delivery fee is refunded at most once per order.
     - **Records.**
       - It writes the `ReturnRecord` and the `ReturnLine`s.
       - It opens or reuses the case (`RETURN`) and adds a `RETURN` obligation (dedupe key `return:{returnRecordId}`).
@@ -426,10 +428,14 @@ Before you write UI, run `ui-consistency:adjusting` on each page.
     - **Seller ledger.** For each THIRD_PARTY slice:
       - `RETURN_CLAWBACK` of minus the sum of (net − commission), capped so the cumulative clawbacks stay ≤ `vendorNetRwf`;
       - when the reason is not `CHANGE_OF_MIND`, `RETURN_COLLECTION_FEE` of minus the fee, split across that return's slices by net;
+      - when `deliveryRefundRwf > 0`, `RETURN_DELIVERY_REFUND` of minus the delivery refund, split across that return's THIRD_PARTY slices by net (largest remainder); the FIRST_PARTY share is BeautyBOX's and gets no ledger entry;
       - both with `availableAt = now`.
     - **Stock.** `RESTOCK` writes `RETURN_ACCEPTED +quantity` into the lots of the line's original allocations (lowest lot id first). `RETURN_TO_SELLER` and `WRITE_OFF` change no stock.
     - **Audit.** `RETURN_ACCEPTED`.
-  - **Rulings (record in DR-178):** a partial bundle return refunds the returned units' net amount, pro rata, with no forfeiture of the kept items' bundle saving. The original delivery fee is not refunded on a return.
+  - **Founder decisions of 21 December 2026 (record in DR-174 and DR-178):**
+    - The collection fee defaults to the order's delivery fee; staff may lower it to 0.
+    - A partial bundle return refunds the returned units' net amount, pro rata; the kept items keep their bundle price.
+    - The delivery fee is refunded once per order when the item was faulty, damaged, wrong or expired, never for a change of mind. A shop pays it for its own products; BeautyBOX pays it for its own.
 
 - [ ] **Step 1: Write the failing tests:**
   - `three returns of one unit refund the line exactly` (Review Focus 3): unit price 1 000, quantity 3, bundle saving 1 → line total 2 999.
@@ -438,6 +444,8 @@ Before you write UI, run `ui-consistency:adjusting` on each page.
   - `outside 7 days refused`; `ADMIN override with reason accepted and audited`.
   - `restock writes one RETURN_ACCEPTED into the original lot`; `third-party return never changes stock`.
   - `more than delivered refused`; `idempotent replay`.
+  - `no delivery refund on change of mind`.
+  - `faulty return refunds the delivery fee once per order`: a second faulty return on the same order refunds no delivery; a third-party shop's ledger gets `RETURN_DELIVERY_REFUND`.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run the tests.** Expected: PASS.
@@ -500,10 +508,10 @@ Run `ui-consistency:finding-patterns` on the order detail page first; the refere
     - a unit stepper per line;
     - a reason radio group;
     - a "The item is unopened and sealed" checkbox, required for a change of mind;
-    - a collection fee field, prefilled with the order's delivery fee (engineering default, founder question 1);
-    - the refund preview, computed by the server with `dryRun: true` on the same POST, which writes nothing;
+    - a collection fee field, prefilled with the order's delivery fee (founder decision, 21 December 2026);
+    - the refund preview, with a "Delivery fee refunded" line when it applies, computed by the server with `dryRun: true` on the same POST, which writes nothing;
     - a confirm step.
-  - **Copy (new, for founder approval):** "Record a return", "Change of mind (unopened and sealed)", "Faulty", "Damaged", "Wrong item", "Expired", "Collection fee", "Refund to the customer", "Put back on the shelf", "Write off".
+  - **Copy (new, for founder approval):** "Record a return", "Change of mind (unopened and sealed)", "Faulty", "Damaged", "Wrong item", "Expired", "Collection fee", "Refund to the customer", "Delivery fee refunded", "Put back on the shelf", "Write off".
 
 - [ ] **Step 1: Write the failing tests:**
   - Integration, in the Task 8 file: `route refuses SUPPORT`, `route rejects unknown fields`, `dryRun writes nothing`.
@@ -537,7 +545,7 @@ Run `ui-consistency:finding-patterns` on the order detail page first; the refere
   - Engineering decisions:
     - DR-176: commission snapshot, the `LR1` split, and the ledger and hold rules, including fast-payout removal.
     - DR-177: refund obligations and allocations, obligation-aware closing, residual and shortfall, DR-043 kept.
-    - DR-178: the returns engine, unit order, pro-rata bundles, delivery fee not refunded, dispositions.
+    - DR-178: the returns engine, unit order, pro-rata bundles, the delivery-fee refund once per order for faults (never for a change of mind), dispositions.
     - DR-179: payouts, dual control, `MANUAL_FINANCE` and forward job types.
     - DR-180: the slice backfill and the deferred line-slice check.
     - DR-181: lock helpers and timeouts; existing lock inversions are left unchanged unless the race suite shows a deadlock.
@@ -581,8 +589,10 @@ Run `ui-consistency:finding-patterns` on the order detail page first; the refere
 - **Reviews.** Each task gets the SDD task review: spec and quality, with a mid-tier reviewer; Opus for Tasks 4, 5, 7, 8 and 9. The final whole-branch review uses Opus, and a second independent reviewer from a different model family (Antigravity) reads `src/modules/{ledger,payouts,returns,refunds}` and `slice-commands.ts` with no sight of the first review. Then one fix wave and a scoped re-review.
 - **Founder checkpoints:** plan approval; the copy for Tasks 6 and 10 (one batch, before Wave E); push and draft PR; the hosted migration; the merge. Nothing else waits for the founder.
 
-## Open founder questions (defaults used until answered)
+## Founder answers to the plan questions (21 December 2026)
 
-1. **Return collection fee.** The default is the order's delivery fee (what the shopper paid to receive it), editable by staff from 0 up to that fee. Is that right, or should it be a fixed amount set in Staff → Settings?
-2. **Partial bundle returns.** The default is pro rata, with no loss of the bundle saving on the kept items. The other option is that returning part of a bundle removes the bundle saving.
-3. **Delivery fee on a faulty-item return.** The default: the original delivery fee is not refunded, even for faulty items. Should it be refunded when the item was faulty, damaged, wrong or expired?
+1. **Return collection fee.** The default is the order's delivery fee; staff may lower it to 0.
+2. **Partial bundle returns.** Pro rata; the kept items keep their bundle price.
+3. **Delivery fee on a return.** Refunded once per order when the item was faulty, damaged, wrong or expired, never for a change of mind. A shop pays it for its own products; BeautyBOX pays it for its own.
+
+The founder approved this plan on 21 December 2026 and asked to start.
