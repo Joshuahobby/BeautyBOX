@@ -445,7 +445,17 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                       <td>{formatKigaliDateTime(r.createdAt)}</td>
                       <td>{humanize(r.reason)}</td>
                       <td className={styles.num}>{r.lines.reduce((n, l) => n + l.quantity, 0)}</td>
-                      <td className={styles.num}>{formatRwf(r.refundRwf)}</td>
+                      <td className={styles.num}>
+                        {formatRwf(r.refundRwf)}
+                        {r.shortfallRwf > 0 ? (
+                          <>
+                            <br />
+                            <span className="label-text muted">Through pawaPay {formatRwf(r.refundRwf - r.shortfallRwf)}</span>
+                            <br />
+                            <span className="label-text muted">Paid by BeautyBOX directly {formatRwf(r.shortfallRwf)}</span>
+                          </>
+                        ) : null}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

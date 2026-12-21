@@ -3097,7 +3097,7 @@ Object.assign(schemas, {
   RecordedReturn: {
     type: "object",
     additionalProperties: false,
-    required: ["id", "createdAt", "reason", "disposition", "sealed", "netRwf", "collectionFeeRwf", "deliveryRefundRwf", "refundRwf", "outsideWindowReason", "lines"],
+    required: ["id", "createdAt", "reason", "disposition", "sealed", "netRwf", "collectionFeeRwf", "deliveryRefundRwf", "refundRwf", "shortfallRwf", "outsideWindowReason", "lines"],
     properties: {
       id: { type: "string", format: "uuid" },
       createdAt: { type: "string", format: "date-time" },
@@ -3108,6 +3108,7 @@ Object.assign(schemas, {
       collectionFeeRwf: returnRwf,
       deliveryRefundRwf: returnRwf,
       refundRwf: returnRwf,
+      shortfallRwf: { ...returnRwf, description: "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay. The pawaPay refund is refundRwf minus shortfallRwf." },
       outsideWindowReason: { type: ["string", "null"] },
       lines: {
         type: "array",

@@ -37,6 +37,8 @@ export type RecordedReturnView = {
   collectionFeeRwf: number;
   deliveryRefundRwf: number;
   refundRwf: number;
+  /** The part of refundRwf that BeautyBOX pays directly, outside pawaPay: the receipt could not pay it. */
+  shortfallRwf: number;
   outsideWindowReason: string | null;
   lines: { orderLineId: string; quantity: number }[];
 };
@@ -74,6 +76,11 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
     },
   });
   if (!order) throw notFound();
+  const shortfalls = await db().refundObligation.findMany({
+    where: { dedupeKey: { in: order.returnRecords.map((r) => `return:${r.id}:shortfall`) } },
+    select: { dedupeKey: true, amountRwf: true },
+  });
+  const shortfallOf = new Map(shortfalls.map((o) => [o.dedupeKey, o.amountRwf]));
 
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
   const slices = order.vendorOrders.filter((s) => s.snapshotRevision === order.snapshotRevision && s.supersededAt === null);
@@ -123,6 +130,7 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
       collectionFeeRwf: toRwf(r.collectionFeeRwf),
       deliveryRefundRwf: toRwf(r.deliveryRefundRwf),
       refundRwf: toRwf(r.refundRwf),
+      shortfallRwf: toRwf(shortfallOf.get(`return:${r.id}:shortfall`) ?? 0n),
       outsideWindowReason: r.outsideWindowReason,
       lines: r.lines.map((l) => ({ orderLineId: l.orderLineId, quantity: l.quantity })),
     })),

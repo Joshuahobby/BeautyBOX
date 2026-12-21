@@ -120,7 +120,9 @@ test("record a change-of-mind return at 360px and 1280px", async ({ page, browse
   await expectNoHorizontalScroll(ops);
   const wide = await fillAndReview(ops, dialog, deliveryRwf);
   await expect(dialog.getByText("Refund preview")).toBeVisible();
-  await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(wide.refundRwf - wide.shortfallRwf));
+  await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(wide.refundRwf));
+  // Nothing was paid directly here, so the total is not split.
+  await expect(dialog.getByText("Through pawaPay")).toHaveCount(0);
   await expect(dialog.getByText("Paid by BeautyBOX directly")).toHaveCount(0);
   expect(await axeViolations(ops)).toEqual([]);
   expect((await sql(`SELECT count(*)::int AS n FROM commerce.return_records`)).rows[0].n).toBe(0);
@@ -135,9 +137,20 @@ test("record a change-of-mind return at 360px and 1280px", async ({ page, browse
   await expect(dialog).toBeVisible();
   await expectDialogFits(dialog);
   await expectNoHorizontalScroll(ops);
+  // The details step, with the stepper at its lower limit: the button stays focusable and says so.
+  const oneFewer = dialog.getByRole("button", { name: /^One fewer Brow Pencil/ });
+  await expect(oneFewer).toHaveAttribute("aria-disabled", "true");
+  // Playwright counts aria-disabled as disabled, so read the native property: the button must stay focusable.
+  expect(await oneFewer.evaluate((el: HTMLButtonElement) => el.disabled)).toBe(false);
+  expect(await axeViolations(ops)).toEqual([]);
+  // Reviewing with nothing chosen names the problem and moves focus to the first "One more" button.
+  await dialog.getByRole("button", { name: "Review refund" }).click();
+  await expect(dialog.getByText("Choose at least one item to return.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^One more Brow Pencil/ })).toBeFocused();
+  expect(await axeViolations(ops)).toEqual([]);
   const narrow = await fillAndReview(ops, dialog, deliveryRwf);
   expect(narrow.refundRwf).toBe(wide.refundRwf);
-  await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(narrow.refundRwf - narrow.shortfallRwf));
+  await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(narrow.refundRwf));
   await expectDialogFits(dialog);
   expect(await axeViolations(ops)).toEqual([]);
 
@@ -149,6 +162,9 @@ test("record a change-of-mind return at 360px and 1280px", async ({ page, browse
   expect(result.refundRwf).toBe(narrow.refundRwf);
   await expect(dialog.getByText("Return recorded", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(result.refundRwf));
+  // The result step at 360px.
+  await expectDialogFits(dialog);
+  expect(await axeViolations(ops)).toEqual([]);
   await dialog.getByRole("button", { name: "Close" }).filter({ visible: true }).first().click();
   await expect(dialog).toHaveCount(0);
   await expect(ops.getByRole("region", { name: "Recorded returns" })).toContainText(rwf(result.refundRwf));

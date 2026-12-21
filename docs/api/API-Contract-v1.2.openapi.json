@@ -18206,6 +18206,7 @@
           "collectionFeeRwf",
           "deliveryRefundRwf",
           "refundRwf",
+          "shortfallRwf",
           "outsideWindowReason",
           "lines"
         ],
@@ -18258,6 +18259,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "shortfallRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The part of refundRwf that BeautyBOX pays the customer directly, outside pawaPay. The pawaPay refund is refundRwf minus shortfallRwf."
           },
           "outsideWindowReason": {
             "type": [

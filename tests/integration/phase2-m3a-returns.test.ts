@@ -662,8 +662,22 @@ describe("Staff returns route (Task 10)", () => {
     const body = await res.json();
     expect(body).toMatchObject({ orderId, state: "DELIVERED", withinWindow: true, canRecord: true, lines: [{ orderLineId: lines[0]!.id, quantity: 3, returnedQuantity: 2, returnableQuantity: 1, sellerType: "FIRST_PARTY" }] });
     expect(body.returns).toHaveLength(1);
-    expect(body.returns[0]).toMatchObject({ reason: "FAULTY", disposition: "WRITE_OFF", lines: [{ orderLineId: lines[0]!.id, quantity: 2 }] });
+    expect(body.returns[0]).toMatchObject({ reason: "FAULTY", disposition: "WRITE_OFF", shortfallRwf: 0, lines: [{ orderLineId: lines[0]!.id, quantity: 2 }] });
     expect(body.deliveredConfirmedAt).toEqual(expect.any(String));
+  });
+
+  it("GET shows the part BeautyBOX paid directly when goodwill used the headroom", async () => {
+    const mixed = await deliveredMixedOrder();
+    const goodwill = await approvedGoodwill(mixed.orderId, mixed.receiptId, 2_000);
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+    const toShop = await postReturn(routeRequest("POST", mixed.orderId, ops, routeBody([{ orderLineId: mixed.shopLineId, quantity: 1 }], { disposition: "RETURN_TO_SELLER" })), params({ orderId: mixed.orderId }));
+    expect(toShop.status).toBe(201);
+    const shelf = await postReturn(routeRequest("POST", mixed.orderId, ops, routeBody([{ orderLineId: mixed.firstPartyLineId, quantity: 1 }], { disposition: "RESTOCK" })), params({ orderId: mixed.orderId }));
+    expect(shelf.status).toBe(201);
+    expect(await shelf.json()).toMatchObject({ refundRwf: 15_000, shortfallRwf: 2_000 });
+    const body = await (await getReturns(routeRequest("GET", mixed.orderId, ops), params({ orderId: mixed.orderId }))).json();
+    expect(body.returns).toHaveLength(2);
+    expect(body.returns.map((r: { refundRwf: number; shortfallRwf: number }) => [r.refundRwf, r.shortfallRwf])).toEqual([[8_000, 0], [15_000, 2_000]]);
   });
 
   it("GET says the window has passed after 7 days", async () => {

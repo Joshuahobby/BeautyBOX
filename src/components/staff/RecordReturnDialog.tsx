@@ -85,7 +85,6 @@ type Step = "details" | "review" | "done";
 
 /** The refund as the shopper and Finance will see it: what pawaPay pays, and what BeautyBOX pays directly. */
 function RefundSummary({ result }: { result: ReturnResult }) {
-  const customer = result.refundRwf - result.shortfallRwf;
   return (
     <dl className={local.summary}>
       <dt>Items returned</dt>
@@ -103,11 +102,13 @@ function RefundSummary({ result }: { result: ReturnResult }) {
         </>
       ) : null}
       <dt className={local.summaryTotal}>Refund to the customer</dt>
-      <dd className={local.summaryTotal}>{formatRwf(customer)}</dd>
+      <dd className={local.summaryTotal}>{formatRwf(result.refundRwf)}</dd>
       {result.shortfallRwf > 0 ? (
         <>
-          <dt>Paid by BeautyBOX directly</dt>
-          <dd>{formatRwf(result.shortfallRwf)}</dd>
+          <dt className={local.summarySub}>Through pawaPay</dt>
+          <dd className={local.summarySub}>{formatRwf(result.refundRwf - result.shortfallRwf)}</dd>
+          <dt className={local.summarySub}>Paid by BeautyBOX directly</dt>
+          <dd className={local.summarySub}>{formatRwf(result.shortfallRwf)}</dd>
         </>
       ) : null}
     </dl>
@@ -139,7 +140,8 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
   const allFirstParty = chosen.every((l) => l.sellerType === "FIRST_PARTY");
   const allShop = chosen.length > 0 && chosen.every((l) => l.sellerType === "THIRD_PARTY");
   const dispositions: Disposition[] = allShop ? ["RETURN_TO_SELLER", "WRITE_OFF"] : allFirstParty ? ["RESTOCK", "WRITE_OFF"] : ["WRITE_OFF"];
-  const wanted = chosenDisposition ?? (reason === "CHANGE_OF_MIND" ? "RESTOCK" : "WRITE_OFF");
+  // A change of mind goes back on BeautyBOX's shelf, or back to the shop that sold it; anything damaged is written off.
+  const wanted: Disposition = chosenDisposition ?? (reason === "CHANGE_OF_MIND" ? (allShop ? "RETURN_TO_SELLER" : "RESTOCK") : "WRITE_OFF");
   const disposition: Disposition = dispositions.includes(wanted) ? wanted : "WRITE_OFF";
   const locked = busy || uncertain;
 
@@ -181,7 +183,9 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
     setErrors(problems);
     const first = Object.keys(problems)[0];
     if (first) {
-      document.getElementById(`return-${first}`)?.focus();
+      // The lines have no single field: the first "One more" button is where the next action is.
+      const target = first === "lines" && returnable[0] ? `return-more-${returnable[0].orderLineId}` : `return-${first}`;
+      document.getElementById(target)?.focus();
       return null;
     }
     return {
@@ -245,7 +249,7 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
       setUncertain(false);
       setRecorded(result);
       setStep("done");
-      announceStaff(`Return recorded. Refund to the customer: ${formatRwf(result.refundRwf - result.shortfallRwf)}.`);
+      announceStaff(`Return recorded. Refund to the customer: ${formatRwf(result.refundRwf)}.`);
     } catch (e) {
       // Keep the key unless the server definitely refused the request: after a network error the
       // return may have been recorded, and the same key makes the retry safe.
@@ -326,10 +330,14 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
 
               <fieldset className={local.fieldset} disabled={locked}>
                 <legend>Items returned</legend>
-                <ul className={local.itemList} id="return-lines">
+                <ul className={local.itemList}>
                   {returnable.map((line) => {
                     const count = units[line.orderLineId] ?? 0;
                     const attributes = Object.values(line.attributes).join(", ");
+                    // Two variants of one product must not share a name: the shade and size are part of it.
+                    const itemLabel = attributes ? `${line.title}, ${attributes}` : line.title;
+                    const atMin = count === 0;
+                    const atMax = count >= line.returnableQuantity;
                     return (
                       <li key={line.orderLineId} className={local.item}>
                         <p className={local.itemName}>
@@ -340,24 +348,26 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
                           <code>{line.sku}</code> · delivered {line.quantity}
                           {line.returnedQuantity > 0 ? ` · already returned ${line.returnedQuantity}` : ""}
                         </p>
-                        <div className={local.stepper} role="group" aria-label={`Units of ${line.title} to return`}>
+                        <div className={local.stepper} role="group" aria-label={`Units of ${itemLabel} to return`}>
                           <button
                             type="button"
                             className={local.stepperButton}
-                            aria-label={`One fewer ${line.title}`}
-                            disabled={locked || count === 0}
+                            aria-label={`One fewer ${itemLabel}`}
+                            aria-disabled={atMin || undefined}
                             onClick={() => stepUnits(line, -1)}
                           >
                             −
                           </button>
-                          <output className={local.stepperValue} aria-label={`${line.title}: units to return`}>
+                          <output className={local.stepperValue}>
                             {count}
+                            <span className="visually-hidden"> to return</span>
                           </output>
                           <button
                             type="button"
                             className={local.stepperButton}
-                            aria-label={`One more ${line.title}`}
-                            disabled={locked || count >= line.returnableQuantity}
+                            id={`return-more-${line.orderLineId}`}
+                            aria-label={`One more ${itemLabel}`}
+                            aria-disabled={atMax || undefined}
                             onClick={() => stepUnits(line, 1)}
                           >
                             +
