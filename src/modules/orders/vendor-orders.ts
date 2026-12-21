@@ -4,6 +4,8 @@ import type { Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
+import { currentSettings } from "@/modules/settings/settings";
+import { commissionFor } from "@/modules/shared/money-split";
 
 // Vendor Order slices (Phase 2 M2a, spec §4.2 M2 and §4.3.D). Each order snapshot revision
 // is split into one slice per seller in commerce.vendor_orders. A new revision marks the
@@ -34,6 +36,9 @@ export function planSlices(lines: readonly SliceLine[], orderSellerId: string): 
   return sellers.map((sellerId, i) => ({ sellerId, sliceIndex: i + 1, ...totals.get(sellerId)! }));
 }
 
+/** Commission rounding rule "LR1": `(subtotal * bps + 5000) / 10000`, checked by vendor_orders_commission_formula. */
+const COMMISSION_RULE = "LR1";
+
 /** `BB-XXXX-XXXX-R{revision}-{sliceIndex}`, matching the vendor_orders_reference_format CHECK. */
 export function vendorOrderReference(orderReference: string, snapshotRevision: number, sliceIndex: number): string {
   if (!Number.isInteger(snapshotRevision) || snapshotRevision < 1) throw new RangeError("snapshotRevision must be a positive integer");
@@ -58,8 +63,15 @@ export async function writeRevisionSlices(
      WHERE ol.order_id = ${input.orderId}::uuid AND ol.snapshot_revision = ${input.snapshotRevision}`;
   if (lines.length === 0) throw new Error("An order revision without lines cannot be sliced.");
   const plan = planSlices(lines.map((l) => ({ sellerId: l.seller_id, lineTotalRwf: l.line_total_rwf })), input.orderSellerId);
-  const sellers = await tx.seller.findMany({ where: { id: { in: plan.map((s) => s.sellerId) } }, select: { id: true, type: true } });
-  const sellerType = new Map(sellers.map((s) => [s.id, s.type]));
+  const sellers = await tx.seller.findMany({
+    where: { id: { in: plan.map((s) => s.sellerId) } },
+    select: { id: true, type: true, commissionBpsOverride: true },
+  });
+  const sellerById = new Map(sellers.map((s) => [s.id, s]));
+  // M3a: the commission snapshot is written explicitly (the fill trigger only covers M2c
+  // inserts). BeautyBOX's own slices take 0 bps; a third-party slice takes its shop's
+  // override, else the settings default, read only when such a slice exists.
+  const defaultBps = sellers.some((s) => s.type === "THIRD_PARTY") ? (await currentSettings(tx)).defaultCommissionBps : 0;
 
   const at = now();
   await tx.vendorOrder.updateMany({
@@ -67,18 +79,27 @@ export async function writeRevisionSlices(
     data: { supersededAt: at, version: { increment: 1 } },
   });
   await tx.vendorOrder.createMany({
-    data: plan.map((slice) => ({
-      orderId: input.orderId,
-      snapshotRevision: input.snapshotRevision,
-      sellerId: slice.sellerId,
-      sellerType: sellerType.get(slice.sellerId)!,
-      sliceIndex: slice.sliceIndex,
-      reference: vendorOrderReference(input.orderReference, input.snapshotRevision, slice.sliceIndex),
-      subtotalRwf: slice.subtotalRwf,
-      lineCount: slice.lineCount,
-      createdAt: at,
-      updatedAt: at,
-    })),
+    data: plan.map((slice) => {
+      const seller = sellerById.get(slice.sellerId)!;
+      const commissionBps = seller.type === "FIRST_PARTY" ? 0 : (seller.commissionBpsOverride ?? defaultBps);
+      const commissionRwf = commissionFor(slice.subtotalRwf, commissionBps);
+      return {
+        orderId: input.orderId,
+        snapshotRevision: input.snapshotRevision,
+        sellerId: slice.sellerId,
+        sellerType: seller.type,
+        sliceIndex: slice.sliceIndex,
+        reference: vendorOrderReference(input.orderReference, input.snapshotRevision, slice.sliceIndex),
+        subtotalRwf: slice.subtotalRwf,
+        lineCount: slice.lineCount,
+        commissionBps,
+        commissionRwf,
+        vendorNetRwf: slice.subtotalRwf - commissionRwf,
+        commissionRule: COMMISSION_RULE,
+        createdAt: at,
+        updatedAt: at,
+      };
+    }),
   });
 }
 

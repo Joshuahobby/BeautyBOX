@@ -19,8 +19,16 @@ import { MODERATION_CHECKS } from "@/modules/catalog/moderation-checks";
 import { createProduct } from "@/modules/dev/fixtures";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { decideModeration } from "@/modules/staff/moderation";
-import { db } from "@/server/db";
-import { decryptField } from "@/server/crypto";
+import type { OrderState, Seller, VendorOrderState } from "@/generated/prisma/client";
+import { postDeliveryEarnings } from "@/modules/ledger/earnings";
+import { vendorOrderReference } from "@/modules/orders/vendor-orders";
+import { newOrderReference } from "@/modules/orders/reference";
+import { currentSettings } from "@/modules/settings/settings";
+import { now } from "@/modules/shared/clock";
+import { commissionFor, remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
+import { maskPhone } from "@/modules/shared/phone";
+import { db, transaction } from "@/server/db";
+import { decryptField, encryptField } from "@/server/crypto";
 import { advanceSeconds, drainJobs, key, ownerQuery } from "./harness";
 
 // ---- Route calls and signed-up shops (moved from the M1 IDOR suite, ruling R5) ------------------
@@ -304,6 +312,153 @@ export async function submitVendorProduct(
   const response = await vendorProducts.POST(vendorRequest(vendor.session, "POST", "/api/v1/vendor/products", body), params({}));
   expect(response.status).toBe(201);
   return ((await response.json()) as { productId: string }).productId;
+}
+
+// ---- Synthetic third-party orders (M3a) ---------------------------------------------------------
+
+export type ThirdPartySellerSeed = {
+  /** Must equal the sum of the line totals. */
+  subtotalRwf: bigint;
+  lines: { quantity: number; unitPriceRwf: bigint; bundleSavingRwf?: bigint }[];
+  commissionBpsOverride?: number;
+  fastPayoutEnabled?: boolean;
+  /** The slice's own delivery leg (Task 7's cancel math). */
+  legDeliveryRwf?: bigint;
+};
+
+// Where a third-party slice stands for each order state. A DELIVERED order is written as
+// dispatched and then confirmed through postDeliveryEarnings, so its earnings are real.
+const SEEDED_SLICE_STATE: Record<OrderState, VendorOrderState> = {
+  AWAITING_PAYMENT: "AWAITING_PAYMENT",
+  PAID: "PAID_PENDING_ACCEPT",
+  PREPARING: "ACCEPTED",
+  ON_HOLD: "ON_HOLD",
+  DISPATCHED: "IN_TRANSIT",
+  DELIVERED: "IN_TRANSIT",
+  CANCELLED: "CANCELLED_BEFORE_PICKUP",
+};
+
+/**
+ * A synthetic order whose every line belongs to a new THIRD_PARTY shop (one shop per entry
+ * of `sellers`), written straight to the database: checkout cannot sell third-party goods
+ * while the marketplace is off (DR-156). Run `seedShop()` first (settings, tariff, origin,
+ * the "makeup" category). Lines and slices are written in one transaction; each slice has an
+ * explicit commission (the shop's override, else the settings default). With `paid` (the
+ * default for every state but AWAITING_PAYMENT and CANCELLED) a SUCCEEDED attempt and a
+ * verified APPLIED receipt for the whole total are written. Stock is vendor-managed: each
+ * line gets its own lot with exactly its quantity, and no allocations.
+ *
+ * Returns ids in the order of `sellers`. Slice numbers follow ascending seller id, as planSlices does.
+ */
+export async function seedThirdPartyOrder(opts: { sellers: ThirdPartySellerSeed[]; state?: OrderState; paid?: boolean }) {
+  const state = opts.state ?? "PAID";
+  const paid = opts.paid ?? (state !== "AWAITING_PAYMENT" && state !== "CANCELLED");
+  if (opts.sellers.length === 0) throw new Error("seedThirdPartyOrder needs at least one seller");
+  const settings = await currentSettings();
+  const tariff = await db().tariff.findUniqueOrThrow({ where: { id: settings.activeTariffId } });
+  const origin = await db().dispatchLocation.findUniqueOrThrow({ where: { id: settings.activeLocationId } });
+
+  // Shops, products and lots first: they are ordinary catalogue rows.
+  const shops: { seed: ThirdPartySellerSeed; seller: Seller; variants: { id: string; sku: string }[]; lineTotals: bigint[]; bps: number }[] = [];
+  for (const seed of opts.sellers) {
+    const lineTotals = seed.lines.map((l) => l.unitPriceRwf * BigInt(l.quantity) - (l.bundleSavingRwf ?? 0n));
+    if (lineTotals.reduce((sum, total) => sum + total, 0n) !== seed.subtotalRwf) throw new Error("subtotalRwf must equal the sum of the line totals");
+    const vendor = await approvedVendor();
+    const seller = await db().seller.update({
+      where: { id: vendor.sellerId },
+      data: { commissionBpsOverride: seed.commissionBpsOverride ?? null, fastPayoutEnabled: seed.fastPayoutEnabled ?? false },
+    });
+    const { variants } = await createProduct({
+      sellerId: seller.id, locationId: vendor.locationId, categorySlug: "makeup", slug: `synthetic-${randomUUID()}`,
+      title: "Synthetic shop product", brand: "Synthetic", description: "Synthetic test product", dataOrigin: "SYNTHETIC_DEMO", moderationState: "APPROVED",
+      variants: seed.lines.map((line) => ({ sku: `SYN-${randomUUID()}`, priceRwf: Number(line.unitPriceRwf), lots: [{ quantity: line.quantity, isVendorManaged: true }] })),
+    });
+    const bps = seller.commissionBpsOverride ?? settings.defaultCommissionBps;
+    shops.push({ seed, seller, variants, lineTotals, bps });
+  }
+  const bySellerId = [...shops].sort((a, b) => (a.seller.id < b.seller.id ? -1 : a.seller.id > b.seller.id ? 1 : 0));
+  const productsRwf = shops.reduce((sum, s) => sum + s.seed.subtotalRwf, 0n);
+  const legs = shops.map((s) => s.seed.legDeliveryRwf).filter((leg): leg is bigint => leg !== undefined);
+  const deliveryRwf = legs.length === shops.length
+    ? remainingDeliveryRwf({ activeLegs: legs, extraStopRateRwf: settingRwf(settings.extraStopDeliveryRwf), overridden: false, currentEffectiveRwf: 0n })
+    : 2_000n;
+  const totalRwf = productsRwf + deliveryRwf;
+  const phone = "+250788555111";
+  const destination = { lat: -1.95, lng: 30.09 };
+
+  return transaction(async (tx) => {
+    const at = now();
+    const later = new Date(at.getTime() + 24 * 3_600_000);
+    const guest = await tx.guestSession.create({ data: { tokenHash: randomUUID(), expiresAt: later } });
+    const cart = await tx.cart.create({ data: { guestSessionId: guest.id, state: "CONVERTED", expiresAt: later } });
+    const recipient = { recipientName: "Synthetic Recipient", recipientPhone: phone, recipientEmail: "buyer@example.com", landmark: "Blue gate" };
+    const checkout = await tx.checkout.create({ data: {
+      cartId: cart.id, guestSessionId: guest.id, state: "CONVERTED", ...recipient,
+      destinationLat: destination.lat, destinationLng: destination.lng, destinationConfirmedAt: at, expiresAt: later,
+    } });
+    const quote = await tx.deliveryQuote.create({ data: {
+      checkoutId: checkout.id, checkoutRevision: checkout.revision, basketFingerprint: "synthetic", originLocationId: origin.id, originVersion: origin.version,
+      originLat: origin.lat, originLng: origin.lng, destinationLat: destination.lat, destinationLng: destination.lng, distanceMetres: 5_000,
+      amountRwf: deliveryRwf, tariffId: tariff.id, tariffVersion: tariff.version, routeProvider: "SYNTHETIC", state: "USED", validUntil: later, usedAt: at,
+    } });
+    await tx.checkout.update({ where: { id: checkout.id }, data: { currentQuoteId: quote.id } });
+    const order = await tx.order.create({ data: {
+      reference: newOrderReference(), sellerId: origin.sellerId, checkoutId: checkout.id, guestSessionId: guest.id,
+      state: state === "DELIVERED" ? "DISPATCHED" : state, paymentState: paid ? "PAID" : "PENDING", holdReason: state === "ON_HOLD" ? "MANUAL" : null,
+      snapshotRevision: 1, ...recipient, destinationLat: destination.lat, destinationLng: destination.lng,
+      originLocationId: origin.id, originVersion: origin.version, originLabel: origin.label, originLat: origin.lat, originLng: origin.lng,
+      deliveryQuoteId: quote.id, tariffVersion: tariff.version, distanceMetres: 5_000, productsRwf, deliveryRwf, totalRwf,
+      dataOrigin: "SYNTHETIC_DEMO", paidAt: paid ? at : null,
+      ...(state === "CANCELLED" ? { cancelledAt: at, cancellationReason: "Synthetic cancellation" } : {}),
+    } });
+
+    const sliceIds = new Map<string, string>();
+    for (const [index, shop] of bySellerId.entries()) {
+      await tx.orderLine.createMany({ data: shop.seed.lines.map((line, i) => ({
+        orderId: order.id, snapshotRevision: 1, variantId: shop.variants[i]!.id, sku: shop.variants[i]!.sku, title: "Synthetic shop product", attributes: {},
+        unitPriceRwf: line.unitPriceRwf, quantity: line.quantity, bundleSavingRwf: line.bundleSavingRwf ?? 0n, lineTotalRwf: shop.lineTotals[i]!,
+      })) });
+      const commissionRwf = commissionFor(shop.seed.subtotalRwf, shop.bps);
+      const sliceState = SEEDED_SLICE_STATE[state];
+      const slice = await tx.vendorOrder.create({ data: {
+        orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: "THIRD_PARTY", sliceIndex: index + 1,
+        reference: vendorOrderReference(order.reference, 1, index + 1), state: sliceState, subtotalRwf: shop.seed.subtotalRwf, lineCount: shop.seed.lines.length,
+        acceptedAt: sliceState === "ACCEPTED" || sliceState === "IN_TRANSIT" ? at : null,
+        commissionBps: shop.bps, commissionRwf, vendorNetRwf: shop.seed.subtotalRwf - commissionRwf, commissionRule: "LR1",
+        legDeliveryRwf: shop.seed.legDeliveryRwf ?? null,
+        ...(state === "CANCELLED" ? { cancelledAt: at, cancellationReason: "Synthetic cancellation" } : {}),
+      } });
+      sliceIds.set(shop.seller.id, slice.id);
+    }
+
+    let receiptId: string | null = null;
+    if (paid) {
+      const attempt = await tx.paymentAttempt.create({ data: {
+        orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+        payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "SUCCEEDED", initiationAcceptedAt: at, resolvedAt: at,
+      } });
+      receiptId = (await tx.paymentReceipt.create({ data: {
+        attemptId: attempt.id, orderId: order.id, providerTransactionId: `synthetic-${randomUUID()}`, verifiedAmountRwf: totalRwf, currency: "RWF",
+        disposition: "APPLIED", evidenceRef: "synthetic", verifiedAt: at,
+      } })).id;
+    }
+
+    if (state === "PREPARING") await tx.fulfillment.create({ data: { orderId: order.id } });
+    if (state === "DISPATCHED" || state === "DELIVERED") {
+      await tx.fulfillment.create({ data: { orderId: order.id, state: "COLLECTED", riderReference: "RIDER-SYN", assignedAt: at, collectedAt: at } });
+    }
+    if (state === "DELIVERED") {
+      await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "DELIVERED", deliveredAt: at, deliveredConfirmedAt: at, version: { increment: 1 } } });
+      await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+      await postDeliveryEarnings(tx, order.id, at);
+    }
+    return {
+      orderId: order.id,
+      receiptId,
+      vendorOrderIds: shops.map((s) => sliceIds.get(s.seller.id)!),
+      sellerIds: shops.map((s) => s.seller.id),
+    };
+  });
 }
 
 const ALL_CHECKS = Object.fromEntries(MODERATION_CHECKS.map((check) => [check.id, true]));
