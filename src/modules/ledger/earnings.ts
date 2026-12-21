@@ -22,7 +22,7 @@ const WITH_RIDER: readonly VendorOrderState[] = ["PICKED_UP", "IN_TRANSIT"];
  * Call it inside the confirming transaction, with the order and its slices locked
  * (lockOrderAggregate). It locks the sellers itself, in ascending id (DR-011: sellers come
  * after orders and slices). A slice already confirmed is left as it is, so a replay writes
- * no earning. Returns the number of earnings posted.
+ * no earning and no second skip audit. Returns the number of earnings posted.
  */
 export async function postDeliveryEarnings(tx: Tx, orderId: string, confirmedAt: Date): Promise<number> {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { snapshotRevision: true } });
@@ -44,6 +44,8 @@ export async function postDeliveryEarnings(tx: Tx, orderId: string, confirmedAt:
   const withRider = slices.filter((slice) => WITH_RIDER.includes(slice.state));
   for (const slice of slices) {
     if (WITH_RIDER.includes(slice.state)) continue;
+    // Once per slice: a replay finds the slice still unconfirmed, but its skip is already recorded.
+    if ((await tx.auditEvent.count({ where: { entityType: "vendor_order", entityId: slice.id, action: "VENDOR_ORDER_EARNING_SKIPPED" } })) > 0) continue;
     await audit(tx, {
       actor: SYSTEM_ACTOR,
       entityType: "vendor_order",
