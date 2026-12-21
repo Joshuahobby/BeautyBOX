@@ -5,10 +5,10 @@ import { setAdaptersForTests } from "@/adapters/registry";
 import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { InitiationResult, RefundRequest, RefundStatus } from "@/adapters/payments/types";
 import { createProduct } from "@/modules/dev/fixtures";
-import { openRefundCase } from "@/modules/refunds/cases";
+import { openRefundCase, receiptRemaining } from "@/modules/refunds/cases";
 import { addObligation, addObligationWithShortfall, addResidualOrShortfall, allocateRefund, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
-import { decideRefund, handleRefundCheck, requestRefund, resolveRefundReview, type RefundView } from "@/modules/refunds/refunds";
+import { decideRefund, handleRefundCheck, receiptBudget, requestRefund, resolveRefundReview, type RefundView } from "@/modules/refunds/refunds";
 import { lockOrderAggregate, lockReceipt } from "@/modules/shared/locks";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { RefundCaseSource } from "@/generated/prisma/client";
@@ -762,5 +762,20 @@ describe("final fix wave: refunds never pay what is platform-funded, and never c
     const refund = await approvedRefund(staff, p, 2000, "Goodwill");
     expect(await settleRefund(refund.id)).toMatchObject({ state: "SUCCEEDED", verificationFlag: "MISMATCH", providerAmountRwf: 3000n });
     expect(await caseState((await db().refund.findUniqueOrThrow({ where: { id: refund.id } })).caseId)).toBe("OPEN");
+  });
+});
+
+describe("final fix wave: receipt budgets are exact bigint (M2)", () => {
+  it("receiptRemaining and receiptBudget count in bigint and agree", async () => {
+    const p = await paidOrder();
+    const staff = await finance();
+    await approvedRefund(staff, p, 1_000);
+    const remaining = await transaction((tx) => receiptRemaining(tx, p.receipt.id));
+    expect(typeof remaining).toBe("bigint");
+    const budget = await receiptBudget(db(), p.receipt.id);
+    expect(budget).toMatchObject({ collectedRwf: p.receipt.verifiedAmountRwf, reservedRwf: 1_000n, refundedRwf: 0n, remainingRwf: remaining });
+    // The display numbers stay the same amounts.
+    expect(budget.remaining).toBe(Number(remaining));
+    expect(budget.collected).toBe(Number(p.receipt.verifiedAmountRwf));
   });
 });

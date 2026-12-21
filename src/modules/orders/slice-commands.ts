@@ -15,6 +15,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
 import { remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
+import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
@@ -255,10 +256,10 @@ async function recordShopperChoice(tx: Tx, orderId: string, vendorOrderIds: stri
       action: PARTIAL_CANCEL_NEEDS_CHOICE,
       after: {
         vendorOrderIds,
-        cancelledRwf: Number(cancelledRwf),
-        originalProductsRwf: Number(order.productsRwf),
-        remainingSubtotalRwf: Number(remainingSubtotalRwf),
-        effectiveDeliveryRwf: Number(effectiveDeliveryRwf),
+        cancelledRwf: toRwf(cancelledRwf),
+        originalProductsRwf: toRwf(order.productsRwf),
+        remainingSubtotalRwf: toRwf(remainingSubtotalRwf),
+        effectiveDeliveryRwf: toRwf(effectiveDeliveryRwf),
       },
       requestId,
     });
@@ -285,8 +286,8 @@ async function finishSliceCancel(
   const needsShopperChoice = input.needsShopperChoice;
   const result: SliceCancelResult = {
     state: "CANCELLED_BEFORE_PICKUP",
-    deliveryDropRwf: Number(input.dropRwf),
-    obligationRwf: Number(obligationRwf),
+    deliveryDropRwf: toRwf(input.dropRwf),
+    obligationRwf: toRwf(obligationRwf),
     orderCancelled: input.lastSlice,
     needsShopperChoice,
   };

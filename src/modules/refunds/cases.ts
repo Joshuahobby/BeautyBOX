@@ -98,10 +98,10 @@ export async function pendingResidualDeferrals(tx: Tx, caseId: string): Promise<
 }
 
 /** Money still refundable from a receipt: verified amount minus succeeded and reserved refunds. */
-export async function receiptRemaining(tx: Tx, receiptId: string): Promise<number> {
+export async function receiptRemaining(tx: Tx, receiptId: string): Promise<bigint> {
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });
   const refunds = await tx.refund.findMany({ where: { receiptId } });
-  return Number(receipt.verifiedAmountRwf) - refunds.filter(holdsRefundBudget).reduce((n, r) => n + Number(r.amountRwf), 0);
+  return receipt.verifiedAmountRwf - refunds.filter(holdsRefundBudget).reduce((n, r) => n + r.amountRwf, 0n);
 }
 
 export async function openRefundCase(
@@ -126,7 +126,7 @@ export async function openRefundCase(
   }
   // A mandatory obligation (a return) is owed even when goodwill used the whole receipt: with
   // evenWhenExhausted the case is opened anyway, to carry its platform shortfall.
-  if (input.receiptId && !options.evenWhenExhausted && (await receiptRemaining(tx, input.receiptId)) <= 0) return null;
+  if (input.receiptId && !options.evenWhenExhausted && (await receiptRemaining(tx, input.receiptId)) <= 0n) return null;
   const created = await tx.refundCase.create({
     data: {
       orderId: input.orderId,
@@ -188,7 +188,7 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   } else if (refundCase.receiptId) {
     const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: refundCase.receiptId } });
     const succeeded = await tx.refund.findMany({ where: { receiptId: refundCase.receiptId, state: "SUCCEEDED" } });
-    done = allFinal && succeeded.reduce((n, r) => n + Number(r.amountRwf), 0) >= Number(receipt.verifiedAmountRwf);
+    done = allFinal && succeeded.reduce((n, r) => n + r.amountRwf, 0n) >= receipt.verifiedAmountRwf;
   } else {
     done = refundCase.refunds.length > 0 && allFinal;
   }

@@ -257,7 +257,7 @@ export async function addResidualOrShortfall(tx: Tx, input: ResidualInput): Prom
     await recordShortfall(tx, { caseId: input.caseId, orderId: input.orderId, receiptId: input.receiptId, dedupeKey: `${input.dedupeKey}:shortfall`, gap });
   }
   if (deferredBefore) {
-    await audit(tx, { actor: SYSTEM_ACTOR, entityType: "refund_case", entityId: input.caseId, action: RESIDUAL_RESUMED, after: { ...input, residualRwf: Number(residual > 0n ? residual : 0n) } });
+    await audit(tx, { actor: SYSTEM_ACTOR, entityType: "refund_case", entityId: input.caseId, action: RESIDUAL_RESUMED, after: { ...input, residualRwf: toRwf(residual > 0n ? residual : 0n) } });
   }
   // A case whose whole gap is now platform-funded has no refund to wait for.
   await closeCaseIfDone(tx, input.caseId);
@@ -292,7 +292,8 @@ async function shortfallGap(tx: Tx, receiptId: string) {
     obligations.filter((o) => isOwedObligation(o.source)).map((o) => o.amountRwf - min(o.amountRwf, sum(o.allocations.map(reserved)))),
   );
   const recorded = sum(obligations.filter((o) => o.source === "SHORTFALL_PLATFORM").map((o) => o.amountRwf));
-  const remaining = BigInt(Math.max(0, await receiptRemaining(tx, receiptId)));
+  const left = await receiptRemaining(tx, receiptId);
+  const remaining = left > 0n ? left : 0n;
   return { outstanding, recorded, remaining, shortfall: outstanding - recorded - remaining };
 }
 
@@ -319,9 +320,9 @@ async function recordShortfall(
       caseId: input.caseId,
       orderId: input.orderId,
       receiptId: input.receiptId,
-      amountRwf: Number(input.gap.shortfall),
-      outstandingRwf: Number(input.gap.outstanding),
-      remainingRwf: Number(input.gap.remaining),
+      amountRwf: toRwf(input.gap.shortfall),
+      outstandingRwf: toRwf(input.gap.outstanding),
+      remainingRwf: toRwf(input.gap.remaining),
     },
   });
 }
