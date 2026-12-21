@@ -6,9 +6,8 @@ import { audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { postLedgerEntry } from "@/modules/ledger/ledger";
-import { openRefundCase } from "@/modules/refunds/cases";
-import { addObligation, allocateRefund } from "@/modules/refunds/obligations";
-import { receiptBudget } from "@/modules/refunds/refunds";
+import { closeCaseIfDone, openRefundCase } from "@/modules/refunds/cases";
+import { addObligationWithShortfall, allocateRefund } from "@/modules/refunds/obligations";
 import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
@@ -34,6 +33,9 @@ import { canReturn } from "./policy";
 //   entries; a slice skipped at delivery is audited as RETURN_LEDGER_SKIPPED (ruling R9). Every
 //   return entry is available at once (ruling R4). Zero amounts are never written (ruling R5):
 //   a return that refunds 0 still records its units and ledger entries, with no refund.
+// - A return is never refused for lack of refund headroom (ruling R11): when an earlier goodwill
+//   refund used it, the RETURN obligation is still recorded in full, the part the receipt cannot
+//   pay is a SHORTFALL_PLATFORM obligation that Finance pays, and pawaPay is asked only for the rest.
 // - Stock moves only for RESTOCK (BeautyBOX's own goods): RETURN_ACCEPTED into the lots the line
 //   was allocated from, lowest lot id first, cumulatively across returns.
 //
@@ -84,9 +86,15 @@ export type ReturnView = {
   netRwf: number;
   collectionFeeRwf: number;
   deliveryRefundRwf: number;
+  /** The full amount owed for the return. */
   refundRwf: number;
+  /** The part of refundRwf the receipt could no longer pay: BeautyBOX funds it outside pawaPay. */
+  shortfallRwf: number;
   outsideWindowReason: string | null;
-  /** The refund case and requested refund; null when the return refunds 0, and for a dry run. */
+  /**
+   * The refund case and the requested pawaPay refund (refundRwf - shortfallRwf); null when the
+   * return refunds 0, and for a dry run. refundId is also null when the shortfall is the whole amount.
+   */
   caseId: string | null;
   refundId: string | null;
   lines: ReturnLineView[];
@@ -140,18 +148,19 @@ function checkRequest(staff: StaffIdentity, input: AcceptReturnInput): { note: s
   return { note, outsideWindowReason };
 }
 
+const NOT_SEALED_MESSAGE = "A change of mind return is accepted only for an unopened, sealed item.";
+
 /** The return policy, with the ADMIN override for the window only (never for an unsealed change of mind). */
 function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null, at: Date, outsideWindowReason: string | null): boolean {
   const verdict = canReturn({ reason: input.reason, sealed: input.sealed, deliveredConfirmedAt, at });
   if (verdict.ok) return false;
   if (verdict.code === "NOT_DELIVERED") throw notAllowed("This order's delivery has not been confirmed, so nothing can be returned yet.");
-  if (verdict.code === "NOT_SEALED") throw notAllowed("A change of mind return is accepted only for an unopened, sealed item.");
+  if (verdict.code === "NOT_SEALED") throw notAllowed(NOT_SEALED_MESSAGE);
   if (outsideWindowReason === null) {
     throw notAllowed("The 7-day return window has passed. Only an administrator can accept this return, with a reason.");
   }
-  // Outside the window with an ADMIN reason: every other rule still applies.
-  const inWindow = canReturn({ reason: input.reason, sealed: input.sealed, deliveredConfirmedAt, at: deliveredConfirmedAt! });
-  if (!inWindow.ok) throw notAllowed("A change of mind return is accepted only for an unopened, sealed item.");
+  // Outside the window with an ADMIN reason: the sealed rule still applies (canReturn reports the window first).
+  if (input.reason === "CHANGE_OF_MIND" && !input.sealed) throw notAllowed(NOT_SEALED_MESSAGE);
   return true;
 }
 
@@ -308,10 +317,14 @@ async function recordReturn(
   await lockReceipt(tx, receipt.id);
   let caseId: string | null = null;
   if (refundAmount > 0n) {
-    const budget = await receiptBudget(tx, receipt.id);
-    if (refundAmount > BigInt(budget.remaining)) throw new DomainError("REFUND_LIMIT", `At most ${budget.remaining} RWF can still be refunded from this payment.`);
-    caseId = await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "RETURN", reason: `Return: ${checked.note}`.slice(0, 500), requestedByStaffId: staff.staffId });
-    if (!caseId) throw new DomainError("REFUND_LIMIT", "Nothing is left to refund from this payment.");
+    // The return is owed even when goodwill used the receipt's headroom: the case is opened anyway
+    // and the part the receipt cannot pay becomes a platform shortfall (ruling R11).
+    caseId = await openRefundCase(
+      tx,
+      { orderId: order.id, receiptId: receipt.id, source: "RETURN", reason: `Return: ${checked.note}`.slice(0, 500), requestedByStaffId: staff.staffId },
+      { evenWhenExhausted: true },
+    );
+    if (!caseId) throw new Error("A refund case must open for a return.");
     await lockRefundCase(tx, caseId);
   }
 
@@ -331,19 +344,27 @@ async function recordReturn(
   });
 
   let refundId: string | null = null;
+  let shortfallRwf = 0n;
   if (caseId) {
     // What the shops fund of this refund: their seller net back and their delivery shares.
     const vendorFunded = sum(charges.map((c) => c.clawback + c.delivery));
-    await addObligation(tx, {
+    const owed = await addObligationWithShortfall(tx, {
       caseId, orderId: order.id, receiptId: receipt.id, source: "RETURN", amountRwf: refundAmount, returnRecordId: returnId,
       vendorClawbackRwf: min(vendorFunded, refundAmount), dedupeKey: `return:${returnId}`,
     });
-    const refund = await tx.refund.create({
-      data: { caseId, receiptId: receipt.id, amountRwf: refundAmount, reason: `Return: ${checked.note}`.slice(0, 500), requestedByStaffId: staff.staffId },
-      select: { id: true },
-    });
-    refundId = refund.id;
-    await allocateRefund(tx, refund.id);
+    shortfallRwf = owed.shortfallRwf;
+    // pawaPay refunds only what the receipt can still pay; BeautyBOX funds the shortfall outside pawaPay.
+    if (owed.payableRwf > 0n) {
+      const refund = await tx.refund.create({
+        data: { caseId, receiptId: receipt.id, amountRwf: owed.payableRwf, reason: `Return: ${checked.note}`.slice(0, 500), requestedByStaffId: staff.staffId },
+        select: { id: true },
+      });
+      refundId = refund.id;
+      await allocateRefund(tx, refund.id);
+    } else {
+      // Nothing for pawaPay: a case whose whole gap is platform-funded has no refund to wait for.
+      await closeCaseIfDone(tx, caseId);
+    }
   }
 
   // Sellers last (DR-011: ASC id), then their entries; postLedgerEntry skips a zero amount.
@@ -369,7 +390,7 @@ async function recordReturn(
       orderId: order.id, reason: input.reason, sealed: input.sealed, disposition: input.disposition,
       lines: planned.map((p) => ({ orderLineId: p.orderLineId, quantity: p.quantity, firstUnit: p.firstUnit, lastUnit: p.lastUnit, netRwf: p.netRwf })),
       netRwf: toRwf(netTotal), collectionFeeRwf: toRwf(fee), deliveryRefundRwf: toRwf(deliveryRefund), refundRwf: toRwf(refundAmount),
-      caseId, refundId, outsideWindow, outsideWindowReason: outsideWindow ? checked.outsideWindowReason : null,
+      shortfallRwf: toRwf(shortfallRwf), caseId, refundId, outsideWindow, outsideWindowReason: outsideWindow ? checked.outsideWindowReason : null,
     },
     reason: checked.note,
     requestId,
@@ -383,10 +404,12 @@ async function readReturnView(client: Tx | ReturnType<typeof db>, id: string): P
     where: { id },
     include: { lines: { orderBy: [{ orderLineId: "asc" }, { firstUnit: "asc" }] }, ledgerEntries: { orderBy: { vendorOrderId: "asc" } } },
   });
+  // The refund for this return's own obligation: its latest allocation that was not released.
   const obligation = await client.refundObligation.findUnique({
     where: { dedupeKey: `return:${id}` },
-    select: { caseId: true, allocations: { select: { refundId: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+    select: { caseId: true, allocations: { where: { releasedAt: null }, select: { refundId: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1 } },
   });
+  const shortfall = await client.refundObligation.findUnique({ where: { dedupeKey: `return:${id}:shortfall` }, select: { amountRwf: true } });
   const charges = new Map<string, SellerChargeView>();
   for (const entry of record.ledgerEntries) {
     const vendorOrderId = entry.vendorOrderId!;
@@ -410,6 +433,7 @@ async function readReturnView(client: Tx | ReturnType<typeof db>, id: string): P
     collectionFeeRwf: toRwf(record.collectionFeeRwf),
     deliveryRefundRwf: toRwf(record.deliveryRefundRwf),
     refundRwf: toRwf(record.refundRwf),
+    shortfallRwf: toRwf(shortfall?.amountRwf ?? 0n),
     outsideWindowReason: record.outsideWindowReason,
     caseId: obligation?.caseId ?? null,
     refundId: obligation?.allocations[0]?.refundId ?? null,

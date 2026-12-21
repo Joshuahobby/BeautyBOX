@@ -1,5 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { db } from "@/server/db";
+import { db, transaction } from "@/server/db";
+import { encryptField } from "@/server/crypto";
+import { vendorOrderReference } from "@/modules/orders/vendor-orders";
+import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
+import { maskPhone } from "@/modules/shared/phone";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { canReturn, RETURN_WINDOW_HOURS } from "@/modules/returns/policy";
@@ -53,6 +58,87 @@ async function deliveredThirdPartyOrder(sellers: ThirdPartySellerSeed[]) {
   const lines = await db().orderLine.findMany({ where: { orderId: seeded.orderId }, include: { variant: { include: { product: true } } } });
   const linesBySeller = seeded.sellerIds.map((sellerId) => lines.filter((l) => l.variant.product.sellerId === sellerId).sort((a, b) => Number(b.unitPriceRwf - a.unitPriceRwf)));
   return { ...seeded, linesBySeller };
+}
+
+/**
+ * A delivered order with one BeautyBOX line (1 x 15,000 cleanser, shipped from a real lot) and one
+ * third-party shop line (1 x 6,000 at 10%): seeded as a dispatched shop order, extended with the
+ * first-party line, slice and shipped allocation and a receipt for the new total in one
+ * transaction, then confirmed delivered through the real command (the shop's slice earns).
+ */
+async function deliveredMixedOrder() {
+  const seeded = await seedThirdPartyOrder({ sellers: [{ subtotalRwf: 6_000n, lines: [{ quantity: 1, unitPriceRwf: 6_000n }] }], state: "DISPATCHED", paid: false });
+  const lot = await db().inventoryLot.findFirstOrThrow({ where: { variantId: shop.cleanser.id }, orderBy: { id: "asc" } });
+  const ids = await transaction(async (tx) => {
+    const at = now();
+    const order = await tx.order.findUniqueOrThrow({ where: { id: seeded.orderId } });
+    const line = await tx.orderLine.create({ data: {
+      orderId: order.id, snapshotRevision: 1, variantId: shop.cleanser.id, sku: "T-CLEANSER", title: "Test Cleanser", attributes: {},
+      unitPriceRwf: 15_000n, quantity: 1, lineTotalRwf: 15_000n,
+    } });
+    const slice = await tx.vendorOrder.create({ data: {
+      orderId: order.id, snapshotRevision: 1, sellerId: shop.seller.id, sellerType: "FIRST_PARTY", sliceIndex: 2,
+      reference: vendorOrderReference(order.reference, 1, 2), state: "IN_TRANSIT", subtotalRwf: 15_000n, lineCount: 1, acceptedAt: at,
+      commissionBps: 0, commissionRwf: 0n, vendorNetRwf: 15_000n, commissionRule: "LR1",
+    } });
+    await tx.allocation.create({ data: { orderLineId: line.id, lotId: lot.id, quantity: 1, state: "SHIPPED" } });
+    const totalRwf = order.totalRwf + 15_000n;
+    await tx.order.update({ where: { id: order.id }, data: { productsRwf: order.productsRwf + 15_000n, totalRwf, paymentState: "PAID", paidAt: at } });
+    const phone = "+250788555111";
+    const attempt = await tx.paymentAttempt.create({ data: {
+      orderId: order.id, provider: "FAKE", providerDepositId: randomUUID(), orderSnapshotRevision: 1, amountRwf: totalRwf, method: "MTN_MOMO_RWA",
+      payerPhoneEncrypted: encryptField(phone), payerPhoneMasked: maskPhone(phone), state: "SUCCEEDED", initiationAcceptedAt: at, resolvedAt: at,
+    } });
+    const receipt = await tx.paymentReceipt.create({ data: {
+      attemptId: attempt.id, orderId: order.id, providerTransactionId: `synthetic-${randomUUID()}`, verifiedAmountRwf: totalRwf, currency: "RWF",
+      disposition: "APPLIED", evidenceRef: "synthetic", verifiedAt: at,
+    } });
+    return { firstPartyLineId: line.id, firstPartySliceId: slice.id, receiptId: receipt.id, totalRwf };
+  });
+  await command(seeded.orderId, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+  const shopLine = await db().orderLine.findFirstOrThrow({ where: { orderId: seeded.orderId, id: { not: ids.firstPartyLineId } } });
+  return { ...seeded, ...ids, lotId: lot.id, shopLineId: shopLine.id, shopSliceId: seeded.vendorOrderIds[0]!, shopSellerId: seeded.sellerIds[0]! };
+}
+
+/**
+ * Synthetic orders are written straight to the database, so the simulated provider has never seen
+ * their deposits. Register each SUCCEEDED attempt's deposit so the fake provider can refund it.
+ */
+async function registerSimulatedDeposits(orderId: string) {
+  const attempts = await db().paymentAttempt.findMany({ where: { orderId, state: "SUCCEEDED" } });
+  for (const a of attempts) {
+    await ownerQuery(
+      `INSERT INTO devsim.deposits (deposit_id, amount, currency, provider, msisdn_hash, scenario, created_at, settles_at, final_status)
+       VALUES ($1, $2, 'RWF', $3, 'synthetic', 'SUCCESS', now(), now(), 'COMPLETED') ON CONFLICT (deposit_id) DO NOTHING`,
+      [a.providerDepositId, String(a.amountRwf), a.method],
+    );
+  }
+}
+
+/** A goodwill refund requested on a STAFF_REQUEST case and approved by finance. */
+async function approvedGoodwill(orderId: string, receiptId: string, amountRwf: number) {
+  await registerSimulatedDeposits(orderId);
+  const finance = await staffIdentity("FINANCE");
+  const requested = await requestRefund(finance, { orderId, receiptId, amountRwf, reason: "Late delivery, goodwill" }, key(), null);
+  return decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason: "ok" }, key(), null);
+}
+
+/** Runs the jobs until the fake provider has settled the refund. */
+async function settleRefund(refundId: string) {
+  for (let i = 0; i < 8; i += 1) {
+    await drainJobs();
+    const r = await db().refund.findUniqueOrThrow({ where: { id: refundId } });
+    if (r.state === "SUCCEEDED" || r.state === "FAILED") return r;
+    advanceSeconds(10);
+  }
+  return db().refund.findUniqueOrThrow({ where: { id: refundId } });
+}
+
+async function approveAndSettle(refundId: string) {
+  const finance = await staffIdentity("FINANCE");
+  const refund = await db().refund.findUniqueOrThrow({ where: { id: refundId } });
+  await decideRefund(finance, refundId, { expectedVersion: refund.version, decision: "APPROVE", reason: "ok" }, key(), null);
+  return settleRefund(refundId);
 }
 
 /** The default: 3 units of 1,000 with a bundle saving of 1, so the line total is 2,999 (10% commission 300, net 2,699). */
@@ -229,6 +315,24 @@ describe("acceptReturn: collection fee", () => {
       [vendorOrderIds[0], 5_400, 1_500, 1_500],
       [vendorOrderIds[1], 1_800, 500, 500],
     ].sort());
+  });
+
+  it("a mixed BeautyBOX and shop return: each pays its own share; BeautyBOX's share has no ledger entry", async () => {
+    const mixed = await deliveredMixedOrder();
+    const view = await record(ops, input(mixed.orderId, [
+      { orderLineId: mixed.firstPartyLineId, quantity: 1 },
+      { orderLineId: mixed.shopLineId, quantity: 1 },
+    ], { collectionFeeRwf: 2_000 }));
+    // Nets 15,000 and 6,000: a fee of 2,000 and a delivery refund of 2,000 each split 1,429 / 571.
+    expect(view).toMatchObject({ netRwf: 21_000, collectionFeeRwf: 2_000, deliveryRefundRwf: 2_000, refundRwf: 23_000 });
+    expect(view.sellerCharges).toEqual([{ vendorOrderId: mixed.shopSliceId, sellerId: mixed.shopSellerId, clawbackRwf: 5_400, collectionFeeRwf: 571, deliveryRefundRwf: 571 }]);
+    const entries = await ledger();
+    expect(entries.map((e) => [e.type, e.vendorOrderId, e.amountRwf]).sort()).toEqual([
+      ["RETURN_CLAWBACK", mixed.shopSliceId, -5_400n],
+      ["RETURN_COLLECTION_FEE", mixed.shopSliceId, -571n],
+      ["RETURN_DELIVERY_REFUND", mixed.shopSliceId, -571n],
+    ].sort());
+    expect(await db().vendorLedgerEntry.count({ where: { vendorOrderId: mixed.firstPartySliceId } })).toBe(0);
   });
 
   it("first-party faulty: BeautyBOX absorbs the fee", async () => {
@@ -426,5 +530,69 @@ describe("acceptReturn: slices that did not earn (ruling R9)", () => {
     expect(new Set(entries.map((e) => e.vendorOrderId))).toEqual(new Set([earnedId]));
     expect(entries.map((e) => [e.type, e.amountRwf]).sort()).toEqual([["RETURN_CLAWBACK", -899n], ["RETURN_COLLECTION_FEE", -500n], ["RETURN_DELIVERY_REFUND", -1_000n]].sort());
     expect(await db().auditEvent.findMany({ where: { action: "RETURN_LEDGER_SKIPPED" } })).toMatchObject([{ entityType: "vendor_order", entityId: skippedId }]);
+  });
+});
+
+describe("acceptReturn: refund headroom used by goodwill (ruling R11)", () => {
+  it("goodwill used part of the headroom: the return is recorded with a platform shortfall", async () => {
+    const mixed = await deliveredMixedOrder();
+    expect(mixed.totalRwf).toBe(23_000n);
+    const goodwill = await approvedGoodwill(mixed.orderId, mixed.receiptId, 2_000);
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+
+    // The whole order comes back faulty: the shop's line to the shop, BeautyBOX's line to the shelf.
+    const toShop = await record(ops, input(mixed.orderId, [{ orderLineId: mixed.shopLineId, quantity: 1 }], { disposition: "RETURN_TO_SELLER" }));
+    expect(toShop).toMatchObject({ refundRwf: 8_000, shortfallRwf: 0 });
+    const lotBefore = await db().inventoryLot.findUniqueOrThrow({ where: { id: mixed.lotId } });
+    const restocked = await record(ops, input(mixed.orderId, [{ orderLineId: mixed.firstPartyLineId, quantity: 1 }], { disposition: "RESTOCK" }));
+    // 23,000 collected, 2,000 goodwill and 8,000 already refunded: 13,000 is left for the 15,000 owed.
+    expect(restocked).toMatchObject({ refundRwf: 15_000, shortfallRwf: 2_000, caseId: toShop.caseId });
+    expect(await db().refund.findUniqueOrThrow({ where: { id: restocked.refundId! } })).toMatchObject({ amountRwf: 13_000n, state: "REQUESTED" });
+    const shortfall = await db().refundObligation.findUniqueOrThrow({ where: { dedupeKey: `return:${restocked.id}:shortfall` } });
+    expect(shortfall).toMatchObject({ source: "SHORTFALL_PLATFORM", amountRwf: 2_000n, platformFundedRwf: 2_000n, caseId: restocked.caseId });
+    expect(await db().refundObligation.findUniqueOrThrow({ where: { dedupeKey: `return:${restocked.id}` } })).toMatchObject({ source: "RETURN", amountRwf: 15_000n });
+    expect(await db().auditEvent.count({ where: { action: "REFUND_SHORTFALL_RECORDED", entityId: shortfall.id } })).toBe(1);
+    // The clawback and the restock stand.
+    expect(await ledger({ type: "RETURN_CLAWBACK" })).toMatchObject([{ vendorOrderId: mixed.shopSliceId, amountRwf: -5_400n }]);
+    expect(await db().inventoryMovement.findMany({ where: { type: "RETURN_ACCEPTED" } })).toMatchObject([{ lotId: mixed.lotId, onHandDelta: 1 }]);
+    expect((await db().inventoryLot.findUniqueOrThrow({ where: { id: mixed.lotId } })).quantityOnHand).toBe(lotBefore.quantityOnHand + 1);
+
+    // The case closes once both refunds succeed and are verified: the shortfall is platform-funded.
+    expect((await approveAndSettle(toShop.refundId!)).state).toBe("SUCCEEDED");
+    expect((await db().refundCase.findUniqueOrThrow({ where: { id: restocked.caseId! } })).state).toBe("OPEN");
+    expect((await approveAndSettle(restocked.refundId!)).state).toBe("SUCCEEDED");
+    expect(await db().refundAllocation.findMany({ where: { refundId: restocked.refundId! } })).toMatchObject([{ intendedAmountRwf: 13_000n, verifiedAmountRwf: 13_000n }]);
+    expect((await db().refundCase.findUniqueOrThrow({ where: { id: restocked.caseId! } })).state).toBe("CLOSED");
+  });
+
+  it("goodwill used the whole receipt: the return opens a case with only a shortfall and no Refund", async () => {
+    const { orderId, receiptId, linesBySeller } = await deliveredThirdPartyOrder([bundleSeller()]);
+    const goodwill = await approvedGoodwill(orderId, receiptId!, 4_999);
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+    const refundsBefore = await db().refund.count();
+
+    const view = await record(ops, input(orderId, [{ orderLineId: linesBySeller[0]![0]!.id, quantity: 1 }], { disposition: "RETURN_TO_SELLER" }));
+    expect(view).toMatchObject({ refundRwf: 2_999, shortfallRwf: 2_999, refundId: null });
+    expect(view.caseId).not.toBeNull();
+    expect(await db().refund.count()).toBe(refundsBefore);
+    const obligations = await db().refundObligation.findMany({ where: { caseId: view.caseId! }, orderBy: { createdAt: "asc" } });
+    expect(obligations.map((o) => [o.source, o.amountRwf, o.platformFundedRwf]).sort()).toEqual([["RETURN", 2_999n, 0n], ["SHORTFALL_PLATFORM", 2_999n, 2_999n]].sort());
+    // Nothing is left for pawaPay to pay, so the case has no refund to wait for.
+    expect((await db().refundCase.findUniqueOrThrow({ where: { id: view.caseId! } })).state).toBe("CLOSED");
+    expect(await ledger({ type: "RETURN_CLAWBACK" })).toMatchObject([{ amountRwf: -899n }]);
+  });
+
+  it("an in-flight goodwill refund does not block a return", async () => {
+    const { orderId, receiptId, linesBySeller } = await deliveredThirdPartyOrder([bundleSeller()]);
+    // Approved and queued, never settled: it holds 2,000 of the 4,999 receipt.
+    const goodwill = await approvedGoodwill(orderId, receiptId!, 2_000);
+    expect((await db().refund.findUniqueOrThrow({ where: { id: goodwill.id } })).state).toBe("QUEUED");
+
+    const view = await record(ops, input(orderId, [{ orderLineId: linesBySeller[0]![0]!.id, quantity: 2 }], { disposition: "RETURN_TO_SELLER" }));
+    // 1,999 + 2,000 delivery owed; 2,999 is what the receipt can still pay.
+    expect(view).toMatchObject({ refundRwf: 3_999, shortfallRwf: 1_000 });
+    expect(await db().refund.findUniqueOrThrow({ where: { id: view.refundId! } })).toMatchObject({ amountRwf: 2_999n, state: "REQUESTED" });
+    expect(await db().returnRecord.count()).toBe(1);
+    expect(await db().auditEvent.count({ where: { action: "REFUND_RESIDUAL_DEFERRED" } })).toBe(0);
   });
 });

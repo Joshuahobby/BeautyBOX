@@ -6,7 +6,7 @@ import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { InitiationResult, RefundRequest, RefundStatus } from "@/adapters/payments/types";
 import { createProduct } from "@/modules/dev/fixtures";
 import { openRefundCase } from "@/modules/refunds/cases";
-import { addObligation, addResidualOrShortfall, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
+import { addObligation, addObligationWithShortfall, addResidualOrShortfall, owedUnallocatedRwf, resumeDeferredResidual } from "@/modules/refunds/obligations";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { decideRefund, handleRefundCheck, requestRefund, resolveRefundReview, type RefundView } from "@/modules/refunds/refunds";
 import { lockOrderAggregate, lockReceipt } from "@/modules/shared/locks";
@@ -510,5 +510,54 @@ describe("fix round 2: a full-cancel residual waits for final goodwill (ruling R
     expect(await db().refundObligation.findFirstOrThrow({ where: { caseId, source: "FULL_CANCEL" } })).toMatchObject({ amountRwf: 6000n });
     expect(await db().refundObligation.count({ where: { caseId, source: "SHORTFALL_PLATFORM" } })).toBe(0);
     expect(await caseState(caseId)).toBe("OPEN");
+  });
+});
+
+describe("Task 8 fix round 1: a mandatory obligation with a platform shortfall (ruling R11)", () => {
+  /** A return-style obligation of 8,000 on the receipt, its case opened even when the receipt is exhausted. */
+  function returnObligation(p: Awaited<ReturnType<typeof paidOrder>>, dedupeKey: string, caseId?: string) {
+    return underLocks(p.order.id, p.receipt.id, async (tx) => {
+      const id = caseId ?? (await openRefundCase(tx, { orderId: p.order.id, receiptId: p.receipt.id, source: "RETURN", reason: "Returned items" }, { evenWhenExhausted: true }))!;
+      const result = await addObligationWithShortfall(tx, { caseId: id, orderId: p.order.id, receiptId: p.receipt.id, source: "RETURN", amountRwf: 8000n, dedupeKey });
+      return { caseId: id, ...result };
+    });
+  }
+
+  it("records the shortfall once; a replay returns the same numbers and writes nothing", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 3000, "Goodwill");
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+
+    const dedupeKey = `return:${randomUUID()}`;
+    const first = await returnObligation(p, dedupeKey);
+    // 10,000 collected, 3,000 goodwill paid: 7,000 can still go through pawaPay, 1,000 is platform-funded.
+    expect(first).toMatchObject({ created: true, payableRwf: 7000n, shortfallRwf: 1000n });
+    const shortfall = await db().refundObligation.findUniqueOrThrow({ where: { dedupeKey: `${dedupeKey}:shortfall` } });
+    expect(shortfall).toMatchObject({ source: "SHORTFALL_PLATFORM", amountRwf: 1000n, platformFundedRwf: 1000n, caseId: first.caseId });
+
+    const before = { obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() };
+    const replay = await returnObligation(p, dedupeKey, first.caseId);
+    expect(replay).toEqual({ caseId: first.caseId, obligationId: first.obligationId, created: false, payableRwf: 7000n, shortfallRwf: 1000n });
+    expect({ obligations: await db().refundObligation.count(), audits: await db().auditEvent.count() }).toEqual(before);
+    expect(await db().auditEvent.count({ where: { action: "REFUND_SHORTFALL_RECORDED" } })).toBe(1);
+  });
+
+  it("no shortfall when the receipt can pay it all", async () => {
+    const p = await paidOrder();
+    expect(await returnObligation(p, `return:${randomUUID()}`)).toMatchObject({ created: true, payableRwf: 8000n, shortfallRwf: 0n });
+    expect(await db().refundObligation.count({ where: { source: "SHORTFALL_PLATFORM" } })).toBe(0);
+  });
+
+  it("an exhausted receipt opens a case only with evenWhenExhausted; the whole amount is then a shortfall", async () => {
+    const staff = await finance();
+    const p = await paidOrder();
+    const goodwill = await approvedRefund(staff, p, 10000, "Goodwill");
+    expect((await settleRefund(goodwill.id)).state).toBe("SUCCEEDED");
+    const opened = (evenWhenExhausted: boolean) => underLocks(p.order.id, p.receipt.id, (tx) =>
+      openRefundCase(tx, { orderId: p.order.id, receiptId: p.receipt.id, source: "RETURN", reason: "Returned items" }, { evenWhenExhausted }));
+    expect(await opened(false)).toBeNull();
+    expect(await opened(true)).not.toBeNull();
+    expect(await returnObligation(p, `return:${randomUUID()}`)).toMatchObject({ payableRwf: 0n, shortfallRwf: 8000n });
   });
 });
