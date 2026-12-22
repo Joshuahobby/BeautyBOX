@@ -34,7 +34,11 @@ export async function resolveRefundMismatch(
   const reason = input.reason.trim();
   const reference = input.reference.trim();
   if (!reason || !reference) throw new DomainError("VALIDATION_ERROR", "Give a reference and the reason for this resolution.");
-  if (reference.length > 120 || /(?:\+?250|0)7\d{8}/.test(reference.replace(/[\s()-]+/g, ""))) {
+  const normalizedReference = reference.normalize("NFKC");
+  if (
+    reference.length > 120 ||
+    /(?<!\d)(?:\+?250|0)[\s./()-]*7[2389]\d[\s./()-]*\d{3}[\s./()-]*\d{3}(?!\d)/.test(normalizedReference)
+  ) {
     throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
   }
   assertSafeStaffReason(reason);
@@ -75,7 +79,7 @@ export async function resolveRefundMismatch(
           throw new DomainError("VALIDATION_ERROR", "Confirm the amount paid in RWF.");
         }
         paid = confirmed ?? reported!;
-        if (reported !== null && reported < approved && paid > reported) {
+        if (reported !== null && paid > reported) {
           throw new DomainError("VALIDATION_ERROR", "The confirmed amount exceeds the verified payment.");
         }
         break;
