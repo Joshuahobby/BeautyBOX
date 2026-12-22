@@ -275,12 +275,16 @@ export function CartView({
                 </div>
                 <div className={styles.lineBody}>
                   <div className={styles.lineTop}>
-                    <Link
-                      href={`/products/${line.productSlug}`}
-                      className={styles.lineTitle}
-                    >
-                      {line.title}
-                    </Link>
+                    {line.productSlug ? (
+                      <Link
+                        href={`/products/${line.productSlug}`}
+                        className={styles.lineTitle}
+                      >
+                        {line.title}
+                      </Link>
+                    ) : (
+                      <span className={styles.lineTitle}>{line.title}</span>
+                    )}
                     <strong className={styles.lineTotal + " tabular"}>
                       <Money amount={line.lineTotalRwf} />
                     </strong>

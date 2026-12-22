@@ -177,7 +177,6 @@ describe("the pilot visibility gate (visibleToShoppers)", () => {
       productSlug: "",
       sku: "",
       title: "Unavailable item",
-      attributes: {},
       unitPriceRwf: 0,
       regularUnitPriceRwf: 0,
       priceVersion: 0,
@@ -188,14 +187,15 @@ describe("the pilot visibility gate (visibleToShoppers)", () => {
       offer: null,
       issues: ["UNAVAILABLE"],
     });
+    expect(hiddenLine.attributes).toEqual({});
     const cartView = await getCartView(session);
     expect(cartView.canCheckout).toBe(false);
     expect(cartView.subtotalRwf).toBe(ownLinePrice);
-    expect(cartView.lines.find((l) => l.variantId === s.variantId)).toMatchObject({
+    const cartHiddenLine = cartView.lines.find((l) => l.variantId === s.variantId)!;
+    expect(cartHiddenLine).toMatchObject({
       productSlug: "",
       sku: "",
       title: "Unavailable item",
-      attributes: {},
       unitPriceRwf: 0,
       regularUnitPriceRwf: null,
       previousUnitPriceRwf: null,
@@ -203,6 +203,7 @@ describe("the pilot visibility gate (visibleToShoppers)", () => {
       availableQuantity: 0,
       issues: ["UNAVAILABLE"],
     });
+    expect(cartHiddenLine.attributes).toEqual({});
     const checkoutView = await getCheckoutView(session, checkout.id);
     expect(checkoutView.productsRwf).toBe(ownLinePrice);
     expect(JSON.stringify(checkoutView)).not.toContain("Secret Hidden Serum");
