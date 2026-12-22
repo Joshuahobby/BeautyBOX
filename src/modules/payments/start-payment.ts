@@ -1,15 +1,17 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import type { DeliveryQuoteLeg } from "@/generated/prisma/client";
 import { transaction, type Tx } from "@/server/db";
 import { encryptField } from "@/server/crypto";
 import { addSeconds, now } from "@/modules/shared/clock";
-import { DomainError } from "@/modules/shared/errors";
+import { DomainError, isDomainError } from "@/modules/shared/errors";
 import { sumRwf, toRwf } from "@/modules/shared/money";
 import { maskPhone, normalizeRwandaMobile } from "@/modules/shared/phone";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { assertBasketPurchasable, evaluateBasket } from "@/modules/cart/basket";
-import { assertSaleFlowOpen, kigaliToday, operatingContext } from "@/modules/settings/settings";
-import { assertSnapshotRecipientReady, lockOwnCheckout } from "@/modules/checkout/checkout";
+import { assertSaleFlowOpen, kigaliToday, operatingContext, type OperatingContext } from "@/modules/settings/settings";
+import { assertMarketplaceRecipientEmail, assertSnapshotRecipientReady, lockOwnCheckout } from "@/modules/checkout/checkout";
+import { assertBagAllowed, bagDeliveryWindow, bagOrigins } from "@/modules/delivery/quote";
 import { lockAndPlanTakes, reserveTakes } from "@/modules/inventory/stock";
 import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
@@ -27,6 +29,12 @@ import { paymentProviderCode } from "./provider";
 //
 // Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
 // attempt -> reservation -> lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
+//
+// Phase 2 M3b-1 (DR-184): a quote taken while the marketplace is open has one delivery leg per
+// seller of the bag. Such a quote is paid only while the marketplace is still open and every
+// leg's dispatch point is exactly as it was quoted; the order then keeps the fee parts, the
+// delivery window and the primary seller, and each slice keeps its own leg fee. A quote without
+// legs is a Phase 1 quote and is handled as before.
 
 export type PayRequest = {
   expectedRevision: number;
@@ -111,7 +119,13 @@ export async function startPayment(
       throw new DomainError("QUOTE_EXPIRED", "Delivery fee needs updating. Recalculate before paying.");
     }
     if (quote.tariffId !== ctx.tariff.id || quote.tariffVersion !== ctx.tariff.version || quote.originLocationId !== ctx.location.id || quote.originVersion !== ctx.location.version) {
-      throw new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
+      throw quoteChanged();
+    }
+    // A multi-origin quote: still sellable only with the marketplace open, and every leg's dispatch point unchanged.
+    const legs = await tx.deliveryQuoteLeg.findMany({ where: { quoteId: quote.id } });
+    if (legs.length > 0) {
+      if (!ctx.settings.marketplaceEnabled) throw quoteChanged();
+      await assertLegOriginsCurrent(tx, ctx, legs);
     }
 
     // 3. Basket: lock the cart, revalidate prices/publication/stock; must match the quote.
@@ -122,6 +136,7 @@ export async function startPayment(
     if (basket.fingerprint !== quote.basketFingerprint) {
       throw new DomainError("QUOTE_INVALID", "Your basket changed. Review the new total before paying.");
     }
+    const marketplace = await marketplaceBag(tx, { ctx, checkout, legs, basket });
 
     // 4. Server-derived money. The client's figure only confirms what was reviewed.
     const productsRwf = basket.subtotalRwf;
@@ -141,6 +156,7 @@ export async function startPayment(
       productsRwf,
       deliveryRwf,
       totalRwf,
+      marketplace,
     });
 
     // 6. One attempt with a fresh provider deposit id, persisted before any provider call.
@@ -212,6 +228,99 @@ export async function startPayment(
   });
 }
 
+const quoteChanged = () => new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
+
+/** What a multi-origin quote adds to the order snapshot. Null for a Phase 1 (single-origin) quote. */
+type MarketplaceSnapshot = {
+  legs: DeliveryQuoteLeg[];
+  primarySellerId: string;
+  estimatedDeliveryWindow: string | null;
+};
+
+/**
+ * Every leg's dispatch point must still be what was quoted: the same seller's, the same version,
+ * active, and for a marketplace shop still approved. BeautyBOX's own leg must be the active
+ * location at its current version. Anything else means the fee or the pickup changed.
+ */
+async function assertLegOriginsCurrent(tx: Tx, ctx: OperatingContext, legs: readonly DeliveryQuoteLeg[]): Promise<void> {
+  const locations = await tx.dispatchLocation.findMany({
+    where: { id: { in: legs.map((leg) => leg.originLocationId) } },
+    select: { id: true, sellerId: true, version: true, isActive: true, approvalState: true, seller: { select: { type: true } } },
+  });
+  for (const leg of legs) {
+    const location = locations.find((candidate) => candidate.id === leg.originLocationId);
+    const current =
+      location !== undefined &&
+      location.sellerId === leg.sellerId &&
+      location.version === leg.originVersion &&
+      location.isActive &&
+      (location.seller.type === "THIRD_PARTY"
+        ? location.approvalState === "APPROVED"
+        : location.id === ctx.location.id && location.version === ctx.location.version);
+    if (!current) throw quoteChanged();
+  }
+}
+
+/** The leg the delivery fee is charged for: the dearest, then the farthest, then the lower seller id (as the quote chose it). */
+function primaryLeg(legs: readonly DeliveryQuoteLeg[]): DeliveryQuoteLeg {
+  return [...legs].sort(
+    (a, b) =>
+      (a.legBandFeeRwf === b.legBandFeeRwf ? 0 : a.legBandFeeRwf > b.legBandFeeRwf ? -1 : 1) ||
+      (b.distanceMetres ?? 0) - (a.distanceMetres ?? 0) ||
+      (a.sellerId < b.sellerId ? -1 : a.sellerId > b.sellerId ? 1 : 0),
+  )[0]!;
+}
+
+/**
+ * The marketplace checks on the revalidated basket (step 3).
+ *
+ * A quote with legs: the basket's sellers and their dispatch points must be exactly the legs',
+ * the bag limits must still hold under the current settings, and a bag with a marketplace shop's
+ * goods needs the recipient's e-mail (DR-175). Returns what the order snapshot keeps.
+ *
+ * A quote without legs is a Phase 1 quote: with the marketplace open it may still pay for
+ * BeautyBOX's own goods (for example a staff-set delivery fee), never for a shop's.
+ */
+async function marketplaceBag(
+  tx: Tx,
+  input: {
+    ctx: OperatingContext;
+    checkout: { recipientEmail: string | null };
+    legs: DeliveryQuoteLeg[];
+    basket: Awaited<ReturnType<typeof evaluateBasket>>;
+  },
+): Promise<MarketplaceSnapshot | null> {
+  const { ctx, legs, basket } = input;
+  const productIds = basket.lines.map((line) => line.productId);
+  if (legs.length === 0) {
+    if (ctx.settings.marketplaceEnabled) {
+      const otherSellers = await tx.product.count({ where: { id: { in: productIds }, sellerId: { not: ctx.location.sellerId } } });
+      if (otherSellers > 0) throw quoteChanged();
+    }
+    return null;
+  }
+  let origins: Awaited<ReturnType<typeof bagOrigins>>;
+  try {
+    origins = await bagOrigins(tx, ctx, productIds);
+    assertBagAllowed(ctx.settings, origins, basket.lines);
+  } catch (error) {
+    // A limit or a shop changed since the quote: the shopper reviews a new quote, which explains why.
+    if (isDomainError(error)) throw quoteChanged();
+    throw error;
+  }
+  const asQuoted =
+    origins.length === legs.length &&
+    origins.every((origin) => legs.some((leg) => leg.sellerId === origin.sellerId && leg.originLocationId === origin.location.id));
+  if (!asQuoted) throw quoteChanged();
+  if (origins.some((origin) => origin.sellerType === "THIRD_PARTY")) assertMarketplaceRecipientEmail(input.checkout);
+  return {
+    legs,
+    primarySellerId: primaryLeg(legs).sellerId,
+    // Evaluated again now: the cutoff may have passed since the quote.
+    estimatedDeliveryWindow: bagDeliveryWindow(ctx.settings, origins, now()).label,
+  };
+}
+
 async function upsertOrderSnapshot(
   tx: Tx,
   input: {
@@ -223,9 +332,10 @@ async function upsertOrderSnapshot(
     productsRwf: number;
     deliveryRwf: number;
     totalRwf: number;
+    marketplace: MarketplaceSnapshot | null;
   },
 ) {
-  const { checkout, quote, ctx, basket } = input;
+  const { checkout, quote, ctx, basket, marketplace } = input;
   assertSnapshotRecipientReady(checkout);
   const existingRows = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM commerce.orders WHERE checkout_id = ${checkout.id}::uuid FOR UPDATE`;
@@ -251,6 +361,25 @@ async function upsertOrderSnapshot(
     deliveryRwf: BigInt(input.deliveryRwf),
     totalRwf: BigInt(input.totalRwf),
   };
+  // M3b-1: the fee parts exactly as quoted (0 for an absorbed extra-stop fee), the delivery window
+  // and the seller whose leg the fee is charged for. orders.effective_delivery_rwf follows
+  // delivery_rwf through its trigger. A Phase 1 quote leaves all of these as they are.
+  const firstPartyOnly = {
+    primarySellerId: ctx.location.sellerId,
+    primaryDeliveryRwf: null,
+    extraStopDeliveryRwf: null,
+    extraStopRateRwfSnapshot: null,
+    estimatedDeliveryWindow: null,
+  };
+  const deliveryParts = marketplace
+    ? {
+        primarySellerId: marketplace.primarySellerId,
+        primaryDeliveryRwf: quote.primaryBandFeeRwf,
+        extraStopDeliveryRwf: quote.extraStopFeeRwf,
+        extraStopRateRwfSnapshot: quote.extraStopRateRwf,
+        estimatedDeliveryWindow: marketplace.estimatedDeliveryWindow,
+      }
+    : null;
   const dataOrigin = basket.lines.length > 0 ? await basketDataOrigin(tx, basket.lines.map((l) => l.productId)) : "SYNTHETIC_DEMO";
 
   let order;
@@ -265,6 +394,7 @@ async function upsertOrderSnapshot(
         snapshotRevision: 1,
         dataOrigin,
         ...snapshot,
+        ...deliveryParts,
       },
     });
   } else {
@@ -277,9 +407,11 @@ async function upsertOrderSnapshot(
     const receipts = await tx.paymentReceipt.count({ where: { orderId: existing.id } });
     if (unresolved > 0) throw new DomainError("PAYMENT_UNRESOLVED", "A payment for this order is still being checked. Do not pay again.");
     if (receipts > 0) throw new DomainError("ACTION_NOT_ALLOWED", "This order already has a payment. Contact support.");
+    // A new revision replaces an earlier multi-origin revision's parts, also when it is a Phase 1 quote.
+    const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
     order = await tx.order.update({
       where: { id: existing.id },
-      data: { ...snapshot, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
+      data: { ...snapshot, ...parts, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
     });
   }
 
@@ -305,6 +437,9 @@ async function upsertOrderSnapshot(
     orderReference: order.reference,
     snapshotRevision: order.snapshotRevision,
     orderSellerId: ctx.location.sellerId,
+    ...(marketplace
+      ? { allowMultiSeller: true, legDeliveryRwf: new Map(marketplace.legs.map((leg) => [leg.sellerId, leg.legBandFeeRwf])) }
+      : {}),
   });
   return order;
 }

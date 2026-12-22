@@ -115,7 +115,11 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
     if (available === 0) issues.push("UNAVAILABLE");
     else if (available < line.quantity) issues.push("INSUFFICIENT_STOCK");
     if (toRwf(line.seenPriceRwf) !== unitPriceRwf) issues.push("PRICE_CHANGED");
-    if (variant.parcelClass !== "STANDARD") issues.push("SPECIAL_PARCEL");
+    // M3b-1 (DR-184): with the marketplace open a bulky item may travel, within the bag limits the
+    // delivery quote enforces (settings.maxBagBulkyItems). Special handling never travels. With the
+    // marketplace off, only a standard parcel does, as before.
+    const parcelBlocked = settings.marketplaceEnabled ? variant.parcelClass === "SPECIAL_HANDLING" : variant.parcelClass !== "STANDARD";
+    if (parcelBlocked) issues.push("SPECIAL_PARCEL");
     return {
       variantId: variant.id,
       productId: product.id,

@@ -1,7 +1,7 @@
 import "server-only";
 import type { DeliveryState, Order, VendorOrderState } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
-import { now } from "@/modules/shared/clock";
+import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { currentSettings } from "@/modules/settings/settings";
@@ -10,19 +10,25 @@ import { commissionFor } from "@/modules/shared/money-split";
 // Vendor Order slices (Phase 2 M2a, spec §4.2 M2 and §4.3.D). Each order snapshot revision
 // is split into one slice per seller in commerce.vendor_orders. A new revision marks the
 // earlier revisions' slices superseded and never rewrites them. While marketplaceEnabled is
-// false every slice is the shop's own (FIRST_PARTY); M3b lifts the one-seller guard below.
+// false every slice is the shop's own (FIRST_PARTY). M3b-1 (DR-184): a bag quoted with one
+// delivery leg per seller may hold several sellers' slices (allowMultiSeller).
 
 export type SliceLine = { sellerId: string; lineTotalRwf: bigint };
 export type PlannedSlice = { sellerId: string; sliceIndex: number; subtotalRwf: bigint; lineCount: number };
 
+const NOT_SOLD_HERE = "Some items in your basket can't be bought here yet. Remove them to continue.";
+
 /**
  * Groups a revision's lines by seller. The order's own seller is slice 1; other sellers
  * follow in ascending seller id, so the same lines always get the same slice numbers.
+ *
+ * Another seller's line is refused unless the caller passes `allowMultiSeller` (M3b-1): only
+ * startPayment does, for a bag whose quote has a delivery leg for every seller.
  */
-export function planSlices(lines: readonly SliceLine[], orderSellerId: string): PlannedSlice[] {
+export function planSlices(lines: readonly SliceLine[], orderSellerId: string, options: { allowMultiSeller?: boolean } = {}): PlannedSlice[] {
   // M2a: third-party goods must never reach checkout while slices are first-party only.
-  if (lines.some((line) => line.sellerId !== orderSellerId)) {
-    throw new DomainError("ACTION_NOT_ALLOWED", "Some items in your basket can't be bought here yet. Remove them to continue.");
+  if (options.allowMultiSeller !== true && lines.some((line) => line.sellerId !== orderSellerId)) {
+    throw new DomainError("ACTION_NOT_ALLOWED", NOT_SOLD_HERE);
   }
   const totals = new Map<string, { subtotalRwf: bigint; lineCount: number }>();
   for (const line of lines) {
@@ -50,10 +56,22 @@ export function vendorOrderReference(orderReference: string, snapshotRevision: n
  * Writes the slices of one order revision from its order_lines (seller read through
  * variants → products), after marking the slices of earlier revisions superseded. Call it
  * inside the transaction that wrote the revision, with the order row already locked.
+ *
+ * `allowMultiSeller` (M3b-1) lets the revision hold other sellers' lines. Even then a shop's
+ * line is refused while the marketplace is off, and so is a line of a BeautyBOX seller other
+ * than the order's own. `legDeliveryRwf` is each seller's own delivery leg fee from the quote
+ * (DeliveryQuoteLeg.legBandFeeRwf); when it is given, every slice must have one.
  */
 export async function writeRevisionSlices(
   tx: Tx,
-  input: { orderId: string; orderReference: string; snapshotRevision: number; orderSellerId: string },
+  input: {
+    orderId: string;
+    orderReference: string;
+    snapshotRevision: number;
+    orderSellerId: string;
+    allowMultiSeller?: boolean;
+    legDeliveryRwf?: ReadonlyMap<string, bigint>;
+  },
 ): Promise<void> {
   const lines = await tx.$queryRaw<{ seller_id: string; line_total_rwf: bigint }[]>`
     SELECT p.seller_id, ol.line_total_rwf
@@ -62,7 +80,9 @@ export async function writeRevisionSlices(
       JOIN commerce.products p ON p.id = v.product_id
      WHERE ol.order_id = ${input.orderId}::uuid AND ol.snapshot_revision = ${input.snapshotRevision}`;
   if (lines.length === 0) throw new Error("An order revision without lines cannot be sliced.");
-  const plan = planSlices(lines.map((l) => ({ sellerId: l.seller_id, lineTotalRwf: l.line_total_rwf })), input.orderSellerId);
+  const plan = planSlices(lines.map((l) => ({ sellerId: l.seller_id, lineTotalRwf: l.line_total_rwf })), input.orderSellerId, {
+    allowMultiSeller: input.allowMultiSeller,
+  });
   const sellers = await tx.seller.findMany({
     where: { id: { in: plan.map((s) => s.sellerId) } },
     select: { id: true, type: true, commissionBpsOverride: true },
@@ -71,7 +91,16 @@ export async function writeRevisionSlices(
   // M3a: the commission snapshot is written explicitly (the fill trigger only covers M2c
   // inserts). BeautyBOX's own slices take 0 bps; a third-party slice takes its shop's
   // override, else the settings default, read only when such a slice exists.
-  const defaultBps = sellers.some((s) => s.type === "THIRD_PARTY") ? (await currentSettings(tx)).defaultCommissionBps : 0;
+  const settings = sellers.some((s) => s.type === "THIRD_PARTY") ? await currentSettings(tx) : null;
+  const defaultBps = settings?.defaultCommissionBps ?? 0;
+  if (input.allowMultiSeller === true) {
+    // Read in this transaction: a marketplace switched off since the quote sells no shop's goods.
+    const refused = sellers.some((s) => (s.type === "THIRD_PARTY" ? settings?.marketplaceEnabled !== true : s.id !== input.orderSellerId));
+    if (refused) throw new DomainError("ACTION_NOT_ALLOWED", NOT_SOLD_HERE);
+  }
+  if (input.legDeliveryRwf && plan.some((slice) => !input.legDeliveryRwf!.has(slice.sellerId))) {
+    throw new Error("Every slice of a multi-origin order needs its seller's delivery leg.");
+  }
 
   const at = now();
   await tx.vendorOrder.updateMany({
@@ -96,6 +125,7 @@ export async function writeRevisionSlices(
         commissionRwf,
         vendorNetRwf: slice.subtotalRwf - commissionRwf,
         commissionRule: COMMISSION_RULE,
+        legDeliveryRwf: input.legDeliveryRwf?.get(slice.sellerId) ?? null,
         createdAt: at,
         updatedAt: at,
       };
@@ -144,6 +174,35 @@ const SLICE_MOVES: Record<VendorOrderState, readonly VendorOrderState[]> = {
 
 export function canMoveSlice(from: VendorOrderState, to: VendorOrderState): boolean {
   return SLICE_MOVES[from].includes(to);
+}
+
+/** DR-175: a shop is alerted 15 minutes after payment, so the first SLA check of a slice is due then. */
+export const VENDOR_ORDER_SLA_ALERT_MINUTES = 15;
+
+/** The one SLA check job of a shop slice (type VENDOR_ORDER_SLA_CHECK, entity = the slice). */
+export const VENDOR_ORDER_SLA_KEY = (vendorOrderId: string) => `vendor-order-sla:${vendorOrderId}`;
+
+/**
+ * Opens the shops' slices of a paid, fully allocated order: every THIRD_PARTY slice of the
+ * order's current revision that is still AWAITING_PAYMENT moves to PAID_PENDING_ACCEPT, with
+ * slaDeadlineAt = paidAt + settings.vendorAcceptSlaMinutes. Call it with the order and its
+ * slices locked (lockVendorOrders). Returns the slices it opened, in id order; a slice that is
+ * already open, on hold or cancelled is left alone, so running it again opens nothing.
+ */
+export async function openThirdPartySlices(tx: Tx, orderId: string, paidAt: Date): Promise<{ id: string; sellerId: string }[]> {
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { snapshotRevision: true } });
+  const slices = await tx.vendorOrder.findMany({
+    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY", state: "AWAITING_PAYMENT" },
+    orderBy: { id: "asc" },
+    select: { id: true, sellerId: true },
+  });
+  if (slices.length === 0) return [];
+  const { vendorAcceptSlaMinutes } = await currentSettings(tx);
+  await tx.vendorOrder.updateMany({
+    where: { id: { in: slices.map((slice) => slice.id) } },
+    data: { state: "PAID_PENDING_ACCEPT", slaDeadlineAt: addSeconds(paidAt, vendorAcceptSlaMinutes * 60), version: { increment: 1 }, updatedAt: paidAt },
+  });
+  return slices;
 }
 
 /**
