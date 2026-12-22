@@ -2,6 +2,7 @@ import "server-only";
 import { authAdminAdapter } from "@/adapters/registry";
 import { audit } from "@/modules/audit/audit";
 import { now } from "@/modules/shared/clock";
+import { recomputeSellerPayoutHold } from "@/modules/payouts/hold";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
@@ -59,7 +60,8 @@ export async function markVendorMfaVerified(ctx: VendorContext, requestId: strin
 
     let payoutHoldCleared = false;
     if (recovering) {
-      // Missing or legacy reset evidence must leave the hold in place.
+      // A reset recorded by an earlier build left no hold evaluation: its own audit record then says
+      // whether it added the hold. Missing evidence leaves the hold in place.
       const resetAddedHold = await tx.auditEvent.findFirst({
         where: {
           entityType: "SellerMembership", entityId: owner.id, action: "VENDOR_MFA_RESET",
@@ -70,13 +72,12 @@ export async function markVendorMfaVerified(ctx: VendorContext, requestId: strin
         },
         select: { id: true },
       });
-      if (resetAddedHold) {
-        const released = await tx.seller.updateMany({
-          where: { id: owner.sellerId, payoutHoldActive: true },
-          data: { payoutHoldActive: false, version: { increment: 1 } },
-        });
-        payoutHoldCleared = released.count === 1;
-      }
+      // The member row is already locked by the update above, so the seller lock comes after it.
+      // The hold stays while a complaint pause, another member's reset or an earlier manual hold needs it.
+      const hold = await recomputeSellerPayoutHold(tx, owner.sellerId, {
+        actor: { type: "VENDOR", id: owner.id }, cause: "MFA_RECOVERED", requestId, legacyHoldWasAutomatic: resetAddedHold !== null,
+      });
+      payoutHoldCleared = hold.before && !hold.after;
     }
     await audit(tx, {
       actor: { type: "VENDOR", id: owner.id }, entityType: "SellerMembership", entityId: owner.id,
@@ -93,7 +94,7 @@ export type MfaRecovery =
   | { kind: "SUPERSEDED" };
 
 /**
- * The database half of an admin reset: moves the owner into recovery, holds payouts, voids open
+ * The database half of an admin reset: moves the owner into recovery, holds payouts (recomputeSellerPayoutHold), voids open
  * step-up challenges, audits and queues the notice. Runs inside the caller's transaction and returns
  * the provider user whose factors and sessions must then be revoked, with the owner and credential
  * epoch this recovery belongs to. Calling it again while the same epoch's revocation is still unfinished
@@ -121,10 +122,7 @@ export async function lockAndMarkVendorMfaRecovery(
     WHERE m.seller_id = ${sellerId}::uuid AND m.role = 'OWNER' AND m.is_active AND s.type = 'THIRD_PARTY'
     FOR UPDATE OF m`;
   if (!locked) throw notFound();
-  const owner = await tx.sellerMembership.findUnique({
-    where: { id: locked.id },
-    include: { seller: { select: { type: true, payoutHoldActive: true } } },
-  });
+  const owner = await tx.sellerMembership.findUnique({ where: { id: locked.id } });
   if (!owner) throw notFound();
   if (
     expectedRecovery &&
@@ -146,8 +144,8 @@ export async function lockAndMarkVendorMfaRecovery(
     if (expectedRecovery) return { kind: "SUPERSEDED" };
   }
   // The reset that put the shop on hold keeps ownership of that hold through every later reset of the recovery.
-  let holdAddedByMfaReset = !owner.seller.payoutHoldActive;
-  if (recoveringAgain && owner.seller.payoutHoldActive) {
+  let priorResetAddedHold = false;
+  if (recoveringAgain) {
     const prior = await tx.auditEvent.findFirst({
       where: {
         entityType: "SellerMembership", entityId: owner.id, action: "VENDOR_MFA_RESET",
@@ -155,18 +153,20 @@ export async function lockAndMarkVendorMfaRecovery(
       },
       select: { afterSummary: true },
     });
-    holdAddedByMfaReset = (prior?.afterSummary as { holdAddedByMfaReset?: unknown } | null)?.holdAddedByMfaReset === true;
+    priorResetAddedHold = (prior?.afterSummary as { holdAddedByMfaReset?: unknown } | null)?.holdAddedByMfaReset === true;
   }
   const changed = await tx.sellerMembership.updateMany({
     where: { id: owner.id, version: owner.version, credentialEpoch: owner.credentialEpoch },
     data: { mfaState: "RECOVERY_PENDING", updatedAt: now(), credentialEpoch: { increment: 1 }, version: { increment: 1 } },
   });
   if (!changed.count) throw new DomainError("VERSION_CONFLICT", "The vendor account has changed.");
-  const held = await tx.seller.updateMany({
-    where: { id: sellerId, payoutHoldActive: owner.seller.payoutHoldActive },
-    data: { payoutHoldActive: true, version: { increment: 1 } },
+  // The member is in recovery now, so the shop goes on hold (seller lock after the member lock). The
+  // evaluation records whether a hold was already there, so recovery later lifts only what it may.
+  const hold = await recomputeSellerPayoutHold(tx, sellerId, {
+    actor: { type: "STAFF", id: staff.staffId }, cause: "MFA_RESET", reason: input.reason, requestId: input.requestId,
+    legacyHoldWasAutomatic: priorResetAddedHold,
   });
-  if (!held.count) throw new DomainError("VERSION_CONFLICT", "The vendor payout hold has changed.");
+  const holdAddedByMfaReset = recoveringAgain && hold.before ? priorResetAddedHold : !hold.before;
   await tx.stepUpChallenge.updateMany({
     where: { sellerId, actorAuthUserId: owner.authUserId, consumedAt: null },
     data: { consumedAt: now() },
@@ -175,7 +175,7 @@ export async function lockAndMarkVendorMfaRecovery(
   await audit(tx, {
     actor: { type: "STAFF", id: staff.staffId }, entityType: "SellerMembership", entityId: owner.id,
     action: "VENDOR_MFA_RESET", reason: input.reason, requestId: input.requestId,
-    before: { mfaState: owner.mfaState, credentialEpoch: owner.credentialEpoch, payoutHoldActive: owner.seller.payoutHoldActive },
+    before: { mfaState: owner.mfaState, credentialEpoch: owner.credentialEpoch, payoutHoldActive: hold.before },
     after: {
       mfaState: "RECOVERY_PENDING", credentialEpoch: epoch, payoutHoldActive: true,
       holdAddedByMfaReset,

@@ -1,5 +1,5 @@
 import "server-only";
-import type { Order, VendorOrderState } from "@/generated/prisma/client";
+import type { DeliveryState, Order, VendorOrderState } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
@@ -165,16 +165,48 @@ export async function lockVendorOrders(tx: Tx, orderId: string): Promise<void> {
  * and never veto an order transition. A slice that lags behind (for example after an M1-build
  * hand-over during a rollback) is set straight to the mapped state, and a move that
  * canMoveSlice would refuse is recorded in the audit log instead of failing the command.
+ *
+ * Rider trips (M3b-1, DR-185): an order split over several trips is DISPATCHED from its first
+ * handover until its last delivery, so while it is DISPATCHED a first-party slice with a pickup
+ * stop follows the trip that stop is on, not the order: ACCEPTED until that trip is handed over,
+ * IN_TRANSIT while it is out, DELIVERED once it is delivered. Whoever calls this for a dispatched
+ * order holds the order lock, which every trip command takes first. A slice without a stop (every
+ * Phase 1 order) follows the order as before.
+ *
+ * `vendorOrderIds` limits the sync to those slices: delivery confirmation passes the slices that
+ * rode the delivered trip. Leave it out to bring every first-party slice of the order up to date.
  */
-export async function syncFirstPartySlices(tx: Tx, orderId: string): Promise<void> {
+export async function syncFirstPartySlices(tx: Tx, orderId: string, options: { vendorOrderIds?: readonly string[] } = {}): Promise<void> {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true, snapshotRevision: true } });
-  const target = firstPartySliceState(order);
   const slices = await tx.vendorOrder.findMany({
-    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "FIRST_PARTY" },
+    where: {
+      orderId,
+      ...(options.vendorOrderIds ? { id: { in: [...options.vendorOrderIds] } } : {}),
+      snapshotRevision: order.snapshotRevision,
+      supersededAt: null,
+      sellerType: "FIRST_PARTY",
+    },
     orderBy: { id: "asc" },
   });
+  if (slices.length === 0) return;
+  const tripOf = new Map<string, { state: DeliveryState; collectedAt: Date | null }>();
+  if (order.state === "DISPATCHED") {
+    const stops = await tx.fulfillmentStop.findMany({
+      where: { vendorOrderId: { in: slices.map((slice) => slice.id) }, state: { not: "CANCELLED" } },
+      select: { vendorOrderId: true, fulfillment: { select: { state: true, collectedAt: true } } },
+    });
+    for (const stop of stops) tripOf.set(stop.vendorOrderId, stop.fulfillment);
+  }
   const at = now();
   for (const slice of slices) {
+    const trip = tripOf.get(slice.id);
+    const target: VendorOrderState = !trip
+      ? firstPartySliceState(order)
+      : trip.state === "DELIVERED"
+        ? "DELIVERED"
+        : trip.collectedAt !== null
+          ? "IN_TRANSIT"
+          : "ACCEPTED";
     // A slice cancelled on its own (cancelVendorOrder, resolveStockHold) stays cancelled whatever
     // the order does next: its stock is released and its refund is owed.
     if (slice.state === "CANCELLED_BEFORE_PICKUP") continue;
