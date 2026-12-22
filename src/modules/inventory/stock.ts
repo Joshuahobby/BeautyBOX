@@ -82,6 +82,10 @@ export type LotTake = { orderLineId: string; variantId: string; lotId: string; q
  * picks lots earliest-expiry first, then oldest receipt, preserving the supplier
  * attribution of each lot. All-or-nothing: if any line cannot be fully satisfied the
  * caller's transaction must roll back; no partial basket is ever accepted.
+ *
+ * A bag may hold several sellers' variants. Each seller's lots are sellable at that
+ * seller's own dispatch point (sellableLotCondition), but they are all locked by this one
+ * statement, in one ascending-id order across every seller (DR-011), never seller by seller.
  */
 export async function lockAndPlanTakes(tx: Tx, demand: LineDemand[], scope: StockScope): Promise<LotTake[] | null> {
   if (demand.length === 0) return [];

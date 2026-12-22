@@ -30,7 +30,7 @@ const slug = "third-party-cream";
 const categorySlug = "vendor-shelf";
 const plans = [{ name: "Other set", percentOff: 10, slugs: [slug, "vendor-oil"] }];
 
-async function enableMarketplace(locationId?: string) {
+async function enableMarketplace() {
   const settings = await currentSettings();
   await db().settingsVersion.create({
     data: {
@@ -40,7 +40,6 @@ async function enableMarketplace(locationId?: string) {
       createdAt: new Date(),
       supportContact: settings.supportContact ?? undefined,
       marketplaceEnabled: true,
-      activeLocationId: locationId ?? settings.activeLocationId,
       pwaCart: true,
       reason: "Test marketplace and cart sync",
     },
@@ -48,18 +47,21 @@ async function enableMarketplace(locationId?: string) {
 }
 
 async function fixture() {
-  // Convert the empty shop before creating any products or lots.
+  // Convert the empty shop before creating any products or lots. Both shops are visible to shoppers
+  // (DR-183) and keep their stock at their own approved location, so the checks below turn on the
+  // marketplace switch, seller state and moderation alone.
   const { seller, location } = await seedBaseConfiguration();
   await ownerQuery(
     `UPDATE commerce.sellers SET type = 'THIRD_PARTY', status = 'APPROVED',
-      is_paused = false, slug = 'kigali-glow' WHERE id = $1`,
+      is_paused = false, visible_to_shoppers = true, slug = 'kigali-glow' WHERE id = $1`,
     [seller.id],
   );
+  await db().dispatchLocation.update({ where: { id: location.id }, data: { approvalState: "APPROVED" } });
   const inactive = await db().seller.create({
-    data: { name: "Inactive", slug: "inactive", type: "THIRD_PARTY", status: "APPROVED", isActive: false },
+    data: { name: "Inactive", slug: "inactive", type: "THIRD_PARTY", status: "APPROVED", isActive: false, visibleToShoppers: true },
   });
   const otherLocation = await db().dispatchLocation.create({
-    data: { ...location, id: randomUUID(), sellerId: inactive.id, hours: undefined, parcelRules: {} },
+    data: { ...location, id: randomUUID(), sellerId: inactive.id, approvalState: "APPROVED", hours: undefined, parcelRules: {} },
   });
   await createCategory({ slug: categorySlug, title: "Vendor shelf" });
   async function item(name: string, sellerId = seller.id, moderationState: "APPROVED" | "PENDING_REVIEW" = "APPROVED") {
@@ -165,8 +167,7 @@ it("withholds stock counts for hidden variants even when queried directly by ID"
   expect((await availableQuantities(ids)).size).toBe(0);
   await enableMarketplace();
   expect(await availableQuantities(ids)).toEqual(new Map([[cream.variantId, 5]]));
-  // Scope availability to the second shop so only seller activity hides its five units.
-  await enableMarketplace(otherLocation.id);
+  // Each shop's stock is read at its own location, so only seller activity hides the second shop's five units.
   expect((await availableQuantities([hidden.variantId])).size).toBe(0);
   await db().seller.update({ where: { id: otherLocation.sellerId }, data: { isActive: true } });
   expect(await availableQuantities([hidden.variantId])).toEqual(new Map([[hidden.variantId, 5]]));

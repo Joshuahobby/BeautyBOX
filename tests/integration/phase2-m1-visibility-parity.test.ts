@@ -22,18 +22,21 @@ type VisibilityRow = {
 };
 
 const flags = [false, true];
+// Every seller state, with the pilot switch (DR-183) both ways: 2 types x 6 statuses x 2 x 2 x 2.
 const sellers = Object.values(SellerType).flatMap((type) =>
   Object.values(SellerStatus).flatMap((status) =>
-    flags.flatMap((isActive) => flags.map((isPaused) => ({ type, status, isActive, isPaused }))),
+    flags.flatMap((isActive) =>
+      flags.flatMap((isPaused) => flags.map((visibleToShoppers) => ({ type, status, isActive, isPaused, visibleToShoppers }))),
+    ),
   ),
 );
 
-it.each(flags)("matches PostgreSQL for 48 seller and 720 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+it.each(flags)("matches PostgreSQL for 96 seller and 1,440 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
   const settings = { marketplaceEnabled };
   // The product predicate looks up the seller by ID. Keep a real seller and
   // enumerate the product variants in SQL without creating a full catalogue.
   const { id } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
-  expect(sellers).toHaveLength(48);
+  expect(sellers).toHaveLength(96);
   for (const seller of sellers) {
     await db().seller.update({ where: { id }, data: seller });
     const rows = await db().$queryRaw<VisibilityRow[]>`
@@ -57,7 +60,7 @@ it.each(flags)("matches PostgreSQL for 48 seller and 720 product states with mar
   }
 });
 
-it.each(flags)("the staff pickers' Prisma filter matches isSellerSellable for all 48 seller states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+it.each(flags)("the staff pickers' Prisma filter matches isSellerSellable for all 96 seller states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
   const settings = { marketplaceEnabled };
   const { id } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
   for (const seller of sellers) {
@@ -67,7 +70,7 @@ it.each(flags)("the staff pickers' Prisma filter matches isSellerSellable for al
   }
 });
 
-it.each(flags)("the staff pickers' variant filter matches isProductEligible for 48 seller and 15 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
+it.each(flags)("the staff pickers' variant filter matches isProductEligible for 96 seller and 15 product states with marketplaceEnabled=%s", async (marketplaceEnabled) => {
   const settings = { marketplaceEnabled };
   const { id: sellerId } = await db().seller.create({ data: { name: "Parity shop", isActive: false } });
   const category = await db().category.create({ data: { slug: "parity", title: "Parity" } });
@@ -92,5 +95,5 @@ it.each(flags)("the staff pickers' variant filter matches isProductEligible for 
       }
     }
   }
-  expect(checked).toBe(720);
-}, 120_000);
+  expect(checked).toBe(1440);
+}, 240_000);
