@@ -10,9 +10,9 @@ import { toRwf } from "@/modules/shared/money";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { closeCaseIfDone } from "./cases";
+import { openRefundCase } from "./cases";
 import { hasOwedObligations, mandatoryOutstandingRwf, settleAllocations } from "./obligations";
-import { applyRefundMoneyLeft, lockRefundAggregate, refundView } from "./refunds";
+import { applyRefundMoneyLeft, lockRefundAggregate, reconcileRefundCases, refundView } from "./refunds";
 
 type MismatchInput = {
   expectedVersion: number;
@@ -34,6 +34,9 @@ export async function resolveRefundMismatch(
   const reason = input.reason.trim();
   const reference = input.reference.trim();
   if (!reason || !reference) throw new DomainError("VALIDATION_ERROR", "Give a reference and the reason for this resolution.");
+  if (reference.length > 120 || /(?:\+?250|0)7\d{8}/.test(reference.replace(/[\s()-]+/g, ""))) {
+    throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
+  }
   assertSafeStaffReason(reason);
   const { resolution, resolvedAmountRwf } = input;
   if (resolvedAmountRwf !== undefined && (!Number.isSafeInteger(resolvedAmountRwf) || resolvedAmountRwf < 0)) {
@@ -46,7 +49,8 @@ export async function resolveRefundMismatch(
       requestHash: requestHash("resolveRefundMismatch", input),
     });
     if (claim.kind === "REPLAY") return;
-    const { orderId, receiptId, caseId } = await lockRefundAggregate(tx, refundId);
+    const ref = await lockRefundAggregate(tx, refundId);
+    const { orderId, receiptId, caseId } = ref;
     const refund = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, include: { refundCase: true } });
     if (refund.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "The refund changed. Reload before resolving.");
     if (refund.state !== "SUCCEEDED" || refund.verificationFlag !== "MISMATCH") {
@@ -67,18 +71,20 @@ export async function resolveRefundMismatch(
         paid = reported ?? confirmed!;
         break;
       case "MARK_UNDER_REVIEW_COMPLETE":
-        // Finance can confirm the original amount after an unreadable or excessive report.
-        // Never overwrite immutable evidence of a smaller payment.
-        paid = confirmed ?? (reported !== null && reported < approved ? reported : approved);
-        if (reported !== null && reported < paid) throw new DomainError("VALIDATION_ERROR", "The confirmed amount exceeds the verified payment.");
+        if (confirmed === null && (reported === null || reported > approved)) {
+          throw new DomainError("VALIDATION_ERROR", "Confirm the amount paid in RWF.");
+        }
+        paid = confirmed ?? reported!;
+        if (reported !== null && reported < approved && paid > reported) {
+          throw new DomainError("VALIDATION_ERROR", "The confirmed amount exceeds the verified payment.");
+        }
         break;
       default:
         throw new DomainError("VALIDATION_ERROR", "Choose a resolution.");
     }
     const shortfall = resolution === "RECORD_EXTRA_SHORTFALL" ? approved - paid : 0n;
-    if (paid > approved) throw new DomainError("REFUND_LIMIT", "The provider amount exceeds the approved refund. Check the payment with the provider.");
-    if (resolution === "RECORD_EXTRA_SHORTFALL" && (shortfall <= 0n || refund.refundCase.state !== "OPEN")) {
-      throw new DomainError("ACTION_NOT_ALLOWED", "Only an open case with an underpayment can receive a shortfall.");
+    if (resolution === "RECORD_EXTRA_SHORTFALL" && shortfall <= 0n) {
+      throw new DomainError("ACTION_NOT_ALLOWED", "Only an underpayment can receive a shortfall.");
     }
     // A platform-funded gap consumes the original reservation. Otherwise only the
     // confirmed payment counts, leaving the balance available for a follow-up refund.
@@ -90,30 +96,45 @@ export async function resolveRefundMismatch(
     });
     await settleAllocations(tx, refundId, "SUCCEEDED", paid);
     const actor = { type: "STAFF" as const, id: staff.staffId };
+    let targetCaseId = caseId;
     if (shortfall > 0n) {
-      if (await hasOwedObligations(tx, caseId) && shortfall > await mandatoryOutstandingRwf(tx, receiptId)) {
+      const hasOwed = await hasOwedObligations(tx, caseId);
+      if (!hasOwed && refund.refundCase.source === "STAFF_REQUEST") {
+        throw new DomainError("ACTION_NOT_ALLOWED", "A discretionary refund underpayment does not take a platform shortfall; accept the provider amount instead.");
+      }
+      if (hasOwed && shortfall > await mandatoryOutstandingRwf(tx, receiptId)) {
         throw new DomainError("ACTION_NOT_ALLOWED", "The underpayment is already covered in whole or in part.");
+      }
+      if (refund.refundCase.state === "CLOSED") {
+        targetCaseId = (await openRefundCase(tx, {
+          orderId, receiptId, source: refund.refundCase.source, reason: "Platform shortfall for resolved refund mismatch",
+        }, { evenWhenExhausted: true }))!;
       }
       const obligation = await tx.refundObligation.create({
         data: {
-          caseId, orderId, receiptId, source: "SHORTFALL_PLATFORM", amountRwf: shortfall, platformFundedRwf: shortfall,
+          caseId: targetCaseId, orderId, receiptId, source: "SHORTFALL_PLATFORM", amountRwf: shortfall, platformFundedRwf: shortfall,
           dedupeKey: `refund-mismatch:${refundId}:shortfall`, createdAt: now(),
         },
       });
       await audit(tx, {
         actor, entityType: "refund_obligation", entityId: obligation.id, action: "REFUND_SHORTFALL_RECORDED",
-        after: { caseId, orderId, receiptId, refundId, amountRwf: toRwf(shortfall) }, reason, requestId,
+        after: { caseId: targetCaseId, orderId, receiptId, refundId, amountRwf: toRwf(shortfall) }, reason, requestId,
       });
     }
-    if (amountRwf !== approved) await applyRefundMoneyLeft(tx, refundId, receiptId, orderId, false);
+    await applyRefundMoneyLeft(tx, refundId, receiptId, orderId, true);
     await audit(tx, {
       actor, entityType: "refund", entityId: refundId, action: "REFUND_MISMATCH_RESOLVED",
       before: { verificationFlag: refund.verificationFlag, amountRwf: toRwf(approved), providerAmountRwf: reported === null ? null : toRwf(reported) },
       after: { resolution, reference, resolvedAmountRwf: toRwf(paid), platformFundedRwf: toRwf(shortfall), version: refund.version + 1 },
       reason, requestId,
     });
-    await closeCaseIfDone(tx, caseId);
+    await reconcileRefundCases(tx, ref, "Money still owed after a refund mismatch resolution", targetCaseId);
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "refund", resourceId: refundId, responseStatus: 200 });
+  }).catch((error) => {
+    if (error instanceof Error && /refund budget exceeded/.test(error.message)) {
+      throw new DomainError("REFUND_LIMIT", "Recording this refund as paid would exceed the amount collected. Settle the provider over-payment outside the app.");
+    }
+    throw error;
   });
   return refundView(refundId);
 }

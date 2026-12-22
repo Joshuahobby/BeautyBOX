@@ -76,7 +76,7 @@ export async function opsSummary() {
   const cancellationRequests = await client.operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } });
   // Phase 2 M3a: every order revision has its seller slices; anything above 0 needs a person.
   const unslicedOrderRevisions = await countUnslicedRevisions(client);
-  const vendorEarningsSkipped = await client.vendorOrder.count({ where: { earningsSkippedAt: { not: null } } });
+  const vendorEarningsSkipped = await client.vendorOrder.count({ where: { earningsSkippedAt: { gte: recent } } });
   const oldestDueSeconds = oldestDue ? Math.max(0, Math.floor((at.getTime() - oldestDue.dueAt.getTime()) / 1000)) : 0;
 
   const alerts: OpsAlert[] = [];

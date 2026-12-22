@@ -279,11 +279,29 @@ export async function reconcileRefund(staff: StaffIdentity, refundId: string, re
 }
 
 /** The case a receipt's money needs when it is owed back in full, or null when it is the order's own payment. */
-function owedCaseSource(orderState: string, disposition: string): "CANCELLATION" | "OVERPAYMENT" | "PAYMENT_REVIEW" | null {
+export function owedCaseSource(orderState: string, disposition: string): "CANCELLATION" | "OVERPAYMENT" | "PAYMENT_REVIEW" | null {
   if (disposition === "OVERPAYMENT") return "OVERPAYMENT";
   if (disposition === "REVIEW") return "PAYMENT_REVIEW";
   if (disposition === "AFTER_CANCELLATION" || orderState === "CANCELLED") return "CANCELLATION";
   return null;
+}
+
+/** Recheck the whole receipt, including cases opened since the original refund closed. */
+export async function reconcileRefundCases(
+  tx: Tx,
+  { orderId, receiptId, caseId }: { orderId: string; receiptId: string; caseId: string },
+  reason: string,
+  targetCaseId = caseId,
+) {
+  const where = { receiptId, state: "OPEN" as const };
+  const open = await tx.refundCase.findMany({ where, select: { id: true } });
+  for (const id of new Set([caseId, targetCaseId, ...open.map((c) => c.id)])) await closeCaseIfDone(tx, id);
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true } });
+  const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId }, select: { disposition: true } });
+  const owed = owedCaseSource(order.state, receipt.disposition);
+  if (owed && (await tx.refundCase.count({ where })) === 0) {
+    await openRefundCase(tx, { orderId, receiptId, source: owed, reason });
+  }
 }
 
 /**
@@ -340,16 +358,7 @@ export async function resolveRefundReview(
     }
     // The refund is final now: a full-cancel residual deferred on it is computed.
     await resumeDeferredResidual(tx, ref.receiptId);
-    // Every open case on this payment may now be settled; and money released for a cancelled
-    // order (or an overpayment or review receipt) must have a case again.
-    const open = await tx.refundCase.findMany({ where: { receiptId: ref.receiptId, state: "OPEN" }, select: { id: true } });
-    for (const id of new Set([ref.caseId, ...open.map((c) => c.id)])) await closeCaseIfDone(tx, id);
-    const order = await tx.order.findUniqueOrThrow({ where: { id: ref.orderId }, select: { state: true } });
-    const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: ref.receiptId }, select: { disposition: true } });
-    const owed = owedCaseSource(order.state, receipt.disposition);
-    if (owed && (await tx.refundCase.count({ where: { receiptId: ref.receiptId, state: "OPEN" } })) === 0) {
-      await openRefundCase(tx, { orderId: ref.orderId, receiptId: ref.receiptId, source: owed, reason: "Money still owed after a refund review" });
-    }
+    await reconcileRefundCases(tx, ref, "Money still owed after a refund review");
     await audit(tx, {
       actor: { type: "STAFF", id: staff.staffId },
       entityType: "refund",

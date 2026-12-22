@@ -374,6 +374,12 @@ export async function setSellerVisibleToShoppers(
     const [seller] = await lockSellers(tx, [sellerId]);
     if (seller?.type !== "THIRD_PARTY") throw notFound();
     if (seller.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This shop changed. Reload before continuing.");
+    if (input.visible && seller.status !== "APPROVED") throw new DomainError("ACTION_NOT_ALLOWED", "Only approved shops can be shown to shoppers.");
+    const complete = () => completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+    if (seller.visibleToShoppers === input.visible) {
+      await complete();
+      return [];
+    }
     const updated = await tx.seller.update({
       where: { id: sellerId }, data: { visibleToShoppers: input.visible, version: { increment: 1 } },
       select: { visibleToShoppers: true, version: true },
@@ -382,12 +388,13 @@ export async function setSellerVisibleToShoppers(
       actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: "SELLER_VISIBILITY_CHANGED",
       before: { visibleToShoppers: seller.visibleToShoppers, version: seller.version }, after: updated, reason, requestId,
     });
-    const syncKeys = seller.visibleToShoppers !== updated.visibleToShoppers ? await queuePhotoSync(tx, sellerId, "SELLER_VISIBILITY_CHANGED") : [];
-    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+    const syncKeys = await queuePhotoSync(tx, sellerId, "SELLER_VISIBILITY_CHANGED");
+    await complete();
     return syncKeys;
   });
   if (keys.length) await syncAfterCommit(keys);
-  return { sellerId, version: input.expectedVersion + 1, visibleToShoppers: input.visible };
+  const seller = await db().seller.findUniqueOrThrow({ where: { id: sellerId }, select: { version: true, visibleToShoppers: true } });
+  return { sellerId, ...seller };
 }
 
 /** Right after the commit, like every other public-copy change; the queued batch job finishes whatever this does not. */
