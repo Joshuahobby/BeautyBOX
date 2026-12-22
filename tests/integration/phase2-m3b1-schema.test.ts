@@ -6,6 +6,7 @@ import { getCustomerOrderView } from "@/modules/orders/customer-views";
 import { getStaffOrder, staffOrderQueue } from "@/modules/orders/staff-views";
 import { lockFulfillmentsAndStops } from "@/modules/shared/locks";
 import { counterLanes } from "@/modules/staff/overview";
+import { hasNonTransactionalSql } from "../../scripts/lib/ops-target";
 import { ownerQuery, resetDatabase, seedShop } from "./harness";
 import { captureSql, seedThirdPartyOrder, staffIdentity } from "./vendor-helpers";
 
@@ -101,8 +102,12 @@ describe("CONTRACT #2: one order, many fulfillments", () => {
     expect(rows.map((r) => r.conname)).toEqual(["bundle_items_bundle_id_fkey", "bundle_items_product_id_fkey"]);
   });
 
-  it("the migration runs in one transaction", () => {
-    expect(readFileSync(MIGRATION, "utf8")).not.toMatch(/CONCURRENTLY|VACUUM|\bCOMMIT\b/i);
+  it("the migration runs in one transaction and locks existing tables with NOWAIT", () => {
+    const sql = readFileSync(MIGRATION, "utf8");
+    expect(sql).not.toMatch(/CONCURRENTLY|VACUUM|\bCOMMIT\b/i);
+    expect(hasNonTransactionalSql(sql)).toBe(false);
+    expect(sql).toContain("IN ACCESS EXCLUSIVE MODE NOWAIT");
+    expect(sql).toContain("IN SHARE ROW EXCLUSIVE MODE NOWAIT");
   });
 });
 
@@ -110,23 +115,62 @@ describe("CONTRACT #2: one order, many fulfillments", () => {
 
 describe("columns on existing tables", () => {
   it("every new column is nullable or has a constant default (DR-037)", async () => {
-    const added: Record<string, string[]> = {
-      sellers: ["visible_to_shoppers"],
-      settings_versions: ["max_inter_vendor_spread_km", "max_bag_total_units", "max_bag_bulky_items"],
+    const nullable: Record<string, string[]> = {
       delivery_quotes: ["primary_band_fee_rwf", "extra_stop_fee_rwf", "extra_stop_rate_rwf"],
       orders: [
-        "primary_delivery_rwf", "extra_stop_delivery_rwf", "extra_stop_rate_rwf_snapshot", "is_delivery_overridden", "estimated_delivery_window",
-        "complaint_payout_hold_active", "shopper_choice_state", "shopper_choice_deadline_at", "shopper_choice_responded_at",
+        "primary_delivery_rwf", "extra_stop_delivery_rwf", "extra_stop_rate_rwf_snapshot", "estimated_delivery_window",
+        "shopper_choice_state", "shopper_choice_deadline_at", "shopper_choice_responded_at",
       ],
       vendor_orders: ["sla_nudge_sent_at", "sla_alert_sent_at", "ready_for_pickup_at", "picked_up_at", "earnings_skipped_at"],
-      fulfillments: ["held_at_hub", "split_reason"],
+      fulfillments: ["split_reason"],
     };
-    for (const [table, names] of Object.entries(added)) {
+    for (const [table, names] of Object.entries(nullable)) {
       const live = await columns(table);
       for (const name of names) {
         const column = live.get(name);
         expect(column, `${table}.${name}`).toBeDefined();
-        expect(column!.is_nullable === "YES" || column!.column_default !== null, `${table}.${name}`).toBe(true);
+        expect(column!.is_nullable, `${table}.${name}`).toBe("YES");
+      }
+    }
+    const defaulted: Record<string, Record<string, string>> = {
+      sellers: { visible_to_shoppers: "false" },
+      settings_versions: { max_inter_vendor_spread_km: "12", max_bag_total_units: "20", max_bag_bulky_items: "2" },
+      orders: { is_delivery_overridden: "false", complaint_payout_hold_active: "false" },
+      fulfillments: { held_at_hub: "false" },
+    };
+    for (const [table, expected] of Object.entries(defaulted)) {
+      const live = await columns(table);
+      for (const [name, constant] of Object.entries(expected)) {
+        const column = live.get(name);
+        expect(column, `${table}.${name}`).toBeDefined();
+        expect(column!.column_default, `${table}.${name}`).toBe(constant);
+      }
+    }
+  });
+
+  it("checks nullable delivery fee parts under SQL three-valued logic", async () => {
+    const { orderId } = await seedOrder();
+    const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    const quoteId = order.deliveryQuoteId;
+    const orderCols = ["primary_delivery_rwf", "extra_stop_delivery_rwf", "extra_stop_rate_rwf_snapshot"] as const;
+    const quoteCols = ["primary_band_fee_rwf", "extra_stop_fee_rwf", "extra_stop_rate_rwf"] as const;
+
+    for (const [table, id, cols, constraint] of [
+      ["orders", orderId, orderCols, "orders_delivery_parts_nonnegative"],
+      ["delivery_quotes", quoteId, quoteCols, "delivery_quotes_parts_nonnegative"],
+    ] as const) {
+      const set = (values: (number | null)[]) =>
+        ownerQuery(
+          `UPDATE commerce.${table} SET ${cols.map((c, i) => `${c} = $${i + 2}::bigint`).join(", ")} WHERE id = $1::uuid`,
+          [id, ...values],
+        );
+      await set([null, null, null]);
+      await set([0, 0, 0]);
+      await set([1500, 1000, 1000]);
+      for (let i = 0; i < cols.length; i++) {
+        const values: (number | null)[] = [null, null, null];
+        values[i] = -1;
+        await expect(set(values)).rejects.toMatchObject(checkError(constraint));
       }
     }
   });
@@ -166,10 +210,12 @@ describe("columns on existing tables", () => {
     expect(choices.rows.map((r) => r.v)).toEqual(["PENDING", "DELIVER_REMAINING", "CANCEL_REST", "AUTO_CANCELLED"]);
   });
 
-  it("indexes the open shop deadlines for the SLA check", async () => {
-    const sla = (await indexes("vendor_orders")).get("vendor_orders_sla_deadline_active_idx") ?? "";
+  it("reuses M2a vendor_orders_sla_open_idx without creating a duplicate", async () => {
+    const byName = await indexes("vendor_orders");
+    const sla = byName.get("vendor_orders_sla_open_idx") ?? "";
     expect(sla).toContain("(sla_deadline_at, id) WHERE (state = ANY (ARRAY['PAID_PENDING_ACCEPT'");
     expect(sla).toContain("'ACCEPTED'");
+    expect(byName.has("vendor_orders_sla_deadline_active_idx")).toBe(false);
   });
 });
 
@@ -179,16 +225,18 @@ describe("delivery_quote_legs", () => {
   async function quoteAndSeller() {
     const { orderId, sellerIds } = await seedOrder();
     const order = await db().order.findUniqueOrThrow({ where: { id: orderId } });
-    return { quoteId: order.deliveryQuoteId, sellerId: sellerIds[0]! };
+    const sellerId = sellerIds[0]!;
+    const sellerLocation = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId } });
+    return { quoteId: order.deliveryQuoteId, sellerId, sellerLocationId: sellerLocation.id };
   }
   const INSERT = `INSERT INTO commerce.delivery_quote_legs
       (quote_id, seller_id, origin_location_id, origin_version, origin_lat, origin_lng, distance_metres, leg_band_fee_rwf)
     VALUES ($1::uuid, $2::uuid, $3::uuid, 1, -1.95, 30.06, 4200, $4::bigint) RETURNING id`;
 
   it("keeps one leg per seller on a quote, with a fee of 0 or more", async () => {
-    const { quoteId, sellerId } = await quoteAndSeller();
-    await ownerQuery(INSERT, [quoteId, sellerId, shop.location.id, 2000]);
-    await expect(ownerQuery(INSERT, [quoteId, sellerId, shop.location.id, 2000])).rejects.toMatchObject(uniqueError("delivery_quote_legs_quote_id_seller_id_key"));
+    const { quoteId, sellerId, sellerLocationId } = await quoteAndSeller();
+    await ownerQuery(INSERT, [quoteId, sellerId, sellerLocationId, 2000]);
+    await expect(ownerQuery(INSERT, [quoteId, sellerId, sellerLocationId, 2000])).rejects.toMatchObject(uniqueError("delivery_quote_legs_quote_id_seller_id_key"));
     await expect(ownerQuery(INSERT, [quoteId, shop.seller.id, shop.location.id, -1])).rejects.toMatchObject(checkError("delivery_quote_legs_fee_nonnegative"));
     await ownerQuery(INSERT, [quoteId, shop.seller.id, shop.location.id, 1500]);
     const quote = await db().deliveryQuote.findUniqueOrThrow({ where: { id: quoteId }, include: { legs: true } });
@@ -196,9 +244,24 @@ describe("delivery_quote_legs", () => {
     expect(quote.legs.map((l) => l.legBandFeeRwf).sort()).toEqual([1500n, 2000n]);
   });
 
+  it("refuses a quote leg whose origin location belongs to another seller", async () => {
+    const { quoteId, sellerId, sellerLocationId } = await quoteAndSeller();
+    await expect(ownerQuery(INSERT, [quoteId, sellerId, shop.location.id, 2000])).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("origin location must belong to its seller"),
+    });
+    const { rows } = await ownerQuery(INSERT, [quoteId, sellerId, sellerLocationId, 2000]);
+    await expect(
+      ownerQuery(`UPDATE commerce.delivery_quote_legs SET origin_location_id = $2::uuid WHERE id = $1::uuid`, [rows[0].id, shop.location.id]),
+    ).rejects.toMatchObject({
+      code: "23514",
+      message: expect.stringContaining("origin location must belong to its seller"),
+    });
+  });
+
   it("lets the runtime role add and change legs, never delete them", async () => {
-    const { quoteId, sellerId } = await quoteAndSeller();
-    const [leg] = await asRuntime(INSERT, [quoteId, sellerId, shop.location.id, 2000]);
+    const { quoteId, sellerId, sellerLocationId } = await quoteAndSeller();
+    const [leg] = await asRuntime(INSERT, [quoteId, sellerId, sellerLocationId, 2000]);
     await asRuntime(`UPDATE commerce.delivery_quote_legs SET distance_metres = 4300 WHERE id = $1::uuid`, [leg!.id]);
     await expect(asRuntime(`DELETE FROM commerce.delivery_quote_legs WHERE id = $1::uuid`, [leg!.id])).rejects.toMatchObject(pgError("42501", "delivery_quote_legs"));
   });

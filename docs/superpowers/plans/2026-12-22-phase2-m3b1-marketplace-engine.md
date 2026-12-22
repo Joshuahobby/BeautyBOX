@@ -129,7 +129,7 @@ Each task branch is reviewed by a fresh reviewer before merging into `t3/phase2-
     - `readyForPickupAt DateTime? @map("ready_for_pickup_at") @db.Timestamptz(3)`
     - `pickedUpAt DateTime? @map("picked_up_at") @db.Timestamptz(3)`
     - `earningsSkippedAt DateTime? @map("earnings_skipped_at") @db.Timestamptz(3)`
-    - partial index `vendor_orders_sla_deadline_active_idx` on `(sla_deadline_at, id) WHERE state IN ('PAID_PENDING_ACCEPT', 'ACCEPTED')`
+    - existing M2a partial index `vendor_orders_sla_open_idx` on `(sla_deadline_at, id) WHERE state IN ('PAID_PENDING_ACCEPT', 'ACCEPTED')` is reused (no duplicate index added)
   - `Fulfillment` changes (`CONTRACT` #2):
     - drop `@unique` on `orderId` (keep `@@unique([orderId, sequence])` and SQL `DROP INDEX IF EXISTS commerce.fulfillments_order_id_key;`)
     - add `heldAtHub Boolean @default(false) @map("held_at_hub")`
@@ -346,7 +346,7 @@ Each task branch is reviewed by a fresh reviewer before merging into `t3/phase2-
   4. Concurrent `reservePayout` racing `setOrderComplaintPayoutPause` & `resolveRefundMismatch` (0 deadlocks, exact balances).
   5. `HAND_OVER` racing `cancelVendorOrder` / `splitOverrideFulfillment` (0 deadlocks, stock moves once).
 - `EXPLAIN (ANALYZE, BUFFERS)` on `10,000` synthetic rows with no forced planner settings:
-  - `vendor_orders_sla_deadline_active_idx`
+  - `vendor_orders_sla_open_idx` (reused from M2a; no duplicate index)
   - `fulfillment_stops_fulfillment_id_sequence_key` & `fulfillment_stops_one_active_per_vendor_order`
   - `delivery_quote_legs_quote_id_seller_id_key`
 

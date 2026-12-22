@@ -11,6 +11,19 @@
 CREATE TYPE "commerce"."FulfillmentStopState" AS ENUM ('PENDING_PACK', 'READY_FOR_PICKUP', 'COLLECTED', 'CANCELLED');
 CREATE TYPE "commerce"."ShopperChoiceState" AS ENUM ('PENDING', 'DELIVER_REMAINING', 'CANCEL_REST', 'AUTO_CANCELLED');
 
+-- Acquire table locks up front with NOWAIT so an in-flight M3a guest or staff payment can never
+-- form a lock cycle with ALTER TABLE or foreign-key validation. On contention, the migration
+-- rolls back immediately with 55P03 and can be retried cleanly.
+LOCK TABLE
+  commerce.orders,
+  commerce.vendor_orders,
+  commerce.fulfillments,
+  commerce.delivery_quotes,
+  commerce.sellers,
+  commerce.settings_versions
+IN ACCESS EXCLUSIVE MODE NOWAIT;
+LOCK TABLE commerce.dispatch_locations IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+
 -- The live tables are altered in the DR-011 lock order the running build also follows: orders,
 -- vendor_orders, fulfillments, then sellers. A payment start updates its quote after its order
 -- and slices, so delivery_quotes comes after them.
@@ -40,9 +53,8 @@ ALTER TABLE commerce.vendor_orders
   ADD COLUMN picked_up_at timestamptz(3),
   ADD COLUMN earnings_skipped_at timestamptz(3);
 
--- The same definition as vendor_orders_sla_open_idx (M2a), under the name the M3b-1 plan uses.
-CREATE INDEX vendor_orders_sla_deadline_active_idx ON commerce.vendor_orders (sla_deadline_at, id)
-  WHERE state IN ('PAID_PENDING_ACCEPT', 'ACCEPTED');
+-- M2a's vendor_orders_sla_open_idx already indexes (sla_deadline_at, id)
+-- WHERE state IN ('PAID_PENDING_ACCEPT', 'ACCEPTED'), so no duplicate index is added here.
 
 -- ---------------------------------------------------------------- fulfillments (CONTRACT #2)
 
@@ -103,6 +115,27 @@ CREATE TABLE commerce.delivery_quote_legs (
   CONSTRAINT delivery_quote_legs_fee_nonnegative CHECK (leg_band_fee_rwf >= 0)
 );
 CREATE UNIQUE INDEX delivery_quote_legs_quote_id_seller_id_key ON commerce.delivery_quote_legs (quote_id, seller_id);
+
+-- A quote leg's origin location must belong to its seller.
+CREATE FUNCTION commerce.delivery_quote_legs_tenant_guard() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  loc_seller uuid;
+BEGIN
+  SELECT seller_id INTO loc_seller FROM commerce.dispatch_locations WHERE id = NEW.origin_location_id;
+  -- Missing parents are rejected by the foreign keys.
+  IF loc_seller <> NEW.seller_id THEN
+    RAISE EXCEPTION 'A delivery quote leg origin location must belong to its seller' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER delivery_quote_legs_tenant_guard
+  BEFORE INSERT OR UPDATE OF seller_id, origin_location_id ON commerce.delivery_quote_legs
+  FOR EACH ROW EXECUTE FUNCTION commerce.delivery_quote_legs_tenant_guard();
 
 -- ---------------------------------------------------------------- fulfillment_stops
 
