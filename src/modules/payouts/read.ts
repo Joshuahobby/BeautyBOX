@@ -12,6 +12,7 @@ import type { PayoutView } from "./payouts";
 // A payout is shown with the destination as it was masked when the payout was reserved. The
 // encrypted destination snapshot is never selected here, so it cannot reach a response.
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_LIMIT = 25;
 const MAX_LIMIT = 50;
 
@@ -66,6 +67,8 @@ export async function listStaffPayouts(
   }
   const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
   const cursor = query.cursor ?? null;
+  if (cursor && !UUID.test(cursor)) throw notFound();
+  if (query.sellerId && !UUID.test(query.sellerId)) throw notFound();
   const anchor = cursor ? await db().vendorPayout.findUnique({ where: { id: cursor }, select: { createdAt: true } }) : null;
   if (cursor && !anchor) throw notFound();
   const rows = await db().vendorPayout.findMany({

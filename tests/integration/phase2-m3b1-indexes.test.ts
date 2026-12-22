@@ -4,6 +4,7 @@ import { db, transaction } from "@/server/db";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { acceptVendorOrder, ensureStopsForOrder, getDispatchBrief, splitOverrideFulfillment } from "@/modules/fulfillment/stops";
 import { cancelVendorOrder } from "@/modules/orders/slice-commands";
+import { getVendorOrder } from "@/modules/orders/vendor-views";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { now } from "@/modules/shared/clock";
 import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
@@ -246,10 +247,16 @@ describe("fulfillment_stops", () => {
   });
 
   it("the one-active-stop index serves a slice's active stop when the state is a literal", async () => {
-    // Written out here: the application's own reads send the state as a parameter and miss the index (below).
+    // Written out here: Prisma parameterizes state filters, so the application's active-stop reads below hit fulfillment_stops_order_id_id_idx instead.
     const captured = await capture(() => db().$queryRaw`
       SELECT id FROM commerce.fulfillment_stops WHERE vendor_order_id = ${bags.brief.a}::uuid AND state <> 'CANCELLED'`);
     await expectIndex("active stop of a slice, literal state (not the application's query)", only(captured, /state <> 'CANCELLED'/), "fulfillment_stops_one_active_per_vendor_order");
+  });
+
+  it("(order_id, id) serves vendor-views.ts stopOf (getVendorOrder)", async () => {
+    const slice = await db().vendorOrder.findUniqueOrThrow({ where: { id: bags.brief.a }, select: { sellerId: true } });
+    const captured = await capture(() => getVendorOrder({ sellerId: slice.sellerId }, bags.brief.a));
+    await expectIndex("vendor-views.ts stopOf", only(captured, /^SELECT .*FROM "commerce"\."fulfillment_stops"/), "fulfillment_stops_order_id_id_idx");
   });
 });
 

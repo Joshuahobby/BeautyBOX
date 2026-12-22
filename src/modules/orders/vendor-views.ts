@@ -118,10 +118,12 @@ async function ownSlice(seller: Seller, vendorOrderId: string) {
 }
 
 /** The slice's pickup: the live stop if there is one, else the latest cancelled one. Never its code. */
-async function stopOf(vendorOrderId: string): Promise<VendorOrderStopView | null> {
+async function stopOf(orderId: string, vendorOrderId: string): Promise<VendorOrderStopView | null> {
   const stops = await db().fulfillmentStop.findMany({
-    where: { vendorOrderId },
+    // Scoped by orderId so PostgreSQL reads fulfillment_stops_order_id_id_idx instead of scanning the table.
+    where: { orderId, vendorOrderId },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 20,
     // The code's hash and its encrypted copy are never selected.
     select: { state: true, sequence: true, pickupCodeAttempts: true, pickupCodeLockedAt: true },
   });
@@ -143,6 +145,7 @@ export async function listVendorOrders(
   if (query.state === HIDDEN_STATE) return { items: [], nextCursor: null };
   const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
   const cursor = query.cursor ?? null;
+  if (cursor && !UUID.test(cursor)) throw notFound();
   // The cursor must be one of the shop's own slices: another shop's id is no place in this list.
   const anchor = cursor ? await db().vendorOrder.findFirst({ where: { id: cursor, ...ownSlices(seller) }, select: { createdAt: true } }) : null;
   if (cursor && !anchor) throw notFound();
@@ -170,7 +173,7 @@ export async function getVendorOrder(seller: Seller, vendorOrderId: string): Pro
       orderBy: { id: "asc" },
       select: { title: true, sku: true, attributes: true, quantity: true, unitPriceRwf: true, lineTotalRwf: true },
     }),
-    stopOf(slice.id),
+    stopOf(slice.orderId, slice.id),
   ]);
   return {
     ...summaryOf(slice, slice.order.version),
@@ -204,8 +207,9 @@ export async function vendorOrderActionResult(seller: Seller, vendorOrderId: str
   if (!UUID.test(vendorOrderId)) throw notFound();
   const slice = await db().vendorOrder.findFirst({
     where: { id: vendorOrderId, sellerId: seller.sellerId },
-    select: { id: true, state: true, order: { select: { version: true } } },
+    // orderId stays internal for the indexed stop lookup and is never returned.
+    select: { id: true, orderId: true, state: true, order: { select: { version: true } } },
   });
   if (!slice) throw notFound();
-  return { vendorOrderId: slice.id, state: slice.state, stopState: (await stopOf(slice.id))?.state ?? null, orderVersion: slice.order.version };
+  return { vendorOrderId: slice.id, state: slice.state, stopState: (await stopOf(slice.orderId, slice.id))?.state ?? null, orderVersion: slice.order.version };
 }

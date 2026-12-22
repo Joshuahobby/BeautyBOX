@@ -170,8 +170,8 @@ function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null
  * On a split order the first trip can end up carrying nothing: the shop whose items were planned
  * on it was cancelled after the others moved to a later trip. That trip is never delivered, so the
  * window then starts at the first later trip that was delivered with goods a rider collected. An
- * order that is not DELIVERED reads its first trip only, as before. The staff returns dialog
- * (returns/read.ts) and acceptReturn both read the start here, so they always agree.
+ * order that is not DELIVERED returns null. The staff returns dialog (returns/read.ts) and
+ * acceptReturn both read the start here, so they always agree.
  */
 export async function orderReturnWindowStart(tx: Tx, order: { id: string; state: Order["state"] }): Promise<Date | null> {
   if (order.state !== "DELIVERED") return null;
