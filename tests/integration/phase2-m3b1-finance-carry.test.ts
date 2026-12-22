@@ -322,6 +322,13 @@ it.each(refusals)("refuses $name without changing the refund", async ({ reported
   expect(await db().auditEvent.count({ where: { entityId: refund.id, action: "REFUND_MISMATCH_RESOLVED" } })).toBe(0);
 });
 
+it("accepts a standalone UUID reference that contains a phone-like digit sequence", async () => {
+  const { finance, refund, input } = await mismatch(21000n);
+  const reference = "12345678-0788-4234-81ab-123456789abc";
+  await resolveRefundMismatch(finance, refund.id, { ...input, resolution: "ACCEPT_PROVIDER_AMOUNT", reference }, key(), null);
+  expect((await db().refund.findUniqueOrThrow({ where: { id: refund.id } })).resolutionReference).toBe(reference);
+});
+
 it("alerts only for recent, uncleared skipped earnings", async () => {
   const { vendorOrderIds } = await order();
   const where = { id: vendorOrderIds[0]! };

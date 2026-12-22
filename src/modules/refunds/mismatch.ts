@@ -35,9 +35,10 @@ export async function resolveRefundMismatch(
   const reference = input.reference.trim();
   if (!reason || !reference) throw new DomainError("VALIDATION_ERROR", "Give a reference and the reason for this resolution.");
   const normalizedReference = reference.normalize("NFKC");
+  const isUuidRef = z.uuid().safeParse(normalizedReference).success;
   if (
     reference.length > 120 ||
-    /(?<!\d)(?:\+?250|0)[\s./()-]*7[\s./()-]*[2389](?:[\s./()-]*\d){7}(?!\d)/.test(normalizedReference)
+    (!isUuidRef && /(?<!\d)(?:\+?250|0)[\s./()-]*7[\s./()-]*[2389](?:[\s./()-]*\d){7}(?!\d)/.test(normalizedReference))
   ) {
     throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
   }
