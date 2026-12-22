@@ -544,10 +544,12 @@ describe("resolveStockHold", () => {
   });
 
   it("stays on hold when they do not", async () => {
-    const { orderId, vendorOrderIds: [a] } = await stockHeldOrder();
+    const { orderId, vendorOrderIds: [a, b] } = await stockHeldOrder();
+    // Shop B's dispatch location is closed, so none of its stock is sellable (stock is read at each
+    // shop's own active, approved location, DR-183).
+    await db().dispatchLocation.update({ where: { id: (await lotOfSlice(b!)).locationId }, data: { isActive: false } });
     const before = await orderOf(orderId);
 
-    // The active location holds none of shop B's stock.
     const result = await resolveHold(orderId, [a!]);
 
     expect(result).toMatchObject({ state: "ON_HOLD", allocated: false, orderCancelled: false });

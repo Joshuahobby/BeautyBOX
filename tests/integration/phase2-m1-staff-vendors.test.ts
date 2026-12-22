@@ -522,6 +522,8 @@ describe("public photo copies follow seller visibility", () => {
 
   async function withProduct(status: string) {
     const vendor = await seedVendor({ status });
+    // Visible to shoppers (DR-183), so approval, suspension and the marketplace switch decide below.
+    await db().seller.update({ where: { id: vendor.seller.id }, data: { visibleToShoppers: true } });
     const location = await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: vendor.seller.id } });
     const photo = await photoFor(vendor.seller.id, location.id, `vendor-${randomUUID().slice(0, 6)}`);
     return { vendor, photo, location };
