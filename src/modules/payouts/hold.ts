@@ -75,6 +75,33 @@ async function inMfaRecovery(tx: Tx, sellerId: string): Promise<boolean> {
   return (await tx.sellerMembership.count({ where: { sellerId, isActive: true, mfaState: "RECOVERY_PENDING" } })) > 0;
 }
 
+/**
+ * Checks whether a legacy MFA reset (written before SELLER_PAYOUT_HOLD_EVALUATED existed) placed
+ * the current payout hold on the shop, so ownership is resolved cleanly whichever caller runs first.
+ */
+async function legacyMfaResetAddedHold(tx: Tx, sellerId: string): Promise<boolean> {
+  const recovering = await tx.sellerMembership.findMany({
+    where: { sellerId, isActive: true, mfaState: "RECOVERY_PENDING" },
+    select: { id: true, credentialEpoch: true },
+  });
+  for (const member of recovering) {
+    const resetAddedHold = await tx.auditEvent.findFirst({
+      where: {
+        entityType: "SellerMembership",
+        entityId: member.id,
+        action: "VENDOR_MFA_RESET",
+        AND: [
+          { afterSummary: { path: ["credentialEpoch"], equals: member.credentialEpoch } },
+          { afterSummary: { path: ["holdAddedByMfaReset"], equals: true } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (resetAddedHold) return true;
+  }
+  return false;
+}
+
 /** Whether an order with a complaint payout pause has a live slice of the shop on its current revision. */
 async function underComplaint(tx: Tx, sellerId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -110,9 +137,11 @@ export async function recomputeSellerPayoutHold(
   const [seller] = await lockSellers(tx, [sellerId]);
   const before = seller!.payoutHoldActive;
   const latest = await latestRecord(tx, sellerId);
-  const manual = latest ? (before === latest.payoutHoldActive ? latest.manual : before) : before && input.legacyHoldWasAutomatic !== true;
   const mfaRecovery = await inMfaRecovery(tx, sellerId);
   const complaint = await underComplaint(tx, sellerId);
+  const legacyAutomatic =
+    latest === null && before && (input.legacyHoldWasAutomatic === true || (mfaRecovery && (await legacyMfaResetAddedHold(tx, sellerId))));
+  const manual = latest ? (before === latest.payoutHoldActive ? latest.manual : before) : before && !legacyAutomatic;
   const after = manual || mfaRecovery || complaint;
 
   if (after !== before) {

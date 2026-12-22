@@ -92,6 +92,8 @@ type TripPlan = {
   activeTrips: Fulfillment[];
   /** Whether the trip is one of them. */
   carries: boolean;
+  /** More than one fulfillment row exists on the order (even if a split trip later emptied). */
+  multiTrip: boolean;
   /** More than one trip carries goods (SPLIT_OVERRIDE): each then leaves and is delivered on its own. */
   split: boolean;
   /** An order without pickup stops, acted on through its first trip: exactly the Phase 1 rules. */
@@ -144,6 +146,7 @@ async function planTrip(tx: Tx, order: Order, fulfillmentId: string | undefined)
     onTrip,
     activeTrips,
     carries: trip !== null && carrying.has(trip.id),
+    multiTrip: trips.length > 1,
     split: activeTrips.length > 1,
     legacy: stops.length === 0 && (trip === null || trip.sequence === PRIMARY_FULFILLMENT_SEQUENCE),
     sliceIds:
@@ -177,15 +180,13 @@ async function lastFailedCustody(tx: Tx, orderId: string, fulfillmentId: string)
  */
 async function awaitingRedelivery(tx: Tx, order: Order, plan: TripPlan): Promise<boolean> {
   const trip = plan.trip;
-  if (order.state !== "DISPATCHED" || !trip || (trip.state !== "FAILED_ATTEMPT" && trip.state !== "ASSIGNED")) return false;
-  if (!plan.split) {
+  if (order.state !== "DISPATCHED" || !trip || !plan.carries || trip.collectedAt === null) return false;
+  if (trip.state !== "FAILED_ATTEMPT" && trip.state !== "ASSIGNED") return false;
+  if (!plan.multiTrip) {
     // One trip carries the whole order: its latest delivery attempt is the trip's.
     const last = await tx.deliveryAttempt.findFirst({ where: { orderId: order.id }, orderBy: { occurredAt: "desc" } });
     return last?.outcome === "FAILED" && last.goodsCustody === "BEAUTYBOX";
   }
-  // A split order is DISPATCHED as soon as its first trip leaves: a trip that has not left yet is
-  // not being redelivered.
-  if (trip.collectedAt === null) return false;
   // A rider is assigned to a trip that already left only when its goods came back to BeautyBOX.
   if (trip.state === "ASSIGNED") return true;
   return (await lastFailedCustody(tx, order.id, trip.id)) === "BEAUTYBOX";
@@ -337,16 +338,17 @@ export async function applyOrderCommand(
       case "ASSIGN_RIDER": {
         await lockFulfillmentsAndStops(tx, order.id);
         const plan = await planTrip(tx, order, command.fulfillmentId);
+        const trip = plan.trip;
+        if (!trip) throw noTrip();
+        if (!plan.carries) throw notAllowed("No items are planned on this trip.");
         // A trip of a split order that has not left yet can still be given a rider after another
         // trip took the order to DISPATCHED.
         const waiting =
-          !plan.legacy && order.state === "DISPATCHED" && plan.trip !== null && plan.trip.collectedAt === null &&
-          (plan.trip.state === "UNASSIGNED" || plan.trip.state === "ASSIGNED");
+          !plan.legacy && order.state === "DISPATCHED" && trip.collectedAt === null &&
+          (trip.state === "UNASSIGNED" || trip.state === "ASSIGNED");
         if (order.state !== "PREPARING" && !waiting && !(await awaitingRedelivery(tx, order, plan))) {
           throw notAllowed("Assign a rider once the order is in preparation.");
         }
-        const trip = plan.trip;
-        if (!trip) throw noTrip();
         const rider = command.riderReference.trim();
         if (!rider) throw new DomainError("VALIDATION_ERROR", "Enter the rider reference.");
         await tx.fulfillment.update({ where: { id: trip.id }, data: { state: "ASSIGNED", riderReference: rider, assignedAt: at, version: { increment: 1 } } });
@@ -359,7 +361,17 @@ export async function applyOrderCommand(
         await lockFulfillmentsAndStops(tx, order.id);
         const plan = await planTrip(tx, order, command.fulfillmentId);
         const trip = plan.trip;
+        if (!plan.carries) throw notAllowed("No items are planned on this trip.");
         const rider = command.riderReference.trim();
+        // DR-185, failing closed: every live shop slice needs a planned stop and every shop stop
+        // on this trip must be COLLECTED before either initial handover or redelivery.
+        const planned = new Set(plan.stops.map((stop) => stop.vendorOrderId));
+        if (plan.slices.some((slice) => slice.sellerType === "THIRD_PARTY" && !planned.has(slice.id))) {
+          throw notAllowed("A rider pickup is not planned for every shop on this order yet.");
+        }
+        if (plan.onTrip.some((stop) => stop.slice.sellerType === "THIRD_PARTY" && stop.state !== "COLLECTED")) {
+          throw notAllowed("The rider has not collected every shop's items yet. Confirm each pickup first.");
+        }
         if (await awaitingRedelivery(tx, order, plan)) {
           // Redelivery after a failed attempt: same goods, already shipped from stock.
           if (!paymentVerified(order)) throw notAllowed("Payment is not verified for this order (or it was refunded).");
@@ -377,18 +389,6 @@ export async function applyOrderCommand(
         if (!trip || trip.state !== "ASSIGNED" || trip.riderReference !== rider) {
           throw notAllowed("Hand over only to the assigned rider.");
         }
-        // DR-185, failing closed: the rider must hold every shop's goods before the trip leaves.
-        // Every live shop slice of the order needs a planned pickup, so an order sold by a shop
-        // cannot leave without one; an order of BeautyBOX's own goods only (every Phase 1 order)
-        // has nothing to check. A slice cancelled before pickup is not dispatched, so it needs no stop.
-        const planned = new Set(plan.stops.map((stop) => stop.vendorOrderId));
-        if (plan.slices.some((slice) => slice.sellerType === "THIRD_PARTY" && !planned.has(slice.id))) {
-          throw notAllowed("A rider pickup is not planned for every shop on this order yet.");
-        }
-        if (plan.onTrip.some((stop) => stop.slice.sellerType === "THIRD_PARTY" && stop.state !== "COLLECTED")) {
-          throw notAllowed("The rider has not collected every shop's items yet. Confirm each pickup first.");
-        }
-        if (!plan.carries) throw notAllowed("No items are planned on this trip.");
         const collectedAt = occurred(command.occurredAt);
         // Only this trip's goods are in the bag: with pickup stops, the lines of the shops whose
         // slices ride it. Goods on another trip (SPLIT_OVERRIDE) stay committed until theirs leaves.
@@ -441,11 +441,12 @@ export async function applyOrderCommand(
         // DR-011: trips and stops before the sellers that the earnings lock.
         await lockFulfillmentsAndStops(tx, order.id);
         const plan = await planTrip(tx, order, command.fulfillmentId);
+        const trip = plan.trip;
+        if (!trip) throw noTrip();
+        if (!plan.carries) throw notAllowed("No items are planned on this trip.");
         if (await awaitingRedelivery(tx, order, plan)) {
           throw notAllowed("The goods are back at BeautyBOX after a failed attempt. Assign a rider and record a new handover first.");
         }
-        const trip = plan.trip;
-        if (!trip) throw noTrip();
         // With pickup stops the trip itself must be out with the rider: handed over, or still with
         // the rider after a failed attempt. An order without stops keeps the Phase 1 rule above.
         if (!plan.legacy && trip.state !== "COLLECTED" && trip.state !== "FAILED_ATTEMPT") throw notOut();
@@ -479,6 +480,7 @@ export async function applyOrderCommand(
         const plan = await planTrip(tx, order, command.fulfillmentId);
         const trip = plan.trip;
         if (!trip) throw noTrip();
+        if (!plan.carries) throw notAllowed("No items are planned on this trip.");
         if (!plan.legacy && trip.state !== "COLLECTED" && trip.state !== "FAILED_ATTEMPT") throw notOut();
         const when = occurred(command.occurredAt);
         const attempt = await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "FAILED", reason, goodsCustody: command.custody, recordedByStaffId: staff.staffId, occurredAt: when } });
@@ -613,7 +615,26 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   if (collected > 0 || withRider > 0) {
     throw notAllowed("A rider has already collected items for this order. Handle it through the returns process.");
   }
-  await tx.fulfillment.updateMany({ where: { orderId: order.id, sequence: PRIMARY_FULFILLMENT_SEQUENCE }, data: { state: "UNASSIGNED", riderReference: null } });
+  const stopFulfillmentIds = [
+    ...new Set(
+      (
+        await tx.fulfillmentStop.findMany({
+          where: { orderId: order.id, state: { not: "CANCELLED" } },
+          select: { fulfillmentId: true },
+        })
+      ).map((stop) => stop.fulfillmentId),
+    ),
+  ];
+  await tx.fulfillment.updateMany({
+    where: {
+      orderId: order.id,
+      OR: [
+        { sequence: PRIMARY_FULFILLMENT_SEQUENCE },
+        ...(stopFulfillmentIds.length > 0 ? [{ id: { in: stopFulfillmentIds } }] : []),
+      ],
+    },
+    data: { state: "UNASSIGNED", riderReference: null },
+  });
   const stoppedAt = now();
   await tx.fulfillmentStop.updateMany({
     where: { orderId: order.id, state: { not: "CANCELLED" } },

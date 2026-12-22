@@ -37,7 +37,7 @@ export async function resolveRefundMismatch(
   const normalizedReference = reference.normalize("NFKC");
   if (
     reference.length > 120 ||
-    /(?<!\d)(?:\+?250|0)[\s./()-]*7[2389]\d[\s./()-]*\d{3}[\s./()-]*\d{3}(?!\d)/.test(normalizedReference)
+    /(?<!\d)(?:\+?250|0)[\s./()-]*7[\s./()-]*[2389](?:[\s./()-]*\d){7}(?!\d)/.test(normalizedReference)
   ) {
     throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
   }

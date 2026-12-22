@@ -1151,6 +1151,44 @@ describe("C2: one rule decides the payout hold across two-step resets, complaint
     expect(await reserve(sellerId)).toMatchObject({ sellerId, state: "DRAFT", amountRwf: 18_000n });
   });
 
+  it("recognizes a legacy MFA reset hold even when a complaint pause runs before MFA recovery", async () => {
+    const { sellerId, orderId } = await payableShop();
+    const member = await db().sellerMembership.findFirstOrThrow({ where: { sellerId } });
+    // Legacy build state: MFA reset set payoutHoldActive=true with holdAddedByMfaReset=true and no hold evaluation record.
+    await db().sellerMembership.update({ where: { id: member.id }, data: { mfaState: "RECOVERY_PENDING", credentialEpoch: 2 } });
+    await db().seller.update({ where: { id: sellerId }, data: { payoutHoldActive: true } });
+    await db().auditEvent.create({
+      data: {
+        actorType: "STAFF",
+        actorId: admin.staffId,
+        entityType: "SellerMembership",
+        entityId: member.id,
+        action: "VENDOR_MFA_RESET",
+        reason: "Legacy reset before upgrade",
+        afterSummary: { mfaState: "RECOVERY_PENDING", credentialEpoch: 2, payoutHoldActive: true, holdAddedByMfaReset: true },
+      },
+    });
+    await db().auditEvent.create({
+      data: {
+        actorType: "SYSTEM",
+        actorId: null,
+        entityType: "SellerMembership",
+        entityId: member.id,
+        action: "VENDOR_MFA_REVOKED",
+        afterSummary: { credentialEpoch: 2, revokedAt: now().toISOString() },
+      },
+    });
+    expect(await db().auditEvent.count({ where: { entityType: "seller", entityId: sellerId, action: "SELLER_PAYOUT_HOLD_EVALUATED" } })).toBe(0);
+
+    await complaint(orderId, true);
+    await expectOnHold(sellerId);
+    await recoverMfa(sellerId);
+    await expectOnHold(sellerId);
+    await complaint(orderId, false);
+    expect(await held(sellerId)).toBe(false);
+    expect(await reserve(sellerId)).toMatchObject({ sellerId, state: "DRAFT", amountRwf: 18_000n });
+  });
+
   it("(c) keeps a hold that was set before either began, through both cycles in either order", async () => {
     const { sellerId, orderId } = await payableShop();
     // Finance put the shop on hold by hand, for a reason of its own.
@@ -1223,6 +1261,37 @@ describe("I1: HAND_OVER fails closed without a collected pickup for every shop",
     expect((await orderOf(seeded.orderId)).state).toBe("DELIVERED");
     expect((await sliceOf(seeded.vendorOrderIds[0]!)).state).toBe("DELIVERED");
   });
+
+  it("refuses empty split trips even while another trip awaits redelivery", async () => {
+    const seeded = await bag([SHOP_A, SHOP_B]);
+    const [sliceA, sliceB] = seeded.vendorOrderIds as [string, string];
+    const [sellerA, sellerB] = seeded.sellerIds as [string, string];
+    const first = await planStops(seeded.orderId);
+    await acceptAndPack(seeded.orderId, sliceA, sellerA);
+    await command(seeded.orderId, { action: "START_PREPARATION", reason: "Packing" });
+    const empty = await splitOff(seeded.orderId, [sliceB]);
+    const vendorB = await vendorOf(sellerB);
+    await cancelVendorOrder({ type: "VENDOR", id: vendorB.membershipId }, { orderId: seeded.orderId, vendorOrderId: sliceB, expectedVersion: (await orderOf(seeded.orderId)).version, reason: "Out of stock" }, key(), null);
+    await collect(seeded.orderId, sliceA, sellerA);
+    await command(seeded.orderId, { action: "ASSIGN_RIDER", reason: "Rider assigned", riderReference: "RIDER-1" });
+    await command(seeded.orderId, { action: "HAND_OVER", reason: "Handed to rider", riderReference: "RIDER-1", occurredAt: at() });
+    await command(seeded.orderId, { action: "RECORD_FAILED_ATTEMPT", reason: "Nobody home", occurredAt: at(), custody: "BEAUTYBOX", fulfillmentId: first.id });
+
+    for (const cmd of [
+      { action: "ASSIGN_RIDER" as const, reason: "Empty trip", riderReference: "RIDER-2", fulfillmentId: empty.fulfillmentId },
+      { action: "HAND_OVER" as const, reason: "Empty trip", riderReference: "RIDER-2", occurredAt: at(), fulfillmentId: empty.fulfillmentId },
+      { action: "RECORD_FAILED_ATTEMPT" as const, reason: "Empty trip", occurredAt: at(), custody: "RIDER" as const, fulfillmentId: empty.fulfillmentId },
+      { action: "CONFIRM_DELIVERY" as const, reason: "Empty trip", occurredAt: at(), confirmationReference: "POD", fulfillmentId: empty.fulfillmentId },
+    ]) {
+      await expectDomainError(command(seeded.orderId, cmd), "ACTION_NOT_ALLOWED");
+    }
+    expect(await tripOf(empty.fulfillmentId)).toMatchObject({ state: "UNASSIGNED", riderReference: null, collectedAt: null });
+    expect(await tripOf(first.id)).toMatchObject({ state: "FAILED_ATTEMPT" });
+    await expectDomainError(
+      command(seeded.orderId, { action: "CONFIRM_DELIVERY", reason: "Too early", occurredAt: at(), confirmationReference: "POD", fulfillmentId: first.id }),
+      "ACTION_NOT_ALLOWED",
+    );
+  });
 });
 
 describe("I2: cancelling a whole order with pickup stops", () => {
@@ -1280,6 +1349,20 @@ describe("I2: cancelling a whole order with pickup stops", () => {
       "ACTION_NOT_ALLOWED",
     );
     expect(await db().fulfillmentStop.count({ where: { orderId: seeded.orderId, state: { not: "CANCELLED" } } })).toBe(0);
+  });
+
+  it("resets rider assignments on both primary and secondary split trips when cancelling", async () => {
+    const seeded = await bag([SHOP_A, SHOP_B]);
+    const [, sliceB] = seeded.vendorOrderIds as [string, string];
+    const first = await planStops(seeded.orderId);
+    await command(seeded.orderId, { action: "START_PREPARATION", reason: "Packing" });
+    const second = await splitOff(seeded.orderId, [sliceB]);
+    await command(seeded.orderId, { action: "ASSIGN_RIDER", reason: "First rider", riderReference: "RIDER-1", fulfillmentId: first.id });
+    await command(seeded.orderId, { action: "ASSIGN_RIDER", reason: "Second rider", riderReference: "RIDER-2", fulfillmentId: second.fulfillmentId });
+
+    await command(seeded.orderId, { action: "CANCEL", reason: "Customer cancelled before pickup" });
+    expect(await tripOf(first.id)).toMatchObject({ state: "UNASSIGNED", riderReference: null });
+    expect(await tripOf(second.fulfillmentId)).toMatchObject({ state: "UNASSIGNED", riderReference: null });
   });
 });
 
@@ -1493,12 +1576,17 @@ describe("M2: a pickup code request is idempotent and never stored", () => {
     expect(await stopOf(sliceB)).toMatchObject({ state: "READY_FOR_PICKUP", pickupCodeAttempts: 1 });
     expect(await db().auditEvent.count()).toBe(auditsBeforeWrong);
 
-    // Neither code is held, as typed or as spaced, in any audit record, idempotency record or log line.
+    // Neither code is held, as typed, embedded or spaced, in any audit record, idempotency record or log line.
     const audits = await db().auditEvent.findMany();
     const idempotency = await db().idempotencyRecord.findMany();
+    const withoutIds = (value: string) =>
+      value
+        .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")
+        .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "");
     const kept = [...strings(audits), ...strings(idempotency), ...strings(logged)];
     for (const secret of [code, codeB, wrongCodeFor(code), wrongCodeFor(codeB)]) {
       expect(kept).not.toContain(secret);
+      expect(kept.some((value) => withoutIds(value).includes(secret))).toBe(false);
       expect(kept.some((value) => value.includes(formatSpacedPickupCode(secret)))).toBe(false);
     }
     const fieldNames = audits.flatMap((e) => [...Object.keys(e.beforeSummary ?? {}), ...Object.keys(e.afterSummary ?? {})]);
