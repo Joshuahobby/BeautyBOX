@@ -24,6 +24,10 @@ export const VENDOR_EMAIL_TEMPLATES = {
   VENDOR_PRODUCT_APPROVED: ["Product approved", "BeautyBOX approved your product. Sign in to your seller account to see whether it is in the shop yet."],
   VENDOR_PRODUCT_CHANGES_NEEDED: ["Product changes needed", "BeautyBOX asked for changes to your product. Sign in to your seller account to see what to change."],
   VENDOR_PRODUCT_SUSPENDED: ["Product paused", "BeautyBOX paused one of your products. Sign in to your seller account to see why."],
+  // Paid orders (M3b-1). Draft copy for the founder and legal review. Nothing about the order goes in
+  // the e-mail or the push: no order number, shopper, items, amount or deadline. The seller signs in to see it.
+  VENDOR_ORDER_PAID: ["New paid order", "You have a new paid order to accept. Sign in to your seller account to accept it and pack the items."],
+  VENDOR_ORDER_SLA_REMINDER: ["Order waiting for you", "A paid order is still waiting for you to accept it. Sign in to your seller account now, or it may be cancelled."],
 } as const;
 const templates = VENDOR_EMAIL_TEMPLATES;
 

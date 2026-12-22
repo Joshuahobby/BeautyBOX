@@ -276,6 +276,15 @@ async function recordReturn(
 
   // Per slice of this return (ASC id): its net, the seller net of its units, and its shares of the
   // fee the shops pay (not for a change of mind) and of the delivery refund, by net.
+  //
+  // The delivery refund on an order from several shops (DR-186). The shopper gets the whole
+  // effective delivery fee back once, on the order's first return that is not a change of mind. It
+  // is split only across the shops whose items are in THIS return, by the net of the returned
+  // units (largest remainder, so the shares add up to the fee exactly). A shop with nothing in
+  // this return is not in `groups`, so it is never charged for another shop's fault, and a later
+  // faulty return finds earlierFault > 0 and refunds no delivery, so it is never charged afterwards
+  // either. BeautyBOX's own share, and the share of a shop that has no earning yet, is not charged
+  // to anyone: BeautyBOX carries it.
   const sliceIds = [...new Set(planned.map((p) => p.vendorOrderId))].sort();
   const groups = sliceIds.map((id) => {
     const lines = planned.filter((p) => p.vendorOrderId === id);

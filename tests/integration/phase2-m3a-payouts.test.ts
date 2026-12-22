@@ -538,8 +538,9 @@ describe("VENDOR_PAYOUT_EXECUTE", () => {
   });
 
   it("deferred types never exhaust", async () => {
-    // The two types M3b enqueues are still parked by a deferring handler; the payout job is real.
-    expect([...DEFERRED_JOB_TYPES].sort()).toEqual(["ORDER_CHOICE_DEADLINE", "VENDOR_ORDER_SLA_CHECK", "VENDOR_PAYOUT_BATCH"]);
+    // Only the payout batch is still parked by a deferring handler; the payout job is real, and M3b-1
+    // shipped the handlers of VENDOR_ORDER_SLA_CHECK and ORDER_CHOICE_DEADLINE.
+    expect([...DEFERRED_JOB_TYPES].sort()).toEqual(["VENDOR_PAYOUT_BATCH"]);
   });
 });
 

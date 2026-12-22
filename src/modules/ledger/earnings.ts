@@ -55,6 +55,11 @@ export async function postDeliveryEarnings(
   const withRider = slices.filter((slice) => WITH_RIDER.includes(slice.state));
   for (const slice of slices) {
     if (WITH_RIDER.includes(slice.state)) continue;
+    // The skip is marked on the slice itself, so the operations summary can count it and raise
+    // VENDOR_EARNINGS_SKIPPED (ops/summary.ts). Set once: a replay keeps the first delivery's time.
+    if (slice.earningsSkippedAt === null) {
+      await tx.vendorOrder.update({ where: { id: slice.id }, data: { earningsSkippedAt: confirmedAt } });
+    }
     // Once per slice: a replay finds the slice still unconfirmed, but its skip is already recorded.
     if ((await tx.auditEvent.count({ where: { entityType: "vendor_order", entityId: slice.id, action: "VENDOR_ORDER_EARNING_SKIPPED" } })) > 0) continue;
     await audit(tx, {

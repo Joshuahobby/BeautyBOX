@@ -14,6 +14,8 @@ export const VENDOR_PUSH_COPY = {
   VENDOR_PRODUCT_APPROVED: { title: "Product approved", body: "BeautyBOX approved your product.", path: "/vendor" },
   VENDOR_PRODUCT_CHANGES_NEEDED: { title: "Product changes needed", body: "BeautyBOX asked for changes to your product.", path: "/vendor" },
   VENDOR_PRODUCT_SUSPENDED: { title: "Product paused", body: "BeautyBOX paused one of your products.", path: "/vendor" },
+  VENDOR_ORDER_PAID: { title: "New paid order", body: "You have a new paid order to accept.", path: "/vendor" },
+  VENDOR_ORDER_SLA_REMINDER: { title: "Order waiting for you", body: "A paid order is still waiting for you to accept it.", path: "/vendor" },
 } as const satisfies Record<string, VendorPushCopy>;
 
 export type VendorPushEvent = keyof typeof VENDOR_PUSH_COPY;

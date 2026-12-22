@@ -4,6 +4,8 @@ import type { Order, OrderState, SettingsVersion, VendorOrder, VendorOrderState 
 import { transaction, type Tx } from "@/server/db";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { cancelOrder } from "@/modules/fulfillment/commands";
+import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { lockReservationForAttempt, reallocateAndCommit } from "@/modules/inventory/reservations";
 import { applyLotDelta } from "@/modules/inventory/stock";
@@ -13,16 +15,18 @@ import { addObligationWithShortfall } from "@/modules/refunds/obligations";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
+import { lockFulfillmentsAndStops, lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
 import { remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
 import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { openShopperChoiceIfNeeded } from "./choice";
+import { startVendorOrderSla } from "./sla";
 import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 
 // Cancelling one shop's slice of an order before pickup, and resolving a stock hold by cancelling
-// the slices that cannot be supplied (Phase 2 M3a, spec §3.3 and §5.1). No route in M3a: the staff
-// and seller surfaces are M3b.
+// the slices that cannot be supplied (Phase 2 M3a, spec §3.3 and §5.1; M3b-1 adds the pickup stops,
+// the shopper's choice, waking a shop after a stock hold and the suspended-shop cancel).
 //
 // A slice cancel, in one transaction and in DR-011 lock order:
 // 0. Refused while the payment is unfinished (the order AWAITING_PAYMENT, or any attempt CREATED
@@ -33,13 +37,17 @@ import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 // 2. Delivery: the remaining fee over the active slices' legs (spec §5.1). The fee never rises, so
 //    the drop is never negative. orders.delivery_rwf, products_rwf and total_rwf never change; only
 //    effective_delivery_rwf does, set explicitly so the M3a fill trigger keeps it.
-// 3. Refund: with an applied receipt, a PARTIAL_CANCEL obligation for the slice subtotal plus the
+// 3. Pickup: the slice's rider pickup stop is CANCELLED and its pickup code cleared (DR-185).
+// 4. Refund: with an applied receipt, a PARTIAL_CANCEL obligation for the slice subtotal plus the
 //    delivery drop, on the receipt's refund case, and the slice's own platform shortfall when
 //    goodwill already used (or holds) the headroom (rulings R11, R14).
-// 4. Last slice: the order is cancelled through cancelOrder, which adds the full-cancel residual.
-// 5. Shopper choice (F1, DR-149): recorded as an audit; the message and deadline job are M3b.
+// 5. Last slice: the order is cancelled through cancelOrder, which adds the full-cancel residual.
+// 6. Shopper choice (F1, DR-149): opened by openShopperChoiceIfNeeded (choice.ts), once per command.
+//
+// choice.ts and sla.ts import this module and it imports them. That is safe because each uses the
+// others' exports only inside functions, never while the module is being loaded.
 
-type SliceCancelResult = {
+export type SliceCancelResult = {
   state: VendorOrderState;
   deliveryDropRwf: number;
   obligationRwf: number;
@@ -47,13 +55,22 @@ type SliceCancelResult = {
   needsShopperChoice: boolean;
 };
 
+export type CancelledSlice = SliceCancelResult & { vendorOrderId: string };
+
 type StockHoldResult = {
   state: OrderState;
   allocated: boolean;
   orderCancelled: boolean;
   /** F1 (DR-149), evaluated once after every named slice is cancelled. */
   needsShopperChoice: boolean;
-  cancelled: (SliceCancelResult & { vendorOrderId: string })[];
+  cancelled: CancelledSlice[];
+};
+
+type SuspendedSliceResult = CancelledSlice & {
+  /** The order after the cancel: unchanged unless this was its last slice. */
+  orderState: OrderState;
+  /** The slices that still go to the shopper, in id order. */
+  remainingVendorOrderIds: string[];
 };
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
@@ -65,6 +82,7 @@ const PAYMENT_UNFINISHED = "This order's payment is not finished yet. Cancel the
 export const VENDOR_ORDER_CANCELLED = "VENDOR_ORDER_CANCELLED";
 export const PARTIAL_CANCEL_NEEDS_CHOICE = "PARTIAL_CANCEL_NEEDS_CHOICE";
 export const STOCK_HOLD_RESOLVED = "ORDER_STOCK_HOLD_RESOLVED";
+export const SUSPENDED_SLICE_CANCELLED = "VENDOR_SUSPENDED_SLICE_CANCELLED";
 const DELIVERY_OVERRIDDEN = "ORDER_OVERRIDE_DELIVERY_FEE";
 
 function requireReason(reason: string): string {
@@ -91,12 +109,13 @@ function sliceLines(tx: Tx, order: Order, slice: VendorOrder) {
 
 /**
  * Refuses a slice that is not this order's, one the actor may not cancel, and one that is not
- * current, already cancelled, or past pickup.
+ * current, already cancelled, or past pickup. `actor` is null when the caller has already decided
+ * who may cancel (the shopper's own choice, or its deadline).
  */
-async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, actor: Actor): Promise<VendorOrder> {
+async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, actor: Actor | null): Promise<VendorOrder> {
   const slice = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
   if (!slice || slice.orderId !== order.id) throw notFound();
-  await authorizeSliceCancel(tx, actor, slice);
+  if (actor) await authorizeSliceCancel(tx, actor, slice);
   if (slice.supersededAt || slice.snapshotRevision !== order.snapshotRevision) throw notAllowed("These items belong to an earlier version of the order.");
   if (slice.state === "CANCELLED_BEFORE_PICKUP") throw notAllowed("This shop's items are already cancelled.");
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
@@ -125,12 +144,13 @@ async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: { sellerId: str
 }
 
 /**
- * Locks the order's fulfillment rows, every payment attempt and its reservation (DR-011: after the
- * order and slices, before allocations and lots), then refuses while the payment is unfinished
- * (ruling R10). Changes nothing, so a refusal leaves the order exactly as it was.
+ * Locks the order's rider trips and their pickup stops, then every payment attempt and its
+ * reservation (DR-011: orders -> vendor_orders -> fulfillments -> fulfillment_stops ->
+ * payment_attempts -> reservation, before allocations and lots), then refuses while the payment is
+ * unfinished (ruling R10). Changes nothing, so a refusal leaves the order exactly as it was.
  */
 async function lockPaymentSide(tx: Tx, order: Order): Promise<void> {
-  await tx.$queryRaw`SELECT id FROM commerce.fulfillments WHERE order_id = ${order.id}::uuid ORDER BY id FOR UPDATE`;
+  await lockFulfillmentsAndStops(tx, order.id);
   const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" }, select: { id: true } });
   for (const attempt of attempts) {
     await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attempt.id}::uuid FOR UPDATE`;
@@ -171,8 +191,9 @@ async function uncommitSliceStock(tx: Tx, order: Order, slice: VendorOrder, acto
 }
 
 /**
- * Cancels the slice's stock, state and delivery share. A null leg (a single first-party slice)
- * counts as the order's whole delivery fee. A staff-overridden fee stays until no slice is left.
+ * Cancels the slice's stock, state, pickup stop and delivery share. A null leg (a single
+ * first-party slice) counts as the order's whole delivery fee. A staff-overridden fee stays until
+ * no slice is left. The caller holds the order's trips and stops locked (lockPaymentSide).
  */
 async function cancelSliceState(
   tx: Tx,
@@ -184,11 +205,18 @@ async function cancelSliceState(
 ): Promise<{ order: Order; dropRwf: bigint; active: VendorOrder[] }> {
   await uncommitSliceStock(tx, order, slice, actor);
   const active = (await currentSlices(tx, order)).filter((s) => s.id !== slice.id && s.state !== "CANCELLED_BEFORE_PICKUP");
-  const overridden = (await tx.auditEvent.count({ where: { entityType: "order", entityId: order.id, action: DELIVERY_OVERRIDDEN } })) > 0;
+  // The order's own flag says the fee was overridden (M3b-1). An order overridden before the flag
+  // existed has only the audit of the override command, so that is still counted.
+  const overridden =
+    order.isDeliveryOverridden ||
+    (await tx.auditEvent.count({ where: { entityType: "order", entityId: order.id, action: DELIVERY_OVERRIDDEN } })) > 0;
   const currentEffective = order.effectiveDeliveryRwf ?? order.deliveryRwf;
   const remaining = remainingDeliveryRwf({
     activeLegs: active.map((s) => s.legDeliveryRwf ?? order.deliveryRwf),
-    extraStopRateRwf: settingRwf(settings.extraStopDeliveryRwf),
+    // The rate the shopper was quoted, snapshotted on the order, so a later change in Staff ->
+    // Settings never changes what an existing order refunds. An order placed before the snapshot
+    // existed (null) reads the current setting, as M3a did.
+    extraStopRateRwf: order.extraStopRateRwfSnapshot ?? settingRwf(settings.extraStopDeliveryRwf),
     overridden,
     currentEffectiveRwf: currentEffective,
   });
@@ -197,6 +225,11 @@ async function cancelSliceState(
   await tx.vendorOrder.update({
     where: { id: slice.id },
     data: { state: "CANCELLED_BEFORE_PICKUP", cancelledAt: at, cancellationReason: reason, version: { increment: 1 }, updatedAt: at },
+  });
+  // The rider no longer calls at this shop: its stop is closed and its pickup code can never be used.
+  await tx.fulfillmentStop.updateMany({
+    where: { vendorOrderId: slice.id, state: { not: "CANCELLED" } },
+    data: { state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null, version: { increment: 1 }, updatedAt: at },
   });
   // effective_delivery_rwf is set explicitly and delivery_rwf left alone, so the fill trigger keeps it.
   const updated = await tx.order.update({ where: { id: order.id }, data: { effectiveDeliveryRwf: nextEffective, version: { increment: 1 } } });
@@ -238,39 +271,9 @@ async function recordSliceObligation(tx: Tx, order: Order, slice: VendorOrder, a
 }
 
 /**
- * F1 (DR-149): more than half of the products cancelled, or what remains costs less than its
- * delivery. Evaluated once per command, after every slice it cancels.
- */
-async function recordShopperChoice(tx: Tx, orderId: string, vendorOrderIds: string[], actor: Actor, requestId: string | null): Promise<boolean> {
-  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
-  const slices = await currentSlices(tx, order);
-  const cancelledRwf = slices.filter((s) => s.state === "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
-  const remainingSubtotalRwf = slices.filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
-  const effectiveDeliveryRwf = order.effectiveDeliveryRwf ?? order.deliveryRwf;
-  const needsChoice = cancelledRwf * 2n > order.productsRwf || remainingSubtotalRwf < effectiveDeliveryRwf;
-  if (needsChoice) {
-    await audit(tx, {
-      actor,
-      entityType: "order",
-      entityId: order.id,
-      action: PARTIAL_CANCEL_NEEDS_CHOICE,
-      after: {
-        vendorOrderIds,
-        cancelledRwf: toRwf(cancelledRwf),
-        originalProductsRwf: toRwf(order.productsRwf),
-        remainingSubtotalRwf: toRwf(remainingSubtotalRwf),
-        effectiveDeliveryRwf: toRwf(effectiveDeliveryRwf),
-      },
-      requestId,
-    });
-  }
-  return needsChoice;
-}
-
-/**
  * The refund and last-slice steps of a slice already cancelled by cancelSliceState. Runs after
  * every stock move of the command (DR-011: the receipt and case are locked after lots).
- * needsShopperChoice is the command's single F1 evaluation (recordShopperChoice).
+ * needsShopperChoice is the command's single F1 evaluation (openShopperChoiceIfNeeded).
  */
 async function finishSliceCancel(
   tx: Tx,
@@ -341,16 +344,146 @@ export async function cancelVendorOrder(
     const order = await lockOrderAggregate(tx, input.orderId);
     if (order.version !== input.expectedVersion) throw versionConflict();
     const slice = await cancellableSlice(tx, order, input.vendorOrderId, actor);
-    await lockPaymentSide(tx, order);
-    const settings = await currentSettings(tx);
-    await lockLots(tx, (await committedAllocations(tx, order, slice)).map((a) => a.lotId));
-    const { dropRwf, active } = await cancelSliceState(tx, order, slice, reason, actor, settings);
-    const lastSlice = active.length === 0;
-    const needsShopperChoice = lastSlice ? false : await recordShopperChoice(tx, order.id, [slice.id], actor, requestId);
-    const result = await finishSliceCancel(tx, { orderId: order.id, slice, dropRwf, lastSlice, needsShopperChoice, reason, actor, requestId });
+    const result = await cancelOneSlice(tx, order, slice, reason, actor, requestId);
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_order", resourceId: slice.id, responseStatus: 200 });
     return result;
   });
+}
+
+/**
+ * One checked slice of a locked order, cancelled end to end: the payment side locked and checked,
+ * its lots locked, its stock, stop and delivery share cancelled, F1 evaluated, its refund owed.
+ */
+async function cancelOneSlice(tx: Tx, order: Order, slice: VendorOrder, reason: string, actor: Actor, requestId: string | null): Promise<SliceCancelResult> {
+  await lockPaymentSide(tx, order);
+  const settings = await currentSettings(tx);
+  await lockLots(tx, (await committedAllocations(tx, order, slice)).map((a) => a.lotId));
+  const { dropRwf, active } = await cancelSliceState(tx, order, slice, reason, actor, settings);
+  const lastSlice = active.length === 0;
+  const needsShopperChoice = lastSlice ? false : await openShopperChoiceIfNeeded(tx, order.id, [slice.id], actor, requestId);
+  return finishSliceCancel(tx, { orderId: order.id, slice, dropRwf, lastSlice, needsShopperChoice, reason, actor, requestId });
+}
+
+/**
+ * Cancels every slice the order still has, and with the last one the order itself: the shopper
+ * chose "cancel the rest", or did not answer by the deadline (choice.ts). Runs inside the caller's
+ * transaction, which holds the order locked (lockOrderAggregate) and has decided that `actor` may
+ * do this. Slices go in ascending id; each gets its own PARTIAL_CANCEL obligation, so together with
+ * the slices cancelled earlier the whole receipt is owed. Refused, with nothing changed, when a
+ * slice is already with a rider or the payment is unfinished. Returns the cancelled slices.
+ */
+export async function cancelRemainingSlices(tx: Tx, locked: Order, reason: string, actor: Actor, requestId: string | null): Promise<CancelledSlice[]> {
+  let order = locked;
+  const remaining = (await currentSlices(tx, order)).filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP");
+  if (remaining.length === 0) throw notAllowed("This order has no items left to cancel.");
+  // Every check before any change, then the locks in DR-011 order, as resolveStockHold does.
+  const toCancel: VendorOrder[] = [];
+  for (const slice of remaining) toCancel.push(await cancellableSlice(tx, order, slice.id, null));
+  await lockPaymentSide(tx, order);
+  const settings = await currentSettings(tx);
+  const lotIds: string[] = [];
+  for (const slice of toCancel) lotIds.push(...(await committedAllocations(tx, order, slice)).map((a) => a.lotId));
+  await lockLots(tx, lotIds);
+
+  const pending: { slice: VendorOrder; dropRwf: bigint }[] = [];
+  for (const slice of toCancel) {
+    const step = await cancelSliceState(tx, order, slice, reason, actor, settings);
+    order = step.order;
+    pending.push({ slice, dropRwf: step.dropRwf });
+  }
+  const cancelled: CancelledSlice[] = [];
+  for (const [index, step] of pending.entries()) {
+    const lastSlice = index === pending.length - 1;
+    cancelled.push({ vendorOrderId: step.slice.id, ...(await finishSliceCancel(tx, { orderId: order.id, ...step, lastSlice, needsShopperChoice: false, reason, actor, requestId })) });
+  }
+  return cancelled;
+}
+
+/**
+ * "Cancel suspended slice and dispatch the rest" (spec §4.3.A): Operations cancels the slice of a
+ * shop that was suspended after the order was paid, so the other shops' items are not stranded.
+ * Needs orders.cancel, and the slice's shop must be a marketplace shop that is SUSPENDED now. The
+ * slice is cancelled exactly as cancelVendorOrder does (stock, pickup stop, delivery share, refund
+ * obligation); the rest of the order is not touched and goes on, unless the cancel is large enough
+ * to open the shopper's choice (needsShopperChoice), which pauses the handover until it is answered.
+ * A replay with the same key returns the first result.
+ */
+export async function cancelSuspendedSliceAndDispatch(
+  staff: StaffIdentity,
+  input: { orderId: string; vendorOrderId: string; expectedVersion: number; reason: string },
+  idempotencyKey: string,
+  requestId: string | null,
+): Promise<SuspendedSliceResult> {
+  if (!can(staff.role, "orders.cancel")) throw forbidden(ROLE_REFUSAL);
+  const reason = requireReason(input.reason);
+  const actor: Actor = { type: "STAFF", id: staff.staffId };
+  return transaction(async (tx) => {
+    await setCommandTimeouts(tx);
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:suspended-slice-cancel:${input.vendorOrderId}`,
+      key: idempotencyKey,
+      requestHash: requestHash("cancelSuspendedSliceAndDispatch", input),
+    });
+    if (claim.kind === "REPLAY") {
+      const event = await tx.auditEvent.findFirstOrThrow({
+        where: { entityType: "order", entityId: input.orderId, action: SUSPENDED_SLICE_CANCELLED, afterSummary: { path: ["vendorOrderId"], equals: claim.resourceId } },
+      });
+      const { vendorOrderId, state, deliveryDropRwf, obligationRwf, orderCancelled, needsShopperChoice, orderState, remainingVendorOrderIds } = event.afterSummary as SuspendedSliceResult;
+      return { vendorOrderId, state, deliveryDropRwf, obligationRwf, orderCancelled, needsShopperChoice, orderState, remainingVendorOrderIds };
+    }
+    const order = await lockOrderAggregate(tx, input.orderId);
+    if (order.version !== input.expectedVersion) throw versionConflict();
+    const slice = await cancellableSlice(tx, order, input.vendorOrderId, actor);
+    const seller = await tx.seller.findUniqueOrThrow({ where: { id: slice.sellerId }, select: { status: true } });
+    if (slice.sellerType !== "THIRD_PARTY" || seller.status !== "SUSPENDED") {
+      throw notAllowed("This shop is not suspended. Cancel its items from the order instead.");
+    }
+    const cancelled = await cancelOneSlice(tx, order, slice, reason, actor, requestId);
+    const after = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
+    const remainingVendorOrderIds = (await currentSlices(tx, after)).filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP").map((s) => s.id);
+    const result: SuspendedSliceResult = { vendorOrderId: slice.id, ...cancelled, orderState: after.state, remainingVendorOrderIds };
+    await audit(tx, {
+      actor,
+      entityType: "order",
+      entityId: order.id,
+      action: SUSPENDED_SLICE_CANCELLED,
+      before: { state: order.state, vendorOrderId: slice.id, vendorOrderState: slice.state },
+      after: result,
+      reason,
+      requestId,
+    });
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_order", resourceId: slice.id, responseStatus: 200 });
+    return result;
+  });
+}
+
+/** A shop slice a resolved stock hold has to open for its seller. */
+const WAKEABLE: readonly VendorOrderState[] = ["AWAITING_PAYMENT", "ON_HOLD"];
+
+/**
+ * Opens the surviving marketplace shops' slices of an order whose stock hold has just cleared, as a
+ * verified payment does for an order that allocates at once: PAID_PENDING_ACCEPT with its acceptance
+ * deadline, the first rider trip and a pickup stop (with its code) for every live slice that has
+ * none, the slice's first SLA check and the seller's "new paid order" notice. The clock starts now,
+ * not at the payment: the shop could not have accepted while the order was held.
+ *
+ * ensurePrimaryFulfillment and ensureStopsForOrder run after the command's stock and refund steps.
+ * Every existing row they lock (the order, its slices, trips and stops) is already held by this
+ * transaction (lockOrderAggregate, lockPaymentSide), and the rows they add belong to this order,
+ * which every other writer reaches only through the order row. So nothing here waits out of DR-011 order.
+ */
+async function wakeShopSlices(tx: Tx, orderId: string, slices: VendorOrder[], settings: SettingsVersion): Promise<void> {
+  if (slices.length === 0) return;
+  const at = now();
+  for (const slice of slices) {
+    const slaDeadlineAt = await startVendorOrderSla(tx, slice, at, settings);
+    await tx.vendorOrder.update({
+      where: { id: slice.id },
+      data: { state: "PAID_PENDING_ACCEPT", slaDeadlineAt, slaNudgeSentAt: null, slaAlertSentAt: null, version: { increment: 1 }, updatedAt: at },
+    });
+  }
+  const fulfillment = await ensurePrimaryFulfillment(tx, orderId);
+  await ensureStopsForOrder(tx, orderId, fulfillment.id);
 }
 
 /**
@@ -358,6 +491,17 @@ export async function cancelVendorOrder(
  * cancels the named slices as cancelVendorOrder does, then tries to commit stock for every
  * surviving line. The hold clears (PAID) only when every surviving line allocates in full;
  * otherwise nothing is allocated and the order stays on hold. Cancelling every slice cancels the order.
+ *
+ * Several stock points (M3b-1). A surviving marketplace shop's lines are allocated from that shop's
+ * own lots: the stock rule (inventory/eligibility.ts, sellableLotCondition) takes a shop's lot only
+ * at a dispatch point the shop owns that is active and approved, whatever the order's own origin.
+ * That rule does not look at the shop itself, so this command does: a surviving shop that is
+ * SUSPENDED or CLOSED is refused before anything changes, and its slice has to be named for
+ * cancelling. A paused shop (isPaused) is allowed: a paid order in flight goes on (spec §4.3.A).
+ * Whether the shop is still listed or its products still approved is not checked either: the
+ * shopper has paid for these items, and only stock decides whether they can still be supplied.
+ * When the hold clears, each surviving shop slice still AWAITING_PAYMENT or ON_HOLD is opened for
+ * its seller (wakeShopSlices).
  */
 export async function resolveStockHold(
   staff: StaffIdentity,
@@ -395,6 +539,11 @@ export async function resolveStockHold(
     await lockPaymentSide(tx, order);
     const cancelIds = new Set(toCancel.map((s) => s.id));
     const survivors = (await currentSlices(tx, order)).filter((s) => !cancelIds.has(s.id) && s.state !== "CANCELLED_BEFORE_PICKUP");
+    const toWake = survivors.filter((s) => s.sellerType === "THIRD_PARTY" && WAKEABLE.includes(s.state));
+    if (toWake.length > 0) {
+      const gone = await tx.seller.count({ where: { id: { in: toWake.map((s) => s.sellerId) }, status: { in: ["SUSPENDED", "CLOSED"] } } });
+      if (gone > 0) throw notAllowed("A shop on this order is suspended or closed. Cancel its items as part of resolving the hold.");
+    }
     const lines = [];
     for (const survivor of survivors) lines.push(...(await sliceLines(tx, order, survivor)));
     const lotIds: string[] = [];
@@ -431,7 +580,7 @@ export async function resolveStockHold(
     const orderCancelled = survivors.length === 0;
     const needsShopperChoice = orderCancelled || pending.length === 0
       ? false
-      : await recordShopperChoice(tx, order.id, pending.map((p) => p.slice.id), actor, requestId);
+      : await openShopperChoiceIfNeeded(tx, order.id, pending.map((p) => p.slice.id), actor, requestId);
     const cancelled: StockHoldResult["cancelled"] = [];
     for (const [index, step] of pending.entries()) {
       const lastSlice = orderCancelled && index === pending.length - 1;
@@ -440,6 +589,7 @@ export async function resolveStockHold(
     if (allocated) {
       await tx.order.update({ where: { id: order.id }, data: { state: "PAID", holdReason: null, version: { increment: 1 } } });
       await syncFirstPartySlices(tx, order.id);
+      await wakeShopSlices(tx, order.id, toWake, settings);
       await queueAlerts(tx, order.id, "CONFIRMED");
     }
     const state = (await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: { state: true } })).state;

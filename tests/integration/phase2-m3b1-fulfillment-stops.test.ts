@@ -25,6 +25,7 @@ import {
   splitOverrideFulfillment,
 } from "@/modules/fulfillment/stops";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
+import { respondToShopperChoice } from "@/modules/orders/choice";
 import { cancelVendorOrder } from "@/modules/orders/slice-commands";
 import { vendorOrderReference } from "@/modules/orders/vendor-orders";
 import { PAYOUT_HOLD_EVALUATED_ACTION } from "@/modules/payouts/hold";
@@ -99,6 +100,12 @@ async function planStops(orderId: string) {
 async function command(orderId: string, cmd: Record<string, unknown>) {
   const { version } = await orderOf(orderId);
   await applyOrderCommand(ops, orderId, { ...cmd, expectedVersion: version } as OrderCommand, key(), null);
+}
+
+/** Operations answers an open shopper choice (F1) for the shopper: deliver what is left. */
+async function deliverRemaining(orderId: string) {
+  const { version } = await orderOf(orderId);
+  await respondToShopperChoice(ops, { orderId, expectedVersion: version, choice: "DELIVER_REMAINING" }, key(), null);
 }
 
 async function accept(orderId: string, vendorOrderId: string, actor: VendorContext | StaffIdentity) {
@@ -604,7 +611,11 @@ describe("HAND_OVER, CONFIRM_DELIVERY and OVERRIDE_DELIVERY_FEE", () => {
       key(),
       null,
     );
-    expect((await stopOf(sliceB)).state).toBe("PENDING_PACK");
+    // M3b-1 Task 7: the cancelled shop's pickup stop is cancelled with it, and its code is cleared.
+    expect(await db().fulfillmentStop.findMany({ where: { vendorOrderId: sliceB }, select: { state: true, pickupCodeHash: true, pickupCodeEncrypted: true } }))
+      .toEqual([{ state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null }]);
+    // Shop B was more than half of the order, so the shopper is asked (F1) and chooses the rest.
+    await deliverRemaining(seeded.orderId);
 
     const brief = await getDispatchBrief(ops, seeded.orderId);
     expect(brief.trips[0]!.stops.map((s) => s.vendorOrderId)).toEqual([sliceA]);
@@ -1272,6 +1283,8 @@ describe("I1: HAND_OVER fails closed without a collected pickup for every shop",
     const empty = await splitOff(seeded.orderId, [sliceB]);
     const vendorB = await vendorOf(sellerB);
     await cancelVendorOrder({ type: "VENDOR", id: vendorB.membershipId }, { orderId: seeded.orderId, vendorOrderId: sliceB, expectedVersion: (await orderOf(seeded.orderId)).version, reason: "Out of stock" }, key(), null);
+    // Shop B was more than half of the order, so the shopper is asked (F1) and chooses the rest.
+    await deliverRemaining(seeded.orderId);
     await collect(seeded.orderId, sliceA, sellerA);
     await command(seeded.orderId, { action: "ASSIGN_RIDER", reason: "Rider assigned", riderReference: "RIDER-1" });
     await command(seeded.orderId, { action: "HAND_OVER", reason: "Handed to rider", riderReference: "RIDER-1", occurredAt: at() });

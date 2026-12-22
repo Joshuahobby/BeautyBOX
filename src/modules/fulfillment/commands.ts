@@ -357,6 +357,12 @@ export async function applyOrderCommand(
         break;
       }
       case "HAND_OVER": {
+        // F1 (DR-149): a large part of the order was cancelled and the shopper has been asked
+        // whether to deliver the rest or cancel it. Nothing leaves with a rider until they answer,
+        // or the deadline cancels the rest (orders/choice.ts). Checked before any lock or change.
+        if (order.shopperChoiceState === "PENDING") {
+          throw notAllowed("The shopper has been asked whether to deliver the rest of this order or cancel it. Wait for their answer before handing it to a rider.");
+        }
         // DR-011: trips and their pickup stops are locked before any stock (allocations, lots).
         await lockFulfillmentsAndStops(tx, order.id);
         const plan = await planTrip(tx, order, command.fulfillmentId);

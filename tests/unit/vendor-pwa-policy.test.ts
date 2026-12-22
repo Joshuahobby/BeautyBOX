@@ -193,7 +193,8 @@ describe("vendor push", () => {
   it("lists only approved seller events with fixed copy and fixed /vendor paths", () => {
     expect(Object.keys(VENDOR_PUSH_COPY).sort()).toEqual(
       [
-        "VENDOR_APPROVED", "VENDOR_ONBOARDING_SUBMITTED", "VENDOR_PRODUCT_APPROVED", "VENDOR_PRODUCT_CHANGES_NEEDED",
+        "VENDOR_APPROVED", "VENDOR_ONBOARDING_SUBMITTED", "VENDOR_ORDER_PAID", "VENDOR_ORDER_SLA_REMINDER",
+        "VENDOR_PRODUCT_APPROVED", "VENDOR_PRODUCT_CHANGES_NEEDED",
         "VENDOR_PRODUCT_SUSPENDED", "VENDOR_REJECTED", "VENDOR_RESUMED", "VENDOR_SUSPENDED",
       ],
     );
