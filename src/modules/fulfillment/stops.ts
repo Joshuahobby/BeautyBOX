@@ -4,6 +4,7 @@ import type { DeliveryState, FulfillmentStop, FulfillmentStopState, Order, Selle
 import { db, transaction, type Tx } from "@/server/db";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
+import { recomputeSellerPayoutHold } from "@/modules/payouts/hold";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { lockFulfillmentsAndStops, lockOrderAggregate, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
@@ -31,6 +32,10 @@ import {
 // Every command here sets the 5s lock and 15s statement timeouts and locks in DR-011 order:
 // order -> vendor_orders (lockOrderAggregate) -> fulfillments -> fulfillment_stops
 // (lockFulfillmentsAndStops) -> sellers (lockSellers), taking only the locks it needs.
+//
+// A shop's own command is authorized twice: on plain reads before any lock (authorizeSlice), and
+// again under the seller lock once the order is locked (revalidateVendor), so a suspension, a
+// member switched off or a two-step reset that lands while the command waits still refuses it.
 //
 // A pickup code is never written to a log, an audit record or an idempotency record.
 
@@ -91,6 +96,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOUR_DIGITS = /^\d{4}$/;
 const ROLE_REFUSAL = "Your role does not allow this action.";
 const OWN_GOODS = "BeautyBOX's own items are prepared and handed over through the order itself.";
+const ACCESS_PAUSED = "Your access to this shop is paused.";
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 const forbidden = (message: string) => new DomainError("FORBIDDEN", message);
@@ -129,7 +135,7 @@ async function authorizeSlice(tx: Tx, actor: SliceActor, orderId: string, vendor
     where: { id: actor.membershipId },
     select: {
       isActive: true, sellerId: true, authUserId: true, credentialEpoch: true, mfaState: true,
-      seller: { select: { type: true, status: true, isActive: true } },
+      seller: { select: { type: true, status: true, isActive: true, isPaused: true } },
     },
   });
   const open =
@@ -140,8 +146,38 @@ async function authorizeSlice(tx: Tx, actor: SliceActor, orderId: string, vendor
     member.mfaState !== "RECOVERY_PENDING" &&
     member.seller.type === "THIRD_PARTY" &&
     member.seller.status === "APPROVED" &&
-    member.seller.isActive;
-  if (!open) throw forbidden("Your access to this shop is paused.");
+    member.seller.isActive &&
+    !member.seller.isPaused;
+  if (!open) throw forbidden(ACCESS_PAUSED);
+}
+
+/**
+ * The shop's right to act, checked again where it cannot change under the command: after the order
+ * (lockOrderAggregate) and, where the command takes them, its trips and stops, this locks the
+ * shop's seller row (DR-011: sellers come last) and re-reads the shop and the member. A staff
+ * suspension and a two-step reset both write under that seller lock, so whichever commits first is
+ * seen here: the command is refused before it changes anything. Staff actors pass through; their
+ * role was checked by authorizeSlice.
+ */
+async function revalidateVendor(tx: Tx, actor: SliceActor): Promise<void> {
+  if (!isVendor(actor)) return;
+  const [seller] = await lockSellers(tx, [actor.sellerId]);
+  const member = await tx.sellerMembership.findUnique({
+    where: { id: actor.membershipId },
+    select: { isActive: true, sellerId: true, authUserId: true, credentialEpoch: true, mfaState: true },
+  });
+  const open =
+    seller !== undefined &&
+    seller.type === "THIRD_PARTY" &&
+    seller.status === "APPROVED" &&
+    seller.isActive &&
+    !seller.isPaused &&
+    member?.isActive === true &&
+    member.sellerId === actor.sellerId &&
+    member.authUserId === actor.authUserId &&
+    member.credentialEpoch === actor.credentialEpoch &&
+    member.mfaState !== "RECOVERY_PENDING";
+  if (!open) throw forbidden(ACCESS_PAUSED);
 }
 
 /** The slice, read after the order lock: it must be on the order's current revision. */
@@ -166,16 +202,38 @@ async function stepResult(tx: Tx, orderId: string, vendorOrderId: string): Promi
 const bumpOrder = (tx: Tx, orderId: string) => tx.order.update({ where: { id: orderId }, data: { version: { increment: 1 } } });
 
 /**
+ * Refuses to plan stops in a transaction that has not set the command timeouts: without them a
+ * stuck lock would queue behind the order instead of failing fast (DR-011). PostgreSQL reports a
+ * timeout that is switched off as 0.
+ */
+async function assertCommandTimeouts(tx: Tx): Promise<void> {
+  const [timeouts] = await tx.$queryRaw<{ lock_timeout: string; statement_timeout: string }[]>`
+    SELECT current_setting('lock_timeout') AS lock_timeout, current_setting('statement_timeout') AS statement_timeout`;
+  const off = (setting: string | undefined) => setting === undefined || Number.parseInt(setting, 10) === 0;
+  if (off(timeouts?.lock_timeout) || off(timeouts?.statement_timeout)) {
+    throw new Error("ensureStopsForOrder: call setCommandTimeouts(tx) at the start of the transaction.");
+  }
+}
+
+/**
  * Plans the pickups of a trip: one stop for each live slice of the order's current revision that
  * has no stop yet (a cancelled stop does not count), numbered on from the trip's last stop. A
  * shop's stop gets a fresh 4-digit rider pickup code, stored as a keyed hash and an encrypted
  * copy. BeautyBOX's own slice gets a stop without a code (spec §11.2: no code ceremony).
  *
- * Call it inside a transaction that holds the order lock (lockOrderAggregate): that is what makes
- * the numbering and "no stop yet" safe. It locks the order's trips and stops itself. Running it
- * again adds nothing.
+ * What the caller must have done first, in this transaction:
+ * 1. Set the command timeouts (setCommandTimeouts), so a stuck lock fails fast (DR-011). This is
+ *    checked: without them the call throws.
+ * 2. Locked the order and its slices (lockOrderAggregate) before any other row of the order. That
+ *    lock is what makes the numbering and "no stop yet" safe. There is no dependable way to
+ *    ask PostgreSQL whether this transaction holds a row lock, so this is enforced by taking the lock again here: nothing
+ *    happens when the caller already holds it, and a caller that forgot it is still serialized
+ *    (but may then have locked out of DR-011 order, which is the caller's fault to fix).
+ * It then locks the order's trips and stops itself. Running it again adds nothing.
  */
 export async function ensureStopsForOrder(tx: Tx, orderId: string, fulfillmentId: string): Promise<void> {
+  await assertCommandTimeouts(tx);
+  await lockOrderAggregate(tx, orderId);
   await lockFulfillmentsAndStops(tx, orderId);
   const fulfillment = await tx.fulfillment.findUnique({ where: { id: fulfillmentId }, select: { orderId: true } });
   if (!fulfillment || fulfillment.orderId !== orderId) throw notFound();
@@ -237,6 +295,7 @@ export async function acceptVendorOrder(
     });
     if (claim.kind === "REPLAY") return stepResult(tx, input.orderId, input.vendorOrderId);
     const order = await lockOrderAggregate(tx, input.orderId);
+    await revalidateVendor(tx, actor);
     if (order.version !== input.expectedOrderVersion) throw versionConflict();
     const slice = await currentSlice(tx, order, input.vendorOrderId);
     if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
@@ -282,8 +341,9 @@ export async function markVendorOrderReady(
     });
     if (claim.kind === "REPLAY") return stepResult(tx, input.orderId, input.vendorOrderId);
     const order = await lockOrderAggregate(tx, input.orderId);
-    if (order.version !== input.expectedOrderVersion) throw versionConflict();
     await lockFulfillmentsAndStops(tx, order.id);
+    await revalidateVendor(tx, actor);
+    if (order.version !== input.expectedOrderVersion) throw versionConflict();
     const slice = await currentSlice(tx, order, input.vendorOrderId);
     if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
     if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
@@ -327,7 +387,11 @@ async function collectableStop(tx: Tx, order: Order, vendorOrderId: string): Pro
   return { slice, stop };
 }
 
-/** Stop COLLECTED (its stored code cleared), slice PICKED_UP. Stock stays COMMITTED until HAND_OVER. */
+/**
+ * Stop COLLECTED (its stored code cleared), slice PICKED_UP. Stock stays COMMITTED until HAND_OVER.
+ * A stop Operations collects before the shop marked it ready (opsPickupOverride) gets its ready
+ * times here too, so the slice's history still shows it was packed before it was picked up.
+ */
 async function collectStop(
   tx: Tx,
   input: { order: Order; slice: VendorOrder; stop: FulfillmentStop; by: Actor; action: string; overrideReason: string | null; requestId: string | null },
@@ -339,6 +403,7 @@ async function collectStop(
     data: {
       state: "COLLECTED",
       pickupCodeEncrypted: null,
+      readyAt: stop.readyAt ?? at,
       collectedAt: at,
       collectedByActorType: by.type,
       collectedByActorId: by.id,
@@ -349,7 +414,7 @@ async function collectStop(
   });
   await tx.vendorOrder.update({
     where: { id: slice.id },
-    data: { state: "PICKED_UP", pickedUpAt: at, version: { increment: 1 }, updatedAt: at },
+    data: { state: "PICKED_UP", readyForPickupAt: slice.readyForPickupAt ?? at, pickedUpAt: at, version: { increment: 1 }, updatedAt: at },
   });
   await bumpOrder(tx, order.id);
   await audit(tx, {
@@ -416,6 +481,7 @@ export async function confirmStopPickupByCode(
     }
     const order = await lockOrderAggregate(tx, input.orderId);
     await lockFulfillmentsAndStops(tx, order.id);
+    await revalidateVendor(tx, actor);
     const { slice, stop } = await collectableStop(tx, order, input.vendorOrderId);
     if (stop.pickupCodeLockedAt !== null || stop.pickupCodeAttempts >= MAX_PICKUP_CODE_ATTEMPTS) {
       throw notAllowed("This pickup is locked after too many wrong codes. BeautyBOX Operations will confirm it.");
@@ -454,11 +520,27 @@ export async function confirmStopPickupByCode(
   return outcome.result;
 }
 
+/** A shop's stop Operations may collect without the code: packed or not, as long as the shop accepted the slice. */
+async function overridableStop(tx: Tx, order: Order, vendorOrderId: string): Promise<{ slice: VendorOrder; stop: FulfillmentStop }> {
+  const slice = await currentSlice(tx, order, vendorOrderId);
+  if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
+  if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
+  const stop = await activeStop(tx, slice.id);
+  if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
+  if (stop.state === "COLLECTED") throw notAllowed("The rider has already collected these items.");
+  const packed = stop.state === "READY_FOR_PICKUP" && slice.state === "READY_FOR_PICKUP";
+  const accepted = stop.state === "PENDING_PACK" && slice.state === "ACCEPTED";
+  if (!packed && !accepted) throw notAllowed("The shop must accept these items before the rider collects them.");
+  return { slice, stop };
+}
+
 /**
  * Operations records a pickup without the code (the shop's phone is offline, or the code is
  * locked): the stop is COLLECTED by the staff member with the reason kept on it, the stored code
- * is cleared and the slice is PICKED_UP. The stop must be ready for pickup; Operations can mark it
- * ready for the shop first (markVendorOrderReady).
+ * is cleared and the slice is PICKED_UP. The stop may be ready for pickup (READY_FOR_PICKUP) or
+ * still being packed (PENDING_PACK, slice ACCEPTED): the rider is at the counter with the goods, so
+ * an unpacked stop is marked ready and collected in this one audited step. A slice the shop has
+ * not accepted yet is refused; Operations can accept it for the shop first (acceptVendorOrder).
  */
 export async function opsPickupOverride(
   staff: StaffIdentity,
@@ -481,7 +563,7 @@ export async function opsPickupOverride(
     const order = await lockOrderAggregate(tx, input.orderId);
     if (order.version !== input.expectedOrderVersion) throw versionConflict();
     await lockFulfillmentsAndStops(tx, order.id);
-    const { slice, stop } = await collectableStop(tx, order, input.vendorOrderId);
+    const { slice, stop } = await overridableStop(tx, order, input.vendorOrderId);
     await collectStop(tx, { order, slice, stop, by, action: "OPS_PICKUP_OVERRIDE", overrideReason: reason, requestId });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "fulfillment_stop", resourceId: stop.id, responseStatus: 200 });
     return stepResult(tx, order.id, slice.id);
@@ -634,16 +716,18 @@ export async function setFulfillmentHeldAtHub(
  * A complaint about an order pauses the payouts of its shops (DR-175), and settling it lets them
  * go again. Needs fulfillment.write or refunds.approve.
  *
- * Pausing sets orders.complaint_payout_hold_active and puts every third-party shop with a live
- * slice on the order on payout hold. Releasing clears the order's flag, then lifts a shop's hold
- * only when nothing else holds it: no other paused order has a live slice of that shop, and the
- * shop is not in a two-step verification reset (RECOVERY_PENDING, whose hold belongs to that
- * reset). Releasing looks at every third-party shop that ever had a slice on the order, so a shop
- * whose slice was cancelled after the pause is not left on hold.
+ * Pausing sets orders.complaint_payout_hold_active; releasing clears it. Either way each shop's
+ * hold is then worked out again by recomputeSellerPayoutHold (payouts/hold.ts), the one place that
+ * decides it: a shop stays on hold while any paused order has a live slice of it, while a member
+ * is in a two-step verification reset (RECOVERY_PENDING), or while it had a manual hold before
+ * these began; it comes off only when none is left. Pausing evaluates every third-party shop with
+ * a live slice on the order. Releasing evaluates every third-party shop that ever had a slice on
+ * the order, so a shop whose slice was cancelled after the pause is not left on hold.
  *
- * Locks: order -> vendor_orders -> sellers (ascending id). The seller lock is what makes two
- * releases, or a pause and a release, of orders that share a shop come out right: each reads the
- * other orders' flags only after it holds the shop.
+ * Locks: order -> vendor_orders -> sellers (ascending id, all of them before the first
+ * evaluation). The seller lock is what makes two releases, a pause and a release, or a release and
+ * a two-step recovery of one shop come out right: each reads the other's result only after it
+ * holds the shop.
  */
 export async function setOrderComplaintPayoutPause(
   staff: StaffIdentity,
@@ -687,31 +771,20 @@ export async function setOrderComplaintPayoutPause(
     if (order.complaintPayoutHoldActive !== input.paused) {
       await tx.order.update({ where: { id: order.id }, data: { complaintPayoutHoldActive: input.paused, version: { increment: 1 } } });
     }
+    // The order's flag is written first: the evaluation below reads it.
     const held: string[] = [];
     const released: string[] = [];
     const keptOnHold: string[] = [];
     for (const seller of sellers) {
-      if (input.paused) {
-        if (seller.payoutHoldActive) continue;
-        await tx.seller.update({ where: { id: seller.id }, data: { payoutHoldActive: true, version: { increment: 1 } } });
-        held.push(seller.id);
-        continue;
-      }
-      if (!seller.payoutHoldActive) continue;
-      // Read after the seller lock, so another order's pause or release is already settled.
-      const otherPaused = await tx.$queryRaw<{ id: string }[]>`
-        SELECT o.id FROM commerce.orders o
-          JOIN commerce.vendor_orders v ON v.order_id = o.id AND v.snapshot_revision = o.snapshot_revision
-         WHERE o.id <> ${order.id}::uuid AND o.complaint_payout_hold_active
-           AND v.seller_id = ${seller.id}::uuid AND v.superseded_at IS NULL AND v.state <> 'CANCELLED_BEFORE_PICKUP'
-         LIMIT 1`;
-      const recovering = await tx.sellerMembership.count({ where: { sellerId: seller.id, mfaState: "RECOVERY_PENDING" } });
-      if (otherPaused.length > 0 || recovering > 0) {
-        keptOnHold.push(seller.id);
-        continue;
-      }
-      await tx.seller.update({ where: { id: seller.id }, data: { payoutHoldActive: false, version: { increment: 1 } } });
-      released.push(seller.id);
+      const hold = await recomputeSellerPayoutHold(tx, seller.id, {
+        actor: by,
+        cause: input.paused ? "COMPLAINT_PAUSED" : "COMPLAINT_RELEASED",
+        reason,
+        requestId,
+      });
+      if (!hold.before && hold.after) held.push(seller.id);
+      else if (hold.before && !hold.after) released.push(seller.id);
+      else if (!input.paused && hold.after) keptOnHold.push(seller.id);
     }
     await audit(tx, {
       actor: by,
@@ -759,8 +832,8 @@ function briefText(brief: Omit<DispatchBrief, "text">, totalTrips: number): stri
  * in order with where to collect, and the delivery details. The stop of a slice cancelled before
  * pickup is left out: there is nothing to collect there. A shop's stop that is still to be
  * collected shows its rider pickup code, spaced for reading aloud; the stored code is decrypted
- * for those stops only, never for a collected, locked or BeautyBOX stop. Needs fulfillment.write.
- * Reads only, and writes nothing to any log.
+ * for those stops only, never for a collected, locked or BeautyBOX stop. A cancelled order has no
+ * brief at all (ACTION_NOT_ALLOWED). Needs fulfillment.write. Reads only, and writes nothing to any log.
  */
 export async function getDispatchBrief(staff: StaffIdentity, orderId: string): Promise<DispatchBrief> {
   requireCapability(staff, "fulfillment.write");
@@ -768,11 +841,13 @@ export async function getDispatchBrief(staff: StaffIdentity, orderId: string): P
   const order = await db().order.findUnique({
     where: { id: orderId },
     select: {
-      id: true, reference: true, originLocationId: true, deliveryQuoteId: true,
+      id: true, reference: true, state: true, originLocationId: true, deliveryQuoteId: true,
       recipientName: true, recipientPhone: true, landmark: true, instructions: true, destinationLat: true, destinationLng: true,
     },
   });
   if (!order) throw notFound();
+  // A cancelled order has nothing to collect or deliver: no stop, address or pickup code is shown.
+  if (order.state === "CANCELLED") throw notAllowed("This order was cancelled. There is nothing to dispatch.");
   const totalTrips = await db().fulfillment.count({ where: { orderId } });
   const fulfillments = await db().fulfillment.findMany({
     where: { orderId, state: { not: "DELIVERED" } },

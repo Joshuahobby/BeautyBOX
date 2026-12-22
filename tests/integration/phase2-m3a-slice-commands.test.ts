@@ -6,9 +6,12 @@ import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { InitiationResult, RefundRequest, RefundStatus } from "@/adapters/payments/types";
 import type { Actor } from "@/modules/audit/audit";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
+import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { acceptVendorOrder, ensureStopsForOrder, opsPickupOverride } from "@/modules/fulfillment/stops";
 import { cancelVendorOrder, resolveStockHold } from "@/modules/orders/slice-commands";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
+import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { captureSql, seedThirdPartyOrder, setMarketplaceForTests, staffIdentity } from "./vendor-helpers";
 import { advanceSeconds, drainJobs, expectDomainError, key, resetDatabase, seedShop } from "./harness";
@@ -52,6 +55,24 @@ async function cancelSlice(orderId: string, vendorOrderId: string, idempotencyKe
 async function command(orderId: string, cmd: Omit<OrderCommand, "expectedVersion"> & Record<string, unknown>) {
   const order = await orderOf(orderId);
   await applyOrderCommand(ops, orderId, { ...cmd, expectedVersion: order.version } as OrderCommand, key(), null);
+}
+
+/** Plans the first rider trip and one pickup stop per live slice (M3b-1). */
+async function planStops(orderId: string) {
+  await transaction(async (tx) => {
+    await setCommandTimeouts(tx);
+    await lockOrderAggregate(tx, orderId);
+    const fulfillment = await ensurePrimaryFulfillment(tx, orderId);
+    await ensureStopsForOrder(tx, orderId, fulfillment.id);
+  });
+}
+
+/** Operations accepts a shop's slice for it where it has not, then records that the rider collected the items. */
+async function collectFromShop(orderId: string, vendorOrderId: string) {
+  if ((await sliceOf(vendorOrderId)).state === "PAID_PENDING_ACCEPT") {
+    await acceptVendorOrder(ops, { orderId, vendorOrderId, expectedOrderVersion: (await orderOf(orderId)).version }, key(), null);
+  }
+  await opsPickupOverride(ops, { orderId, vendorOrderId, expectedOrderVersion: (await orderOf(orderId)).version, reason: "Rider confirmed by phone" }, key(), null);
 }
 
 /** The lot holding a slice's (single) line. */
@@ -430,13 +451,28 @@ describe("cancelVendorOrder", () => {
   });
 
   it("concurrent cancel and hand-over", async () => {
-    const { orderId, vendorOrderIds: [a] } = await twoShops({ state: "PREPARING", allocations: "COMMITTED" });
+    // A mixed order: BeautyBOX's own items and one shop's. The rider already collected the shop's
+    // items (HAND_OVER needs that, M3b-1), so the slice still open to a cancel is BeautyBOX's own.
+    const { orderId } = await seedThirdPartyOrder({
+      sellers: [
+        { subtotalRwf: 5_000n, lines: [{ quantity: 1, unitPriceRwf: 5_000n }], legDeliveryRwf: 1_500n, firstParty: true },
+        { subtotalRwf: 6_000n, lines: [{ quantity: 1, unitPriceRwf: 6_000n }], legDeliveryRwf: 2_000n },
+      ],
+      state: "PREPARING",
+      allocations: "COMMITTED",
+    });
+    const slices = await db().vendorOrder.findMany({ where: { orderId } });
+    const own = slices.find((s) => s.sellerType === "FIRST_PARTY")!.id;
+    const shop = slices.find((s) => s.sellerType === "THIRD_PARTY")!.id;
+    await planStops(orderId);
+    await collectFromShop(orderId, shop);
+    expect(await sliceOf(shop)).toMatchObject({ state: "PICKED_UP" });
     await command(orderId, { action: "ASSIGN_RIDER", reason: "Rider", riderReference: "RIDER-7" });
     const order = await orderOf(orderId);
 
     const results = await Promise.allSettled([
       applyOrderCommand(ops, orderId, { action: "HAND_OVER", expectedVersion: order.version, reason: "Collected", riderReference: "RIDER-7", occurredAt: new Date().toISOString() }, key(), null),
-      cancelVendorOrder(actor, { orderId, vendorOrderId: a!, expectedVersion: order.version, reason: "The shop ran out" }, key(), null),
+      cancelVendorOrder(actor, { orderId, vendorOrderId: own, expectedVersion: order.version, reason: "The item was damaged on the shelf" }, key(), null),
     ]);
 
     const won = results.filter((r) => r.status === "fulfilled");
@@ -447,11 +483,14 @@ describe("cancelVendorOrder", () => {
     const after = await orderOf(orderId);
     if (results[0]!.status === "fulfilled") {
       expect(after.state).toBe("DISPATCHED");
-      expect(await sliceOf(a!)).toMatchObject({ state: "ACCEPTED" });
+      expect(await sliceOf(own)).toMatchObject({ state: "IN_TRANSIT" });
+      expect(await sliceOf(shop)).toMatchObject({ state: "IN_TRANSIT" });
       expect(await obligationsOf(orderId)).toHaveLength(0);
+      expect(await db().inventoryMovement.count({ where: { orderId, type: "SHIP" } })).toBe(2);
     } else {
       expect(after.state).toBe("PREPARING");
-      expect(await sliceOf(a!)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+      expect(await sliceOf(own)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+      expect(await sliceOf(shop)).toMatchObject({ state: "PICKED_UP" });
       expect(await db().inventoryMovement.count({ where: { orderId, type: "SHIP" } })).toBe(0);
     }
   });
@@ -611,10 +650,15 @@ describe("final fix wave: order commands around cancelled slices, timeouts and l
   it("M4: the surviving shop's items can be prepared and handed over after another shop's slice was cancelled", async () => {
     const { orderId, vendorOrderIds: [a, b] } = await twoShops({ state: "PAID", allocations: "COMMITTED" });
     await cancelSlice(orderId, a!);
+    // The surviving shop accepts, and the rider collects its items: HAND_OVER needs that (M3b-1).
+    await planStops(orderId);
+    expect(await db().fulfillmentStop.findMany({ where: { orderId }, select: { vendorOrderId: true, state: true } })).toEqual([{ vendorOrderId: b, state: "PENDING_PACK" }]);
     await command(orderId, { action: "START_PREPARATION", reason: "Packed" });
+    await collectFromShop(orderId, b!);
     await command(orderId, { action: "ASSIGN_RIDER", reason: "Rider", riderReference: "RIDER-7" });
     await command(orderId, { action: "HAND_OVER", reason: "Collected", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
     expect(await orderOf(orderId)).toMatchObject({ state: "DISPATCHED" });
+    expect(await sliceOf(b!)).toMatchObject({ state: "IN_TRANSIT" });
     // Only the surviving shop's units left the shelf.
     expect(await db().inventoryMovement.count({ where: { orderId, type: "SHIP" } })).toBe(1);
     expect(await db().inventoryMovement.count({ where: { lotId: (await lotOfSlice(b!)).id, type: "SHIP" } })).toBe(1);
