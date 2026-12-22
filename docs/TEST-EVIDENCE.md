@@ -53,12 +53,10 @@ The controller of the M3b-1 build session ran this check on 22 December 2026 and
 | --- | --- |
 | The database | All 26 migrations applied from the M3b-1 branch at `f088875`, 26 of 26, ending with `20261222000000_phase2_m3b1_marketplace_engine`. Prisma's migration table is `public._prisma_migrations` |
 | The schema after the apply | `fulfillments_order_id_key` is absent (the migration drops it). `fulfillments_order_id_sequence_key`, `fulfillment_stops` and `delivery_quote_legs` are present |
-| The live build's own integration suite, from a checkout of `88eaf6e` with its own Prisma client, against that database | 69 of 72 files passed; 1,016 of 1,017 tests that were not skipped passed. Skipped: `pawapay-sandbox` (6 tests) and `storage-supabase` (2 tests), which need live credentials |
-| The failures | Two, both expected, both schema assertions that the dropped index `fulfillments_order_id_key` still exists: `phase2-m0-schema.test.ts:76` and `phase2-m0-fulfillment-compat.test.ts:121` (that file unmodified at `88eaf6e`). A temporary copy of the second file with only its lines that drop and recreate the index removed passed 3 of 3 with the index absent |
+| The live build's own integration suite, from a checkout of `88eaf6e` with its own Prisma client, against that database (two runs) | **Main run (72 files, excluding `phase2-m0-fulfillment-compat.test.ts`):** 69 passed, 1 failed, 2 skipped; 1,016 passed, 1 failed, 8 skipped. **Compat file alone (1 file, unmodified):** 0 passed, 1 failed; 2 passed, 1 failed. **Combined (73 files):** 69 passed, 2 failed, 2 skipped; 1,018 passed, 2 failed, 8 skipped. Skipped: `pawapay-sandbox` (6 tests) and `storage-supabase` (2 tests), which need live credentials |
+| The failures | Two, both expected, both schema assertions that the dropped index `fulfillments_order_id_key` still exists: `phase2-m0-schema.test.ts:76` (in the 72-file main run) and `phase2-m0-fulfillment-compat.test.ts:121` (in the separate 1-file compat run; that file's cleanup recreates the legacy index, so it ran separately to keep the main run on the dropped-index schema). A temporary copy of the second file with only its lines that drop and recreate the index removed passed 3 of 3 with the index absent |
 | The schema fingerprint after the run | 1,542 objects, unchanged: the live build's suite altered nothing in the schema |
 | Runtime incompatibilities | **0.** No query, write or constraint of the live build failed on the M3b-1 schema |
-
-The report gives two failing assertions and 1,016 of 1,017 tests passed, and does not say how the second failure is counted. Both numbers are kept as given.
 
 **Limits of this check, as reported:**
 

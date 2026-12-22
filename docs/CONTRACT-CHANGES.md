@@ -357,7 +357,7 @@ Contract version 1.2.17 (DR-171, DR-172, DR-178). Two parts, both in the one ver
 
 ## CC-54 — The marketplace engine over HTTP (Phase 2 Milestone 3b-1)
 
-Contract version 1.2.18, 22 December 2026 (DR-182 to DR-187). Additive: 19 new paths with 20 operations, one optional field on four existing order commands, and one optional field on `Error`. No existing path, field or status code is removed or narrowed. Paths are relative to `/api/v1`. **Built on `t3/phase2-m3b1`; not merged or deployed yet.** Every marketplace switch stays off, so no shopper or seller reaches a marketplace order through these routes on the live shop.
+Contract version 1.2.18, 22 December 2026 (DR-182 to DR-188). Additive: 19 new paths with 20 operations, one optional field on four existing order commands, and one optional field on `Error`. No existing path, field or status code is removed or narrowed. Paths are relative to `/api/v1`. **Built on `t3/phase2-m3b1`; not merged or deployed yet.** Every marketplace switch stays off, so no shopper or seller reaches a marketplace order through these routes on the live shop.
 
 Rules that hold for every new operation:
 
@@ -410,4 +410,4 @@ Rules that hold for every new operation:
 
 **Known gap, older than CC-54.** The server accepts the order command `OVERRIDE_DELIVERY_FEE` (capability `delivery.override`), but `OrderCommand` in the contract has no variant for it. CC-54 does not add one. It is listed as a follow-up in [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-3b-1-the-marketplace-engine--22-december-2026).
 
-**Conformance.** `tests/integration/contract.test.ts` has a CC-54 scenario that calls every new operation at least once through the real route handlers and checks the answers against the contract, including a trip command that names its `fulfillmentId`. `tests/integration/phase2-m3b1-api-idor.test.ts` covers the two-tenant 404s, the session and role refusals, strict bodies, malformed ids, the caching header, replays and the `payoutCode` mapping on every new route. `npm run contract:check` passes on `f088875`.
+**Conformance.** `tests/integration/contract.test.ts` has a CC-54 scenario that calls every new operation at least once through the real route handlers and checks the answers against the contract, including a trip command that names its `fulfillmentId`. `tests/integration/phase2-m3b1-api-idor.test.ts` covers the two-tenant 404s, the session and role refusals, strict bodies, malformed ids, the caching header, replays and the `payoutCode` mapping on every new route. Amended in place for DR-188 (`OrderSession` security option on `/orders/{orderId}/choice`); `npm run contract:check` passes.
