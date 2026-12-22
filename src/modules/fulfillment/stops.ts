@@ -199,13 +199,14 @@ async function currentSlice(tx: Tx, order: Order, vendorOrderId: string): Promis
   return slice;
 }
 
-/** The slice's one stop that is not cancelled (fulfillment_stops_one_active_per_vendor_order). */
-const activeStop = (tx: Tx, vendorOrderId: string) => tx.fulfillmentStop.findFirst({ where: { vendorOrderId, state: { not: "CANCELLED" } } });
+/** The slice's one stop that is not cancelled (scoped to orderId so PostgreSQL uses fulfillment_stops_order_id_id_idx). */
+const activeStop = (tx: Tx, orderId: string, vendorOrderId: string) =>
+  tx.fulfillmentStop.findFirst({ where: { orderId, vendorOrderId, state: { not: "CANCELLED" } } });
 
 async function stepResult(tx: Tx, orderId: string, vendorOrderId: string): Promise<VendorOrderStepResult> {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { version: true } });
   const slice = await tx.vendorOrder.findUniqueOrThrow({ where: { id: vendorOrderId }, select: { state: true } });
-  const stop = await activeStop(tx, vendorOrderId);
+  const stop = await activeStop(tx, orderId, vendorOrderId);
   return { orderId, orderVersion: order.version, vendorOrderId, state: slice.state, stopId: stop?.id ?? null, stopState: stop?.state ?? null };
 }
 
@@ -254,7 +255,7 @@ export async function ensureStopsForOrder(tx: Tx, orderId: string, fulfillmentId
       snapshotRevision: order.snapshotRevision,
       supersededAt: null,
       state: { not: "CANCELLED_BEFORE_PICKUP" },
-      stops: { none: { state: { not: "CANCELLED" } } },
+      stops: { none: { orderId, state: { not: "CANCELLED" } } },
     },
     orderBy: { sliceIndex: "asc" },
     select: { id: true, sellerType: true },
@@ -358,7 +359,7 @@ export async function markVendorOrderReady(
     if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
     if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
     if (slice.state !== "ACCEPTED") throw notAllowed("Only accepted items can be marked ready for pickup.");
-    const stop = await activeStop(tx, slice.id);
+    const stop = await activeStop(tx, order.id, slice.id);
     if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
     if (stop.state !== "PENDING_PACK") throw notAllowed("These items are already marked ready.");
     const at = now();
@@ -394,7 +395,7 @@ async function collectableStop(tx: Tx, order: Order, vendorOrderId: string): Pro
   if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
   if (order.shopperChoiceState === "PENDING") throw notAllowed(CHOICE_PENDING);
-  const stop = await activeStop(tx, slice.id);
+  const stop = await activeStop(tx, order.id, slice.id);
   if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
   if (stop.state === "COLLECTED") throw notAllowed("The rider has already collected these items.");
   if (stop.state !== "READY_FOR_PICKUP" || slice.state !== "READY_FOR_PICKUP") throw notAllowed("Mark these items ready before the rider collects them.");
@@ -543,7 +544,7 @@ async function overridableStop(tx: Tx, order: Order, vendorOrderId: string): Pro
   if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
   if (order.shopperChoiceState === "PENDING") throw notAllowed(CHOICE_PENDING);
-  const stop = await activeStop(tx, slice.id);
+  const stop = await activeStop(tx, order.id, slice.id);
   if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
   if (stop.state === "COLLECTED") throw notAllowed("The rider has already collected these items.");
   const packed = stop.state === "READY_FOR_PICKUP" && slice.state === "READY_FOR_PICKUP";

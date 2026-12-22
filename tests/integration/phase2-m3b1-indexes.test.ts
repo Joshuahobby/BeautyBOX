@@ -253,15 +253,13 @@ describe("fulfillment_stops", () => {
   });
 });
 
-describe("KNOWN DEFECT: the application's active-stop reads miss fulfillment_stops_one_active_per_vendor_order", () => {
-  // Prisma sends `state: { not: "CANCELLED" }` as `state <> CAST($n::text AS "FulfillmentStopState")`.
-  // The planner cannot match that to the index's `WHERE state <> 'CANCELLED'`, no other index starts
-  // with vendor_order_id, and so each of these reads the whole table while the order's locks are held.
-  // `it.fails` passes while the miss is there and turns red once the production query is fixed:
-  // then change it to `it`.
+describe("active-stop reads use fulfillment_stops_order_id_id_idx (no sequential scans)", () => {
+  // Prisma sends `state: { not: "CANCELLED" }` as `state <> CAST($n::text AS "FulfillmentStopState")`,
+  // which cannot match the partial index `WHERE state <> 'CANCELLED'`. Every active-stop query now
+  // includes `orderId`, so PostgreSQL reads the order's stops through `fulfillment_stops_order_id_id_idx`.
   const cases = {
     "stops.ts activeStop (accept, ready, pickup code, override)": () =>
-      capture(() => accept(bags.brief)).then((c) => only(c, /^SELECT .*FROM "commerce"\."fulfillment_stops" WHERE \("commerce"\."fulfillment_stops"\."vendor_order_id" = /)),
+      capture(() => accept(bags.brief)).then((c) => only(c, /^SELECT .*FROM "commerce"\."fulfillment_stops" WHERE \(.*"vendor_order_id" = /)),
     "stops.ts ensureStopsForOrder slices without a stop": () => capture(() => planStops(bags.plan.orderId)).then((c) => only(c, /NOT EXISTS/)),
     "slice-commands.ts cancelled slice closes its stop": () => capture(() => cancel(bags.cancel)).then((c) => only(c, /^UPDATE "commerce"\."fulfillment_stops"/)),
     "vendor-orders.ts syncFirstPartySlices on a dispatched order": async () => {
@@ -272,7 +270,6 @@ describe("KNOWN DEFECT: the application's active-stop reads miss fulfillment_sto
   };
   const plans = new Map<string, PlanSummary>();
 
-  // Its own test, so a command that fails or a query that changes shape is a real failure, not an expected one.
   it("captures and explains the four queries", async () => {
     for (const [label, query] of Object.entries(cases)) {
       const captured = await query();
@@ -283,8 +280,10 @@ describe("KNOWN DEFECT: the application's active-stop reads miss fulfillment_sto
     expect(plans.size).toBe(4);
   }, 120_000);
 
-  it.fails.each(Object.keys(cases))("%s reads no table sequentially", (label) => {
-    expect(seqScans(plans.get(label)!)).toEqual([]);
+  it.each(Object.keys(cases))("%s uses fulfillment_stops_order_id_id_idx with no sequential scan", (label) => {
+    const plan = plans.get(label)!;
+    expect(seqScans(plan)).toEqual([]);
+    expect(planReadsIndex(plan, "fulfillment_stops_order_id_id_idx")).toBe(true);
   });
 });
 

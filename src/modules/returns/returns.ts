@@ -174,8 +174,9 @@ function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null
  * (returns/read.ts) and acceptReturn both read the start here, so they always agree.
  */
 export async function orderReturnWindowStart(tx: Tx, order: { id: string; state: Order["state"] }): Promise<Date | null> {
+  if (order.state !== "DELIVERED") return null;
   const first = returnWindowStart(await findPrimaryFulfillment(tx, order.id));
-  if (first !== null || order.state !== "DELIVERED") return first;
+  if (first !== null) return first;
   return returnWindowStart(
     await tx.fulfillment.findFirst({
       where: { orderId: order.id, sequence: { gt: PRIMARY_FULFILLMENT_SEQUENCE }, state: "DELIVERED", stops: { some: { state: "COLLECTED" } } },

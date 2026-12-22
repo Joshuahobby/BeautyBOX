@@ -207,11 +207,13 @@ async function cancelSliceState(
 ): Promise<{ order: Order; dropRwf: bigint; active: VendorOrder[] }> {
   await uncommitSliceStock(tx, order, slice, actor);
   const active = (await currentSlices(tx, order)).filter((s) => s.id !== slice.id && s.state !== "CANCELLED_BEFORE_PICKUP");
-  // The order's own flag says the fee was overridden (M3b-1). An order overridden before the flag
-  // existed has only the audit of the override command, so that is still counted.
+  // The order's own flag says the fee was overridden (M3b-1). An order placed before the flag and
+  // multi-origin columns existed (primaryDeliveryRwf === null) falls back to the override audit so a
+  // fresh non-overridden multi-origin quote never stays overridden because of an older audit row.
   const overridden =
     order.isDeliveryOverridden ||
-    (await tx.auditEvent.count({ where: { entityType: "order", entityId: order.id, action: DELIVERY_OVERRIDDEN } })) > 0;
+    (order.primaryDeliveryRwf === null &&
+      (await tx.auditEvent.count({ where: { entityType: "order", entityId: order.id, action: DELIVERY_OVERRIDDEN } })) > 0);
   const currentEffective = order.effectiveDeliveryRwf ?? order.deliveryRwf;
   const remaining = remainingDeliveryRwf({
     activeLegs: active.map((s) => s.legDeliveryRwf ?? order.deliveryRwf),
@@ -230,7 +232,7 @@ async function cancelSliceState(
   });
   // The rider no longer calls at this shop: its stop is closed and its pickup code can never be used.
   await tx.fulfillmentStop.updateMany({
-    where: { vendorOrderId: slice.id, state: { not: "CANCELLED" } },
+    where: { orderId: order.id, vendorOrderId: slice.id, state: { not: "CANCELLED" } },
     data: { state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null, version: { increment: 1 }, updatedAt: at },
   });
   // effective_delivery_rwf is set explicitly and delivery_rwf left alone, so the fill trigger keeps it.

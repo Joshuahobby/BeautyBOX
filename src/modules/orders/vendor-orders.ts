@@ -259,7 +259,7 @@ export async function syncFirstPartySlices(tx: Tx, orderId: string, options: { v
   const tripOf = new Map<string, { state: DeliveryState; collectedAt: Date | null }>();
   if (order.state === "DISPATCHED") {
     const stops = await tx.fulfillmentStop.findMany({
-      where: { vendorOrderId: { in: slices.map((slice) => slice.id) }, state: { not: "CANCELLED" } },
+      where: { orderId, vendorOrderId: { in: slices.map((slice) => slice.id) }, state: { not: "CANCELLED" } },
       select: { vendorOrderId: true, fulfillment: { select: { state: true, collectedAt: true } } },
     });
     for (const stop of stops) tripOf.set(stop.vendorOrderId, stop.fulfillment);
