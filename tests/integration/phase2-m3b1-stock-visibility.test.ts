@@ -5,10 +5,11 @@ import { GET as getMedia } from "@/app/media/[...key]/route";
 import { POST as postBundle } from "@/app/api/v1/vendor/promotions/bundles/route";
 import { POST as postOffer } from "@/app/api/v1/vendor/promotions/offers/route";
 import { evaluateBasket } from "@/modules/cart/basket";
-import { getCartView } from "@/modules/cart/cart";
+import { getCartView, removeCartLine } from "@/modules/cart/cart";
 import { liveBundles } from "@/modules/catalog/bundles";
 import { availableQuantities, getProductBySlug, listProducts, stockScope } from "@/modules/catalog/catalog";
 import { liveOffers } from "@/modules/catalog/offers";
+import { createOrReuseCheckout, getCheckoutView } from "@/modules/checkout/checkout";
 import { createCategory, receiveStock } from "@/modules/dev/fixtures";
 import { lockAndPlanTakes, type LineDemand } from "@/modules/inventory/stock";
 import { enqueuePublicSyncBatch, reconcilePublicCopy, wantsPublic } from "@/modules/media/publication";
@@ -16,7 +17,7 @@ import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { shelfLevels, staffOrderVariants } from "@/modules/staff/overview";
 import { db, transaction } from "@/server/db";
-import { addToCart, drainJobs, newCustomer, ownerQuery, resetDatabase, seedShop, type Shop } from "./harness";
+import { addToCart, drainJobs, key, newCustomer, ownerQuery, resetDatabase, seedShop, type Shop } from "./harness";
 import {
   approveProduct, approvedVendor, captureSql, installFakeStorage, params, setMarketplaceForTests, submitVendorProduct,
   uploadVendorPhoto, vendorRequest, vendorStockProduct,
@@ -151,21 +152,62 @@ describe("the pilot visibility gate (visibleToShoppers)", () => {
   it("hides all five the moment visibleToShoppers is false, while the marketplace stays open", async () => {
     const s = await pilotShop();
     const session = await newCustomer();
+    await addToCart(session, shop.cleanser.id, 1);
     const cart = await addToCart(session, s.variantId, 1);
+    const checkout = await createOrReuseCheckout(session, { cartId: cart.id, expectedCartVersion: cart.version }, key());
+    const ownLinePrice = Number(shop.cleanser.priceRwf);
     expect(await shopperView(s)).toEqual(shown(s));
 
     await setVisible(s.vendor.sellerId, false);
+    // Save original metadata so restoring the shop reproduces shown(s) cleanly.
+    const originalVariant = await db().variant.findUniqueOrThrow({ where: { id: s.variantId }, select: { sku: true, attributes: true, priceRwf: true } });
+    // Rename the hidden product and change its price to verify existing carts never leak it.
+    await db().product.update({ where: { id: s.productId }, data: { title: "Secret Hidden Serum", slug: "secret-hidden-serum" } });
+    await db().variant.update({ where: { id: s.variantId }, data: { sku: "SECRET-HIDDEN-SKU", attributes: { shade: "Secret" }, priceRwf: 7000n } });
 
     expect((await currentSettings()).marketplaceEnabled).toBe(true);
-    expect(await shopperView(s)).toEqual(HIDDEN);
-    // The line added while the shop was visible can no longer be checked out, and nothing new can be added.
-    // Its offer went with the shop, so the price the shopper saw no longer holds either.
+    expect(await shopperView({ ...s, slug: "secret-hidden-serum" })).toEqual(HIDDEN);
+    // The line added while the shop was visible is redacted and excluded from editable totals.
     const basket = await evaluateBasket(db(), cart.id, await stockScope());
     expect(basket.canCheckout).toBe(false);
-    expect(basket.lines).toMatchObject([
-      { variantId: s.variantId, purchasable: false, availableQuantity: 0, offer: null, issues: ["UNAVAILABLE", "PRICE_CHANGED"] },
-    ]);
-    expect((await getCartView(session)).canCheckout).toBe(false);
+    expect(basket.subtotalRwf).toBe(ownLinePrice);
+    const hiddenLine = basket.lines.find((l) => l.variantId === s.variantId)!;
+    expect(hiddenLine).toMatchObject({
+      variantId: s.variantId,
+      productSlug: "",
+      sku: "",
+      title: "Unavailable item",
+      attributes: {},
+      unitPriceRwf: 0,
+      regularUnitPriceRwf: 0,
+      priceVersion: 0,
+      seenPriceRwf: 0,
+      lineTotalRwf: 0,
+      purchasable: false,
+      availableQuantity: 0,
+      offer: null,
+      issues: ["UNAVAILABLE"],
+    });
+    const cartView = await getCartView(session);
+    expect(cartView.canCheckout).toBe(false);
+    expect(cartView.subtotalRwf).toBe(ownLinePrice);
+    expect(cartView.lines.find((l) => l.variantId === s.variantId)).toMatchObject({
+      productSlug: "",
+      sku: "",
+      title: "Unavailable item",
+      attributes: {},
+      unitPriceRwf: 0,
+      regularUnitPriceRwf: null,
+      previousUnitPriceRwf: null,
+      lineTotalRwf: 0,
+      availableQuantity: 0,
+      issues: ["UNAVAILABLE"],
+    });
+    const checkoutView = await getCheckoutView(session, checkout.id);
+    expect(checkoutView.productsRwf).toBe(ownLinePrice);
+    expect(JSON.stringify(checkoutView)).not.toContain("Secret Hidden Serum");
+    expect(JSON.stringify(checkoutView)).not.toContain("SECRET-HIDDEN-SKU");
+    expect(JSON.stringify(checkoutView)).not.toContain("secret-hidden-serum");
     await expect(addToCart(await newCustomer(), s.variantId, 1)).rejects.toMatchObject({ code: "STOCK_CHANGED" });
     // Staff pickers drop the shop's variants; the shop still previews its own photo privately.
     expect((await shelfLevels({ limit: 100 })).items.map((i) => i.variantId)).not.toContain(s.variantId);
@@ -174,7 +216,14 @@ describe("the pilot visibility gate (visibleToShoppers)", () => {
     expect(preview.status).toBe(200);
     expect(preview.headers.get("cache-control")).toBe("private, no-store");
 
-    // Shown again with the flag back on, so the hidden assertions were not vacuous.
+    // Shopper can remove the hidden line to restore checkout for the remaining visible item.
+    const removed = await removeCartLine(session, { variantId: s.variantId, expectedVersion: cartView.version }, key());
+    expect(removed.canCheckout).toBe(true);
+    expect(removed.lines.map((l) => l.variantId)).toEqual([shop.cleanser.id]);
+
+    // Shown again with the flag back on (restoring original metadata), so the hidden assertions were not vacuous.
+    await db().product.update({ where: { id: s.productId }, data: { title: TITLE, slug: s.slug } });
+    await db().variant.update({ where: { id: s.variantId }, data: { sku: originalVariant.sku, attributes: originalVariant.attributes ?? {}, priceRwf: originalVariant.priceRwf } });
     await setVisible(s.vendor.sellerId, true);
     expect(await shopperView(s)).toEqual(shown(s));
     expect((await getCartView(session)).canCheckout).toBe(true);
@@ -303,11 +352,13 @@ describe("multi-location stock", () => {
     });
 
     expect(await available(s.variantId)).toBe(3);
+    expect((await shelfLevels({ limit: 100 })).items.find((i) => i.variantId === s.variantId)?.available).toBe(3);
     expect(await planTakes([{ orderLineId: "shop-line", variantId: s.variantId, quantity: 4 }])).toBeNull();
     // Positive control: the shop moves, and the lots at the location that is now active become the sellable ones.
     await db().dispatchLocation.update({ where: { id: current.id }, data: { isActive: false } });
     await db().dispatchLocation.update({ where: { id: retired.id }, data: { isActive: true } });
     expect(await available(s.variantId)).toBe(7);
+    expect((await shelfLevels({ limit: 100 })).items.find((i) => i.variantId === s.variantId)?.available).toBe(7);
     const takes = await planTakes([{ orderLineId: "shop-line", variantId: s.variantId, quantity: 7 }]);
     expect(takes).toMatchObject([{ quantity: 7 }]);
     expect((await db().inventoryLot.findUniqueOrThrow({ where: { id: takes![0]!.lotId } })).locationId).toBe(retired.id);

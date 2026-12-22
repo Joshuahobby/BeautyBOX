@@ -1,8 +1,9 @@
 import "server-only";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { PRIMARY_FULFILLMENT_SEQUENCE } from "@/modules/fulfillment/primary";
-import { staffSellableVariantWhere } from "@/modules/inventory/eligibility";
-import { currentSettings } from "@/modules/settings/settings";
+import { sellableLotCondition, staffSellableVariantWhere } from "@/modules/inventory/eligibility";
+import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { toRwf } from "@/modules/shared/money";
 import {
@@ -214,19 +215,30 @@ export type ShelfItem = { variantId: string; sku: string; name: string; product:
  * marketplace is off.
  */
 export async function shelfLevels(options: { limit?: number; lowOnly?: boolean } = {}) {
+  const settings = await currentSettings();
   const variants = await db().variant.findMany({
-    where: staffSellableVariantWhere(await currentSettings()),
+    where: staffSellableVariantWhere(settings),
     select: {
       id: true,
       sku: true,
       attributes: true,
       product: { select: { title: true } },
-      lots: { where: { isActive: true }, select: { quantityOnHand: true, reservedQty: true, committedQty: true } },
     },
   });
+  const availability = new Map<string, number>();
+  if (variants.length > 0) {
+    const scope = { locationId: settings.activeLocationId, todayKigali: kigaliToday(now()) };
+    const rows = await db().$queryRaw<{ variant_id: string; available: bigint }[]>`
+      SELECT l.variant_id, SUM(l.quantity_on_hand - l.reserved_qty - l.committed_qty) AS available
+        FROM commerce.inventory_lots l
+       WHERE l.variant_id IN (${Prisma.join(variants.map((v) => Prisma.sql`${v.id}::uuid`))})
+         AND ${sellableLotCondition("l", scope)}
+       GROUP BY l.variant_id`;
+    for (const row of rows) availability.set(row.variant_id, Math.max(0, Number(row.available)));
+  }
   const all: ShelfItem[] = variants
     .map((v) => {
-      const available = v.lots.reduce((n, l) => n + Math.max(0, l.quantityOnHand - l.reservedQty - l.committedQty), 0);
+      const available = availability.get(v.id) ?? 0;
       return { variantId: v.id, sku: v.sku, name: variantName(v.product.title, v.attributes), product: v.product.title, shade: variantShade(v.attributes), available, low: available <= LOW_STOCK_UNITS };
     })
     .sort((a, b) => a.available - b.available || a.name.localeCompare(b.name));

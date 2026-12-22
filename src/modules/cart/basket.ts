@@ -80,6 +80,29 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
     const { variant } = line;
     const { product } = variant;
     const visible = variant.isActive && isPublicProduct(product, settings);
+    if (!visible) {
+      return {
+        variantId: variant.id,
+        productId: product.id,
+        productSlug: "",
+        sku: "",
+        title: "Unavailable item",
+        attributes: {},
+        quantity: line.quantity,
+        unitPriceRwf: 0,
+        regularUnitPriceRwf: 0,
+        offer: null,
+        priceVersion: 0,
+        seenPriceRwf: 0,
+        bundleSavingRwf: 0,
+        bundles: [],
+        lineTotalRwf: 0,
+        availableQuantity: 0,
+        parcelClass: "STANDARD" as const,
+        purchasable: false,
+        issues: ["UNAVAILABLE"] as LineIssue[],
+      };
+    }
     const regularUnitPriceRwf = toRwf(variant.priceRwf);
     const live = offers.get(product.id) ?? null;
     const unitPriceRwf = live ? offerUnitPrice(regularUnitPriceRwf, live.percentOff) : regularUnitPriceRwf;
@@ -87,9 +110,9 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       live && unitPriceRwf < regularUnitPriceRwf
         ? { id: live.id, percentOff: live.percentOff, campaign: live.campaign }
         : null;
-    const available = visible ? (availability.get(variant.id) ?? 0) : 0;
+    const available = availability.get(variant.id) ?? 0;
     const issues: LineIssue[] = [];
-    if (!visible || available === 0) issues.push("UNAVAILABLE");
+    if (available === 0) issues.push("UNAVAILABLE");
     else if (available < line.quantity) issues.push("INSUFFICIENT_STOCK");
     if (toRwf(line.seenPriceRwf) !== unitPriceRwf) issues.push("PRICE_CHANGED");
     if (variant.parcelClass !== "STANDARD") issues.push("SPECIAL_PARCEL");
@@ -111,7 +134,7 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       lineTotalRwf: multiplyRwf(unitPriceRwf, line.quantity),
       availableQuantity: available,
       parcelClass: variant.parcelClass,
-      purchasable: visible,
+      purchasable: true,
       issues,
     };
   });
