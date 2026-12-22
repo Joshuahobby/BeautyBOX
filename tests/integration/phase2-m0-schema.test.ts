@@ -66,16 +66,17 @@ it("allows runtime challenge creation but denies deletes on all four vendor tabl
   }
 });
 
-it("drops both global active indexes and keeps per-seller and fulfillment uniqueness", async () => {
+it("drops the global active and single-fulfillment indexes and keeps per-seller and per-sequence uniqueness", async () => {
   const { rows } = await ownerQuery(`
     SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'commerce'
       AND tablename IN ('sellers', 'dispatch_locations', 'fulfillments') AND indexdef LIKE 'CREATE UNIQUE INDEX%'`);
   const indexes = Object.fromEntries(rows.map((row) => [row.indexname, row.indexdef]));
   expect.soft(indexes).not.toHaveProperty("sellers_one_active");
   expect.soft(indexes).not.toHaveProperty("dispatch_locations_one_active");
+  // CONTRACT #2 (M3b-1): an order may have more than one fulfillment.
+  expect.soft(indexes).not.toHaveProperty("fulfillments_order_id_key");
   expect(indexes).toMatchObject({
     dispatch_locations_one_active_per_seller: expect.stringContaining("(seller_id) WHERE is_active"),
-    fulfillments_order_id_key: expect.stringContaining("(order_id)"),
     fulfillments_order_id_sequence_key: expect.stringContaining("(order_id, sequence)"),
   });
 });
