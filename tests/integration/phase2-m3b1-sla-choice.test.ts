@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import { db, transaction } from "@/server/db";
+import { db, transaction, type Tx } from "@/server/db";
 import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import type { Actor } from "@/modules/audit/audit";
 import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
@@ -13,14 +13,16 @@ import { DEFERRED_JOB_TYPES } from "@/modules/jobs/deferred";
 import { enqueueJob, type ClaimedJob } from "@/modules/jobs/outbox";
 import { handledJobTypes, runDueJobs } from "@/modules/jobs/worker";
 import { opsSummary } from "@/modules/ops/summary";
+import type { OrderViewer } from "@/modules/orders/access";
 import { handleOrderChoiceDeadline, orderChoiceDeadlineKey, respondToShopperChoice, shopperChoiceDeadline } from "@/modules/orders/choice";
+import { exchangePrivateLink, issuePrivateLink, revokeOrderAccess } from "@/modules/orders/private-links";
 import { addOpenMinutes, handleVendorOrderSlaCheck, openMinutesBetween, vendorOrderSlaKey } from "@/modules/orders/sla";
-import { cancelSuspendedSliceAndDispatch, cancelVendorOrder, resolveStockHold } from "@/modules/orders/slice-commands";
+import { ORDER_DELIVERED_AFTER_SLICE_CANCEL, cancelSuspendedSliceAndDispatch, cancelVendorOrder, resolveStockHold } from "@/modules/orders/slice-commands";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { getOrderReturns } from "@/modules/returns/read";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { now } from "@/modules/shared/clock";
-import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
+import { lockOrderAggregate, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { VendorContext } from "@/modules/vendors/identity";
 import { captureSql, seedThirdPartyOrder, staffIdentity } from "./vendor-helpers";
@@ -163,13 +165,69 @@ const choiceJob = (orderId: string): ClaimedJob => ({
   uniqueIntentKey: orderChoiceDeadlineKey(orderId), leaseOwner: "test",
 });
 
-const guestOf = async (orderId: string) => {
+/** The browser that placed the order, as the route sees it: its guest session and no private-link session. */
+const guestOf = async (orderId: string): Promise<OrderViewer> => {
   const order = await orderOf(orderId);
-  return db().guestSession.findUniqueOrThrow({ where: { id: order.guestSessionId }, select: { id: true, expiresAt: true } });
+  return { guestSession: await db().guestSession.findUniqueOrThrow({ where: { id: order.guestSessionId }, select: { id: true, expiresAt: true } }), orderSessionTokens: [] };
 };
 
 const respond = async (who: Parameters<typeof respondToShopperChoice>[0], orderId: string, choice: "DELIVER_REMAINING" | "CANCEL_REST", idempotencyKey = key()) =>
   respondToShopperChoice(who, { orderId, expectedVersion: (await orderOf(orderId)).version, choice, reason: "The customer answered" }, idempotencyKey, null);
+
+/** Resolves once some session is waiting for a row lock: the command under test, queued behind a blocker. */
+async function someoneWaitsForALock() {
+  for (let i = 0; i < 120; i++) {
+    const [row] = await db().$queryRaw<{ waiting: bigint }[]>`
+      SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`;
+    if (row && row.waiting > 0n) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("no session started waiting for a lock");
+}
+
+/**
+ * Runs `attempt` while another transaction holds the rows `lock` takes, lets that transaction make
+ * `change` and commit only once the attempt is queued behind it, and returns the error the attempt
+ * ended with (null when it succeeded).
+ */
+async function raceBehind(lock: (tx: Tx) => Promise<unknown>, change: (tx: Tx) => Promise<unknown>, attempt: () => Promise<unknown>) {
+  let locked!: () => void;
+  let release!: () => void;
+  const hasLocks = new Promise<void>((resolve) => (locked = resolve));
+  const mayCommit = new Promise<void>((resolve) => (release = resolve));
+  const blocker = transaction(async (tx) => {
+    await lock(tx);
+    locked();
+    await mayCommit;
+    await change(tx);
+  });
+  await hasLocks;
+  const outcome = attempt().then(() => null, (error: unknown) => error);
+  try {
+    await someoneWaitsForALock();
+  } finally {
+    release();
+    await blocker;
+  }
+  return outcome;
+}
+
+/** Everything a refused command on an order must leave untouched. */
+async function everythingOf(orderId: string) {
+  const variantIds = (await db().orderLine.findMany({ where: { orderId }, select: { variantId: true } })).map((l) => l.variantId);
+  return {
+    order: await orderOf(orderId),
+    slices: await db().vendorOrder.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    stops: await db().fulfillmentStop.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    lots: await db().inventoryLot.findMany({ where: { variantId: { in: variantIds } }, orderBy: { id: "asc" } }),
+    allocations: await db().allocation.findMany({ where: { orderLine: { orderId } }, orderBy: { id: "asc" } }),
+    obligations: await db().refundObligation.count({ where: { orderId } }),
+    cases: await db().refundCase.count({ where: { orderId } }),
+    idempotencyRecords: await db().idempotencyRecord.count(),
+    audits: await db().auditEvent.count(),
+    notifications: await db().vendorNotification.count(),
+  };
+}
 
 async function sqlOf(fn: () => Promise<unknown>) {
   const run = await captureSql(fn);
@@ -424,11 +482,15 @@ describe("handleVendorOrderSlaCheck", () => {
     expect((await sliceOf(lateSlice)).state).toBe("CANCELLED_BEFORE_PICKUP");
   });
 
-  it("a cancel refused for good goes to Operations at once: the order already left on a split trip", async () => {
+  /**
+   * A two-shop order split over two trips. Shop A accepted and its items left on the first trip, so
+   * the order is DISPATCHED. Shop B never answered: its slice waits, uncollected, on the second trip.
+   */
+  async function firstTripGone() {
     setNow(kigali("tue", "10:00"));
-    const { orderId, vendorOrderIds: [a, b] } = await twoShops({ allocations: "COMMITTED" });
+    const seeded = await twoShops({ allocations: "COMMITTED" });
+    const { orderId, vendorOrderIds: [a, b] } = seeded;
     await planStops(orderId);
-    // Shop A accepts and its items leave on the first trip. Shop B never answers and waits on a second trip.
     await accept(orderId, a!);
     await command(orderId, { action: "START_PREPARATION", reason: "Packing" });
     await splitOverrideFulfillment(ops, { orderId, expectedOrderVersion: (await orderOf(orderId)).version, vendorOrderIds: [b!], reason: "Shop B goes later" }, key(), null);
@@ -437,17 +499,162 @@ describe("handleVendorOrderSlaCheck", () => {
     await command(orderId, { action: "HAND_OVER", reason: "Collected", riderReference: "RIDER-1", occurredAt: now().toISOString() });
     expect((await orderOf(orderId)).state).toBe("DISPATCHED");
     expect((await sliceOf(b!)).state).toBe("PAID_PENDING_ACCEPT");
+    return { ...seeded, secondTripId: (await tripOf(orderId, 2)).id };
+  }
 
-    // Minute 60 for shop B: a slice of a dispatched order cannot be cancelled here, and waiting changes nothing.
+  const lotOf = async (orderId: string, sellerId: string) => {
+    const line = await db().orderLine.findFirstOrThrow({ where: { orderId, variant: { product: { sellerId } } } });
+    return db().inventoryLot.findFirstOrThrow({ where: { variantId: line.variantId } });
+  };
+
+  it("on a split order whose first trip has left, a silent shop waiting on the second trip is cancelled at minute 60", async () => {
+    const { orderId, vendorOrderIds: [a, b], sellerIds: [, sellerB] } = await firstTripGone();
+    const committed = await lotOf(orderId, sellerB!);
+    expect(committed.committedQty).toBe(1);
+
     await atCancelDeadline(orderId, b!);
-    expect(await handleVendorOrderSlaCheck(slaJob(b!, "cancel"))).toEqual({ kind: "NEEDS_REVIEW", errorCode: "VENDOR_SLA_CANCEL_REFUSED" });
-    expect((await sliceOf(b!)).state).toBe("PAID_PENDING_ACCEPT");
-    expect(await obligationsOf(orderId)).toHaveLength(0);
+    const queries = await sqlOf(async () => expect(await handleVendorOrderSlaCheck(slaJob(b!, "cancel"))).toEqual({ kind: "DONE" }));
+
+    // Shop B's slice is cancelled like any other: stock back on the shelf, its pickup closed, the refund owed.
+    expect(await sliceOf(b!)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+    expect(await db().inventoryLot.findUniqueOrThrow({ where: { id: committed.id } })).toMatchObject({ committedQty: 0, reservedQty: 0, quantityOnHand: committed.quantityOnHand });
+    expect(await db().allocation.findFirstOrThrow({ where: { lotId: committed.id } })).toMatchObject({ state: "RELEASED" });
+    expect(await stopOf(b!)).toMatchObject({ state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null });
+    expect(await obligationsOf(orderId)).toMatchObject([{ source: "PARTIAL_CANCEL", vendorOrderId: b, amountRwf: 7_500n }]);
+    expect(await audits(b!, "VENDOR_ORDER_CANCELLED")).toMatchObject([{ actorType: "SYSTEM" }]);
+    // The stops of the slice are read through the order, never by scanning the table.
+    const stopReads = queries.filter((q) => /FROM "commerce"\."fulfillment_stops"/.test(q) && /"vendor_order_id"/.test(q) && !/UPDATE/.test(q));
+    expect(stopReads.length).toBeGreaterThan(0);
+    for (const q of stopReads) expect(q).toMatch(/"order_id"/);
+
+    // Shop A's items are still on their way: the order stays DISPATCHED and no choice is asked.
+    expect(await orderOf(orderId)).toMatchObject({ state: "DISPATCHED", shopperChoiceState: null });
+    expect((await sliceOf(a!)).state).toBe("IN_TRANSIT");
+    expect(await audits(orderId, ORDER_DELIVERED_AFTER_SLICE_CANCEL)).toHaveLength(0);
+    // The first trip's delivery then completes the order as usual.
+    await command(orderId, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: now().toISOString(), confirmationReference: "Signed" });
+    expect((await orderOf(orderId)).state).toBe("DELIVERED");
+    expect((await sliceOf(a!)).state).toBe("DELIVERED");
+
+    // The worker runs the same job to the end: nothing is left for Operations.
+    const again = await firstTripGone();
+    await atCancelDeadline(again.orderId, again.vendorOrderIds[1]!);
+    await transaction((tx) => enqueueJob(tx, { type: "VENDOR_ORDER_SLA_CHECK", uniqueIntentKey: vendorOrderSlaKey(again.vendorOrderIds[1]!, "cancel"), entityId: again.vendorOrderIds[1]! }));
+    await runDueJobs({ batchSize: 20, maxRuntimeMs: 20_000 });
+    expect(await jobOf(vendorOrderSlaKey(again.vendorOrderIds[1]!, "cancel"))).toMatchObject({ state: "SUCCEEDED" });
+    expect((await sliceOf(again.vendorOrderIds[1]!)).state).toBe("CANCELLED_BEFORE_PICKUP");
+  });
+
+  it("when the first trip is already delivered, cancelling the silent shop's slice completes the order: DELIVERED, the shopper told, returns open", async () => {
+    const { orderId, vendorOrderIds: [a, b], sellerIds: [sellerA] } = await firstTripGone();
+    await command(orderId, { action: "CONFIRM_DELIVERY", reason: "Delivered", occurredAt: now().toISOString(), confirmationReference: "Signed" });
+    // Shop B's trip has not left, so the order is still out.
+    expect((await orderOf(orderId)).state).toBe("DISPATCHED");
+    expect((await sliceOf(a!)).state).toBe("DELIVERED");
+    expect(await getOrderReturns(ops, orderId)).toMatchObject({ deliveredConfirmedAt: null, canRecord: false });
+    // The shopper's browser asked to be told about this order, and order alerts are switched on.
+    await newSettingsVersion({ pwa_push: true });
+    const enrollment = await db().pushEnrollment.create({
+      data: { orderId, deviceHash: randomUUID(), subscription: "synthetic", locale: "en", expiresAt: plus(now(), 7 * 24 * 60) },
+    });
+    const confirmedAt = (await tripOf(orderId, 1)).deliveredConfirmedAt!;
+    const before = await orderOf(orderId);
+
+    await atCancelDeadline(orderId, b!);
+    expect(await handleVendorOrderSlaCheck(slaJob(b!, "cancel"))).toEqual({ kind: "DONE" });
+
+    expect((await sliceOf(b!)).state).toBe("CANCELLED_BEFORE_PICKUP");
+    expect(await stopOf(b!)).toMatchObject({ state: "CANCELLED", pickupCodeEncrypted: null });
+    expect(await obligationsOf(orderId)).toMatchObject([{ source: "PARTIAL_CANCEL", vendorOrderId: b, amountRwf: 7_500n }]);
+    // Nothing is left to deliver: the order is DELIVERED, once, by the system.
+    const after = await orderOf(orderId);
+    expect(after).toMatchObject({ state: "DELIVERED", shopperChoiceState: null });
+    expect(after.version).toBeGreaterThan(before.version);
+    expect(await audits(orderId, ORDER_DELIVERED_AFTER_SLICE_CANCEL)).toMatchObject([
+      { actorType: "SYSTEM", entityType: "order", afterSummary: { state: "DELIVERED", vendorOrderId: b } },
+    ]);
+    expect(await db().pushDelivery.findMany({ where: { enrollmentId: enrollment.id } })).toMatchObject([{ event: "DELIVERED" }]);
+    expect((await sliceOf(a!)).state).toBe("DELIVERED");
+    expect(await tripOf(orderId, 2)).toMatchObject({ deliveredAt: null, collectedAt: null });
+
+    // Shop A's delivered items can now be returned; the window runs from their own delivery.
+    expect(await getOrderReturns(ops, orderId)).toMatchObject({ deliveredConfirmedAt: confirmedAt.toISOString(), withinWindow: true, canRecord: true });
+    const line = await db().orderLine.findFirstOrThrow({ where: { orderId, variant: { product: { sellerId: sellerA! } } } });
+    const returned = await acceptReturn(
+      ops,
+      { orderId, lines: [{ orderLineId: line.id, quantity: 1 }], reason: "FAULTY", sealed: false, disposition: "RETURN_TO_SELLER", collectionFeeRwf: 0, note: "Pump broken on arrival" },
+      key(),
+      null,
+    );
+    expect(returned.id).not.toBeNull();
+    expect(returned.outsideWindowReason).toBeNull();
+    // A second run of the job finds nothing to do.
+    expect(await handleVendorOrderSlaCheck(slaJob(b!, "cancel"))).toEqual({ kind: "DONE" });
+    expect(await audits(orderId, ORDER_DELIVERED_AFTER_SLICE_CANCEL)).toHaveLength(1);
+  });
+
+  it("staff and the shop itself can cancel a slice still waiting for a later trip, but not one whose trip has left", async () => {
+    // Staff cancel shop B's waiting slice of a dispatched order.
+    const first = await firstTripGone();
+    expect(await cancelSlice(first.orderId, first.vendorOrderIds[1]!)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", orderCancelled: false, needsShopperChoice: false });
+    expect((await orderOf(first.orderId)).state).toBe("DISPATCHED");
+    // Shop A's own slice left with the rider: nobody cancels it.
+    await expectDomainError(cancelSlice(first.orderId, first.vendorOrderIds[0]!), "ACTION_NOT_ALLOWED");
+
+    // The shop cancels its own waiting slice.
+    const second = await firstTripGone();
+    const vendorB = await vendorOf(second.sellerIds[1]!);
+    const byShop = await cancelVendorOrder(
+      vendorB,
+      { orderId: second.orderId, vendorOrderId: second.vendorOrderIds[1]!, expectedVersion: (await orderOf(second.orderId)).version, reason: "Out of stock" },
+      key(),
+      null,
+    );
+    expect(byShop).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", orderCancelled: false });
+    expect(await audits(second.vendorOrderIds[1]!, "VENDOR_ORDER_CANCELLED")).toMatchObject([{ actorType: "VENDOR", actorId: vendorB.membershipId }]);
+  });
+
+  it("a cancel refused for good goes to Operations at once: the slice's own pickup was collected, its trip has left, or the order is delivered", async () => {
+    const refusedForGood = async (orderId: string, sliceId: string) => {
+      const before = { slice: await sliceOf(sliceId), obligations: (await obligationsOf(orderId)).length };
+      await atCancelDeadline(orderId, sliceId);
+      expect(await handleVendorOrderSlaCheck(slaJob(sliceId, "cancel"))).toEqual({ kind: "NEEDS_REVIEW", errorCode: "VENDOR_SLA_CANCEL_REFUSED" });
+      expect(await sliceOf(sliceId)).toMatchObject({ state: before.slice.state, version: before.slice.version });
+      expect(await obligationsOf(orderId)).toHaveLength(before.obligations);
+    };
+    /** A shop slice put back to waiting, as a late SLA check would find a slice that was never accepted. */
+    const neverAccepted = (sliceId: string) => db().vendorOrder.update({ where: { id: sliceId }, data: { state: "PAID_PENDING_ACCEPT", acceptedAt: null } });
+
+    // 1. The slice's own pickup on the waiting trip was already collected by the rider.
+    const collected = await firstTripGone();
+    const collectedSlice = collected.vendorOrderIds[1]!;
+    await db().fulfillmentStop.updateMany({ where: { vendorOrderId: collectedSlice }, data: { state: "COLLECTED", collectedAt: now() } });
+    await refusedForGood(collected.orderId, collectedSlice);
+    expect((await stopOf(collectedSlice)).state).toBe("COLLECTED");
+
+    // 2. The slice's trip has left with the rider, though its own stop was never marked.
+    const departed = await firstTripGone();
+    const departedSlice = departed.vendorOrderIds[1]!;
+    await db().fulfillment.update({ where: { id: departed.secondTripId }, data: { state: "COLLECTED", collectedAt: now() } });
+    await refusedForGood(departed.orderId, departedSlice);
+    expect((await stopOf(departedSlice)).state).not.toBe("CANCELLED");
+
+    // 3. A dispatched order with no pickup stop for the slice: it rode the first trip.
+    const stopFree = await twoShops({ state: "DISPATCHED", allocations: "COMMITTED" });
+    await neverAccepted(stopFree.vendorOrderIds[1]!);
+    expect(await db().fulfillmentStop.count({ where: { orderId: stopFree.orderId } })).toBe(0);
+    await refusedForGood(stopFree.orderId, stopFree.vendorOrderIds[1]!);
+
+    // 4. The order is delivered.
+    const done = await twoShops({ state: "DELIVERED", paid: true });
+    await neverAccepted(done.vendorOrderIds[1]!);
+    await refusedForGood(done.orderId, done.vendorOrderIds[1]!);
+    expect((await orderOf(done.orderId)).state).toBe("DELIVERED");
 
     // The worker parks the job for Operations on its first run, with no retries in between.
-    await transaction((tx) => enqueueJob(tx, { type: "VENDOR_ORDER_SLA_CHECK", uniqueIntentKey: vendorOrderSlaKey(b!, "cancel"), entityId: b! }));
+    await transaction((tx) => enqueueJob(tx, { type: "VENDOR_ORDER_SLA_CHECK", uniqueIntentKey: vendorOrderSlaKey(departedSlice, "cancel"), entityId: departedSlice }));
     await runDueJobs({ batchSize: 20, maxRuntimeMs: 20_000 });
-    expect(await jobOf(vendorOrderSlaKey(b!, "cancel"))).toMatchObject({ state: "NEEDS_REVIEW", attempts: 1, lastErrorCode: "VENDOR_SLA_CANCEL_REFUSED" });
+    expect(await jobOf(vendorOrderSlaKey(departedSlice, "cancel"))).toMatchObject({ state: "NEEDS_REVIEW", attempts: 1, lastErrorCode: "VENDOR_SLA_CANCEL_REFUSED" });
   });
 
   it("a cancel refused only because a payment is unfinished is tried again, and goes through once the payment is settled", async () => {
@@ -561,7 +768,7 @@ describe("shopper choice (F1, DR-149)", () => {
 
     // Only the order's own shopper, or staff who may cancel, can answer.
     const stranger = await db().guestSession.create({ data: { tokenHash: randomUUID(), expiresAt: plus(now(), 60) }, select: { id: true, expiresAt: true } });
-    await expectDomainError(respond(stranger, orderId, "DELIVER_REMAINING"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: stranger, orderSessionTokens: [] }, orderId, "DELIVER_REMAINING"), "NOT_FOUND");
     await expectDomainError(respond(await staffIdentity("FINANCE"), orderId, "DELIVER_REMAINING"), "FORBIDDEN");
     const guest = await guestOf(orderId);
     const stale = (await orderOf(orderId)).version - 1;
@@ -575,7 +782,7 @@ describe("shopper choice (F1, DR-149)", () => {
     const order = await orderOf(orderId);
     expect(order).toMatchObject({ shopperChoiceState: "DELIVER_REMAINING", version: input.expectedVersion + 1 });
     expect(order.shopperChoiceRespondedAt).not.toBeNull();
-    expect(await audits(orderId, "ORDER_SHOPPER_CHOICE_RESPONDED")).toMatchObject([{ actorType: "CUSTOMER", actorId: guest.id }]);
+    expect(await audits(orderId, "ORDER_SHOPPER_CHOICE_RESPONDED")).toMatchObject([{ actorType: "CUSTOMER", actorId: guest.guestSession!.id }]);
     // A replay returns the first answer; a second answer is refused.
     expect(await respondToShopperChoice(guest, input, idempotencyKey, null)).toEqual(answered);
     await expectDomainError(respond(guest, orderId, "CANCEL_REST"), "ACTION_NOT_ALLOWED");
@@ -985,6 +1192,247 @@ describe("slice commands (M3b-1)", () => {
     expect((await sliceOf(a!)).state).toBe("PAID_PENDING_ACCEPT");
     // A real id still works.
     expect(await cancelSuspendedSliceAndDispatch(ops, { orderId, vendorOrderId: a!, expectedVersion: version, reason: "Shop suspended" }, key(), null)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+  });
+});
+
+// ---- final fix wave: who may cancel and who may answer -------------------------------------------
+
+describe("a shop cancelling its own slice must be in good standing (cancelVendorOrder)", () => {
+  const ACCESS_PAUSED = "Your access to this shop is paused.";
+
+  async function shopBOrder() {
+    setNow(kigali("tue", "10:00"));
+    const seeded = await twoShops({ allocations: "COMMITTED" });
+    await planStops(seeded.orderId);
+    const [, sliceB] = seeded.vendorOrderIds as [string, string];
+    const [sellerA, sellerB] = seeded.sellerIds as [string, string];
+    return { ...seeded, sliceB, sellerA, sellerB, vendor: await vendorOf(sellerB) };
+  }
+  const cancelAs = async (who: Parameters<typeof cancelVendorOrder>[0], orderId: string, vendorOrderId: string, idempotencyKey = key()) =>
+    cancelVendorOrder(who, { orderId, vendorOrderId, expectedVersion: (await orderOf(orderId)).version, reason: "Out of stock" }, idempotencyKey, null);
+
+  it("refuses a suspended, paused or switched-off shop and a member who was deactivated, is in a two-step reset or signed in on old credentials", async () => {
+    const { orderId, sliceB, sellerA, sellerB, vendor } = await shopBOrder();
+    const before = await everythingOf(orderId);
+    const seller = (data: Record<string, unknown>) => db().seller.update({ where: { id: sellerB }, data });
+    const member = (data: Record<string, unknown>) => db().sellerMembership.update({ where: { id: vendor.membershipId }, data });
+    const cases: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+      ["suspended shop", () => seller({ status: "SUSPENDED" }), () => seller({ status: "APPROVED" })],
+      ["paused shop", () => seller({ isPaused: true }), () => seller({ isPaused: false })],
+      ["switched-off shop", () => seller({ isActive: false }), () => seller({ isActive: true })],
+      ["two-step reset", () => member({ mfaState: "RECOVERY_PENDING" }), () => member({ mfaState: vendor.mfaState })],
+      ["deactivated member", () => member({ isActive: false }), () => member({ isActive: true })],
+      ["credentials replaced", () => member({ credentialEpoch: vendor.credentialEpoch + 1 }), () => member({ credentialEpoch: vendor.credentialEpoch })],
+    ];
+    for (const [name, apply, undo] of cases) {
+      await apply();
+      const error = await expectDomainError(cancelAs(vendor, orderId, sliceB), "FORBIDDEN");
+      expect((error as Error).message, name).toBe(ACCESS_PAUSED);
+      // The legacy audit actor of the same member is held to the same standing (all but the credential check).
+      if (name !== "credentials replaced") await expectDomainError(cancelAs({ type: "VENDOR", id: vendor.membershipId }, orderId, sliceB), "FORBIDDEN");
+      await undo();
+      expect(await everythingOf(orderId), name).toEqual(before);
+    }
+    // A session of another account is not this member.
+    await expectDomainError(cancelAs({ ...vendor, authUserId: randomUUID() }, orderId, sliceB), "FORBIDDEN");
+    // Another shop's member may not cancel this shop's slice.
+    await expectDomainError(cancelAs(await vendorOf(sellerA), orderId, sliceB), "FORBIDDEN");
+    expect(await everythingOf(orderId)).toEqual(before);
+
+    // In good standing again, the same member cancels.
+    expect(await cancelAs(vendor, orderId, sliceB)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", obligationRwf: 7_500 });
+    expect(await audits(sliceB, "VENDOR_ORDER_CANCELLED")).toMatchObject([{ actorType: "VENDOR", actorId: vendor.membershipId }]);
+  });
+
+  it("locks the shop's seller row last, after stock, the receipt and the refund case (DR-011)", async () => {
+    const { orderId, sliceB, vendor } = await shopBOrder();
+    const queries = await sqlOf(() => cancelAs(vendor, orderId, sliceB));
+    const order = firstIndex(queries, /FROM commerce\.orders WHERE[\s\S]*FOR UPDATE/);
+    const lots = firstIndex(queries, /FROM commerce\.inventory_lots WHERE[\s\S]*FOR UPDATE/);
+    const receipt = firstIndex(queries, /FROM commerce\.payment_receipts WHERE[\s\S]*FOR UPDATE/);
+    const refundCase = firstIndex(queries, /FROM commerce\.refund_cases WHERE[\s\S]*FOR UPDATE/);
+    const sellers = firstIndex(queries, /FROM commerce\.sellers WHERE[\s\S]*FOR UPDATE/);
+    for (const index of [order, lots, receipt, refundCase, sellers]) expect(index).toBeGreaterThanOrEqual(0);
+    expect(order).toBeLessThan(lots);
+    expect(lots).toBeLessThan(receipt);
+    expect(receipt).toBeLessThan(refundCase);
+    expect(refundCase).toBeLessThan(sellers);
+    // No lock is taken after the seller's.
+    expect(queries.slice(sellers + 1).filter((q) => /FOR (NO KEY )?UPDATE/.test(q))).toEqual([]);
+  });
+
+  it("a suspension that commits while the cancel waits for the seller lock refuses it, and the whole cancel is rolled back", async () => {
+    const { orderId, sliceB, sellerB, vendor } = await shopBOrder();
+    const before = await everythingOf(orderId);
+    // The blocker holds only the seller: the cancel passes its first checks, moves the stock and
+    // records the refund, then queues at the seller lock.
+    const error = await raceBehind(
+      (tx) => lockSellers(tx, [sellerB]),
+      (tx) => tx.seller.update({ where: { id: sellerB }, data: { status: "SUSPENDED", isPaused: true } }),
+      () => cancelAs(vendor, orderId, sliceB),
+    );
+    expect(error).toMatchObject({ code: "FORBIDDEN", message: ACCESS_PAUSED });
+    expect((await sliceOf(sliceB)).state).toBe("PAID_PENDING_ACCEPT");
+    expect(await everythingOf(orderId)).toEqual(before);
+    // Staff can still cancel the suspended shop's slice.
+    expect(await cancelSlice(orderId, sliceB)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+  });
+
+  it("a member's access revoked while the cancel waits refuses it too: a two-step reset, a deactivation", async () => {
+    for (const revoke of [
+      { mfaState: "RECOVERY_PENDING" as const, credentialEpoch: { increment: 1 } },
+      { isActive: false },
+    ]) {
+      const { orderId, sliceB, sellerB, vendor } = await shopBOrder();
+      const before = await everythingOf(orderId);
+      const error = await raceBehind(
+        (tx) => lockSellers(tx, [sellerB]),
+        (tx) => tx.sellerMembership.update({ where: { id: vendor.membershipId }, data: revoke }),
+        () => cancelAs(vendor, orderId, sliceB),
+      );
+      expect(error).toMatchObject({ code: "FORBIDDEN", message: ACCESS_PAUSED });
+      expect(await everythingOf(orderId)).toEqual(before);
+    }
+  });
+
+  it("a suspension that commits while the cancel waits for the order is refused before anything is changed", async () => {
+    const { orderId, sliceB, sellerB, vendor } = await shopBOrder();
+    const before = await everythingOf(orderId);
+    const error = await raceBehind(
+      async (tx) => {
+        await lockOrderAggregate(tx, orderId);
+        await lockSellers(tx, [sellerB]);
+      },
+      (tx) => tx.seller.update({ where: { id: sellerB }, data: { status: "SUSPENDED" } }),
+      () => cancelAs(vendor, orderId, sliceB),
+    );
+    expect(error).toMatchObject({ code: "FORBIDDEN" });
+    expect(await everythingOf(orderId)).toEqual(before);
+  });
+});
+
+describe("who may answer the shopper's choice (RF-22)", () => {
+  async function openChoice() {
+    setNow(kigali("tue", "10:00"));
+    const seeded = await twoShops({ allocations: "COMMITTED" });
+    await planStops(seeded.orderId);
+    await cancelSlice(seeded.orderId, seeded.vendorOrderIds[1]!);
+    expect((await orderOf(seeded.orderId)).shopperChoiceState).toBe("PENDING");
+    return seeded;
+  }
+  /** A private tracking link exchanged in a browser that has no guest session: an order session only. */
+  async function linkViewer(orderId: string): Promise<OrderViewer> {
+    const { token } = await transaction((tx) => issuePrivateLink(tx, orderId, { reason: "Support reissue" }));
+    const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [] });
+    if (exchanged.kind !== "OK" || !exchanged.session) throw new Error("the link was not exchanged");
+    return { guestSession: null, orderSessionTokens: [exchanged.session.token] };
+  }
+
+  it("a guest session cut off by a support reissue cannot answer; the new private-link session can", async () => {
+    const { orderId } = await openChoice();
+    const guest = await guestOf(orderId);
+    const oldLink = await linkViewer(orderId);
+    // Support reissues the link: the browser that placed the order and every earlier link session lose access.
+    await transaction((tx) => revokeOrderAccess(tx, orderId));
+    const before = await everythingOf(orderId);
+    await expectDomainError(respond(guest, orderId, "CANCEL_REST"), "NOT_FOUND");
+    await expectDomainError(respond(oldLink, orderId, "CANCEL_REST"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: null, orderSessionTokens: ["guessed-token-value-guessed-token-value-guessed"] }, orderId, "CANCEL_REST"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: null, orderSessionTokens: [] }, orderId, "CANCEL_REST"), "NOT_FOUND");
+    expect(await everythingOf(orderId)).toEqual(before);
+
+    // The session from the reissued link answers, with no guest session at all.
+    const viewer = await linkViewer(orderId);
+    const idempotencyKey = key();
+    const input = { orderId, expectedVersion: (await orderOf(orderId)).version, choice: "DELIVER_REMAINING" as const };
+    const answered = await respondToShopperChoice(viewer, input, idempotencyKey, null);
+    expect(answered).toMatchObject({ shopperChoiceState: "DELIVER_REMAINING", orderCancelled: false, cancelled: [] });
+    expect(await orderOf(orderId)).toMatchObject({ shopperChoiceState: "DELIVER_REMAINING" });
+    // The audit names a customer and no session: a link session's token is never written down.
+    expect(await audits(orderId, "ORDER_SHOPPER_CHOICE_RESPONDED")).toMatchObject([{ actorType: "CUSTOMER", actorId: null }]);
+    expect(await respondToShopperChoice(viewer, input, idempotencyKey, null)).toEqual(answered);
+    // The original guest is still cut off, also from replaying nothing of its own.
+    await expectDomainError(respond(guest, orderId, "DELIVER_REMAINING"), "NOT_FOUND");
+    // A second reissue cuts this session off too: even its own replay is refused.
+    await transaction((tx) => revokeOrderAccess(tx, orderId));
+    await expectDomainError(respondToShopperChoice(viewer, input, idempotencyKey, null), "NOT_FOUND");
+  });
+
+  it("a link session of one order cannot answer for another order", async () => {
+    const mine = await openChoice();
+    const other = await openChoice();
+    const viewer = await linkViewer(mine.orderId);
+    await expectDomainError(respond(viewer, other.orderId, "CANCEL_REST"), "NOT_FOUND");
+    expect((await orderOf(other.orderId)).shopperChoiceState).toBe("PENDING");
+    expect(await respond(viewer, mine.orderId, "CANCEL_REST")).toMatchObject({ orderCancelled: true });
+  });
+
+  it("a reissue that commits while the answer waits for the order refuses the answer", async () => {
+    const { orderId } = await openChoice();
+    const guest = await guestOf(orderId);
+    const idempotencyRecords = await db().idempotencyRecord.count();
+    const error = await raceBehind(
+      (tx) => lockOrderAggregate(tx, orderId),
+      (tx) => revokeOrderAccess(tx, orderId),
+      () => respond(guest, orderId, "CANCEL_REST"),
+    );
+    expect(error).toMatchObject({ code: "NOT_FOUND" });
+    expect(await orderOf(orderId)).toMatchObject({ state: "PAID", shopperChoiceState: "PENDING" });
+    expect((await orderOf(orderId)).guestAccessRevokedAt).not.toBeNull();
+    expect(await db().idempotencyRecord.count()).toBe(idempotencyRecords);
+    expect(await audits(orderId, "ORDER_SHOPPER_CHOICE_RESPONDED")).toHaveLength(0);
+  });
+});
+
+describe("final fix wave: smaller rules", () => {
+  it("cancelSuspendedSliceAndDispatch refuses a reason that carries a phone or account number: the shop can read it", async () => {
+    const { orderId, vendorOrderIds: [a], sellerIds: [sellerA] } = await twoShops({ allocations: "COMMITTED" });
+    await planStops(orderId);
+    await db().seller.update({ where: { id: sellerA! }, data: { status: "SUSPENDED" } });
+    await db().vendorOrder.update({ where: { id: a! }, data: { state: "ON_HOLD" } });
+    const before = await everythingOf(orderId);
+    const run = async (reason: string) =>
+      cancelSuspendedSliceAndDispatch(ops, { orderId, vendorOrderId: a!, expectedVersion: (await orderOf(orderId)).version, reason }, key(), null);
+    for (const reason of ["Owner unreachable on 0788 123 457", "Refund to account 4002 1178 9901 instead", "Customer +250788555111 asked"]) {
+      await expectDomainError(run(reason), "VALIDATION_ERROR");
+    }
+    expect(await everythingOf(orderId)).toEqual(before);
+    expect(await run("Shop suspended on 22 December")).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+    expect((await sliceOf(a!)).cancellationReason).toBe("Shop suspended on 22 December");
+  });
+
+  it("EDIT_RECIPIENT cannot clear the e-mail address while a marketplace shop's slice is live (DR-175)", async () => {
+    const { orderId, vendorOrderIds: [a, b] } = await twoShops({ allocations: "COMMITTED" });
+    const recipient = { name: "Synthetic Recipient", phone: "+250788555111", landmark: "Blue gate", instructions: "" };
+    const edit = (email: string) => command(orderId, { action: "EDIT_RECIPIENT", reason: "Recipient asked", ...recipient, email });
+    const error = await expectDomainError(edit(""), "VALIDATION_ERROR");
+    expect(error).toMatchObject({ fieldErrors: [{ field: "recipient.email" }] });
+    expect((await orderOf(orderId)).recipientEmail).toBe("buyer@example.com");
+    // Another address is fine.
+    await edit("other@example.com");
+    expect((await orderOf(orderId)).recipientEmail).toBe("other@example.com");
+    // One shop's slice cancelled: the other still needs the address.
+    await cancelSlice(orderId, a!);
+    await expectDomainError(edit(""), "VALIDATION_ERROR");
+    expect((await sliceOf(b!)).state).toBe("PAID_PENDING_ACCEPT");
+  });
+
+  it("OVERRIDE_DELIVERY_FEE keeps the multi-origin fee parts in step when the checkout has no current quote", async () => {
+    const { orderId } = await twoShops({ state: "AWAITING_PAYMENT" });
+    const seeded = await orderOf(orderId);
+    await db().order.update({ where: { id: orderId }, data: { primaryDeliveryRwf: 2_000n, extraStopDeliveryRwf: 1_000n, extraStopRateRwfSnapshot: 1_000n } });
+    await db().checkout.update({ where: { id: seeded.checkoutId }, data: { currentQuoteId: null } });
+    await applyOrderCommand(
+      await staffIdentity("ADMIN"),
+      orderId,
+      { action: "OVERRIDE_DELIVERY_FEE", expectedVersion: (await orderOf(orderId)).version, reason: "Agreed by phone", deliveryRwf: 3_500 },
+      key(),
+      null,
+    );
+    expect(await orderOf(orderId)).toMatchObject({
+      deliveryRwf: 3_500n, effectiveDeliveryRwf: 3_500n, primaryDeliveryRwf: 3_500n, extraStopDeliveryRwf: 0n, extraStopRateRwfSnapshot: 0n,
+      isDeliveryOverridden: true, totalRwf: seeded.productsRwf + 3_500n,
+    });
   });
 });
 

@@ -526,5 +526,5 @@ export const heldAtHubInput = z.strictObject({ fulfillmentId: z.uuid(), held: z.
 /** POST /staff/orders/{orderId}/complaint-hold. */
 export const complaintHoldInput = z.strictObject({ paused: z.boolean(), reason });
 
-/** POST /staff/orders/{orderId}/cancel-suspended-slice. */
-export const cancelSuspendedSliceInput = z.strictObject({ vendorOrderId: z.uuid(), expectedVersion: version, reason });
+/** POST /staff/orders/{orderId}/cancel-suspended-slice. The reason is shown to the shop, so it takes no identifiers. */
+export const cancelSuspendedSliceInput = z.strictObject({ vendorOrderId: z.uuid(), expectedVersion: version, reason: staffReason });

@@ -14,7 +14,9 @@ export const dynamic = "force-dynamic";
 // Contract cancelVendorOrder (CC-54): the shop cancels its own order before the rider collects it.
 // The answer says only where the shop's own slice stands: what the cancel means for the shopper's
 // order (its delivery fee, its refund, its other shops) is not the shop's to see. Another shop's
-// slice is 404: the slice is looked up for this shop before the command runs.
+// slice is 404: the slice is looked up for this shop before the command runs. The command gets the
+// signed-in member itself, and checks under the seller lock that the shop and the member are still
+// in good standing: a suspension or a credential reset that lands meanwhile is 403.
 export const POST = withApi<{ vendorOrderId: string }>(async (request: NextRequest, { vendorOrderId }, ctx) => {
   assertSameOrigin(request);
   const vendor = await vendorFrom(request);
@@ -24,7 +26,7 @@ export const POST = withApi<{ vendorOrderId: string }>(async (request: NextReque
   assertExpectedSeller(vendor, body.expectedSellerId);
   const orderId = await vendorSliceOrderId(vendor, vendorOrderId);
   await cancelVendorOrder(
-    { type: "VENDOR", id: vendor.membershipId },
+    vendor,
     { orderId, vendorOrderId, expectedVersion: body.expectedOrderVersion, reason: body.reason },
     key,
     ctx.requestId,

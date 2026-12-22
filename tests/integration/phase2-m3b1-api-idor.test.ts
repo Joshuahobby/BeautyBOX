@@ -28,7 +28,9 @@ import * as complaintHoldRoute from "@/app/api/v1/staff/orders/[orderId]/complai
 import * as cancelSuspendedRoute from "@/app/api/v1/staff/orders/[orderId]/cancel-suspended-slice/route";
 import * as commandsRoute from "@/app/api/v1/staff/orders/[orderId]/commands/route";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { orderCookieName } from "@/modules/orders/access";
 import { SHOPPER_CHOICE_RESPONDED } from "@/modules/orders/choice";
+import { exchangePrivateLink, issuePrivateLink, revokeOrderAccess } from "@/modules/orders/private-links";
 import { MAX_PICKUP_CODE_ATTEMPTS, decryptPickupCode, formatSpacedPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
@@ -655,6 +657,45 @@ describe("every new route: identity, role, strict bodies, ids and caching", () =
   });
 });
 
+// ---- A shop out of good standing cannot cancel ----------------------------------------------
+
+describe("POST /vendor/orders/{vendorOrderId}/cancel: the shop must be in good standing", () => {
+  it("refuses a suspended or paused shop and a member in a two-step reset or switched off with 403, and changes nothing", async () => {
+    const { orderId, b } = await twoShopOrder();
+    const member = await db().sellerMembership.findFirstOrThrow({ where: { sellerId: b.sellerId } });
+    const before = await snapshot();
+    const seller = (data: Record<string, unknown>) => db().seller.update({ where: { id: b.sellerId }, data });
+    const membership = (data: Record<string, unknown>) => db().sellerMembership.update({ where: { id: member.id }, data });
+    const cases: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
+      ["suspended shop", () => seller({ status: "SUSPENDED" }), () => seller({ status: "APPROVED" })],
+      ["paused shop", () => seller({ isPaused: true }), () => seller({ isPaused: false })],
+      ["two-step reset", () => membership({ mfaState: "RECOVERY_PENDING" }), () => membership({ mfaState: member.mfaState })],
+      ["member switched off", () => membership({ isActive: false }), () => membership({ isActive: true })],
+    ];
+    for (const [name, apply, undo] of cases) {
+      await apply();
+      const refused = await hit(R.vendorCancel, { vendor: b.session, ids: { vendorOrderId: b.vendorOrderId }, body: { expectedOrderVersion: await versionOf(orderId), reason: "Out of stock" } });
+      expect(refusal(refused), name).toMatchObject({ status: 403, code: "FORBIDDEN" });
+      await undo();
+      expect(await snapshot(), name).toEqual(before);
+    }
+    // Back in good standing, the cancel goes through.
+    const cancelled = await hit(R.vendorCancel, { vendor: b.session, ids: { vendorOrderId: b.vendorOrderId }, body: { expectedOrderVersion: await versionOf(orderId), reason: "Out of stock" } });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    expect(cancelled.body).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP" });
+  });
+
+  it("shows a pickup as locked once the allowed wrong codes are used up, even before the lock time is written", async () => {
+    const { a } = await twoShopOrder();
+    const stop = await liveStop(a.vendorOrderId);
+    await db().fulfillmentStop.update({ where: { id: stop.id }, data: { pickupCodeAttempts: MAX_PICKUP_CODE_ATTEMPTS, pickupCodeLockedAt: null } });
+    const detail = (await hit(R.vendorDetail, { vendor: a.session, ids: { vendorOrderId: a.vendorOrderId } })).body;
+    expect(detail.stop).toMatchObject({ pickupCodeAttempts: MAX_PICKUP_CODE_ATTEMPTS, pickupCodeLocked: true });
+    await db().fulfillmentStop.update({ where: { id: stop.id }, data: { pickupCodeAttempts: MAX_PICKUP_CODE_ATTEMPTS - 1 } });
+    expect((await hit(R.vendorDetail, { vendor: a.session, ids: { vendorOrderId: a.vendorOrderId } })).body.stop).toMatchObject({ pickupCodeLocked: false });
+  });
+});
+
 // ---- The shopper's choice -------------------------------------------------------------------
 
 describe("POST /orders/{orderId}/choice", () => {
@@ -704,6 +745,46 @@ describe("POST /orders/{orderId}/choice", () => {
     const again = await hit(R.choice, { ids: { orderId }, body: await answer(orderId, "CANCEL_REST"), guest: owner });
     expect(refusal(again)).toMatchObject({ status: 409, code: "ACTION_NOT_ALLOWED" });
     expect((await orderOf(orderId)).state).toBe("PAID");
+  });
+
+  it("a tracking-link session answers without a guest cookie; a guest cut off by a reissue is told 404 (RF-22)", async () => {
+    const { orderId, owner } = await openChoice();
+    const body = await answer(orderId, "DELIVER_REMAINING");
+    /** A private link exchanged in a browser with no guest session: its order-session cookie. */
+    const linkCookie = async () => {
+      const { token } = await transaction((tx) => issuePrivateLink(tx, orderId, { reason: "Support reissue" }));
+      const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [] });
+      if (exchanged.kind !== "OK" || !exchanged.session) throw new Error("the link was not exchanged");
+      return { cookie: `${orderCookieName(orderId)}=${exchanged.session.token}` };
+    };
+    const missing = refusal(await hit(R.choice, { body, guest: owner }));
+    expect(missing).toMatchObject({ status: 404, code: "NOT_FOUND" });
+
+    // Support reissues the order's link: the browser that placed the order is cut off.
+    const earlier = await linkCookie();
+    await transaction((tx) => revokeOrderAccess(tx, orderId));
+    const before = await snapshot();
+    expect(refusal(await hit(R.choice, { ids: { orderId }, body, guest: owner }))).toEqual(missing);
+    // So is a session from a link issued before the reissue, and a cookie nobody issued.
+    expect(refusal(await hit(R.choice, { ids: { orderId }, body, headers: earlier }))).toEqual(missing);
+    expect(refusal(await hit(R.choice, { ids: { orderId }, body, headers: { cookie: `${orderCookieName(orderId)}=${"y".repeat(43)}` } }))).toEqual(missing);
+    // No cookie at all is still 401.
+    expect(refusal(await hit(R.choice, { ids: { orderId }, body }))).toMatchObject({ status: 401, code: "UNAUTHORIZED" });
+    expect(await snapshot()).toEqual(before);
+    expect((await orderOf(orderId)).shopperChoiceState).toBe("PENDING");
+
+    // The reissued link's session answers with no bb_guest cookie.
+    const session = await linkCookie();
+    const choiceKey = tokenKey();
+    const answered = await hit(R.choice, { ids: { orderId }, body, headers: session, key: choiceKey });
+    expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+    expect(answered.body).toEqual({ state: "PAID", shopperChoiceState: "DELIVER_REMAINING", orderCancelled: false, cancelled: [] });
+    expect((await hit(R.choice, { ids: { orderId }, body, headers: session, key: choiceKey })).body).toEqual(answered.body);
+    expect(await db().auditEvent.findFirst({ where: { entityId: orderId, action: SHOPPER_CHOICE_RESPONDED } })).toMatchObject({ actorType: "CUSTOMER", actorId: null });
+    // That session opens no other order.
+    const other = await openChoice();
+    expect(refusal(await hit(R.choice, { ids: { orderId: other.orderId }, body: await answer(other.orderId, "CANCEL_REST"), headers: session }))).toEqual(missing);
+    expect((await orderOf(other.orderId)).shopperChoiceState).toBe("PENDING");
   });
 
   it("lets staff with orders.cancel answer for the shopper", async () => {
@@ -1136,6 +1217,14 @@ describe("staff operations on a marketplace order", () => {
     expect(refusal(await hit(R.cancelSuspended, { staff: ops(), ids, body: await body(b.vendorOrderId) }))).toMatchObject({ status: 409, code: "ACTION_NOT_ALLOWED" });
     expect(refusal(await hit(R.cancelSuspended, { staff: ops(), ids, body: await body(randomUUID()) }))).toMatchObject({ status: 404, code: "NOT_FOUND" });
     expect(refusal(await hit(R.cancelSuspended, { staff: ops(), ids, body: { ...(await body()), expectedVersion: (await versionOf(orderId)) + 1 } }))).toMatchObject({ status: 409, code: "VERSION_CONFLICT" });
+    expect((await sliceOf(a.vendorOrderId)).state).toBe("ON_HOLD");
+
+    // The reason is shown to the suspended shop: a phone or account number in it is refused.
+    for (const reason of ["Owner unreachable on 0788 123 457", "Pay account 4002 1178 9901 instead"]) {
+      const refused = await hit(R.cancelSuspended, { staff: ops(), ids, body: { ...(await body()), reason } });
+      expect(refusal(refused), reason).toMatchObject({ status: 422, code: "VALIDATION_ERROR" });
+      expect(refused.body.fieldErrors, reason).toMatchObject([{ field: "reason" }]);
+    }
     expect((await sliceOf(a.vendorOrderId)).state).toBe("ON_HOLD");
 
     const cancelKey = tokenKey();

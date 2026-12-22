@@ -1,5 +1,71 @@
 # Test evidence
 
+## Phase 2 Milestone 3b-1 final fix wave — 22 December 2026
+
+Source: branch `t3/phase2-m3b1-final-fixes`, cut from `da63682fadde9af2dafff2cb9a24c8fecc2beef0` (the M3b-1 branch with its Task 10 documents). The wave is the one commit on top of it; that commit also adds this entry, so its own id is in the hand-off report and not here. All runs were local, on 22 December 2026 (the full integration run started late that evening and it and the last checks ended after midnight, early on 23 December 2026), on Windows with Node 22.23.1, against a local PostgreSQL 16 on port `54376` with synthetic data and simulated providers. **Nothing is pushed, merged or deployed, and nothing was read from or written to a hosted database, pawaPay or a real e-mail or SMS service.** The wave changes no migration and no table.
+
+What the wave changes (DR-188; the text of CC-54 amended in place), one item for each finding of the review of the whole branch:
+
+- **Critical 1.** A shop's part of a split order can be cancelled while it still waits at the shop for a later trip, although the first trip has left and the order is `DISPATCHED`. Before, the 60-minute acceptance cancel was refused for ever and the job went to Operations. When the cancel leaves only delivered trips, the order becomes `DELIVERED`.
+- **Critical 2.** `POST /orders/{orderId}/choice` now uses the order's private-access rule (RF-22): a guest session cut off by a support reissue is refused, and an order session from a private tracking link can answer without a guest cookie.
+- **Important 3.** A shop cancelling its own slice is checked for good standing before any lock and again under the seller lock, taken last (DR-011).
+- **Important 4.** A closed refund case that owes a mandatory amount again, after Finance settles a mismatch for less than the provider reported, is opened again.
+- **Minors 1 to 5.** The reason guard on `cancelSuspendedSliceAndDispatch`; the fixed order of the dispatch-point read behind the acceptance clock; the fee parts on `OVERRIDE_DELIVERY_FEE` without a current quote; no clearing of the e-mail address on a marketplace order; a pickup shown as locked from its attempt count; and payment attempts read in ascending id by `cancelOrder`.
+
+| Command or check | Exit | Result |
+| --- | --- | --- |
+| `npm ci` | 0 | 860 packages; the Prisma client generated |
+| `LOCAL_PG_PORT=54376 npm run setup:local -- --reset` | 0 | A new local cluster on `127.0.0.1:54376`; all 26 migrations applied to the development and test databases; `beautybox_test: ready` |
+| `node scripts/contract/build-contract.mjs`, then `npm run contract:check` | 0 | Contract version 1.2.18 regenerated with the amended CC-54 descriptions; "v1.2 matches generated additions to the pinned v1.1 baseline" |
+| `npx vitest run --project integration tests/integration/phase2-m3b1-finance-carry.test.ts tests/integration/phase2-m3b1-api-idor.test.ts tests/integration/phase2-m3b1-sla-choice.test.ts` | 0 | 3 files, 113 of 113 tests passed. These hold the new regression tests |
+| The same finance-carry file with the one call to `reopenCaseOwingMoney` taken out of `reconcileRefundCases`, `-t "reopens a closed"` | 1 | Both tests failed as they should: the `PARTIAL_CANCEL` case and the `RETURN` case stayed `CLOSED`. The call was put back and the tests pass |
+| `npx vitest run --project integration tests/integration/phase2-m3b1-indexes.test.ts` | 0 | 14 of 14 passed at 10,000 orders. The five active-stop reads, with the new read of a slice's stops on a dispatched order (`awaitsLaterTrip`), each use `fulfillment_stops_order_id_id_idx` with 0 sequential scans |
+| `npm run verify` (design tokens, contract check, image hashes, typecheck, lint, unit tests), after every edit | 0 | Every step passed. Unit tests: 90 files passed; 1,265 of 1,265 tests passed |
+| `npx vitest run --project integration` (the full suite, once, on the final code) | 0 | 80 files passed, 2 skipped (82); 1,269 tests passed, 8 skipped (1,277); 1,475.59 s. 0 failed |
+| `phase2-m3b1-races.test.ts`, inside the full run | 0 | Every test in the file passed. Each race test fails on any deadlock, lock timeout, statement timeout or unexpected error (it reads PostgreSQL's deadlock counter and every failed attempt), so there were 0 of each |
+| `LOCAL_PG_PORT=54376 node scripts/db/local-postgres.mjs stop`, then `status` | 0 | Stopped; `status` answers "not running" |
+| `git diff --check` | 0 | No output |
+
+The new regression tests, by file:
+
+- `phase2-m3b1-sla-choice.test.ts`: the 60-minute cancel of a slice waiting on a second trip (stock released, the stop closed and its code cleared, the `PARTIAL_CANCEL` obligation of 7,500 RWF); the same with the first trip already delivered (the order `DELIVERED`, one audit, the order alert queued, a return of the delivered shop's item accepted); staff and the shop cancelling a waiting slice; four cancels refused for good that go to `NEEDS_REVIEW` at once (a collected pickup, a trip that has left, a dispatched order with no stop, a delivered order); six ways a shop or member is out of good standing, each refused with nothing changed; the seller lock taken last; a suspension, a two-step reset and a deactivation that commit while the cancel waits for the seller lock, each refused with the whole cancel rolled back; a guest cut off by a reissue, an order session answering alone, a session of another order, and a reissue that commits while the answer waits; the reason guard; the e-mail rule; and the fee parts.
+- `phase2-m3b1-api-idor.test.ts`: over HTTP, the choice route with an order-session cookie and no `bb_guest` cookie (200), a guest cut off by a reissue (404, the same answer as a missing order), no cookie (401); a shop out of good standing cancelling (403, nothing changed); a reason with a phone or account number on `cancel-suspended-slice` (422); and a pickup shown as locked from its attempt count.
+- `phase2-m3b1-finance-carry.test.ts`: a closed `PARTIAL_CANCEL` case and a closed `RETURN` case reopen when 1,000 RWF is uncovered again, the follow-up refund settles it and the case closes again; a discretionary case stays closed.
+- `phase2-m3b1-indexes.test.ts`: the plan of the new stop read.
+
+**Not run, and why:**
+
+- **The new tests against the old code,** except the refund-case test in the table. The split-trip test this wave replaces asserted the old behaviour (`NEEDS_REVIEW`), and the others were written with their fixes.
+- **A test of the dispatch-point order.** The database allows one active dispatch point for a shop (`dispatch_locations_one_active_per_seller`), so a second active point cannot be created to show the order. The change fixes the order only.
+- **The browser tests (Playwright) and a production build (`next build`).** They run in CI when the pull request opens; neither has run on this branch. This wave adds no screen.
+- **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`** (the 8 skipped tests). They need live pawaPay sandbox and Supabase storage credentials and skip without them.
+- **Every hosted step:** the Silverback Mall pin check, the pre-apply SQL checks, the read-only `npm run hosted:migrate` plan and the apply. This work did not connect to the hosted `PRODUCTION` database.
+- **The DR-037 check again.** The wave changes no migration, so the schema the live build was checked against (the entry below) is the same.
+- **Real pawaPay, real SMS and real e-mail, physical phones, and any switch change.** None was called, sent, used or changed.
+
+Seen and left alone, because it is outside the findings: the shopper's own reason on `CANCEL_REST`, and staff reasons on `resolveStockHold` and on a staff `cancelVendorOrder`, are also stored as a slice's `cancellationReason`, which the shop can read, without the identifier check that `cancelSuspendedSliceAndDispatch` now has.
+
+## DR-037 live `88eaf6e`-on-M3b-1 compatibility check — 22 December 2026
+
+The controller of the M3b-1 build session ran this check on 22 December 2026 and reported it. **It is recorded here as reported; the author of this entry did not repeat it.** It answers whether the build that is live, `88eaf6e0350390826d99d8db411fa53e1ef61984` (M3a with its documents), keeps working on a database that already has the M3b-1 migration, which is the state between the hosted apply and the merge (DR-037). Local only, on port `54375`, with synthetic data; no hosted database was touched.
+
+| Check | Result as reported |
+| --- | --- |
+| The database | All 26 migrations applied from the M3b-1 branch at `f088875`, 26 of 26, ending with `20261222000000_phase2_m3b1_marketplace_engine`. Prisma's migration table is `public._prisma_migrations` |
+| The schema after the apply | `fulfillments_order_id_key` is absent (the migration drops it). `fulfillments_order_id_sequence_key`, `fulfillment_stops` and `delivery_quote_legs` are present |
+| The live build's own integration suite, from a checkout of `88eaf6e` with its own Prisma client, against that database | 69 of 72 files passed; 1,016 of 1,017 tests that were not skipped passed. Skipped: `pawapay-sandbox` (6 tests) and `storage-supabase` (2 tests), which need live credentials |
+| The failures | Two, both expected, both schema assertions that the dropped index `fulfillments_order_id_key` still exists: `phase2-m0-schema.test.ts:76` and `phase2-m0-fulfillment-compat.test.ts:121` (that file unmodified at `88eaf6e`). A temporary copy of the second file with only its lines that drop and recreate the index removed passed 3 of 3 with the index absent |
+| The schema fingerprint after the run | 1,542 objects, unchanged: the live build's suite altered nothing in the schema |
+| Runtime incompatibilities | **0.** No query, write or constraint of the live build failed on the M3b-1 schema |
+
+The report gives two failing assertions and 1,016 of 1,017 tests passed, and does not say how the second failure is counted. Both numbers are kept as given.
+
+**Limits of this check, as reported:**
+
+- It tested `88eaf6e` reading and writing its own data. It did not test the live build reading rows only M3b-1 writes, such as an order with more than one rider trip. No such row can exist before the merge, and the runbook checks for none.
+- The database was empty of live traffic. Commands that take `NOWAIT` locks may be retried under real traffic in a way an empty database does not show.
+- The unit tests, the browser tests and `next build` of the live build were not run in this check.
+
 ## Phase 2 Milestone 3b-1: the marketplace engine — 22 December 2026
 
 Source: branch `t3/phase2-m3b1` at `f088875f81e9cbf1f02b986c4a184a5326e33819`, 32 commits ahead of `main` and 0 behind (`main` is `88eaf6e0350390826d99d8db411fa53e1ef61984`, fetched on 22 December 2026). The commit that adds this entry changes seven documentation files and no code. **Nothing here is pushed, merged or deployed, and nothing was read from or written to any hosted database.** The migration `20261222000000_phase2_m3b1_marketplace_engine` is in Git only.
@@ -42,7 +108,7 @@ Tasks 1 to 5 were each reviewed and fixed on their own branches before they were
 - **Any integration test for this entry.** This entry's commit changes documentation only, and no test database was set up in its checkout.
 - **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`** (the 8 skipped tests). They need live sandbox credentials and skip without them.
 - **The browser tests (Playwright) and a production build (`next build`).** M3b-1 has no screen. Both run in CI when the pull request opens; neither has run on this branch.
-- **The DR-037 compatibility check:** the live build `88eaf6e` run against a database that has the M3b-1 migration. Not run yet. It is required before the migration is applied to the hosted database, because the migration drops a unique index (`CONTRACT` #2).
+- **The DR-037 compatibility check:** the live build `88eaf6e` run against a database that has the M3b-1 migration. Not run yet. It is required before the migration is applied to the hosted database, because the migration drops a unique index (`CONTRACT` #2). **Run later on 22 December 2026: see the DR-037 entry above.**
 - **Every hosted step.** The Silverback Mall pin check, the pre-apply SQL checks, the read-only `hosted:migrate` plan and the apply have not been run. This work did not connect to the hosted `PRODUCTION` database; the M3a entry below records it at 25 applied migrations.
 - **An isolated `STAGING` apply and any dark run.** Isolated staging does not exist yet (DR-175).
 - **Real pawaPay, real SMS and real e-mail.** None was called or sent (AGENTS.md safety rules).

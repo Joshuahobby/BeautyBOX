@@ -12,7 +12,7 @@ import { createNotificationIntent } from "@/modules/notifications/intents";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { closeCaseIfDone, holdsRefundBudget, openRefundCase } from "./cases";
-import { allocateRefund, hasOwedObligations, mandatoryOutstandingRwf, resumeDeferredResidual, settleAllocations } from "./obligations";
+import { allocateRefund, hasOwedObligations, mandatoryOutstandingRwf, resumeDeferredResidual, settleAllocations, uncoveredOwedByCase } from "./obligations";
 import { lockOrderAggregate, lockReceipt, lockRefundCase } from "@/modules/shared/locks";
 import { REFUND_CHECK_KEY } from "@/modules/payments/handlers";
 import { openOperation, operationView, resolveOperations, type OperationView } from "@/modules/operations/operations";
@@ -286,7 +286,49 @@ export function owedCaseSource(orderState: string, disposition: string): "CANCEL
   return null;
 }
 
-/** Recheck the whole receipt, including cases opened since the original refund closed. */
+export const REFUND_CASE_REOPENED = "REFUND_CASE_REOPENED";
+
+/**
+ * A mandatory debt is never left in a closed case. A case that owes specific amounts (a return, a
+ * cancelled slice, the rest of a cancelled order) closes once its succeeded refunds cover them.
+ * When Finance later records one of those refunds as having paid back less (a mismatch resolved
+ * for a lower amount), part of the debt is uncovered again while no case is open to refund it
+ * from. The closed case that holds the uncovered obligation is then opened again: the refund's own
+ * case first (`preferred`), else the one closed most recently. Nothing happens while a case is
+ * open on the receipt, or while nothing mandatory is outstanding. The caller holds the receipt
+ * locked, which every writer of the receipt's cases takes first (DR-011).
+ */
+async function reopenCaseOwingMoney(tx: Tx, input: { orderId: string; receiptId: string; preferred: string[] }, reason: string): Promise<void> {
+  if ((await tx.refundCase.count({ where: { receiptId: input.receiptId, state: "OPEN" } })) > 0) return;
+  const outstandingRwf = await mandatoryOutstandingRwf(tx, input.receiptId);
+  if (outstandingRwf <= 0n) return;
+  const uncovered = await uncoveredOwedByCase(tx, input.receiptId);
+  const closed = (
+    await tx.refundCase.findMany({
+      where: { receiptId: input.receiptId, state: "CLOSED", obligations: { some: { source: { in: ["RETURN", "PARTIAL_CANCEL", "FULL_CANCEL"] } } } },
+      orderBy: [{ closedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    })
+  ).map((c) => c.id);
+  const caseId = input.preferred.find((id) => closed.includes(id) && uncovered.has(id)) ?? closed.find((id) => uncovered.has(id)) ?? closed[0];
+  if (!caseId) return;
+  await tx.refundCase.update({ where: { id: caseId }, data: { state: "OPEN", closedAt: null } });
+  await audit(tx, {
+    actor: { type: "SYSTEM", id: null },
+    entityType: "refund_case",
+    entityId: caseId,
+    action: REFUND_CASE_REOPENED,
+    before: { state: "CLOSED" },
+    after: { state: "OPEN", orderId: input.orderId, receiptId: input.receiptId, outstandingRwf: toRwf(outstandingRwf) },
+    reason,
+  });
+}
+
+/**
+ * Recheck the whole receipt, including cases opened since the original refund closed: close what
+ * is done, reopen the closed case that still owes a mandatory amount (reopenCaseOwingMoney), and
+ * open a case when the receipt's money is owed back in full and none is open.
+ */
 export async function reconcileRefundCases(
   tx: Tx,
   { orderId, receiptId, caseId }: { orderId: string; receiptId: string; caseId: string },
@@ -296,6 +338,7 @@ export async function reconcileRefundCases(
   const where = { receiptId, state: "OPEN" as const };
   const open = await tx.refundCase.findMany({ where, select: { id: true } });
   for (const id of new Set([caseId, targetCaseId, ...open.map((c) => c.id)])) await closeCaseIfDone(tx, id);
+  await reopenCaseOwingMoney(tx, { orderId, receiptId, preferred: [targetCaseId, caseId] }, reason);
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { state: true } });
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId }, select: { disposition: true } });
   const owed = owedCaseSource(order.state, receipt.disposition);

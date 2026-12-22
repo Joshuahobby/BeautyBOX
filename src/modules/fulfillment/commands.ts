@@ -157,6 +157,17 @@ async function planTrip(tx: Tx, order: Order, fulfillmentId: string | undefined)
 }
 
 /**
+ * Whether every rider trip that still carries goods has been delivered, by the rule
+ * CONFIRM_DELIVERY uses for the order. False when no trip carries anything. A slice cancelled on
+ * an order whose other trips are already delivered asks this (orders/slice-commands.ts). Call it
+ * with the order locked and its trips and stops locked (lockFulfillmentsAndStops).
+ */
+export async function everyActiveTripDelivered(tx: Tx, order: Order): Promise<boolean> {
+  const { activeTrips } = await planTrip(tx, order, undefined);
+  return activeTrips.length > 0 && activeTrips.every((trip) => trip.state === "DELIVERED");
+}
+
+/**
  * Who held the goods after the trip's latest failed attempt. A delivery attempt row carries no
  * trip, so on a split order this is read from the order's audit trail: RECORD_FAILED_ATTEMPT
  * writes the trip and the custody there. Null when the trip has no failed attempt on record.
@@ -311,6 +322,17 @@ export async function applyOrderCommand(
         const pending = await tx.paymentAttempt.count({ where: { orderId: order.id, state: { in: ["CREATED", "PENDING"] } } });
         if (pending) throw notAllowed("A payment is still being checked. Wait for its result before changing recipient details.");
         const recipient = validateRecipient(command);
+        // DR-175: a marketplace order needs an e-mail address, so staff cannot clear it while a
+        // shop's slice of the order is still live (current revision, not cancelled before pickup).
+        if (recipient.email === null) {
+          const shopSlices = await tx.vendorOrder.count({
+            where: { orderId: order.id, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY", state: { not: "CANCELLED_BEFORE_PICKUP" } },
+          });
+          if (shopSlices > 0) {
+            const message = "An order with a marketplace shop's items needs an e-mail address.";
+            throw new DomainError("VALIDATION_ERROR", message, { fieldErrors: [{ field: "recipient.email", message }] });
+          }
+        }
         const checkout = await tx.checkout.findUniqueOrThrow({ where: { id: order.checkoutId } });
         if (checkout.state === "EDITING" || checkout.state === "REVIEWED") {
           await tx.deliveryQuote.updateMany({ where: { checkoutId: checkout.id, state: "VALID" }, data: { state: "SUPERSEDED" } });
@@ -551,7 +573,9 @@ export async function applyOrderCommand(
           ? await tx.deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } })
           : null;
         let replacementQuoteId: string | null = null;
-        let multiOrigin = false;
+        // An order that already carries the multi-origin fee parts keeps them in step with the
+        // staff-set fee even when the checkout has no current quote left to copy legs from.
+        let multiOrigin = current === null && order.primaryDeliveryRwf !== null;
         if (current) {
           const replacement = await tx.deliveryQuote.create({
             data: {
@@ -689,7 +713,8 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
     data: { state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null, version: { increment: 1 }, updatedAt: stoppedAt },
   });
   // Active reservation of an unresolved attempt: release it (the payment keeps reconciling).
-  const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id } });
+  // In ascending id, like every other command that locks an order's attempts (DR-011).
+  const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id }, orderBy: { id: "asc" } });
   for (const attempt of attempts) {
     await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attempt.id}::uuid FOR UPDATE`;
     const reservation = await lockReservationForAttempt(tx, attempt.id);

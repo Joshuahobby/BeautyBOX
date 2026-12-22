@@ -3543,7 +3543,7 @@ Object.assign(contract.paths, {
   "/vendor/orders/{vendorOrderId}/cancel": vendorOrderCommand(
     "cancelVendorOrder",
     "CC-54: the shop cancels its own order before the rider collects it",
-    "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned.",
+    "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned. On an order split over several rider trips, a shop whose own items have not been collected can still cancel after another trip has left. The shop and its member are checked again while the cancel runs: a shop suspended or paused, or a member switched off or in a two-step verification reset, meanwhile is 403 and nothing is changed.",
     "VendorOrderCancelInput",
   ),
   "/orders/{orderId}/choice": {
@@ -3551,8 +3551,8 @@ Object.assign(contract.paths, {
       operationId: "respondToShopperChoice",
       summary: "CC-54: deliver the rest of a part-cancelled order, or cancel it all",
       description:
-        "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). The order's own guest session may answer, and staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. Without a session it is 401, and another shopper's order is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
-      security: [{ GuestSession: [] }, { StaffSession: [] }],
+        "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). Whoever may open the order privately may answer: the guest session that placed it, or an order session from a private tracking link (no guest session is needed then). Staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. With neither a guest session nor an order session it is 401. Another shopper's order, and an order whose access was cut off by a support reissue of its link, is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
+      security: [{ GuestSession: [] }, { OrderSession: [] }, { StaffSession: [] }],
       parameters: [vendorId("orderId"), ...vendorIdempotency],
       body: vendorRef("ShopperChoiceInput"),
       response: vendorRef("ShopperChoiceResult"),
@@ -3709,7 +3709,7 @@ Object.assign(contract.paths, {
       operationId: "cancelSuspendedOrderSlice",
       summary: "CC-54: cancel a suspended shop's part of an order so the rest can be delivered",
       description:
-        "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. An out-of-date expectedVersion is 409 VERSION_CONFLICT." +
+        "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. On a split order whose other trips are all delivered, orderState is DELIVERED. The reason is stored where the shop can read it, so a phone, ID, tax or account number in it is 422. An out-of-date expectedVersion is 409 VERSION_CONFLICT." +
         opsNotes,
       parameters: [vendorId("orderId"), ...vendorIdempotency],
       body: vendorRef("CancelSuspendedSliceInput"),

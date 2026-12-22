@@ -1,6 +1,7 @@
 import "server-only";
 import type { FulfillmentStopState, VendorOrder, VendorOrderState } from "@/generated/prisma/client";
 import { db } from "@/server/db";
+import { MAX_PICKUP_CODE_ATTEMPTS } from "@/modules/fulfillment/pickup-code";
 import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import type { VendorContext } from "@/modules/vendors/identity";
@@ -129,7 +130,9 @@ async function stopOf(orderId: string, vendorOrderId: string): Promise<VendorOrd
   });
   const stop = stops.find((s) => s.state !== "CANCELLED") ?? stops[0];
   if (!stop) return null;
-  return { state: stop.state, sequence: stop.sequence, pickupCodeAttempts: stop.pickupCodeAttempts, pickupCodeLocked: stop.pickupCodeLockedAt !== null };
+  // Locked by its timestamp or by the count alone, the rule the pickup command and the dispatch brief use.
+  const pickupCodeLocked = stop.pickupCodeLockedAt !== null || stop.pickupCodeAttempts >= MAX_PICKUP_CODE_ATTEMPTS;
+  return { state: stop.state, sequence: stop.sequence, pickupCodeAttempts: stop.pickupCodeAttempts, pickupCodeLocked };
 }
 
 function attributesOf(value: unknown): Record<string, string> {

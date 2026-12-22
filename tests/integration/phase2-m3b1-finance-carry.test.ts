@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, it } from "vitest";
-import { db } from "@/server/db";
+import { db, transaction } from "@/server/db";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import type { RefundStatus } from "@/adapters/payments/types";
@@ -13,7 +13,8 @@ import { requireEligibleVendorContext } from "@/modules/vendors/identity";
 import { saveVendorOnboardingDraft } from "@/modules/vendors/onboarding";
 import { setSellerVisibleToShoppers } from "@/modules/staff/vendors";
 import { resolveRefundMismatch } from "@/modules/refunds/mismatch";
-import { decideRefund, receiptBudget, requestRefund } from "@/modules/refunds/refunds";
+import { mandatoryOutstandingRwf } from "@/modules/refunds/obligations";
+import { REFUND_CASE_REOPENED, decideRefund, receiptBudget, requestRefund } from "@/modules/refunds/refunds";
 import { advanceSeconds, drainJobs, key, resetDatabase, seedShop, settleAndDrain } from "./harness";
 import { seedThirdPartyOrder, staffIdentity, vendorCode } from "./vendor-helpers";
 
@@ -242,6 +243,86 @@ it.each([false, true])("records a closed case's shortfall on a separate case (re
   expect(await db().auditEvent.findFirst({ where: { action: "REFUND_SHORTFALL_RECORDED", entityId: gap.id } }))
     .toMatchObject({ afterSummary: { caseId: gap.caseId, amountRwf: 1000 } });
   expect(await notifications()).toBe(1);
+});
+
+// Final fix wave: a mismatch resolved for less than the provider reported, after the case closed.
+it.each(["PARTIAL_CANCEL", "RETURN"] as const)(
+  "reopens a closed %s case when Finance records that a refund paid back less than reported, and closes it again once the balance is refunded",
+  async (source) => {
+    let report = 9000n;
+    class UnderpayingProvider extends FakePaymentAdapter {
+      override async initiateRefund() {
+        return { kind: "ACCEPTED", providerStatus: "ACCEPTED" } as const;
+      }
+
+      override async getRefund(refundId: string): Promise<RefundStatus> {
+        return { kind: "SUCCEEDED", providerStatus: "COMPLETED", currency: "RWF", amountRwf: Number(report), evidence: { ref: refundId, observedAt: now().toISOString() } };
+      }
+    }
+    setAdaptersForTests({ payments: new UnderpayingProvider() });
+    // The order is not cancelled: only 10,000 of its 22,000 is owed back, for one cancelled slice or one return.
+    const { orderId, receiptId } = await order(source === "RETURN" ? "DELIVERED" : "PAID");
+    const finance = await staffIdentity("FINANCE");
+    const owing = await db().refundCase.create({ data: { orderId, receiptId, source, reason } });
+    await db().refundObligation.create({ data: { caseId: owing.id, orderId, receiptId: receiptId!, source, amountRwf: 10000n, dedupeKey: key() } });
+    const pay = async (amountRwf: number, reported: bigint) => {
+      report = reported;
+      const requested = await requestRefund(finance, { orderId, receiptId: receiptId!, amountRwf, reason }, key(), null);
+      await decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason }, key(), null);
+      await drainJobs();
+      await settleAndDrain(10);
+      return db().refund.findUniqueOrThrow({ where: { id: requested.id } });
+    };
+    const caseOf = () => db().refundCase.findUniqueOrThrow({ where: { id: owing.id } });
+    const outstanding = () => transaction((tx) => mandatoryOutstandingRwf(tx, receiptId!));
+    const reopened = () => db().auditEvent.findMany({ where: { entityId: owing.id, action: REFUND_CASE_REOPENED } });
+
+    // 10,000 approved, the provider reports 9,000: verified as 9,000 paid, 1,000 still owed.
+    const first = await pay(10000, 9000n);
+    expect(first).toMatchObject({ caseId: owing.id, state: "SUCCEEDED", verificationFlag: "MISMATCH", providerAmountRwf: 9000n });
+    expect((await caseOf()).state).toBe("OPEN");
+    expect(await outstanding()).toBe(1000n);
+    // A second refund pays the 1,000: everything owed is covered and the case closes, the first refund still flagged.
+    const second = await pay(1000, 1000n);
+    expect(second).toMatchObject({ caseId: owing.id, state: "SUCCEEDED", verificationFlag: null });
+    expect((await caseOf()).state).toBe("CLOSED");
+    expect(await outstanding()).toBe(0n);
+    expect(await reopened()).toHaveLength(0);
+
+    // Finance checks the statement: the first refund paid back only 8,000, less than the provider reported.
+    const token = key();
+    const review = { expectedVersion: first.version, reference: "statement-B", reason, resolution: "MARK_UNDER_REVIEW_COMPLETE" as const, resolvedAmountRwf: 8000 };
+    const result = await resolveRefundMismatch(finance, first.id, review, token, null);
+    expect(result).toMatchObject({ amountRwf: 8000, verificationFlag: null, version: first.version + 1 });
+    // 1,000 of the debt is uncovered again, so its case is open again: nothing mandatory is left in a closed case.
+    expect(await outstanding()).toBeGreaterThan(0n);
+    expect(await outstanding()).toBe(1000n);
+    expect(await caseOf()).toMatchObject({ state: "OPEN", closedAt: null });
+    expect(await db().refundCase.findMany({ where: { receiptId: receiptId! } })).toHaveLength(1);
+    expect(await reopened()).toMatchObject([{ actorType: "SYSTEM", beforeSummary: { state: "CLOSED" }, afterSummary: { state: "OPEN", outstandingRwf: 1000 } }]);
+    // A replay changes nothing more.
+    expect(await resolveRefundMismatch(finance, first.id, review, token, null)).toEqual(result);
+    expect(await reopened()).toHaveLength(1);
+
+    // The follow-up refund settles the balance on the reopened case, which closes again.
+    const third = await pay(1000, 1000n);
+    expect(third).toMatchObject({ caseId: owing.id, state: "SUCCEEDED", verificationFlag: null });
+    expect(await outstanding()).toBe(0n);
+    expect((await caseOf()).state).toBe("CLOSED");
+    expect((await caseOf()).closedAt).not.toBeNull();
+    expect(await db().refundCase.count({ where: { receiptId: receiptId!, state: "OPEN" } })).toBe(0);
+    expect(await reopened()).toHaveLength(1);
+    expect((await receiptBudget(db(), receiptId!)).remainingRwf).toBe(12000n);
+  },
+);
+
+it("leaves a closed case closed when a mismatch resolution uncovers nothing mandatory", async () => {
+  // A discretionary refund's case owes nothing specific: a lower recorded amount reopens nothing.
+  const { finance, refund, input } = await mismatch(21000n, { discretionary: true });
+  await db().refundCase.update({ where: { id: refund.caseId }, data: { state: "CLOSED", closedAt: now() } });
+  await resolveRefundMismatch(finance, refund.id, { ...input, resolution: "MARK_UNDER_REVIEW_COMPLETE", resolvedAmountRwf: 20000 }, key(), null);
+  expect((await db().refundCase.findUniqueOrThrow({ where: { id: refund.caseId } })).state).toBe("CLOSED");
+  expect(await db().auditEvent.count({ where: { action: REFUND_CASE_REOPENED } })).toBe(0);
 });
 
 it("records an explicitly confirmed overpayment within the remaining receipt budget", async () => {

@@ -9048,7 +9048,7 @@
       "post": {
         "operationId": "cancelVendorOrder",
         "summary": "CC-54: the shop cancels its own order before the rider collects it",
-        "description": "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "description": "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned. On an order split over several rider trips, a shop whose own items have not been collected can still cancel after another trip has left. The shop and its member are checked again while the cancel runs: a shop suspended or paused, or a member switched off or in a two-step verification reset, meanwhile is 403 and nothing is changed. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
         "security": [
           {
             "VendorSession": []
@@ -9106,10 +9106,13 @@
       "post": {
         "operationId": "respondToShopperChoice",
         "summary": "CC-54: deliver the rest of a part-cancelled order, or cancel it all",
-        "description": "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). The order's own guest session may answer, and staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. Without a session it is 401, and another shopper's order is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
+        "description": "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). Whoever may open the order privately may answer: the guest session that placed it, or an order session from a private tracking link (no guest session is needed then). Staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. With neither a guest session nor an order session it is 401. Another shopper's order, and an order whose access was cut off by a support reissue of its link, is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
         "security": [
           {
             "GuestSession": []
+          },
+          {
+            "OrderSession": []
           },
           {
             "StaffSession": []
@@ -9909,7 +9912,7 @@
       "post": {
         "operationId": "cancelSuspendedOrderSlice",
         "summary": "CC-54: cancel a suspended shop's part of an order so the rest can be delivered",
-        "description": "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. An out-of-date expectedVersion is 409 VERSION_CONFLICT. Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "description": "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. On a split order whose other trips are all delivered, orderState is DELIVERED. The reason is stored where the shop can read it, so a phone, ID, tax or account number in it is 422. An out-of-date expectedVersion is 409 VERSION_CONFLICT. Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
         "security": [
           {
             "StaffSession": []

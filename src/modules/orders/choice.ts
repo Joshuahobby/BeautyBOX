@@ -6,7 +6,6 @@ import { transaction, type Tx } from "@/server/db";
 import { SYSTEM_ACTOR, audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { enqueueJob, rescheduleJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
-import type { GuestSession } from "@/modules/session/guest-session";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -14,6 +13,7 @@ import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
 import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { orderAccess, viewerKey, type OrderViewer } from "./access";
 import { clockMs, kigaliDayStart } from "./sla";
 import { PARTIAL_CANCEL_NEEDS_CHOICE, cancelRemainingSlices, type CancelledSlice } from "./slice-commands";
 
@@ -122,33 +122,44 @@ export type ShopperChoiceResult = {
 };
 
 /**
- * The shopper's answer to an open choice. The order's own guest session may answer, and staff with
- * orders.cancel may answer for the shopper. DELIVER_REMAINING lets the remaining items be handed to
- * the rider. CANCEL_REST cancels every remaining slice and the order in this transaction; each slice
- * gets its refund obligation, so the whole receipt is owed back. Refused when no choice is open, and
- * when the order is already cancelled or with the rider. A replay with the same key returns the
- * first answer.
+ * The shopper's answer to an open choice. Whoever may see the order privately may answer: the guest
+ * session that placed it, until a support reissue cuts it off, or an order session from a private
+ * tracking link (orderAccess, RF-22). Staff with orders.cancel may answer for the shopper. Anyone
+ * else gets NOT_FOUND, like an order that does not exist. The shopper's access is checked before
+ * any lock and again under the order lock, which a reissue also takes, so an answer racing a
+ * reissue is refused once the reissue has committed.
+ *
+ * DELIVER_REMAINING lets the remaining items be handed to the rider. CANCEL_REST cancels every
+ * remaining slice and the order in this transaction; each slice gets its refund obligation, so the
+ * whole receipt is owed back. Refused when no choice is open, and when the order is already
+ * cancelled or with the rider. A replay with the same key returns the first answer.
  */
 export async function respondToShopperChoice(
-  actor: GuestSession | StaffIdentity,
+  actor: OrderViewer | StaffIdentity,
   input: { orderId: string; expectedVersion: number; choice: "DELIVER_REMAINING" | "CANCEL_REST"; reason?: string },
   idempotencyKey: string,
   requestId: string | null,
 ): Promise<ShopperChoiceResult> {
   const staff = "staffId" in actor ? actor : null;
-  const by: Actor = staff ? { type: "STAFF", id: staff.staffId } : { type: "CUSTOMER", id: (actor as GuestSession).id };
+  const viewer = "staffId" in actor ? null : actor;
   if (staff && !can(staff.role, "orders.cancel")) throw new DomainError("FORBIDDEN", "Your role does not allow this action.");
+  /** The shopper as an audit actor: the guest session when that is what grants access, else no id (never a token). */
+  const shopper = (via: "GUEST" | "ORDER_SESSION"): Actor => ({ type: "CUSTOMER", id: via === "GUEST" ? (viewer?.guestSession?.id ?? null) : null });
   const reason = input.reason?.trim().slice(0, 500) || null;
   // An id that is not a UUID names no order: answered as NOT_FOUND, never as a database cast error.
   if (!UUID.test(input.orderId)) throw notFound();
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
-    // Whose order it is comes first (a plain read): a shopper asking about another order learns
-    // nothing about it, and takes no lock.
-    const ref = await tx.order.findUnique({ where: { id: input.orderId }, select: { guestSessionId: true } });
-    if (!ref || (!staff && ref.guestSessionId !== by.id)) throw notFound();
+    // Whose order it is comes first (plain reads): a shopper asking about another order, or one
+    // whose access was revoked, learns nothing about it and takes no lock. Before the idempotency
+    // key too, so a replay by someone who has since lost access is refused.
+    if (viewer) {
+      if (!(await orderAccess(input.orderId, viewer, tx))) throw notFound();
+    } else if ((await tx.order.count({ where: { id: input.orderId } })) === 0) {
+      throw notFound();
+    }
     const claim = await claimIdempotencyKey(tx, {
-      scope: `${by.type.toLowerCase()}:${by.id}:shopper-choice:${input.orderId}`,
+      scope: `${staff ? `staff:${staff.staffId}` : viewerKey(viewer!)}:shopper-choice:${input.orderId}`,
       key: idempotencyKey,
       requestHash: requestHash("respondToShopperChoice", input),
     });
@@ -160,6 +171,11 @@ export async function respondToShopperChoice(
       return { state, shopperChoiceState, orderCancelled, cancelled };
     }
     const order = await lockOrderAggregate(tx, input.orderId);
+    // Again under the order lock: a support reissue (revokeOrderAccess) writes the order row, so
+    // one that committed while this command waited is seen here and the answer is refused.
+    const access = viewer ? await orderAccess(input.orderId, viewer, tx) : null;
+    if (viewer && !access) throw notFound();
+    const by: Actor = staff ? { type: "STAFF", id: staff.staffId } : shopper(access!.via);
     if (order.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This order changed since you opened it. Reload to see its current state.");
     if (order.shopperChoiceState !== "PENDING") throw notAllowed("This order is not waiting for a choice.");
     if (CLOSED.includes(order.state)) throw notAllowed("This order can no longer be changed.");

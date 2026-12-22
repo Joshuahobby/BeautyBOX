@@ -393,6 +393,21 @@ export async function mandatoryOutstandingRwf(tx: Tx, receiptId: string): Promis
 }
 
 /**
+ * The refund cases on a receipt that hold a mandatory obligation its budget-holding refunds do not
+ * cover in full, each with the amount still uncovered (counted as mandatoryOutstandingRwf counts
+ * it, before platform shortfalls). Empty when every such obligation is covered.
+ */
+export async function uncoveredOwedByCase(tx: Tx, receiptId: string): Promise<Map<string, bigint>> {
+  const byCase = new Map<string, bigint>();
+  for (const o of await obligationsWithAllocations(tx, { receiptId })) {
+    if (!isOwedObligation(o.source)) continue;
+    const uncovered = o.amountRwf - min(o.amountRwf, sum(o.allocations.map(reserved)));
+    if (uncovered > 0n) byCase.set(o.caseId, (byCase.get(o.caseId) ?? 0n) + uncovered);
+  }
+  return byCase;
+}
+
+/**
  * Settles a refund's allocations once its outcome is known.
  * - SUCCEEDED: the verified amount (the provider's when it differs, else the refund's) fills the
  *   allocations in order, each up to its intended amount. Also used for a provider success that

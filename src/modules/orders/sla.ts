@@ -131,11 +131,14 @@ function slaMinutes(settings: Pick<SettingsVersion, "vendorAcceptSlaMinutes">) {
   return { nudgeMinutes: Math.floor(callMinutes / 2), callMinutes, cancelMinutes: callMinutes * 2 };
 }
 
-/** The weekly hours of the shop's dispatch point (active and approved), or null when it has none. */
+/**
+ * The weekly hours of the shop's dispatch point (active and approved), or null when it has none.
+ * With several, the oldest one counts, as for the delivery quote and the pickup stops.
+ */
 async function shopHours(client: Db | Tx, sellerId: string): Promise<unknown> {
   const location = await client.dispatchLocation.findFirst({
     where: { sellerId, isActive: true, approvalState: "APPROVED" },
-    orderBy: { id: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { hours: true },
   });
   return location?.hours ?? null;
@@ -266,9 +269,13 @@ async function paymentUnfinished(orderId: string): Promise<boolean> {
  *   version is read before the slice, so an accept (or any other change) that lands in between
  *   makes the cancel fail with VERSION_CONFLICT; the job retries shortly and then finds the slice
  *   accepted. Exactly one of them wins;
+ * - on a split order whose first trip has left (DISPATCHED), a slice still waiting at its shop for
+ *   a later trip is cancelled like any other; if every other trip is already delivered, the order
+ *   becomes DELIVERED with it (slice-commands.ts);
  * - a cancel refused because the payment is unfinished (ruling R10) is tried again; a cancel
- *   refused for good (goods already with a rider, an order already dispatched or delivered) goes
- *   to Operations at once (NEEDS_REVIEW, VENDOR_SLA_CANCEL_REFUSED), never after hours of retries.
+ *   refused for good (the slice's pickup already collected or its trip gone, an order already
+ *   delivered, a dispatched order with no pickup stop for the slice) goes to Operations at once
+ *   (NEEDS_REVIEW, VENDOR_SLA_CANCEL_REFUSED), never after hours of retries.
  */
 export async function handleVendorOrderSlaCheck(job: ClaimedJob): Promise<JobOutcome> {
   const sliceId = job.entityId;

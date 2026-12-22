@@ -30,7 +30,7 @@ const OWN: ThirdPartySellerSeed = { subtotalRwf: 3_000n, lines: [{ quantity: 3, 
 type Bag = { orderId: string; a: string; b: string };
 let ops: StaffIdentity;
 /** Real two-shop orders, one per command under test: each command changes its own. */
-let bags: Record<"accept" | "split" | "cancel" | "plan" | "brief" | "sync", Bag>;
+let bags: Record<"accept" | "split" | "cancel" | "plan" | "brief" | "sync" | "later", Bag>;
 
 /** Runs several statements in one owner session, so temporary tables last between them. */
 async function ownerScript(statements: [string, unknown[]?][]) {
@@ -141,7 +141,7 @@ beforeAll(async () => {
         FROM seed_orders s JOIN commerce.vendor_orders v ON v.order_id = s.order_id`],
   ]);
   // The orders under test come last, as the orders being worked on are the newest rows of a real table.
-  bags = { accept: await bag(), split: await bag(), cancel: await bag(), plan: await bag(false), brief: await bag(), sync: await bag(true, [OWN, SHOP_A]) };
+  bags = { accept: await bag(), split: await bag(), cancel: await bag(), plan: await bag(false), brief: await bag(), sync: await bag(true, [OWN, SHOP_A]), later: await bag() };
   await ownerScript([
     [`ANALYZE commerce.orders, commerce.checkouts, commerce.delivery_quotes, commerce.delivery_quote_legs, commerce.vendor_orders, commerce.fulfillments, commerce.fulfillment_stops`],
   ]);
@@ -274,17 +274,23 @@ describe("active-stop reads use fulfillment_stops_order_id_id_idx (no sequential
       const captured = await capture(() => transaction((tx) => syncFirstPartySlices(tx, bags.sync.orderId)));
       return only(captured, /FROM "commerce"\."fulfillment_stops"/);
     },
+    // Final fix wave: a slice of a dispatched order is cancellable only while its own stop still waits.
+    "slice-commands.ts awaitsLaterTrip on a dispatched order": async () => {
+      await db().order.update({ where: { id: bags.later.orderId }, data: { state: "DISPATCHED" } });
+      const captured = await capture(() => cancel(bags.later));
+      return only(captured, /^SELECT .*FROM "commerce"\."fulfillment_stops" WHERE \(.*"vendor_order_id" = /);
+    },
   };
   const plans = new Map<string, PlanSummary>();
 
-  it("captures and explains the four queries", async () => {
+  it("captures and explains the five queries", async () => {
     for (const [label, query] of Object.entries(cases)) {
       const captured = await query();
       expect(captured.query).toMatch(/"state" <> CAST\(\$\d+::text AS "commerce"\."FulfillmentStopState"\)/);
       console.info(`[indexes] ${label} SQL: ${captured.query}`);
       plans.set(label, await planOf(label, captured));
     }
-    expect(plans.size).toBe(4);
+    expect(plans.size).toBe(5);
   }, 120_000);
 
   it.each(Object.keys(cases))("%s uses fulfillment_stops_order_id_id_idx with no sequential scan", (label) => {

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Order, OrderState, SettingsVersion, VendorOrder, VendorOrderState } from "@/generated/prisma/client";
 import { transaction, type Tx } from "@/server/db";
 import { audit, type Actor } from "@/modules/audit/audit";
-import { cancelOrder } from "@/modules/fulfillment/commands";
+import { cancelOrder, everyActiveTripDelivered } from "@/modules/fulfillment/commands";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
@@ -15,11 +15,13 @@ import { addObligationWithShortfall } from "@/modules/refunds/obligations";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { lockFulfillmentsAndStops, lockOrderAggregate, lockReceipt, lockRefundCase, setCommandTimeouts } from "@/modules/shared/locks";
+import { lockFulfillmentsAndStops, lockOrderAggregate, lockReceipt, lockRefundCase, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { remainingDeliveryRwf, settingRwf } from "@/modules/shared/money-split";
 import { toRwf } from "@/modules/shared/money";
+import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import type { VendorContext } from "@/modules/vendors/identity";
 import { openShopperChoiceIfNeeded } from "./choice";
 import { startVendorOrderSla } from "./sla";
 import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
@@ -43,6 +45,12 @@ import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 //    goodwill already used (or holds) the headroom (rulings R11, R14).
 // 5. Last slice: the order is cancelled through cancelOrder, which adds the full-cancel residual.
 // 6. Shopper choice (F1, DR-149): opened by openShopperChoiceIfNeeded (choice.ts), once per command.
+// 7. A shop cancelling its own slice: its seller row is locked last (DR-011) and its right to act
+//    is checked again there, so a suspension that lands during the command refuses it.
+//
+// A split order (DR-185) is DISPATCHED from its first trip's handover. A slice whose own pickup is
+// not collected, on a trip that has not left, can still be cancelled then. When that leaves only
+// delivered trips, the order becomes DELIVERED in the same transaction.
 //
 // choice.ts and sla.ts import this module and it imports them. That is safe because each uses the
 // others' exports only inside functions, never while the module is being loaded.
@@ -79,12 +87,15 @@ const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", me
 const versionConflict = () => new DomainError("VERSION_CONFLICT", "This order changed since you opened it. Reload to see its current state.");
 const forbidden = (message: string) => new DomainError("FORBIDDEN", message);
 const ROLE_REFUSAL = "Your role does not allow this action.";
+const NOT_YOUR_SHOP = "You can cancel only your own shop's items.";
+const ACCESS_PAUSED = "Your access to this shop is paused.";
 const PAYMENT_UNFINISHED = "This order's payment is not finished yet. Cancel the whole order, or try again once the payment is confirmed.";
 
 export const VENDOR_ORDER_CANCELLED = "VENDOR_ORDER_CANCELLED";
 export const PARTIAL_CANCEL_NEEDS_CHOICE = "PARTIAL_CANCEL_NEEDS_CHOICE";
 export const STOCK_HOLD_RESOLVED = "ORDER_STOCK_HOLD_RESOLVED";
 export const SUSPENDED_SLICE_CANCELLED = "VENDOR_SUSPENDED_SLICE_CANCELLED";
+export const ORDER_DELIVERED_AFTER_SLICE_CANCEL = "ORDER_DELIVERED_AFTER_SLICE_CANCEL";
 const DELIVERY_OVERRIDDEN = "ORDER_OVERRIDE_DELIVERY_FEE";
 
 function requireReason(reason: string): string {
@@ -110,28 +121,85 @@ function sliceLines(tx: Tx, order: Order, slice: VendorOrder) {
 }
 
 /**
- * Refuses a slice that is not this order's, one the actor may not cancel, and one that is not
- * current, already cancelled, or past pickup. `actor` is null when the caller has already decided
- * who may cancel (the shopper's own choice, or its deadline).
+ * Who asks for a slice to be cancelled: a system job or a staff member (an audit Actor), or a
+ * shop's signed-in member. A shop's member is checked against the credentials it signed in with.
  */
-async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, actor: Actor | null): Promise<VendorOrder> {
-  const slice = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
-  if (!slice || slice.orderId !== order.id) throw notFound();
-  if (actor) await authorizeSliceCancel(tx, actor, slice);
-  if (slice.supersededAt || slice.snapshotRevision !== order.snapshotRevision) throw notAllowed("These items belong to an earlier version of the order.");
-  if (slice.state === "CANCELLED_BEFORE_PICKUP") throw notAllowed("This shop's items are already cancelled.");
-  if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
-  if (order.state === "DISPATCHED" || order.state === "DELIVERED" || !canMoveSlice(slice.state, "CANCELLED_BEFORE_PICKUP")) {
-    throw notAllowed("These items have already been collected. Handle them through the returns process.");
-  }
-  return slice;
+export type SliceCanceller = Actor | VendorContext;
+
+const isVendorContext = (who: SliceCanceller): who is VendorContext => "membershipId" in who;
+const actorOf = (who: SliceCanceller): Actor => (isVendorContext(who) ? { type: "VENDOR", id: who.membershipId } : who);
+
+/**
+ * On an order whose first trip has left (DISPATCHED), whether this slice's own goods are still at
+ * the shop: it has a live pickup stop, none of its stops is collected, and their trip has not left.
+ * A slice with no stop rides the first trip, which has left. The caller holds the order locked,
+ * and trips and stops change only under that lock.
+ */
+async function awaitsLaterTrip(tx: Tx, order: Order, slice: VendorOrder): Promise<boolean> {
+  const stops = await tx.fulfillmentStop.findMany({
+    // Scoped by orderId so PostgreSQL reads fulfillment_stops_order_id_id_idx instead of scanning the table.
+    where: { orderId: order.id, vendorOrderId: slice.id, state: { not: "CANCELLED" } },
+    orderBy: { id: "asc" },
+    select: { state: true, fulfillment: { select: { collectedAt: true } } },
+  });
+  return stops.length > 0 && stops.every((stop) => stop.state !== "COLLECTED" && stop.fulfillment.collectedAt === null);
 }
 
 /**
- * Who may cancel a slice: a SYSTEM job; staff with orders.cancel (an active staff member); a vendor
- * actor only for its own shop's slice (an active membership of the slice's seller).
+ * Refuses a slice that is not this order's, one the caller may not cancel, and one that is not
+ * current, already cancelled, or past pickup. `who` is null when the caller has already decided
+ * who may cancel (the shopper's own choice, or its deadline).
+ *
+ * Past pickup means: the order is DELIVERED; the slice is with a rider or delivered (PICKED_UP,
+ * IN_TRANSIT, DELIVERED); or the order is DISPATCHED and the slice's own goods are not still
+ * waiting at the shop for a later trip (awaitsLaterTrip).
  */
-async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: { sellerId: string }): Promise<void> {
+async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, who: SliceCanceller | null): Promise<VendorOrder> {
+  const slice = await tx.vendorOrder.findUnique({ where: { id: vendorOrderId } });
+  if (!slice || slice.orderId !== order.id) throw notFound();
+  if (who) await authorizeSliceCancel(tx, who, slice);
+  if (slice.supersededAt || slice.snapshotRevision !== order.snapshotRevision) throw notAllowed("These items belong to an earlier version of the order.");
+  if (slice.state === "CANCELLED_BEFORE_PICKUP") throw notAllowed("This shop's items are already cancelled.");
+  if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
+  const pastPickup =
+    order.state === "DELIVERED" ||
+    !canMoveSlice(slice.state, "CANCELLED_BEFORE_PICKUP") ||
+    (order.state === "DISPATCHED" && !(await awaitsLaterTrip(tx, order, slice)));
+  if (pastPickup) throw notAllowed("These items have already been collected. Handle them through the returns process.");
+  return slice;
+}
+
+type ShopStanding = { type: string; status: string; isActive: boolean; isPaused: boolean };
+type MemberStanding = { isActive: boolean; sellerId: string; authUserId: string; credentialEpoch: number; mfaState: string };
+
+const MEMBER_STANDING = { isActive: true, sellerId: true, authUserId: true, credentialEpoch: true, mfaState: true } as const;
+
+/**
+ * Whether a shop's member may act for the shop now: an approved, active marketplace shop that is
+ * not paused, and an active member who is not in a two-step verification reset. A signed-in member
+ * (VendorContext) must also still be on the credentials it signed in with.
+ */
+function shopMayAct(who: SliceCanceller, member: MemberStanding, shop: ShopStanding): boolean {
+  return (
+    shop.type === "THIRD_PARTY" &&
+    shop.status === "APPROVED" &&
+    shop.isActive &&
+    !shop.isPaused &&
+    member.isActive &&
+    member.mfaState !== "RECOVERY_PENDING" &&
+    (!isVendorContext(who) ||
+      (member.sellerId === who.sellerId && member.authUserId === who.authUserId && member.credentialEpoch === who.credentialEpoch))
+  );
+}
+
+/**
+ * Who may cancel a slice: a SYSTEM job; staff with orders.cancel (an active staff member); a shop's
+ * member only for its own shop's slice, while the shop and the member are in good standing
+ * (shopMayAct). Plain reads: cancelVendorOrder checks a shop again under its seller lock
+ * (revalidateShop).
+ */
+async function authorizeSliceCancel(tx: Tx, who: SliceCanceller, slice: { sellerId: string }): Promise<void> {
+  const actor = actorOf(who);
   if (actor.type === "SYSTEM") return;
   if (actor.type === "STAFF" && actor.id) {
     const staff = await tx.staffMember.findUnique({ where: { id: actor.id }, select: { isActive: true, role: true } });
@@ -139,10 +207,30 @@ async function authorizeSliceCancel(tx: Tx, actor: Actor, slice: { sellerId: str
     throw forbidden(ROLE_REFUSAL);
   }
   if (actor.type === "VENDOR" && actor.id) {
-    const member = await tx.sellerMembership.findUnique({ where: { id: actor.id }, select: { isActive: true, sellerId: true } });
-    if (member?.isActive && member.sellerId === slice.sellerId) return;
+    const member = await tx.sellerMembership.findUnique({
+      where: { id: actor.id },
+      select: { ...MEMBER_STANDING, seller: { select: { type: true, status: true, isActive: true, isPaused: true } } },
+    });
+    if (!member || member.sellerId !== slice.sellerId) throw forbidden(NOT_YOUR_SHOP);
+    if (!shopMayAct(who, member, member.seller)) throw forbidden(ACCESS_PAUSED);
+    return;
   }
-  throw forbidden("You can cancel only your own shop's items.");
+  throw forbidden(NOT_YOUR_SHOP);
+}
+
+/**
+ * A shop's right to cancel, checked again where it cannot change under the command. Called after
+ * every other lock of the cancel (DR-011: sellers come after stock, the receipt, refund cases and
+ * operations, so this never waits against a return on another order of the same shop). A staff
+ * suspension, a pause and a two-step reset all write under the seller lock, so whichever commits
+ * first is seen here. A refusal rolls the whole cancel back. Staff and system callers pass through.
+ */
+async function revalidateShop(tx: Tx, who: SliceCanceller, slice: { sellerId: string }): Promise<void> {
+  const actor = actorOf(who);
+  if (actor.type !== "VENDOR" || !actor.id) return;
+  const [shop] = await lockSellers(tx, [slice.sellerId]);
+  const member = await tx.sellerMembership.findUnique({ where: { id: actor.id }, select: MEMBER_STANDING });
+  if (!shop || !member || member.sellerId !== slice.sellerId || !shopMayAct(who, member, shop)) throw forbidden(ACCESS_PAUSED);
 }
 
 /**
@@ -278,6 +366,11 @@ async function recordSliceObligation(tx: Tx, order: Order, slice: VendorOrder, a
  * The refund and last-slice steps of a slice already cancelled by cancelSliceState. Runs after
  * every stock move of the command (DR-011: the receipt and case are locked after lots).
  * needsShopperChoice is the command's single F1 evaluation (openShopperChoiceIfNeeded).
+ *
+ * A slice cancelled on a DISPATCHED order was the last thing a later trip waited for when every
+ * trip that still carries goods is already delivered. Nothing is left to deliver, so the order
+ * becomes DELIVERED here, as CONFIRM_DELIVERY would have made it: its return window opens and the
+ * shopper is told. The delivered slices earned when their own trip was confirmed.
  */
 async function finishSliceCancel(
   tx: Tx,
@@ -289,6 +382,20 @@ async function finishSliceCancel(
     order = await tx.order.findUniqueOrThrow({ where: { id: input.orderId } });
     await cancelOrder(tx, order, input.reason, input.actor);
     await syncFirstPartySlices(tx, order.id);
+  } else if (order.state === "DISPATCHED" && (await everyActiveTripDelivered(tx, order))) {
+    await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
+    await syncFirstPartySlices(tx, order.id);
+    await queueAlerts(tx, order.id, "DELIVERED");
+    await audit(tx, {
+      actor: input.actor,
+      entityType: "order",
+      entityId: order.id,
+      action: ORDER_DELIVERED_AFTER_SLICE_CANCEL,
+      before: { state: order.state, paymentState: order.paymentState },
+      after: { state: "DELIVERED", vendorOrderId: input.slice.id },
+      reason: input.reason,
+      requestId: input.requestId,
+    });
   }
   const needsShopperChoice = input.needsShopperChoice;
   const result: SliceCancelResult = {
@@ -318,19 +425,27 @@ async function cancelledResult(tx: Tx, vendorOrderId: string): Promise<SliceCanc
 }
 
 /**
- * Cancels one shop's slice of an order before pickup. Refused once the slice is picked up (or the
- * order handed to the rider), when it is already cancelled, and while the payment is unfinished.
- * A vendor may cancel only its own shop's slice; staff need orders.cancel. A concurrent hand-over locks the
- * same order row, so exactly one wins and the other gets VERSION_CONFLICT. A replay with the same
- * key returns the first result.
+ * Cancels one shop's slice of an order before pickup. Refused once the slice's goods are with a
+ * rider (its pickup collected, its trip gone, or the whole order delivered), when it is already
+ * cancelled, and while the payment is unfinished. On a split order whose first trip has left, a
+ * slice still waiting at its shop for a later trip can be cancelled; if every other trip is
+ * already delivered, the order becomes DELIVERED.
+ *
+ * A shop may cancel only its own slice, and only while the shop and its member are in good
+ * standing: checked before any lock and again under the seller lock, the last lock taken, so a
+ * suspension, pause, deactivation or credential reset that lands meanwhile refuses the cancel and
+ * nothing is changed. Pass the signed-in member (VendorContext) so its credentials are checked
+ * too. Staff need orders.cancel. A concurrent hand-over locks the same order row, so exactly one
+ * wins and the other gets VERSION_CONFLICT. A replay with the same key returns the first result.
  */
 export async function cancelVendorOrder(
-  actor: Actor,
+  who: SliceCanceller,
   input: { orderId: string; vendorOrderId: string; expectedVersion: number; reason: string },
   idempotencyKey: string,
   requestId: string | null,
 ): Promise<SliceCancelResult> {
   const reason = requireReason(input.reason);
+  const actor = actorOf(who);
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
     // Who may cancel comes first (a plain read of the slice): before the idempotency key, so a
@@ -338,7 +453,7 @@ export async function cancelVendorOrder(
     // version check, so a refusal takes no lock and reveals nothing about the order.
     const target = await tx.vendorOrder.findUnique({ where: { id: input.vendorOrderId }, select: { orderId: true, sellerId: true } });
     if (!target || target.orderId !== input.orderId) throw notFound();
-    await authorizeSliceCancel(tx, actor, target);
+    await authorizeSliceCancel(tx, who, target);
     const claim = await claimIdempotencyKey(tx, {
       scope: `${actor.type.toLowerCase()}:${actor.id ?? "system"}:vendor-order-cancel:${input.vendorOrderId}`,
       key: idempotencyKey,
@@ -347,8 +462,10 @@ export async function cancelVendorOrder(
     if (claim.kind === "REPLAY") return cancelledResult(tx, claim.resourceId);
     const order = await lockOrderAggregate(tx, input.orderId);
     if (order.version !== input.expectedVersion) throw versionConflict();
-    const slice = await cancellableSlice(tx, order, input.vendorOrderId, actor);
+    const slice = await cancellableSlice(tx, order, input.vendorOrderId, who);
     const result = await cancelOneSlice(tx, order, slice, reason, actor, requestId);
+    // Sellers are locked last (DR-011), after the stock, receipt and refund locks above.
+    await revalidateShop(tx, who, slice);
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "vendor_order", resourceId: slice.id, responseStatus: 200 });
     return result;
   });
@@ -410,6 +527,8 @@ export async function cancelRemainingSlices(tx: Tx, locked: Order, reason: strin
  * slice is cancelled exactly as cancelVendorOrder does (stock, pickup stop, delivery share, refund
  * obligation); the rest of the order is not touched and goes on, unless the cancel is large enough
  * to open the shopper's choice (needsShopperChoice), which pauses the handover until it is answered.
+ * On a split order already DISPATCHED, the slice can be cancelled while it still waits at the shop
+ * for a later trip; orderState is DELIVERED when every other trip was already delivered.
  * A replay with the same key returns the first result.
  */
 export async function cancelSuspendedSliceAndDispatch(
@@ -420,6 +539,9 @@ export async function cancelSuspendedSliceAndDispatch(
 ): Promise<SuspendedSliceResult> {
   if (!can(staff.role, "orders.cancel")) throw forbidden(ROLE_REFUSAL);
   const reason = requireReason(input.reason);
+  // The reason is stored on the slice, where the suspended shop can read it: no phone, ID or
+  // account numbers.
+  assertSafeStaffReason(reason);
   // Ids that are not UUIDs name nothing: answered as NOT_FOUND, never as a database cast error.
   if (!UUID.test(input.orderId) || !UUID.test(input.vendorOrderId)) throw notFound();
   const actor: Actor = { type: "STAFF", id: staff.staffId };
