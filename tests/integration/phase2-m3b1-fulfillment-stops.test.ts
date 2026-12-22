@@ -1583,6 +1583,10 @@ describe("M2: a pickup code request is idempotent and never stored", () => {
       value
         .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")
         .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "");
+    for (const record of idempotency) {
+      expect(record.keyHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(record.requestHash).toMatch(/^[0-9a-f]{64}$/);
+    }
     const withoutDigests = idempotency.map(({ keyHash: _keyHash, requestHash: _requestHash, ...rest }) => rest);
     const kept = [...strings(audits), ...strings(withoutDigests), ...strings(logged)];
     for (const secret of [code, codeB, wrongCodeFor(code), wrongCodeFor(codeB)]) {
