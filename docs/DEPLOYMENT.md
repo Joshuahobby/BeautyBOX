@@ -429,6 +429,112 @@ Repeat the pre-apply checks (each still 0), then the read-only plan: 25 applied,
 - **Refund allocations are not settled across a rollback.** M3a settles a refund's allocations (`verified_amount_rwf`, `released_at`) only when it records the refund's outcome. A refund that succeeds, fails or is rejected on M2c leaves its allocations unsettled, and rolling forward to M3a does not settle them later. The obligation then still counts that refund as being paid. Report any such refund; there is no repair command, so fixing it needs an engineering decision. Do not edit the rows by hand.
 - The job types `ORDER_CHOICE_DEADLINE` and `VENDOR_PAYOUT_BATCH` are never enqueued in M3a. `VENDOR_PAYOUT_EXECUTE` is queued only when a payout is approved, and M3a has no payout route, so nothing is queued.
 
+### Phase 2 Milestone 3b-1: the marketplace engine (22 December 2026)
+
+M3b-1 adds one migration (DR-182 to DR-187, contract CC-54): `20261222000000_phase2_m3b1_marketplace_engine`. **It is ready in Git on `t3/phase2-m3b1` (`f088875`) and has not been applied to the hosted `PRODUCTION` database.** `main` and both shop hosts are at `88eaf6e` (read on 22 December 2026). Apply it **before** merging the M3b-1 pull request to `main`, and only after every check below passes. Every marketplace switch stays off: `marketplaceEnabled` is `false` and locked in Staff → Settings, and every shop's `visible_to_shoppers` starts `false`. Nothing here opens the marketplace. That waits for the founder's DR-170 confirmations, the M3b-2 screens and the isolated staging split.
+
+What the migration changes:
+
+- **`CONTRACT` #2.** It drops the unique index `commerce.fulfillments_order_id_key`, so an order can have more than one rider trip. `fulfillments_order_id_sequence_key` on `(order_id, sequence)` stays and serves reads by order. This is the only change that is not additive.
+- **New tables.** `commerce.fulfillment_stops` (one shop pickup on a trip, with the hashed and encrypted Rider Pickup Code) and `commerce.delivery_quote_legs` (one seller's leg of a quote). Each has a tenant trigger (`fulfillment_stops_tenant_guard`, `delivery_quote_legs_tenant_guard`) and `SELECT, INSERT, UPDATE` for the runtime role, with no `DELETE` or `TRUNCATE` (DR-009).
+- **New columns, all nullable or with a constant default.** `sellers.visible_to_shoppers` (default `false`); `settings_versions.max_inter_vendor_spread_km` (12), `max_bag_total_units` (20) and `max_bag_bulky_items` (2); the fee parts on `delivery_quotes` and `orders`; `orders.is_delivery_overridden`, `estimated_delivery_window`, `complaint_payout_hold_active` and the three `shopper_choice_*` columns; five timestamps on `vendor_orders`; `fulfillments.held_at_hub` and `split_reason`.
+- **Two enums:** `FulfillmentStopState` and `ShopperChoiceState`.
+- **No new SLA index.** The engine reuses M2a's `vendor_orders_sla_open_idx`. There must be no `vendor_orders_sla_deadline_active_idx`.
+- It adds no job type. `VENDOR_ORDER_SLA_CHECK` and `ORDER_CHOICE_DEADLINE` exist since M2a and M3a; the M3b-1 build gives them real handlers (DR-186).
+
+The migration runs in one transaction under `hosted:migrate` and does not use `CONCURRENTLY`. Apply it from a checkout of the M3b-1 branch, updated from `main`: the command stops if the database has a migration this checkout lacks, and applies every pending one.
+
+**Before the hosted apply.** Do these in order. Stop at the first one that fails, and report it; do not edit rows by hand.
+
+1. **DR-037 compatibility of the live build. Not run yet; it must pass first.** Read the live build from `X-Beautybox-Revision` on both hosts (`88eaf6e` on 22 December 2026, which is M3a `035f659` plus documents only). In a separate local worktree of that build, copy in the M3b-1 migration, run `LOCAL_PG_PORT=<free port> npm run setup:local -- --reset` and `npm run db:generate` with that build's own schema, then its full integration suite, as for M3a. Expect the live build's tests that assert `fulfillments_order_id_key` still exists to fail (`phase2-m0-schema.test.ts` and `phase2-m0-fulfillment-compat.test.ts` were changed in M3b-1 for exactly this). Explain every failure by name. Any other failure stops the apply. Record the result in TEST-EVIDENCE before going on.
+2. **The Silverback Mall pin.** `BandsRoutingAdapter` now measures each delivery from the stored origin of the dispatch location, not from a point fixed in code (DR-184). The live build measures from Silverback Mall, `-1.968846, 30.102513`. If the stored pin of BeautyBOX's active location differs, delivery fees change on deploy, and the on-page delivery estimate, which still uses the fixed point, would disagree with the quote. Run this read-only query. **`lat` must be `-1.968846` and `lng` must be `30.102513`.**
+
+   ```sql
+   BEGIN READ ONLY;
+   SELECT d.id, d.label, d.lat, d.lng, d.version, d.is_active, d.approval_state
+     FROM commerce.settings_versions s
+     JOIN commerce.dispatch_locations d ON d.id = s.active_location_id
+    ORDER BY s.version DESC LIMIT 1;
+   ROLLBACK;
+   ```
+
+   If it differs, stop. Correcting a dispatch location is a founder decision; it is not part of this runbook.
+3. **No order with two trips, and the indexes as expected.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- orders with more than one fulfillment: must be 0
+   SELECT count(*) FROM (SELECT order_id FROM commerce.fulfillments
+                          GROUP BY order_id HAVING count(*) > 1) t;
+   -- the index CONTRACT #2 drops and the one that stays: must be 2
+   SELECT count(*) FROM pg_indexes
+    WHERE schemaname = 'commerce' AND tablename = 'fulfillments'
+      AND indexname IN ('fulfillments_order_id_key', 'fulfillments_order_id_sequence_key');
+   -- M2a's SLA index, which the engine reuses: must be 1
+   SELECT count(*) FROM pg_indexes
+    WHERE schemaname = 'commerce' AND indexname = 'vendor_orders_sla_open_idx';
+   -- the marketplace is off: must be false
+   SELECT marketplace_enabled FROM commerce.settings_versions ORDER BY version DESC LIMIT 1;
+   ROLLBACK;
+   ```
+
+4. **The read-only plan** from the branch checkout. It must report 25 applied and list **exactly** `20261222000000_phase2_m3b1_marketplace_engine` as pending. Stop on anything else, for example PR #3's `20261101000000`.
+5. **A quiet window.** The migration starts with `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE NOWAIT` on `orders`, `vendor_orders`, `fulfillments`, `delivery_quotes`, `sellers` and `settings_versions`, and `SHARE ROW EXCLUSIVE MODE NOWAIT` on `dispatch_locations`. `NOWAIT` means it does not queue behind a checkout or payment that holds one of those tables: it fails at once with `55P03`, rolls back cleanly and changes nothing. That is by design, so the migration can never form a lock cycle with a payment in flight. **If it fails with `55P03`, nothing is broken: run it again in a quieter moment.** Once it holds the locks, checkout, payments and staff order commands wait until it commits; the tables are small, so that takes moments.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+**After the apply, before merging,** run these read-only checks on the same database:
+
+```sql
+BEGIN READ ONLY;
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'fulfillments_order_id_key';                          -- must be 0 (CONTRACT #2)
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'fulfillments_order_id_sequence_key';                 -- must be 1
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexname IN
+  ('fulfillment_stops_fulfillment_id_sequence_key', 'fulfillment_stops_one_active_per_vendor_order',
+   'fulfillment_stops_order_id_id_idx', 'delivery_quote_legs_quote_id_seller_id_key'); -- must be 4
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'vendor_orders_sla_open_idx';                         -- must be 1 (reused)
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'vendor_orders_sla_deadline_active_idx';              -- must be 0 (no duplicate)
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname IN
+  ('fulfillment_stops_tenant_guard', 'delivery_quote_legs_tenant_guard'); -- must be 2
+SELECT column_default FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'sellers'
+   AND column_name = 'visible_to_shoppers';                              -- must be false
+SELECT count(*) FROM commerce.sellers WHERE visible_to_shoppers;         -- must be 0
+SELECT count(*) FROM commerce.fulfillment_stops;                         -- must be 0
+SELECT count(*) FROM commerce.delivery_quote_legs;                       -- must be 0
+SELECT marketplace_enabled, max_inter_vendor_spread_km, max_bag_total_units, max_bag_bulky_items
+  FROM commerce.settings_versions ORDER BY version DESC LIMIT 1;         -- must be false, 12, 20, 2
+SELECT has_table_privilege('beautybox_runtime', 'commerce.fulfillment_stops', 'DELETE'),
+       has_table_privilege('beautybox_runtime', 'commerce.delivery_quote_legs', 'DELETE'); -- must be false, false
+ROLLBACK;
+```
+
+Then repeat the read-only plan: 26 applied, 0 pending.
+
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Then check that `marketplaceEnabled` is still off in Staff → Settings.
+
+**Rollback.** Leave the schema in place.
+
+- **Everything except the dropped index is additive.** The M3a build ignores the new tables and columns; its inserts omit them and the defaults apply.
+- **The dropped index (`CONTRACT` #2).** A build still works without `fulfillments_order_id_key` when it finds an order's trip by `(order_id, sequence = 1)` or through the `order.fulfillments` list. `tests/integration/phase2-m0-fulfillment-compat.test.ts` shows the M0-and-later code path does. Whether the whole live build `88eaf6e` works on the M3b-1 schema is what step 1 above proves, and that run has not been done yet.
+- **Do not recreate the index by hand.** It can be rebuilt only while no order has two trips. Before a rollback, run the first query of step 3: it must be 0. While the marketplace is off no order has a second trip, because a split needs pickup stops and stops are planned only for an order with a marketplace shop.
+- **The rollback floor does not change:** it is still the M2a build (DR-180).
+- After a rollback, the M3a build's deferred handlers take `VENDOR_ORDER_SLA_CHECK` and `ORDER_CHOICE_DEADLINE` jobs again. None is queued while the marketplace is off.
+
+**Notes for later.**
+
+- **`OVERRIDE_DELIVERY_FEE` and `orders.delivery_quote_id`.** The staff fee override now points the order's existing `delivery_quote_id` at the replacement quote and sets `is_delivery_overridden`. The mark is kept only while that quote is the one being paid; a fresh quote clears it (DR-184). No schema change is involved. The `OrderCommand` schema in the contract still has no `OVERRIDE_DELIVERY_FEE` variant (CC-54, known gap).
+- **`vendor_payouts` has no index for the Finance queue order** `(created_at DESC, id DESC)`. It held 0 rows on the hosted database at the M3a post-apply check on 22 December 2026. Add the index in a later migration when payout history grows.
+- **`vendor_orders_sla_open_idx` has no application reader yet:** each slice's SLA runs from its own job. The index is kept for a future sweep.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

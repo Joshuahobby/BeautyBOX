@@ -1,5 +1,56 @@
 # Test evidence
 
+## Phase 2 Milestone 3b-1: the marketplace engine — 22 December 2026
+
+Source: branch `t3/phase2-m3b1` at `f088875f81e9cbf1f02b986c4a184a5326e33819`, 32 commits ahead of `main` and 0 behind (`main` is `88eaf6e0350390826d99d8db411fa53e1ef61984`, fetched on 22 December 2026). The commit that adds this entry changes seven documentation files and no code. **Nothing here is pushed, merged or deployed, and nothing was read from or written to any hosted database.** The migration `20261222000000_phase2_m3b1_marketplace_engine` is in Git only.
+
+The commit ids below are the ids on the branch on 22 December 2026. Correcting the commit authors before the push (see [PROGRESS](PROGRESS.md)) rewrites the branch, so these ids will change; the documentation follow-up records the new ones.
+
+**Runs made during the build.** The task agents and the controller of the M3b-1 build session made these runs on 22 December 2026, each on the commit in its row, against local test databases on the ports shown. They are recorded here as that session reported them. The author of this entry did not repeat them.
+
+| Commit | Command or check | Result as reported |
+| --- | --- | --- |
+| `a141c05` (Tasks 1 to 7 merged; database port `54372`) | `npm run verify` | Passed: 90 unit test files, 1,265 tests |
+| `a141c05` | The full integration suite | 77 files passed, 2 skipped; 1,210 tests passed, 8 skipped |
+| `bdad3e4` (Task 9 and the active-stop index fix; port `55346`) | `npm run verify` | Passed: 90 files, 1,265 tests |
+| `bdad3e4` | Five integration files: `phase2-m3b1-indexes`, `phase2-m3b1-races`, `phase2-m3b1-sla-choice`, `phase2-m3b1-fulfillment-stops`, `phase2-m3a-returns` | 145 of 145 tests passed |
+| `bdad3e4` | The six race tests, with a connection pool of 3 | 0 deadlocks, `pg_stat_database.deadlocks` unchanged (+0), 0 lock timeouts, 0 statement timeouts, 0 serialization retries, 0 unexpected errors |
+| `bdad3e4` | `EXPLAIN` plans of the four active-stop reads | All four moved from a sequential scan to `fulfillment_stops_order_id_id_idx` (0.026 to 0.112 ms, 3 to 9 buffers hit) |
+| `0dbee3b` (Task 8; port `54373`) | `node scripts/contract/build-contract.mjs` | Contract version 1.2.18 generated |
+| `0dbee3b` | The integration suite in four shards | Shard 1: 317 passed. Shard 2: 239 passed. Shard 3: 385 passed; two guard tests were fixed and re-run, 47 of 47 passed. Shard 4: 284 passed, 8 skipped |
+| `0dbee3b` and `f088875` (Task 8, then the `stopOf` index fix and the UUID guards; ports `54373` and `55346`) | `npm run verify` | Passed: 90 files, 1,265 tests. The report gives one result for these two commits and does not say which it ran on |
+| `f088875` (port `55346`) | Four integration files: `phase2-m3b1-api-idor`, `phase2-m3b1-indexes`, `contract`, `phase2-m2b-google-identity` | 77 of 77 tests passed. The index plans passed 13 of 13; the `stopOf` read in `vendor-views.ts` ran in 0.075 ms with 12 buffers hit |
+
+Tasks 1 to 5 were each reviewed and fixed on their own branches before they were merged (Task 1 `98a291c`; Task 2 `f2c3af1`; Task 3 `5dc698b` and `6ec4685`; Task 4 `d50070d`, `26c27f8` and `c3ece9b`; Task 5 `eb61ca8`, `ceaab2f` and `88d8e82`). All of those commits are ancestors of `a141c05`, so the full run on `a141c05` covers them.
+
+**Checks made for this entry** on 22 December 2026, on Windows with Node 22.23.1, from a checkout of `f088875` with the documentation changes:
+
+| Command or check | Result |
+| --- | --- |
+| `curl -sI https://beautyboxmarket.com/` and `curl -sI https://staging.beautyboxmarket.com/`, at 20:59 UTC | HTTP 200 on both, `X-Beautybox-Revision: 88eaf6e0350390826d99d8db411fa53e1ef61984`. The live shop is on the M3a build; M3b-1 is not deployed |
+| `git fetch origin main`, then `git rev-list --left-right --count origin/main...HEAD` | `main` is `88eaf6e`; the branch is 0 behind and 32 ahead |
+| `git merge-base --is-ancestor` for every commit named in the first table | Each is an ancestor of `f088875` |
+| Reading `docs/api/API-Contract-v1.2.openapi.json` with a script | Version `1.2.18`; 19 new paths with 20 operations; `Error.payoutCode` has 13 values; `fulfillmentId` is on `ASSIGN_RIDER`, `HAND_OVER`, `CONFIRM_DELIVERY` and `RECORD_FAILED_ATTEMPT`; `OrderCommand` has no `OVERRIDE_DELIVERY_FEE` variant |
+| A search of the branch for the index names the runbook checks | `fulfillments_order_id_sequence_key` is the index that stays. No index named `fulfillments_order_id_idx` exists in the branch, so the [runbook](DEPLOYMENT.md#phase-2-milestone-3b-1-the-marketplace-engine-22-december-2026) does not check for one |
+| `npm ci --no-audit --no-fund`, then `npm run db:generate` | Exit 0 for both |
+| `npm run verify` (design tokens, contract check, image hashes, typecheck, lint, unit tests) | Exit 0. Every step passed; the unit tests: 90 files passed, 1,265 tests passed |
+| `git diff --check` | Exit 0, no output: no whitespace errors in the seven changed files |
+
+**Not run, and why:**
+
+- **The full integration suite on the merged head `f088875`.** It ran in full on `a141c05`, and in four shards on the Task 8 branch (`0dbee3b`); Task 9's files ran on `bdad3e4`. After Tasks 8 and 9 were merged, only the four files in the last row of the first table ran. CI on the pull request will be the first full run of the merged head.
+- **Any integration test for this entry.** This entry's commit changes documentation only, and no test database was set up in its checkout.
+- **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`** (the 8 skipped tests). They need live sandbox credentials and skip without them.
+- **The browser tests (Playwright) and a production build (`next build`).** M3b-1 has no screen. Both run in CI when the pull request opens; neither has run on this branch.
+- **The DR-037 compatibility check:** the live build `88eaf6e` run against a database that has the M3b-1 migration. Not run yet. It is required before the migration is applied to the hosted database, because the migration drops a unique index (`CONTRACT` #2).
+- **Every hosted step.** The Silverback Mall pin check, the pre-apply SQL checks, the read-only `hosted:migrate` plan and the apply have not been run. This work did not connect to the hosted `PRODUCTION` database; the M3a entry below records it at 25 applied migrations.
+- **An isolated `STAGING` apply and any dark run.** Isolated staging does not exist yet (DR-175).
+- **Real pawaPay, real SMS and real e-mail.** None was called or sent (AGENTS.md safety rules).
+- **Physical phone checks.** There is nothing new to open on a phone until M3b-2.
+- **Any switch change.** No setting was read or changed on any host, and this work turned nothing on. `marketplaceEnabled` cannot be turned on in Staff → Settings, and every shop's `visibleToShoppers` starts off.
+
+**Known follow-ups, none blocking** (the full list with explanations is in [PROGRESS](PROGRESS.md), under "Known follow-ups from M3b-1"): an index on `vendor_payouts (created_at DESC, id DESC)` when payout history grows; `vendor_orders_sla_open_idx` has no application reader yet; a refund settled with `RECORD_EXTRA_SHORTFALL` stores the paid amount plus the shortfall as its amount; `OVERRIDE_DELIVERY_FEE` is missing from the contract's `OrderCommand`; a narrow timing gap when a choice re-opens while its deadline job is leased; a locked pickup stop raises no Operations alert, and reading the dispatch brief is not recorded; `sellableVerifiedStock` in `src/modules/catalog/admin.ts` repeats the stock rule; and the wording of `VENDOR_ORDER_PAID` and `VENDOR_ORDER_SLA_REMINDER` is a draft until the founder and legal review it.
+
 ## Phase 2 Milestone 3a deployed — 22 December 2026
 
 Source: `main` at `035f659e95e267c4c02b858f899d833fc0564608`, the merge commit of [PR #108](https://github.com/Joshuahobby/BeautyBOX/pull/108), merged with a merge commit on 22 December 2026 after both hosted migrations had been applied. All three checks passed on the PR head `8491876ca9b89d663b684193f5e48ba515e5016b` (`Build, data and browser checks` in GitHub Actions run `50913413493`, job `157163645929`; `Vercel`; and `Vercel Preview Comments`).
