@@ -29,6 +29,7 @@ export type OpsAlert =
   | "REFUNDS_AWAITING_DECISION"
   | "SMS_NOT_DELIVERED"
   | "CANCELLATION_REQUESTS_WAITING"
+  | "VENDOR_EARNINGS_SKIPPED"
   | "UNSLICED_ORDER_REVISIONS";
 
 export async function opsSummary() {
@@ -75,6 +76,7 @@ export async function opsSummary() {
   const cancellationRequests = await client.operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } });
   // Phase 2 M3a: every order revision has its seller slices; anything above 0 needs a person.
   const unslicedOrderRevisions = await countUnslicedRevisions(client);
+  const vendorEarningsSkipped = await client.vendorOrder.count({ where: { earningsSkippedAt: { not: null } } });
   const oldestDueSeconds = oldestDue ? Math.max(0, Math.floor((at.getTime() - oldestDue.dueAt.getTime()) / 1000)) : 0;
 
   const alerts: OpsAlert[] = [];
@@ -92,6 +94,7 @@ export async function opsSummary() {
   if (smsFailed + smsUnknown > 0) alerts.push("SMS_NOT_DELIVERED");
   if (cancellationRequests > 0) alerts.push("CANCELLATION_REQUESTS_WAITING");
   if (unslicedOrderRevisions > 0) alerts.push("UNSLICED_ORDER_REVISIONS");
+  if (vendorEarningsSkipped > 0) alerts.push("VENDOR_EARNINGS_SKIPPED");
 
   return {
     generatedAt: at.toISOString(),
@@ -102,6 +105,7 @@ export async function opsSummary() {
     notifications: { failed: smsFailed, outcomeUnknown: smsUnknown },
     operations: { cancellationRequestsWaiting: cancellationRequests },
     unslicedOrderRevisions,
+    vendorEarningsSkipped,
     alerts,
   };
 }
