@@ -16,6 +16,9 @@ export function countThirdPartySellers(sellers: readonly Seller[]): number {
 }
 
 export function assertVendorCap(sellers: readonly Seller[], maxThirdPartyVendors: number): void {
+  if (!Number.isSafeInteger(maxThirdPartyVendors) || maxThirdPartyVendors < 0) {
+    throw new RangeError("Maximum third-party shop count must be a non-negative whole number");
+  }
   if (countThirdPartySellers(sellers) > maxThirdPartyVendors) {
     throw new DomainError("VALIDATION_ERROR", `Choose up to ${maxThirdPartyVendors} shops in addition to BeautyBOX Official.`);
   }
@@ -32,6 +35,9 @@ export function maxInterVendorSpreadKm(origins: readonly GeoPoint[]): number {
 }
 
 export function assertInterVendorSpread(origins: readonly GeoPoint[], maxSpreadKm: number): void {
+  if (!Number.isFinite(maxSpreadKm) || maxSpreadKm < 0) {
+    throw new RangeError("Maximum inter-vendor spread must be a non-negative finite number");
+  }
   const spread = maxInterVendorSpreadKm(origins);
   // Allow for floating-point noise at the inclusive boundary (12 km can give 12.000000000000009).
   if (!Number.isFinite(spread) || spread - maxSpreadKm > 1e-12) {
@@ -40,6 +46,12 @@ export function assertInterVendorSpread(origins: readonly GeoPoint[], maxSpreadK
 }
 
 export function assertBagParcelCapacity(lines: readonly ParcelLine[], limits: BagLimits): void {
+  if (
+    !Number.isSafeInteger(limits.maxBagTotalUnits) || limits.maxBagTotalUnits < 1 ||
+    !Number.isSafeInteger(limits.maxBagBulkyItems) || limits.maxBagBulkyItems < 0
+  ) {
+    throw new RangeError("Bag parcel limits must be valid non-negative whole numbers (total units at least 1)");
+  }
   let units = 0;
   let bulky = 0;
   for (const { quantity, parcelClass } of lines) {
@@ -62,6 +74,12 @@ export function planMultiOriginDelivery(legs: readonly DeliveryLeg[], extraStopR
   const sellers = new Set<string>();
   let primary: DeliveryLeg | undefined;
   for (const leg of legs) {
+    if (!leg.sellerId) {
+      throw new RangeError("Each delivery leg needs a seller ID");
+    }
+    if (sellers.has(leg.sellerId)) {
+      throw new RangeError(`Duplicate delivery leg for seller ${leg.sellerId}`);
+    }
     if (leg.legBandFeeRwf < 0n || !Number.isFinite(leg.distanceMetres) || leg.distanceMetres < 0) {
       throw new RangeError("Each delivery leg needs a non-negative distance and fee");
     }
