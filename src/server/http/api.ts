@@ -35,6 +35,9 @@ export function jsonResponse(
 }
 
 export function errorResponse(error: DomainError, requestId: string) {
+  // A payout refusal (PayoutRefusal, CC-54) says which rule refused it. Read by shape, so this
+  // boundary does not import the payouts module; every other error is answered exactly as before.
+  const payoutCode = (error as { payoutCode?: unknown }).payoutCode;
   const res = jsonResponse(
     {
       code: error.code,
@@ -44,6 +47,7 @@ export function errorResponse(error: DomainError, requestId: string) {
       ...(error.fieldErrors && error.fieldErrors.length > 0
         ? { fieldErrors: error.fieldErrors }
         : {}),
+      ...(typeof payoutCode === "string" ? { payoutCode } : {}),
     },
     { status: error.httpStatus, requestId },
   );

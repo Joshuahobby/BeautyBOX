@@ -260,3 +260,34 @@ export const vendorAppConfigResult = z.strictObject({
   support: z.strictObject({ whatsapp: z.string().nullable(), phone: z.string().nullable() }),
 });
 export type VendorAppConfig = z.infer<typeof vendorAppConfigResult>;
+
+// ---- The shop's own orders (Phase 2 M3b-1, CC-54) ------------------------------------------------
+//
+// Nothing here names an order or a shop: the order comes from the shop's own slice, looked up on the
+// server, and the shop from the session. Every body is strict (an unknown field is a 422).
+
+/** The states a shop can filter its orders by. An unpaid slice is never shown to the shop. */
+export const VENDOR_ORDER_STATES = [
+  "PAID_PENDING_ACCEPT", "ACCEPTED", "READY_FOR_PICKUP", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "CANCELLED_BEFORE_PICKUP", "ON_HOLD",
+] as const;
+
+/** GET /vendor/orders. */
+export const vendorOrderQuery = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
+  state: z.enum(VENDOR_ORDER_STATES).optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+/** POST /vendor/orders/{vendorOrderId}/accept and /ready. */
+export const vendorOrderStepInput = z.strictObject({ expectedSellerId: z.uuid().optional(), expectedOrderVersion: version });
+
+/** POST /vendor/orders/{vendorOrderId}/pickup-code: the four digits the rider reads out. Never logged. */
+export const vendorPickupCodeInput = z.strictObject({ expectedSellerId: z.uuid().optional(), code: z.string().regex(/^\d{4}$/) });
+
+/** POST /vendor/orders/{vendorOrderId}/cancel. */
+export const vendorOrderCancelInput = z.strictObject({
+  expectedSellerId: z.uuid().optional(),
+  expectedOrderVersion: version,
+  reason: z.string().trim().min(1).max(500),
+});
