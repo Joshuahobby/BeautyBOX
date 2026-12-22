@@ -12,7 +12,7 @@ import { openRefundCase } from "@/modules/refunds/cases";
 import { addResidualOrShortfall } from "@/modules/refunds/obligations";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
-import { lockOrderAggregate, lockReceipt, setCommandTimeouts } from "@/modules/shared/locks";
+import { lockFulfillmentsAndStops, lockOrderAggregate, lockReceipt, setCommandTimeouts } from "@/modules/shared/locks";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
 import { can } from "@/modules/staff/capabilities";
 import { validateRecipient } from "@/modules/checkout/checkout";
@@ -188,6 +188,8 @@ export async function applyOrderCommand(
         break;
       }
       case "HAND_OVER": {
+        // DR-011: trips and their pickup stops are locked before any stock (allocations, lots).
+        await lockFulfillmentsAndStops(tx, order.id);
         const fulfillment = await findPrimaryFulfillment(tx, order.id);
         const rider = command.riderReference.trim();
         if (order.state === "DISPATCHED" && (await awaitingRedelivery(tx, order))) {
@@ -204,10 +206,33 @@ export async function applyOrderCommand(
         if (!fulfillment || fulfillment.state !== "ASSIGNED" || fulfillment.riderReference !== rider) {
           throw notAllowed("Hand over only to the assigned rider.");
         }
+        // DR-185: the rider must hold every shop's goods before the trip leaves. An order without
+        // pickup stops (every Phase 1 order) has nothing to check here. A slice cancelled before
+        // pickup is not dispatched, so its stop does not hold the trip back (see assertDispatchable).
+        const stops = await tx.fulfillmentStop.findMany({
+          where: { orderId: order.id, state: { not: "CANCELLED" }, vendorOrder: { state: { not: "CANCELLED_BEFORE_PICKUP" } } },
+          select: { id: true, fulfillmentId: true, state: true, vendorOrder: { select: { id: true, sellerId: true, sellerType: true, state: true } } },
+        });
+        const onTrip = stops.filter((stop) => stop.fulfillmentId === fulfillment.id);
+        if (onTrip.some((stop) => stop.vendorOrder.sellerType === "THIRD_PARTY" && stop.state !== "COLLECTED")) {
+          throw notAllowed("The rider has not collected every shop's items yet. Confirm each pickup first.");
+        }
+        // Goods split onto another trip (SPLIT_OVERRIDE) are not in this bag: their stock stays committed.
+        const elsewhere = stops.filter((stop) => stop.fulfillmentId !== fulfillment.id).map((stop) => stop.vendorOrder.sellerId);
+        const notInBag = new Set(
+          elsewhere.length === 0
+            ? []
+            : (
+                await tx.orderLine.findMany({
+                  where: { orderId: order.id, snapshotRevision: order.snapshotRevision, variant: { product: { sellerId: { in: elsewhere } } } },
+                  select: { id: true },
+                })
+              ).map((line) => line.id),
+        );
         const collectedAt = occurred(command.occurredAt);
         // Shipment reduces on-hand and committed together (CAT-06).
         for (const allocation of await currentAllocations(tx, order)) {
-          if (allocation.state !== "COMMITTED") continue;
+          if (allocation.state !== "COMMITTED" || notInBag.has(allocation.orderLineId)) continue;
           await applyLotDelta(tx, allocation.lotId, { onHand: -allocation.quantity, reserved: 0, committed: -allocation.quantity }, {
             type: "SHIP",
             reason: `Handed to rider ${rider}`,
@@ -215,6 +240,22 @@ export async function applyOrderCommand(
             orderId: order.id,
           });
           await tx.allocation.update({ where: { id: allocation.id }, data: { state: "SHIPPED" } });
+        }
+        // The shops' collected goods are now on their way; BeautyBOX's own goods are collected with
+        // this handover (their slice follows the order, DR-156).
+        const inTransit = onTrip.filter((stop) => stop.vendorOrder.sellerType === "THIRD_PARTY" && stop.vendorOrder.state === "PICKED_UP");
+        if (inTransit.length > 0) {
+          await tx.vendorOrder.updateMany({
+            where: { id: { in: inTransit.map((stop) => stop.vendorOrder.id) } },
+            data: { state: "IN_TRANSIT", version: { increment: 1 }, updatedAt: at },
+          });
+        }
+        const ownStops = onTrip.filter((stop) => stop.vendorOrder.sellerType === "FIRST_PARTY" && stop.state !== "COLLECTED");
+        if (ownStops.length > 0) {
+          await tx.fulfillmentStop.updateMany({
+            where: { id: { in: ownStops.map((stop) => stop.id) } },
+            data: { state: "COLLECTED", collectedAt, collectedByActorType: "STAFF", collectedByActorId: staff.staffId, version: { increment: 1 }, updatedAt: at },
+          });
         }
         await updatePrimaryFulfillment(tx, order.id, { state: "COLLECTED", collectedAt, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DISPATCHED", version: { increment: 1 } } });
@@ -231,14 +272,18 @@ export async function applyOrderCommand(
         if (await awaitingRedelivery(tx, order)) {
           throw notAllowed("The goods are back at BeautyBOX after a failed attempt. Assign a rider and record a new handover first.");
         }
+        // DR-011: trips and stops before the sellers that the earnings lock.
+        await lockFulfillmentsAndStops(tx, order.id);
         const deliveredAt = occurred(command.occurredAt);
         // The server clock, never occurredAt: the payout hold runs from this moment.
         const confirmedAt = now();
         await tx.deliveryAttempt.create({ data: { orderId: order.id, outcome: "DELIVERED", reason: command.confirmationReference.trim() || null, recordedByStaffId: staff.staffId, occurredAt: deliveredAt } });
-        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: confirmedAt, version: { increment: 1 } });
+        // A delivered trip is no longer held at the hub (DR-174).
+        await updatePrimaryFulfillment(tx, order.id, { state: "DELIVERED", deliveredAt, deliveredConfirmedAt: confirmedAt, heldAtHub: false, version: { increment: 1 } });
         await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
         await syncFirstPartySlices(tx, order.id);
-        // Third-party slices earn their seller net, held from confirmedAt (locks sellers, DR-011).
+        // Third-party slices with the rider (PICKED_UP or IN_TRANSIT) are marked DELIVERED and earn
+        // their seller net once (`earning:{slice}`), held from confirmedAt (locks sellers, DR-011).
         const earnings = await postDeliveryEarnings(tx, order.id, confirmedAt);
         await queueAlerts(tx, order.id, "DELIVERED");
         after = { state: "DELIVERED", ...(earnings ? { sellerEarnings: earnings } : {}) };
@@ -333,7 +378,7 @@ export async function applyOrderCommand(
         }
         await tx.order.update({
           where: { id: order.id },
-          data: { deliveryRwf: nextDeliveryRwf, totalRwf: nextTotalRwf, version: { increment: 1 } },
+          data: { deliveryRwf: nextDeliveryRwf, totalRwf: nextTotalRwf, isDeliveryOverridden: true, version: { increment: 1 } },
         });
         after = { deliveryRwf: command.deliveryRwf, totalRwf: Number(nextTotalRwf) };
         break;
