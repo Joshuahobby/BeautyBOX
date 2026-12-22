@@ -111,6 +111,8 @@ export const pageQuery = z.object({
 const version = safeInt(1);
 const reason = z.string().trim().min(1).max(500);
 const isoTime = z.iso.datetime({ offset: true });
+/** Which rider trip a trip command acts on (M3b-1, CC-54). Left out, it is the order's first trip. */
+const fulfillmentId = z.uuid().optional();
 
 export const orderCommandInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("DELETE_ORDER"), expectedVersion: version, reason }),
@@ -128,6 +130,7 @@ export const orderCommandInput = z.discriminatedUnion("action", [
     expectedVersion: version,
     reason,
     riderReference: z.string().trim().min(1).max(120),
+    fulfillmentId,
   }),
   z.strictObject({
     action: z.literal("HAND_OVER"),
@@ -135,6 +138,7 @@ export const orderCommandInput = z.discriminatedUnion("action", [
     reason,
     riderReference: z.string().trim().min(1).max(120),
     occurredAt: isoTime,
+    fulfillmentId,
   }),
   z.strictObject({
     action: z.literal("CONFIRM_DELIVERY"),
@@ -142,6 +146,7 @@ export const orderCommandInput = z.discriminatedUnion("action", [
     reason,
     occurredAt: isoTime,
     confirmationReference: z.string().max(200),
+    fulfillmentId,
   }),
   z.strictObject({
     action: z.literal("RECORD_FAILED_ATTEMPT"),
@@ -149,6 +154,7 @@ export const orderCommandInput = z.discriminatedUnion("action", [
     reason,
     occurredAt: isoTime,
     custody: z.enum(["RIDER", "BEAUTYBOX", "RECIPIENT"]),
+    fulfillmentId,
   }),
   z.strictObject({
     action: z.literal("CANCEL"),
@@ -454,3 +460,71 @@ export const staffModerationDecisionInput = z
     }
   });
 export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;
+
+// ---- Marketplace engine: payouts, pickups, split trips and holds (Phase 2 M3b-1, CC-54) --------
+//
+// Every body is strict (an unknown field is a 422). A reason staff type is refused when it holds a
+// phone number or a similar identifier; the modules check that again.
+
+const PAYOUT_STATES = ["DRAFT", "PROCESSING", "PAID", "NEEDS_REVIEW", "FAILED", "CANCELLED"] as const;
+
+/** GET /staff/payouts. */
+export const staffPayoutQuery = z.strictObject({
+  state: z.enum(PAYOUT_STATES).optional(),
+  sellerId: z.uuid().optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+export type StaffPayoutQuery = z.infer<typeof staffPayoutQuery>;
+
+/** POST /staff/payouts. Without an amount the whole matured balance is reserved. */
+export const payoutReserveInput = z.strictObject({ sellerId: z.uuid(), amountRwf: safeInt(1).optional() });
+
+/** POST /staff/payouts/{payoutId}/approve. The note is for an administrator approving their own payout. */
+export const payoutApproveInput = z.strictObject({ expectedVersion: version, soloApprovalNote: staffReason.optional() });
+
+/** POST /staff/payouts/{payoutId}/resolve. PAID also needs the transfer reference (PAYOUT_REFERENCE_REQUIRED). */
+export const payoutResolveInput = z.strictObject({
+  expectedVersion: version,
+  outcome: z.enum(["PAID", "FAILED", "NEEDS_REVIEW", "CANCELLED"]),
+  providerReference: z.string().trim().max(120).optional(),
+  note: staffReason,
+});
+
+/** POST /staff/refunds/{refundId}/mismatch. */
+export const refundMismatchInput = z.strictObject({
+  expectedVersion: version,
+  resolution: z.enum(["ACCEPT_PROVIDER_AMOUNT", "RECORD_EXTRA_SHORTFALL", "MARK_UNDER_REVIEW_COMPLETE"]),
+  resolvedAmountRwf: safeInt(0).optional(),
+  reference: z.string().trim().min(1).max(120),
+  reason: staffReason,
+});
+
+/** POST /staff/vendors/{sellerId}/payout-destination/verify. */
+export const payoutDestinationVerifyInput = z.strictObject({
+  expectedVersion: version,
+  expectedDestinationVersion: safeInt(0),
+  reason: staffReason,
+});
+
+/** POST /staff/vendors/{sellerId}/visibility. */
+export const sellerVisibilityInput = z.strictObject({ expectedVersion: version, visible: z.boolean(), reason: staffReason });
+
+/** POST /staff/orders/{orderId}/stops/override: Operations confirms a pickup without the shop's code. */
+export const stopOverrideInput = z.strictObject({ vendorOrderId: z.uuid(), expectedOrderVersion: version, reason });
+
+/** POST /staff/orders/{orderId}/split: these shops' pickups move to a new rider trip. */
+export const splitTripInput = z.strictObject({
+  expectedOrderVersion: version,
+  vendorOrderIds: z.array(z.uuid()).min(1).max(20).refine((ids) => new Set(ids).size === ids.length),
+  reason,
+});
+
+/** POST /staff/orders/{orderId}/held-at-hub. */
+export const heldAtHubInput = z.strictObject({ fulfillmentId: z.uuid(), held: z.boolean(), reason });
+
+/** POST /staff/orders/{orderId}/complaint-hold. */
+export const complaintHoldInput = z.strictObject({ paused: z.boolean(), reason });
+
+/** POST /staff/orders/{orderId}/cancel-suspended-slice. */
+export const cancelSuspendedSliceInput = z.strictObject({ vendorOrderId: z.uuid(), expectedVersion: version, reason });

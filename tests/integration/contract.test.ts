@@ -121,7 +121,34 @@ import * as vendorBundleEnd from "@/app/api/v1/vendor/promotions/bundles/[bundle
 import * as moderationQueue from "@/app/api/v1/staff/moderation/route";
 import * as moderationItem from "@/app/api/v1/staff/moderation/[productId]/route";
 import * as moderationDecision from "@/app/api/v1/staff/moderation/[productId]/decision/route";
-import { approvedVendor, vendorCode, vendorStockProduct } from "./vendor-helpers";
+import * as vendorOrders from "@/app/api/v1/vendor/orders/route";
+import * as vendorOrder from "@/app/api/v1/vendor/orders/[vendorOrderId]/route";
+import * as vendorOrderAccept from "@/app/api/v1/vendor/orders/[vendorOrderId]/accept/route";
+import * as vendorOrderReady from "@/app/api/v1/vendor/orders/[vendorOrderId]/ready/route";
+import * as vendorOrderPickupCode from "@/app/api/v1/vendor/orders/[vendorOrderId]/pickup-code/route";
+import * as vendorOrderCancel from "@/app/api/v1/vendor/orders/[vendorOrderId]/cancel/route";
+import * as shopperChoice from "@/app/api/v1/orders/[orderId]/choice/route";
+import * as staffPayouts from "@/app/api/v1/staff/payouts/route";
+import * as staffPayoutApprove from "@/app/api/v1/staff/payouts/[payoutId]/approve/route";
+import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
+import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
+import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
+import * as vendorVisibility from "@/app/api/v1/staff/vendors/[sellerId]/visibility/route";
+import * as stopOverride from "@/app/api/v1/staff/orders/[orderId]/stops/override/route";
+import * as dispatchBrief from "@/app/api/v1/staff/orders/[orderId]/dispatch-brief/route";
+import * as splitTrip from "@/app/api/v1/staff/orders/[orderId]/split/route";
+import * as heldAtHub from "@/app/api/v1/staff/orders/[orderId]/held-at-hub/route";
+import * as complaintHold from "@/app/api/v1/staff/orders/[orderId]/complaint-hold/route";
+import * as cancelSuspendedSlice from "@/app/api/v1/staff/orders/[orderId]/cancel-suspended-slice/route";
+import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
+import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
+import { postDeliveryEarnings } from "@/modules/ledger/earnings";
+import { now } from "@/modules/shared/clock";
+import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
+import { encryptField } from "@/server/crypto";
+import { transaction } from "@/server/db";
+import { approvedVendor, seedThirdPartyOrder, vendorCode, vendorStockProduct } from "./vendor-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -1985,6 +2012,168 @@ describe("API contract conformance (v1.1)", () => {
     await call(orderReturns.POST, "POST", path, { staff: admin, params: { orderId }, status: 422, body: { ...body, refundRwf: 1 } });
     const unknown = randomUUID();
     await call(orderReturns.GET, "GET", `/staff/orders/${unknown}/returns`, { staff: admin, params: { orderId: unknown }, status: 404 });
+    expectConformance();
+  });
+
+  it("marketplace engine: seller orders, the shopper's choice, payouts and dispatch conform (CC-54)", async () => {
+    // Every CC-54 operation answers here at least once. The two-tenant, role, replay and
+    // zero-leak cases are in phase2-m3b1-api-idor.test.ts, which checks each of its responses
+    // against this contract as well.
+    const ops = await staffHeader("OPERATIONS");
+    const admin = await staffHeader("ADMIN");
+    const finance = await staffHeader("FINANCE");
+    const finance2 = await staffHeader("FINANCE");
+    const twoShops = async () => {
+      const seeded = await seedThirdPartyOrder({
+        sellers: [
+          { subtotalRwf: 4_200n, lines: [{ quantity: 2, unitPriceRwf: 2_100n }], legDeliveryRwf: 1_500n },
+          { subtotalRwf: 6_300n, lines: [{ quantity: 1, unitPriceRwf: 6_300n }], legDeliveryRwf: 2_000n },
+        ],
+        state: "PAID",
+        allocations: "COMMITTED",
+      });
+      // The first rider trip and one pickup per slice, as payment success plans them.
+      const trip = await transaction(async (tx) => {
+        await setCommandTimeouts(tx);
+        await lockOrderAggregate(tx, seeded.orderId);
+        const fulfillment = await ensurePrimaryFulfillment(tx, seeded.orderId);
+        await ensureStopsForOrder(tx, seeded.orderId, fulfillment.id);
+        return fulfillment;
+      });
+      const sessions: string[] = [];
+      for (const sellerId of seeded.sellerIds) sessions.push(`${(await db().sellerMembership.findFirstOrThrow({ where: { sellerId } })).authUserId}:aal2`);
+      return { orderId: seeded.orderId, tripId: trip.id, sellerIds: seeded.sellerIds, a: seeded.vendorOrderIds[0]!, b: seeded.vendorOrderIds[1]!, sessionA: sessions[0]!, sessionB: sessions[1]! };
+    };
+    const version = async (orderId: string) => (await db().order.findUniqueOrThrow({ where: { id: orderId } })).version;
+    const reason = "Contract";
+
+    // A seller's own orders: list, detail, accept, ready.
+    const first = await twoShops();
+    const { orderId, a, b, sessionA, sessionB } = first;
+    const params = { orderId };
+    await call(vendorOrders.GET, "GET", "/vendor/orders?limit=5&state=PAID_PENDING_ACCEPT", { vendor: sessionA });
+    await call(vendorOrders.GET, "GET", "/vendor/orders?state=NOPE", { vendor: sessionA, status: 422 });
+    await call(vendorOrders.GET, "GET", "/vendor/orders", { status: 401 });
+    await call(vendorOrder.GET, "GET", `/vendor/orders/${a}`, { vendor: sessionA, params: { vendorOrderId: a } });
+    await call(vendorOrder.GET, "GET", `/vendor/orders/${a}`, { vendor: sessionB, params: { vendorOrderId: a }, status: 404 });
+    for (const [vendorOrderId, vendor] of [[a, sessionA], [b, sessionB]] as const) {
+      await call(vendorOrderAccept.POST, "POST", `/vendor/orders/${vendorOrderId}/accept`, { vendor, params: { vendorOrderId }, body: { expectedOrderVersion: await version(orderId) } });
+      await call(vendorOrderReady.POST, "POST", `/vendor/orders/${vendorOrderId}/ready`, { vendor, params: { vendorOrderId }, body: { expectedOrderVersion: await version(orderId) } });
+    }
+    await call(vendorOrderAccept.POST, "POST", `/vendor/orders/${a}/accept`, { vendor: sessionA, params: { vendorOrderId: a }, status: 409, body: { expectedOrderVersion: (await version(orderId)) + 1 } });
+    await call(vendorOrderReady.POST, "POST", `/vendor/orders/${a}/ready`, { vendor: sessionA, params: { vendorOrderId: a }, status: 422, body: { expectedOrderVersion: 1, orderId } });
+
+    // Operations: the dispatch brief, a second trip, a hub hold, a pickup override, a complaint hold.
+    await call(dispatchBrief.GET, "GET", `/staff/orders/${orderId}/dispatch-brief`, { staff: ops, params });
+    await call(dispatchBrief.GET, "GET", `/staff/orders/${orderId}/dispatch-brief`, { staff: finance, params, status: 403 });
+    await call(commands.POST, "POST", `/staff/orders/${orderId}/commands`, { staff: ops, params, body: { action: "START_PREPARATION", expectedVersion: await version(orderId), reason } });
+    const split = await call(splitTrip.POST, "POST", `/staff/orders/${orderId}/split`, {
+      staff: ops, params, status: 201, body: { expectedOrderVersion: await version(orderId), vendorOrderIds: [b], reason },
+    });
+    const secondTrip = split.body.fulfillmentId as string;
+    await call(splitTrip.POST, "POST", `/staff/orders/${orderId}/split`, { staff: ops, params, status: 422, body: { expectedOrderVersion: 1, vendorOrderIds: [], reason } });
+    for (const held of [true, false]) {
+      await call(heldAtHub.POST, "POST", `/staff/orders/${orderId}/held-at-hub`, { staff: ops, params, body: { fulfillmentId: secondTrip, held, reason } });
+    }
+    await call(heldAtHub.POST, "POST", `/staff/orders/${orderId}/held-at-hub`, { staff: ops, params, status: 404, body: { fulfillmentId: randomUUID(), held: true, reason } });
+    // The seller confirms the rider's pickup with the code: a wrong one, then the right one.
+    const stopA = await db().fulfillmentStop.findFirstOrThrow({ where: { vendorOrderId: a, state: { not: "CANCELLED" } } });
+    const code = decryptPickupCode(stopA.pickupCodeEncrypted!);
+    const pickupPath = `/vendor/orders/${a}/pickup-code`;
+    await call(vendorOrderPickupCode.POST, "POST", pickupPath, { vendor: sessionA, params: { vendorOrderId: a }, status: 422, body: { code: code === "0000" ? "0001" : "0000" } });
+    await call(vendorOrderPickupCode.POST, "POST", pickupPath, { vendor: sessionA, params: { vendorOrderId: a }, body: { code } });
+    await call(stopOverride.POST, "POST", `/staff/orders/${orderId}/stops/override`, {
+      staff: ops, params, body: { vendorOrderId: b, expectedOrderVersion: await version(orderId), reason },
+    });
+    await call(stopOverride.POST, "POST", `/staff/orders/${orderId}/stops/override`, {
+      staff: ops, params, status: 404, body: { vendorOrderId: randomUUID(), expectedOrderVersion: await version(orderId), reason },
+    });
+    await call(complaintHold.POST, "POST", `/staff/orders/${orderId}/complaint-hold`, { staff: ops, params, body: { paused: true, reason } });
+    await call(complaintHold.POST, "POST", `/staff/orders/${orderId}/complaint-hold`, { staff: finance, params, body: { paused: false, reason } });
+    // A trip command names its trip (the optional fulfillmentId of CC-54).
+    await call(commands.POST, "POST", `/staff/orders/${orderId}/commands`, {
+      staff: ops, params, body: { action: "ASSIGN_RIDER", riderReference: "RIDER-2", fulfillmentId: secondTrip, expectedVersion: await version(orderId), reason },
+    });
+
+    // A seller cancels the larger part of an order: the shopper is asked, and staff answer for them.
+    const second = await twoShops();
+    await call(vendorOrderCancel.POST, "POST", `/vendor/orders/${second.b}/cancel`, {
+      vendor: second.sessionB, params: { vendorOrderId: second.b }, body: { expectedOrderVersion: await version(second.orderId), reason: "Out of stock" },
+    });
+    const choiceBody = async () => ({ expectedVersion: await version(second.orderId), choice: "DELIVER_REMAINING" });
+    const choicePath = `/orders/${second.orderId}/choice`;
+    await call(shopperChoice.POST, "POST", choicePath, { params: { orderId: second.orderId }, status: 401, body: await choiceBody() });
+    await call(shopperChoice.POST, "POST", choicePath, { staff: finance, params: { orderId: second.orderId }, status: 403, body: await choiceBody() });
+    await call(shopperChoice.POST, "POST", choicePath, { staff: ops, params: { orderId: second.orderId }, body: await choiceBody() });
+    await call(shopperChoice.POST, "POST", choicePath, { staff: ops, params: { orderId: second.orderId }, status: 409, body: await choiceBody() });
+
+    // A suspended seller's slice is cancelled so the rest can go.
+    const third = await twoShops();
+    await db().seller.update({ where: { id: third.sellerIds[0]! }, data: { status: "SUSPENDED" } });
+    await db().vendorOrder.update({ where: { id: third.a }, data: { state: "ON_HOLD" } });
+    await call(cancelSuspendedSlice.POST, "POST", `/staff/orders/${third.orderId}/cancel-suspended-slice`, {
+      staff: ops, params: { orderId: third.orderId }, body: { vendorOrderId: third.a, expectedVersion: await version(third.orderId), reason },
+    });
+    await call(cancelSuspendedSlice.POST, "POST", `/staff/orders/${third.orderId}/cancel-suspended-slice`, {
+      staff: ops, params: { orderId: third.orderId }, status: 409, body: { vendorOrderId: third.b, expectedVersion: await version(third.orderId), reason },
+    });
+
+    // Shop visibility (administrators only).
+    const shopC = await approvedVendor();
+    const sellerC = await db().seller.findUniqueOrThrow({ where: { id: shopC.sellerId } });
+    const visibilityBody = { expectedVersion: sellerC.version, visible: true, reason };
+    await call(vendorVisibility.POST, "POST", `/staff/vendors/${shopC.sellerId}/visibility`, { staff: ops, params: { sellerId: shopC.sellerId }, status: 403, body: visibilityBody });
+    await call(vendorVisibility.POST, "POST", `/staff/vendors/${shopC.sellerId}/visibility`, { staff: admin, params: { sellerId: shopC.sellerId }, body: visibilityBody });
+
+    // Finance: a delivered order whose earnings matured, a destination check, then a payout from
+    // reservation to paid. The clock moves here, so this part comes last.
+    const delivered = await seedThirdPartyOrder({ sellers: [{ subtotalRwf: 20_000n, lines: [{ quantity: 1, unitPriceRwf: 20_000n }] }], state: "DISPATCHED", paid: true });
+    await transaction(async (tx) => {
+      await lockOrderAggregate(tx, delivered.orderId);
+      await postDeliveryEarnings(tx, delivered.orderId, now());
+    });
+    advanceSeconds(169 * 3_600);
+    const sellerId = delivered.sellerIds[0]!;
+    await db().seller.update({
+      where: { id: sellerId },
+      data: {
+        payoutMethod: "MTN_MOMO_RWA", payoutDestinationEncrypted: encryptField("0788 123 457"), payoutDestinationMasked: "0788 ••• 457", payoutAccountHolderName: "Test Owner",
+        payoutDestinationVersion: 1, payoutAccountUpdatedAt: new Date(now().getTime() - 72 * 3_600_000), payoutDestinationVerifiedAt: null,
+      },
+    });
+    const payee = await db().seller.findUniqueOrThrow({ where: { id: sellerId } });
+    const sellerParams = { sellerId };
+    await call(staffPayouts.POST, "POST", "/staff/payouts", { staff: finance, status: 409, body: { sellerId } }); // destination not verified: payoutCode
+    await call(payoutDestinationVerify.POST, "POST", `/staff/vendors/${sellerId}/payout-destination/verify`, {
+      staff: finance, params: sellerParams, body: { expectedVersion: payee.version, expectedDestinationVersion: 1, reason },
+    });
+    await call(payoutDestinationVerify.POST, "POST", `/staff/vendors/${sellerId}/payout-destination/verify`, {
+      staff: ops, params: sellerParams, status: 403, body: { expectedVersion: payee.version, expectedDestinationVersion: 1, reason },
+    });
+    const reserved = await call(staffPayouts.POST, "POST", "/staff/payouts", { staff: finance, status: 201, body: { sellerId } });
+    const payoutId = reserved.body.id as string;
+    const outstanding = await call(staffPayouts.POST, "POST", "/staff/payouts", { staff: finance, status: 409, body: { sellerId } });
+    expect(outstanding.body.payoutCode).toBe("PAYOUT_OUTSTANDING");
+    await call(staffPayouts.GET, "GET", `/staff/payouts?state=DRAFT&sellerId=${sellerId}`, { staff: finance });
+    await call(staffPayouts.GET, "GET", "/staff/payouts", { staff: ops, status: 403 });
+    const payoutParams = { payoutId };
+    await call(staffPayoutApprove.POST, "POST", `/staff/payouts/${payoutId}/approve`, { staff: finance, params: payoutParams, status: 409, body: { expectedVersion: 1 } }); // same approver
+    await call(staffPayoutApprove.POST, "POST", `/staff/payouts/${payoutId}/approve`, { staff: finance2, params: payoutParams, body: { expectedVersion: 1 } });
+    await call(staffPayoutResolve.POST, "POST", `/staff/payouts/${payoutId}/resolve`, {
+      staff: finance, params: payoutParams, status: 422, body: { expectedVersion: 2, outcome: "PAID", note: "Sent by MoMo" },
+    }); // no transfer reference
+    await call(staffPayoutResolve.POST, "POST", `/staff/payouts/${payoutId}/resolve`, {
+      staff: finance, params: payoutParams, body: { expectedVersion: 2, outcome: "PAID", providerReference: "MOMO-778899", note: "Sent by MoMo" },
+    });
+    await call(staffPayouts.GET, "GET", "/staff/payouts?state=PAID", { staff: admin });
+
+    // A refund amount mismatch needs a scripted provider (see the IDOR suite for the resolved
+    // refund); here the errors keep the contract's Error shape.
+    const refundId = randomUUID();
+    const mismatchBody = { expectedVersion: 1, resolution: "ACCEPT_PROVIDER_AMOUNT", reference: "statement-A", reason };
+    await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 404, body: mismatchBody });
+    await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: ops, params: { refundId }, status: 403, body: mismatchBody });
+    await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 422, body: { ...mismatchBody, amountRwf: 1 } });
     expectConformance();
   });
 
