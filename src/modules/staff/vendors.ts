@@ -9,6 +9,7 @@ import { isSellerSellable } from "@/modules/inventory/eligibility";
 import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
+import { lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
@@ -349,6 +350,44 @@ async function queuePhotoSync(tx: Tx, sellerId: string, reason: string): Promise
     take: SYNC_NOW_LIMIT,
   });
   return photos.map((photo) => photo.storageKey);
+}
+
+export async function setSellerVisibleToShoppers(
+  staff: StaffIdentity,
+  sellerId: string,
+  input: { expectedVersion: number; visible: boolean; reason: string },
+  idempotencyKey: string,
+  requestId: string | null,
+) {
+  if (!can(staff.role, "vendors.configureCommercial")) throw new DomainError("FORBIDDEN", "Only an administrator can change shop visibility.");
+  if (!isUuid(sellerId)) throw notFound();
+  const reason = input.reason.trim();
+  if (!reason || typeof input.visible !== "boolean") throw new DomainError("VALIDATION_ERROR", "Choose shop visibility and give a reason.");
+  assertSafeStaffReason(reason);
+  const keys = await transaction(async (tx) => {
+    await setCommandTimeouts(tx);
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:seller-visibility:${sellerId}`, key: idempotencyKey,
+      requestHash: requestHash("setSellerVisibleToShoppers", input),
+    });
+    if (claim.kind === "REPLAY") return [];
+    const [seller] = await lockSellers(tx, [sellerId]);
+    if (seller?.type !== "THIRD_PARTY") throw notFound();
+    if (seller.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This shop changed. Reload before continuing.");
+    const updated = await tx.seller.update({
+      where: { id: sellerId }, data: { visibleToShoppers: input.visible, version: { increment: 1 } },
+      select: { visibleToShoppers: true, version: true },
+    });
+    await audit(tx, {
+      actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId, action: "SELLER_VISIBILITY_CHANGED",
+      before: { visibleToShoppers: seller.visibleToShoppers, version: seller.version }, after: updated, reason, requestId,
+    });
+    const syncKeys = seller.visibleToShoppers !== updated.visibleToShoppers ? await queuePhotoSync(tx, sellerId, "SELLER_VISIBILITY_CHANGED") : [];
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+    return syncKeys;
+  });
+  if (keys.length) await syncAfterCommit(keys);
+  return { sellerId, version: input.expectedVersion + 1, visibleToShoppers: input.visible };
 }
 
 /** Right after the commit, like every other public-copy change; the queued batch job finishes whatever this does not. */

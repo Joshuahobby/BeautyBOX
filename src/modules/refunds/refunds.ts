@@ -63,7 +63,7 @@ export type ReceiptView = {
   remainingRefundableRwf: number;
 };
 
-async function refundView(id: string): Promise<RefundView> {
+export async function refundView(id: string): Promise<RefundView> {
   const r = await db().refund.findUniqueOrThrow({ where: { id }, include: { refundCase: true } });
   return {
     id: r.id,
@@ -497,21 +497,21 @@ async function checkRefund(job: ClaimedJob): Promise<JobOutcome> {
   return { kind: "RETRY", afterSeconds: delay, errorCode: status.kind === "PENDING" ? "REFUND_PENDING" : `REFUND_${status.kind}` };
 }
 
-/** Locks a refund's checkout, order, receipt and case, then the refund, in the global lock order (checkout -> order -> ... -> receipt -> refund case -> refund). */
-async function lockRefundAggregate(tx: Tx, refundId: string) {
-  const ref = await tx.refund.findUniqueOrThrow({ where: { id: refundId }, include: { refundCase: true } });
-  const order = await tx.order.findUniqueOrThrow({ where: { id: ref.refundCase.orderId }, select: { checkoutId: true } });
-  await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${order.checkoutId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.refundCase.orderId}::uuid FOR UPDATE`;
+/** DR-011: checkout, order and slices, then receipt, case, obligations and refund. */
+export async function lockRefundAggregate(tx: Tx, refundId: string) {
+  const ref = await tx.refund.findUnique({ where: { id: refundId }, select: { receiptId: true, caseId: true, refundCase: { select: { orderId: true } } } });
+  if (!ref) throw notFound();
+  await lockOrderAggregate(tx, ref.refundCase.orderId);
   await tx.$queryRaw`SELECT id FROM commerce.payment_receipts WHERE id = ${ref.receiptId}::uuid FOR UPDATE`;
   // DR-011: refund_cases between the receipt and the refunds (obligation writers lock the case too).
   await lockRefundCase(tx, ref.caseId);
+  await tx.$queryRaw`SELECT id FROM commerce.refund_obligations WHERE case_id = ${ref.caseId}::uuid ORDER BY id FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.refunds WHERE id = ${refundId}::uuid FOR UPDATE`;
   return { orderId: ref.refundCase.orderId, caseId: ref.caseId, receiptId: ref.receiptId };
 }
 
 /** Money left for this refund: the order's payment state follows, and the customer is told (unless the amount is in doubt). */
-async function applyRefundMoneyLeft(tx: Tx, refundId: string, receiptId: string, orderId: string, announce: boolean) {
+export async function applyRefundMoneyLeft(tx: Tx, refundId: string, receiptId: string, orderId: string, announce: boolean) {
   // The order's payment state follows only the money collected for the order; an
   // overpayment refund leaves it unchanged.
   const receipt = await tx.paymentReceipt.findUniqueOrThrow({ where: { id: receiptId } });

@@ -164,6 +164,8 @@ export async function closeCaseIfDone(tx: Tx, caseId: string): Promise<void> {
   if ((await pendingResidualDeferrals(tx, caseId)).length > 0) return;
   const obligations = await tx.refundObligation.findMany({ where: { caseId } });
   const owed = obligations.filter((o) => isOwedObligation(o.source));
+  // Without owed allocations there is no coverage check to catch an underpayment.
+  if (!owed.length && refundCase.refunds.some((r) => r.verificationFlag === "MISMATCH")) return;
   let done: boolean;
   if (owed.length > 0) {
     // Verified coverage per obligation, from succeeded refunds only. Each allocation counts at most
