@@ -1,7 +1,7 @@
 import "server-only";
-import type { DeliveryState, Order, VendorOrderState } from "@/generated/prisma/client";
+import type { DeliveryState, Order, SettingsVersion, VendorOrderState } from "@/generated/prisma/client";
 import type { Tx } from "@/server/db";
-import { addSeconds, now } from "@/modules/shared/clock";
+import { now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { currentSettings } from "@/modules/settings/settings";
@@ -176,20 +176,24 @@ export function canMoveSlice(from: VendorOrderState, to: VendorOrderState): bool
   return SLICE_MOVES[from].includes(to);
 }
 
-/** DR-175: a shop is alerted 15 minutes after payment, so the first SLA check of a slice is due then. */
-export const VENDOR_ORDER_SLA_ALERT_MINUTES = 15;
-
-/** The one SLA check job of a shop slice (type VENDOR_ORDER_SLA_CHECK, entity = the slice). */
-export const VENDOR_ORDER_SLA_KEY = (vendorOrderId: string) => `vendor-order-sla:${vendorOrderId}`;
+/**
+ * Starts a shop slice's acceptance clock and returns its cancel deadline: startVendorOrderSla in
+ * orders/sla.ts. It is handed in, not imported: sla.ts already imports this module (through
+ * shared/locks.ts and slice-commands.ts), and this module stays free of import cycles.
+ */
+export type StartSliceSla = (tx: Tx, slice: { id: string; sellerId: string }, startedAt: Date, settings: SettingsVersion) => Promise<Date>;
 
 /**
  * Opens the shops' slices of a paid, fully allocated order: every THIRD_PARTY slice of the
- * order's current revision that is still AWAITING_PAYMENT moves to PAID_PENDING_ACCEPT, with
- * slaDeadlineAt = paidAt + settings.vendorAcceptSlaMinutes. Call it with the order and its
- * slices locked (lockVendorOrders). Returns the slices it opened, in id order; a slice that is
- * already open, on hold or cancelled is left alone, so running it again opens nothing.
+ * order's current revision that is still AWAITING_PAYMENT moves to PAID_PENDING_ACCEPT and its
+ * acceptance clock starts at `paidAt` (`startSla`, which is startVendorOrderSla): slaDeadlineAt is
+ * the cancel deadline, twice settings.vendorAcceptSlaMinutes in the shop's open minutes, and the
+ * slice's first SLA check and its seller notice are queued, each once per slice (DR-175).
+ * Call it with the order and its slices locked (lockVendorOrders). Returns the slices it opened,
+ * in id order; a slice that is already open, on hold or cancelled is left alone, so running it
+ * again opens nothing.
  */
-export async function openThirdPartySlices(tx: Tx, orderId: string, paidAt: Date): Promise<{ id: string; sellerId: string }[]> {
+export async function openThirdPartySlices(tx: Tx, orderId: string, paidAt: Date, startSla: StartSliceSla): Promise<{ id: string; sellerId: string }[]> {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { snapshotRevision: true } });
   const slices = await tx.vendorOrder.findMany({
     where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY", state: "AWAITING_PAYMENT" },
@@ -197,11 +201,15 @@ export async function openThirdPartySlices(tx: Tx, orderId: string, paidAt: Date
     select: { id: true, sellerId: true },
   });
   if (slices.length === 0) return [];
-  const { vendorAcceptSlaMinutes } = await currentSettings(tx);
-  await tx.vendorOrder.updateMany({
-    where: { id: { in: slices.map((slice) => slice.id) } },
-    data: { state: "PAID_PENDING_ACCEPT", slaDeadlineAt: addSeconds(paidAt, vendorAcceptSlaMinutes * 60), version: { increment: 1 }, updatedAt: paidAt },
-  });
+  const settings = await currentSettings(tx);
+  for (const slice of slices) {
+    // Each shop has its own opening hours, so each slice has its own deadline.
+    const slaDeadlineAt = await startSla(tx, slice, paidAt, settings);
+    await tx.vendorOrder.update({
+      where: { id: slice.id },
+      data: { state: "PAID_PENDING_ACCEPT", slaDeadlineAt, slaNudgeSentAt: null, slaAlertSentAt: null, version: { increment: 1 }, updatedAt: paidAt },
+    });
+  }
   return slices;
 }
 

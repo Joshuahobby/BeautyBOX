@@ -246,6 +246,17 @@ async function armStage(tx: Tx, sliceId: string, stage: Stage, dueAt: Date): Pro
 }
 
 /**
+ * Whether the order's payment is still unfinished, read as it stands now: the order is awaiting
+ * payment, or one of its attempts is CREATED or PENDING. That is the one reason cancelVendorOrder
+ * refuses a slice for a while only (ruling R10).
+ */
+async function paymentUnfinished(orderId: string): Promise<boolean> {
+  const order = await db().order.findUnique({ where: { id: orderId }, select: { state: true } });
+  if (order?.state === "AWAITING_PAYMENT") return true;
+  return (await db().paymentAttempt.count({ where: { orderId, state: { in: ["CREATED", "PENDING"] } } })) > 0;
+}
+
+/**
  * VENDOR_ORDER_SLA_CHECK: one stage of a shop slice's acceptance SLA (entity = the slice). Every
  * decision is taken from the slice as it stands, so a duplicate, late or early job is safe:
  * - not waiting to be accepted any more (accepted, cancelled, superseded, order cancelled): done;
@@ -254,7 +265,10 @@ async function armStage(tx: Tx, sliceId: string, stage: Stage, dueAt: Date): Pro
  * - at the deadline the slice is cancelled through cancelVendorOrder as the system. The order's
  *   version is read before the slice, so an accept (or any other change) that lands in between
  *   makes the cancel fail with VERSION_CONFLICT; the job retries shortly and then finds the slice
- *   accepted. Exactly one of them wins.
+ *   accepted. Exactly one of them wins;
+ * - a cancel refused because the payment is unfinished (ruling R10) is tried again; a cancel
+ *   refused for good (goods already with a rider, an order already dispatched or delivered) goes
+ *   to Operations at once (NEEDS_REVIEW, VENDOR_SLA_CANCEL_REFUSED), never after hours of retries.
  */
 export async function handleVendorOrderSlaCheck(job: ClaimedJob): Promise<JobOutcome> {
   const sliceId = job.entityId;
@@ -280,9 +294,13 @@ export async function handleVendorOrderSlaCheck(job: ClaimedJob): Promise<JobOut
       return DONE;
     } catch (error) {
       if (error instanceof DomainError && error.code === "VERSION_CONFLICT") return { kind: "RETRY", afterSeconds: 5, errorCode: "VERSION_CONFLICT" };
-      // Refused for now (a payment still being checked, goods already with a rider): looked at again,
-      // and left for Operations once the attempts run out.
-      if (error instanceof DomainError && error.code === "ACTION_NOT_ALLOWED") return { kind: "RETRY", afterSeconds: 300, errorCode: "VENDOR_SLA_CANCEL_REFUSED" };
+      if (error instanceof DomainError && error.code === "ACTION_NOT_ALLOWED") {
+        // Only an unfinished payment clears by itself, so only that is looked at again. Every other
+        // refusal stands until someone acts: Operations sees it now.
+        return (await paymentUnfinished(order.id))
+          ? { kind: "RETRY", afterSeconds: 300, errorCode: "VENDOR_SLA_CANCEL_REFUSED" }
+          : { kind: "NEEDS_REVIEW", errorCode: "VENDOR_SLA_CANCEL_REFUSED" };
+      }
       throw error;
     }
   }

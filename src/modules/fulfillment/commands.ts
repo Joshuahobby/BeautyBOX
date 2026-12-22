@@ -512,6 +512,9 @@ export async function applyOrderCommand(
         // sets the fee for a staff-reviewed destination (beyond the 20 km band)
         // or fixes a quoted fee. The live quote is superseded so a later payment
         // starts from the same fee, and the order snapshot follows it.
+        // A multi-origin quote keeps its legs on the replacement (same shops, same
+        // dispatch points), so the order stays payable through startPayment, and
+        // the staff-set fee becomes one whole fee with no extra-stop part.
         if (order.state !== "AWAITING_PAYMENT") {
           throw notAllowed("Only an order awaiting payment can have its delivery fee overridden.");
         }
@@ -547,6 +550,8 @@ export async function applyOrderCommand(
         const current = checkout.currentQuoteId
           ? await tx.deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } })
           : null;
+        let replacementQuoteId: string | null = null;
+        let multiOrigin = false;
         if (current) {
           const replacement = await tx.deliveryQuote.create({
             data: {
@@ -569,14 +574,44 @@ export async function applyOrderCommand(
               createdAt: now(),
             },
           });
+          // The delivery_quote_legs_tenant_guard trigger checks each copied leg again: its
+          // dispatch point must still belong to its seller. One leg per seller, as on the original.
+          const legs = await tx.deliveryQuoteLeg.findMany({ where: { quoteId: current.id }, orderBy: { sellerId: "asc" } });
+          if (legs.length > 0) {
+            await tx.deliveryQuoteLeg.createMany({
+              data: legs.map((leg) => ({
+                quoteId: replacement.id,
+                sellerId: leg.sellerId,
+                originLocationId: leg.originLocationId,
+                originVersion: leg.originVersion,
+                originLat: leg.originLat,
+                originLng: leg.originLng,
+                distanceMetres: leg.distanceMetres,
+                legBandFeeRwf: leg.legBandFeeRwf,
+                createdAt: replacement.createdAt,
+              })),
+            });
+          }
           await tx.checkout.update({
             where: { id: checkout.id },
             data: { currentQuoteId: replacement.id },
           });
+          replacementQuoteId = replacement.id;
+          multiOrigin = legs.length > 0;
         }
         await tx.order.update({
           where: { id: order.id },
-          data: { deliveryRwf: nextDeliveryRwf, totalRwf: nextTotalRwf, isDeliveryOverridden: true, version: { increment: 1 } },
+          data: {
+            deliveryRwf: nextDeliveryRwf,
+            effectiveDeliveryRwf: nextDeliveryRwf,
+            totalRwf: nextTotalRwf,
+            isDeliveryOverridden: true,
+            // The order points at the quote that carries the staff-set fee. startPayment keeps
+            // the override only while that quote is still the one being paid.
+            ...(replacementQuoteId ? { deliveryQuoteId: replacementQuoteId } : {}),
+            ...(multiOrigin ? { primaryDeliveryRwf: nextDeliveryRwf, extraStopDeliveryRwf: 0n, extraStopRateRwfSnapshot: 0n } : {}),
+            version: { increment: 1 },
+          },
         });
         after = { deliveryRwf: command.deliveryRwf, totalRwf: Number(nextTotalRwf) };
         break;
@@ -600,7 +635,10 @@ export async function applyOrderCommand(
  * Goods a rider already collected from a shop cannot be cancelled away either (DR-185): while any
  * pickup stop is COLLECTED, or a shop slice is PICKED_UP or IN_TRANSIT, the cancellation is
  * refused and the goods go through the returns process. A permitted cancellation cancels every
- * pickup stop and clears its stored rider pickup code, so no brief or code outlives the order.
+ * pickup stop and clears its stored rider pickup code (the encrypted copy and the hash a rider's
+ * code is checked against), so no brief or code outlives the order. Every trip that carries or
+ * ever carried a stop loses its rider, as the first trip does. A shopper's choice still open
+ * (F1, PENDING) is closed without an answer: the cancellation decided it.
  *
  * Locks: trips and stops first (DR-011: before payment attempts, receipts and refund cases). The
  * last-slice path of cancelVendorOrder calls this after its own stock and receipt locks; that is
@@ -621,11 +659,15 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   if (collected > 0 || withRider > 0) {
     throw notAllowed("A rider has already collected items for this order. Handle it through the returns process.");
   }
+  // Every trip that has, or ever had, a pickup stop, cancelled stops included: when the last slice
+  // is cancelled (cancelVendorOrder), its stop is already CANCELLED before this runs, and a second
+  // trip of a split order would otherwise keep its rider. A trip that never had a stop and is not
+  // the first one is left as it is.
   const stopFulfillmentIds = [
     ...new Set(
       (
         await tx.fulfillmentStop.findMany({
-          where: { orderId: order.id, state: { not: "CANCELLED" } },
+          where: { orderId: order.id },
           select: { fulfillmentId: true },
         })
       ).map((stop) => stop.fulfillmentId),
@@ -644,7 +686,7 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
   const stoppedAt = now();
   await tx.fulfillmentStop.updateMany({
     where: { orderId: order.id, state: { not: "CANCELLED" } },
-    data: { state: "CANCELLED", pickupCodeEncrypted: null, version: { increment: 1 }, updatedAt: stoppedAt },
+    data: { state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null, version: { increment: 1 }, updatedAt: stoppedAt },
   });
   // Active reservation of an unresolved attempt: release it (the payment keeps reconciling).
   const attempts = await tx.paymentAttempt.findMany({ where: { orderId: order.id } });
@@ -680,9 +722,20 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
     cases.push({ receiptId: receipt.id, caseId: await openRefundCase(tx, { orderId: order.id, receiptId: receipt.id, source: "CANCELLATION", reason: `Cancelled before dispatch: ${reason}` }) });
   }
   const unresolved = attempts.some((a) => a.state === "CREATED" || a.state === "PENDING");
+  // A choice still open has nothing left to decide. Only PENDING is cleared: an answer already
+  // stored stays, and when the shopper's CANCEL_REST or the deadline is what cancels the order
+  // (orders/choice.ts), that command writes its own outcome and the deadline after this returns.
+  const choiceStillOpen = order.shopperChoiceState === "PENDING";
   await tx.order.update({
     where: { id: order.id },
-    data: { state: "CANCELLED", cancelledAt: now(), cancellationReason: reason, holdReason: null, version: { increment: 1 } },
+    data: {
+      state: "CANCELLED",
+      cancelledAt: now(),
+      cancellationReason: reason,
+      holdReason: null,
+      ...(choiceStillOpen ? { shopperChoiceState: null, shopperChoiceDeadlineAt: null } : {}),
+      version: { increment: 1 },
+    },
   });
   await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.

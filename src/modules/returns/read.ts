@@ -6,8 +6,8 @@ import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { findPrimaryFulfillment } from "@/modules/fulfillment/primary";
-import { canReturn, RETURN_WINDOW_HOURS, returnWindowStart } from "./policy";
+import { canReturn, RETURN_WINDOW_HOURS } from "./policy";
+import { orderReturnWindowStart } from "./returns";
 
 // What the staff "Record a return" dialog needs (Phase 2 M3a Task 10, CC-53 part 2): the units of
 // each line that can still be returned, the returns already recorded, the delivery fee that
@@ -92,8 +92,9 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
     for (const line of record.lines) returnedBy.set(line.orderLineId, (returnedBy.get(line.orderLineId) ?? 0) + line.quantity);
   }
 
-  // The same window start as acceptReturn (ruling R19), from the primary fulfillment (DR-037).
-  const deliveredConfirmedAt = returnWindowStart(await findPrimaryFulfillment(db(), order.id));
+  // The same window start as acceptReturn (ruling R19): the primary fulfillment (DR-037), or, on a
+  // delivered split order whose first trip carried nothing, the first later trip that was delivered.
+  const deliveredConfirmedAt = await orderReturnWindowStart(db(), order);
   const withinWindow = canReturn({ reason: "FAULTY", sealed: true, deliveredConfirmedAt, at: now() }).ok;
   const allowedRole = can(staff.role, "fulfillment.write") && can(staff.role, "refunds.request");
 

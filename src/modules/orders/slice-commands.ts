@@ -73,6 +73,8 @@ type SuspendedSliceResult = CancelledSlice & {
   remainingVendorOrderIds: string[];
 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 const versionConflict = () => new DomainError("VERSION_CONFLICT", "This order changed since you opened it. Reload to see its current state.");
 const forbidden = (message: string) => new DomainError("FORBIDDEN", message);
@@ -416,6 +418,8 @@ export async function cancelSuspendedSliceAndDispatch(
 ): Promise<SuspendedSliceResult> {
   if (!can(staff.role, "orders.cancel")) throw forbidden(ROLE_REFUSAL);
   const reason = requireReason(input.reason);
+  // Ids that are not UUIDs name nothing: answered as NOT_FOUND, never as a database cast error.
+  if (!UUID.test(input.orderId) || !UUID.test(input.vendorOrderId)) throw notFound();
   const actor: Actor = { type: "STAFF", id: staff.staffId };
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
@@ -495,9 +499,10 @@ async function wakeShopSlices(tx: Tx, orderId: string, slices: VendorOrder[], se
  * Several stock points (M3b-1). A surviving marketplace shop's lines are allocated from that shop's
  * own lots: the stock rule (inventory/eligibility.ts, sellableLotCondition) takes a shop's lot only
  * at a dispatch point the shop owns that is active and approved, whatever the order's own origin.
- * That rule does not look at the shop itself, so this command does: a surviving shop that is
- * SUSPENDED or CLOSED is refused before anything changes, and its slice has to be named for
- * cancelling. A paused shop (isPaused) is allowed: a paid order in flight goes on (spec §4.3.A).
+ * That rule does not look at the shop itself, so this command does: every surviving marketplace
+ * shop (whatever state its slice is in, not only a slice about to be woken) that is SUSPENDED,
+ * CLOSED or switched off (isActive false) is refused before anything changes, and its slice has to
+ * be named for cancelling. A paused shop (isPaused) is allowed: a paid order in flight goes on (spec §4.3.A).
  * Whether the shop is still listed or its products still approved is not checked either: the
  * shopper has paid for these items, and only stock decides whether they can still be supplied.
  * When the hold clears, each surviving shop slice still AWAITING_PAYMENT or ON_HOLD is opened for
@@ -539,9 +544,12 @@ export async function resolveStockHold(
     await lockPaymentSide(tx, order);
     const cancelIds = new Set(toCancel.map((s) => s.id));
     const survivors = (await currentSlices(tx, order)).filter((s) => !cancelIds.has(s.id) && s.state !== "CANCELLED_BEFORE_PICKUP");
-    const toWake = survivors.filter((s) => s.sellerType === "THIRD_PARTY" && WAKEABLE.includes(s.state));
-    if (toWake.length > 0) {
-      const gone = await tx.seller.count({ where: { id: { in: toWake.map((s) => s.sellerId) }, status: { in: ["SUSPENDED", "CLOSED"] } } });
+    const shopSurvivors = survivors.filter((s) => s.sellerType === "THIRD_PARTY");
+    const toWake = shopSurvivors.filter((s) => WAKEABLE.includes(s.state));
+    if (shopSurvivors.length > 0) {
+      const gone = await tx.seller.count({
+        where: { id: { in: shopSurvivors.map((s) => s.sellerId) }, OR: [{ status: { in: ["SUSPENDED", "CLOSED"] } }, { isActive: false }] },
+      });
       if (gone > 0) throw notAllowed("A shop on this order is suspended or closed. Cancel its items as part of resolving the hold.");
     }
     const lines = [];

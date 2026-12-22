@@ -1,12 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FakeEmailAdapter } from "@/adapters/email/fake";
+import { setAdaptersForTests } from "@/adapters/registry";
+import { BandsRoutingAdapter } from "@/adapters/routing/bands";
 import { HOURS_PRESETS } from "@/lib/weekly-hours";
-import { getCartView } from "@/modules/cart/cart";
+import { getCartView, removeCartLine } from "@/modules/cart/cart";
 import { createOrReuseCheckout, updateCheckout } from "@/modules/checkout/checkout";
+import { bandForDistanceKm, haversineMetres } from "@/modules/delivery/bands";
 import { estimateDeliveryWindow, requestQuote, setExtraStopFeeAbsorbedForTests } from "@/modules/delivery/quote";
 import { createProduct } from "@/modules/dev/fixtures";
-import { VENDOR_ORDER_SLA_ALERT_MINUTES, VENDOR_ORDER_SLA_KEY, planSlices } from "@/modules/orders/vendor-orders";
-import { VENDOR_ORDER_PAID_EVENT, applyVerifiedSuccess, releaseReservationStillUnresolved } from "@/modules/payments/outcomes";
+import { applyOrderCommand } from "@/modules/fulfillment/commands";
+import { addOpenMinutes, vendorOrderSlaKey } from "@/modules/orders/sla";
+import { cancelSuspendedSliceAndDispatch } from "@/modules/orders/slice-commands";
+import { planSlices } from "@/modules/orders/vendor-orders";
+import { applyVerifiedSuccess, releaseReservationStillUnresolved } from "@/modules/payments/outcomes";
+import { staffPaymentReadiness } from "@/modules/payments/staff-request";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { now } from "@/modules/shared/clock";
 import { db } from "@/server/db";
@@ -14,13 +22,14 @@ import {
   DEST_5KM, DEST_OUTSIDE, DEST_ROUTE_DOWN, PHONES, addToCart, advanceSeconds, drainJobs, expectDomainError, key, newCustomer,
   ownerQuery, pay, resetDatabase, seedShop, settleAndDrain, type Shop,
 } from "./harness";
-import { approvedVendor, vendorStockProduct } from "./vendor-helpers";
+import { approvedVendor, staffIdentity, vendorStockProduct } from "./vendor-helpers";
 
 // Phase 2 M3b-1, Task 6 (DR-184): one bag from several shops. The delivery quote has one leg per
 // seller, each routed from that seller's own dispatch point; startPayment freezes the legs, the fee
 // parts and the delivery window on the order and its slices; a verified payment opens the shops'
-// slices (PAID_PENDING_ACCEPT), plans the rider's pickups and queues the SLA check and the seller
-// notice. With the marketplace off, every Phase 1 path stays as it was.
+// slices (PAID_PENDING_ACCEPT), plans the rider's pickups and starts each shop's acceptance clock
+// (Task 7: the SLA check and the seller notice, counted in the shop's opening hours). With the
+// marketplace off, every Phase 1 path stays as it was.
 // Synthetic data only, the fake routing and payment providers, and the real PostgreSQL test database.
 
 let shop: Shop;
@@ -105,7 +114,28 @@ const orderOf = (attemptId: string) =>
   db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId }, include: { order: true } }).then((attempt) => attempt.order);
 const slicesOf = (orderId: string) => db().vendorOrder.findMany({ where: { orderId }, orderBy: { sliceIndex: "asc" } });
 const slaJobs = () => db().outboxJob.findMany({ where: { type: "VENDOR_ORDER_SLA_CHECK" } });
-const paidNotices = () => db().vendorNotification.findMany({ where: { eventType: VENDOR_ORDER_PAID_EVENT } });
+const paidNotices = () => db().vendorNotification.findMany({ where: { eventType: "VENDOR_ORDER_PAID" } });
+const legsOf = (quoteId: string) => db().deliveryQuoteLeg.findMany({ where: { quoteId }, orderBy: { sellerId: "asc" } });
+const pointOf = (location: { lat: unknown; lng: unknown }): Point => ({ lat: Number(location.lat), lng: Number(location.lng) });
+const EVERY_DAY = HOURS_PRESETS.EVERY_DAY.hours; // 08:00 to 20:00
+const MINUTE = 60_000;
+
+/** Operations sets the delivery fee of an unpaid order (Staff -> Orders). */
+async function overrideDeliveryFee(orderId: string, deliveryRwf: number) {
+  const ops = await staffIdentity("OPERATIONS");
+  const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  await applyOrderCommand(ops, orderId, { action: "OVERRIDE_DELIVERY_FEE", expectedVersion: version, reason: "Fee agreed with the customer", deliveryRwf }, key(), null);
+}
+
+/** What a shop's opened slice leaves behind: nothing of it may exist for an order that was not paid as agreed. */
+const shopTraces = async () => ({
+  fulfillments: await db().fulfillment.count(),
+  stops: await db().fulfillmentStop.count(),
+  slaChecks: (await slaJobs()).length,
+  notices: (await paidNotices()).length,
+  noticeSends: await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } }),
+});
+const NO_TRACES = { fulfillments: 0, stops: 0, slaChecks: 0, notices: 0, noticeSends: 0 };
 
 describe("marketplace off: Phase 1 stays as it was", () => {
   it("planSlices refuses another seller's line unless the caller allows several sellers", () => {
@@ -357,7 +387,8 @@ describe("startPayment with the marketplace open", () => {
     const mixed = await bag([{ variantId: shop.cleanser.id }, { variantId: vendor.variantId }]);
     const quoted = await ready(mixed, { email: null });
     const refused = (await expectDomainError(pay(mixed, quoted), "VALIDATION_ERROR")) as DomainFailure;
-    expect(refused.fieldErrors).toEqual([{ field: "recipientEmail", message: expect.stringMatching(/e-mail/) }]);
+    // The same field name the recipient form validates (validateRecipient), so the form shows it on the e-mail input.
+    expect(refused.fieldErrors).toEqual([{ field: "recipient.email", message: expect.stringMatching(/e-mail/) }]);
     expect(await db().order.count()).toBe(0);
 
     // BeautyBOX's own goods: e-mail stays optional (DR-100), and the bag has its one leg.
@@ -454,13 +485,18 @@ describe("applyVerifiedSuccess for a bag with shops", () => {
     await openMarketplace();
     const a = await pilotShop();
     const b = await pilotShop();
+    // Mid-morning: both shops are open (08:00 to 20:00), so open minutes and clock minutes agree.
+    moveClockToKigali("10:00");
     const session = await bag([{ variantId: shop.cleanser.id }, { variantId: a.variantId, quantity: 2 }, { variantId: b.variantId }]);
     const quoted = await ready(session);
     const { attemptId } = await pay(session, quoted, { phone: PHONES.success });
     return { a, b, quoted, attemptId };
   }
 
-  it("accepts BeautyBOX's slice, opens the shops' slices with an SLA deadline, plans the pickups and queues the check and the notice once", async () => {
+  it("accepts BeautyBOX's slice, opens the shops' slices with the 60-open-minute deadline, plans the pickups and queues the check and the notice once", async () => {
+    // The fake e-mail provider (the test default sends nothing at all): accepted messages are kept in `sent`.
+    const email = new FakeEmailAdapter({ persist: false });
+    setAdaptersForTests({ email });
     const { a, b, quoted, attemptId } = await paidBag();
     await drainJobs();
     await settleAndDrain();
@@ -475,9 +511,11 @@ describe("applyVerifiedSuccess for a bag with shops", () => {
     expect(own.acceptedAt).not.toBeNull();
     expect(theirs.map((s) => s.sellerId).sort()).toEqual([a.sellerId, b.sellerId].sort());
     for (const slice of theirs) {
-      expect(slice).toMatchObject({ state: "PAID_PENDING_ACCEPT", acceptedAt: null });
-      // settings.vendorAcceptSlaMinutes = 30.
-      expect(slice.slaDeadlineAt?.getTime()).toBe(paidAt.getTime() + 30 * 60_000);
+      expect(slice).toMatchObject({ state: "PAID_PENDING_ACCEPT", acceptedAt: null, slaNudgeSentAt: null, slaAlertSentAt: null });
+      // The cancel deadline, stored at once: 60 minutes of the shop's opening hours after payment
+      // (DR-175; settings.vendorAcceptSlaMinutes = 30 is the call alert, the cancel is twice that).
+      expect(slice.slaDeadlineAt).toEqual(addOpenMinutes(paidAt, 60, EVERY_DAY));
+      expect(slice.slaDeadlineAt?.getTime()).toBe(paidAt.getTime() + 60 * MINUTE);
     }
 
     // One rider trip with a stop per slice; only the shops' stops carry a pickup code.
@@ -492,22 +530,30 @@ describe("applyVerifiedSuccess for a bag with shops", () => {
       expect(stop.pickupCodeEncrypted !== null, stop.vendorOrderId).toBe(coded);
     }
 
-    // One SLA check per shop slice, first due at the 15-minute alert.
-    expect(VENDOR_ORDER_SLA_ALERT_MINUTES).toBe(15);
+    // Exactly one SLA check per shop slice (startVendorOrderSla queues it; payment queues no second
+    // one), first due at the nudge, 15 open minutes after payment, and carrying when the clock started.
     const checks = await slaJobs();
-    expect(checks.map((j) => j.uniqueIntentKey).sort()).toEqual(theirs.map((s) => VENDOR_ORDER_SLA_KEY(s.id)).sort());
+    expect(checks.map((j) => j.uniqueIntentKey).sort()).toEqual(theirs.map((s) => vendorOrderSlaKey(s.id)).sort());
     for (const check of checks) {
       expect(theirs.some((s) => s.id === check.entityId)).toBe(true);
-      expect(check.dueAt.getTime()).toBe(paidAt.getTime() + 15 * 60_000);
+      expect(check.dueAt).toEqual(addOpenMinutes(paidAt, 15, EVERY_DAY));
+      expect(check.dueAt.getTime()).toBe(paidAt.getTime() + 15 * MINUTE);
+      expect(check.payload).toEqual({ startedAt: paidAt.toISOString() });
       expect(check.completedAt).toBeNull();
     }
-    // One seller notice per shop slice, to the shop owner's address, each with one queued send.
+    // One seller notice per shop slice, to the shop owner's address, each with one send. The send
+    // has a real template (VENDOR_ORDER_PAID), so the fake e-mail provider accepts it: SENT, never
+    // FAILED with MESSAGE_UNAVAILABLE.
     const notices = await paidNotices();
     expect(notices.map((n) => n.dedupeKey).sort()).toEqual(theirs.map((s) => `vendor-order-paid:${s.id}`).sort());
     for (const notice of notices) {
       const member = await db().sellerMembership.findFirstOrThrow({ where: { sellerId: notice.sellerId } });
       expect(notice.recipientEmail).toBe(member.email);
-      expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND", entityId: notice.id } })).toBe(1);
+      expect(notice).toMatchObject({ state: "SENT", failedReason: null });
+      expect(notice.sentAt).not.toBeNull();
+      const sends = await db().outboxJob.findMany({ where: { type: "VENDOR_NOTIFICATION_SEND", entityId: notice.id } });
+      expect(sends).toMatchObject([{ state: "SUCCEEDED", lastErrorCode: null }]);
+      expect(email.sent.filter((m) => m.to === member.email)).toMatchObject([{ messageIntentId: notice.id, subject: "BeautyBOX - New paid order" }]);
     }
 
     // A repeated webhook changes nothing.
@@ -559,5 +605,426 @@ describe("applyVerifiedSuccess for a bag with shops", () => {
     expect(await paidNotices()).toEqual([]);
     expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } })).toBe(0);
     expect(await db().refundCase.count({ where: { orderId: order.id, source: "STOCK_HOLD" } })).toBe(1);
+  });
+
+  it("counts the acceptance clock in the shop's opening hours: paid ten minutes before closing, the deadline and the first check fall the next morning", async () => {
+    await openMarketplace();
+    const vendor = await pilotShop(); // open every day 08:00 to 20:00
+    moveClockToKigali("19:50");
+    const session = await bag([{ variantId: vendor.variantId }]);
+    const { attemptId } = await pay(session, await ready(session));
+    await drainJobs();
+    await settleAndDrain();
+
+    const order = await orderOf(attemptId);
+    const paidAt = order.paidAt!;
+    const [slice] = await slicesOf(order.id);
+    // Under ten open minutes are left today; the rest of the clock runs from 08:00 tomorrow, twelve closed hours later.
+    const closedOvernight = 12 * 60 * MINUTE;
+    expect(slice).toMatchObject({ state: "PAID_PENDING_ACCEPT" });
+    expect(slice!.slaDeadlineAt).toEqual(addOpenMinutes(paidAt, 60, EVERY_DAY));
+    expect(slice!.slaDeadlineAt!.getTime()).toBe(paidAt.getTime() + 60 * MINUTE + closedOvernight);
+    const checks = await slaJobs();
+    expect(checks.map((j) => j.uniqueIntentKey)).toEqual([vendorOrderSlaKey(slice!.id)]);
+    expect(checks[0]!.dueAt.getTime()).toBe(paidAt.getTime() + 15 * MINUTE + closedOvernight);
+  });
+
+  it("sends the notice to the shop's contact e-mail when it has no active owner, and skips a shop with no address without holding up its slice", async () => {
+    await openMarketplace();
+    const withContact = await pilotShop();
+    const noAddress = await pilotShop();
+    await db().sellerMembership.updateMany({ where: { sellerId: { in: [withContact.sellerId, noAddress.sellerId] } }, data: { isActive: false } });
+    await db().seller.update({ where: { id: withContact.sellerId }, data: { contactEmail: "shop-contact@example.test" } });
+    await db().seller.update({ where: { id: noAddress.sellerId }, data: { contactEmail: null } });
+    const email = new FakeEmailAdapter({ persist: false });
+    setAdaptersForTests({ email });
+    moveClockToKigali("10:00");
+    const session = await bag([{ variantId: withContact.variantId }, { variantId: noAddress.variantId }]);
+    const { attemptId } = await pay(session, await ready(session));
+    await drainJobs();
+    await settleAndDrain();
+
+    const order = await orderOf(attemptId);
+    expect(order.state).toBe("PAID");
+    // Both slices are open with their deadline, pickup stop and SLA check, whether or not a notice could be sent.
+    const slices = await slicesOf(order.id);
+    expect(slices.map((s) => s.state)).toEqual(["PAID_PENDING_ACCEPT", "PAID_PENDING_ACCEPT"]);
+    expect(slices.every((s) => s.slaDeadlineAt !== null)).toBe(true);
+    expect(await db().fulfillmentStop.count({ where: { orderId: order.id, state: "PENDING_PACK" } })).toBe(2);
+    expect((await slaJobs()).map((j) => j.entityId).sort()).toEqual(slices.map((s) => s.id).sort());
+    // One notice only: to the contact address. The shop without any address has no notice and no send job.
+    const notices = await paidNotices();
+    expect(notices).toMatchObject([{ sellerId: withContact.sellerId, recipientEmail: "shop-contact@example.test", state: "SENT", failedReason: null }]);
+    expect(await db().vendorNotification.count({ where: { sellerId: noAddress.sellerId } })).toBe(0);
+    expect(await db().outboxJob.count({ where: { type: "VENDOR_NOTIFICATION_SEND" } })).toBe(1);
+    expect(email.sent.filter((m) => m.subject === "BeautyBOX - New paid order").map((m) => m.to)).toEqual(["shop-contact@example.test"]);
+  });
+
+  it("opens the slice of a shop suspended while the payment was in flight; Operations cancels it and the rest goes on", async () => {
+    const { a, b, attemptId } = await paidBag();
+    // The payment is with the provider when the shop is suspended.
+    await db().seller.update({ where: { id: a.sellerId }, data: { status: "SUSPENDED" } });
+    await drainJobs();
+    await settleAndDrain();
+
+    const order = await orderOf(attemptId);
+    expect(order.state).toBe("PAID");
+    const slices = await slicesOf(order.id);
+    const sliceA = slices.find((s) => s.sellerId === a.sellerId)!;
+    const sliceB = slices.find((s) => s.sellerId === b.sellerId)!;
+    // The money was collected, so the slice is opened like any other: it must not be left unpaid and unseen.
+    expect(sliceA).toMatchObject({ state: "PAID_PENDING_ACCEPT", supersededAt: null });
+    expect(sliceA.slaDeadlineAt).not.toBeNull();
+
+    const ops = await staffIdentity("OPERATIONS");
+    const result = await cancelSuspendedSliceAndDispatch(
+      ops, { orderId: order.id, vendorOrderId: sliceA.id, expectedVersion: order.version, reason: "Shop suspended during payment" }, key(), null,
+    );
+    // Shop A: 2 x RWF 1,000 owed back. One normal delivery fee still covers the rest, so nothing drops.
+    expect(result).toMatchObject({
+      vendorOrderId: sliceA.id, state: "CANCELLED_BEFORE_PICKUP", obligationRwf: 2_000, orderCancelled: false, needsShopperChoice: false, orderState: "PAID",
+    });
+    expect(result.remainingVendorOrderIds.sort()).toEqual(slices.filter((s) => s.id !== sliceA.id).map((s) => s.id).sort());
+    expect((await slicesOf(order.id)).find((s) => s.id === sliceA.id)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: "Shop suspended during payment" });
+    expect(await db().fulfillmentStop.findFirstOrThrow({ where: { vendorOrderId: sliceA.id } })).toMatchObject({ state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null });
+    expect(await db().refundObligation.findMany({ where: { orderId: order.id } })).toMatchObject([{ source: "PARTIAL_CANCEL", vendorOrderId: sliceA.id, amountRwf: 2_000n }]);
+    const lots = await db().inventoryLot.findMany({ where: { variantId: a.variantId } });
+    expect(lots.map((l) => [l.reservedQty, l.committedQty])).toEqual([[0, 0]]);
+    // The other shop is untouched and still has its pickup.
+    expect((await slicesOf(order.id)).find((s) => s.id === sliceB.id)!.state).toBe("PAID_PENDING_ACCEPT");
+    expect(await db().fulfillmentStop.findFirstOrThrow({ where: { vendorOrderId: sliceB.id } })).toMatchObject({ state: "PENDING_PACK" });
+    expect((await orderOf(attemptId)).state).toBe("PAID");
+  });
+});
+
+describe("a payment that is not applied leaves the shops' slices unopened", () => {
+  /** BeautyBOX's goods plus one shop's, quoted and ready to pay. */
+  async function mixedBag() {
+    await openMarketplace();
+    const vendor = await pilotShop();
+    moveClockToKigali("10:00");
+    const session = await bag([{ variantId: shop.cleanser.id }, { variantId: vendor.variantId }]);
+    return { vendor, session };
+  }
+  const shopSlices = async (orderId: string) => (await slicesOf(orderId)).filter((s) => s.sellerType === "THIRD_PARTY");
+
+  it("MISMATCH: an amount other than the agreed total", async () => {
+    const { session } = await mixedBag();
+    const quoted = await ready(session);
+    const { attemptId } = await pay(session, quoted, { phone: PHONES.neverSettles });
+    expect(await applyVerifiedSuccess(attemptId, verified(quoted.total - 500))).toBe("MISMATCH");
+
+    const order = await orderOf(attemptId);
+    expect(order).toMatchObject({ state: "ON_HOLD", holdReason: "PAYMENT_REVIEW", paymentState: "EXCEPTION" });
+    expect((await shopSlices(order.id)).map((s) => [s.state, s.slaDeadlineAt, s.supersededAt])).toEqual([["AWAITING_PAYMENT", null, null]]);
+    expect(await shopTraces()).toEqual(NO_TRACES);
+  });
+
+  it("AFTER_CANCELLATION: the order was cancelled before the payment was verified", async () => {
+    const { session } = await mixedBag();
+    const quoted = await ready(session);
+    const { attemptId } = await pay(session, quoted, { phone: PHONES.neverSettles });
+    const unpaid = await orderOf(attemptId);
+    const ops = await staffIdentity("OPERATIONS");
+    await applyOrderCommand(ops, unpaid.id, { action: "CANCEL", expectedVersion: unpaid.version, reason: "The customer changed their mind" }, key(), null);
+    const before = (await shopSlices(unpaid.id)).map((s) => [s.state, s.slaDeadlineAt, s.version]);
+
+    expect(await applyVerifiedSuccess(attemptId, verified(quoted.total))).toBe("AFTER_CANCELLATION");
+    const order = await orderOf(attemptId);
+    expect(order).toMatchObject({ state: "CANCELLED", paymentState: "PAID" });
+    // The payment changes nothing on the shop's slice: it is never opened for the seller.
+    const after = await shopSlices(order.id);
+    expect(after.map((s) => [s.state, s.slaDeadlineAt, s.version])).toEqual(before);
+    expect(after.map((s) => s.state)).not.toContain("PAID_PENDING_ACCEPT");
+    expect(after.every((s) => s.slaDeadlineAt === null)).toBe(true);
+    expect(await shopTraces()).toEqual(NO_TRACES);
+    expect(await db().refundCase.count({ where: { orderId: order.id, source: "CANCELLATION" } })).toBe(1);
+  });
+
+  it("REVIEW: a superseded payment intent was collected", async () => {
+    const { session } = await mixedBag();
+    const first = await pay(session, await ready(session), { phone: PHONES.fail });
+    await drainJobs();
+    await settleAndDrain();
+    // The shopper tries again: a new revision of the order, still unpaid.
+    const again = await ready(session);
+    const second = await pay(session, again, { phone: PHONES.neverSettles });
+    const order = await orderOf(second.attemptId);
+    expect(order).toMatchObject({ state: "AWAITING_PAYMENT", snapshotRevision: 2 });
+
+    expect(await applyVerifiedSuccess(first.attemptId, verified(again.total))).toBe("REVIEW");
+    // Neither the superseded revision's slice nor the current one is opened.
+    const theirs = await shopSlices(order.id);
+    expect(theirs.map((s) => [s.snapshotRevision, s.state, s.slaDeadlineAt, s.supersededAt !== null])).toEqual([
+      [1, "AWAITING_PAYMENT", null, true],
+      [2, "AWAITING_PAYMENT", null, false],
+    ]);
+    expect((await orderOf(second.attemptId)).state).toBe("AWAITING_PAYMENT");
+    expect(await shopTraces()).toEqual(NO_TRACES);
+    expect(await db().refundCase.count({ where: { orderId: order.id, source: "PAYMENT_REVIEW" } })).toBe(1);
+  });
+
+  it("OVERPAYMENT: a second collection for an order already paid opens nothing more", async () => {
+    const { session } = await mixedBag();
+    const first = await pay(session, await ready(session), { phone: PHONES.fail });
+    await drainJobs();
+    await settleAndDrain();
+    const again = await ready(session);
+    const second = await pay(session, again);
+    await drainJobs();
+    await settleAndDrain();
+    const order = await orderOf(second.attemptId);
+    expect(order.state).toBe("PAID");
+    // The applied payment opened the current slice once: one trip, two stops (BeautyBOX's and the shop's), one check, one notice.
+    const opened = await shopTraces();
+    expect(opened).toEqual({ fulfillments: 1, stops: 2, slaChecks: 1, notices: 1, noticeSends: 1 });
+    const before = (await slicesOf(order.id)).map((s) => [s.id, s.state, s.version, s.slaDeadlineAt]);
+
+    expect(await applyVerifiedSuccess(first.attemptId, verified(again.total))).toBe("OVERPAYMENT");
+    expect((await slicesOf(order.id)).map((s) => [s.id, s.state, s.version, s.slaDeadlineAt])).toEqual(before);
+    expect((await shopSlices(order.id)).map((s) => [s.snapshotRevision, s.state])).toEqual([[1, "AWAITING_PAYMENT"], [2, "PAID_PENDING_ACCEPT"]]);
+    expect(await shopTraces()).toEqual(opened);
+    expect(await db().refundCase.count({ where: { orderId: order.id, source: "OVERPAYMENT" } })).toBe(1);
+  });
+});
+
+describe("review fixes: quote to payment (Task 6)", () => {
+  it("refuses the payment when the shop was suspended, paused or hidden after the quote, and takes it once the shop sells again", async () => {
+    await openMarketplace();
+    const vendor = await pilotShop();
+    const session = await bag([{ variantId: shop.cleanser.id }, { variantId: vendor.variantId }]);
+    const quoted = await ready(session);
+    const set = (data: { status?: "APPROVED" | "SUSPENDED"; isPaused?: boolean; visibleToShoppers?: boolean }) =>
+      db().seller.update({ where: { id: vendor.sellerId }, data });
+
+    for (const [stopped, selling] of [
+      [{ status: "SUSPENDED" }, { status: "APPROVED" }],
+      [{ isPaused: true }, { isPaused: false }],
+      [{ visibleToShoppers: false }, { visibleToShoppers: true }],
+    ] as const) {
+      await set(stopped);
+      // The shop's item is no longer for sale: the shopper is sent back to the basket, and nothing is charged.
+      await expectDomainError(pay(session, quoted), "STOCK_CHANGED");
+      await set(selling);
+    }
+    expect(await db().order.count()).toBe(0);
+    expect(await db().paymentAttempt.count()).toBe(0);
+    expect((await db().inventoryLot.findMany({ where: { variantId: vendor.variantId } })).map((l) => l.reservedQty)).toEqual([0]);
+
+    // Positive control: the very same quote is paid once the shop sells again.
+    expect((await pay(session, quoted)).replayed).toBe(false);
+  });
+
+  it("counts BeautyBOX's own dispatch point in the 12 km spread only when the bag has BeautyBOX's goods", async () => {
+    await openMarketplace();
+    const east: Point = { lat: -1.94, lng: 30.19 };
+    const far = await pilotShop(east);
+    expect(haversineMetres(pointOf(shop.location), east)).toBeGreaterThan(12_000);
+
+    // The shop's goods alone: BeautyBOX's location is not a pickup, so there is nothing to be far from.
+    const alone = await bag([{ variantId: far.variantId }]);
+    const quoted = await ready(alone);
+    expect(quoted.quote.amountRwf).toBe(2_100);
+    expect((await legsOf(quoted.quote.id)).map((l) => l.sellerId)).toEqual([far.sellerId]);
+
+    // With BeautyBOX's goods in the bag its location is a pickup too, more than 12 km from the shop.
+    const mixed = await bag([{ variantId: shop.cleanser.id }, { variantId: far.variantId }]);
+    const refused = (await expectDomainError(ready(mixed), "VALIDATION_ERROR")) as DomainFailure;
+    expect(refused.message).toMatch(/too far apart/);
+
+    // Positive control: the same mixed bag is quoted once the limit covers the distance, with both legs.
+    await settings({ max_inter_vendor_spread_km: 15 });
+    const allowed = await ready(mixed);
+    expect((await legsOf(allowed.quote.id)).map((l) => l.sellerId).sort()).toEqual([shop.seller.id, far.sellerId].sort());
+  });
+
+  it("evaluates the delivery window again at payment: quoted before 16:30, paid after it", async () => {
+    await openMarketplace({ delivery_promise: "Delivered today in Kigali" });
+    const vendor = await pilotShop();
+    moveClockToKigali("16:28");
+    const session = await bag([{ variantId: shop.cleanser.id }, { variantId: vendor.variantId }]);
+    const quoted = await ready(session);
+    advanceSeconds(4 * 60); // 16:32: past the cutoff, the quote still valid
+    const { attemptId } = await pay(session, quoted);
+    expect((await orderOf(attemptId)).estimatedDeliveryWindow).toBe("Next morning in Kigali");
+
+    // Control: quoted and paid before the cutoff keeps the same-day promise.
+    moveClockToKigali("16:20");
+    const early = await bag([{ variantId: shop.lipBrownie.id }, { variantId: vendor.variantId }]);
+    const earlyQuote = await ready(early);
+    advanceSeconds(4 * 60); // 16:24
+    expect((await orderOf((await pay(early, earlyQuote)).attemptId)).estimatedDeliveryWindow).toBe("Delivered today in Kigali");
+  });
+});
+
+describe("OVERRIDE_DELIVERY_FEE on an unpaid multi-origin order", () => {
+  /** A bag of BeautyBOX's goods and one shop's whose first payment failed, quoted again by the shopper. */
+  async function failedThenRequoted(opts: { destination?: Point; shopAt?: Point } = {}) {
+    await openMarketplace({ delivery_promise: "Delivered today in Kigali" });
+    const vendor = await pilotShop(opts.shopAt);
+    moveClockToKigali("10:00");
+    const session = await bag([{ variantId: shop.cleanser.id }, { variantId: vendor.variantId }]);
+    const first = await pay(session, await ready(session, opts), { phone: PHONES.fail });
+    await drainJobs();
+    await settleAndDrain();
+    const requoted = await ready(session, opts);
+    return { vendor, session, first, requoted, orderId: (await orderOf(first.attemptId)).id };
+  }
+  const order = (id: string) => db().order.findUniqueOrThrow({ where: { id } });
+
+  it("copies the legs to the replacement quote, keeps the order payable through startPayment and keeps the fee overridden", async () => {
+    setExtraStopFeeAbsorbedForTests(false);
+    const { vendor, session, requoted, orderId } = await failedThenRequoted();
+    const before = await order(orderId);
+    // As quoted: RWF 2,100 for the leg plus RWF 1,000 for the one extra pickup.
+    expect(before).toMatchObject({
+      state: "AWAITING_PAYMENT", deliveryRwf: 3_100n, primaryDeliveryRwf: 2_100n, extraStopDeliveryRwf: 1_000n, extraStopRateRwfSnapshot: 1_000n, isDeliveryOverridden: false,
+    });
+    const quotedLegs = await legsOf(requoted.quote.id);
+    expect(quotedLegs.map((l) => l.sellerId).sort()).toEqual([shop.seller.id, vendor.sellerId].sort());
+
+    await overrideDeliveryFee(orderId, 2_600);
+
+    const checkout = await db().checkout.findUniqueOrThrow({ where: { id: before.checkoutId } });
+    const replacementId = checkout.currentQuoteId!;
+    expect(replacementId).not.toBe(requoted.quote.id);
+    expect(await db().deliveryQuote.findUniqueOrThrow({ where: { id: requoted.quote.id } })).toMatchObject({ state: "SUPERSEDED" });
+    expect(await db().deliveryQuote.findUniqueOrThrow({ where: { id: replacementId } })).toMatchObject({ state: "VALID", amountRwf: 2_600n, checkoutRevision: checkout.revision });
+    // The same pickups, on the replacement quote: one leg per seller with the dispatch point as it was quoted.
+    const leg = (l: (typeof quotedLegs)[number]) => [l.sellerId, l.originLocationId, l.originVersion, String(l.originLat), String(l.originLng), l.distanceMetres, l.legBandFeeRwf];
+    expect((await legsOf(replacementId)).map(leg)).toEqual(quotedLegs.map(leg));
+    expect(await legsOf(requoted.quote.id)).toHaveLength(2);
+    // The order follows the staff-set fee: one whole fee, no extra-stop part, pointing at the replacement quote.
+    const overridden = await order(orderId);
+    expect(overridden).toMatchObject({
+      state: "AWAITING_PAYMENT", deliveryQuoteId: replacementId, deliveryRwf: 2_600n, effectiveDeliveryRwf: 2_600n, totalRwf: before.productsRwf + 2_600n,
+      primaryDeliveryRwf: 2_600n, extraStopDeliveryRwf: 0n, extraStopRateRwfSnapshot: 0n, isDeliveryOverridden: true,
+    });
+
+    // Staff can request the payment (READY), and startPayment takes the replacement quote.
+    const total = Number(before.productsRwf) + 2_600;
+    expect(await staffPaymentReadiness(orderId)).toEqual({ kind: "READY", expectedRevision: checkout.revision, quoteId: replacementId, totalRwf: total });
+    const { attemptId } = await pay(session, { checkout: requoted.checkout, quote: { ...requoted.quote, id: replacementId, amountRwf: 2_600 }, total });
+    const pending = await orderOf(attemptId);
+    expect(pending).toMatchObject({
+      id: orderId, deliveryQuoteId: replacementId, deliveryRwf: 2_600n, effectiveDeliveryRwf: 2_600n, primaryDeliveryRwf: 2_600n, extraStopDeliveryRwf: 0n,
+      extraStopRateRwfSnapshot: 0n, isDeliveryOverridden: true, primarySellerId: before.primarySellerId, estimatedDeliveryWindow: "Delivered today in Kigali",
+    });
+    // The slices keep each seller's own quoted leg, for the refund of a later partial cancel.
+    const live = (await slicesOf(orderId)).filter((s) => s.supersededAt === null);
+    expect(live.map((s) => [s.sellerId, s.legDeliveryRwf]).sort()).toEqual(quotedLegs.map((l) => [l.sellerId, l.legBandFeeRwf]).sort());
+
+    await drainJobs();
+    await settleAndDrain();
+    expect(await orderOf(attemptId)).toMatchObject({ state: "PAID", totalRwf: BigInt(total), isDeliveryOverridden: true });
+    expect(live.length).toBe(2);
+    expect((await slicesOf(orderId)).filter((s) => s.supersededAt === null).map((s) => s.state)).toEqual(["ACCEPTED", "PAID_PENDING_ACCEPT"]);
+  });
+
+  it("a fresh quote replaces the staff-set fee: the order is no longer marked overridden", async () => {
+    const { session, orderId } = await failedThenRequoted();
+    await overrideDeliveryFee(orderId, 2_600);
+    expect(await order(orderId)).toMatchObject({ isDeliveryOverridden: true, primaryDeliveryRwf: 2_600n });
+
+    // The shopper recalculates delivery: the tariff's fee again, with its own parts.
+    const fresh = await ready(session);
+    const { attemptId } = await pay(session, fresh);
+    expect(await orderOf(attemptId)).toMatchObject({
+      id: orderId, deliveryQuoteId: fresh.quote.id, deliveryRwf: 2_100n, effectiveDeliveryRwf: 2_100n, primaryDeliveryRwf: 2_100n, extraStopDeliveryRwf: 0n,
+      extraStopRateRwfSnapshot: 0n, isDeliveryOverridden: false,
+    });
+  });
+
+  it("retried with BeautyBOX's goods alone on a Phase 1 quote: the marketplace parts and the override are cleared", async () => {
+    // The shop's leg is the farthest, so the first revision charges its leg (primarySellerId is the shop).
+    const { vendor, session, orderId } = await failedThenRequoted({ destination: KIMIRONKO, shopAt: { lat: -1.94, lng: 30.05 } });
+    await overrideDeliveryFee(orderId, 3_300);
+    expect(await order(orderId)).toMatchObject({
+      primarySellerId: vendor.sellerId, primaryDeliveryRwf: 3_300n, extraStopDeliveryRwf: 0n, extraStopRateRwfSnapshot: 0n,
+      estimatedDeliveryWindow: "Delivered today in Kigali", isDeliveryOverridden: true,
+    });
+
+    // The marketplace closes and the shopper removes the shop's item: the next quote is a Phase 1 quote, without legs.
+    await settings({ marketplace_enabled: false });
+    const cart = await getCartView(session);
+    await removeCartLine(session, { variantId: vendor.variantId, expectedVersion: cart.version }, key());
+    const again = await ready(session, { destination: KIMIRONKO });
+    expect(await legsOf(again.quote.id)).toEqual([]);
+    const second = await pay(session, again);
+
+    const retried = await orderOf(second.attemptId);
+    expect(retried).toMatchObject({
+      id: orderId, state: "AWAITING_PAYMENT", snapshotRevision: 2, deliveryQuoteId: again.quote.id,
+      deliveryRwf: BigInt(again.quote.amountRwf), effectiveDeliveryRwf: BigInt(again.quote.amountRwf),
+      primarySellerId: shop.seller.id, primaryDeliveryRwf: null, extraStopDeliveryRwf: null, extraStopRateRwfSnapshot: null,
+      estimatedDeliveryWindow: null, isDeliveryOverridden: false,
+    });
+    const slices = await slicesOf(orderId);
+    expect(slices.filter((s) => s.supersededAt === null).map((s) => [s.sellerType, s.snapshotRevision, s.legDeliveryRwf])).toEqual([["FIRST_PARTY", 2, null]]);
+    expect(slices.filter((s) => s.sellerType === "THIRD_PARTY").every((s) => s.supersededAt !== null && s.state === "AWAITING_PAYMENT")).toBe(true);
+
+    // Paid: only superseded shop slices are left, so nothing is opened or planned for a shop.
+    await drainJobs();
+    await settleAndDrain();
+    expect((await orderOf(second.attemptId)).state).toBe("PAID");
+    expect((await slicesOf(orderId)).filter((s) => s.sellerType === "THIRD_PARTY").map((s) => s.state)).toEqual(["AWAITING_PAYMENT"]);
+    expect(await shopTraces()).toEqual(NO_TRACES);
+  });
+});
+
+describe("distance-band routing with several origins (ROUTING_PROVIDER=bands)", () => {
+  const leg = (legs: Awaited<ReturnType<typeof legsOf>>, sellerId: string) => legs.find((l) => l.sellerId === sellerId)!;
+
+  it("prices each leg by the straight line from its own origin, keeps the distances and charges the farthest leg", async () => {
+    setAdaptersForTests({ routing: new BandsRoutingAdapter() });
+    await openMarketplace();
+    const nearPoint: Point = { lat: DEST_5KM.lat + 0.005, lng: DEST_5KM.lng }; // about 0.6 km from the pin
+    const farPoint: Point = { lat: DEST_5KM.lat, lng: DEST_5KM.lng - 0.063 }; // about 7 km from the pin
+    const near = await pilotShop(nearPoint);
+    const far = await pilotShop(farPoint);
+    const session = await bag([{ variantId: shop.cleanser.id }, { variantId: near.variantId }, { variantId: far.variantId }]);
+    const quoted = await ready(session);
+
+    const legs = await legsOf(quoted.quote.id);
+    const origins = new Map<string, Point>([[shop.seller.id, pointOf(shop.location)], [near.sellerId, nearPoint], [far.sellerId, farPoint]]);
+    expect(legs).toHaveLength(3);
+    for (const [sellerId, origin] of origins) {
+      const distanceMetres = Math.round(haversineMetres(origin, DEST_5KM));
+      expect(leg(legs, sellerId), sellerId).toMatchObject({ distanceMetres, legBandFeeRwf: BigInt(bandForDistanceKm(distanceMetres / 1000)!.feeRwf) });
+    }
+    expect(leg(legs, near.sellerId).legBandFeeRwf).toBe(1_500n); // 0-2 km
+    expect(leg(legs, far.sellerId).legBandFeeRwf).toBe(3_000n); // 6-8 km
+    const farthest = [...legs].sort((a, b) => b.distanceMetres! - a.distanceMetres!)[0]!;
+    expect(new Set(legs.map((l) => l.distanceMetres)).size).toBe(3);
+    const quote = await db().deliveryQuote.findUniqueOrThrow({ where: { id: quoted.quote.id } });
+    expect(quote).toMatchObject({
+      routeProvider: "BANDS", distanceMetres: farthest.distanceMetres, amountRwf: farthest.legBandFeeRwf, primaryBandFeeRwf: farthest.legBandFeeRwf,
+      extraStopFeeRwf: 0n, extraStopRateRwf: 0n,
+    });
+    expect(quoted.quote.amountRwf).toBe(Number(farthest.legBandFeeRwf));
+
+    // startPayment charges the same leg the quote chose: the farthest one.
+    const { attemptId } = await pay(session, quoted);
+    expect(await orderOf(attemptId)).toMatchObject({ primarySellerId: farthest.sellerId, primaryDeliveryRwf: farthest.legBandFeeRwf, deliveryRwf: farthest.legBandFeeRwf });
+  });
+
+  it("gives no quote when one leg is beyond 20 km: that distance needs a staff-set fee", async () => {
+    setAdaptersForTests({ routing: new BandsRoutingAdapter() });
+    await openMarketplace({ max_inter_vendor_spread_km: 30 });
+    const near = await pilotShop({ lat: DEST_5KM.lat + 0.005, lng: DEST_5KM.lng });
+    const remotePoint: Point = { lat: DEST_5KM.lat + 0.19, lng: DEST_5KM.lng }; // about 21 km north of the pin
+    expect(haversineMetres(remotePoint, DEST_5KM)).toBeGreaterThan(20_000);
+    const remote = await pilotShop(remotePoint);
+
+    const session = await bag([{ variantId: near.variantId }, { variantId: remote.variantId }]);
+    const refused = (await expectDomainError(ready(session), "DELIVERY_REQUIRES_STAFF_REVIEW")) as DomainFailure;
+    expect(refused.fieldErrors?.[0]?.field).toBe("destination");
+    // One leg that cannot be priced fails the whole quote: nothing is stored for the leg that could.
+    expect(await db().deliveryQuote.count()).toBe(0);
+    expect(await db().deliveryQuoteLeg.count()).toBe(0);
+
+    // Positive control: the near shop alone is quoted in its own band.
+    const alone = await bag([{ variantId: near.variantId }]);
+    expect((await ready(alone)).quote.amountRwf).toBe(1_500);
   });
 });

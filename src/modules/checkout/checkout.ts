@@ -370,7 +370,8 @@ export function assertMarketplaceRecipientEmail(checkout: {
   const message =
     "Enter an e-mail address. It is needed for orders with items from marketplace shops.";
   throw new DomainError("VALIDATION_ERROR", message, {
-    fieldErrors: [{ field: "recipientEmail", message }],
+    // The same field name validateRecipient uses, so the checkout form shows it on the e-mail input.
+    fieldErrors: [{ field: "recipient.email", message }],
   });
 }
 

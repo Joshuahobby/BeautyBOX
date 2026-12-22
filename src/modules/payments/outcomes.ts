@@ -1,25 +1,17 @@
 import "server-only";
 import { queueAlerts } from "@/modules/notifications/push";
 import { transaction, type Tx } from "@/server/db";
-import { addSeconds, now } from "@/modules/shared/clock";
+import { now } from "@/modules/shared/clock";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { kigaliToday, currentSettings } from "@/modules/settings/settings";
 import { commitReservation, lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
-import {
-  VENDOR_ORDER_SLA_ALERT_MINUTES,
-  VENDOR_ORDER_SLA_KEY,
-  lockVendorOrders,
-  openThirdPartySlices,
-  syncFirstPartySlices,
-} from "@/modules/orders/vendor-orders";
+import { startVendorOrderSla } from "@/modules/orders/sla";
+import { lockVendorOrders, openThirdPartySlices, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
-import { enqueueJob } from "@/modules/jobs/outbox";
 import { lockFulfillmentsAndStops, setCommandTimeouts } from "@/modules/shared/locks";
-import { noticeAddress } from "@/modules/staff/vendors";
-import { enqueueVendorNotification, type VENDOR_EMAIL_TEMPLATES } from "@/modules/vendors/notifications";
 
 // Application of VERIFIED provider outcomes (handoff Data-and-State-Model "Apply
 // verified success" and "Expiry and uncertain outcomes"). Callers must have verified
@@ -44,10 +36,6 @@ export type SuccessResult =
   | "REVIEW";
 
 const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
-
-/** The seller notice for a paid shop slice (VendorNotification.eventType), one per slice. */
-export const VENDOR_ORDER_PAID_EVENT = "VENDOR_ORDER_PAID";
-const VENDOR_ORDER_PAID_DEDUPE = (vendorOrderId: string) => `vendor-order-paid:${vendorOrderId}`;
 
 /**
  * Lock order (DR-011): checkout -> order -> vendor_orders (-> fulfillments -> fulfillment_stops)
@@ -78,37 +66,24 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string, options: { withSt
 /**
  * Opens the marketplace shops' slices of a paid order whose stock is fully allocated (M3b-1):
  * - each THIRD_PARTY slice of the current revision still AWAITING_PAYMENT moves to
- *   PAID_PENDING_ACCEPT with its SLA deadline (openThirdPartySlices);
+ *   PAID_PENDING_ACCEPT and its acceptance clock starts at `paidAt` (openThirdPartySlices with
+ *   startVendorOrderSla, DR-175): the slice gets its cancel deadline, twice
+ *   settings.vendorAcceptSlaMinutes in the shop's open minutes, its first SLA check
+ *   (VENDOR_ORDER_SLA_CHECK, entity = the slice, due at the reminder, half the acceptance time in
+ *   open minutes) and its "new paid order" seller notice (VENDOR_ORDER_PAID) with its send jobs;
  * - the order gets its primary rider trip and one pickup stop per live slice, a shop's stop with
- *   its rider pickup code (ensureStopsForOrder);
- * - per opened slice, one SLA check (VENDOR_ORDER_SLA_CHECK, entity = the slice, first due at the
- *   15-minute alert) and one seller notice with its send job (VENDOR_NOTIFICATION_SEND).
- * Every write is keyed on the slice, so running it again adds nothing. Returns the opened slice ids.
+ *   its rider pickup code (ensureStopsForOrder).
+ * The check and the notice are queued by startVendorOrderSla only, never here as well. Every write
+ * is keyed on the slice, so running it again adds nothing. Returns the opened slice ids.
  *
  * The caller must have set the command timeouts (setCommandTimeouts) and hold the order, its
  * slices, its trips and its stops, locked in DR-011 order before any later lock.
  */
 export async function openPaidShopSlices(tx: Tx, orderId: string, paidAt: Date): Promise<string[]> {
-  const opened = await openThirdPartySlices(tx, orderId, paidAt);
+  const opened = await openThirdPartySlices(tx, orderId, paidAt, startVendorOrderSla);
   if (opened.length === 0) return [];
   const fulfillment = await ensurePrimaryFulfillment(tx, orderId);
   await ensureStopsForOrder(tx, orderId, fulfillment.id);
-  const alertAt = addSeconds(paidAt, VENDOR_ORDER_SLA_ALERT_MINUTES * 60);
-  const sellers = await tx.seller.findMany({ where: { id: { in: opened.map((slice) => slice.sellerId) } }, select: { id: true, contactEmail: true } });
-  for (const slice of opened) {
-    await enqueueJob(tx, { type: "VENDOR_ORDER_SLA_CHECK", uniqueIntentKey: VENDOR_ORDER_SLA_KEY(slice.id), entityId: slice.id, dueAt: alertAt });
-    const recipientEmail = await noticeAddress(tx, sellers.find((seller) => seller.id === slice.sellerId)!);
-    if (!recipientEmail) continue;
-    await enqueueVendorNotification(tx, {
-      sellerId: slice.sellerId,
-      recipientEmail,
-      // The seller e-mail catalogue (vendors/notifications.ts) has no wording for this event yet: that
-      // copy needs the founder's review. Until it is added, the send job settles this notice as FAILED
-      // (MESSAGE_UNAVAILABLE) and no e-mail leaves; the notice and its job still record the intent once.
-      eventType: VENDOR_ORDER_PAID_EVENT as string as keyof typeof VENDOR_EMAIL_TEMPLATES,
-      dedupeKey: VENDOR_ORDER_PAID_DEDUPE(slice.id),
-    });
-  }
   return opened.map((slice) => slice.id);
 }
 
@@ -116,8 +91,12 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
   return transaction(async (tx) => {
     // An order with a marketplace shop's slice plans rider stops below, which needs the command
     // timeouts and the trip and stop locks. A plain read decides it: slices never change seller,
-    // and an order of BeautyBOX's own goods only keeps the Phase 1 locks and no timeouts.
-    const shopSlices = await tx.vendorOrder.count({ where: { sellerType: "THIRD_PARTY", order: { attempts: { some: { id: attemptId } } } } });
+    // and an order of BeautyBOX's own goods only keeps the Phase 1 locks and no timeouts. Only the
+    // slices still in force count: an order retried with BeautyBOX's own goods alone has only
+    // superseded shop slices left, which are never opened and need no stops.
+    const shopSlices = await tx.vendorOrder.count({
+      where: { sellerType: "THIRD_PARTY", supersededAt: null, order: { attempts: { some: { id: attemptId } } } },
+    });
     if (shopSlices > 0) await setCommandTimeouts(tx);
     const { attempt, order, checkout } = await lockPaymentAggregate(tx, attemptId, { withStops: shopSlices > 0 });
     const at = now();

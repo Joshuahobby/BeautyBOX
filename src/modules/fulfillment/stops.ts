@@ -69,7 +69,10 @@ export type DispatchBriefStop = {
   sellerType: SellerType;
   shopName: string;
   pickup: { label: string; addressText: string; lat: number; lng: number; mapUrl: string } | null;
-  /** Only for a shop's stop the rider has not collected yet and that is not locked. */
+  /**
+   * Only for a shop's stop the rider has not collected yet and that is not locked. Always null while
+   * the order waits for the shopper's choice (shopperChoiceState PENDING): nothing is collected then.
+   */
   pickupCode: { spaced: string; ariaLabel: string } | null;
   pickupCodeLocked: boolean;
 };
@@ -97,6 +100,13 @@ const FOUR_DIGITS = /^\d{4}$/;
 const ROLE_REFUSAL = "Your role does not allow this action.";
 const OWN_GOODS = "BeautyBOX's own items are prepared and handed over through the order itself.";
 const ACCESS_PAUSED = "Your access to this shop is paused.";
+/**
+ * While the shopper is deciding whether to take the rest of a part-cancelled order (F1, DR-149), no
+ * rider collects anything: a collected stop cannot be undone, and it would stop the order being
+ * cancelled if that is what they choose. The shop may still accept and pack in the meantime.
+ */
+const CHOICE_PENDING =
+  "The shopper has been asked whether to deliver the rest of this order or cancel it. Wait for their answer before collecting these items.";
 
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 const forbidden = (message: string) => new DomainError("FORBIDDEN", message);
@@ -375,11 +385,15 @@ export async function markVendorOrderReady(
   });
 }
 
-/** A shop's stop that the rider can collect now: READY_FOR_PICKUP, with its READY_FOR_PICKUP slice. */
+/**
+ * A shop's stop that the rider can collect now: READY_FOR_PICKUP, with its READY_FOR_PICKUP slice,
+ * on an order that is not waiting for the shopper's choice.
+ */
 async function collectableStop(tx: Tx, order: Order, vendorOrderId: string): Promise<{ slice: VendorOrder; stop: FulfillmentStop }> {
   const slice = await currentSlice(tx, order, vendorOrderId);
   if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
+  if (order.shopperChoiceState === "PENDING") throw notAllowed(CHOICE_PENDING);
   const stop = await activeStop(tx, slice.id);
   if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
   if (stop.state === "COLLECTED") throw notAllowed("The rider has already collected these items.");
@@ -520,11 +534,15 @@ export async function confirmStopPickupByCode(
   return outcome.result;
 }
 
-/** A shop's stop Operations may collect without the code: packed or not, as long as the shop accepted the slice. */
+/**
+ * A shop's stop Operations may collect without the code: packed or not, as long as the shop
+ * accepted the slice and the order is not waiting for the shopper's choice.
+ */
 async function overridableStop(tx: Tx, order: Order, vendorOrderId: string): Promise<{ slice: VendorOrder; stop: FulfillmentStop }> {
   const slice = await currentSlice(tx, order, vendorOrderId);
   if (slice.sellerType !== "THIRD_PARTY") throw notAllowed(OWN_GOODS);
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled.");
+  if (order.shopperChoiceState === "PENDING") throw notAllowed(CHOICE_PENDING);
   const stop = await activeStop(tx, slice.id);
   if (!stop) throw notAllowed("No rider pickup is planned for these items yet.");
   if (stop.state === "COLLECTED") throw notAllowed("The rider has already collected these items.");
@@ -803,8 +821,11 @@ export async function setOrderComplaintPayoutPause(
 
 const mapUrl = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
 
-function briefText(brief: Omit<DispatchBrief, "text">, totalTrips: number): string {
+function briefText(brief: Omit<DispatchBrief, "text">, totalTrips: number, choicePending: boolean): string {
   const lines = [`BeautyBOX delivery ${brief.orderReference}`];
+  if (choicePending) {
+    lines.push("", "ON HOLD: the shopper is deciding whether to receive the rest of this order or cancel it.", "Do not collect anything until BeautyBOX Operations confirms.");
+  }
   for (const trip of brief.trips) {
     lines.push("", `Trip ${trip.sequence}${totalTrips > 1 ? ` of ${totalTrips}` : ""}${trip.riderReference ? ` - Rider: ${trip.riderReference}` : ""}`);
     if (trip.heldAtHub) lines.push("Held at BeautyBOX: this bag goes out first.");
@@ -813,6 +834,7 @@ function briefText(brief: Omit<DispatchBrief, "text">, totalTrips: number): stri
       if (stop.pickup) lines.push(stop.pickup.addressText, `Map: ${stop.pickup.mapUrl}`);
       lines.push(`Shop order: ${stop.vendorOrderReference}`);
       if (stop.state === "COLLECTED") lines.push("Already collected.");
+      else if (choicePending) lines.push("On hold: do not collect yet.");
       else if (stop.pickupCode) lines.push(`Pickup code: ${stop.pickupCode.spaced}`, "Say this code at the shop counter.");
       else if (stop.pickupCodeLocked) lines.push("Code locked: BeautyBOX Operations confirms this pickup.");
       else if (stop.sellerType === "FIRST_PARTY") lines.push("No code needed.");
@@ -832,8 +854,11 @@ function briefText(brief: Omit<DispatchBrief, "text">, totalTrips: number): stri
  * in order with where to collect, and the delivery details. The stop of a slice cancelled before
  * pickup is left out: there is nothing to collect there. A shop's stop that is still to be
  * collected shows its rider pickup code, spaced for reading aloud; the stored code is decrypted
- * for those stops only, never for a collected, locked or BeautyBOX stop. A cancelled order has no
- * brief at all (ACTION_NOT_ALLOWED). Needs fulfillment.write. Reads only, and writes nothing to any log.
+ * for those stops only, never for a collected, locked or BeautyBOX stop. While the order waits for
+ * the shopper's choice (shopperChoiceState PENDING) no code is decrypted or shown at all, and the
+ * text says the order is on hold: both pickup commands refuse until the shopper answers. A cancelled
+ * order has no brief at all (ACTION_NOT_ALLOWED). Needs fulfillment.write. Reads only, and writes
+ * nothing to any log.
  */
 export async function getDispatchBrief(staff: StaffIdentity, orderId: string): Promise<DispatchBrief> {
   requireCapability(staff, "fulfillment.write");
@@ -841,13 +866,14 @@ export async function getDispatchBrief(staff: StaffIdentity, orderId: string): P
   const order = await db().order.findUnique({
     where: { id: orderId },
     select: {
-      id: true, reference: true, state: true, originLocationId: true, deliveryQuoteId: true,
+      id: true, reference: true, state: true, shopperChoiceState: true, originLocationId: true, deliveryQuoteId: true,
       recipientName: true, recipientPhone: true, landmark: true, instructions: true, destinationLat: true, destinationLng: true,
     },
   });
   if (!order) throw notFound();
   // A cancelled order has nothing to collect or deliver: no stop, address or pickup code is shown.
   if (order.state === "CANCELLED") throw notAllowed("This order was cancelled. There is nothing to dispatch.");
+  const choicePending = order.shopperChoiceState === "PENDING";
   const totalTrips = await db().fulfillment.count({ where: { orderId } });
   const fulfillments = await db().fulfillment.findMany({
     where: { orderId, state: { not: "DELIVERED" } },
@@ -900,7 +926,7 @@ export async function getDispatchBrief(staff: StaffIdentity, orderId: string): P
     stops: fulfillment.stops.map((stop): DispatchBriefStop => {
       const locked = stop.pickupCodeLockedAt !== null || stop.pickupCodeAttempts >= MAX_PICKUP_CODE_ATTEMPTS;
       const uncollected = stop.state === "PENDING_PACK" || stop.state === "READY_FOR_PICKUP";
-      const showCode = stop.vendorOrder.sellerType === "THIRD_PARTY" && uncollected && !locked && stop.pickupCodeEncrypted !== null;
+      const showCode = !choicePending && stop.vendorOrder.sellerType === "THIRD_PARTY" && uncollected && !locked && stop.pickupCodeEncrypted !== null;
       const code = showCode ? decryptPickupCode(stop.pickupCodeEncrypted!) : null;
       return {
         stopId: stop.id,
@@ -928,5 +954,5 @@ export async function getDispatchBrief(staff: StaffIdentity, orderId: string): P
       }
     : null;
   const brief = { orderId: order.id, orderReference: order.reference, recipient, trips };
-  return { ...brief, text: briefText(brief, totalTrips) };
+  return { ...brief, text: briefText(brief, totalTrips, choicePending) };
 }

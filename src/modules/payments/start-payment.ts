@@ -261,13 +261,20 @@ async function assertLegOriginsCurrent(tx: Tx, ctx: OperatingContext, legs: read
   }
 }
 
-/** The leg the delivery fee is charged for: the dearest, then the farthest, then the lower seller id (as the quote chose it). */
+/**
+ * The leg the delivery fee is charged for, chosen as planMultiOriginDelivery chose it when the
+ * quote was made: the farthest leg, then the lower seller id. A quote from a routing provider whose
+ * terms do not let the distance be stored (Google) has legs without one; there the leg with the
+ * highest band fee stands in for the farthest (a longer leg never costs less), then the lower
+ * seller id.
+ */
 function primaryLeg(legs: readonly DeliveryQuoteLeg[]): DeliveryQuoteLeg {
-  return [...legs].sort(
-    (a, b) =>
-      (a.legBandFeeRwf === b.legBandFeeRwf ? 0 : a.legBandFeeRwf > b.legBandFeeRwf ? -1 : 1) ||
-      (b.distanceMetres ?? 0) - (a.distanceMetres ?? 0) ||
-      (a.sellerId < b.sellerId ? -1 : a.sellerId > b.sellerId ? 1 : 0),
+  const bySellerId = (a: DeliveryQuoteLeg, b: DeliveryQuoteLeg) => (a.sellerId < b.sellerId ? -1 : a.sellerId > b.sellerId ? 1 : 0);
+  const distancesKept = legs.every((leg) => leg.distanceMetres !== null);
+  return [...legs].sort((a, b) =>
+    distancesKept
+      ? b.distanceMetres! - a.distanceMetres! || bySellerId(a, b)
+      : (a.legBandFeeRwf === b.legBandFeeRwf ? 0 : a.legBandFeeRwf > b.legBandFeeRwf ? -1 : 1) || bySellerId(a, b),
   )[0]!;
 }
 
@@ -361,8 +368,14 @@ async function upsertOrderSnapshot(
     deliveryRwf: BigInt(input.deliveryRwf),
     totalRwf: BigInt(input.totalRwf),
   };
+  const existing = existingRows.length === 0 ? null : await tx.order.findUniqueOrThrow({ where: { id: existingRows[0]!.id } });
+  // Staff set this order's delivery fee (OVERRIDE_DELIVERY_FEE) and this is still the quote that
+  // carries it: the order stays marked as overridden. Any other quote is a fresh one, priced by the
+  // tariff again, so the mark is cleared.
+  const overridden = existing !== null && existing.isDeliveryOverridden && existing.deliveryQuoteId === quote.id;
   // M3b-1: the fee parts exactly as quoted (0 for an absorbed extra-stop fee), the delivery window
-  // and the seller whose leg the fee is charged for. orders.effective_delivery_rwf follows
+  // and the seller whose leg the fee is charged for. A staff-set fee is one whole fee: it is the
+  // primary part and there is no extra-stop part or rate. orders.effective_delivery_rwf follows
   // delivery_rwf through its trigger. A Phase 1 quote leaves all of these as they are.
   const firstPartyOnly = {
     primarySellerId: ctx.location.sellerId,
@@ -374,16 +387,16 @@ async function upsertOrderSnapshot(
   const deliveryParts = marketplace
     ? {
         primarySellerId: marketplace.primarySellerId,
-        primaryDeliveryRwf: quote.primaryBandFeeRwf,
-        extraStopDeliveryRwf: quote.extraStopFeeRwf,
-        extraStopRateRwfSnapshot: quote.extraStopRateRwf,
+        primaryDeliveryRwf: overridden ? quote.amountRwf : quote.primaryBandFeeRwf,
+        extraStopDeliveryRwf: overridden ? 0n : quote.extraStopFeeRwf,
+        extraStopRateRwfSnapshot: overridden ? 0n : quote.extraStopRateRwf,
         estimatedDeliveryWindow: marketplace.estimatedDeliveryWindow,
       }
     : null;
   const dataOrigin = basket.lines.length > 0 ? await basketDataOrigin(tx, basket.lines.map((l) => l.productId)) : "SYNTHETIC_DEMO";
 
   let order;
-  if (existingRows.length === 0) {
+  if (existing === null) {
     order = await tx.order.create({
       data: {
         reference: newOrderReference(),
@@ -398,7 +411,6 @@ async function upsertOrderSnapshot(
       },
     });
   } else {
-    const existing = await tx.order.findUniqueOrThrow({ where: { id: existingRows[0]!.id } });
     // Only an unpaid order whose previous attempts all failed verifiably may take a new intent.
     if (existing.state !== "AWAITING_PAYMENT") {
       throw new DomainError("ACTION_NOT_ALLOWED", "This order can no longer be paid.");
@@ -411,7 +423,7 @@ async function upsertOrderSnapshot(
     const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
     order = await tx.order.update({
       where: { id: existing.id },
-      data: { ...snapshot, ...parts, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
+      data: { ...snapshot, ...parts, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
     });
   }
 

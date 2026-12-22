@@ -13,7 +13,7 @@ import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { lineCommissions, splitLargestRemainder, sumUnits, takeUnits, unitAmounts } from "@/modules/shared/money-split";
 import { formatRwf, toRwf } from "@/modules/shared/money";
-import { findPrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { PRIMARY_FULFILLMENT_SEQUENCE, findPrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { canReturn, returnWindowStart } from "./policy";
@@ -165,6 +165,25 @@ function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null
   return true;
 }
 
+/**
+ * When a delivered order's return window starts (ruling R19). Normally the first trip's delivery.
+ * On a split order the first trip can end up carrying nothing: the shop whose items were planned
+ * on it was cancelled after the others moved to a later trip. That trip is never delivered, so the
+ * window then starts at the first later trip that was delivered with goods a rider collected. An
+ * order that is not DELIVERED reads its first trip only, as before. The staff returns dialog
+ * (returns/read.ts) and acceptReturn both read the start here, so they always agree.
+ */
+export async function orderReturnWindowStart(tx: Tx, order: { id: string; state: Order["state"] }): Promise<Date | null> {
+  const first = returnWindowStart(await findPrimaryFulfillment(tx, order.id));
+  if (first !== null || order.state !== "DELIVERED") return first;
+  return returnWindowStart(
+    await tx.fulfillment.findFirst({
+      where: { orderId: order.id, sequence: { gt: PRIMARY_FULFILLMENT_SEQUENCE }, state: "DELIVERED", stops: { some: { state: "COLLECTED" } } },
+      orderBy: { sequence: "asc" },
+    }),
+  );
+}
+
 type PlannedLine = ReturnLineView & { slice: VendorOrder; net: bigint; commission: bigint };
 
 /**
@@ -204,7 +223,7 @@ async function recordReturn(
   const order: Order = await lockOrderAggregate(tx, input.orderId);
   if (order.state !== "DELIVERED") throw notAllowed("Only a delivered order can have a return.");
   const at = now();
-  const outsideWindow = checkPolicy(input, returnWindowStart(await findPrimaryFulfillment(tx, order.id)), at, checked.outsideWindowReason);
+  const outsideWindow = checkPolicy(input, await orderReturnWindowStart(tx, order), at, checked.outsideWindowReason);
 
   const orderLines = await tx.orderLine.findMany({
     where: { orderId: order.id, snapshotRevision: order.snapshotRevision },
@@ -277,7 +296,7 @@ async function recordReturn(
   // Per slice of this return (ASC id): its net, the seller net of its units, and its shares of the
   // fee the shops pay (not for a change of mind) and of the delivery refund, by net.
   //
-  // The delivery refund on an order from several shops (DR-186). The shopper gets the whole
+  // The delivery refund on an order from several shops (DR-185). The shopper gets the whole
   // effective delivery fee back once, on the order's first return that is not a change of mind. It
   // is split only across the shops whose items are in THIS return, by the net of the returned
   // units (largest remainder, so the shares add up to the fee exactly). A shop with nothing in

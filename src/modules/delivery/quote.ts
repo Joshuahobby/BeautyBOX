@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import type { DispatchLocation, SellerType, SettingsVersion } from "@/generated/prisma/client";
 import { db, transaction, type Db, type Tx } from "@/server/db";
+import { serverEnv } from "@/server/env";
 import { routingAdapter } from "@/adapters/registry";
 import type { GeoPoint } from "@/adapters/routing/types";
 import { evaluateKigaliDeliveryWindow } from "@/lib/kigali-cutoff";
@@ -146,8 +147,12 @@ export function bagDeliveryWindow(
 // rate that would be charged if that decision changed; no setting switches it on today.
 let extraStopFeeAbsorbed = true;
 
-/** Test hook: charge settings.extraStopDeliveryRwf per extra pickup instead of absorbing it. */
+/**
+ * Test hook: charge settings.extraStopDeliveryRwf per extra pickup instead of absorbing it.
+ * Refused in production: the live shop's fee rule changes only by a recorded decision.
+ */
 export function setExtraStopFeeAbsorbedForTests(absorbed: boolean): void {
+  if (serverEnv().APP_ENV === "production") throw new Error("setExtraStopFeeAbsorbedForTests is a test hook and cannot be used in production");
   extraStopFeeAbsorbed = absorbed;
 }
 

@@ -5,7 +5,7 @@ import { CLOCK } from "@/lib/weekly-hours";
 import { transaction, type Tx } from "@/server/db";
 import { SYSTEM_ACTOR, audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
+import { enqueueJob, rescheduleJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
@@ -25,6 +25,8 @@ import { PARTIAL_CANCEL_NEEDS_CHOICE, cancelRemainingSlices, type CancelledSlice
 // - the shopper (or staff for them) answers DELIVER_REMAINING or CANCEL_REST;
 // - with no answer by the deadline, ORDER_CHOICE_DEADLINE cancels the rest (AUTO_CANCELLED).
 // The answer and the deadline job both lock the order row first, so exactly one of them decides.
+// An order cancelled another way while the choice is open (staff, the shop's last slice, the shop
+// acceptance deadline) closes the choice with no answer: cancelOrder sets it back to null.
 //
 // No shopper message is queued here: notifications/handler.ts and email-templates.ts have no
 // wording for this event, and a message with no template would only fail. The order page and the
@@ -42,6 +44,10 @@ const DEFAULT_CUTOFF = "16:30";
 const AUTO_CANCEL_REASON = "The customer did not choose before the cutoff, so the rest of the order was cancelled.";
 const CANCEL_REST_REASON = "The customer chose to cancel the rest of the order.";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An order the choice can no longer change: cancelled, or already with the rider. */
+const CLOSED: readonly OrderState[] = ["CANCELLED", "DISPATCHED", "DELIVERED"];
+
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
 
 /**
@@ -56,22 +62,30 @@ export function shopperChoiceDeadline(at: Date, cutoffKigali: string): Date {
 
 /**
  * F1, evaluated once per command after every slice it cancels: more than half of the products are
- * cancelled, or what remains costs less than its delivery. The first time that is so, the order's
- * choice opens (PENDING, deadline, PARTIAL_CANCEL_NEEDS_CHOICE audit, ORDER_CHOICE_DEADLINE job).
- * Returns whether the order now waits for the shopper. A choice that is already open stays as it is
- * (same deadline); one the shopper already answered is not asked again; a cancelled order has none.
+ * cancelled, or what remains costs less than its delivery. When that is so, the order's choice
+ * opens (PENDING, deadline, PARTIAL_CANCEL_NEEDS_CHOICE audit, ORDER_CHOICE_DEADLINE job).
+ * Returns whether the order now waits for the shopper.
+ * - A choice that is already open stays as it is, with the same deadline.
+ * - A shopper who answered DELIVER_REMAINING agreed to what was left then. When a later cancel
+ *   takes more of the order away, they are asked again: PENDING, the earlier answer time cleared,
+ *   a new deadline, and the deadline job set to it.
+ * - An order whose rest was cancelled (CANCEL_REST, AUTO_CANCELLED), or that is cancelled or
+ *   already with the rider, has no choice left to make.
  * Call it with the order locked, after the command's slices are cancelled.
  */
 export async function openShopperChoiceIfNeeded(tx: Tx, orderId: string, vendorOrderIds: string[], actor: Actor, requestId: string | null): Promise<boolean> {
   const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
-  if (order.state === "CANCELLED") return false;
+  if (CLOSED.includes(order.state)) return false;
+  if (order.shopperChoiceState === "CANCEL_REST" || order.shopperChoiceState === "AUTO_CANCELLED") return false;
   const slices = await tx.vendorOrder.findMany({ where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null } });
   const cancelledRwf = slices.filter((s) => s.state === "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
   const remainingSubtotalRwf = slices.filter((s) => s.state !== "CANCELLED_BEFORE_PICKUP").reduce((n, s) => n + s.subtotalRwf, 0n);
   const effectiveDeliveryRwf = order.effectiveDeliveryRwf ?? order.deliveryRwf;
   if (!(cancelledRwf * 2n > order.productsRwf || remainingSubtotalRwf < effectiveDeliveryRwf)) return false;
-  if (order.shopperChoiceState !== null) return order.shopperChoiceState === "PENDING";
+  if (order.shopperChoiceState === "PENDING") return true;
 
+  // Not asked yet, or asked before and answered DELIVER_REMAINING: this cancel (re)opens the choice.
+  const reopened = order.shopperChoiceState === "DELIVER_REMAINING";
   const at = now();
   const deadline = shopperChoiceDeadline(at, (await currentSettings(tx)).sameDayCutoffKigali);
   await tx.order.update({ where: { id: order.id }, data: { shopperChoiceState: "PENDING", shopperChoiceDeadlineAt: deadline, shopperChoiceRespondedAt: null } });
@@ -90,7 +104,12 @@ export async function openShopperChoiceIfNeeded(tx: Tx, orderId: string, vendorO
     },
     requestId,
   });
+  // One job per order. The first time the choice opens it is queued here. When it re-opens, the
+  // job exists already (finished once the shopper answered, or still set to the earlier deadline),
+  // so enqueueJob adds nothing and rescheduleJob sets it to run at the new deadline. A job that is
+  // running at this moment waits for this order's lock, then sees PENDING and the new deadline.
   await enqueueJob(tx, { type: "ORDER_CHOICE_DEADLINE", uniqueIntentKey: orderChoiceDeadlineKey(order.id), entityId: order.id, dueAt: deadline });
+  if (reopened) await rescheduleJob(tx, orderChoiceDeadlineKey(order.id), deadline);
   return true;
 }
 
@@ -101,8 +120,6 @@ export type ShopperChoiceResult = {
   /** The slices CANCEL_REST cancelled, in id order; empty for DELIVER_REMAINING. */
   cancelled: CancelledSlice[];
 };
-
-const CLOSED: readonly OrderState[] = ["CANCELLED", "DISPATCHED", "DELIVERED"];
 
 /**
  * The shopper's answer to an open choice. The order's own guest session may answer, and staff with
@@ -122,6 +139,8 @@ export async function respondToShopperChoice(
   const by: Actor = staff ? { type: "STAFF", id: staff.staffId } : { type: "CUSTOMER", id: (actor as GuestSession).id };
   if (staff && !can(staff.role, "orders.cancel")) throw new DomainError("FORBIDDEN", "Your role does not allow this action.");
   const reason = input.reason?.trim().slice(0, 500) || null;
+  // An id that is not a UUID names no order: answered as NOT_FOUND, never as a database cast error.
+  if (!UUID.test(input.orderId)) throw notFound();
   return transaction(async (tx) => {
     await setCommandTimeouts(tx);
     // Whose order it is comes first (a plain read): a shopper asking about another order learns
@@ -146,9 +165,11 @@ export async function respondToShopperChoice(
     if (CLOSED.includes(order.state)) throw notAllowed("This order can no longer be changed.");
 
     const cancelled = input.choice === "CANCEL_REST" ? await cancelRemainingSlices(tx, order, reason ?? CANCEL_REST_REASON, by, requestId) : [];
+    // Written after the cancel: cancelOrder closes a choice it finds PENDING (state and deadline
+    // set to null), so the answer and the deadline it was given under are stored here, last.
     const updated = await tx.order.update({
       where: { id: order.id },
-      data: { shopperChoiceState: input.choice, shopperChoiceRespondedAt: now(), version: { increment: 1 } },
+      data: { shopperChoiceState: input.choice, shopperChoiceDeadlineAt: order.shopperChoiceDeadlineAt, shopperChoiceRespondedAt: now(), version: { increment: 1 } },
     });
     const result: ShopperChoiceResult = { state: updated.state, shopperChoiceState: input.choice, orderCancelled: updated.state === "CANCELLED", cancelled };
     const resultId = randomUUID();
@@ -188,9 +209,11 @@ export async function handleOrderChoiceDeadline(job: ClaimedJob): Promise<JobOut
         return { kind: "RETRY", afterSeconds: Math.max(1, Math.ceil((deadline.getTime() - at.getTime()) / 1000)), errorCode: "ORDER_CHOICE_NOT_DUE" };
       }
       const cancelled = await cancelRemainingSlices(tx, order, AUTO_CANCEL_REASON, SYSTEM_ACTOR, null);
+      // Written after the cancel, for the same reason as in respondToShopperChoice: the outcome
+      // and the deadline that passed are stored last, over what cancelOrder cleared.
       const updated = await tx.order.update({
         where: { id: order.id },
-        data: { shopperChoiceState: "AUTO_CANCELLED", shopperChoiceRespondedAt: at, version: { increment: 1 } },
+        data: { shopperChoiceState: "AUTO_CANCELLED", shopperChoiceDeadlineAt: deadline, shopperChoiceRespondedAt: at, version: { increment: 1 } },
       });
       await audit(tx, {
         actor: SYSTEM_ACTOR,
