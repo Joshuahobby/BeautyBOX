@@ -3,6 +3,7 @@ import type { OrderState, Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
+import { PRIMARY_FULFILLMENT_SEQUENCE } from "@/modules/fulfillment/primary";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { receiptBudget } from "@/modules/refunds/refunds";
@@ -113,7 +114,7 @@ export async function staffOrderQueue(input: StaffOrderFilter & { sort?: StaffOr
     ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
     include: {
       lines: { select: { snapshotRevision: true, quantity: true } },
-      fulfillment: { select: { state: true } },
+      fulfillments: { where: { sequence: PRIMARY_FULFILLMENT_SEQUENCE }, take: 1, select: { state: true } },
       attempts: { orderBy: { createdAt: "desc" }, take: 1, select: { verificationFlag: true } },
       operations: { where: { type: "CANCELLATION_REQUEST", state: "PENDING" }, take: 1, select: { id: true } },
       notifications: { where: { state: { in: ["FAILED", "UNKNOWN"] } }, take: 1, select: { id: true } },
@@ -128,7 +129,7 @@ export async function staffOrderQueue(input: StaffOrderFilter & { sort?: StaffOr
       paymentState: o.paymentState,
       totalRwf: toRwf(o.totalRwf),
       itemCount: o.lines.filter((l) => l.snapshotRevision === o.snapshotRevision).reduce((n, l) => n + l.quantity, 0),
-      deliveryState: o.fulfillment?.state ?? null,
+      deliveryState: o.fulfillments[0]?.state ?? null,
       holdReason: o.holdReason,
       createdAt: o.createdAt.toISOString(),
       paidAt: o.paidAt?.toISOString() ?? null,
@@ -163,7 +164,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
     where: { id: orderId },
     include: {
       lines: { include: { allocations: true } },
-      fulfillment: true,
+      fulfillments: { where: { sequence: PRIMARY_FULFILLMENT_SEQUENCE }, take: 1 },
       attempts: { orderBy: { createdAt: "asc" } },
       refundCases: { include: { refunds: { orderBy: { createdAt: "asc" } } } },
       receipts: { orderBy: { verifiedAt: "asc" } },
@@ -260,7 +261,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
         resolutionReference: r.resolutionReference,
       })),
     allocationState,
-    riderReference: order.fulfillment?.riderReference ?? null,
+    riderReference: order.fulfillments[0]?.riderReference ?? null,
     distanceMetres: order.distanceMetres === null ? null : Number(order.distanceMetres),
     exceptions,
     audit: auditRows.map((r) => ({
@@ -271,7 +272,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
     })),
     isDemo: order.dataOrigin !== "VERIFIED",
     holdReason: order.holdReason,
-    deliveryState: order.fulfillment?.state ?? null,
+    deliveryState: order.fulfillments[0]?.state ?? null,
     contactVisible,
     cancellationRequest: request ? { operationId: request.id, reason: request.reason, requestedAt: request.createdAt.toISOString() } : null,
     receipts,

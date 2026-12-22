@@ -3,6 +3,7 @@ import { db } from "@/server/db";
 import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { now } from "@/modules/shared/clock";
+import { PRIMARY_FULFILLMENT_SEQUENCE } from "@/modules/fulfillment/primary";
 import { canViewOrder, type OrderViewer } from "./access";
 import { rescheduleJob } from "@/modules/jobs/outbox";
 import { PAYMENT_CHECK_KEY } from "@/modules/payments/start-payment";
@@ -109,12 +110,13 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       lines: true,
       attempts: { orderBy: { createdAt: "desc" }, take: 1 },
       refundCases: { include: { refunds: true } },
-      fulfillment: true,
+      fulfillments: { where: { sequence: PRIMARY_FULFILLMENT_SEQUENCE }, take: 1 },
       operations: { where: { type: "CANCELLATION_REQUEST" }, orderBy: { createdAt: "desc" }, take: 1 },
     },
   });
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
   const request = order.operations[0] ?? null;
+  const primary = order.fulfillments[0] ?? null;
   const beforeHandover = order.state === "AWAITING_PAYMENT" || order.state === "PAID" || order.state === "PREPARING" || order.state === "ON_HOLD";
   return {
     id: order.id,
@@ -149,12 +151,12 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
     holdReason: order.holdReason,
     paidAt: order.paidAt?.toISOString() ?? null,
     latestAttempt: order.attempts[0] ? { id: order.attempts[0].id, state: order.attempts[0].state } : null,
-    fulfillment: order.fulfillment
+    fulfillment: primary
       ? {
-          state: order.fulfillment.state,
-          deliveredAt: order.fulfillment.deliveredAt?.toISOString() ?? null,
-          promisedWindowStart: order.fulfillment.promisedWindowStart?.toISOString() ?? null,
-          promisedWindowEnd: order.fulfillment.promisedWindowEnd?.toISOString() ?? null,
+          state: primary.state,
+          deliveredAt: primary.deliveredAt?.toISOString() ?? null,
+          promisedWindowStart: primary.promisedWindowStart?.toISOString() ?? null,
+          promisedWindowEnd: primary.promisedWindowEnd?.toISOString() ?? null,
         }
       : null,
     cancellationRequest: request ? { operationId: request.id, state: request.state, outcome: request.outcome } : null,

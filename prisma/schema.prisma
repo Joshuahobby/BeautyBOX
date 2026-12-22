@@ -550,6 +550,8 @@ model Seller {
   isPaused                      Boolean           @default(false) @map("is_paused")
   pauseReason                   String?           @map("pause_reason")
   trustedAutoPublish            Boolean           @default(false) @map("trusted_auto_publish")
+  /// DR-183 pilot gate: a THIRD_PARTY shop stays hidden until this is true. FIRST_PARTY ignores it.
+  visibleToShoppers             Boolean           @default(false) @map("visible_to_shoppers")
   /// DR-171 "Faster payout": the 48-hour hold, granted by an ADMIN.
   fastPayoutEnabled             Boolean           @default(false) @map("fast_payout_enabled")
   /// Set while the seller's ledger balance is below 0; cleared when it is back to 0 or more.
@@ -593,6 +595,7 @@ model Seller {
   vendorOrders        VendorOrder[]
   ledgerEntries       VendorLedgerEntry[]
   payouts             VendorPayout[]
+  quoteLegs           DeliveryQuoteLeg[]
   mediaUploads        MediaUpload[]
   reviewedByStaff     StaffMember?           @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
@@ -781,9 +784,10 @@ model DispatchLocation {
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller Seller          @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  lots   InventoryLot[]
-  quotes DeliveryQuote[]
+  seller    Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  lots      InventoryLot[]
+  quotes    DeliveryQuote[]
+  quoteLegs DeliveryQuoteLeg[]
 
   @@map("dispatch_locations")
   @@schema("commerce")
@@ -831,6 +835,9 @@ model SettingsVersion {
   minPayoutRwf             Int     @default(5000) @map("min_payout_rwf")
   sameDayCutoffKigali      String  @default("16:30") @map("same_day_cutoff_kigali")
   shopClosingBufferMinutes Int     @default(60) @map("shop_closing_buffer_minutes")
+  maxInterVendorSpreadKm   Int     @default(12) @map("max_inter_vendor_spread_km")
+  maxBagTotalUnits         Int     @default(20) @map("max_bag_total_units")
+  maxBagBulkyItems         Int     @default(2) @map("max_bag_bulky_items")
 
   pwaInstall             Boolean         @default(false) @map("pwa_install")
   pwaBrowse              Boolean         @default(false) @map("pwa_browse")
@@ -1206,6 +1213,10 @@ model DeliveryQuote {
   destinationLng      Decimal    @map("destination_lng") @db.Decimal(9, 6)
   distanceMetres      Int?       @map("distance_metres")
   amountRwf           BigInt     @map("amount_rwf")
+  /// How amountRwf was made up (M3b-1): the farthest leg's fee, plus the extra pickups' fee and rate.
+  primaryBandFeeRwf   BigInt?    @map("primary_band_fee_rwf")
+  extraStopFeeRwf     BigInt?    @map("extra_stop_fee_rwf")
+  extraStopRateRwf    BigInt?    @map("extra_stop_rate_rwf")
   tariffId            String     @map("tariff_id") @db.Uuid
   tariffVersion       Int        @map("tariff_version")
   routeProvider       String     @map("route_provider")
@@ -1215,60 +1226,104 @@ model DeliveryQuote {
   usedAt              DateTime?  @map("used_at") @db.Timestamptz(3)
   createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  checkout Checkout         @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
-  origin   DispatchLocation @relation(fields: [originLocationId], references: [id], onDelete: Restrict)
-  tariff   Tariff           @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  checkout Checkout           @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  origin   DispatchLocation   @relation(fields: [originLocationId], references: [id], onDelete: Restrict)
+  tariff   Tariff             @relation(fields: [tariffId], references: [id], onDelete: Restrict)
+  legs     DeliveryQuoteLeg[]
 
   @@index([checkoutId, state])
   @@map("delivery_quotes")
   @@schema("commerce")
 }
 
+/// One seller's pickup leg of a quote: where it starts and what that distance alone would cost.
+model DeliveryQuoteLeg {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  quoteId          String   @map("quote_id") @db.Uuid
+  sellerId         String   @map("seller_id") @db.Uuid
+  originLocationId String   @map("origin_location_id") @db.Uuid
+  originVersion    Int      @map("origin_version")
+  originLat        Decimal  @map("origin_lat") @db.Decimal(9, 6)
+  originLng        Decimal  @map("origin_lng") @db.Decimal(9, 6)
+  distanceMetres   Int?     @map("distance_metres")
+  legBandFeeRwf    BigInt   @map("leg_band_fee_rwf")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  quote  DeliveryQuote    @relation(fields: [quoteId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  seller Seller           @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  origin DispatchLocation @relation(fields: [originLocationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([quoteId, sellerId])
+  @@map("delivery_quote_legs")
+  @@schema("commerce")
+}
+
 // ---------------------------------------------------------------- orders, stock reservation and allocation
 
+/// The shopper's answer when most of a paid order was cancelled (DR-149, F1).
+enum ShopperChoiceState {
+  PENDING
+  DELIVER_REMAINING
+  CANCEL_REST
+  AUTO_CANCELLED
+
+  @@schema("commerce")
+}
+
 model Order {
-  id                   String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  reference            String            @unique
-  sellerId             String            @map("seller_id") @db.Uuid
-  primarySellerId      String?           @map("primary_seller_id") @db.Uuid
-  checkoutId           String            @unique @map("checkout_id") @db.Uuid
-  guestSessionId       String            @map("guest_session_id") @db.Uuid
-  state                OrderState        @default(AWAITING_PAYMENT)
-  paymentState         OrderPaymentState @default(PENDING) @map("payment_state")
-  holdReason           HoldReason?       @map("hold_reason")
-  snapshotRevision     Int               @map("snapshot_revision")
-  version              Int               @default(1)
-  recipientName        String            @map("recipient_name")
-  recipientPhone       String            @map("recipient_phone")
-  recipientEmail       String?           @map("recipient_email")
-  landmark             String?
-  instructions         String?
-  destinationLat       Decimal           @map("destination_lat") @db.Decimal(9, 6)
-  destinationLng       Decimal           @map("destination_lng") @db.Decimal(9, 6)
-  originLocationId     String            @map("origin_location_id") @db.Uuid
-  originVersion        Int               @map("origin_version")
-  originLabel          String            @map("origin_label")
-  originLat            Decimal           @map("origin_lat") @db.Decimal(9, 6)
-  originLng            Decimal           @map("origin_lng") @db.Decimal(9, 6)
-  deliveryQuoteId      String            @map("delivery_quote_id") @db.Uuid
-  tariffVersion        Int               @map("tariff_version")
-  distanceMetres       Int?              @map("distance_metres")
-  productsRwf          BigInt            @map("products_rwf")
-  deliveryRwf          BigInt            @map("delivery_rwf")
+  id                        String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reference                 String              @unique
+  sellerId                  String              @map("seller_id") @db.Uuid
+  primarySellerId           String?             @map("primary_seller_id") @db.Uuid
+  checkoutId                String              @unique @map("checkout_id") @db.Uuid
+  guestSessionId            String              @map("guest_session_id") @db.Uuid
+  state                     OrderState          @default(AWAITING_PAYMENT)
+  paymentState              OrderPaymentState   @default(PENDING) @map("payment_state")
+  holdReason                HoldReason?         @map("hold_reason")
+  snapshotRevision          Int                 @map("snapshot_revision")
+  version                   Int                 @default(1)
+  recipientName             String              @map("recipient_name")
+  recipientPhone            String              @map("recipient_phone")
+  recipientEmail            String?             @map("recipient_email")
+  landmark                  String?
+  instructions              String?
+  destinationLat            Decimal             @map("destination_lat") @db.Decimal(9, 6)
+  destinationLng            Decimal             @map("destination_lng") @db.Decimal(9, 6)
+  originLocationId          String              @map("origin_location_id") @db.Uuid
+  originVersion             Int                 @map("origin_version")
+  originLabel               String              @map("origin_label")
+  originLat                 Decimal             @map("origin_lat") @db.Decimal(9, 6)
+  originLng                 Decimal             @map("origin_lng") @db.Decimal(9, 6)
+  deliveryQuoteId           String              @map("delivery_quote_id") @db.Uuid
+  tariffVersion             Int                 @map("tariff_version")
+  distanceMetres            Int?                @map("distance_metres")
+  productsRwf               BigInt              @map("products_rwf")
+  deliveryRwf               BigInt              @map("delivery_rwf")
   /// Delivery still owed after slice cancellations; filled from deliveryRwf on insert (M3a).
-  effectiveDeliveryRwf BigInt?           @map("effective_delivery_rwf")
-  totalRwf             BigInt            @map("total_rwf")
-  currency             String            @default("RWF")
-  dataOrigin           DataOrigin        @map("data_origin")
-  paidAt               DateTime?         @map("paid_at") @db.Timestamptz(3)
-  cancelledAt          DateTime?         @map("cancelled_at") @db.Timestamptz(3)
-  archivedAt           DateTime?         @map("archived_at") @db.Timestamptz(3)
-  cancellationReason   String?           @map("cancellation_reason")
+  effectiveDeliveryRwf      BigInt?             @map("effective_delivery_rwf")
+  /// How deliveryRwf was made up at payment (M3b-1), copied from the quote; null on older orders.
+  primaryDeliveryRwf        BigInt?             @map("primary_delivery_rwf")
+  extraStopDeliveryRwf      BigInt?             @map("extra_stop_delivery_rwf")
+  extraStopRateRwfSnapshot  BigInt?             @map("extra_stop_rate_rwf_snapshot")
+  isDeliveryOverridden      Boolean             @default(false) @map("is_delivery_overridden")
+  estimatedDeliveryWindow   String?             @map("estimated_delivery_window")
+  /// DR-175: an open complaint pauses the payouts of the order's shops.
+  complaintPayoutHoldActive Boolean             @default(false) @map("complaint_payout_hold_active")
+  shopperChoiceState        ShopperChoiceState? @map("shopper_choice_state")
+  shopperChoiceDeadlineAt   DateTime?           @map("shopper_choice_deadline_at") @db.Timestamptz(3)
+  shopperChoiceRespondedAt  DateTime?           @map("shopper_choice_responded_at") @db.Timestamptz(3)
+  totalRwf                  BigInt              @map("total_rwf")
+  currency                  String              @default("RWF")
+  dataOrigin                DataOrigin          @map("data_origin")
+  paidAt                    DateTime?           @map("paid_at") @db.Timestamptz(3)
+  cancelledAt               DateTime?           @map("cancelled_at") @db.Timestamptz(3)
+  archivedAt                DateTime?           @map("archived_at") @db.Timestamptz(3)
+  cancellationReason        String?             @map("cancellation_reason")
   /// Set by a support access reissue: the browser session that placed the order no
   /// longer grants access; only links and sessions issued afterwards do.
-  guestAccessRevokedAt DateTime?         @map("guest_access_revoked_at") @db.Timestamptz(3)
-  createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  guestAccessRevokedAt      DateTime?           @map("guest_access_revoked_at") @db.Timestamptz(3)
+  createdAt                 DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                 DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   seller            Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   primarySeller     Seller?            @relation("PrimarySeller", fields: [primarySellerId], references: [id], onDelete: Restrict)
@@ -1279,7 +1334,8 @@ model Order {
   receipts          PaymentReceipt[]
   reservations      Reservation[]
   refundCases       RefundCase[]
-  fulfillment       Fulfillment?
+  fulfillments      Fulfillment[]
+  fulfillmentStops  FulfillmentStop[]
   deliveryAttempts  DeliveryAttempt[]
   links             PrivateOrderLink[]
   orderSessions     OrderSession[]
@@ -1338,6 +1394,13 @@ model VendorOrder {
   payoutHoldHoursSnapshot Int?             @map("payout_hold_hours_snapshot")
   cancelledAt             DateTime?        @map("cancelled_at") @db.Timestamptz(3)
   cancellationReason      String?          @map("cancellation_reason")
+  /// When Operations was nudged, then alerted, about a shop that had not accepted (DR-186).
+  slaNudgeSentAt          DateTime?        @map("sla_nudge_sent_at") @db.Timestamptz(3)
+  slaAlertSentAt          DateTime?        @map("sla_alert_sent_at") @db.Timestamptz(3)
+  readyForPickupAt        DateTime?        @map("ready_for_pickup_at") @db.Timestamptz(3)
+  pickedUpAt              DateTime?        @map("picked_up_at") @db.Timestamptz(3)
+  /// Set when delivery confirmed but no earning was posted; Finance follows it up (DR-187).
+  earningsSkippedAt       DateTime?        @map("earnings_skipped_at") @db.Timestamptz(3)
   version                 Int              @default(1)
   createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt               DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1347,6 +1410,7 @@ model VendorOrder {
   refundObligations RefundObligation[]
   returnLines       ReturnLine[]
   ledgerEntries     VendorLedgerEntry[]
+  stops             FulfillmentStop[]
 
   @@unique([orderId, snapshotRevision, sellerId])
   @@unique([orderId, snapshotRevision, sliceIndex])
@@ -1716,9 +1780,10 @@ model VendorPayout {
 
 // ---------------------------------------------------------------- fulfillment and suppliers
 
+/// One rider trip. sequence 1 is the order's single bag; 2 and up exist only after an Operations split.
 model Fulfillment {
   id                   String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orderId              String        @unique @map("order_id") @db.Uuid
+  orderId              String        @map("order_id") @db.Uuid
   sequence             Int           @default(1)
   state                DeliveryState @default(UNASSIGNED)
   riderReference       String?       @map("rider_reference")
@@ -1731,14 +1796,60 @@ model Fulfillment {
   promisedWindowEnd    DateTime?     @map("promised_window_end") @db.Timestamptz(3)
   handoverEvidenceKey  String?       @map("handover_evidence_key")
   riderCostRwf         BigInt?       @map("rider_cost_rwf")
+  /// DR-174: the trip is paused at the BeautyBOX hub.
+  heldAtHub            Boolean       @default(false) @map("held_at_hub")
+  splitReason          String?       @map("split_reason")
   version              Int           @default(1)
   createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  order Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  stops FulfillmentStop[]
 
   @@unique([orderId, sequence])
   @@map("fulfillments")
+  @@schema("commerce")
+}
+
+enum FulfillmentStopState {
+  PENDING_PACK
+  READY_FOR_PICKUP
+  COLLECTED
+  CANCELLED
+
+  @@schema("commerce")
+}
+
+/// One shop pickup on a rider trip (DR-185). A trigger keeps the stop, its trip and its slice on one order;
+/// a partial unique index allows one stop that is not CANCELLED per slice.
+model FulfillmentStop {
+  id                   String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId              String               @map("order_id") @db.Uuid
+  fulfillmentId        String               @map("fulfillment_id") @db.Uuid
+  vendorOrderId        String               @map("vendor_order_id") @db.Uuid
+  sequence             Int
+  state                FulfillmentStopState @default(PENDING_PACK)
+  /// The rider's 4-digit code: a keyed hash to check it, and an encrypted copy cleared on COLLECTED.
+  pickupCodeHash       String?              @map("pickup_code_hash")
+  pickupCodeEncrypted  String?              @map("pickup_code_encrypted")
+  pickupCodeAttempts   Int                  @default(0) @map("pickup_code_attempts")
+  pickupCodeLockedAt   DateTime?            @map("pickup_code_locked_at") @db.Timestamptz(3)
+  readyAt              DateTime?            @map("ready_at") @db.Timestamptz(3)
+  collectedAt          DateTime?            @map("collected_at") @db.Timestamptz(3)
+  collectedByActorType ActorType?           @map("collected_by_actor_type")
+  collectedByActorId   String?              @map("collected_by_actor_id")
+  overrideReason       String?              @map("override_reason")
+  version              Int                  @default(1)
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  fulfillment Fulfillment @relation(fields: [fulfillmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorOrder VendorOrder @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([fulfillmentId, sequence])
+  @@index([orderId, id])
+  @@map("fulfillment_stops")
   @@schema("commerce")
 }
 
@@ -2121,15 +2232,15 @@ model BundleItem {
 }
 
 model PushEnrollment {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  orderId      String   @map("order_id") @db.Uuid
-  deviceHash   String   @map("device_hash")
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId      String         @map("order_id") @db.Uuid
+  deviceHash   String         @map("device_hash")
   /// Authenticated ciphertext. Cleared on unsubscribe, revocation, expiry or completion.
   subscription String?
   locale       String
-  expiresAt    DateTime @map("expires_at") @db.Timestamptz(3)
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  order        Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  expiresAt    DateTime       @map("expires_at") @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  order        Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
   deliveries   PushDelivery[]
 
   @@unique([orderId, deviceHash])
@@ -2140,11 +2251,11 @@ model PushEnrollment {
 }
 
 model PushDelivery {
-  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  enrollmentId String   @map("enrollment_id") @db.Uuid
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  enrollmentId String         @map("enrollment_id") @db.Uuid
   event        String
-  state        String   @default("QUEUED")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  state        String         @default("QUEUED")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   enrollment   PushEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
 
   @@unique([enrollmentId, event])
