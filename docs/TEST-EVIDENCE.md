@@ -1,5 +1,29 @@
 # Test evidence
 
+## Phase 2 Milestone 3b-2 deployed — 23 December 2026
+
+Source: `main` at `25fc557001c391b899365ffd7f28f2d9f998afa8`, the merge commit of [PR #112](https://github.com/Joshuahobby/BeautyBOX/pull/112) (head `8fd7e47869f54c4e3b0e28ce5502644088b1c1bc`, zero database migrations, merged with a merge commit on 23 December 2026). All three checks passed on `8fd7e47869f54c4e3b0e28ce5502644088b1c1bc` (`Build, data and browser checks` in GitHub Actions run `51373014063`, job `158722577109`; `Vercel`; and `Vercel Preview Comments`). The first CI run (`51363613214` on `c422dca`) failed only on two `1300px` category-row wrap assertions (`marketplace-homepage.spec.ts:86` and `phase2-m3b2-marketplace.spec.ts:832`) under Linux font metrics, fixed in `8fd7e47` (`Layout.module.css`).
+
+Read-only checks on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` after the Vercel production deploy (23 December 2026, ~16:21 UTC):
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | HTTP `200`, `X-Beautybox-Revision: 25fc557001c391b899365ffd7f28f2d9f998afa8` |
+| `GET /shops` | HTTP `200`, body contains `"Marketplace shops coming soon"` |
+| `GET /shops/nonexistent-shop-check` (`Accept: text/html`, `Sec-Fetch-Dest: document`) | HTTP `404` |
+| `GET /shops/beautybox` (first-party slug, `Accept: text/html`, `Sec-Fetch-Dest: document`) | HTTP `404` (matches `marketplaceEnabled = false`, DR-189) |
+| `GET /api/v1/shops` | HTTP `200`, returns only the first-party seller (`slug: "beautybox"`, `name: "BeautyBOX (demo seller record)"`, `isFirstParty: true`, `productCount: 74`); zero third-party shops |
+| `GET /api/v1/vendor/money` (new in M3b-2) | HTTP `401` without a seller session |
+| `POST /api/v1/cart/save-shop` (new in M3b-2; no session, no `Origin`) | HTTP `403` |
+| `GET /api/v1/vendor/app` | HTTP `200`, `{"pushKey":null,"support":{"whatsapp":"+250788641811","phone":"+250788641811"}}` |
+| `GET /api/v1/mobile-app` | HTTP `200` |
+
+Note: non-document requests to `/shops/nonexistent-shop-check` without `Accept: text/html` or `Sec-Fetch-Dest: document` bypass `isDocumentRequest` in `src/server/missing-page.ts` and stream HTTP `200`, as designed for router fetches/prefetches.
+
+**Follow-up spotted live:** the hosted first-party seller row currently carries the display name `"BeautyBOX (demo seller record)"` (`slug: "beautybox"`). Rename it before opening `marketplaceEnabled`.
+
+**Not run, and why:** signed-in marketplace flows on live (every marketplace switch stays off), any hosted database write or migration (zero migrations in M3b-2), Spec §10 physical Android and iPhone checks, isolated `STAGING` dark runs (isolated staging does not exist yet, DR-175), real pawaPay deposits/refunds/payouts, and real SMS or e-mail sends.
+
 ## Phase 2 Milestone 3b-2 (marketplace UI) — 23 December 2026
 
 Source: branch `t3/phase2-m3b2`, cut from `origin/main` at `bccb807e87cb86d51ef54d79eb8ed2b3d162c1ef`, code head `b2ec0061e07079c83297cd0b347220ce26feaed8`. All runs were local on Windows with Node 22 and local PostgreSQL 16 (`beautybox_test`) using synthetic data and simulated providers only. **Zero database migrations; nothing has been pushed, merged or deployed, and no hosted database, pawaPay endpoint, SMS gateway or real e-mail service was touched.**

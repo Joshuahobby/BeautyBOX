@@ -414,7 +414,7 @@ Rules that hold for every new operation:
 
 ## CC-55 — Marketplace reads, save shop for later and seller money (Phase 2 Milestone 3b-2)
 
-Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive: 4 new paths with 4 operations, 1 modified existing path, 6 new schemas and 7 extended existing schemas. No existing path, field or status code is removed or narrowed. Paths are relative to `/api/v1`. **Built on `t3/phase2-m3b2`; not merged or deployed yet.** Zero database migrations; every marketplace switch stays off.
+Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive: 4 new paths with 4 operations, 1 modified existing path, 6 new schemas and 7 extended existing schemas. No existing path, field or status code is removed or narrowed. Paths are relative to `/api/v1`. **Merged and live on 23 December 2026** via [PR #112](https://github.com/Joshuahobby/BeautyBOX/pull/112) (`25fc557`). Zero database migrations; every marketplace switch stays off.
 
 **New paths (4 paths, 4 operations).**
 
