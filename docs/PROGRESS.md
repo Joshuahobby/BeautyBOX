@@ -233,7 +233,8 @@ Next actions, in this order:
 
 - **Six Minor review notes are open,** two from each of the last three fix reviews (Wave B Task 2, Wave B Task 3 and Wave C Task 4A). None blocked approval.
 - **The two from Wave B Task 2 are about `currencyNumbers()`** (`src/modules/neza/checks.ts`): how a word that joins a range ("to") binds to the amounts around it, and a difference in how a range is read when the currency comes after the amounts. A reply that fails the check is replaced by fixed wording, so the risk is a correct reply being refused, not a wrong price being shown.
-- **The other four notes** (Wave B Task 3 and Wave C Task 4A) were reported to the author of this entry only as counts, so they are not written out here.
+- **The two from Wave B Task 3** (`src/components/neza/NezaChat.tsx`): pre-existing `load()` filters `e && e.role !== "error"` without validating per-entry shapes, and `cardList()` checks `typeof card === "object" && card !== null` without `!Array.isArray(card)` (unlike `deliveryEstimate`).
+- **The two from Wave C Task 4A** (`tests/e2e/phase2-m3c-neza2.spec.ts`): counter-range `waitForResponse` matches the path without checking the `from`/`to` URL query span for each range, and `awayFromKigaliMidnight()` adds to `test.info().timeout` unconditionally (which would override `--timeout=0` if invoked between `23:54` and `00:02` Kigali time).
 - **The French wording** of the concierge is a draft until a native speaker has reviewed it (blocker above).
 
 **Where Phase 2 / M3b-2 stands, 23 December 2026.**

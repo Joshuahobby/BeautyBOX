@@ -646,7 +646,7 @@ ROLLBACK;
 
 Then repeat the read-only plan: it must report `27 applied; 0 pending`.
 
-**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Then check in Staff → Settings that the Neza marketplace switch ("Let Neza search shops, bundles and Kigali delivery estimates") is off and that `marketplaceEnabled` is still off, and that `GET /api/v1/staff/neza-knowledge` answers `401` without a staff session.
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Then check in Staff → Settings that the Neza marketplace switch ("Let Neza search shops, bundles and Kigali delivery estimates (still shows only shops visible to shoppers)") is off and that `marketplaceEnabled` is still off, and that `GET /api/v1/staff/neza-knowledge` answers `401` without a staff session.
 
 **Turning Neza's marketplace switch on is a separate step, and not part of this runbook.** It changes only through Staff → Settings, which versions and audits it. Before it is turned on for the public: a native French speaker reviews the fixed wording in `src/modules/neza/concierge-copy.ts` and the French chat labels (DR-196), and the founder decides. While `marketplaceEnabled` is off, turning Neza's switch on shows no third-party shop or product (DR-194).
 
