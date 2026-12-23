@@ -5,7 +5,7 @@ import type { WeeklyHours } from "@/lib/weekly-hours";
 import { listProducts, stockScope, type PublicProduct } from "@/modules/catalog/catalog";
 import { isSellerSellable, sellableSellerWhere, visibleProductCondition } from "@/modules/inventory/eligibility";
 import { now } from "@/modules/shared/clock";
-import { notFound } from "@/modules/shared/errors";
+import { isDomainError, notFound } from "@/modules/shared/errors";
 import { ALWAYS_OPEN, shopOpenStates } from "./hours";
 
 // Public shop pages (Phase 2 M3b-2, contract CC-55).
@@ -127,6 +127,20 @@ export async function getPublicShopSummary(slug: string): Promise<PublicShopSumm
     scope.marketplaceEnabled && row.type === "THIRD_PARTY" && row.visibleToShoppers && row.status === "APPROVED" && row.isActive && row.isPaused;
   if (pausedByOwner) return { kind: "PAUSED", shopName: row.name, slug: row.slug };
   throw notFound();
+}
+
+/**
+ * Whether /shops/<slug> would show a page: an open shop or one its owner has paused. It asks
+ * getPublicShopSummary itself, so the proxy's 404 and the page can never disagree.
+ */
+export async function isPublicShopSlug(slug: string): Promise<boolean> {
+  try {
+    await getPublicShopSummary(slug);
+    return true;
+  } catch (error) {
+    if (isDomainError(error) && error.code === "NOT_FOUND") return false;
+    throw error;
+  }
 }
 
 /**

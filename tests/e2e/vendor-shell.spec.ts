@@ -24,7 +24,8 @@ const FRENCH = ["Accueil", "Commandes", "Produits", "Revenus", "Boutique"];
 const TAB_PAGES = [
   { path: "/vendor/orders", tab: "Orders", empty: "No orders yet" },
   { path: "/vendor/products", tab: "Products", empty: "No products yet" },
-  { path: "/vendor/money", tab: "Money", empty: "No money yet" },
+  // The Money tab is the balance screen since M3b-2, not an empty-state page: a new shop sees its (zero) balance.
+  { path: "/vendor/money", tab: "Money", empty: "Your balance" },
 ];
 const FAILED = "Shop updates could not be changed. Check your connection and try again.";
 
