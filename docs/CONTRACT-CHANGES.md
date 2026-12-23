@@ -440,3 +440,53 @@ Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive:
 - **`StaffVendorDetail`**: adds `visibleToShoppers`, `payoutDestinationVersion` and `payoutDestinationVerifiedAt`.
 
 **Conformance.** Verified by the CC-55 scenario in `tests/integration/contract.test.ts`, `tests/integration/phase2-m3b2-reads.test.ts` (25/25 passed at `b2ec006`, including SQL-capture checks that encrypted payout destinations and pickup-code columns are never selected), `tests/integration/phase2-m2b-google-identity.test.ts` (`VENDOR_ROUTES` updated), and `npm run contract:check`.
+
+## CC-56 — Neza 2.0: staff knowledge, counters, the concierge setting and chat cards (Phase 2 Milestone 3c)
+
+Contract version 1.2.20, 23 December 2026 (DR-194 to DR-198). Strictly additive: 5 new paths with 6 operations, 6 new schemas and 2 extended existing schemas. The contract goes from 132 paths, 153 operations and 175 schemas to 137, 159 and 181. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. **Built on branch `t3/phase2-m3c`; not merged or deployed yet.** The migration behind it, `20261224000000_phase2_m3c_neza_2`, is not yet applied to hosted `PRODUCTION`. `nezaMarketplaceEnabled` is off by default, and every marketplace switch stays off.
+
+Rules that hold for all six new operations:
+
+- **Who may call.** `StaffSession`, with the new capability `neza.knowledgeWrite`, which ADMIN and OPERATIONS hold. No staff session is 401; FINANCE and SUPPORT are 403.
+- **Never cached.** Every answer is `private, no-store`.
+- **Strict requests.** An unknown field in a body is 422 `VALIDATION_ERROR`. An unknown or repeated query parameter is 422.
+- **Writes.** The four writes (`POST`, `PATCH`, publish, archive) require an `Idempotency-Key` (16 to 128 characters). A replay returns the entry as it stands; the same key with a different body is 409 `IDEMPOTENCY_CONFLICT`. Each write is audited.
+- **Ids and versions.** `entryId` is a UUID path parameter; an unknown or malformed id is 404. An out-of-date `expectedVersion` is 409 `VERSION_CONFLICT`.
+- **Errors.** Refusals use the usual `Error` shape (`default` response).
+
+**New paths (5 paths, 6 operations).**
+
+- **`GET /staff/neza-knowledge` (`listNezaKnowledge`)**: what staff have written for Neza, the latest change first. Optional query parameters: `locale` (`en` or `fr`), `status` (`DRAFT`, `PUBLISHED` or `ARCHIVED`), `topic` (one of the eight topics below), `cursor` (UUID: the id of the last entry of the previous page; 404 when it names no entry) and `limit` (integer, 1 to 100; 50 when left out). Answers `200` `NezaKnowledgePage`.
+- **`POST /staff/neza-knowledge` (`createNezaKnowledge`)**: writes a new entry, which starts as a `DRAFT`. Neza does not read a draft. Body `NezaKnowledgeCreateInput`. Answers `201` `NezaKnowledgeEntry`. A slug already used in the same language is 409 `CONFLICT`. Text that is not plain words is 422 with the field named.
+- **`PATCH /staff/neza-knowledge/{entryId}` (`updateNezaKnowledge`)**: changes an entry's topic, words or button. Body `NezaKnowledgeUpdateInput`. Answers `200` `NezaKnowledgeEntry`. A published entry stays published, so the change is what Neza says next. An `ARCHIVED` entry is 409 `ACTION_NOT_ALLOWED`: publish it again first. A request that changes nothing keeps the version.
+- **`POST /staff/neza-knowledge/{entryId}/publish` (`publishNezaKnowledge`)**: publishes a draft, or an archived entry again. Body `NezaKnowledgeTransitionInput`. Answers `200` `NezaKnowledgeEntry`. An entry that is already `PUBLISHED` is 409 `ACTION_NOT_ALLOWED`.
+- **`POST /staff/neza-knowledge/{entryId}/archive` (`archiveNezaKnowledge`)**: archives an entry so Neza stops answering from it, at once. Nothing is deleted. Body `NezaKnowledgeTransitionInput`. Answers `200` `NezaKnowledgeEntry`. An entry that is already `ARCHIVED` is 409 `ACTION_NOT_ALLOWED`.
+- **`GET /staff/neza-knowledge/counters` (`getNezaKnowledgeCounters`)**: Neza's aggregate counters over an inclusive range of UTC days. Optional query parameters: `from` and `to` (dates, `YYYY-MM-DD`), `locale` (`en` or `fr`) and `event` (one of the 14 events below). With neither `from` nor `to` it is the last 30 days; with one of them, 30 days from that bound; 93 days at most. A longer range, or `to` before `from`, is 422. Answers `200` `NezaKnowledgeCounters`.
+
+**New schemas (6).** Each is a strict object (`additionalProperties: false`).
+
+- **`NezaKnowledgeEntry`**: 17 fields, all required: `id` (UUID), `slug`, `locale` (`en` or `fr`), `topic`, `title`, `body`, `ctaHref` (string or null), `ctaLabel` (string or null), `status` (`DRAFT`, `PUBLISHED` or `ARCHIVED`), `version` (integer from 1; goes up with every change), `createdAt`, `updatedAt`, `publishedAt` (or null; kept when the entry is archived), `archivedAt` (or null), `createdByName`, `updatedByName` and `publishedByName` (or null). The names are staff display names.
+- **`NezaKnowledgePage`**: `items` (at most 100 `NezaKnowledgeEntry`) and `nextCursor` (UUID, or null on the last page). Both required.
+- **`NezaKnowledgeCreateInput`**: required `slug` (2 to 80 characters, lower-case letters, digits and single hyphens; one entry per slug in each language, and it never changes), `locale`, `topic`, `title` (3 to 140 characters) and `body` (10 to 2,000 characters). Optional `ctaHref` (a page on this site: one leading slash, never `//host`, no backslash or white space, at most 200 characters; or null) and `ctaLabel` (1 to 80 characters; or null). `ctaHref` and `ctaLabel` go together: both set, or both null. Left out, the entry has no button.
+- **`NezaKnowledgeUpdateInput`**: required `expectedVersion` (integer from 1) and `reason` (1 to 500 characters, recorded in the audit trail). Optional `topic`, `title`, `body`, `ctaHref` and `ctaLabel`, with the same limits; at least one of the five must be sent. A field left out keeps its value. The slug and the language never change.
+- **`NezaKnowledgeTransitionInput`**: `expectedVersion` and `reason`, both required.
+- **`NezaKnowledgeCounters`**: five fields, all required. `from` and `to` (dates); `totals` (at most 14 items of `event` and `count`: one total per counted event over the range, zero when nothing was counted, or only the event asked for); `items` (at most 2,000 rows of `day`, `locale`, `event`, `topic` and `count`, the latest day first; `topic` is a coarse code of at most 32 characters, such as a category slug or a tool name, and never text a shopper typed); and `truncated` (true when the range had more than 2,000 rows).
+
+Values used above:
+
+- **Topics (8):** `DELIVERY`, `PAYMENT`, `RETURNS`, `MARKETPLACE`, `SHOPS`, `SELLERS`, `POLICY`, `FAQ`.
+- **Events (14):** the 10 that exist, `MESSAGE_ANSWERED`, `MESSAGE_FIXED`, `MESSAGE_UNAVAILABLE`, `PRODUCT_OPEN`, `ORDER_CHECK`, `PERSON_OPEN`, `CRITERION_EDIT`, `GUIDED_FALLBACK`, `UNRESOLVED_TOPIC` and `TURN_COMPLETED`, and 4 new ones, `ZERO_MATCH_CATEGORY`, `NOT_SURE`, `HANDOVER` and `VENDOR_ONBOARDING`.
+- **Plain words only.** In `title`, `body` and `ctaLabel`: markup or a `<` or `>` sign, a web address, a phone number, an e-mail address, an order number, a written-out password or PIN, or an ID or account number is 422.
+
+**Extended existing schemas (2).**
+
+- **`Settings`** (`GET /staff/settings` and `PUT /staff/settings`): adds `nezaMarketplaceEnabled` (boolean, not in `required`). It lets Neza talk about marketplace shops, bundles and delivery. It is off by default and independent of `marketplaceEnabled`: a shop or product shoppers cannot see stays hidden from Neza too. Left out of an update, the current value is kept.
+- **`NezaChatReply`** (`POST /neza/chat`): `reply` gains three optional fields, and a product card gains one. The required fields of `reply` (`source`, `text`, `products`, `actions`) and of a product card are unchanged. Every new object is strict.
+  - `reply.products[].seller` (optional): `name` (1 to 120 characters), `slug` (string or null) and `isFirstParty`, all three required.
+  - `reply.shops` (optional, at most 4): each has `slug`, `name`, `href` (a page on this site, at most 200 characters), `isFirstParty`, `neighborhood` (or null), `openNow`, `nextOpenLabel` (or null) and `productCount` (integer from 0), all required.
+  - `reply.bundles` (optional, at most 4): each has `id`, `name`, `percentOff` (integer, 1 to 90), `productCount` (integer from 2), `href`, `shopName` (or null), `shopSlug` (or null) and `endsAt` (date and time, or null), all required.
+  - `reply.deliveryEstimate` (optional; an object or null): `window` (`SAME_DAY` or `NEXT_MORNING`), `cutoffKigali` (a clock time, `HH:MM`), `label` (at most 300 characters, or null), `bandLabel` (at most 120 characters, or null), `feeRwf` (integer from 0, or null), `extraStopFeeRwf` (integer from 0, or null), `shopCount` (integer from 1) and `href`, all required.
+
+  The request of `POST /neza/chat` is unchanged. With `nezaMarketplaceEnabled` off, a reply carries none of the new fields.
+
+**Conformance.** `tests/integration/contract.test.ts` has a CC-56 scenario ("Neza knowledge entries, their counters and the marketplace setting conform") that calls all six new operations through the real route handlers, saves settings with and without `nezaMarketplaceEnabled`, and checks every answer against the contract. `tests/integration/phase2-m3c-schema-knowledge.test.ts` covers the migration, the runtime role's privileges, the database checks, the role refusals, the lifecycle, replays, conflicts, the plain-words refusals, the audit rows and the index plan. `npm run contract:check` passes. Results and what was not run: [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-3c-neza-20-mall-concierge--injection-hardening--23-december-2026).

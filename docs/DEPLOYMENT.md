@@ -535,6 +535,128 @@ Then repeat the read-only plan: 26 applied, 0 pending.
 - **`vendor_payouts` has no index for the Finance queue order** `(created_at DESC, id DESC)`. It held 0 rows on the hosted database at the M3a post-apply check on 22 December 2026. Add the index in a later migration when payout history grows.
 - **`vendor_orders_sla_open_idx` has no application reader yet:** each slice's SLA runs from its own job. The index is kept for a future sweep.
 
+### Phase 2 Milestone 3c: Neza 2.0 (23 December 2026)
+
+M3c adds one migration (DR-194 to DR-198, contract CC-56): `20261224000000_phase2_m3c_neza_2`. **It is not yet applied to the hosted `PRODUCTION` database.** The branch `t3/phase2-m3c` (code head `2cd07f8`) is not merged or deployed. Nothing in this section has been run on a hosted database; the checks below were run only on a local synthetic database ([evidence](TEST-EVIDENCE.md#phase-2-milestone-3c-neza-20-mall-concierge--injection-hardening--23-december-2026)). Neza's marketplace switch, `nezaMarketplaceEnabled`, starts `false`, and `marketplaceEnabled` stays `false` and locked. Applying the migration and deploying the build opens nothing.
+
+What the migration changes:
+
+- **One new settings column.** `settings_versions.neza_marketplace_enabled` (`boolean NOT NULL DEFAULT false`).
+- **A wider counter allowlist.** `neza_daily_counters_event_check` is dropped and added again with 14 events: the 10 it had, plus `ZERO_MATCH_CATEGORY`, `NOT_SURE`, `HANDOVER` and `VENDOR_ONBOARDING`. Every earlier event stays valid.
+- **One enum and one table.** `NezaKnowledgeStatus` (`DRAFT`, `PUBLISHED`, `ARCHIVED`) and `commerce.neza_knowledge_entries`, with its checks, three foreign keys to `staff_members`, the unique index `neza_knowledge_entries_slug_locale_key` on `(slug, locale)` and the read index `neza_knowledge_entries_locale_status_topic_updated_idx` on `(locale, status, topic, updated_at DESC, id DESC)`.
+- **Runtime grants (DR-009).** `beautybox_runtime` gets `SELECT, INSERT, UPDATE` on the new table and no `DELETE` or `TRUNCATE`: an entry is archived, never deleted.
+- It drops nothing a build reads, renames nothing, adds no job type and backfills no rows.
+
+The migration runs in one transaction under `hosted:migrate` and does not use `CONCURRENTLY`. Apply it from a checkout of the M3c branch, updated from `main`: the command stops if the database has a migration this checkout lacks, and applies every pending one.
+
+**Before the hosted apply.** Do these in order. Stop at the first one that fails, and report it; do not edit rows by hand.
+
+1. **DR-037 compatibility of the live build. Passed on 23 December 2026 for `25fc557`: 6 of 6 suites and 111 of 111 tests, with no schema error ([evidence](TEST-EVIDENCE.md#dr-037-live-25fc557-on-m3c-compatibility-check--23-december-2026)).** Read the live build from `X-Beautybox-Revision` on both hosts first. On 23 December 2026 at 20:20 UTC both answered `08f3c21`, the merge of the documentation pull request #113, which changes only four documentation files on top of `25fc557`, so the result holds for it. If the live build has any other code change when you apply, repeat the check for that revision first: in a separate local worktree, apply all 27 migrations from the M3c branch to a local database, check out the live build without resetting the database, run `npm run db:generate` with that build's own schema, then its integration suites. Explain every failure by name. Record the result in TEST-EVIDENCE before going on.
+2. **The database is in the state the migration expects.** Run this read-only query.
+
+   ```sql
+   BEGIN READ ONLY;
+   -- the new setting column is not there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+      AND column_name = 'neza_marketplace_enabled';
+   -- the new table is not there yet: must be empty (null)
+   SELECT to_regclass('commerce.neza_knowledge_entries');
+   -- the new enum is not there yet: must be 0
+   SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'commerce' AND t.typname = 'NezaKnowledgeStatus';
+   -- the counter check the migration replaces, under its own name: must be 1, with 10 events
+   SELECT count(*), max((SELECT count(*) FROM regexp_matches(pg_get_constraintdef(c.oid), '''[A-Z_]+''', 'g')))
+     FROM pg_constraint c
+    WHERE c.conrelid = 'commerce.neza_daily_counters'::regclass
+      AND c.conname = 'neza_daily_counters_event_check';
+   -- no counted event outside the 14 the new check allows: must be 0
+   SELECT count(*) FROM commerce.neza_daily_counters WHERE event NOT IN (
+     'MESSAGE_ANSWERED', 'MESSAGE_FIXED', 'MESSAGE_UNAVAILABLE', 'PRODUCT_OPEN', 'ORDER_CHECK', 'PERSON_OPEN',
+     'CRITERION_EDIT', 'GUIDED_FALLBACK', 'UNRESOLVED_TOPIC', 'TURN_COMPLETED',
+     'ZERO_MATCH_CATEGORY', 'NOT_SURE', 'HANDOVER', 'VENDOR_ONBOARDING');
+   -- the runtime group role the grants name exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   -- the marketplace is off: must be false
+   SELECT marketplace_enabled FROM commerce.settings_versions ORDER BY version DESC LIMIT 1;
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** from the branch checkout. It must report `26 applied; 1 pending: 20261224000000_phase2_m3c_neza_2` and list nothing else as pending. Stop on anything else, for example PR #3's `20261101000000`.
+4. **A quiet window.** The migration starts with `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE NOWAIT` on `settings_versions` and `neza_daily_counters`, and `SHARE ROW EXCLUSIVE MODE NOWAIT` on `staff_members`. `NOWAIT` means it does not queue behind a request that is reading settings or counting a Neza event at that instant: it fails at once with `55P03`, rolls back cleanly and changes nothing. That is by design, so the migration can never form a lock cycle with a settings save or a counter write in flight. **If it fails with `55P03`, nothing is broken: run it again in a quieter moment.** Nearly every page reads the settings, so expect to retry on a busy shop. Once it holds the locks, requests that read settings wait until it commits; the tables are small, so that takes moments. This was not rehearsed under live traffic.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+**After the apply, before merging,** run these read-only checks on the same database:
+
+```sql
+BEGIN READ ONLY;
+-- the new setting column: must be boolean, NO, false
+SELECT data_type, is_nullable, column_default FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+   AND column_name = 'neza_marketplace_enabled';
+-- both switches in the current settings: must be false, false
+SELECT neza_marketplace_enabled, marketplace_enabled
+  FROM commerce.settings_versions ORDER BY version DESC LIMIT 1;
+-- no settings version has Neza's marketplace switch on: must be 0
+SELECT count(*) FROM commerce.settings_versions WHERE neza_marketplace_enabled;
+-- the new table has the same owner as the rest of the schema, and is empty: must be true, 0
+SELECT t.tableowner = s.tableowner FROM pg_tables t, pg_tables s
+ WHERE t.schemaname = 'commerce' AND t.tablename = 'neza_knowledge_entries'
+   AND s.schemaname = 'commerce' AND s.tablename = 'settings_versions';
+SELECT count(*) FROM commerce.neza_knowledge_entries;
+-- its two indexes: must be 2
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND tablename = 'neza_knowledge_entries'
+   AND indexname IN ('neza_knowledge_entries_slug_locale_key',
+                     'neza_knowledge_entries_locale_status_topic_updated_idx');
+-- the slug index is unique on (slug, locale): must be 1
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'neza_knowledge_entries_slug_locale_key'
+   AND indexdef LIKE 'CREATE UNIQUE INDEX%(slug, locale)';
+-- the read index has its five columns in order: must be 1
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname = 'neza_knowledge_entries_locale_status_topic_updated_idx'
+   AND indexdef LIKE '%(locale, status, topic, updated_at DESC, id DESC)';
+-- the enum: must be {DRAFT,PUBLISHED,ARCHIVED}
+SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_enum e
+  JOIN pg_type t ON t.oid = e.enumtypid JOIN pg_namespace n ON n.oid = t.typnamespace
+ WHERE n.nspname = 'commerce' AND t.typname = 'NezaKnowledgeStatus';
+-- the runtime role may read, add and change entries, never delete: must be true, true, true, false, false
+SELECT has_table_privilege('beautybox_runtime', 'commerce.neza_knowledge_entries', 'SELECT'),
+       has_table_privilege('beautybox_runtime', 'commerce.neza_knowledge_entries', 'INSERT'),
+       has_table_privilege('beautybox_runtime', 'commerce.neza_knowledge_entries', 'UPDATE'),
+       has_table_privilege('beautybox_runtime', 'commerce.neza_knowledge_entries', 'DELETE'),
+       has_table_privilege('beautybox_runtime', 'commerce.neza_knowledge_entries', 'TRUNCATE');
+-- the counter check is validated and names 14 events, the four new ones among them: must be true, 14, true
+SELECT c.convalidated,
+       (SELECT count(*) FROM regexp_matches(pg_get_constraintdef(c.oid), '''[A-Z_]+''', 'g')),
+       pg_get_constraintdef(c.oid) LIKE '%ZERO_MATCH_CATEGORY%'
+         AND pg_get_constraintdef(c.oid) LIKE '%NOT_SURE%'
+         AND pg_get_constraintdef(c.oid) LIKE '%HANDOVER%'
+         AND pg_get_constraintdef(c.oid) LIKE '%VENDOR_ONBOARDING%'
+  FROM pg_constraint c
+ WHERE c.conrelid = 'commerce.neza_daily_counters'::regclass
+   AND c.conname = 'neza_daily_counters_event_check';
+ROLLBACK;
+```
+
+Then repeat the read-only plan: it must report `27 applied; 0 pending`.
+
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Then check in Staff → Settings that the Neza marketplace switch ("Let Neza search shops, bundles and Kigali delivery estimates") is off and that `marketplaceEnabled` is still off, and that `GET /api/v1/staff/neza-knowledge` answers `401` without a staff session.
+
+**Turning Neza's marketplace switch on is a separate step, and not part of this runbook.** It changes only through Staff → Settings, which versions and audits it. Before it is turned on for the public: a native French speaker reviews the fixed wording in `src/modules/neza/concierge-copy.ts` and the French chat labels (DR-196), and the founder decides. While `marketplaceEnabled` is off, turning Neza's switch on shows no third-party shop or product (DR-194).
+
+**Rollback.** Leave the schema in place.
+
+- **Everything is additive.** The M3b-2 build (`25fc557`, live as `08f3c21` with its documents) ignores the new column and table; its settings saves omit the column, so the default `false` applies, and it writes only the 10 earlier counter events, which the wider check still allows. The DR-037 run for `25fc557` passed on 23 December 2026 ([evidence](TEST-EVIDENCE.md#dr-037-live-25fc557-on-m3c-compatibility-check--23-december-2026)).
+- **A rolled-back build turns Neza's switch off at its next settings save,** because each save writes a new settings version without the column. Published knowledge entries stay in the table, unread, and counter rows for the four new events stay, uncounted further.
+- **Do not narrow the counter check or drop the table by hand.** Rows with the new events would break a narrower check.
+- **The rollback floor does not change:** it is still the M2a build (DR-180).
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.
