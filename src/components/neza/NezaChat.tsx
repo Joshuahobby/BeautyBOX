@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
@@ -28,8 +28,44 @@ const STORAGE_KEY = "bb-neza-chat-v1";
 const MAX_MESSAGE = 500;
 /** Recent messages sent with each new one, so follow-up questions make sense. */
 const HISTORY = 12;
-/** Pages where a floating assistant would compete with paying: no launcher there. */
-const HIDDEN_ON = /^\/(checkout|payment)(\/|$)/;
+/**
+ * Pages where a floating assistant would compete with paying, signing in or a seller's own bottom
+ * bar: no launcher there or on any page below them (spec 7.0). The seller pages have their own
+ * layout today; they are listed so the rule holds wherever the launcher is mounted.
+ */
+const HIDDEN_ON = /^\/(checkout|payment|vendor|sell|login)(\/|$)/;
+/**
+ * Any open dialog, drawer or sheet except Neza's own window. Neza's launcher stays in the page
+ * while its window is open, so focus can return to it on close.
+ */
+const OTHER_DIALOG = '[role="dialog"]:not([data-neza-panel]), [role="alertdialog"]';
+
+const otherDialogOpen = () => document.querySelector(OTHER_DIALOG) !== null;
+const noDialogOnServer = () => false;
+const noopSubscribe = () => () => undefined;
+const neverCovered = () => false;
+
+function watchDialogs(onChange: () => void) {
+  // Dialogs are mounted when they open and removed when they close, here and in the libraries
+  // used; a role set later is watched too. Skip text/non-element mutations and emit only on flips.
+  let last = otherDialogOpen();
+  const observer = new MutationObserver((records) => {
+    const relevant = records.some(
+      (record) =>
+        record.type === "attributes" ||
+        [...record.addedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE) ||
+        [...record.removedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE),
+    );
+    if (!relevant) return;
+    const next = otherDialogOpen();
+    if (next !== last) {
+      last = next;
+      onChange();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role"] });
+  return () => observer.disconnect();
+}
 const REFERENCE_FORMAT = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
@@ -269,7 +305,15 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const m = nezaMessages[locale];
-  const hidden = HIDDEN_ON.test(pathname ?? "");
+  // The floating launcher never sits on top of another dialog, drawer or sheet (spec 7.0).
+  const routeHidden = HIDDEN_ON.test(pathname ?? "");
+  const coveredByDialog = useSyncExternalStore(
+    routeHidden ? noopSubscribe : watchDialogs,
+    routeHidden ? neverCovered : otherDialogOpen,
+    noDialogOnServer,
+  );
+  if (coveredByDialog && open) setOpen(false);
+  const hidden = routeHidden || coveredByDialog;
 
   // On first open, restore this tab's conversation, or pick French when the page is in French.
   function onOpenChange(next: boolean) {
@@ -383,6 +427,7 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
         <Dialog.Overlay className={styles.overlay} />
         <Dialog.Content
           className={styles.panel}
+          data-neza-panel=""
           lang={locale}
           aria-describedby={`${baseId}-notice`}
           onOpenAutoFocus={(e) => {

@@ -1,5 +1,6 @@
 import "server-only";
-import type { OrderState, Prisma } from "@/generated/prisma/client";
+import type { DeliveryState, FulfillmentStopState, OrderState, Prisma, SellerStatus, SellerType, ShopperChoiceState, VendorOrderState } from "@/generated/prisma/client";
+import { MAX_PICKUP_CODE_ATTEMPTS } from "@/modules/fulfillment/pickup-code";
 import { db } from "@/server/db";
 import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
@@ -60,7 +61,61 @@ export type StaffOrderView = {
   attempts: { id: string; state: string; verificationFlag: string | null; method: string; createdAt: string }[];
   notifications: { event: string; state: string; lastErrorCode: string | null; createdAt: string }[];
   deliveryAttempts: { outcome: string; occurredAt: string; custody: string | null; reason: string | null }[];
+  // Additions (CC-55, M3b-2): what Staff -> Orders needs to run a marketplace order.
+  hasThirdParty: boolean;
+  complaintPayoutHoldActive: boolean;
+  shopperChoiceState: ShopperChoiceState | null;
+  shopperChoiceDeadlineAt: string | null;
+  estimatedDeliveryWindow: string | null;
+  isDeliveryOverridden: boolean;
+  /** The delivery fee that still applies after cancelled slices; null for an order from before M3a. */
+  effectiveDeliveryRwf: number | null;
+  /** The order's current slices, one per seller, each with its rider pickup. Never a pickup code. */
+  vendorSlices: StaffVendorSliceView[];
+  /** Every rider trip of the order, in order. */
+  fulfillments: {
+    id: string;
+    sequence: number;
+    state: DeliveryState;
+    riderReference: string | null;
+    heldAtHub: boolean;
+    splitReason: string | null;
+    collectedAt: string | null;
+    deliveredAt: string | null;
+    deliveredConfirmedAt: string | null;
+  }[];
 };
+
+export type StaffVendorSliceView = {
+  id: string;
+  reference: string;
+  sellerId: string;
+  sellerName: string;
+  sellerType: SellerType;
+  sellerStatus: SellerStatus;
+  state: VendorOrderState;
+  subtotalRwf: number;
+  slaDeadlineAt: string | null;
+  acceptedAt: string | null;
+  readyForPickupAt: string | null;
+  pickedUpAt: string | null;
+  deliveredConfirmedAt: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  /** The live pickup of the slice, else its latest cancelled one; null until a trip is planned. */
+  stop: {
+    id: string;
+    fulfillmentId: string;
+    fulfillmentSequence: number;
+    state: FulfillmentStopState;
+    sequence: number;
+    pickupCodeAttempts: number;
+    /** Too many wrong codes: only Operations can confirm this pickup now. */
+    pickupCodeLocked: boolean;
+  } | null;
+};
+
+const iso = (value: Date | null) => (value ? value.toISOString() : null);
 
 /** History rows returned on the order screen (newest kept). */
 export const AUDIT_LIMIT = 100;
@@ -164,7 +219,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
     where: { id: orderId },
     include: {
       lines: { include: { allocations: true } },
-      fulfillments: { where: { sequence: PRIMARY_FULFILLMENT_SEQUENCE }, take: 1 },
+      fulfillments: { orderBy: { sequence: "asc" } },
       attempts: { orderBy: { createdAt: "asc" } },
       refundCases: { include: { refunds: { orderBy: { createdAt: "asc" } } } },
       receipts: { orderBy: { verifiedAt: "asc" } },
@@ -175,6 +230,42 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
   });
   if (!order) throw notFound();
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
+  const primary = order.fulfillments.find((f) => f.sequence === PRIMARY_FULFILLMENT_SEQUENCE) ?? null;
+  const [slices, stops] = await Promise.all([
+    // The slices of the order as it stands now: its current revision, not superseded.
+    db().vendorOrder.findMany({
+      where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null },
+      orderBy: { sliceIndex: "asc" },
+      select: {
+        id: true, reference: true, sellerId: true, sellerType: true, state: true, subtotalRwf: true, slaDeadlineAt: true, acceptedAt: true,
+        readyForPickupAt: true, pickedUpAt: true, deliveredConfirmedAt: true, cancelledAt: true, cancellationReason: true,
+        seller: { select: { name: true, status: true } },
+      },
+    }),
+    db().fulfillmentStop.findMany({
+      // Scoped by orderId so PostgreSQL reads fulfillment_stops_order_id_id_idx instead of scanning the table.
+      where: { orderId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      // The code's hash and its encrypted copy are never selected.
+      select: { id: true, fulfillmentId: true, vendorOrderId: true, state: true, sequence: true, pickupCodeAttempts: true, pickupCodeLockedAt: true },
+    }),
+  ]);
+  const tripSequence = new Map(order.fulfillments.map((trip) => [trip.id, trip.sequence]));
+  const stopOf = (vendorOrderId: string): StaffVendorSliceView["stop"] => {
+    const own = stops.filter((stop) => stop.vendorOrderId === vendorOrderId);
+    const stop = own.find((candidate) => candidate.state !== "CANCELLED") ?? own[0];
+    if (!stop) return null;
+    return {
+      id: stop.id,
+      fulfillmentId: stop.fulfillmentId,
+      fulfillmentSequence: tripSequence.get(stop.fulfillmentId) ?? 0,
+      state: stop.state,
+      sequence: stop.sequence,
+      pickupCodeAttempts: stop.pickupCodeAttempts,
+      // Locked by its timestamp or by the count alone, the rule the pickup command and the dispatch brief use.
+      pickupCodeLocked: stop.pickupCodeLockedAt !== null || stop.pickupCodeAttempts >= MAX_PICKUP_CODE_ATTEMPTS,
+    };
+  };
   const allocations = lines.flatMap((l) => l.allocations);
   const allocationState: StaffOrderView["allocationState"] =
     allocations.length === 0
@@ -261,7 +352,7 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
         resolutionReference: r.resolutionReference,
       })),
     allocationState,
-    riderReference: order.fulfillments[0]?.riderReference ?? null,
+    riderReference: primary?.riderReference ?? null,
     distanceMetres: order.distanceMetres === null ? null : Number(order.distanceMetres),
     exceptions,
     audit: auditRows.map((r) => ({
@@ -272,12 +363,48 @@ export async function getStaffOrder(staff: StaffIdentity, orderId: string): Prom
     })),
     isDemo: order.dataOrigin !== "VERIFIED",
     holdReason: order.holdReason,
-    deliveryState: order.fulfillments[0]?.state ?? null,
+    deliveryState: primary?.state ?? null,
     contactVisible,
     cancellationRequest: request ? { operationId: request.id, reason: request.reason, requestedAt: request.createdAt.toISOString() } : null,
     receipts,
     attempts: order.attempts.map((a) => ({ id: a.id, state: a.state, verificationFlag: a.verificationFlag, method: a.method, createdAt: a.createdAt.toISOString() })),
     notifications: order.notifications.map((n) => ({ event: n.event, state: n.state, lastErrorCode: n.lastErrorCode, createdAt: n.createdAt.toISOString() })),
     deliveryAttempts: order.deliveryAttempts.map((d) => ({ outcome: d.outcome, occurredAt: d.occurredAt.toISOString(), custody: d.goodsCustody, reason: contactVisible ? d.reason : null })),
+    hasThirdParty: slices.some((slice) => slice.sellerType === "THIRD_PARTY"),
+    complaintPayoutHoldActive: order.complaintPayoutHoldActive,
+    shopperChoiceState: order.shopperChoiceState,
+    shopperChoiceDeadlineAt: iso(order.shopperChoiceDeadlineAt),
+    estimatedDeliveryWindow: order.estimatedDeliveryWindow,
+    isDeliveryOverridden: order.isDeliveryOverridden,
+    effectiveDeliveryRwf: order.effectiveDeliveryRwf === null ? null : toRwf(order.effectiveDeliveryRwf),
+    vendorSlices: slices.map((slice) => ({
+      id: slice.id,
+      reference: slice.reference,
+      sellerId: slice.sellerId,
+      sellerName: slice.seller.name,
+      sellerType: slice.sellerType,
+      sellerStatus: slice.seller.status,
+      state: slice.state,
+      subtotalRwf: toRwf(slice.subtotalRwf),
+      slaDeadlineAt: iso(slice.slaDeadlineAt),
+      acceptedAt: iso(slice.acceptedAt),
+      readyForPickupAt: iso(slice.readyForPickupAt),
+      pickedUpAt: iso(slice.pickedUpAt),
+      deliveredConfirmedAt: iso(slice.deliveredConfirmedAt),
+      cancelledAt: iso(slice.cancelledAt),
+      cancellationReason: slice.cancellationReason,
+      stop: stopOf(slice.id),
+    })),
+    fulfillments: order.fulfillments.map((trip) => ({
+      id: trip.id,
+      sequence: trip.sequence,
+      state: trip.state,
+      riderReference: trip.riderReference,
+      heldAtHub: trip.heldAtHub,
+      splitReason: trip.splitReason,
+      collectedAt: iso(trip.collectedAt),
+      deliveredAt: iso(trip.deliveredAt),
+      deliveredConfirmedAt: iso(trip.deliveredConfirmedAt),
+    })),
   };
 }

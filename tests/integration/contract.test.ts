@@ -26,6 +26,10 @@ import * as cartBuyNow from "@/app/api/v1/cart/buy-now/route";
 import * as cartLines from "@/app/api/v1/cart/lines/route";
 import * as cartLine from "@/app/api/v1/cart/lines/[variantId]/route";
 import * as cartSavedRestore from "@/app/api/v1/cart/saved/restore/route";
+import * as cartSaveShop from "@/app/api/v1/cart/save-shop/route";
+import * as shops from "@/app/api/v1/shops/route";
+import * as shopBySlug from "@/app/api/v1/shops/[slug]/route";
+import * as vendorMoney from "@/app/api/v1/vendor/money/route";
 import * as checkouts from "@/app/api/v1/checkouts/route";
 import * as checkout from "@/app/api/v1/checkouts/[checkoutId]/route";
 import * as quotes from "@/app/api/v1/checkouts/[checkoutId]/quotes/route";
@@ -144,11 +148,12 @@ import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
+import { postLedgerEntry } from "@/modules/ledger/ledger";
 import { now } from "@/modules/shared/clock";
 import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
 import { encryptField } from "@/server/crypto";
 import { transaction } from "@/server/db";
-import { approvedVendor, seedThirdPartyOrder, vendorCode, vendorStockProduct } from "./vendor-helpers";
+import { approvedVendor, seedThirdPartyOrder, setMarketplaceForTests, vendorCode, vendorStockProduct } from "./vendor-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -2174,6 +2179,148 @@ describe("API contract conformance (v1.1)", () => {
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 404, body: mismatchBody });
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: ops, params: { refundId }, status: 403, body: mismatchBody });
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 422, body: { ...mismatchBody, amountRwf: 1 } });
+    expectConformance();
+  });
+
+  it("marketplace pages: public shops, the shop filter, save shop for later, a two-shop checkout and order, and seller money conform (CC-55)", async () => {
+    // Every CC-55 operation and every new field answers here at least once. The visibility,
+    // redaction and two-tenant cases are in phase2-m3b2-reads.test.ts.
+    const admin = await staffHeader("ADMIN");
+    const finance = await staffHeader("FINANCE");
+    await setMarketplaceForTests(true);
+    await db().seller.update({ where: { id: shop.seller.id }, data: { slug: "beautybox-official" } });
+    const pilot = await approvedVendor();
+    const slug = (await db().seller.update({
+      where: { id: pilot.sellerId },
+      data: { name: "Contract Corner", visibleToShoppers: true, neighborhood: "Kimironko", bio: "Synthetic test shop.", shopRatingSum: 9, shopRatingCount: 2 },
+    })).slug!;
+    await db().dispatchLocation.update({ where: { id: pilot.locationId }, data: { hours: HOURS_PRESETS.EVERY_DAY.hours as object } });
+    const pilotProduct = await vendorStockProduct(pilot, 5);
+    // 10:00 in Kigali (UTC+2): the shop is open and the same-day cutoff has not passed.
+    const morning = new Date(now());
+    morning.setUTCHours(8, 0, 0, 0);
+    if (morning <= now()) morning.setUTCDate(morning.getUTCDate() + 1);
+    advanceSeconds(Math.ceil((morning.getTime() - now().getTime()) / 1000));
+
+    // Public shop pages.
+    const listed = await call(shops.GET, "GET", "/shops");
+    expect((listed.body.items as Json[]).map((item) => item.slug)).toEqual(["beautybox-official", slug]);
+    expect((listed.body.items as Json[])[1]).toMatchObject({ name: "Contract Corner", isFirstParty: false, ratingCount: 2, ratingAverage: 4.5, productCount: 1, openNow: true, nextOpenLabel: null });
+    const opened = await call(shopBySlug.GET, "GET", `/shops/${slug}`, { params: { slug } });
+    expect(opened.body.status).toBe("OPEN");
+    await call(shopBySlug.GET, "GET", "/shops/no-such-shop", { params: { slug: "no-such-shop" }, status: 404 });
+    await db().seller.update({ where: { id: pilot.sellerId }, data: { isPaused: true } });
+    const paused = await call(shopBySlug.GET, "GET", `/shops/${slug}`, { params: { slug } });
+    expect(paused.body).toEqual({ status: "PAUSED", shopName: "Contract Corner", slug });
+    await db().seller.update({ where: { id: pilot.sellerId }, data: { isPaused: false } });
+
+    // The shop filter, and who sells a product.
+    const filtered = await call(products.GET, "GET", `/catalog/products?shop=${slug}`);
+    const shopItems = filtered.body.items as Json[];
+    expect(shopItems).toHaveLength(1);
+    expect(shopItems[0]!.seller).toEqual({ name: "Contract Corner", slug, isFirstParty: false });
+    await call(productBySlug.GET, "GET", `/catalog/products/${String(shopItems[0]!.slug)}`, { params: { slug: String(shopItems[0]!.slug) } });
+    await call(products.GET, "GET", `/catalog/products?shop=${"x".repeat(121)}`, { status: 400 });
+
+    // A bag from two shops: the marketplace summary, then one shop's lines set aside and brought back.
+    const s = await call(sessionRoute.POST, "POST", "/session");
+    const token = (s.res as unknown as { cookies: { get(n: string): { value: string } | undefined } }).cookies.get(GUEST_COOKIE)!.value;
+    const cookies = { [GUEST_COOKIE]: token };
+    let c = await call(cart.GET, "GET", "/cart", { cookies });
+    c = await call(cartLines.POST, "POST", "/cart/lines", { cookies, body: { variantId: shop.cleanser.id, quantity: 1, expectedVersion: c.body.version } });
+    c = await call(cartLines.POST, "POST", "/cart/lines", { cookies, body: { variantId: pilotProduct.variantId, quantity: 1, expectedVersion: c.body.version } });
+    expect(c.body.marketplace).toMatchObject({ hasThirdPartyItems: true, thirdPartyShopCount: 1, totalUnits: 2 });
+    expect((c.body.lines as Json[]).map((line) => (line.seller as Json).name).sort()).toEqual(["Contract Corner", shop.seller.name].sort());
+    await call(cartSaveShop.POST, "POST", "/cart/save-shop", { status: 401, body: { expectedVersion: c.body.version, sellerSlug: slug } });
+    await call(cartSaveShop.POST, "POST", "/cart/save-shop", { cookies, status: 422, body: { expectedVersion: c.body.version, sellerSlug: slug, unknown: true } });
+    await call(cartSaveShop.POST, "POST", "/cart/save-shop", { cookies, status: 404, body: { expectedVersion: c.body.version, sellerSlug: "no-such-shop" } });
+    await call(cartSaveShop.POST, "POST", "/cart/save-shop", { cookies, status: 409, body: { expectedVersion: Number(c.body.version) - 1, sellerSlug: slug } });
+    const setAside = await call(cartSaveShop.POST, "POST", "/cart/save-shop", { cookies, body: { expectedVersion: c.body.version, sellerSlug: slug } });
+    expect(setAside.body.lines).toHaveLength(1);
+    expect(setAside.body.savedForLater).toEqual({ lineCount: 1, itemCount: 1 });
+    expect(setAside.body.marketplace).toMatchObject({ hasThirdPartyItems: false, thirdPartyShopCount: 0 });
+    c = await call(cartSavedRestore.POST, "POST", "/cart/saved/restore", { cookies, body: { expectedVersion: setAside.body.version } });
+    expect(c.body.lines).toHaveLength(2);
+
+    // The two-shop checkout: delivery legs by shop name, then payment.
+    const created = await call(checkouts.POST, "POST", "/checkouts", { cookies, body: { cartId: c.body.id, expectedCartVersion: c.body.version } });
+    const checkoutId = String(created.body.id);
+    expect(created.body).toMatchObject({ hasThirdPartyItems: true, requiresRecipientEmail: true, deliveryLegs: null });
+    const patched = await call(checkout.PATCH, "PATCH", `/checkouts/${checkoutId}`, {
+      cookies,
+      params: { checkoutId },
+      body: {
+        expectedRevision: created.body.revision,
+        recipient: { name: "Contract Recipient", phone: "+250788555111", email: "buyer@example.com", landmark: "Blue gate" },
+        destination: DEST_5KM,
+        destinationConfirmed: "CUSTOMER_CONFIRMED",
+      },
+    });
+    const quote = await call(quotes.POST, "POST", `/checkouts/${checkoutId}/quotes`, { cookies, params: { checkoutId }, body: { expectedRevision: patched.body.revision } });
+    const quoted = await call(checkout.GET, "GET", `/checkouts/${checkoutId}`, { cookies, params: { checkoutId } });
+    expect((quoted.body.deliveryLegs as Json[]).map((leg) => leg.sellerName).sort()).toEqual(["Contract Corner", shop.seller.name].sort());
+    const started = await call(payments.POST, "POST", `/checkouts/${checkoutId}/payments`, {
+      status: 202,
+      cookies,
+      params: { checkoutId },
+      body: {
+        expectedRevision: Number(patched.body.revision),
+        quoteId: String(quote.body.id),
+        acceptedTotalRwf: Number(c.body.subtotalRwf) + Number(quote.body.amountRwf),
+        method: "MTN_MOMO_RWA",
+        payerPhone: "+250788123000",
+      },
+    });
+    await call(checkout.GET, "GET", `/checkouts/${checkoutId}`, { cookies, params: { checkoutId } });
+    await drainJobs();
+    await settleAndDrain(6);
+    const orderId = (await db().paymentAttempt.findUniqueOrThrow({ where: { id: String(started.body.id) } })).orderId;
+
+    // The paid order as the shopper and as Staff see it: one slice per shop, and the rider trip.
+    const mine = await call(order.GET, "GET", `/orders/${orderId}`, { cookies, params: { orderId } });
+    expect(mine.body.state).toBe("PAID");
+    expect((mine.body.vendorSlices as Json[]).map((slice) => slice.shopName).sort()).toEqual(["Contract Corner", shop.seller.name].sort());
+    expect(mine.body.shopperChoice).toMatchObject({ state: "NONE", cancelledShopNames: [] });
+    expect((mine.body.fulfillments as Json[])[0]).toMatchObject({ sequence: 1, heldAtHub: false });
+    const staffView = await call(staffOrder.GET, "GET", `/staff/orders/${orderId}`, { staff: admin, params: { orderId } });
+    expect(staffView.body).toMatchObject({ hasThirdParty: true, complaintPayoutHoldActive: false, shopperChoiceState: null, isDeliveryOverridden: false });
+    expect(staffView.body.vendorSlices).toHaveLength(2);
+    for (const slice of staffView.body.vendorSlices as Json[]) expect(slice.stop).toMatchObject({ fulfillmentSequence: 1, pickupCodeAttempts: 0, pickupCodeLocked: false });
+    expect(staffView.body.fulfillments).toHaveLength(1);
+    const detail = await call(staffVendor.GET, "GET", `/staff/vendors/${pilot.sellerId}`, { staff: admin, params: { sellerId: pilot.sellerId } });
+    expect(detail.body).toMatchObject({ visibleToShoppers: true, payoutDestinationVersion: 1, payoutDestinationVerifiedAt: null });
+
+    // The shop's own money: nothing yet, then an earning, a reserved payout and a correction.
+    await call(vendorMoney.GET, "GET", "/vendor/money", { status: 401 });
+    await call(vendorMoney.GET, "GET", `/vendor/money?sellerId=${pilot.sellerId}`, { vendor: pilot.session, status: 422 });
+    await call(vendorMoney.GET, "GET", `/vendor/money?expectedSellerId=${randomUUID()}`, { vendor: pilot.session, status: 409 });
+    const nothing = await call(vendorMoney.GET, "GET", `/vendor/money?expectedSellerId=${pilot.sellerId}`, { vendor: pilot.session });
+    expect(nothing.body).toMatchObject({ balances: { maturedRwf: 0, pendingRwf: 0, totalRwf: 0 }, payoutDestination: null, recentEntries: [], recentPayouts: [] });
+    const delivered = await seedThirdPartyOrder({ sellers: [{ subtotalRwf: 20_000n, lines: [{ quantity: 1, unitPriceRwf: 20_000n }] }], state: "DISPATCHED", paid: true });
+    await transaction(async (tx) => {
+      await lockOrderAggregate(tx, delivered.orderId);
+      await postDeliveryEarnings(tx, delivered.orderId, now());
+    });
+    advanceSeconds(169 * 3_600);
+    const earnerId = delivered.sellerIds[0]!;
+    await db().seller.update({
+      where: { id: earnerId },
+      data: {
+        payoutMethod: "MTN_MOMO_RWA", payoutDestinationEncrypted: encryptField("0788 123 457"), payoutDestinationMasked: "0788 ••• 457", payoutAccountHolderName: "Test Owner",
+        payoutDestinationVersion: 1, payoutAccountUpdatedAt: new Date(now().getTime() - 72 * 3_600_000), payoutDestinationVerifiedAt: now(),
+      },
+    });
+    const earner = `${(await db().sellerMembership.findFirstOrThrow({ where: { sellerId: earnerId } })).authUserId}:aal2`;
+    await call(staffPayouts.POST, "POST", "/staff/payouts", { staff: finance, status: 201, body: { sellerId: earnerId } });
+    await transaction((tx) => postLedgerEntry(tx, {
+      sellerId: earnerId, type: "MANUAL_ADJUSTMENT", amountRwf: -30_000n, availableAt: now(), dedupeKey: `adjustment:contract-${randomUUID()}`, note: "Synthetic correction",
+    }));
+    const money = await call(vendorMoney.GET, "GET", "/vendor/money", { vendor: earner });
+    expect(money.body.balances).toEqual({ maturedRwf: -30_000, pendingRwf: 0, totalRwf: -30_000 });
+    expect((money.body.recentEntries as Json[]).map((entry) => entry.type).sort()).toEqual(["EARNING", "MANUAL_ADJUSTMENT", "PAYOUT_DEBIT"]);
+    expect(money.body.recentPayouts).toHaveLength(1);
+    expect(money.body.payoutDestination).toMatchObject({ method: "MTN_MOMO_RWA", destinationMasked: "0788 ••• 457" });
+    expect(money.res.headers.get("cache-control")).toMatch(/^private, no-store/);
     expectConformance();
   });
 

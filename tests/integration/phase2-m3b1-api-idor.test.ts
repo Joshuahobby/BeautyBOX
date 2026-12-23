@@ -155,7 +155,7 @@ const label = (route: RouteCase) => `${route.method} ${route.template}`;
 // ---- Contract conformance -------------------------------------------------------------------
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "docs", "api", "API-Contract-v1.2.openapi.json"), "utf8")) as {
-  info: { version: string };
+  info: { version: string; description: string };
   paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema: object }> }> }>>;
   components: { schemas: Record<string, { properties?: Record<string, { enum?: string[] }>; oneOf?: { properties: Record<string, { enum?: string[] }> }[] }> };
 };
@@ -644,8 +644,9 @@ describe("every new route: identity, role, strict bodies, ids and caching", () =
     expect(await db().auditEvent.count()).toBe(audits);
   });
 
-  it("documents every new route, the trip id and the payout codes in contract v1.2.18", () => {
-    expect(contract.info.version).toBe("1.2.18");
+  it("documents every new route, the trip id and the payout codes in the contract since v1.2.18", () => {
+    // The contract has moved on (CC-55 is v1.2.19); these routes came with v1.2.18 and are still in it.
+    expect(contract.info.description).toContain("v1.2.18: CC-54");
     for (const route of NEW_ROUTES) expect(contract.paths[route.template]?.[route.method.toLowerCase()], label(route)).toBeDefined();
     expect(contract.components.schemas.Error!.properties!.payoutCode!.enum).toEqual([
       "PAYOUT_OUTSTANDING", "PAYOUT_ON_HOLD", "PAYOUT_DESTINATION_MISSING", "PAYOUT_COOLDOWN", "PAYOUT_DESTINATION_UNVERIFIED", "PAYOUT_BELOW_MINIMUM",

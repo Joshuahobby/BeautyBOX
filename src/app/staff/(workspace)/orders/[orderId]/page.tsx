@@ -3,8 +3,11 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { Notice } from "@/components/ui/Notice";
 import { ActionDialog, type ActionDialogProps } from "@/components/staff/ActionDialog";
+import { OrderMarketplacePanel } from "@/components/staff/OrderMarketplacePanel";
 import { RecordReturnDialog } from "@/components/staff/RecordReturnDialog";
+import { RefundMismatchDialog } from "@/components/staff/RefundMismatchDialog";
 import { EXCEPTION_LABEL, humanize, ORDER_STATE_LABEL } from "@/components/staff/labels";
+import { isMismatchResolvable, orderLevelRiderStepsSuppressed, showsMarketplacePanel, tripStepsShownPerTrip } from "@/components/staff/marketplace-labels";
 import { formatKigaliDateTime } from "@/messages";
 import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
 import { getOrderReturns } from "@/modules/returns/read";
@@ -234,7 +237,12 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
     if (isDomainError(error)) notFound();
     throw error;
   }
-  const commands = commandsFor(order).filter((c) => can(staff.role, c.capability));
+  // A marketplace order (Phase 2 M3b-2) shows its rider steps under each trip, not here.
+  const marketplace = showsMarketplacePanel(order);
+  const suppressedSteps = orderLevelRiderStepsSuppressed(order);
+  const perTripSteps = tripStepsShownPerTrip(order);
+  const commands = commandsFor(order).filter((c) => can(staff.role, c.capability) && !suppressedSteps.includes(c.action));
+  const riderStepsMoved = perTripSteps.length > 0 && can(staff.role, "fulfillment.write");
   const readiness = can(staff.role, "orders.payment") ? await staffPaymentReadiness(order.id) : null;
   const paymentReady = readiness?.kind === "READY" ? { expectedRevision: readiness.expectedRevision, quoteId: readiness.quoteId, acceptedTotalRwf: readiness.totalRwf } : null;
   const needsQuote = readiness?.kind === "NEEDS_QUOTE";
@@ -288,11 +296,16 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         </Notice>
       ) : null}
 
-      {commands.length > 0 || paymentReady || needsQuote ? (
+      {commands.length > 0 || paymentReady || needsQuote || riderStepsMoved ? (
         <section className={styles.stack} aria-labelledby="actions-title">
           <h2 id="actions-title" className="section-title">
             Next steps
           </h2>
+          {riderStepsMoved ? (
+            <p className="label-text muted u-m-0">
+              Rider steps for this order are under <a href="#marketplace-title">Marketplace shops &amp; rider trips</a>, one set for each trip.
+            </p>
+          ) : null}
           <div className={styles.row}>
             {paymentReady ? <ActionDialog triggerLabel="Request payment" title="Request a mobile money payment" summary={[`Order ${order.reference} · ${formatRwf(paymentReady.acceptedTotalRwf)}`, "The customer must request and approve the prompt on their phone. Payment stays pending until verified."]} warning="Confirm the number and amount with the customer. Never ask for their PIN." endpoint={`/staff/orders/${order.id}/payment`} staticBody={{ ...paymentReady, expectedVersion: order.version }} fields={[{ name: "method", label: "Mobile money network", kind: "select", options: [{ value: "MTN_MOMO_RWA", label: "MTN MoMo" }, { value: "AIRTEL_RWA", label: "Airtel Money" }] }, { name: "payerPhone", label: "Mobile money number", defaultValue: order.recipient.phone }, { name: "customerConfirmed", label: "Customer requested this prompt", kind: "select", asBoolean: true, options: [{ value: "false", label: "No" }, { value: "true", label: "Yes" }] }]} confirmLabel="Request payment" successMessage="Payment requested. Wait for verification." /> : null}
             {needsQuote ? <ActionDialog triggerLabel="Get a new quote" title="Get a new delivery quote" summary={[`Order ${order.reference}`, "The last payment did not complete, or the quote expired or no longer matches the basket. This recalculates delivery for the saved pin and basket so you can request payment again."]} warning="This does not contact the customer or request any money. Review the new total with the customer before requesting payment." endpoint={`/staff/orders/${order.id}/quote`} staticBody={{ expectedVersion: order.version }} fields={[]} confirmLabel="Get new quote" successMessage="New quote ready. Review the total with the customer, then request payment." /> : null}
@@ -361,6 +374,28 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         </div>
         <p className="label-text muted">Stock: {humanize(order.allocationState)}</p>
       </section>
+
+      {marketplace ? (
+        <OrderMarketplacePanel
+          order={{
+            id: order.id,
+            reference: order.reference,
+            version: order.version,
+            state: order.state,
+            totalRwf: order.totalRwf,
+            hasThirdParty: order.hasThirdParty,
+            complaintPayoutHoldActive: order.complaintPayoutHoldActive,
+            shopperChoiceState: order.shopperChoiceState,
+            shopperChoiceDeadlineAt: order.shopperChoiceDeadlineAt,
+            vendorSlices: order.vendorSlices,
+            fulfillments: order.fulfillments,
+          }}
+          canFulfil={can(staff.role, "fulfillment.write")}
+          canCancel={can(staff.role, "orders.cancel")}
+          canHoldPayouts={can(staff.role, "fulfillment.write") || canApprove}
+          cancellationReason={order.cancellationRequest?.reason ?? null}
+        />
+      ) : null}
 
       <section className={styles.stack} aria-labelledby="delivery-title">
         <h2 id="delivery-title" className="section-title">
@@ -674,6 +709,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                               confirmLabel="Check now"
                               operation
                             />
+                          ) : null}
+                          {isMismatchResolvable(r, canApprove) ? (
+                            <RefundMismatchDialog orderReference={order.reference} refund={{ id: r.id, version: r.version, amountRwf: r.amountRwf, providerAmountRwf: r.providerAmountRwf }} />
                           ) : null}
                           {canApprove && r.verificationFlag === "NEEDS_REVIEW" ? (
                             <>

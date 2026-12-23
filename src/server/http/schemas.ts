@@ -39,6 +39,11 @@ export const restoreSavedInput = z.strictObject({
   expectedVersion: safeInt(1),
 });
 
+export const saveShopInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  sellerSlug: z.string().min(1).max(120),
+});
+
 export const createCheckoutInput = z.strictObject({
   cartId: uuid,
   expectedCartVersion: safeInt(1),
@@ -98,6 +103,7 @@ export const productListQuery = z.object({
   q: z.string().max(100).optional(),
   category: z.string().max(80).optional(),
   brand: z.string().max(80).optional(),
+  shop: z.string().max(120).optional(),
   minPriceRwf: z.coerce
     .number()
     .int()

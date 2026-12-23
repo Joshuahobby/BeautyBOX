@@ -213,6 +213,7 @@
   inset: 0;
   background: rgba(34, 23, 32, 0.4);
   z-index: 50;
+  overscroll-behavior: contain;
 }
 
 .dialog {
@@ -225,6 +226,8 @@
   max-width: 560px;
   max-height: 90dvh;
   overflow-y: auto;
+  /* Scrolling to the end of a long dialog never scrolls or reloads the page behind it (spec 7.0). */
+  overscroll-behavior: contain;
   background: var(--color-surface);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-popover);
@@ -751,7 +754,7 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
 .stepMarker { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 50%; background: #fff; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .progress .stepDone { background: #eef6f1; color: #1e6b45; }
 .progress .stepCurrent { background: #3d0f25; color: #fff; }
-.progress .stepCurrent .stepMarker { background: #e2614e; color: #27232a; }
+.progress .stepCurrent .stepMarker { background: var(--color-accent); color: var(--color-accent-text); }
 .progress .stepHeld { background: #fff1ec; color: #8f3326; box-shadow: inset 0 0 0 1px #efcfc4; }
 
 /* Staff → Catalog: product cell with photo, publication checks, bulk bar and product editor. */
@@ -974,3 +977,12 @@ a.kpi:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2p
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* Action dialog: a list of tick boxes (kind "checks"). Each row is a 44px target. */
+.actionChecks { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: var(--space-1); }
+.actionChecks:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 4px; }
+.actionChecks legend { padding: 0; margin-bottom: var(--space-1); }
+.actionChecks p { margin: 0; }
+.actionCheck { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: 0 var(--space-2); border: 1px solid var(--color-rule); border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.actionCheck input { flex: none; width: 20px; height: 20px; }
+.actionCheck:has(input:focus-visible) { outline: 3px solid var(--color-accent); outline-offset: 2px; }

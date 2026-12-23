@@ -11,6 +11,8 @@ import { liveOffers } from "@/modules/catalog/offers";
 import { offerUnitPrice } from "@/lib/offer-price";
 import { liveBundles } from "@/modules/catalog/bundles";
 import { applyBundles } from "@/lib/bundle-price";
+import { ALWAYS_OPEN, shopOpenStates } from "@/modules/shops/hours";
+import type { WeeklyHours } from "@/lib/weekly-hours";
 
 // Authoritative evaluation of a cart against current catalog state (FSD CHK-02,
 // CHK-04). The browser never supplies prices or availability.
@@ -43,6 +45,22 @@ export type EvaluatedLine = {
   parcelClass: "STANDARD" | "BULKY" | "SPECIAL_HANDLING";
   purchasable: boolean; // published, active and visible
   issues: LineIssue[];
+  /**
+   * Who sells the line and whether that shop is open now in Kigali (M3b-2). Null for a line the
+   * shopper can no longer see: an unavailable line says nothing about whose it was.
+   */
+  seller: LineSeller | null;
+};
+
+export type LineSeller = { name: string; slug: string | null; isFirstParty: boolean; openNow: boolean; nextOpenLabel: string | null };
+
+/** What the bag holds, counted over the lines the shopper can see (M3b-2). A hidden line counts for nothing. */
+export type BasketMarketplace = {
+  hasThirdPartyItems: boolean;
+  /** Marketplace shops in the bag; BeautyBOX's own shop is not counted (DR-174 item 3). */
+  thirdPartyShopCount: number;
+  totalUnits: number;
+  bulkyUnits: number;
 };
 
 export type EvaluatedBasket = {
@@ -50,13 +68,25 @@ export type EvaluatedBasket = {
   subtotalRwf: number;
   canCheckout: boolean;
   fingerprint: string;
+  marketplace: BasketMarketplace;
+  /** Internal, for the delivery window: the weekly hours of each marketplace shop counted above (null when a shop has none). */
+  thirdPartyShopHours: (WeeklyHours | null)[];
 };
 
 export async function evaluateBasket(client: Db | Tx, cartId: string, scope: StockScope): Promise<EvaluatedBasket> {
   const settings = await currentSettings(client);
   const lines = await client.cartLine.findMany({
     where: { cartId },
-    include: { variant: { include: { product: { include: { seller: true } } } } },
+    // Only the seller fields the basket shows or decides by: never its contacts or payout account.
+    include: {
+      variant: {
+        include: {
+          product: {
+            include: { seller: { select: { id: true, name: true, slug: true, type: true, status: true, isActive: true, isPaused: true, visibleToShoppers: true } } },
+          },
+        },
+      },
+    },
     orderBy: { addedAt: "asc" },
   });
   const variantIds = lines.map((l) => l.variantId);
@@ -76,10 +106,17 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
   const offers = await liveOffers(client, productIds, at, settings);
   const bundles = await liveBundles(client, productIds, at, settings);
 
+  const isVisible = (line: (typeof lines)[number]) => line.variant.isActive && isPublicProduct(line.variant.product, settings);
+  // Opening hours are read only for the marketplace shops of lines the shopper can see.
+  const shops = new Set(lines.filter((l) => isVisible(l) && l.variant.product.seller.type === "THIRD_PARTY").map((l) => l.variant.product.seller.id));
+  const openStates = await shopOpenStates(client, [...shops], at);
+  let totalUnits = 0;
+  let bulkyUnits = 0;
+
   const evaluated: EvaluatedLine[] = lines.map((line) => {
     const { variant } = line;
     const { product } = variant;
-    const visible = variant.isActive && isPublicProduct(product, settings);
+    const visible = isVisible(line);
     if (!visible) {
       return {
         variantId: variant.id,
@@ -101,8 +138,13 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
         parcelClass: "STANDARD" as const,
         purchasable: false,
         issues: ["UNAVAILABLE"] as LineIssue[],
+        seller: null,
       };
     }
+    totalUnits += line.quantity;
+    if (variant.parcelClass === "BULKY") bulkyUnits += line.quantity;
+    const isFirstParty = product.seller.type === "FIRST_PARTY";
+    const open = isFirstParty ? ALWAYS_OPEN : (openStates.get(product.seller.id) ?? ALWAYS_OPEN);
     const regularUnitPriceRwf = toRwf(variant.priceRwf);
     const live = offers.get(product.id) ?? null;
     const unitPriceRwf = live ? offerUnitPrice(regularUnitPriceRwf, live.percentOff) : regularUnitPriceRwf;
@@ -140,6 +182,7 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
       parcelClass: variant.parcelClass,
       purchasable: true,
       issues,
+      seller: { name: product.seller.name, slug: product.seller.slug, isFirstParty, openNow: open.openNow, nextOpenLabel: open.nextOpenLabel },
     };
   });
 
@@ -170,6 +213,8 @@ export async function evaluateBasket(client: Db | Tx, cartId: string, scope: Sto
     subtotalRwf: sumRwf(evaluated.map((l) => l.lineTotalRwf)),
     canCheckout: evaluated.length > 0 && !blocking,
     fingerprint: basketFingerprint(evaluated),
+    marketplace: { hasThirdPartyItems: shops.size > 0, thirdPartyShopCount: shops.size, totalUnits, bulkyUnits },
+    thirdPartyShopHours: [...shops].map((sellerId) => openStates.get(sellerId)?.hours ?? null),
   };
 }
 

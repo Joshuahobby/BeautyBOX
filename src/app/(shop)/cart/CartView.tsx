@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
-import { ArrowLeft, Minus, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Bookmark, MapPin, Minus, Plus, Trash2 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { WasPrice } from "@/components/commerce/WasPrice";
@@ -16,8 +16,24 @@ import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
-import { SavedForLater } from "@/components/cart/SavedForLater";
-import { api, ApiError } from "@/lib/api-client";
+import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
+import { SavedItems } from "@/components/shop/MarketplaceContext";
+import { ShopStatusPill } from "@/components/shop/ShopBits";
+import {
+  bagBlocksCheckout,
+  bagLimitNotice,
+  bagShopNames,
+  closedShopNote,
+  countLabel,
+  cutoffBanner,
+  groupLinesByShop,
+  isOverShopLimit,
+  marketplaceBag,
+  shopLimitCopy,
+  type ShopGroup,
+} from "@/components/shop/marketplace";
+import { api, ApiError, newIdempotencyKey } from "@/lib/api-client";
+import { useDeliveryLocation } from "@/lib/use-delivery-location";
 import type { Cart, CartLine, Checkout } from "@/lib/types";
 import { runViewTransition } from "@/lib/view-transition";
 import { formatRwf } from "@/modules/shared/money";
@@ -34,7 +50,14 @@ function variantText(attributes: Record<string, string>) {
     .join(", ");
 }
 
-/** U05 / U05C / DR-087. The server cart is the truth; the UI never truncates a quantity itself. */
+/**
+ * U05 / U05C / DR-087. The server cart is the truth; the UI never truncates a quantity itself.
+ *
+ * M3b-2 (DR-190): a bag with a marketplace shop's goods lists its lines under each shop, with the
+ * shop's opening state, "Save shop for later", the Kigali cutoff banner and the limits of one
+ * delivery. Every other bag, including every bag while the marketplace is off and a bag rebuilt
+ * offline, is the Phase 1 cart exactly as before.
+ */
 export function CartView({
   saleFlowClosedReason = null,
 }: {
@@ -44,6 +67,11 @@ export function CartView({
   const router = useRouter();
   const { config, lang, t } = useMobile();
   const promoInputId = useId();
+  const shopHeadingId = useId();
+  const locationButtonId = useId();
+  const deliveryLocation = useDeliveryLocation();
+  const { openPicker, openedBy } = useDeliveryPicker();
+  const shopLock = useRef(false);
   const promoInputRef = useRef<HTMLInputElement>(null);
   const checkoutLockRef = useRef(false);
 
@@ -54,6 +82,10 @@ export function CartView({
   } | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Save shop for later (M3b-2): the shop being saved, what was just saved, and what went wrong.
+  const [savingShop, setSavingShop] = useState<string | null>(null);
+  const [savedShop, setSavedShop] = useState<string | null>(null);
+  const [shopError, setShopError] = useState<{ key: string; message: string } | null>(null);
 
   // Promo code safe fallback (DR-071): never invent sample codes; link errors to input.
   const [promoCode, setPromoCode] = useState("");
@@ -107,6 +139,42 @@ export function CartView({
     } finally {
       await refresh();
       setPendingLine(null);
+    }
+  }
+
+  // CC-55: move every line of one shop into this session's saved cart. The server checks the
+  // cart version and the shop again; "Move back to cart" in the saved-items notice undoes it.
+  async function saveShopForLater(group: ShopGroup, current: Cart) {
+    if (!group.saveSlug || shopLock.current) return;
+    shopLock.current = true;
+    setSavingShop(group.key);
+    setShopError(null);
+    setSavedShop(null);
+    const items = countLabel(group.lines.reduce((sum, line) => sum + line.quantity, 0), "item", "items");
+    try {
+      await api<Cart>("/cart/save-shop", {
+        method: "POST",
+        idempotencyKey: newIdempotencyKey(),
+        body: { expectedVersion: current.version, sellerSlug: group.saveSlug },
+      });
+      await refresh();
+      const saved = `${group.name} saved for later (${items}).`;
+      setSavedShop(saved);
+      announce(saved);
+    } catch (e) {
+      // The cart on screen may be out of date either way: show what the server holds now.
+      await refresh();
+      setShopError({
+        key: group.key,
+        message: !(e instanceof ApiError)
+          ? messages.errors.generic
+          : e.code === "VERSION_CONFLICT" || e.code === "NOT_FOUND"
+            ? "Your cart changed, so this shop was not saved. Check your cart and try again."
+            : e.message,
+      });
+    } finally {
+      shopLock.current = false;
+      setSavingShop(null);
     }
   }
 
@@ -189,7 +257,7 @@ export function CartView({
           Everything on the shelf is in our Kigali shop, ready to pack.
         </p>
         <ButtonLink href="/shop">{messages.cart.shopProducts}</ButtonLink>
-        <SavedForLater />
+        <SavedItems lead={savedShop} onRestored={() => setSavedShop(null)} />
       </div>
     );
   }
@@ -203,60 +271,19 @@ export function CartView({
     l.issues.some((i) => i !== "PRICE_CHANGED"),
   );
 
-  return (
-    <div className="stack-5">
-      <div className={styles.cartHeaderBanner}>
-        <div className={styles.cartHeadMain}>
-          <h1 id="cart-heading" tabIndex={-1} className={styles.cartHeading}>
-            {needsAttention
-              ? messages.cart.attentionHeading
-              : messages.cart.heading}{" "}
-            <span className="tabular">({itemCount})</span>
-          </h1>
-          <p className={styles.cartSubtitle}>
-            {itemCount} {itemCount === 1 ? "item" : "items"} ·{" "}
-            <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>{" "}
-            {pending ? (
-              <span lang={lang}>
-                {t("estimated before sync and delivery", "estimation avant synchronisation et livraison")}
-              </span>
-            ) : "subtotal before Kigali delivery"}
-          </p>
-        </div>
-        <Link href="/shop" className={styles.continueLink}>
-          <ArrowLeft size={16} aria-hidden="true" />
-          <span>Continue shopping</span>
-        </Link>
-      </div>
+  // M3b-2: null for every bag without a marketplace shop's goods, so nothing below changes then.
+  const bag = marketplaceBag(cart);
+  const cutoff = cutoffBanner(bag);
+  const overShopLimit = isOverShopLimit(bag);
+  const shopLimit = bag ? shopLimitCopy(bag) : { title: "", body: "" };
+  const bagNotice = bagLimitNotice(bag);
+  const bagBlocked = bagBlocksCheckout(bag);
+  const shopGroups = bag ? groupLinesByShop(cart.lines) : [];
+  // A shop that could not be saved may have left the bag by now: then its message moves up here.
+  const orphanShopError =
+    shopError && !shopGroups.some((group) => group.key === shopError.key) ? shopError.message : null;
 
-      {cart.paymentPending ? (
-        <Notice
-          tone="warning"
-          title={messages.payment.unresolvedTitle}
-          actions={
-            <Button
-              variant="secondary"
-              onClick={() => void openPendingPayment(cart)}
-            >
-              {messages.payment.checkStatus}
-            </Button>
-          }
-        >
-          <p>{messages.cart.paymentPending}</p>
-        </Notice>
-      ) : null}
-
-      <SavedForLater />
-
-      {cart.canCheckout && !cart.paymentPending && itemCount > 1 ? (
-        <a href="#cart-summary" className={styles.summaryJump}>Review total and check out</a>
-      ) : null}
-      {saleFlowClosedReason ? (
-        <Notice tone="warning" title={saleFlowClosedReason} role="status" />
-      ) : null}
-      <div className={styles.layout}>
-        <ul className={styles.lines} aria-label={messages.cart.heading}>
-          {cart.lines.map((line) => {
+  const renderLine = (line: CartLine) => {
             const busy = pendingLine === line.variantId;
             const variant = variantText(line.attributes);
             const unavailable = line.issues.includes("UNAVAILABLE");
@@ -449,8 +476,128 @@ export function CartView({
                 </div>
               </li>
             );
-          })}
-        </ul>
+  };
+
+  return (
+    <div className="stack-5">
+      <div className={styles.cartHeaderBanner}>
+        <div className={styles.cartHeadMain}>
+          <h1 id="cart-heading" tabIndex={-1} className={styles.cartHeading}>
+            {needsAttention
+              ? messages.cart.attentionHeading
+              : messages.cart.heading}{" "}
+            <span className="tabular">({itemCount})</span>
+          </h1>
+          <p className={styles.cartSubtitle}>
+            {itemCount} {itemCount === 1 ? "item" : "items"} ·{" "}
+            <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>{" "}
+            {pending ? (
+              <span lang={lang}>
+                {t("estimated before sync and delivery", "estimation avant synchronisation et livraison")}
+              </span>
+            ) : "subtotal before Kigali delivery"}
+          </p>
+        </div>
+        <Link href="/shop" className={styles.continueLink}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          <span>Continue shopping</span>
+        </Link>
+      </div>
+
+      {cart.paymentPending ? (
+        <Notice
+          tone="warning"
+          title={messages.payment.unresolvedTitle}
+          actions={
+            <Button
+              variant="secondary"
+              onClick={() => void openPendingPayment(cart)}
+            >
+              {messages.payment.checkStatus}
+            </Button>
+          }
+        >
+          <p>{messages.cart.paymentPending}</p>
+        </Notice>
+      ) : null}
+
+      <SavedItems lead={savedShop} onRestored={() => setSavedShop(null)} />
+
+      {orphanShopError ? <Notice tone="danger" title={orphanShopError} role="alert" /> : null}
+
+      {bag ? (
+        <div className={styles.bagNotices}>
+          {cutoff ? (
+            <Notice tone="info" title={cutoff}>
+              <p>Shops have finished handing over orders for today. Order now and a BeautyBOX rider brings everything tomorrow morning.</p>
+            </Notice>
+          ) : null}
+          {overShopLimit ? (
+            <Notice tone="warning" title={shopLimit.title}>
+              <p>{shopLimit.body}</p>
+              <p>Shops in your bag now: {bagShopNames(cart.lines).join(", ")}.</p>
+            </Notice>
+          ) : null}
+          {bagNotice ? (
+            <Notice tone={bagNotice.blocking ? "warning" : "info"} title={bagNotice.title}>
+              <p>{bagNotice.body}</p>
+            </Notice>
+          ) : null}
+        </div>
+      ) : null}
+
+      {cart.canCheckout && !cart.paymentPending && itemCount > 1 ? (
+        <a href="#cart-summary" className={styles.summaryJump}>Review total and check out</a>
+      ) : null}
+      {saleFlowClosedReason ? (
+        <Notice tone="warning" title={saleFlowClosedReason} role="status" />
+      ) : null}
+      <div className={styles.layout}>
+        {bag ? (
+          <div className={styles.shopGroups}>
+            {shopGroups.map((group, index) => {
+              const headingId = `${shopHeadingId}-${index}`;
+              const note = closedShopNote(group, bag);
+              return (
+                <section key={group.key} className={styles.shopGroup} aria-labelledby={headingId}>
+                  <div className={styles.shopHead}>
+                    <div className={styles.shopHeadMain}>
+                      <h2 id={headingId} className={styles.shopName}>
+                        {group.href ? <Link href={group.href}>{group.name}</Link> : group.name}
+                      </h2>
+                      {group.status ? <ShopStatusPill status={group.status} /> : null}
+                    </div>
+                    {group.saveSlug ? (
+                      <Button
+                        variant="secondary"
+                        busy={savingShop === group.key}
+                        busyLabel="Saving shop…"
+                        disabled={savingShop !== null || pendingLine !== null || continuing || pending || cart.paymentPending}
+                        aria-label={`Save shop for later: ${group.name}`}
+                        onClick={() => void saveShopForLater(group, cart)}
+                      >
+                        <Bookmark size={16} aria-hidden="true" /> Save shop for later
+                      </Button>
+                    ) : null}
+                  </div>
+                  {note ? <p className={styles.shopNote}>{note}</p> : null}
+                  {shopError?.key === group.key ? (
+                    <p role="alert" className={styles.shopNote + " u-danger u-w-500"}>
+                      {shopError.message}
+                    </p>
+                  ) : null}
+                  <ul className={styles.lines + " " + styles.shopLines} aria-label={`Items from ${group.name}`}>
+                    {group.lines.map(renderLine)}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          <ul className={styles.lines} aria-label={messages.cart.heading}>
+            {cart.lines.map(renderLine)}
+          </ul>
+        )}
 
         <aside
           className={styles.summary}
@@ -542,6 +689,21 @@ export function CartView({
             </div>
           </div>
 
+          {bag && !deliveryLocation ? (
+            <div className={styles.locationPrompt}>
+              <p className="label-text">Choose where in Kigali we deliver to see your delivery fee before checkout.</p>
+              <Button
+                variant="secondary"
+                full
+                aria-haspopup="dialog"
+                aria-expanded={openedBy === locationButtonId}
+                onClick={(event) => openPicker(event.currentTarget, locationButtonId)}
+              >
+                <MapPin size={16} aria-hidden="true" /> Choose Kigali location
+              </Button>
+            </div>
+          ) : null}
+
           <p className="label-text muted">{messages.cart.deliveryNote}</p>
           <p className="label-text muted">{messages.cart.recheckNote}</p>
 
@@ -558,13 +720,13 @@ export function CartView({
           <Button
             full
             disabled={
-              !cart.canCheckout || continuing || pendingLine !== null ||
+              !cart.canCheckout || bagBlocked || continuing || pendingLine !== null || savingShop !== null ||
               (config.pwaCart && cart.lines.some((l) => l.previousUnitPriceRwf !== null))
             }
             busy={continuing}
             onClick={() => void continueToCheckout(cart)}
           >
-            {cart.canCheckout
+            {cart.canCheckout && !bagBlocked
               ? messages.cart.continueToCheckout
               : messages.cart.resolveToContinue}
           </Button>

@@ -1,17 +1,20 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionDialog } from "@/components/staff/ActionDialog";
+import { formatKigaliDate, MARKETPLACE_OFF_NOTE, visibilityAction } from "@/components/staff/marketplace-labels";
 import { VendorCommercialDialog, VendorKycDocuments } from "@/components/staff/VendorDetailClient";
 import { Notice } from "@/components/ui/Notice";
 import { ENTITY_TYPE_LABEL, missingLabel, PAYOUT_METHOD_LABEL, percentFromBasisPoints, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
 import { approvalDocuments } from "@/lib/vendor-review";
 import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
+import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import { canViewKycHolderName, getStaffVendorDetail, kycPageBytes } from "@/modules/staff/vendors";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
+import local from "@/components/staff/Marketplace.module.css";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +35,10 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const canApprove = can(role, "vendors.approve");
   const canConfigure = can(role, "vendors.configureCommercial");
   const canResetMfa = can(role, "staff.manage");
+  // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
+  const { marketplaceEnabled } = await currentSettings();
+  const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
+  const payoutToVerify = can(role, "payouts.execute") && detail.status === "APPROVED" && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
   const gaps = detail.readiness.missing.map(missingLabel);
   const approveWarnings = [
     gaps.length ? `Still missing: ${gaps.join(", ")}.` : "",
@@ -88,7 +95,18 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <div><dt>Business TIN</dt><dd>{detail.businessTinMasked ?? "Not set"}</dd></div>
           <div><dt>Dispatch location</dt><dd>{detail.dispatch ? `${detail.dispatch.label}, ${detail.dispatch.addressText}` : "Not set"}</dd></div>
           <div><dt>Opening hours</dt><dd>{detail.dispatch?.hours ? describeHours(detail.dispatch.hours) : "Not set"}</dd></div>
+          <div>
+            <dt>Visible to shoppers</dt>
+            <dd>
+              {detail.visibleToShoppers ? "On" : "Off"}
+              {marketplaceEnabled ? null : <span className={local.factNote}>{MARKETPLACE_OFF_NOTE}</span>}
+            </dd>
+          </div>
           <div><dt>Payout</dt><dd>{detail.payout ? `${PAYOUT_METHOD_LABEL[detail.payout.method] ?? "Payout"} to ${detail.payout.destinationMasked}, ${detail.payout.accountHolderName}` : "Not set"}</dd></div>
+          <div>
+            <dt>Payout destination verification</dt>
+            <dd>{detail.payoutDestinationVerifiedAt ? `Verified ${formatKigaliDate(detail.payoutDestinationVerifiedAt)}` : "Not verified yet"}</dd>
+          </div>
           <div>
             <dt>Seller agreement</dt>
             <dd>{detail.agreement ? `Version ${detail.agreement.version}, accepted ${formatKigaliDateTime(detail.agreement.acceptedAt)}` : "Not accepted"}</dd>
@@ -205,6 +223,35 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
               confirmLabel="Resume shop"
             />
           ) : null}
+          {visibility ? (
+            <ActionDialog
+              triggerLabel={visibility.triggerLabel}
+              title={visibility.title}
+              summary={visibility.summary}
+              warning={visibility.warning}
+              endpoint={`/staff/vendors/${detail.sellerId}/visibility`}
+              staticBody={{ expectedVersion: detail.version, visible: visibility.visible }}
+              fields={[{ name: "reason", label: "Reason", kind: "textarea", help: "Recorded in the shop's history." }]}
+              confirmLabel={visibility.confirmLabel}
+            />
+          ) : null}
+          {payoutToVerify ? (
+            <ActionDialog
+              alert
+              triggerLabel="Verify payout destination"
+              title={`Verify the payout destination of ${detail.shopName}`}
+              summary={[
+                `${detail.shopName} · ${PAYOUT_METHOD_LABEL[payoutToVerify.method] ?? "Payout"} to ${payoutToVerify.destinationMasked} · account name ${payoutToVerify.accountHolderName}`,
+                "Once verified, payouts to this shop can be sent to this destination. If the seller changes it, it must be verified again.",
+              ]}
+              warning="First confirm the account name and number with the seller outside this app, for example by calling the shop on a number you already know. Do not type the number or any ID number in the reason."
+              endpoint={`/staff/vendors/${detail.sellerId}/payout-destination/verify`}
+              staticBody={{ expectedVersion: detail.version, expectedDestinationVersion: detail.payoutDestinationVersion }}
+              fields={[{ name: "reason", label: "How you confirmed it", kind: "textarea" }]}
+              confirmLabel="Verify destination"
+              successMessage={`Payout destination of ${detail.shopName} verified.`}
+            />
+          ) : null}
           {canConfigure ? (
             <VendorCommercialDialog
               sellerId={detail.sellerId}
@@ -227,7 +274,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
             />
           ) : null}
         </div>
-        {!canApprove && !canConfigure && !canResetMfa ? <p>Your role can view this shop but not change it.</p> : null}
+        {!canApprove && !canConfigure && !canResetMfa && !payoutToVerify ? <p>Your role can view this shop but not change it.</p> : null}
         {canApprove && !["PENDING_APPROVAL", "APPROVED", "SUSPENDED"].includes(detail.status) ? <p>No decision is available while the seller is {detail.status === "DRAFT" ? "still preparing the application" : "making changes"}.</p> : null}
       </section>
     </div>

@@ -16,6 +16,8 @@ import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
+import { SoldBy } from "@/components/shop/ShopBits";
+import { soldBy } from "@/components/shop/marketplace";
 import {
   areaLocation,
   feeText,
@@ -75,6 +77,8 @@ export function ProductExperience({
   const accBaseId = useId();
 
   const available = product.variants.some((v) => v.isAvailable);
+  // M3b-2: a marketplace shop's product names its shop; BeautyBOX's own products do not.
+  const seller = soldBy(product.seller);
   const selectedVariant =
     product.variants.find((v) => v.id === variantId) ?? null;
   const isShade = isShadeProduct(product);
@@ -201,6 +205,7 @@ export function ProductExperience({
           {product.packSize ? (
             <p className={styles.subtitle}>{product.packSize}</p>
           ) : null}
+          {seller ? <SoldBy seller={seller} /> : null}
           <ProductPrice product={product} variantId={variantId} />
         </div>
 

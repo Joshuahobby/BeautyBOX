@@ -1,0 +1,283 @@
+/* Staff marketplace screens (Phase 2 M3b-2): the shops and rider trips of an order, the dispatch
+   brief, and seller payouts. Tables turn into cards below 768px (spec §7.3). No inline styles
+   (DR-039): everything is a class. */
+
+.subTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+}
+
+.money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reference {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* A link or button-like link inside a table or card: a full 44px target. */
+.target {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  background: var(--color-canvas);
+  color: var(--color-text);
+  font-size: var(--type-label-size);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.pill svg {
+  flex: none;
+}
+.pillOk {
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+  border-color: transparent;
+}
+.pillWarn {
+  background: var(--color-warning-surface);
+  color: var(--color-warning-text);
+  border-color: transparent;
+}
+.pillDanger {
+  background: var(--color-danger-surface);
+  color: var(--color-danger-text);
+  border-color: transparent;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+/* One list, two shapes: a table from 768px, cards below it. Only one is ever displayed, so a
+   screen reader meets each record once. */
+.cards {
+  display: none;
+}
+.cardFacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font-size: var(--type-label-size);
+}
+.cardFacts dt {
+  color: var(--color-muted);
+}
+.cardFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cardFacts > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+.cardTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .tableOnly {
+    display: none;
+  }
+  .cards {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .cards > li {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--color-rule);
+    border-radius: 14px;
+    background: var(--color-surface);
+  }
+  .actions > button {
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 359px) {
+  .cardFacts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Rider trips. */
+.trips {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trip {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+.tripHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.tripFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  font-size: var(--type-label-size);
+}
+.tripFacts > div {
+  min-width: 0;
+}
+.tripFacts dt {
+  color: var(--color-muted);
+}
+.tripFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Dispatch brief. */
+.brief {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+.briefStops {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.briefStop {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  background: var(--color-canvas);
+}
+.briefStop p {
+  margin: 0;
+}
+/* The rider pickup code: large, evenly spaced digits. `pre` keeps the two spaces between them. */
+.code {
+  display: inline-block;
+  width: fit-content;
+  padding: 6px 14px;
+  border: 2px solid var(--color-primary);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.briefText {
+  width: 100%;
+  min-height: 200px;
+  padding: 12px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+}
+
+/* Payout state filter. */
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-surface);
+  width: fit-content;
+  max-width: 100%;
+}
+.filters a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.filters a[aria-current="true"] {
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+}
+.filters a:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* A calm note under a fact's value (Staff -> Seller shops), where the value itself is bold. */
+.factNote {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  font-weight: 400;
+}

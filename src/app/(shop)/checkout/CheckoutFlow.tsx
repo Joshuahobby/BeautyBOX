@@ -53,8 +53,15 @@ import { runViewTransition } from "@/lib/view-transition";
 import { format, formatKigaliTime, messages } from "@/messages";
 import { formatRwf } from "@/modules/shared/money";
 import {
+  bagProblemFrom,
+  MARKETPLACE_EMAIL_HELP,
+  needsRecipientEmail,
+  recipientEmailIssue,
+} from "@/components/shop/marketplace";
+import {
   CheckoutSummary,
   ErrorSummary,
+  PickupLegs,
   StepProgress,
   type FieldIssue,
   type StepKey,
@@ -70,6 +77,9 @@ type Problem =
   | { kind: "outside" }
   | { kind: "route"; message: string }
   | { kind: "parcel"; message: string }
+  // M3b-2: the bag itself cannot travel as one delivery (shops too far apart, too many shops,
+  // or more than one bag holds). Only a marketplace bag can be refused this way.
+  | { kind: "bag"; title: string; body: string }
   | { kind: "stock" }
   | { kind: "paused"; message: string }
   | { kind: "generic"; message: string };
@@ -84,6 +94,10 @@ function problemFrom(error: unknown, phase: "quote" | "pay"): Problem {
     error.fieldErrors.some((f) => f.field === "parcel")
   ) {
     return { kind: "parcel", message: error.message };
+  }
+  if (error.code === "VALIDATION_ERROR") {
+    const bag = bagProblemFrom(error.message);
+    if (bag) return { kind: "bag", title: bag.title, body: bag.body };
   }
   if (error.code === "PROVIDER_UNAVAILABLE") {
     return phase === "quote"
@@ -583,11 +597,15 @@ export function CheckoutFlow({
         fieldId: "recipient-phone",
         message: messages.checkout.phoneInvalid,
       });
-    if (email.trim() && !EMAIL_PATTERN.test(email.trim()))
-      issues.push({
-        fieldId: "recipient-email",
-        message: messages.checkout.emailInvalid,
-      });
+    // M3b-2: an order with a marketplace shop's goods needs the address (receipt and private
+    // tracking link); every other order keeps the optional field of DR-100.
+    const emailIssue = needsRecipientEmail(checkout, cart)
+      ? recipientEmailIssue(email)
+      : email.trim() && !EMAIL_PATTERN.test(email.trim())
+        ? messages.checkout.emailInvalid
+        : null;
+    if (emailIssue)
+      issues.push({ fieldId: "recipient-email", message: emailIssue });
     setDetailsIssues(issues);
     if (issues.length) {
       focusFirstInvalid(issues, summaryRef.current);
@@ -611,11 +629,15 @@ export function CheckoutFlow({
         fieldId: "recipient-phone",
         message: messages.checkout.phoneInvalid,
       });
-    if (email.trim() && !EMAIL_PATTERN.test(email.trim()))
-      issues.push({
-        fieldId: "recipient-email",
-        message: messages.checkout.emailInvalid,
-      });
+    // M3b-2: an order with a marketplace shop's goods needs the address (receipt and private
+    // tracking link); every other order keeps the optional field of DR-100.
+    const emailIssue = needsRecipientEmail(checkout, cart)
+      ? recipientEmailIssue(email)
+      : email.trim() && !EMAIL_PATTERN.test(email.trim())
+        ? messages.checkout.emailInvalid
+        : null;
+    if (emailIssue)
+      issues.push({ fieldId: "recipient-email", message: emailIssue });
     if (!destination)
       issues.push({
         fieldId: "use-my-location",
@@ -623,7 +645,11 @@ export function CheckoutFlow({
       });
     setDetailsIssues(issues);
     if (issues.length > 0) {
-      focusFirstInvalid(issues, summaryRef.current);
+      if (issues.some((i) => i.fieldId.startsWith("recipient-"))) {
+        goTo("details", () => focusFirstInvalid(issues, summaryRef.current));
+      } else {
+        focusFirstInvalid(issues, summaryRef.current);
+      }
       return;
     }
     if (!payerPhone) setPayerPhone(phone);
@@ -855,6 +881,20 @@ export function CheckoutFlow({
         await recalculate();
         return;
       }
+      // M3b-2: a marketplace order refused for its missing e-mail address goes back to the
+      // details step, where that field is.
+      const emailErrors = e.fieldErrors.filter(
+        (f) => f.field === "recipient.email",
+      );
+      if (emailErrors.length > 0) {
+        const mapped = emailErrors.map((f) => ({
+          fieldId: "recipient-email",
+          message: f.message,
+        }));
+        setDetailsIssues(mapped);
+        goTo("details", () => focusFirstInvalid(mapped, summaryRef.current));
+        return;
+      }
       if (e.fieldErrors.length > 0) {
         const mapped = e.fieldErrors.map((f) => ({
           fieldId: f.field === "method" ? "method-first" : "payer-phone",
@@ -908,6 +948,11 @@ export function CheckoutFlow({
       : null);
   const total = checkout.totalRwf;
   const activeZoneId = matchingZoneId(destination);
+  // M3b-2: both are false for every order without a marketplace shop's goods.
+  const emailRequired = needsRecipientEmail(checkout, cart);
+  const deliveryWindow = checkout.hasThirdPartyItems
+    ? checkout.estimatedDeliveryWindow
+    : null;
 
   return (
     <div className={styles.layout}>
@@ -982,31 +1027,52 @@ export function CheckoutFlow({
                     ?.message
                 }
               />
-              <details
-                className={styles.optionalDetails}
-                open={!!email || undefined}
-              >
-                <summary>Add email for order updates (optional)</summary>
+              {emailRequired ? (
                 <TextField
                   id="recipient-email"
                   label={messages.checkout.recipientEmail}
                   type="email"
                   inputMode="email"
                   autoComplete="email"
-                  optional
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
                     clearDetailsFieldError("recipient-email");
                   }}
                   maxLength={254}
-                  help={messages.checkout.recipientEmailHelp}
+                  help={MARKETPLACE_EMAIL_HELP}
                   error={
                     detailsIssues.find((i) => i.fieldId === "recipient-email")
                       ?.message
                   }
                 />
-              </details>
+              ) : (
+                <details
+                  className={styles.optionalDetails}
+                  open={!!email || undefined}
+                >
+                  <summary>Add email for order updates (optional)</summary>
+                  <TextField
+                    id="recipient-email"
+                    label={messages.checkout.recipientEmail}
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    optional
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearDetailsFieldError("recipient-email");
+                    }}
+                    maxLength={254}
+                    help={messages.checkout.recipientEmailHelp}
+                    error={
+                      detailsIssues.find((i) => i.fieldId === "recipient-email")
+                        ?.message
+                    }
+                  />
+                </details>
+              )}
               <p className="label-text muted">{messages.checkout.noAccount}</p>
               <Button type="submit" full>
                 Continue to delivery
@@ -1211,6 +1277,7 @@ export function CheckoutFlow({
                   <span>{messages.checkout.delivery}</span>
                   <Money amount={quote.amountRwf} />
                 </div>
+                <PickupLegs checkout={checkout} />
                 {total !== null ? (
                   <div className={`${styles.row} ${styles.totalRow}`}>
                     <span>{messages.checkout.total}</span>
@@ -1218,6 +1285,12 @@ export function CheckoutFlow({
                   </div>
                 ) : null}
                 <p className="label-text muted">{quote.serviceDescription}</p>
+                {deliveryWindow ? (
+                  <p className={styles.deliveryWindow}>
+                    <span>Estimated delivery</span>
+                    <strong>{deliveryWindow}</strong>
+                  </p>
+                ) : null}
                 {quoteExpired ? (
                   <Notice
                     tone="warning"
@@ -1505,6 +1578,21 @@ function ProblemNotice({
             </ButtonLink>
           }
         />
+      );
+    case "bag":
+      return (
+        <Notice
+          tone="warning"
+          title={problem.title}
+          role="alert"
+          actions={
+            <ButtonLink href="/cart" variant="secondary">
+              {messages.payment.returnToCart}
+            </ButtonLink>
+          }
+        >
+          <p>{problem.body}</p>
+        </Notice>
       );
     case "stock":
       return (

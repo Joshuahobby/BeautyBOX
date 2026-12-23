@@ -5,12 +5,18 @@ vi.mock("@/modules/catalog/catalog", () => ({
   isPublicProductSlug: (slug: string) => isPublicProductSlug(slug),
 }));
 
+const isPublicShopSlug = vi.fn<(slug: string) => Promise<boolean>>();
+vi.mock("@/modules/shops/shops", () => ({
+  isPublicShopSlug: (slug: string) => isPublicShopSlug(slug),
+}));
+
 const { isDocumentRequest, isMissingShopItem } = await import(
   "@/server/missing-page"
 );
 
 beforeEach(() => {
   isPublicProductSlug.mockReset();
+  isPublicShopSlug.mockReset();
 });
 
 describe("isDocumentRequest", () => {
@@ -53,9 +59,22 @@ describe("isMissingShopItem", () => {
     expect(isPublicProductSlug).not.toHaveBeenCalled();
   });
 
+  it("looks up shop slugs and reports a hidden or unknown shop as a miss (DR-189)", async () => {
+    isPublicShopSlug.mockResolvedValueOnce(false);
+    expect(await isMissingShopItem("/shops/hidden-shop")).toBe(true);
+    expect(isPublicShopSlug).toHaveBeenCalledWith("hidden-shop");
+    // An open shop, or one its owner has paused, still has a page.
+    isPublicShopSlug.mockResolvedValueOnce(true);
+    expect(await isMissingShopItem("/shops/open-shop/")).toBe(false);
+    isPublicShopSlug.mockRejectedValueOnce(new Error("database down"));
+    expect(await isMissingShopItem("/shops/any")).toBe(false);
+    expect(isPublicProductSlug).not.toHaveBeenCalled();
+  });
+
   it("ignores every other address", async () => {
-    for (const path of ["/", "/shop", "/help", "/products", "/products/a/b", "/staff/orders/x"])
+    for (const path of ["/", "/shop", "/shops", "/shops/a/b", "/help", "/products", "/products/a/b", "/staff/orders/x"])
       expect(await isMissingShopItem(path)).toBe(false);
     expect(isPublicProductSlug).not.toHaveBeenCalled();
+    expect(isPublicShopSlug).not.toHaveBeenCalled();
   });
 });

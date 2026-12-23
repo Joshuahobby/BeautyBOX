@@ -342,7 +342,7 @@ describe("Mobile-native CSS baseline", () => {
 
   it("keeps scrolling calm and anchors clear of the sticky header", () => {
     const globals = read("src", "app", "globals.css");
-    expect(globals).toMatch(/html\s*\{[^}]*scroll-padding-block-start:\s*calc\(var\(--header-height, 64px\) \+ 1rem\)/);
+    expect(globals).toMatch(/html\s*\{[^}]*scroll-padding-block-start:\s*calc\(var\(--header-height, 64px\) \+ env\(safe-area-inset-top, 0px\) \+ 1rem\)/);
     expect(globals).toMatch(/html,\s*body\s*\{[^}]*overscroll-behavior-y:\s*contain/);
     expect(globals).toMatch(/button,\s*a,\s*\[role="button"\]\s*\{[^}]*touch-action:\s*manipulation/);
   });

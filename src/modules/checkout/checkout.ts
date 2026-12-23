@@ -6,6 +6,8 @@ import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf, sumRwf, formatRwf } from "@/modules/shared/money";
 import { normalizeRwandaMobile } from "@/modules/shared/phone";
 import { bandLabelForFee } from "@/modules/delivery/bands";
+import { estimateDeliveryWindow } from "@/modules/delivery/window";
+import { settingRwf } from "@/modules/shared/money-split";
 import { z } from "zod";
 import {
   claimIdempotencyKey,
@@ -57,6 +59,20 @@ export type CheckoutView = {
   orderReference: string | null;
   activeAttemptId: string | null;
   lastAttempt: { id: string; state: string } | null;
+  // Additions (CC-55, M3b-2). While a payment is pending or done they come from the order's frozen snapshot.
+  /** The bag has a marketplace shop's goods the shopper can see. */
+  hasThirdPartyItems: boolean;
+  /** DR-175: such a bag needs the recipient's e-mail before payment. */
+  requiresRecipientEmail: boolean;
+  /** What the shopper may be told about when the bag arrives; null when no promise is made. */
+  estimatedDeliveryWindow: string | null;
+  /**
+   * One entry per pickup of the quoted bag, dearest first. Null without a quote for this exact
+   * bag, and for a quote from one origin (no legs are stored for it).
+   */
+  deliveryLegs: { sellerName: string; distanceBand: string | null; feeRwf: number }[] | null;
+  /** What the extra pickups would cost at the extra-stop rate and BeautyBOX pays instead (DR-174 item 3). */
+  extraStopFeeAbsorbedRwf: number;
 };
 
 export async function lockOwnCheckout(
@@ -109,16 +125,44 @@ export async function buildCheckoutView(
       : null;
 
   // While a payment is pending the frozen order snapshot is the truth, not the live cart.
-  const productsRwf =
-    checkout.state === "PAYMENT_PENDING" || checkout.state === "CONVERTED"
-      ? toRwf(order?.productsRwf ?? 0n)
-      : basket.subtotalRwf;
-  const deliveryRwf =
-    checkout.state === "PAYMENT_PENDING" || checkout.state === "CONVERTED"
-      ? toRwf(order?.deliveryRwf ?? 0n)
-      : quote && quote.state === "VALID"
-        ? toRwf(quote.amountRwf)
-        : null;
+  const frozen = checkout.state === "PAYMENT_PENDING" || checkout.state === "CONVERTED";
+  const productsRwf = frozen ? toRwf(order?.productsRwf ?? 0n) : basket.subtotalRwf;
+  const deliveryRwf = frozen
+    ? toRwf(order?.deliveryRwf ?? 0n)
+    : quote && quote.state === "VALID"
+      ? toRwf(quote.amountRwf)
+      : null;
+
+  // M3b-2 (CC-55). Frozen: the order's own slices, window and quote. Otherwise the live bag, and
+  // the legs only of a valid quote for exactly this bag: once a shop is hidden from shoppers the
+  // bag's fingerprint changes, so a leg can never name a shop the cart no longer shows.
+  const frozenOrder = frozen ? order : null;
+  const hasThirdPartyItems = frozenOrder
+    ? (await client.vendorOrder.count({
+        where: { orderId: frozenOrder.id, snapshotRevision: frozenOrder.snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY" },
+      })) > 0
+    : basket.marketplace.hasThirdPartyItems;
+  const legQuote = frozenOrder
+    ? frozenOrder.deliveryQuoteId === quote?.id
+      ? quote
+      : await client.deliveryQuote.findUnique({ where: { id: frozenOrder.deliveryQuoteId } })
+    : quote && quote.state === "VALID" && quote.basketFingerprint === basket.fingerprint
+      ? quote
+      : null;
+  const legs = legQuote
+    ? await client.deliveryQuoteLeg.findMany({
+        where: { quoteId: legQuote.id },
+        orderBy: [{ legBandFeeRwf: "desc" }, { id: "asc" }],
+        // The seller's name only: never its id, its origin or its coordinates.
+        select: { legBandFeeRwf: true, seller: { select: { name: true } } },
+      })
+    : [];
+  const extraStops = Math.max(0, legs.length - 1);
+  // Charged extra-stop quotes store extraStopRateRwf > 0; never re-compare them against a later live rate.
+  const absorbedRwf =
+    (legQuote?.extraStopRateRwf ?? 0n) > 0n
+      ? 0n
+      : BigInt(extraStops) * settingRwf(settings.extraStopDeliveryRwf) - (legQuote?.extraStopFeeRwf ?? 0n);
 
   return {
     id: checkout.id,
@@ -172,7 +216,38 @@ export async function buildCheckoutView(
     lastAttempt: lastAttempt
       ? { id: lastAttempt.id, state: lastAttempt.state }
       : null,
+    hasThirdPartyItems,
+    requiresRecipientEmail: settings.marketplaceEnabled && hasThirdPartyItems,
+    estimatedDeliveryWindow: frozenOrder ? frozenOrder.estimatedDeliveryWindow : liveDeliveryWindow(settings, basket),
+    deliveryLegs:
+      legs.length > 0
+        ? legs.map((leg) => ({
+            sellerName: leg.seller.name,
+            distanceBand: bandLabelForFee(toRwf(leg.legBandFeeRwf)),
+            feeRwf: toRwf(leg.legBandFeeRwf),
+          }))
+        : null,
+    extraStopFeeAbsorbedRwf: absorbedRwf > 0n ? toRwf(absorbedRwf) : 0,
   };
+}
+
+/** The delivery window of the live bag, as the quote would decide it now (DR-175). */
+function liveDeliveryWindow(
+  settings: Parameters<typeof estimateDeliveryWindow>[0]["settings"],
+  basket: Pick<Awaited<ReturnType<typeof evaluateBasket>>, "marketplace" | "thirdPartyShopHours">,
+): string | null {
+  try {
+    return estimateDeliveryWindow({
+      settings,
+      hasThirdPartyShop: basket.marketplace.hasThirdPartyItems,
+      shopHours: basket.thirdPartyShopHours,
+      at: now(),
+    }).label;
+  } catch (error) {
+    // A cutoff setting that is not a clock time: no window is promised, and the quote refuses the bag.
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
 }
 
 export function quoteServiceDescription(

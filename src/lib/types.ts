@@ -21,6 +21,26 @@ export type CartLine = {
   lineTotalRwf: number;
   availableQuantity: number;
   issues: LineIssue[];
+  /**
+   * M3b-2: who sells the line and whether that shop is open now. Null for a line the shopper can no longer see.
+   * The server always sends `seller` and `parcelClass`; a bag rebuilt offline (src/pwa/storage.ts) has neither.
+   */
+  seller?: { name: string; slug: string | null; isFirstParty: boolean; openNow: boolean; nextOpenLabel: string | null } | null;
+  parcelClass?: "STANDARD" | "BULKY" | "SPECIAL_HANDLING";
+};
+
+/** M3b-2: what the cart page needs to explain a bag from several shops. */
+export type CartMarketplace = {
+  hasThirdPartyItems: boolean;
+  thirdPartyShopCount: number;
+  maxVendorsPerOrder: number;
+  afterKigaliCutoff: boolean;
+  /** The Kigali same-day cutoff as a clock time ("16:30") while it applies to this bag, else null. */
+  cutoffLabel: string | null;
+  totalUnits: number;
+  maxBagTotalUnits: number;
+  bulkyUnits: number;
+  maxBagBulkyItems: number;
 };
 
 export type Cart = {
@@ -35,6 +55,8 @@ export type Cart = {
   checkoutId: string | null;
   /** DR-099: items Buy Now set aside, or null. */
   savedForLater: { lineCount: number; itemCount: number } | null;
+  /** Always sent by the server; absent on a bag rebuilt offline. */
+  marketplace?: CartMarketplace;
 };
 
 export type Recipient = { name: string; phone: string; email?: string; landmark?: string; instructions?: string };
@@ -58,6 +80,13 @@ export type Checkout = {
   orderReference: string | null;
   activeAttemptId: string | null;
   lastAttempt: { id: string; state: string } | null;
+  /** M3b-2: marketplace facts about this checkout. */
+  hasThirdPartyItems: boolean;
+  requiresRecipientEmail: boolean;
+  estimatedDeliveryWindow: string | null;
+  /** One entry per shop the rider collects from, or null for a single-origin delivery. */
+  deliveryLegs: { sellerName: string; distanceBand: string | null; feeRwf: number }[] | null;
+  extraStopFeeAbsorbedRwf: number;
 };
 
 export type Quote = {

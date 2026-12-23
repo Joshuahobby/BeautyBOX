@@ -2,14 +2,23 @@ import "server-only";
 import { db, transaction, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { isPublicProduct, sellableLotCondition, type MarketplaceVisibilitySettings, type StockScope } from "@/modules/inventory/eligibility";
+import {
+  isPublicProduct,
+  isSellerSellable,
+  productVisibilitySelect,
+  sellableLotCondition,
+  type MarketplaceVisibilitySettings,
+  type StockScope,
+} from "@/modules/inventory/eligibility";
 import {
   claimIdempotencyKey,
   completeIdempotencyKey,
   requestHash,
 } from "@/modules/idempotency/idempotency";
 import { kigaliToday, currentSettings } from "@/modules/settings/settings";
-import { currentUnitPrice, evaluateBasket, type LineIssue } from "./basket";
+import { currentUnitPrice, evaluateBasket, type LineIssue, type LineSeller } from "./basket";
+import { isAfterKigaliCutoff } from "@/lib/kigali-cutoff";
+import { CLOCK } from "@/lib/weekly-hours";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { invalidateEditableCheckout } from "@/modules/checkout/invalidation";
 
@@ -33,6 +42,24 @@ export type CartLineView = {
   lineTotalRwf: number;
   availableQuantity: number;
   issues: LineIssue[];
+  /** M3b-2: who sells the line and whether that shop is open now. Null for a line the shopper can no longer see. */
+  seller: LineSeller | null;
+  parcelClass: "STANDARD" | "BULKY" | "SPECIAL_HANDLING";
+};
+
+/** M3b-2: what the cart page needs to explain a bag from several shops. Lines the shopper cannot see are not counted. */
+export type CartMarketplaceView = {
+  hasThirdPartyItems: boolean;
+  thirdPartyShopCount: number;
+  maxVendorsPerOrder: number;
+  /** True when the bag has a marketplace shop's goods and the Kigali same-day cutoff has passed. */
+  afterKigaliCutoff: boolean;
+  /** The cutoff as a Kigali clock time ("16:30") while it applies to this bag; null otherwise. */
+  cutoffLabel: string | null;
+  totalUnits: number;
+  maxBagTotalUnits: number;
+  bulkyUnits: number;
+  maxBagBulkyItems: number;
 };
 
 export type CartView = {
@@ -47,6 +74,7 @@ export type CartView = {
   checkoutId: string | null;
   /** DR-099: items Buy Now set aside for this session, or null when there are none. */
   savedForLater: { lineCount: number; itemCount: number } | null;
+  marketplace: CartMarketplaceView;
 };
 
 async function scopeFor(tx: Tx | ReturnType<typeof db>) {
@@ -79,7 +107,11 @@ async function buildView(
   cartId: string,
 ): Promise<CartView> {
   const cart = await client.cart.findUniqueOrThrow({ where: { id: cartId } });
+  const settings = await currentSettings(client);
   const basket = await evaluateBasket(client, cartId, await scopeFor(client));
+  // The cutoff matters only to a bag with a marketplace shop's goods (DR-175). A cutoff setting
+  // that is not a clock time is not shown, and the quote refuses it on its own.
+  const cutoffLabel = basket.marketplace.hasThirdPartyItems && CLOCK.test(settings.sameDayCutoffKigali) ? settings.sameDayCutoffKigali : null;
   const checkout = await client.checkout.findFirst({
     where: {
       cartId,
@@ -111,6 +143,17 @@ async function buildView(
             itemCount: saved._sum.quantity ?? 0,
           }
         : null,
+    marketplace: {
+      hasThirdPartyItems: basket.marketplace.hasThirdPartyItems,
+      thirdPartyShopCount: basket.marketplace.thirdPartyShopCount,
+      maxVendorsPerOrder: settings.maxVendorsPerOrder,
+      afterKigaliCutoff: cutoffLabel !== null && isAfterKigaliCutoff(now(), cutoffLabel),
+      cutoffLabel,
+      totalUnits: basket.marketplace.totalUnits,
+      maxBagTotalUnits: settings.maxBagTotalUnits,
+      bulkyUnits: basket.marketplace.bulkyUnits,
+      maxBagBulkyItems: settings.maxBagBulkyItems,
+    },
     lines: basket.lines.map((l) => ({
       variantId: l.variantId,
       productSlug: l.productSlug,
@@ -129,6 +172,8 @@ async function buildView(
       lineTotalRwf: l.lineTotalRwf,
       availableQuantity: l.availableQuantity,
       issues: l.issues,
+      seller: l.seller,
+      parcelClass: l.parcelClass,
     })),
   };
 }
@@ -373,14 +418,19 @@ export async function clearCart(
  * Lines are merged into the target cart: an existing line for the same option keeps
  * the larger total (capped at 99) and the price the shopper last saw on it, so a price
  * that moved while the line was set aside is still shown as a change.
+ *
+ * Without `onlyVariantIds` every line leaves the source cart (the skipped one is deleted, for
+ * its caller to write again). With it, only those options move and every other line stays.
  */
 async function mergeLines(
   tx: Tx,
   fromCartId: string,
   toCartId: string,
   skipVariantId: string | null,
+  onlyVariantIds?: readonly string[],
 ) {
-  const lines = await tx.cartLine.findMany({ where: { cartId: fromCartId } });
+  const only = onlyVariantIds ? { variantId: { in: [...onlyVariantIds] } } : {};
+  const lines = await tx.cartLine.findMany({ where: { cartId: fromCartId, ...only } });
   let moved = 0;
   for (const line of lines) {
     if (line.variantId === skipVariantId) continue;
@@ -415,7 +465,7 @@ async function mergeLines(
     }
     moved += 1;
   }
-  await tx.cartLine.deleteMany({ where: { cartId: fromCartId } });
+  await tx.cartLine.deleteMany({ where: { cartId: fromCartId, ...only } });
   return moved;
 }
 
@@ -510,6 +560,57 @@ export async function restoreSavedLines(
       });
       if (moved > 0) await bumpCart(tx, cart.id);
     }
+    await completeIdempotencyKey(tx, claim.recordId, {
+      resourceType: "cart",
+      resourceId: cart.id,
+      responseStatus: 200,
+    });
+    return cart.id;
+  });
+  return buildView(db(), cartId);
+}
+
+/**
+ * M3b-2 (CC-55): set one shop's lines aside, for example a shop that is closed now, so the rest
+ * of the bag can be bought. Every line of that shop the shopper can see moves from the active cart
+ * into this session's saved cart in one transaction (merged with what is already saved, each line
+ * capped at 99); "Move back to cart" (restoreSavedLines) brings them back. Versioned and
+ * idempotent; nothing changes on failure.
+ *
+ * NOT_FOUND, with no difference between them: a slug nobody has, a shop shoppers cannot see, and
+ * a shop with no line in this cart. A line the shopper can no longer see is never moved, so
+ * saving a shop tells nothing about whose an unavailable line was.
+ */
+export async function saveShopForLater(
+  session: GuestSession,
+  input: { expectedVersion: number; sellerSlug: string },
+  idempotencyKey: string,
+): Promise<CartView> {
+  const cartId = await transaction(async (tx) => {
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `guest:${session.id}:cart-save-shop`,
+      key: idempotencyKey,
+      requestHash: requestHash("saveShopForLater", input),
+    });
+    if (claim.kind === "REPLAY") return claim.resourceId;
+    // Lock order: checkout -> cart, then the guest session for the saved cart (DR-011).
+    const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
+    const settings = await currentSettings(tx);
+    const seller = await tx.seller.findUnique({
+      where: { slug: input.sellerSlug },
+      select: { id: true, type: true, status: true, isActive: true, isPaused: true, visibleToShoppers: true },
+    });
+    if (!seller || !isSellerSellable(seller, settings)) throw notFound();
+    const lines = await tx.cartLine.findMany({
+      where: { cartId: cart.id, variant: { product: { sellerId: seller.id } } },
+      select: { variantId: true, variant: { select: { isActive: true, product: { select: productVisibilitySelect } } } },
+    });
+    const variantIds = lines.filter((line) => line.variant.isActive && isPublicProduct(line.variant.product, settings)).map((line) => line.variantId);
+    if (variantIds.length === 0) throw notFound();
+    const active = await tx.cart.findUniqueOrThrow({ where: { id: cart.id } });
+    const parked = await lockParkedCart(tx, session.id, active.expiresAt, true);
+    await mergeLines(tx, cart.id, parked!.id, null, variantIds);
+    await bumpCart(tx, cart.id);
     await completeIdempotencyKey(tx, claim.recordId, {
       resourceType: "cart",
       resourceId: cart.id,

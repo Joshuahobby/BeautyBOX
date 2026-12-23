@@ -35,8 +35,10 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  /* A link or error that scrolls into view stops below the sticky header, not under it. */
-  scroll-padding-block-start: calc(var(--header-height, 64px) + 1rem);
+  /* A tap shows the control's own pressed state, not the browser's grey or blue flash. */
+  -webkit-tap-highlight-color: transparent;
+  /* A link or error that scrolls into view stops below the sticky header and top safe area. */
+  scroll-padding-block-start: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px) + 1rem);
 }
 
 html,

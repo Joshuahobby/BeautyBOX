@@ -1,22 +1,17 @@
-import { VENDOR_EMPTY, VENDOR_TABS } from "@/components/vendor/labels";
-import styles from "@/components/vendor/Vendor.module.css";
+import { VendorOrdersList } from "@/components/vendor/VendorOrdersList";
+import { listVendorOrders } from "@/modules/orders/vendor-views";
+import { now } from "@/modules/shared/clock";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
-// The Orders tab. Empty until seller orders reach the workspace (M2c); it shows no seller data.
-const TAB = VENDOR_TABS.find((tab) => tab.id === "orders")!;
-const EMPTY = VENDOR_EMPTY.orders;
+export const dynamic = "force-dynamic";
 
+// The Orders tab: this shop's own orders, newest first. The server sends the first page; the list
+// then filters, refreshes and loads more through GET /vendor/orders.
 // Layouts are not rendered again on a client move between tabs, so this page checks the seller itself.
 export default async function VendorOrdersPage() {
   const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return null;
-  return (
-    <div className={styles.stack}>
-      <h1 className="page-title">{TAB.label}</h1>
-      <section className={styles.fieldset} aria-labelledby="orders-empty-title">
-        <h2 id="orders-empty-title" className="section-title">{EMPTY.title}</h2>
-        <p>{EMPTY.body}</p>
-      </section>
-    </div>
-  );
+  const initial = await listVendorOrders(access.vendor);
+  // The moment the list was read: the screen writes its times from it, so they never tick.
+  return <VendorOrdersList sellerId={access.vendor.sellerId} initial={initial} at={now().toISOString()} />;
 }

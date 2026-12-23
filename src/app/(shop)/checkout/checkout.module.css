@@ -512,3 +512,45 @@
     font-size: 16px;
   }
 }
+
+/* M3b-2: one delivery fee for a bag collected from several shops. */
+.legs {
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  font-size: 14px;
+}
+.legsTitle {
+  margin: 0;
+  font-weight: 600;
+}
+.legList {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.legsCovered {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.legsCovered svg {
+  flex: none;
+  margin-top: 2px;
+}
+.deliveryWindow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px var(--space-3);
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
