@@ -1,5 +1,39 @@
 # Test evidence
 
+## Phase 2 Milestone 3c deployed — 23 December 2026
+
+Source: `main` at `ade53914965961767955034a2c9eda25dc8ee52e`, the merge commit of [PR #114](https://github.com/Joshuahobby/BeautyBOX/pull/114) (head `d28feb761600cb620bc1488fd3d45b3e18ec34a1`), merged on 23 December 2026 at 22:10 UTC.
+
+**CI on `d28feb7`** (GitHub Actions run `51433368868`), the first full run of both suites on M3c: 96 unit files and 1,476 tests passed; 83 integration files passed and 2 were skipped, with 1,352 tests passed and 8 skipped (6 pawaPay sandbox, 2 Supabase storage); 291 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed.
+
+**Hosted migration.** `_prisma_migrations` records `20261224000000_phase2_m3c_neza_2` as finished on 23 December 2026 at 22:06:21 UTC in one step, not rolled back. Both hosts served `08f3c21` until the merge, the build whose code passed the DR-037 check. The author of this entry did not apply it: it was already applied when this session read the database. **No completed run of the runbook's pre-apply SQL check is on record**; the last recorded attempt was cancelled without output. An earlier read-only plan reported `26 applied; 1 pending`. These read-only checks were run after the apply and before the merge:
+
+| Check on hosted `PRODUCTION` | Result |
+| --- | --- |
+| `npm run hosted:migrate -- --legacy-prod-staging-file` (no `--apply`) | `27 applied; 0 pending`; every applied checksum matches the branch |
+| `settings_versions.neza_marketplace_enabled` | `boolean`, not null, default `false` |
+| Current settings: Neza's marketplace switch, `marketplace_enabled` | `false`, `false`; no settings version has Neza's switch on |
+| `neza_knowledge_entries` | same owner as the schema, 0 rows, both indexes present with the expected columns |
+| `NezaKnowledgeStatus` | `DRAFT`, `PUBLISHED`, `ARCHIVED` |
+| `beautybox_runtime` on the new table | `SELECT`, `INSERT`, `UPDATE` granted; `DELETE`, `TRUNCATE` not granted |
+| `neza_daily_counters_event_check` | validated, 14 events, the four new ones among them |
+
+**Live read-only checks** on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` at 22:15 UTC:
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | `200`, `X-Beautybox-Revision: ade53914965961767955034a2c9eda25dc8ee52e` |
+| `GET /shops` | `200` |
+| `GET /shops/nonexistent-shop-check` (document request) | `404` |
+| `GET /api/v1/shops` | `200`; the body, read on `beautyboxmarket.com`, lists only the first-party seller |
+| `GET /api/v1/staff/neza-knowledge` and `/counters` (new in M3c) | `401` without a staff session |
+| `GET /staff/neza-knowledge` | redirects to `/staff/sign-in` |
+| `GET /api/v1/vendor/money` | `401` |
+
+The first-party seller is still named "BeautyBOX (demo seller record)"; rename it before opening `marketplaceEnabled`.
+
+**Not run, and why:** a live Neza conversation (it would use the hosted AI service and its allowance); signed-in staff screens on the live site (no staff session was used, so the two switches were read from the database, not from Staff → Settings); the native French review; and the Spec §10 physical device checks.
+
 ## Phase 2 Milestone 3c (Neza 2.0 Mall Concierge & Injection Hardening) — 23 December 2026
 
 Source: branch `t3/phase2-m3c`, cut from `origin/main` at `08f3c2177d13c19a3a74005e9d7fc02c50fa9382` (the documentation merge of PR #113 on top of the live M3b-2 build `25fc557001c391b899365ffd7f28f2d9f998afa8`). Plan: `8354019e8dc0953864c7713b575333210131cf9a` (`docs/superpowers/plans/2026-12-23-phase2-m3c-neza-2.md`). Code head: `2cd07f80ceee6bcbf39a9e62325cc58eb706df2a`, 10 commits ahead of `origin/main`. All runs were local on Windows with Node 22 and local PostgreSQL 16, using synthetic data and simulated providers only. **Nothing is merged or deployed. Migration `20261224000000_phase2_m3c_neza_2` has not been applied to hosted `PRODUCTION`, and no hosted database, pawaPay endpoint, SMS gateway, real e-mail service or hosted AI service was touched.**

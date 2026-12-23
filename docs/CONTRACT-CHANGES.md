@@ -443,7 +443,7 @@ Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive:
 
 ## CC-56 — Neza 2.0: staff knowledge, counters, the concierge setting and chat cards (Phase 2 Milestone 3c)
 
-Contract version 1.2.20, 23 December 2026 (DR-194 to DR-198). Strictly additive: 5 new paths with 6 operations, 6 new schemas and 2 extended existing schemas. The contract goes from 132 paths, 153 operations and 175 schemas to 137, 159 and 181. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. **Built on branch `t3/phase2-m3c`; not merged or deployed yet.** The migration behind it, `20261224000000_phase2_m3c_neza_2`, is not yet applied to hosted `PRODUCTION`. `nezaMarketplaceEnabled` is off by default, and every marketplace switch stays off.
+Contract version 1.2.20, 23 December 2026 (DR-194 to DR-198). Strictly additive: 5 new paths with 6 operations, 6 new schemas and 2 extended existing schemas. The contract goes from 132 paths, 153 operations and 175 schemas to 137, 159 and 181. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. **Live on both shop hosts at `ade5391` (PR #114) since 23 December 2026.** The migration behind it, `20261224000000_phase2_m3c_neza_2`, is applied to hosted `PRODUCTION`. `nezaMarketplaceEnabled` is off by default, and every marketplace switch stays off.
 
 Rules that hold for all six new operations:
 
