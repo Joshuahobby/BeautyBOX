@@ -785,3 +785,235 @@
   min-height: var(--control-min-hit-target);
   overflow-wrap: anywhere;
 }
+
+/* ---- Orders and Money (Phase 2 M3b-2) ---- */
+
+/* A screen's title with its Refresh button: side by side where there is room, wrapped on a phone. */
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.titleRow > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The order filters wrap onto more lines; they never scroll sideways. */
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* Named through the bar so the rule holds whichever order the button's own styles load in. */
+.filterBar .filterButton {
+  padding: 0 var(--space-4);
+  border-radius: 999px;
+}
+
+.orderList {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.orderCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+/* An order's reference and its status pill. */
+.orderHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.orderHead > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Money rows: the name on the left, the amount on the right, in figures that line up. */
+.amounts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.amounts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.amounts dt {
+  color: var(--color-muted);
+}
+
+.amounts dd {
+  margin: 0;
+  margin-left: auto;
+  text-align: right;
+}
+
+/* Order items, balance activity and payouts: words on the left, the amount on the right. */
+.lineList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lineItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-rule);
+}
+
+.lineItem:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.lineItem:last-child {
+  padding-bottom: 0;
+}
+
+.lineText {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.lineTotal {
+  margin-left: auto;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The rider's code: the strongest thing on the screen, in the darkest ink on white (spec 7.1). */
+.pickupPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 2px solid var(--color-text);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.pickupTitle {
+  font-size: var(--type-section-mobile-size);
+  line-height: var(--type-section-mobile-line);
+}
+
+.pickupLead {
+  font-weight: 600;
+}
+
+/* Four digits at 40 px, evenly spaced, so a wrong digit is seen before it is sent. */
+.pickupInput {
+  width: 100%;
+  max-width: 14rem;
+  min-width: 0;
+  min-height: 72px;
+  padding: 0 var(--space-3);
+  border: 2px solid var(--color-text);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 40px;
+  line-height: 1.2;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.25em;
+  /* The spacing also follows the last digit: the same space in front keeps the code centred. */
+  text-indent: 0.25em;
+  text-align: center;
+}
+
+.pickupInput[aria-invalid="true"] {
+  border-color: var(--color-danger-text);
+}
+
+.fieldError {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--color-danger-text);
+  font-weight: 600;
+}
+
+.fieldError svg {
+  flex: none;
+  margin-top: 4px;
+}
+
+/* "Item Out of Stock" sits well clear of the main step, at least 24 px below it, so a thumb aiming
+   for one never lands on the other (spec 7.1). */
+.dangerZone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-rule);
+}
+
+.balanceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.balanceCard {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.balanceAmount {
+  font-size: var(--type-price-desktop-size);
+  line-height: var(--type-price-desktop-line);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

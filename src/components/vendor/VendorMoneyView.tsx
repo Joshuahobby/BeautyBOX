@@ -1,0 +1,163 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
+import { api } from "@/lib/api-client";
+import type { VendorMoney } from "@/modules/vendors/money";
+import { PAYOUT_METHOD_LABEL, VENDOR_EMPTY } from "./labels";
+import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy } from "./money-labels";
+import { kigaliDateTime, kigaliTime, orderProblem } from "./order-labels";
+import { PayoutAccountPill, PayoutStatePill } from "./OrderStatePill";
+import styles from "./Vendor.module.css";
+
+function Balance({ title, amountRwf, help }: { title: string; amountRwf: number; help: string }) {
+  const amount = balanceAmount(amountRwf);
+  return (
+    <div className={styles.balanceCard}>
+      <h3 className="label-text u-w-700">{title}</h3>
+      <p className={`${styles.balanceAmount} ${amount.negative ? "u-danger" : ""}`}>{amount.text}</p>
+      <p className={`label-text tabular ${styles.lead}`}>{help}</p>
+    </div>
+  );
+}
+
+/**
+ * The shop's own money: what BeautyBOX owes it, what is still held, its payout account, and its
+ * latest balance activity and payouts. The server sends the first reading; Refresh reads
+ * GET /vendor/money for the account this screen was opened for (409 ACCOUNT_CHANGED otherwise).
+ * Nothing about a shopper is shown, and the payout account only as the server masked it.
+ */
+export function VendorMoneyView({ sellerId, initial, at }: { sellerId: string; initial: VendorMoney; at: string }) {
+  const [money, setMoney] = useState(initial);
+  const [loadedAt, setLoadedAt] = useState(at);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
+  const sending = useRef(false);
+
+  async function refresh() {
+    if (sending.current || stopped) return;
+    sending.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      setMoney(await api<VendorMoney>(`/vendor/money?expectedSellerId=${encodeURIComponent(sellerId)}`));
+      setLoadedAt(new Date().toISOString());
+    } catch (error) {
+      const refused = orderProblem(error);
+      setProblem(refused.message);
+      setStopped(refused.stopped);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  const { balances, payoutDestination: account } = money;
+  return (
+    <div className={styles.stack}>
+      <div className={styles.titleRow}>
+        <h1 className="page-title">{copy.title}</h1>
+        <Button variant="secondary" disabled={stopped} busy={busy} busyLabel={copy.refreshing} onClick={() => void refresh()}>
+          <RefreshCw size={18} aria-hidden="true" /> {copy.refresh}
+        </Button>
+      </div>
+      <p role="status" className={`label-text tabular ${styles.lead}`}>{copy.updated(kigaliTime(loadedAt))}</p>
+
+      {problem ? (
+        <Notice tone="danger" title={stopped ? copy.stoppedTitle : problem} role="alert"
+          actions={stopped ? <Button variant="secondary" onClick={() => window.location.reload()}>{copy.reload}</Button> : undefined}>
+          {stopped ? <p>{problem}</p> : null}
+        </Notice>
+      ) : null}
+      {money.payoutHoldActive ? (
+        <Notice tone="warning" title={copy.holdTitle}>
+          <p>{copy.holdBody}</p>
+        </Notice>
+      ) : null}
+      {money.negativeBalanceSince ? (
+        <Notice tone="warning" title={copy.belowZeroTitle}>
+          <p>{copy.belowZero}</p>
+        </Notice>
+      ) : null}
+
+      <section className={styles.stack} aria-labelledby="money-balances-title">
+        <h2 id="money-balances-title" className="section-title">{copy.balances}</h2>
+        <div className={styles.balanceGrid}>
+          <Balance title={copy.matured} amountRwf={balances.maturedRwf} help={maturedHelp(balances.maturedRwf, money.payoutHoldActive)} />
+          <Balance title={copy.pending} amountRwf={balances.pendingRwf} help={holdExplanation(money.holdHours, money.fastPayoutEnabled)} />
+          <Balance title={copy.total} amountRwf={balances.totalRwf} help={copy.totalHelp} />
+        </div>
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="money-account-title">
+        <h2 id="money-account-title" className="section-title">{copy.account}</h2>
+        {account ? (
+          <>
+            <PayoutAccountPill verified={account.verifiedAt !== null} />
+            {account.verifiedAt === null ? <p className={`label-text ${styles.lead}`}>{copy.unverifiedHelp}</p> : null}
+            <dl className={styles.facts}>
+              <div><dt>{copy.accountMethod}</dt><dd>{PAYOUT_METHOD_LABEL[account.method] ?? account.method}</dd></div>
+              <div><dt>{copy.accountNumber}</dt><dd className="tabular">{account.destinationMasked}</dd></div>
+              <div><dt>{copy.accountHolder}</dt><dd>{account.accountHolderName}</dd></div>
+            </dl>
+          </>
+        ) : (
+          <p>{copy.noAccount}</p>
+        )}
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="money-activity-title">
+        <h2 id="money-activity-title" className="section-title">{copy.activity}</h2>
+        {money.recentEntries.length === 0 ? (
+          <p>{VENDOR_EMPTY.money.body}</p>
+        ) : (
+          <ul className={styles.lineList}>
+            {money.recentEntries.map((entry) => (
+              <li key={entry.id} className={styles.lineItem}>
+                <div className={styles.lineText}>
+                  <strong>{ledgerTypeLabel(entry.type)}</strong>
+                  {entry.orderReference ? <span className="label-text tabular">{copy.forOrder(entry.orderReference)}</span> : null}
+                  <span className={`label-text tabular ${styles.lead}`}>{kigaliDateTime(entry.createdAt)}</span>
+                  {entry.amountRwf > 0 && Date.parse(entry.availableAt) > Date.parse(loadedAt) ? (
+                    <span className="label-text tabular">{copy.heldUntil(kigaliDateTime(entry.availableAt))}</span>
+                  ) : null}
+                  {entry.note ? <span className="label-text">{copy.note(entry.note)}</span> : null}
+                </div>
+                <span className={`${styles.lineTotal} ${entry.amountRwf < 0 ? "u-danger" : ""}`}>{formatSignedRwf(entry.amountRwf, true)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="money-payouts-title">
+        <h2 id="money-payouts-title" className="section-title">{copy.payouts}</h2>
+        {money.recentPayouts.length === 0 ? (
+          <p>{copy.noPayouts}</p>
+        ) : (
+          <ul className={styles.lineList}>
+            {money.recentPayouts.map((payout) => (
+              <li key={payout.id} className={styles.lineItem}>
+                <div className={styles.lineText}>
+                  <PayoutStatePill state={payout.state} />
+                  <span className="label-text tabular">{copy.payoutTo(payout.destinationMasked)}</span>
+                  <span className={`label-text tabular ${styles.lead}`}>
+                    {payout.resolvedAt ? copy.payoutFinished(kigaliDateTime(payout.resolvedAt)) : copy.payoutStarted(kigaliDateTime(payout.createdAt))}
+                  </span>
+                  {payout.state === "PAID" && payout.providerReference ? (
+                    <span className="label-text tabular">{copy.payoutReference(payout.providerReference)}</span>
+                  ) : null}
+                  {payout.state === "FAILED" && payout.failureNote ? <span className="label-text">{copy.payoutFailure(payout.failureNote)}</span> : null}
+                </div>
+                <span className={styles.lineTotal}>{formatSignedRwf(payout.amountRwf)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

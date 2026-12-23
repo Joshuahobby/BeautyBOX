@@ -3,10 +3,12 @@ import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { missingLabel, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
+import { ORDER_COPY, waitingOrdersLabel } from "@/components/vendor/order-labels";
 import { VendorAlertsButton } from "@/components/vendor/VendorAlertsButton";
 import styles from "@/components/vendor/Vendor.module.css";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
 import { vendorMfaStatus } from "@/modules/vendors/mfa";
+import { countWaitingVendorOrders } from "@/modules/vendors/orders";
 import { vendorAppConfig } from "@/modules/vendors/push";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
@@ -19,6 +21,8 @@ export default async function VendorOverviewPage() {
   if (access.kind !== "OK") return <NoVendorAccess />;
   const [shop, mfa, app] = await Promise.all([getVendorOnboarding(access.vendor), vendorMfaStatus(access.vendor), vendorAppConfig()]);
   const editable = shop.status === "DRAFT" || shop.status === "REJECTED";
+  // Only an approved shop has orders; they wait until the shop accepts them.
+  const waitingOrders = shop.status === "APPROVED" ? await countWaitingVendorOrders(access.vendor) : 0;
   return (
     <div className={styles.stack}>
       <div className={styles.row}>
@@ -42,6 +46,11 @@ export default async function VendorOverviewPage() {
         </Notice>
       ) : null}
       {shop.status === "APPROVED" ? <Notice tone="success" title="Your shop is approved" role="status" /> : null}
+      {waitingOrders > 0 ? (
+        <Notice title={ORDER_COPY.waitingTitle} actions={<ButtonLink href="/vendor/orders">{ORDER_COPY.openOrders}</ButtonLink>}>
+          <p className="tabular">{waitingOrdersLabel(waitingOrders)}</p>
+        </Notice>
+      ) : null}
 
       <section className={styles.fieldset} aria-labelledby="readiness-title">
         <h2 id="readiness-title" className="section-title">Application checklist</h2>
