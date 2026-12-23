@@ -99,7 +99,7 @@ export function VendorMoneyView({ sellerId, initial, at }: { sellerId: string; i
             <PayoutAccountPill verified={account.verifiedAt !== null} />
             {account.verifiedAt === null ? <p className={`label-text ${styles.lead}`}>{copy.unverifiedHelp}</p> : null}
             <dl className={styles.facts}>
-              <div><dt>{copy.accountMethod}</dt><dd>{PAYOUT_METHOD_LABEL[account.method] ?? account.method}</dd></div>
+              <div><dt>{copy.accountMethod}</dt><dd>{PAYOUT_METHOD_LABEL[account.method] ?? "Payout account"}</dd></div>
               <div><dt>{copy.accountNumber}</dt><dd className="tabular">{account.destinationMasked}</dd></div>
               <div><dt>{copy.accountHolder}</dt><dd>{account.accountHolderName}</dd></div>
             </dl>

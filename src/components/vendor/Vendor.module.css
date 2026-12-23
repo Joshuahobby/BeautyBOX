@@ -813,7 +813,8 @@
 
 /* Named through the bar so the rule holds whichever order the button's own styles load in. */
 .filterBar .filterButton {
-  padding: 0 var(--space-4);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-4);
   border-radius: 999px;
 }
 
@@ -941,8 +942,9 @@
   font-weight: 600;
 }
 
-/* Four digits at 40 px, evenly spaced, so a wrong digit is seen before it is sent. */
-.pickupInput {
+/* Four digits at 40 px, evenly spaced, so a wrong digit is seen before it is sent.
+   Scoped under .pickupPanel and marked !important to beat globals.css's mobile/touch max(16px, 1rem) !important rule (spec 7.1). */
+.pickupPanel .pickupInput {
   width: 100%;
   max-width: 14rem;
   min-width: 0;
@@ -952,7 +954,7 @@
   border-radius: var(--radius-control);
   background: var(--color-surface);
   color: var(--color-text);
-  font-size: 40px;
+  font-size: 40px !important;
   line-height: 1.2;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -962,7 +964,7 @@
   text-align: center;
 }
 
-.pickupInput[aria-invalid="true"] {
+.pickupPanel .pickupInput[aria-invalid="true"] {
   border-color: var(--color-danger-text);
 }
 
@@ -1002,6 +1004,7 @@
 
 .balanceCard {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-2);
   min-width: 0;

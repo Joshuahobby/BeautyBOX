@@ -70,19 +70,20 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
   }
 
   /** The order as the server has it now, or null when it could not be read (the screen keeps what it shows). */
-  async function reload(): Promise<VendorOrderDetail | null> {
+  async function reload(): Promise<{ order: VendorOrderDetail | null; stopped: OrderProblem | null }> {
     try {
       const fresh = await api<VendorOrderDetail>(`${path}?expectedSellerId=${encodeURIComponent(sellerId)}`);
       setOrder(fresh);
       setLoadedAt(new Date().toISOString());
-      return fresh;
+      return { order: fresh, stopped: null };
     } catch (error) {
       const problem = orderProblem(error);
       if (problem.stopped) {
         setStopped(true);
         setMessage({ tone: "danger", text: problem.message });
+        return { order: null, stopped: problem };
       }
-      return null;
+      return { order: null, stopped: null };
     }
   }
 
@@ -106,14 +107,20 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
         orderVersion: after.orderVersion,
         stop: shown.stop && after.stopState ? { ...shown.stop, state: after.stopState } : shown.stop,
       }));
-      await reload();
+      const reloaded = await reload();
       router.refresh();
+      if (reloaded.stopped) return { done: false, problem: reloaded.stopped, order: null };
       return { done: true };
     } catch (error) {
       if (isDefiniteRejection(error)) retry.current = null;
       const problem = orderProblem(error);
-      if (problem.stopped) setStopped(true);
-      return { done: false, problem, order: problem.reload ? await reload() : null };
+      if (problem.stopped) {
+        setStopped(true);
+        return { done: false, problem, order: null };
+      }
+      const reloaded = problem.reload ? await reload() : null;
+      if (reloaded?.stopped) return { done: false, problem: reloaded.stopped, order: null };
+      return { done: false, problem, order: reloaded?.order ?? null };
     } finally {
       sending.current = false;
       setBusy(null);
@@ -149,7 +156,10 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
     const why = reason.trim();
     setReasonError(why ? null : copy.cancelReasonMissing);
     setCancelError(null);
-    if (!why) return;
+    if (!why) {
+      document.getElementById("cancel-reason")?.focus();
+      return;
+    }
     const sent = await send("cancel", { expectedOrderVersion: order.orderVersion, reason: why });
     if (sent.done) {
       announce("success", copy.cancelled);
@@ -314,8 +324,11 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
                     }}>
                     <AlertDialog.Title className="section-title tabular">{question.title}</AlertDialog.Title>
                     <AlertDialog.Description className="tabular">{question.description}</AlertDialog.Description>
-                    <TextAreaField label={copy.cancelReason} help={copy.cancelReasonHelp} error={reasonError} rows={2} maxLength={500} required
-                      value={reason} readOnly={busy !== null} onChange={(event) => setReason(event.target.value)} />
+                    <TextAreaField id="cancel-reason" label={copy.cancelReason} help={copy.cancelReasonHelp} error={reasonError} rows={2} maxLength={500} required
+                      value={reason} readOnly={busy !== null} onChange={(event) => {
+                        setReason(event.target.value);
+                        if (reasonError) setReasonError(null);
+                      }} />
                     {cancelError ? (
                       <p role="alert" className={styles.fieldError}>
                         <AlertCircle size={16} aria-hidden="true" />

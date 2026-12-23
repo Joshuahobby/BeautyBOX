@@ -376,6 +376,7 @@ describe("seller money", () => {
 
   it("explains the hold in hours", () => {
     expect(holdExplanation(168, false)).toBe("Held for 168 hours after delivery.");
+    expect(holdExplanation(168, true)).toBe("Held for 168 hours after delivery.");
     expect(holdExplanation(48, true)).toBe("Held for 48 hours after delivery. Faster payout is on for your shop.");
     expect(holdExplanation(1, false)).toBe("Held for 1 hour after delivery.");
   });

@@ -90,7 +90,7 @@ export function maturedHelp(maturedRwf: number, payoutHoldActive: boolean): stri
 /** How long a new earning waits before it can be paid out (DR-171), in the hours the shop was promised. */
 export function holdExplanation(holdHours: number, fastPayoutEnabled: boolean): string {
   const hours = `${holdHours.toLocaleString("en-US")} ${plural.select(holdHours) === "one" ? "hour" : "hours"}`;
-  return `Held for ${hours} after delivery.${fastPayoutEnabled ? " Faster payout is on for your shop." : ""}`;
+  return `Held for ${hours} after delivery.${fastPayoutEnabled && holdHours < 168 ? " Faster payout is on for your shop." : ""}`;
 }
 
 /**
