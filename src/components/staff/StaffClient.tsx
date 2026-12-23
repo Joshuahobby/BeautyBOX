@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Store, Settings, Users, RefreshCw, ShieldCheck } from "lucide-react";
+import { Menu, LayoutDashboard, ShoppingBag, Boxes, Package, BadgePercent, Gift, WalletCards, Truck, Store, Settings, Users, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { staffAuthClient } from "@/lib/supabase-browser";
 import { announceStaff } from "./StaffAnnouncer";
@@ -13,7 +13,7 @@ const NAV_ICONS = {
   "/staff": LayoutDashboard, "/staff/orders": ShoppingBag, "/staff/catalog": Package,
   "/staff/offers": BadgePercent, "/staff/bundles": Gift, "/staff/moderation": ShieldCheck, "/staff/stock": Boxes,
   "/staff/finance": WalletCards, "/staff/suppliers": Truck, "/staff/vendors": Store,
-  "/staff/settings": Settings, "/staff/team": Users,
+  "/staff/neza-knowledge": Sparkles, "/staff/settings": Settings, "/staff/team": Users,
 } as const;
 
 function NavIcon({ href }: { href: string }) {
@@ -67,7 +67,7 @@ export function StaffNav({ items }: { items: { href: string; label: string }[] }
       {[
         { label: "Workspace", paths: ["/staff", "/staff/orders", "/staff/stock"] },
         { label: "Merchandising", paths: ["/staff/catalog", "/staff/offers", "/staff/bundles", "/staff/moderation"] },
-        { label: "Administration", paths: ["/staff/finance", "/staff/suppliers", "/staff/vendors", "/staff/settings", "/staff/team"] },
+        { label: "Administration", paths: ["/staff/finance", "/staff/suppliers", "/staff/vendors", "/staff/neza-knowledge", "/staff/settings", "/staff/team"] },
       ].map((group) => {
         const entries = items.filter((item) => group.paths.includes(item.href));
         if (!entries.length) return null;

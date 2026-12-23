@@ -1,0 +1,323 @@
+/* Staff, Neza knowledge (Phase 2 M3c). A table from 768 px; stacked cards below it, so a 320 px
+   phone never scrolls sideways. Every flex and grid child can shrink. No inline styles (DR-039). */
+
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.headerRow > * {
+  min-width: 0;
+}
+
+.headerRow > div {
+  flex: 1 1 280px;
+}
+
+/* ---------------------------------------------------------------- counters */
+
+.panel {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  overflow-wrap: anywhere;
+}
+
+.panelHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.panelHead > * {
+  min-width: 0;
+}
+
+.panelHead > div:first-child {
+  flex: 1 1 260px;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: var(--type-section-mobile-size);
+  line-height: var(--type-section-mobile-line);
+  font-weight: 700;
+}
+
+.range {
+  margin: var(--space-1) 0 0;
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.totals > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+}
+
+.totals dt {
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+
+.totals dd {
+  margin: 0;
+  font-size: var(--type-price-mobile-size);
+  line-height: var(--type-price-mobile-line);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pending {
+  opacity: 0.6;
+}
+
+/* ---------------------------------------------------------------- entries */
+
+.entries {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.entries > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: var(--space-3);
+  max-width: 720px;
+}
+
+.filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-body-size);
+}
+
+.entryTitle {
+  display: block;
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preview {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.slug {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cards {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cards > li {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.cardHead > h3 {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+/* The status keeps its words on one line; the title wraps beside or above it. */
+.cardHead > span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.cardFacts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+
+.cardFacts > div {
+  min-width: 0;
+}
+
+.cardFacts dt {
+  color: var(--color-muted);
+}
+
+.cardFacts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tableOnly {
+  display: none;
+}
+
+.entryCell {
+  min-width: 240px;
+  max-width: 420px;
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+}
+
+@media (min-width: 768px) {
+  .cards {
+    display: none;
+  }
+
+  .tableOnly {
+    display: block;
+  }
+
+  .tableOnly td {
+    vertical-align: top;
+    padding-top: var(--space-3);
+    padding-bottom: var(--space-3);
+  }
+
+  .panelTitle {
+    font-size: var(--type-section-desktop-size);
+    line-height: var(--type-section-desktop-line);
+  }
+}
+
+/* ---------------------------------------------------------------- dialog */
+
+.summary {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--color-muted);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+
+.summary p {
+  margin: 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--color-canvas);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+@media (max-width: 400px) {
+  .dialogActions > button,
+  .headerRow > button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .totals,
+  .pending {
+    transition: opacity var(--motion-duration) var(--motion-ease-out);
+  }
+}

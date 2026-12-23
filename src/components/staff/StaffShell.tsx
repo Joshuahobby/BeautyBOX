@@ -17,6 +17,7 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff/finance", label: "Payments & refunds", capability: "payments.read" },
   { href: "/staff/suppliers", label: "Suppliers", capability: "suppliers.read" },
   { href: "/staff/vendors", label: "Seller shops", capability: "vendors.read" },
+  { href: "/staff/neza-knowledge", label: "Neza knowledge", capability: "neza.knowledgeWrite" },
   { href: "/staff/settings", label: "Settings", capability: "settings.read" },
   { href: "/staff/team", label: "Staff", capability: "staff.manage" },
 ];

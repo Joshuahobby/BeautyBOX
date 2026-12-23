@@ -340,6 +340,8 @@ export const settingsInput = z.strictObject({
   nezaProfile: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,62}$/).nullable().optional(),
   nezaCurrency: z.string().regex(/^[A-Z]{3}$/, "Use a three-letter currency code").nullable().optional(),
   nezaAllowanceMicros: nonNegative.nullable().optional(),
+  // CC-56: lets Neza talk about marketplace shops. Optional; left out, the current value is kept.
+  nezaMarketplaceEnabled: z.boolean().optional(),
   // CC-49: vendor sign-up and the marketplace switch. Each is optional; when left out, the current
   // value is kept, so an older settings editor never closes or opens either by accident.
   vendorSignupEnabled: z.boolean().optional(),

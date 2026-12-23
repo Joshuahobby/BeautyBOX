@@ -73,6 +73,9 @@ export type SettingsView = MobileFlags & {
   nezaProfile: string | null;
   nezaCurrency: string | null;
   nezaAllowanceMicros: number | null;
+  // CC-56 (Phase 2 M3c): lets Neza talk about marketplace shops, bundles and delivery. Off by
+  // default and independent of marketplaceEnabled: a shop shoppers cannot see stays hidden.
+  nezaMarketplaceEnabled: boolean;
   // CC-49 (Phase 2 M1): vendor sign-up and the marketplace. Both are off until staff switch them on.
   vendorSignupEnabled: boolean;
   marketplaceEnabled: boolean;
@@ -80,7 +83,7 @@ export type SettingsView = MobileFlags & {
   vendorPushEnabled: boolean;
 };
 
-type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros";
+type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros" | "nezaMarketplaceEnabled";
 type VendorField = "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled";
 
 export type SettingsInput = Omit<
@@ -229,13 +232,14 @@ export function settingsView(ctx: OperatingContext): SettingsView {
     nezaCurrency: ctx.settings.nezaCurrency,
     nezaAllowanceMicros:
       ctx.settings.nezaAllowanceMicros === null ? null : Number(ctx.settings.nezaAllowanceMicros),
+    nezaMarketplaceEnabled: ctx.settings.nezaMarketplaceEnabled,
     vendorSignupEnabled: ctx.settings.vendorSignupEnabled,
     marketplaceEnabled: ctx.settings.marketplaceEnabled,
     vendorPushEnabled: ctx.settings.vendorPushEnabled,
   };
 }
 
-/** CC-44: an omitted Neza field keeps its current value; explicit values replace it. */
+/** CC-44, CC-56: an omitted Neza field keeps its current value; explicit values replace it. */
 function nextNeza(s: SettingsInput, before: SettingsView) {
   return {
     nezaEnabled: s.nezaEnabled ?? before.nezaEnabled,
@@ -243,6 +247,7 @@ function nextNeza(s: SettingsInput, before: SettingsView) {
     nezaCurrency: s.nezaCurrency === undefined ? before.nezaCurrency : s.nezaCurrency,
     nezaAllowanceMicros:
       s.nezaAllowanceMicros === undefined ? before.nezaAllowanceMicros : s.nezaAllowanceMicros,
+    nezaMarketplaceEnabled: s.nezaMarketplaceEnabled ?? before.nezaMarketplaceEnabled,
   };
 }
 
@@ -509,6 +514,7 @@ export async function updateSettings(
         nezaCurrency: neza.nezaCurrency,
         nezaAllowanceMicros:
           neza.nezaAllowanceMicros === null ? null : BigInt(neza.nezaAllowanceMicros),
+        nezaMarketplaceEnabled: neza.nezaMarketplaceEnabled,
         // CC-49: an older editor that leaves these out never overwrites them.
         vendorSignupEnabled: s.vendorSignupEnabled ?? ctx.settings.vendorSignupEnabled,
         marketplaceEnabled: s.marketplaceEnabled ?? ctx.settings.marketplaceEnabled,

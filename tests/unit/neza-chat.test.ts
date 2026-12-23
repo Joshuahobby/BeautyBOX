@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   chatInputSchema,
   chatResultSchema,
+  deliveryEstimateCardSchema,
   MAX_STEPS,
   runChat,
   screen,
@@ -103,6 +104,16 @@ describe("the chat input", () => {
     expect(chatInputSchema.safeParse(input("x".repeat(501))).success).toBe(false);
     const long = Array.from({ length: 17 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", text: "hi" }) as const);
     expect(chatInputSchema.safeParse({ ...input("Hello"), messages: long }).success).toBe(false);
+  });
+});
+
+describe("the delivery estimate card", () => {
+  it("carries a delivery promise as long as Staff -> Settings allows (300 characters)", () => {
+    const card = { window: "SAME_DAY", cutoffKigali: "16:30", label: "x".repeat(300), bandLabel: null, feeRwf: null, extraStopFeeRwf: null, shopCount: 1, href: "/delivery" };
+    expect(deliveryEstimateCardSchema.safeParse(card).success).toBe(true);
+    expect(deliveryEstimateCardSchema.safeParse({ ...card, label: "x".repeat(301) }).success).toBe(false);
+    expect(deliveryEstimateCardSchema.safeParse({ ...card, label: "" }).success).toBe(false);
+    expect(deliveryEstimateCardSchema.safeParse({ ...card, label: null }).success).toBe(true);
   });
 });
 
