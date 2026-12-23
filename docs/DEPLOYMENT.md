@@ -537,7 +537,7 @@ Then repeat the read-only plan: 26 applied, 0 pending.
 
 ### Phase 2 Milestone 3c: Neza 2.0 (23 December 2026)
 
-M3c adds one migration (DR-194 to DR-198, contract CC-56): `20261224000000_phase2_m3c_neza_2`. **It is not yet applied to the hosted `PRODUCTION` database.** The branch `t3/phase2-m3c` (code head `2cd07f8`) is not merged or deployed. Nothing in this section has been run on a hosted database; the checks below were run only on a local synthetic database ([evidence](TEST-EVIDENCE.md#phase-2-milestone-3c-neza-20-mall-concierge--injection-hardening--23-december-2026)). Neza's marketplace switch, `nezaMarketplaceEnabled`, starts `false`, and `marketplaceEnabled` stays `false` and locked. Applying the migration and deploying the build opens nothing.
+M3c adds one migration (DR-194 to DR-198, contract CC-56): `20261224000000_phase2_m3c_neza_2`. **It was applied to the hosted `PRODUCTION` database on 23 December 2026 at 22:06 UTC, and the build is live at `ade5391` ([PR #114](https://github.com/Joshuahobby/BeautyBOX/pull/114))** ([evidence](TEST-EVIDENCE.md#phase-2-milestone-3c-deployed--23-december-2026)). The steps below are kept as the record of the release and for the isolated staging database. Neza's marketplace switch, `nezaMarketplaceEnabled`, starts `false`, and `marketplaceEnabled` stays `false` and locked. Applying the migration and deploying the build opens nothing.
 
 What the migration changes:
 
