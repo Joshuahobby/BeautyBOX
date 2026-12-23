@@ -8,7 +8,8 @@ import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
-import { SavedForLater } from "@/components/cart/SavedForLater";
+import { SavedItems } from "@/components/shop/MarketplaceContext";
+import { bagBlocksCheckout, cutoffBanner, groupLinesByShop, marketplaceBag, shopStatusText } from "@/components/shop/marketplace";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { trapFocus } from "@/components/layout/HeaderClient";
@@ -43,7 +44,11 @@ function detailOf(line: CartLine) {
 /** Side cart in the marketplace design (DR-067, DR-070): the server cart with quantity
  * steppers, totals before delivery and "Go to checkout". Anything that needs attention
  * (unavailable lines, stock, special delivery, a pending payment) sends the shopper to the
- * full /cart page, which keeps every recovery path. Promo codes are not available yet. */
+ * full /cart page, which keeps every recovery path. Promo codes are not available yet.
+ *
+ * M3b-2 (DR-190): a bag with a marketplace shop's goods lists its lines under each shop and
+ * shows the Kigali cutoff; saving a shop for later and the bag limits are on /cart. Every other
+ * bag, including every bag while the marketplace is off, is the Phase 1 panel as before. */
 export function CartPanel({ onClose }: { onClose: () => void }) {
   const { cart, status, pending, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
@@ -114,80 +119,18 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
   }
 
   const count = cart?.lines.reduce((n, l) => n + l.quantity, 0) ?? 0;
+  // M3b-2: null for every bag without a marketplace shop's goods.
+  const bag = marketplaceBag(cart);
+  const cutoff = cutoffBanner(bag);
   const needsAttention =
     !!cart &&
     (cart.paymentPending ||
       !cart.canCheckout ||
+      bagBlocksCheckout(bag) ||
       cart.lines.some((l) => l.issues.length > 0));
 
-  return (
-    <div className={styles.root}>
-      <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
-      <div
-        ref={panel}
-        className={styles.panel}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") trapFocus(event, panel.current, onClose);
-        }}
-      >
-        <div className={styles.head}>
-          <h2 id={titleId}>{count ? `Your cart (${count})` : "Your cart"}</h2>
-          <button
-            type="button"
-            className={styles.close}
-            onClick={onClose}
-            aria-label="Close cart"
-          >
-            ✕
-          </button>
-        </div>
-        {status === "loading" ? (
-          <div className={styles.empty}>
-            <p>{messages.catalog.loading}</p>
-          </div>
-        ) : status === "error" ? (
-          <div className={styles.empty} role="alert">
-            <p className={styles.emptyTitle}>We couldn’t load your cart</p>
-            <p>Check your connection and try again.</p>
-            <button
-              type="button"
-              className={styles.primary}
-              onClick={() => void refresh()}
-            >
-              Try again
-            </button>
-          </div>
-        ) : !cart || cart.lines.length === 0 ? (
-          <div className={styles.empty}>
-            <p className={styles.emptyTitle}>Your cart is empty</p>
-            <p>Everything on the shelf is in our Kigali shop, ready to pack.</p>
-            <Link
-              href="/#mk-shelf"
-              onClick={onClose}
-              className={styles.primary}
-            >
-              Start shopping
-            </Link>
-            <SavedForLater />
-          </div>
-        ) : (
-          <>
-            <div className={styles.saved}>
-              {pending ? (
-                <p role="status" lang={lang}>
-                  {t(
-                    "Estimated prices. Reconnect to check stock and totals.",
-                    "Prix estimés. Reconnectez-vous pour vérifier les stocks et le total.",
-                  )}
-                </p>
-              ) : null}
-              <SavedForLater />
-            </div>
-            <ul className={styles.lines} aria-label="Your cart">
-              {cart.lines.map((line) => {
+  const renderLine = (line: CartLine) => {
+    if (!cart) return null;
                 const blocked =
                   cart.paymentPending || line.issues.includes("UNAVAILABLE");
                 const limitMessage = !blocked && !pending ? stockLimitMessage(line.quantity, line.availableQuantity) : null;
@@ -271,8 +214,94 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                     </div>
                   </li>
                 );
-              })}
-            </ul>
+  };
+
+  return (
+    <div className={styles.root}>
+      <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
+      <div
+        ref={panel}
+        className={styles.panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") trapFocus(event, panel.current, onClose);
+        }}
+      >
+        <div className={styles.head}>
+          <h2 id={titleId}>{count ? `Your cart (${count})` : "Your cart"}</h2>
+          <button
+            type="button"
+            className={styles.close}
+            onClick={onClose}
+            aria-label="Close cart"
+          >
+            ✕
+          </button>
+        </div>
+        {status === "loading" ? (
+          <div className={styles.empty}>
+            <p>{messages.catalog.loading}</p>
+          </div>
+        ) : status === "error" ? (
+          <div className={styles.empty} role="alert">
+            <p className={styles.emptyTitle}>We couldn’t load your cart</p>
+            <p>Check your connection and try again.</p>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => void refresh()}
+            >
+              Try again
+            </button>
+          </div>
+        ) : !cart || cart.lines.length === 0 ? (
+          <div className={styles.empty}>
+            <p className={styles.emptyTitle}>Your cart is empty</p>
+            <p>Everything on the shelf is in our Kigali shop, ready to pack.</p>
+            <Link
+              href="/#mk-shelf"
+              onClick={onClose}
+              className={styles.primary}
+            >
+              Start shopping
+            </Link>
+            <SavedItems />
+          </div>
+        ) : (
+          <>
+            <div className={styles.saved}>
+              {pending ? (
+                <p role="status" lang={lang}>
+                  {t(
+                    "Estimated prices. Reconnect to check stock and totals.",
+                    "Prix estimés. Reconnectez-vous pour vérifier les stocks et le total.",
+                  )}
+                </p>
+              ) : null}
+              {cutoff ? <p role="status">{cutoff}</p> : null}
+              <SavedItems />
+            </div>
+            {bag ? (
+              <div className={styles.shops}>
+                {groupLinesByShop(cart.lines).map((group) => (
+                  <section key={group.key} className={styles.shop} aria-label={group.name}>
+                    <p className={styles.shopHead}>
+                      <strong>{group.name}</strong>
+                      {group.status ? <span>{shopStatusText(group.status)}</span> : null}
+                    </p>
+                    <ul className={styles.lines + " " + styles.shopLines} aria-label={`Items from ${group.name}`}>
+                      {group.lines.map(renderLine)}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <ul className={styles.lines} aria-label="Your cart">
+                {cart.lines.map(renderLine)}
+              </ul>
+            )}
             <div className={styles.summary}>
               <form
                 className={styles.code}

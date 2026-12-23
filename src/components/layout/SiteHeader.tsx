@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { MarketNav } from "@/lib/market-nav";
+import { navWithShops } from "@/components/shop/marketplace";
 import {
   CartButton,
   CategoriesMenu,
@@ -12,16 +13,21 @@ import styles from "./Layout.module.css";
 
 /** Shop header of the marketplace design (DR-070): campaign top bar, the sticky logo /
  * search / delivery / cart row, the phone delivery row and the category row. Both
- * "Deliver to" controls open the Kigali delivery-area picker (`DeliverTo`). */
+ * "Deliver to" controls open the Kigali delivery-area picker (`DeliverTo`). While the
+ * marketplace is open (M3b-2, DR-189) the category row and the phone menu also list "Shops";
+ * with it off, which is the default, the header is exactly the Phase 1 header. */
 export function SiteHeader({
-  nav,
+  nav: baseNav,
   topLong,
   topShort,
+  marketplaceEnabled = false,
 }: {
   nav: MarketNav;
   topLong: string;
   topShort: string;
+  marketplaceEnabled?: boolean;
 }) {
+  const nav = navWithShops(baseNav, marketplaceEnabled);
   return (
     <>
       <div className={styles.topBar}>

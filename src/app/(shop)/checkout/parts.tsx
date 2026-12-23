@@ -4,7 +4,16 @@ import { forwardRef } from "react";
 import { Money } from "@/components/ui/Money";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { BundleNote } from "@/components/commerce/BundleNote";
-import type { Cart } from "@/lib/types";
+import { Truck } from "lucide-react";
+import {
+  coversExtraPickups,
+  EXTRA_PICKUPS_COVERED,
+  marketplaceBag,
+  pickupLegLabel,
+  pickupLegs,
+  soldBy,
+} from "@/components/shop/marketplace";
+import type { Cart, Checkout } from "@/lib/types";
 import { messages } from "@/messages";
 import styles from "./checkout.module.css";
 
@@ -81,6 +90,8 @@ export function CheckoutSummary({
   if (!cart) return null;
   const total = deliveryRwf === null ? null : cart.subtotalRwf + deliveryRwf;
   const itemCount = cart.lines.reduce((n, l) => n + l.quantity, 0);
+  // M3b-2: only a bag with a marketplace shop's goods names who sells each line.
+  const multiShop = marketplaceBag(cart) !== null;
   return (
     <aside className={styles.summary} aria-labelledby="summary-title">
       <div className={styles.summaryHead}>
@@ -106,6 +117,11 @@ export function CheckoutSummary({
                   .join(" · ")}
                 {Object.keys(l.attributes).length ? " · " : ""}Qty {l.quantity}
               </span>
+              {multiShop && soldBy(l.seller) ? (
+                <span className={styles.summaryItemMeta}>
+                  Sold by {soldBy(l.seller)?.name}
+                </span>
+              ) : null}
               {l.bundleSavingRwf > 0 ? (
                 <BundleNote amount={l.bundleSavingRwf} names={l.bundleNames} />
               ) : null}
@@ -150,5 +166,44 @@ export function CheckoutSummary({
         MTN MoMo or Airtel Money · No account needed
       </p>
     </aside>
+  );
+}
+
+/**
+ * The pickups behind one delivery fee (M3b-2, DR-190). Shown only when the rider collects from
+ * two or more shops: the shopper pays the single fee above it, never a fee per shop.
+ */
+export function PickupLegs({
+  checkout,
+}: {
+  checkout: Pick<Checkout, "deliveryLegs" | "extraStopFeeAbsorbedRwf">;
+}) {
+  const legs = pickupLegs(checkout);
+  if (legs.length === 0) return null;
+  return (
+    <div className={styles.legs}>
+      <p className={styles.legsTitle}>
+        One delivery fee, {legs.length} shop pickups
+      </p>
+      <ul className={styles.legList}>
+        {legs.map((leg, index) => (
+          <li key={`${leg.sellerName}-${index}`}>{pickupLegLabel(leg)}</li>
+        ))}
+      </ul>
+      {coversExtraPickups(checkout) ? (
+        <p className={styles.legsCovered}>
+          <Truck size={16} strokeWidth={2} aria-hidden="true" />
+          <span>
+            {EXTRA_PICKUPS_COVERED}
+            {checkout.extraStopFeeAbsorbedRwf > 0 ? (
+              <>
+                {" "}
+                (<Money amount={checkout.extraStopFeeAbsorbedRwf} />)
+              </>
+            ) : null}
+          </span>
+        </p>
+      ) : null}
+    </div>
   );
 }

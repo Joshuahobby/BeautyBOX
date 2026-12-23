@@ -366,3 +366,91 @@
 @media (min-width: 1024px) {
   .summaryJump { display: none; }
 }
+
+/* ---- Multi-shop bag (M3b-2): lines grouped under each shop ---- */
+.bagNotices {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.shopGroups {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.shopGroup {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+.shopHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-canvas);
+}
+
+.shopHeadMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.shopName {
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shopName a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.shopNote {
+  padding: 10px 18px 0;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  color: var(--color-warning-text);
+}
+
+/* Inside a shop group the list is flush: the group draws the frame. */
+.shopLines {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.locationPrompt {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-canvas);
+}
+
+@media (max-width: 480px) {
+  .shopHead {
+    padding: 10px 14px;
+  }
+  .shopNote {
+    padding: 10px 14px 0;
+  }
+}
