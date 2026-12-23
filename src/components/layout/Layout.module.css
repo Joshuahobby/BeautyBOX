@@ -384,7 +384,7 @@
      than planned (a fallback font, a longer name), the last entry drops to a second line instead
      of pushing the page sideways; nothing is clipped, so focus rings stay whole. */
   flex-wrap: wrap;
-  column-gap: 22px;
+  column-gap: 18px;
   row-gap: 0;
   white-space: nowrap;
   font-size: 15px;
@@ -805,18 +805,29 @@ a.featDeep {
     column-gap: 16px;
   }
 }
-/* With the marketplace open the row gains a thirteenth entry, "Shops" (M3b-2). At full labels
-   that row is about 40px wider than the page's content column, which pushed the page 18px
-   sideways at 1300px and ran into the gutter above it. Tighten the gaps only for that longer row;
-   with the marketplace closed the row is exactly as it was. */
-@media (min-width: 1300px) {
-  .navInner:has(> li:nth-child(13)) {
-    column-gap: 18px;
+@media (min-width: 1300px) and (max-width: 1359px) {
+  .navInner {
+    column-gap: 14px;
   }
 }
-@media (min-width: 1300px) and (max-width: 1339px) {
+@media (min-width: 1680px) {
+  .navInner {
+    column-gap: 22px;
+  }
+}
+/* With the marketplace open the row gains a thirteenth entry, "Shops" (M3b-2). At full labels
+   and 15px, that row wraps at 1300px under Linux font metrics. Drop to 14px with tighter gaps
+   below 1680px (giving comfortable headroom on both Linux and Windows), and widen back at 1680px. */
+@media (min-width: 1300px) and (max-width: 1679px) {
   .navInner:has(> li:nth-child(13)) {
-    column-gap: 16px;
+    font-size: 14px;
+    column-gap: 14px;
+  }
+}
+@media (min-width: 1680px) {
+  .navInner:has(> li:nth-child(13)) {
+    font-size: 15px;
+    column-gap: 18px;
   }
 }
 @media (min-width: 1024px) and (max-width: 1299px) {
