@@ -83,6 +83,7 @@ describe("seller Orders and Money wording", () => {
     const texts = [
       ...wording(await import("@/components/vendor/order-labels"), SAMPLES),
       ...wording(await import("@/components/vendor/money-labels"), SAMPLES),
+      ...wording(await import("@/modules/ledger/statement-wording"), SAMPLES),
     ];
     expect(texts.length).toBeGreaterThan(80);
     for (const text of texts) {
@@ -110,6 +111,8 @@ describe("seller Orders and Money wording", () => {
       "src/components/vendor/VendorOrdersList.tsx",
       "src/components/vendor/VendorOrderDetailClient.tsx",
       "src/components/vendor/VendorMoneyView.tsx",
+      "src/components/vendor/VendorStatement.tsx",
+      "src/app/vendor/(workspace)/(focused)/statements/[month]/page.tsx",
       "src/components/vendor/OrderStatePill.tsx",
       "src/app/vendor/(workspace)/(tabs)/orders/page.tsx",
       "src/app/vendor/(workspace)/(focused)/orders/[vendorOrderId]/page.tsx",

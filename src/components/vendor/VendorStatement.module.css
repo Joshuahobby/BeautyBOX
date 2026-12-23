@@ -1,0 +1,46 @@
+/* The monthly statement (Phase 2 M4a). On screen it uses the seller workspace's own styles; on
+   paper (or "Save as PDF") it is the statement alone, on A4. */
+
+.statement {
+  min-width: 0;
+}
+
+.download {
+  gap: var(--space-2);
+}
+
+@page {
+  size: A4;
+  margin: 14mm;
+}
+
+@media print {
+  /* Named through the statement so the rule holds whichever order the button's own styles load in. */
+  .statement .screenOnly {
+    display: none;
+  }
+
+  /* A total block or one movement is never cut across two pages. */
+  .statement .keep {
+    break-inside: avoid;
+  }
+
+  /* The workspace frame is for the screen: brand bar, sign out, back link and skip link. */
+  :global(body):has(.statement) :global(header),
+  :global(body):has(.statement) :global(nav),
+  :global(body):has(.statement) :global(.skip-link) {
+    display: none;
+  }
+
+  /* The frame's screen height and padding would add an empty second page. */
+  :global(body):has(.statement) div:has(> :global(main)) {
+    display: block;
+    min-height: 0;
+    background: none;
+  }
+
+  :global(body):has(.statement) :global(main) {
+    max-width: none;
+    padding: 0;
+  }
+}

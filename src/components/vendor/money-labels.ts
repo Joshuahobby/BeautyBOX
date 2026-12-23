@@ -1,3 +1,4 @@
+import { LEDGER_TYPE_LABEL, ledgerTypeLabel } from "@/modules/ledger/statement-wording";
 import { formatRwf } from "@/modules/shared/money";
 
 // The seller's Money screen (Phase 2 M3b-2): its wording and its amounts. Plain module, checked in
@@ -6,18 +7,8 @@ import { formatRwf } from "@/modules/shared/money";
 
 type Tone = "ok" | "warn" | "danger" | "plain";
 
-/** What moved the shop's balance, in words a seller recognises. */
-export const LEDGER_TYPE_LABEL: Record<string, string> = {
-  EARNING: "Order earning",
-  RETURN_CLAWBACK: "Return adjustment",
-  RETURN_COLLECTION_FEE: "Return collection fee",
-  RETURN_DELIVERY_REFUND: "Delivery fee refunded for a return",
-  PAYOUT_DEBIT: "Payout reserved",
-  PAYOUT_REVERSAL: "Payout returned to balance",
-  MANUAL_ADJUSTMENT: "Adjustment",
-};
-
-export const ledgerTypeLabel = (type: string) => LEDGER_TYPE_LABEL[type] ?? "Balance update";
+// The names of ledger entry types live with the ledger, which the statement CSV also uses.
+export { LEDGER_TYPE_LABEL, ledgerTypeLabel };
 
 /** Where a payout to the shop stands. Always shown with an icon. */
 export const PAYOUT_STATE_LABEL: Record<string, string> = {
