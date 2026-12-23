@@ -225,7 +225,7 @@ Next actions, in this order:
 4. **Done on 23 December 2026.** The hosted migration was applied at 22:06 UTC, and every post-apply check passed ([evidence](TEST-EVIDENCE.md#phase-2-milestone-3c-deployed--23-december-2026)).
 5. **Engineering. Done on 23 December 2026.** Merged as `ade5391` with a merge commit.
 6. **Engineering. Done on 23 December 2026.** Both hosts serve `ade5391`, both switches are off, and the new staff routes answer `401` without a staff session.
-7. **Next: M4** (shopper accounts, self-service returns, statements and verified reviews). The [implementation plan](superpowers/plans/2026-12-24-phase2-m4-accounts-returns-reviews.md) was written on 24 December 2026 and waits for the founder's approval and two answers. No M4 code exists yet. It runs alongside the founder-gated items: the native French review, the DR-170 confirmations, the isolated `STAGING` split, renaming the first-party seller record and the Spec §10 physical-device checks.
+7. **Next: M4** (shopper accounts, self-service returns, statements and verified reviews). The [implementation plan](superpowers/plans/2026-12-24-phase2-m4-accounts-returns-reviews.md) was written and approved by the founder on 24 December 2026, with both recommended answers. Wave A (Tasks 1 and 4) is next. It runs alongside the founder-gated items: the native French review, the DR-170 confirmations, the isolated `STAGING` split, renaming the first-party seller record and the Spec §10 physical-device checks.
 
 **Known non-blocking follow-ups from the M3c reviews:**
 

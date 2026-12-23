@@ -26,6 +26,8 @@
 
 ## Questions for the founder
 
+**Answered on 24 December 2026: the founder approved this plan with both recommendations, including the DR-199 sign-in change, and the parallel execution with a second-model review of each task.**
+
 1. **Should written reviews be checked before they appear?** Recommended: yes. Stars count straight away; staff approve the words in Staff → Reviews. This keeps health claims, phone numbers and insults off product pages.
 2. **While a return request is open, how much of the shop's payout waits?** Recommended: only that shop's earnings from that order. A whole-shop pause would let one shopper freeze a shop's income; Ops can still pause the whole payout for a real complaint (DR-185).
 
