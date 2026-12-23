@@ -83,8 +83,11 @@ function staffText(value: unknown, maxLength: number): string | null {
   return text && text.length <= maxLength ? text : null;
 }
 
-/** A link inside this site, as the staff routes and the database require of an entry's button. */
-const INTERNAL_HREF = /^\/(?!\/)[^\s]{0,199}$/;
+/**
+ * A link inside this site, as the staff routes and the database require of an entry's button. A
+ * backslash is refused as well: browsers read "/\evil.com" as "//evil.com", another site.
+ */
+const INTERNAL_HREF = /^\/(?!\/)[^\s\\]{0,199}$/;
 
 function slug(text: string): string {
   return text

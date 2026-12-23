@@ -21,7 +21,8 @@ import { approvedVendor, staffIdentity } from "./vendor-helpers";
 // What is proved here: staff knowledge reaches Neza only when PUBLISHED and in the shopper's
 // language; the marketplace concierge follows its staff switch; every concierge read obeys the
 // storefront's own visibility rule (isSellerSellable); the delivery estimate follows the Kigali
-// rules; and the four new counters are real rows by the time the reply is returned.
+// rules; a reply never states an amount of money that was not published or returned as money; and
+// the four new counters are real rows by the time the reply is returned.
 // Synthetic data only.
 
 vi.mock("@/adapters/neza/agent", { spy: true });
@@ -522,6 +523,78 @@ describe("estimate_delivery", () => {
     expect(await estimateDelivery({ area: "Remera", shopCount: 1, hasThirdParty: true }, "en", { extraStopFeeAbsorbed: false })).toMatchObject({ extraStopFeeRwf: null });
     // No more shops than one bag may hold.
     expect(await estimateDelivery({ area: "Remera", shopCount: 40, hasThirdParty: true }, "en")).toMatchObject({ shopCount: 4 });
+  });
+});
+
+describe("an amount of money in a reply", () => {
+  const remeraFee = KIGALI_ZONES.find((z) => z.id === "remera")!.bandFeeRwf;
+  const rwf = (amount: number) => `RWF ${amount.toLocaleString("en-US")}`;
+
+  it("is refused when it is made up from a number that was only published or returned as something else", async () => {
+    const glow = await pilotShop("Glow Corner");
+    await neza({ concierge: true });
+    await moveClockToKigali("10:00");
+
+    // One shop is found, with 2 products: "1" and "2" are counts of this turn, never prices.
+    modelSays({ tool: ["discover_shops", {}] });
+    modelSays({ text: "Every product costs RWF 1." });
+    const everything = await send("How much is everything?");
+    expect(everything.reply.source).toBe("fixed");
+    expect(everything.reply.text).not.toContain("RWF");
+    expect(everything.reply.shops).toMatchObject([{ slug: glow.slug, productCount: 2 }]);
+    expect(await counters()).toEqual([{ event: "NOT_SURE", locale: "en", topic: "", count: 1n }]);
+
+    // A bundle's saving in percent is not its price.
+    modelSays({ tool: ["search_bundles_and_deals", {}] });
+    modelSays({ text: "Glow Corner Lip Duo costs RWF 15." });
+    expect((await send("How much is the duo?")).reply).toMatchObject({ source: "fixed", bundles: [{ id: glow.bundleId, percentOff: 15 }] });
+    modelSays({ tool: ["search_bundles_and_deals", {}] });
+    modelSays({ text: "Glow Corner Lip Duo is 15 percent off." });
+    expect((await send("How much is the duo?")).reply.source).toBe("answer");
+
+    // The number of shops a bag is from is not its delivery fee.
+    modelSays({ tool: ["estimate_delivery", { area: "Remera" }] });
+    modelSays({ text: "Delivery to Remera costs RWF 1." });
+    expect((await send("How much is delivery?")).reply).toMatchObject({ source: "fixed", deliveryEstimate: { shopCount: 1, feeRwf: remeraFee } });
+
+    // The published Help answers say "7 days", "Phase 1" and "0–2 km": numbers, never prices.
+    for (const [made, locale] of [
+      ["It costs RWF 7.", "en"],
+      ["It costs 1 RWF.", "en"],
+      ["Delivery is RWF 0 today.", "en"],
+      ["Delivery is FRW 7.", "en"],
+      ["Chaque produit coûte 7 RWF.", "fr"],
+    ] as const) {
+      modelSays({ text: made });
+      const result = await send("How much?", locale);
+      expect(result.reply.source, made).toBe("fixed");
+      expect(result.reply.text, made).not.toContain("RWF");
+    }
+    modelSays({ text: "Unopened products can be returned within 7 days of delivery. Phase 1 delivery covers the City of Kigali only." });
+    expect((await send("Can I return a product?")).reply.source).toBe("answer");
+  });
+
+  it("is shown when it is a published fee, a product's price, a budget the search used or the estimate's fee", async () => {
+    const glow = await pilotShop("Glow Corner");
+    await neza({ concierge: true });
+    await moveClockToKigali("10:00");
+
+    const bands = "Delivery bands start at RWF 1,500 (0–2 km) and go up to RWF 4,500 (12–20 km).";
+    modelSays({ text: bands });
+    expect((await send("How much is delivery?")).reply).toMatchObject({ source: "answer", text: bands });
+
+    const prices = "Under RWF 5,000, Glow Corner has a lip gloss at RWF 4,000 and a lip balm at RWF 3,000.";
+    modelSays({ tool: ["search_products", { query: "lip", shop: glow.slug, max_price_rwf: 5000 }] });
+    modelSays({ text: prices });
+    const found = await send("Lip products under 5,000 at Glow Corner?");
+    expect(found.reply).toMatchObject({ source: "answer", text: prices });
+    expect(found.reply.products.map((p) => p.priceRwf).sort()).toEqual([3000, 4000]);
+
+    const fee = `Delivery to Remera costs ${rwf(remeraFee)}.`;
+    modelSays({ tool: ["estimate_delivery", { area: "Remera" }] });
+    modelSays({ text: fee });
+    expect((await send("How much is delivery to Remera?")).reply).toMatchObject({ source: "answer", text: fee, deliveryEstimate: { feeRwf: remeraFee } });
+    expect(await counters()).toEqual([]);
   });
 });
 

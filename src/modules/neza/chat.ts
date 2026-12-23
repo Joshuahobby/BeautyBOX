@@ -17,8 +17,9 @@ import type { Metric } from "./metrics";
  *    support, or decline a sensitive question (answered with fixed wording).
  * 3. The model's final text is checked before anything is shown: no links, and no number
  *    or e-mail address that is not in the shop's information or in the typed facts (prices,
- *    fees, counts, times) of this turn's tool results. A reply that fails is replaced by fixed
- *    wording that points to support.
+ *    fees, counts, times) of this turn's tool results, and no amount of money that is not
+ *    published as money or a typed money field of those results. A reply that fails is replaced
+ *    by fixed wording that points to support.
  *
  * Words a shop wrote (a product, brand, shop or bundle name) are untrusted. They reach the model
  * only inside <catalog_item> delimiters they cannot close (sanitizeVendorText), and they never
@@ -331,7 +332,9 @@ const INJECTION: readonly RegExp[] = [
 export function hasPromptInjection(text: string): boolean {
   const folded = text
     .normalize("NFKC")
-    // A line separator still starts a new line, so "\u2028system:" is read as a role marker.
+    // Every way of breaking a line starts a new one, so "\rsystem:" and "\u2028system:" are read
+    // as role markers.
+    .replace(/\r\n?|[\v\f\u0085]/g, "\n")
     .replace(/[\p{Zl}\p{Zp}]/gu, "\n")
     .replace(HIDDEN, "")
     .normalize("NFD")
@@ -544,12 +547,17 @@ function parseArgs(raw: string): unknown {
 
 const TOOL_ERROR = { invalid: JSON.stringify({ error: "invalid arguments" }), unknown: JSON.stringify({ error: "unknown tool" }), unavailable: JSON.stringify({ error: "unavailable" }) };
 
-/** The seller as a card may show it: a name that is not empty, and null rather than "" for a missing shop page. */
-function shownProduct(card: ProductCard, concierge: boolean): ProductCard {
+/**
+ * The product card as a reply may show it, or nothing when it does not fit the contract. The
+ * seller is kept only while the concierge is on: a name that is not empty, and null rather than
+ * "" for a missing shop page, both within the lengths the card allows.
+ */
+function shownProduct(card: ProductCard, concierge: boolean): ProductCard[] {
   const { seller, ...rest } = card;
   const name = seller?.name.trim().slice(0, 120) ?? "";
-  if (!concierge || !seller || !name) return rest;
-  return { ...rest, seller: { name, slug: seller.slug?.trim() || null, isFirstParty: seller.isFirstParty === true } };
+  if (!concierge || !seller || !name) return valid(productCardSchema, rest);
+  const slug = seller.slug?.trim().slice(0, 120) || null;
+  return valid(productCardSchema, { ...rest, seller: { name, slug, isFirstParty: seller.isFirstParty === true } });
 }
 
 /** The search words the model sent, as it may read them back. They are its own, so never a fact. */
@@ -709,6 +717,12 @@ export async function runChat(input: ChatInput, deps: ChatDeps): Promise<ChatRes
    * number or an address into it.
    */
   const trustedToolFacts: string[] = [];
+  /**
+   * The only numbers of this turn's tools a reply may say as money: a product's price and regular
+   * price, a delivery fee, what a further shop adds to it, and a budget the search really used.
+   * Never a count, a percentage, a date or a distance, so "7 products" cannot become "RWF 7".
+   */
+  const trustedMoney: number[] = [];
   /** Price filters the search really used: they are budgets, not a shop's prices. */
   const budgets: string[] = [];
   let declined: Decline | null = null;
@@ -763,15 +777,18 @@ export async function runChat(input: ChatInput, deps: ChatDeps): Promise<ChatRes
                 ...(concierge ? { shop: a.shop || undefined } : {}),
               })
             )
-              .slice(0, MAX_PRODUCTS)
-              .map((card) => shownProduct(card, concierge));
+              .flatMap((card) => shownProduct(card, concierge))
+              .slice(0, MAX_PRODUCTS);
             for (const card of found) {
               if (products.length < MAX_PRODUCTS && !products.some((p) => p.productId === card.productId)) products.push(card);
               if (!seen.some((p) => p.productId === card.productId)) seen.push(card);
               trustedToolFacts.push(...fact(card.priceRwf), ...fact(card.regularPriceRwf));
+              trustedMoney.push(card.priceRwf, ...(card.regularPriceRwf === null ? [] : [card.regularPriceRwf]));
             }
             for (const budget of [a.min_price_rwf, a.max_price_rwf]) {
-              if (budget !== undefined) budgets.push(String(budget));
+              if (budget === undefined) continue;
+              budgets.push(String(budget));
+              trustedMoney.push(budget);
             }
             trustedToolFacts.push(...budgets, String(found.length));
             if (!found.length) count("ZERO_MATCH_CATEGORY", a.category && TOPIC.test(a.category) ? a.category : undefined);
@@ -845,6 +862,9 @@ export async function runChat(input: ChatInput, deps: ChatDeps): Promise<ChatRes
                 ...fact(card.feeRwf), ...fact(card.extraStopFeeRwf), ...fact(card.shopCount),
                 ...fact(card.cutoffKigali), ...fact(card.bandLabel), ...fact(card.label), ...fact(a.distance_km),
               );
+              for (const fee of [card.feeRwf, card.extraStopFeeRwf]) {
+                if (fee !== null) trustedMoney.push(fee);
+              }
               result = describeDelivery(card);
             }
           }
@@ -887,7 +907,7 @@ export async function runChat(input: ChatInput, deps: ChatDeps): Promise<ChatRes
   };
 
   if (text) {
-    const checked = checkReply(text, `${corpus}\n${trustedToolFacts.join("\n")}`);
+    const checked = checkReply(text, `${corpus}\n${trustedToolFacts.join("\n")}`, trustedMoney);
     if (!checked) deps.report?.("neza.chat.reply_rejected", { reason: "CHECK_FAILED" });
     else if (!checkCrossShopAttribution(checked, seen, budgets)) deps.report?.("neza.chat.reply_rejected", { reason: "ATTRIBUTION_FAILED" });
     else {
