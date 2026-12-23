@@ -158,7 +158,11 @@ export async function buildCheckoutView(
       })
     : [];
   const extraStops = Math.max(0, legs.length - 1);
-  const absorbedRwf = BigInt(extraStops) * settingRwf(settings.extraStopDeliveryRwf) - (legQuote?.extraStopFeeRwf ?? 0n);
+  // Charged extra-stop quotes store extraStopRateRwf > 0; never re-compare them against a later live rate.
+  const absorbedRwf =
+    (legQuote?.extraStopRateRwf ?? 0n) > 0n
+      ? 0n
+      : BigInt(extraStops) * settingRwf(settings.extraStopDeliveryRwf) - (legQuote?.extraStopFeeRwf ?? 0n);
 
   return {
     id: checkout.id,

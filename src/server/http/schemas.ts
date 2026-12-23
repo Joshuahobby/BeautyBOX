@@ -40,7 +40,7 @@ export const restoreSavedInput = z.strictObject({
 });
 
 export const saveShopInput = z.strictObject({
-  expectedVersion: z.number().int().positive(),
+  expectedVersion: safeInt(1),
   sellerSlug: z.string().min(1).max(120),
 });
 

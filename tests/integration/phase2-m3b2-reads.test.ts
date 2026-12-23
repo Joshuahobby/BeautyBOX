@@ -228,10 +228,17 @@ describe("public shops", () => {
     const official = await getPublicShop(OFFICIAL_SLUG);
     expect(official.kind === "OPEN" && official.products.length).toBe(4);
 
-    const overHttp = await call(shopRoute.GET, "GET", `/shops/${zuri.slug}`, { params: { slug: zuri.slug } });
+    let overHttp!: Awaited<ReturnType<typeof call>>;
+    const sqlRun = await captureSql(async () => {
+      overHttp = await call(shopRoute.GET, "GET", `/shops/${zuri.slug}`, { params: { slug: zuri.slug } });
+    });
+    expect(sqlRun.error).toBeUndefined();
     expect(overHttp.status).toBe(200);
     expect(overHttp.body).toEqual(JSON.parse(JSON.stringify({ status: "OPEN", shop: open.shop })));
     expect(overHttp.headers.get("cache-control")).toMatch(/public/);
+    // The shop summary route does not paginate or hydrate products, variants, lots, or offers.
+    const queried = sqlRun.queries.map((q) => q.query).join("\n");
+    expect(queried).not.toMatch(/inventory_lots|"variants"|"offers"/);
 
     // Paused by its owner: the name and the address of the page, nothing else.
     await db().seller.update({ where: { id: zuri.sellerId }, data: { isPaused: true } });
@@ -430,6 +437,21 @@ describe("cart: marketplace summary, hidden-shop redaction and save shop for lat
     const stranger = await bag([{ variantId: shop.cleanser.id }]);
     const theirs = await getCartView(stranger);
     expect((await post({ body: { expectedVersion: theirs.version, sellerSlug: zuri.slug }, headers: guestCookie(stranger) })).status).toBe(404);
+
+    // While payment is pending on this cart, saving a shop is refused with PAYMENT_UNRESOLVED.
+    const pendingSession = await bag([{ variantId: shop.cleanser.id }, { variantId: zuri.variantId }]);
+    const pendingCart = await getCartView(pendingSession);
+    await db().checkout.create({
+      data: {
+        cartId: pendingCart.id,
+        guestSessionId: pendingSession.id,
+        state: "PAYMENT_PENDING",
+        expiresAt: new Date(now().getTime() + 3_600_000),
+      },
+    });
+    const pendingRes = await post({ body: { expectedVersion: pendingCart.version, sellerSlug: zuri.slug }, headers: guestCookie(pendingSession) });
+    expect(pendingRes.status).toBe(409);
+    expect(pendingRes.body.code).toBe("PAYMENT_UNRESOLVED");
   });
 });
 
@@ -577,6 +599,18 @@ describe("order views", () => {
     // Somebody else's session sees none of it.
     const stranger = await newCustomer();
     await expectDomainError(getCustomerOrderView(seeded.orderId, { guestSession: stranger, orderSessionTokens: [] }), "NOT_FOUND");
+
+    // The customer order view scopes fulfillment_stops by orderId so fulfillment_stops_order_id_id_idx is used.
+    const sqlRun = await captureSql(() => getCustomerOrderView(seeded.orderId, seeded.viewer));
+    expect(sqlRun.error).toBeUndefined();
+    const stopReads = sqlRun.queries.filter((q) => /"fulfillment_stops"/.test(q.query) && /^\s*SELECT/i.test(q.query));
+    expect(stopReads.length).toBeGreaterThan(0);
+    for (const read of stopReads) {
+      expect(read.query).toMatch(/"order_id"/);
+      expect(read.query).not.toMatch(/pickup_code_hash|pickup_code_encrypted/);
+      const plan = await explainPlan(read, ["enable_seqscan = off"]);
+      expect(planReadsIndex(plan, "fulfillment_stops_order_id_id_idx"), plan.text).toBe(true);
+    }
   });
 
   it("gives a Phase 1 order empty marketplace fields", async () => {

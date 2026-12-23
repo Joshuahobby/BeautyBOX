@@ -39,6 +39,11 @@ export type PublicShop = {
   hours: WeeklyHours | null;
 };
 
+export type PublicShopSummaryResult =
+  | { kind: "OPEN"; shop: PublicShop }
+  /** The owner paused the shop: its name and page address only. */
+  | { kind: "PAUSED"; shopName: string; slug: string };
+
 export type PublicShopResult =
   | { kind: "OPEN"; shop: PublicShop; products: PublicProduct[] }
   /** The owner paused the shop: its name and page address only. */
@@ -93,7 +98,8 @@ export async function listPublicShops(): Promise<PublicShop[]> {
   const rows = await db().seller.findMany({
     where: { ...sellableSellerWhere(scope), slug: { not: null } },
     select: SHOP_SELECT,
-    orderBy: [{ name: "asc" }, { id: "asc" }],
+    // FIRST_PARTY precedes THIRD_PARTY in SellerType, keeping BeautyBOX inside the slice before JS sort.
+    orderBy: [{ type: "asc" }, { name: "asc" }, { id: "asc" }],
     take: MAX_SHOPS,
   });
   // Checked again on the loaded rows by the rule itself, not only by its Prisma twin.
@@ -103,22 +109,33 @@ export async function listPublicShops(): Promise<PublicShop[]> {
 }
 
 /**
- * One shop page by its slug: the shop and the first page of its products, or the fact that its
- * owner has paused it. Everything else is NOT_FOUND, with no difference between a hidden shop, a
- * suspended one and a slug nobody has.
+ * One shop's summary by its slug (without loading its products), or the fact that its owner has
+ * paused it. Everything else is NOT_FOUND, with no difference between a hidden shop, a suspended
+ * one and a slug nobody has.
  */
-export async function getPublicShop(slug: string): Promise<PublicShopResult> {
+export async function getPublicShopSummary(slug: string): Promise<PublicShopSummaryResult> {
   if (slug.length === 0 || slug.length > MAX_SLUG_LENGTH) throw notFound();
   const scope = await stockScope();
   const row = await db().seller.findUnique({ where: { slug }, select: SHOP_SELECT });
   if (!row || row.slug === null) throw notFound();
   if (isSellerSellable(row, scope)) {
     const [shop] = await shopViews([row], scope);
-    return { kind: "OPEN", shop: shop!, products: (await listProducts({ shop: row.slug })).items };
+    return { kind: "OPEN", shop: shop! };
   }
   // Paused is announced only for a shop that would otherwise be open to shoppers.
   const pausedByOwner =
     scope.marketplaceEnabled && row.type === "THIRD_PARTY" && row.visibleToShoppers && row.status === "APPROVED" && row.isActive && row.isPaused;
   if (pausedByOwner) return { kind: "PAUSED", shopName: row.name, slug: row.slug };
   throw notFound();
+}
+
+/**
+ * One shop page by its slug: the shop and the first page of its products, or the fact that its
+ * owner has paused it. Everything else is NOT_FOUND, with no difference between a hidden shop, a
+ * suspended one and a slug nobody has.
+ */
+export async function getPublicShop(slug: string): Promise<PublicShopResult> {
+  const summary = await getPublicShopSummary(slug);
+  if (summary.kind === "PAUSED") return summary;
+  return { kind: "OPEN", shop: summary.shop, products: (await listProducts({ shop: summary.shop.slug })).items };
 }

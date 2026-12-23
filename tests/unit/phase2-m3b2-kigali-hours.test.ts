@@ -47,6 +47,19 @@ describe("kigaliOpenState", () => {
     // 23:30 UTC on Sunday is 01:30 on Monday in Kigali: the shop opens today.
     expect(kigaliOpenState(MON_SAT, new Date(Date.UTC(2026, 11, 20, 23, 30)))).toEqual({ openNow: false, nextOpenLabel: "Opens today at 08:00" });
   });
+
+  it("ignores malformed or overnight day ranges instead of returning NaN labels", () => {
+    const malformed: WeeklyHours = {
+      timezone: "Africa/Kigali",
+      mon: { opens: "bad", closes: "19:00" },
+      tue: { opens: "20:00", closes: "08:00" },
+      wed: { opens: "09:00", closes: "17:00" },
+      thu: null, fri: null, sat: null, sun: null,
+    };
+    expect(kigaliOpenState(malformed, kigali("12:00", 0))).toEqual({ openNow: false, nextOpenLabel: "Opens Wednesday at 09:00" });
+    expect(kigaliOpenState(malformed, kigali("12:00", 1))).toEqual({ openNow: false, nextOpenLabel: "Opens tomorrow at 09:00" });
+    expect(kigaliOpenState(malformed, kigali("12:00", 2))).toEqual({ openNow: true, nextOpenLabel: null });
+  });
 });
 
 describe("isAfterKigaliCutoff", () => {

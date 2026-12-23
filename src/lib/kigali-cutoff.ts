@@ -35,7 +35,11 @@ function kigaliMoment(now: Date): { day: Day; current: number } {
   return { day, current: hour * 60 + minute + now.getUTCSeconds() / 60 + now.getUTCMilliseconds() / 60000 };
 }
 
-/** Whether the Kigali same-day cutoff ("16:30") has passed at `now`. The cutoff minute itself is still in time. */
+function validRange(range: WeeklyHours[Day] | undefined): range is { opens: string; closes: string } {
+  return Boolean(range && CLOCK.test(range.opens) && CLOCK.test(range.closes) && range.opens < range.closes);
+}
+
+/** Whether the Kigali same-day cutoff ("16:30") has passed at `now`. The exact cutoff timestamp (16:30:00.000) is still in time; any moment after it is past cutoff. */
 export function isAfterKigaliCutoff(now: Date, cutoffKigali: string): boolean {
   if (!CLOCK.test(cutoffKigali)) throw new RangeError("Invalid Kigali cutoff");
   return kigaliMoment(now).current > minutes(cutoffKigali);
@@ -50,13 +54,13 @@ export function kigaliOpenState(hours: WeeklyHours | null, now: Date): { openNow
   if (!hours) return { openNow: true, nextOpenLabel: null };
   const { day, current } = kigaliMoment(now);
   const today = hours[day];
-  if (today && current >= minutes(today.opens) && current < minutes(today.closes)) return { openNow: true, nextOpenLabel: null };
-  if (today && current < minutes(today.opens)) return { openNow: false, nextOpenLabel: `Opens today at ${today.opens}` };
+  if (validRange(today) && current >= minutes(today.opens) && current < minutes(today.closes)) return { openNow: true, nextOpenLabel: null };
+  if (validRange(today) && current < minutes(today.opens)) return { openNow: false, nextOpenLabel: `Opens today at ${today.opens}` };
   const from = DAYS.indexOf(day);
   for (let ahead = 1; ahead <= DAYS.length; ahead++) {
     const next = DAYS[(from + ahead) % DAYS.length]!;
     const range = hours[next];
-    if (range) return { openNow: false, nextOpenLabel: `Opens ${ahead === 1 ? "tomorrow" : DAY_LABEL[next]} at ${range.opens}` };
+    if (validRange(range)) return { openNow: false, nextOpenLabel: `Opens ${ahead === 1 ? "tomorrow" : DAY_LABEL[next]} at ${range.opens}` };
   }
   return { openNow: false, nextOpenLabel: null };
 }

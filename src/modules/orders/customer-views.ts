@@ -134,17 +134,10 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       lines: true,
       attempts: { orderBy: { createdAt: "desc" }, take: 1 },
       refundCases: { include: { refunds: true } },
-      // Every trip, with its pickups' shops by name only. A pickup's code columns are never selected.
+      // Every trip; pickups are fetched below scoped by orderId so fulfillment_stops_order_id_id_idx is used.
       fulfillments: {
         orderBy: { sequence: "asc" },
-        select: {
-          id: true, sequence: true, state: true, heldAtHub: true, deliveredAt: true, promisedWindowStart: true, promisedWindowEnd: true,
-          stops: {
-            where: { state: { not: "CANCELLED" } },
-            orderBy: { sequence: "asc" },
-            select: { vendorOrder: { select: { seller: { select: { name: true } } } } },
-          },
-        },
+        select: { id: true, sequence: true, state: true, heldAtHub: true, deliveredAt: true, promisedWindowStart: true, promisedWindowEnd: true },
       },
       operations: { where: { type: "CANCELLATION_REQUEST" }, orderBy: { createdAt: "desc" }, take: 1 },
     },
@@ -152,12 +145,29 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
   const request = order.operations[0] ?? null;
   const primary = order.fulfillments.find((f) => f.sequence === PRIMARY_FULFILLMENT_SEQUENCE) ?? null;
-  // The slices of the order as it stands now: its current revision, not superseded.
-  const slices = await db().vendorOrder.findMany({
-    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null },
-    orderBy: { reference: "asc" },
-    select: { reference: true, state: true, subtotalRwf: true, seller: { select: { name: true } } },
-  });
+  // The slices of the order as it stands now (current revision, not superseded) and its live pickups.
+  const [slices, stops] = await Promise.all([
+    db().vendorOrder.findMany({
+      where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null },
+      orderBy: { reference: "asc" },
+      select: { id: true, reference: true, state: true, subtotalRwf: true, seller: { select: { name: true } } },
+    }),
+    db().fulfillmentStop.findMany({
+      // Scoped by orderId so PostgreSQL reads fulfillment_stops_order_id_id_idx; code columns are never selected.
+      where: { orderId, state: { not: "CANCELLED" } },
+      orderBy: [{ sequence: "asc" }, { id: "asc" }],
+      select: { fulfillmentId: true, vendorOrderId: true },
+    }),
+  ]);
+  const sliceShopName = new Map(slices.map((slice) => [slice.id, slice.seller.name]));
+  const tripShops = new Map<string, string[]>();
+  for (const stop of stops) {
+    const shopName = sliceShopName.get(stop.vendorOrderId);
+    if (!shopName) continue;
+    const names = tripShops.get(stop.fulfillmentId) ?? [];
+    if (!names.includes(shopName)) names.push(shopName);
+    tripShops.set(stop.fulfillmentId, names);
+  }
   const cancelled = slices.filter((slice) => slice.state === "CANCELLED_BEFORE_PICKUP");
   const beforeHandover = order.state === "AWAITING_PAYMENT" || order.state === "PAID" || order.state === "PREPARING" || order.state === "ON_HOLD";
   return {
@@ -213,7 +223,7 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       deliveredAt: trip.deliveredAt?.toISOString() ?? null,
       promisedWindowStart: trip.promisedWindowStart?.toISOString() ?? null,
       promisedWindowEnd: trip.promisedWindowEnd?.toISOString() ?? null,
-      shopNames: [...new Set(trip.stops.map((stop) => stop.vendorOrder.seller.name))],
+      shopNames: tripShops.get(trip.id) ?? [],
     })),
     shopperChoice: {
       state: order.shopperChoiceState === null ? "NONE" : order.shopperChoiceState === "AUTO_CANCELLED" ? "EXPIRED" : order.shopperChoiceState,
