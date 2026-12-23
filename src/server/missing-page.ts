@@ -1,13 +1,16 @@
 import "server-only";
 import { policyFor } from "@/content/policies";
 import { isPublicProductSlug } from "@/modules/catalog/catalog";
+import { isPublicShopSlug } from "@/modules/shops/shops";
 import { logEvent } from "./log";
 
-// The shop's loading screens start streaming before a product or help page knows whether its
-// item exists, which fixes the status at 200 (Next.js "Status codes"). The proxy asks here
-// first, so a page load of a missing item can be answered with a real 404 instead.
+// The shop's loading screens start streaming before a product, help or shop page knows whether
+// its item exists, which fixes the status at 200 (Next.js "Status codes"). The proxy asks here
+// first, so a page load of a missing item can be answered with a real 404 instead. A marketplace
+// shop that is hidden, unapproved, suspended or unknown is such a miss (DR-189); a paused shop is
+// not, because it still has its "taking a short break" page.
 
-const ITEM_PAGE = /^\/(products|help)\/([^/]+)\/?$/;
+const ITEM_PAGE = /^\/(products|help|shops)\/([^/]+)\/?$/;
 
 /** A browser or crawler loading the page itself, not a router fetch or prefetch. */
 export function isDocumentRequest(headers: Headers, method: string): boolean {
@@ -18,7 +21,7 @@ export function isDocumentRequest(headers: Headers, method: string): boolean {
 }
 
 /**
- * True only when the address names a product or help topic that is known not to exist.
+ * True only when the address names a product, help topic or shop that is known not to exist.
  * Anything else, including a failed lookup, is left to the page.
  */
 export async function isMissingShopItem(pathname: string): Promise<boolean> {
@@ -32,7 +35,7 @@ export async function isMissingShopItem(pathname: string): Promise<boolean> {
   }
   if (match[1] === "help") return policyFor(slug) === null;
   try {
-    return !(await isPublicProductSlug(slug));
+    return !(await (match[1] === "shops" ? isPublicShopSlug(slug) : isPublicProductSlug(slug)));
   } catch (error) {
     // The page runs the same lookup and reports its own failure.
     logEvent("warn", "missing_page_check_failed", {

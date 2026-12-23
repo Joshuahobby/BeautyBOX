@@ -72,7 +72,7 @@ function ReservePayout({ seller }: { seller: PayoutEligibleSeller }) {
   return (
     <ActionDialog
       triggerLabel="Reserve payout"
-      triggerAriaLabel={`Reserve a payout for ${seller.sellerName}`}
+      triggerAriaLabel={`Reserve payout for ${seller.sellerName}`}
       title={`Reserve a payout for ${seller.sellerName}`}
       summary={[
         `${seller.sellerName} · ready to pay ${formatRwf(seller.maturedRwf)}`,
@@ -103,7 +103,7 @@ function PayoutActions({ payout, currentStaffId, isAdmin }: { payout: StaffPayou
               alert
               triggerLabel="Approve payout"
               triggerVariant="primary"
-              triggerAriaLabel={`Approve the payout of ${named}`}
+              triggerAriaLabel={`Approve payout of ${named}`}
               title={`Approve the payout of ${named}`}
               summary={[
                 line,
@@ -121,7 +121,7 @@ function PayoutActions({ payout, currentStaffId, isAdmin }: { payout: StaffPayou
           )}
           <ActionDialog
             triggerLabel="Cancel draft"
-            triggerAriaLabel={`Cancel the draft payout of ${named}`}
+            triggerAriaLabel={`Cancel draft payout of ${named}`}
             title={`Cancel the draft payout of ${named}`}
             summary={[line, `Nothing was sent. The ${formatRwf(payout.amountRwf)} goes back to the shop's ready balance.`]}
             endpoint={`/staff/payouts/${payout.id}/resolve`}
@@ -145,7 +145,7 @@ function PayoutActions({ payout, currentStaffId, isAdmin }: { payout: StaffPayou
         alert
         triggerLabel="Record outcome"
         triggerVariant={payout.state === "PROCESSING" ? "primary" : "secondary"}
-        triggerAriaLabel={`Record the outcome of the payout of ${named}`}
+        triggerAriaLabel={`Record outcome of the payout of ${named}`}
         title={`Record the outcome of the payout of ${named}`}
         summary={[
           line,

@@ -139,7 +139,7 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
           <ActionDialog
             alert
             triggerLabel="Cancel suspended shop items"
-            triggerAriaLabel={`Cancel the items of suspended shop ${slice.sellerName}, shop order ${slice.reference}`}
+            triggerAriaLabel={`Cancel suspended shop items: ${slice.sellerName}, shop order ${slice.reference}`}
             title={`Cancel ${slice.sellerName}'s items on this order`}
             summary={[
               orderLine,
@@ -217,7 +217,7 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
             {can.failedAttempt ? (
               <ActionDialog
                 triggerLabel="Record failed attempt"
-                triggerAriaLabel={`Record a failed delivery attempt for trip ${trip.sequence}`}
+                triggerAriaLabel={`Record failed attempt for trip ${trip.sequence}`}
                 title={`Record a failed delivery attempt for trip ${trip.sequence}`}
                 summary={[orderLine, tripLine, "The customer is told we need to contact them. Record who has the goods now."]}
                 endpoint={commands}
@@ -234,7 +234,7 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
             {can.hold ? (
               <ActionDialog
                 triggerLabel="Hold trip at hub"
-                triggerAriaLabel={`Hold trip ${trip.sequence} at the hub`}
+                triggerAriaLabel={`Hold trip at hub: trip ${trip.sequence}`}
                 title={`Hold trip ${trip.sequence} at the hub`}
                 summary={[orderLine, tripLine, "The bag waits at BeautyBOX and goes out first. The rider brief says so."]}
                 endpoint={`/staff/orders/${order.id}/held-at-hub`}
@@ -247,7 +247,7 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
             {can.release ? (
               <ActionDialog
                 triggerLabel="Release hub hold"
-                triggerAriaLabel={`Release the hub hold on trip ${trip.sequence}`}
+                triggerAriaLabel={`Release hub hold on trip ${trip.sequence}`}
                 title={`Release the hub hold on trip ${trip.sequence}`}
                 summary={[orderLine, tripLine, "The trip is no longer marked as waiting at BeautyBOX."]}
                 endpoint={`/staff/orders/${order.id}/held-at-hub`}

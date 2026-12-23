@@ -213,6 +213,7 @@
   inset: 0;
   background: rgba(34, 23, 32, 0.4);
   z-index: 50;
+  overscroll-behavior: contain;
 }
 
 .dialog {
@@ -225,6 +226,8 @@
   max-width: 560px;
   max-height: 90dvh;
   overflow-y: auto;
+  /* Scrolling to the end of a long dialog never scrolls or reloads the page behind it (spec 7.0). */
+  overscroll-behavior: contain;
   background: var(--color-surface);
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-popover);
@@ -751,7 +754,7 @@ a.card:focus-visible, a.attentionCard:focus-visible, .navLink:focus-visible { ou
 .stepMarker { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 50%; background: #fff; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .progress .stepDone { background: #eef6f1; color: #1e6b45; }
 .progress .stepCurrent { background: #3d0f25; color: #fff; }
-.progress .stepCurrent .stepMarker { background: #e2614e; color: #27232a; }
+.progress .stepCurrent .stepMarker { background: #e2614e; color: #24121A; }
 .progress .stepHeld { background: #fff1ec; color: #8f3326; box-shadow: inset 0 0 0 1px #efcfc4; }
 
 /* Staff → Catalog: product cell with photo, publication checks, bulk bar and product editor. */

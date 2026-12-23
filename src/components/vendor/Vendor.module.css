@@ -11,6 +11,14 @@
   gap: var(--space-5);
   padding: var(--space-5) var(--gutter) var(--space-8);
   background: var(--color-canvas);
+  /* A pull down at the top of /sell or a sign-in page never reloads it and loses typing (spec 7.0). */
+  overscroll-behavior-y: contain;
+}
+
+/* The same guard on every seller form, so it holds if a form ever becomes its own scroll area. */
+.page form,
+.shell form {
+  overscroll-behavior-y: contain;
 }
 
 .authPage {
@@ -445,6 +453,8 @@
   inset: 0;
   z-index: 50;
   background: rgb(34 23 32 / 40%);
+  /* A scroll that starts on the dimmed page behind a dialog stays there (spec 7.0). */
+  overscroll-behavior: contain;
 }
 
 .dialog {
