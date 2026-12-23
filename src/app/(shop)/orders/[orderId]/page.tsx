@@ -2,12 +2,20 @@ import type { Metadata } from "next";
 import { OrderAlerts } from "@/components/pwa/OrderAlerts";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { Check, MessageCircle, Phone } from "lucide-react";
+import { Check, MessageCircle, Phone, Warehouse } from "lucide-react";
 import { z } from "zod";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
 import { BundleNote } from "@/components/commerce/BundleNote";
+import { ProgressPill } from "@/components/shop/ShopBits";
+import {
+  HELD_AT_HUB,
+  multiShopOrderCopy,
+  shopPartStatus,
+  tripShopsLabel,
+  tripStatus,
+} from "@/components/shop/marketplace";
 import { businessContact } from "@/content/beautybox";
 import { format, formatKigaliDateTime, messages } from "@/messages";
 import {
@@ -21,7 +29,11 @@ import {
 } from "@/modules/orders/customer-views";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
-import { PrivateLink, RequestCancellation } from "./OrderActions";
+import {
+  PrivateLink,
+  RequestCancellation,
+  ShopperChoice,
+} from "./OrderActions";
 import styles from "./order.module.css";
 
 export const metadata: Metadata = {
@@ -48,7 +60,8 @@ function progress(order: CustomerOrderView): Step[] {
   ];
   const descs = [
     "Payment verified via Mobile Money",
-    "Packed at our Kigali shop (Silverback Mall)",
+    multiShopOrderCopy(order)?.packed ??
+      "Packed at our Kigali shop (Silverback Mall)",
     "Rider heading to your confirmed pin",
     "Order handed to recipient",
   ];
@@ -167,6 +180,10 @@ export default async function OrderPage({
         ];
   const steps = progress(order);
   const badge = statusBadgeFor(order);
+  // M3b-2 (DR-190): an order from one place has one trip and one part, and shows neither list.
+  const trips = order.fulfillments.length > 1 ? order.fulfillments : [];
+  const shopParts = order.vendorSlices.length > 1 ? order.vendorSlices : [];
+  const multiShop = multiShopOrderCopy(order);
 
   const supportDigits = businessContact.phone.replace(/\D/g, "");
   const whatsappHref = `https://wa.me/${supportDigits}?text=${encodeURIComponent(
@@ -196,8 +213,10 @@ export default async function OrderPage({
           <p className={styles.referenceHelp}>{messages.order.referenceSave}</p>
           {confirmed ? (
             <p className={styles.thankYou}>
-              Thank you, <strong>{order.recipient.name}</strong>. We are
-              preparing your order at our Kigali shop.
+              Thank you, <strong>{order.recipient.name}</strong>.{" "}
+              {multiShop
+                ? multiShop.preparing
+                : "We are preparing your order at our Kigali shop."}
             </p>
           ) : null}
         </div>
@@ -317,6 +336,14 @@ export default async function OrderPage({
             </Notice>
           ) : null}
 
+          {order.shopperChoice.state !== "NONE" ? (
+            <ShopperChoice
+              orderId={order.id}
+              version={order.version}
+              choice={order.shopperChoice}
+            />
+          ) : null}
+
           {!onHold &&
           order.state !== "CANCELLED" &&
           order.state !== "AWAITING_PAYMENT" ? (
@@ -361,6 +388,79 @@ export default async function OrderPage({
                   </li>
                 ))}
               </ol>
+            </section>
+          ) : null}
+
+          {trips.length > 0 ? (
+            <section
+              className={styles.cardSection}
+              aria-labelledby="trips-title"
+            >
+              <h2 id="trips-title" className={styles.cardHeading}>
+                Your delivery trips
+              </h2>
+              <p className={styles.sectionLead}>
+                Your order reaches you in {trips.length} trips. Each one is
+                followed here.
+              </p>
+              <ol className={styles.trips}>
+                {trips.map((trip, index) => (
+                  <li key={trip.id} className={styles.trip}>
+                    <div className={styles.tripHead}>
+                      <h3 className={styles.tripTitle}>Trip {index + 1}</h3>
+                      <ProgressPill status={tripStatus(trip)} />
+                    </div>
+                    <p className={styles.tripShops}>
+                      {tripShopsLabel(trip.shopNames)}
+                    </p>
+                    {trip.heldAtHub ? (
+                      <p className={styles.tripHeld}>
+                        <Warehouse size={18} aria-hidden="true" />
+                        <span>
+                          <strong>{HELD_AT_HUB.title}</strong>
+                          <span>{HELD_AT_HUB.body}</span>
+                        </span>
+                      </p>
+                    ) : null}
+                    {trip.deliveredAt ? (
+                      <p className={styles.tripTime + " tabular"}>
+                        Delivered {formatKigaliDateTime(trip.deliveredAt)}
+                      </p>
+                    ) : trip.promisedWindowStart ? (
+                      <p className={styles.tripTime + " tabular"}>
+                        Expected {formatKigaliDateTime(trip.promisedWindowStart)}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ) : null}
+
+          {shopParts.length > 0 ? (
+            <section
+              className={styles.cardSection}
+              aria-labelledby="shop-parts-title"
+            >
+              <h2 id="shop-parts-title" className={styles.cardHeading}>
+                Shops in this order
+              </h2>
+              <ul className={styles.shopParts}>
+                {shopParts.map((part) => (
+                  <li key={part.reference} className={styles.shopPart}>
+                    <div className={styles.shopPartMain}>
+                      <strong>{part.shopName}</strong>
+                      <span className={styles.shopPartRef + " tabular"}>
+                        Reference {part.reference}
+                      </span>
+                    </div>
+                    <ProgressPill status={shopPartStatus(part.state)} />
+                    <strong className={styles.shopPartTotal + " tabular"}>
+                      <Money amount={part.subtotalRwf} />
+                    </strong>
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : null}
 

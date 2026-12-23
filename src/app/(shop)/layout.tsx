@@ -8,12 +8,15 @@ import { DeliveryPickerProvider } from "@/components/delivery/DeliveryPicker";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { NezaLauncher } from "@/components/neza/NezaLauncher";
+import { MarketplaceProvider } from "@/components/shop/MarketplaceContext";
+import { ShopLimitWatcher } from "@/components/shop/ShopLimitDialog";
 import theme from "@/components/market/theme.module.css";
 import { activeDepartments } from "@/content/marketplace";
 import { campaignState } from "@/lib/marketplace";
 import { buildNav, type MarketNav } from "@/lib/market-nav";
 import { messages } from "@/messages";
 import { loadMarket, requestNow } from "@/modules/catalog/storefront";
+import { currentSettings } from "@/modules/settings/settings";
 import { serverEnv } from "@/server/env";
 
 export const dynamic = "force-dynamic";
@@ -41,10 +44,14 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   const env = serverEnv();
   const showDemo = env.APP_ENV !== "production" || env.DEMO_CATALOG_VISIBLE;
   const state = campaignState(requestNow());
-  const [items, mobile] = await Promise.all([
+  const [items, mobile, settings] = await Promise.all([
     loadMarket().catch(() => []),
     shopperConfig().catch(() => disabledConfig),
+    currentSettings().catch(() => null),
   ]);
+  // M3b-2: the "Shops" link and the shop-limit dialog exist only while the marketplace is open.
+  // Settings that cannot be read count as off.
+  const marketplaceEnabled = settings?.marketplaceEnabled === true;
   const nav: MarketNav = buildNav(items, state);
   const footerDepts = activeDepartments(items);
   const hasLocal = items.some((i) => i.local);
@@ -57,6 +64,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
     >
       <MobileProvider config={mobile}>
         <CartProvider>
+         <MarketplaceProvider enabled={marketplaceEnabled}>
           <DeliveryPickerProvider placeSearch={placeSearch}>
             <span id="top" />
             <a href="#main" className="skip-link">
@@ -67,6 +75,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
               nav={nav}
               topLong={state.topLong}
               topShort={state.topShort}
+              marketplaceEnabled={marketplaceEnabled}
             />
             <MobileBanner />
             <Recovery />
@@ -74,8 +83,10 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
               {children}
             </main>
             <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
+            {marketplaceEnabled ? <ShopLimitWatcher /> : null}
             <NezaLauncher />
           </DeliveryPickerProvider>
+         </MarketplaceProvider>
         </CartProvider>
       </MobileProvider>
     </div>

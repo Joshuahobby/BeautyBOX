@@ -420,3 +420,166 @@
   border-radius: 6px;
   background: var(--color-canvas);
 }
+
+/* ---- M3b-2: an order from more than one shop (DR-190) ---- */
+.sectionLead {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+.trips,
+.shopParts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.trip {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  background: var(--color-canvas);
+  min-width: 0;
+}
+
+.tripHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.tripTitle {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.tripShops,
+.tripTime {
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.tripTime {
+  color: var(--color-muted);
+}
+
+.tripHeld {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff6dd;
+  color: #5c3800;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.tripHeld svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.tripHeld > span {
+  display: grid;
+  gap: 2px;
+}
+
+.shopPart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid #f3e8e3;
+  font-size: 14px;
+}
+
+.shopPart:first-child {
+  padding-top: 0;
+}
+
+.shopPart:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.shopPartMain {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.shopPartRef {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.shopPartTotal {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.choiceCard {
+  display: grid;
+  gap: 12px;
+  padding: clamp(16px, 3vw, 24px);
+  border: 2px solid #7a4a00;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: var(--color-text);
+  line-height: 1.55;
+}
+
+.choiceCard > p {
+  margin: 0;
+}
+
+.choiceTitle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+.choiceTitle svg {
+  flex: none;
+  margin-top: 2px;
+  color: #7a4a00;
+}
+
+.choiceDeadline {
+  font-weight: 600;
+}
+
+.choiceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.choiceOutcome:focus-visible {
+  outline: 3px solid var(--color-text);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+@media (max-width: 480px) {
+  .choiceActions > * {
+    flex: 1 1 100%;
+  }
+}

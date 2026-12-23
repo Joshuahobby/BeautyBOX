@@ -8,12 +8,15 @@ import type { PublicProduct } from "@/modules/catalog/catalog";
 import { ProductMedia } from "./ProductMedia";
 import { productImage } from "@/lib/product-imagery";
 import { QuickAdd } from "./QuickAdd";
+import { SoldBy } from "@/components/shop/ShopBits";
+import { soldBy } from "@/components/shop/marketplace";
 import styles from "./Commerce.module.css";
 
 /**
  * Card contract (Screen-and-Component-Spec): simple items may quick-add; variable items
  * always say "Choose shade/options"; unavailable items cannot be added. No ratings,
- * urgency or discount badges.
+ * urgency or discount badges. A marketplace shop's product also says "Sold by <shop>" (M3b-2);
+ * BeautyBOX's own products, the only ones while the marketplace is off, look as before.
  */
 export function ProductCard({
   product,
@@ -31,6 +34,7 @@ export function ProductCard({
   const variable = product.variants.length > 1;
   const href = `/products/${product.slug}`;
   const image = productImage(product);
+  const seller = soldBy(product.seller);
   const choose =
     product.optionLabel?.toLowerCase() === "shade"
       ? messages.product.chooseShade
@@ -67,6 +71,7 @@ export function ProductCard({
           ) : null}
         </div>
       </Link>
+      {seller ? <SoldBy seller={seller} /> : null}
       {image?.illustrative ? (
         <span className={styles.imageNote}>Illustrative image</span>
       ) : null}
