@@ -420,7 +420,7 @@ Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive:
 
 - **`GET /shops` (`listShops`)**: public, no session required; cached like the catalogue. Lists shops allowed by `isSellerSellable()` (BeautyBOX first when it has a slug, then visible third-party shops by name). Answers `200` `PublicShopList` (`items`).
 - **`GET /shops/{slug}` (`getShop`)**: public, no session required; path parameter `slug`. Answers `200` `PublicShopResult` (`status: "OPEN"` with `shop`, or `status: "PAUSED"` with `shopName` and `slug` only for an otherwise sellable shop paused by its owner); `404` for hidden, unapproved, suspended, inactive or unknown slugs. Does not paginate or hydrate products.
-- **`POST /cart/save-shop` (`saveShopForLater`)**: `GuestSession`, same origin, required `Idempotency-Key`. Strict body `SaveShopInput` (`expectedVersion`, `sellerSlug`). Moves every line for that shop into the session's `PARKED` cart (merging quantities capped at `99`), clears any open quote on the editing checkout, and answers `200` `Cart` (`private, no-store`). Answers `401` without a guest session, `403` cross-origin, `404` for hidden/unknown/absent shops, `409` `VERSION_CONFLICT` or `PAYMENT_UNRESOLVED`, and `422` for invalid bodies.
+- **`POST /cart/save-shop` (`saveShopForLater`)**: `GuestSession`, same origin, required `Idempotency-Key`. Strict body `SaveShopInput` (`expectedVersion`, `sellerSlug`). Moves every line for that shop into the session's `PARKED` cart (merging quantities capped at `99`), clears any open quote on the editing checkout, and answers `200` `Cart` (`private, no-store`). Answers `401` without a guest session, `403` cross-origin, `404` for hidden/unknown/absent shops, `409` `VERSION_CONFLICT`, `PAYMENT_UNRESOLVED` or `IDEMPOTENCY_CONFLICT`, `422` for invalid bodies, and `429` when rate-limited.
 - **`GET /vendor/money` (`getVendorMoney`)**: `VendorSession`, optional `expectedSellerId` query parameter (`409` on account mismatch), `private, no-store`. Answers `200` `VendorMoney` for the signed-in shop only: balances, hold settings, masked payout destination (never encrypted fields or shopper PII), newest 50 ledger entries and recent payouts. Answers `401` without a seller session and `422` for unknown query parameters.
 
 **Modified existing path (1 path).**
@@ -432,8 +432,8 @@ Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive:
 **Extended existing schemas (7).**
 
 - **`Product`**: adds `seller` (optional for `StaffProduct` reuse).
-- **`CartLine`**: adds `seller` and `parcelClass` (optional for offline PWA carts). Hidden lines redact `seller: null`.
-- **`Cart`**: adds `marketplace` (`CartMarketplace`, optional for offline PWA carts; excludes hidden lines).
+- **`CartLine`**: adds `seller` and `parcelClass` (required on API responses; optional only in the client-side `src/lib/types.ts` types for locally reconstructed offline PWA carts). Hidden lines redact `seller: null`.
+- **`Cart`**: adds `marketplace` (`CartMarketplace`; required on API responses, optional only in the client-side `src/lib/types.ts` types for locally reconstructed offline PWA carts; excludes hidden lines).
 - **`Checkout`**: adds `hasThirdPartyItems`, `requiresRecipientEmail`, `estimatedDeliveryWindow`, `deliveryLegs` and `extraStopFeeAbsorbedRwf`.
 - **`Order`**: adds `estimatedDeliveryWindow`, `fulfillments`, `shopperChoice` and `vendorSlices` (never commissions, vendor net or pickup codes).
 - **`StaffOrder`**: adds `hasThirdParty`, `complaintPayoutHoldActive`, `shopperChoiceState`, `shopperChoiceDeadlineAt`, `estimatedDeliveryWindow`, `isDeliveryOverridden`, `effectiveDeliveryRwf`, `vendorSlices` (with `stop` status, attempt count and lock flag, zero pickup-code values) and `fulfillments`.
