@@ -13,8 +13,9 @@ import { logEvent } from "@/server/log";
 
 // Keeps the public product-photo bucket in step with the app's /media policy (DR-041).
 // A change to one photo enqueues a MEDIA_PUBLIC_SYNC job in the same transaction; a change
-// that can touch many photos (a moderation decision, a shop's status, the marketplace
-// switch) enqueues one MEDIA_PUBLIC_SYNC_BATCH job that pages through them. The change is
+// that can touch many photos (a moderation decision, a shop's status or its visibility to
+// shoppers, the marketplace switch) enqueues one MEDIA_PUBLIC_SYNC_BATCH job that pages
+// through them. The change is
 // also applied right after the commit (at most 50 photos) so the storefront updates at once;
 // the jobs are the durable backstop. Each run reads the current state, acts, and reads it
 // again: if the state moved meanwhile it runs again, so concurrent edits always converge on
@@ -23,6 +24,8 @@ import { logEvent } from "@/server/log";
 const accessSelect = { reviewState: true, product: { select: productVisibilitySelect } } satisfies Prisma.ProductMediaSelect;
 type AccessRow = Prisma.ProductMediaGetPayload<{ select: typeof accessSelect }>;
 
+// A third-party shop's photo is public only while shoppers may see the shop: the marketplace is open
+// and the shop's own visibleToShoppers switch is on (isSellerSellable, DR-183). Otherwise it is STAFF.
 function accessOf(row: AccessRow, settings: SettingsVersion): "PUBLIC" | "STAFF" | "REJECTED" {
   if (row.reviewState === "REJECTED") return "REJECTED";
   if (row.reviewState !== "APPROVED" || row.product.publishState === "ARCHIVED") return "STAFF";

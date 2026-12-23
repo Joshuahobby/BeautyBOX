@@ -25,6 +25,13 @@ beforeEach(async () => {
   await seedShop();
 });
 
+async function useSilverbackOrigin() {
+  await configureKigali({
+    apply: true,
+    expectedVersion: (await operatingContext()).settings.version,
+  });
+}
+
 async function post(
   body: unknown,
   opts: { token?: string | null; origin?: string } = {},
@@ -64,6 +71,13 @@ describe("checkDeliveryLocation", () => {
 
   it("with distance bands: returns the band fee, matching the checkout quote's bands", async () => {
     setAdaptersForTests({ routing: new BandsRoutingAdapter() });
+    // DEMO_ORIGIN is used before configureKigali switches to Silverback Mall.
+    expect(await checkDeliveryLocation(REMERA)).toEqual({
+      status: "DELIVERABLE",
+      feeRwf: 2500,
+      bandLabel: "4-6 km",
+    });
+    await useSilverbackOrigin();
     expect(await checkDeliveryLocation(REMERA)).toEqual({
       status: "DELIVERABLE",
       feeRwf: 1500,
@@ -82,10 +96,7 @@ describe("checkDeliveryLocation", () => {
   it("with distance bands: a covered pin beyond 20 km needs a staff-set fee", async () => {
     setAdaptersForTests({ routing: new BandsRoutingAdapter() });
     // The demo polygon stops short of 20 km; the real City of Kigali boundary does not.
-    await configureKigali({
-      apply: true,
-      expectedVersion: (await operatingContext()).settings.version,
-    });
+    await useSilverbackOrigin();
     // Inside the City of Kigali, 20.8 km from Silverback Mall.
     expect(await checkDeliveryLocation(KIGALI_EDGE)).toEqual({
       status: "STAFF_REVIEW",
@@ -98,6 +109,7 @@ describe("checkDeliveryLocation", () => {
 describe("POST /api/v1/delivery/check", () => {
   it("answers a guest, rounds the pin and stores nothing", async () => {
     setAdaptersForTests({ routing: new BandsRoutingAdapter() });
+    await useSilverbackOrigin();
     const customer = await newCustomer();
     const quotesBefore = await db().deliveryQuote.count();
     const checkoutsBefore = await db().checkout.count();

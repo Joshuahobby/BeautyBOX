@@ -165,9 +165,13 @@ describe("earnings at delivery", () => {
     const untouched = await db().vendorOrder.findMany({ where: { id: { in: [onHoldId, acceptedId] } }, orderBy: { id: "asc" } });
     await confirmDelivery(seeded.orderId);
 
-    // The delivery itself goes through; the slices not with the rider are left as they were.
+    // The delivery itself goes through; the slices not with the rider are left as they were, apart
+    // from the mark that Operations counts (M3b-1: earningsSkippedAt).
     expect((await db().order.findUniqueOrThrow({ where: { id: seeded.orderId } })).state).toBe("DELIVERED");
-    expect(await db().vendorOrder.findMany({ where: { id: { in: [onHoldId, acceptedId] } }, orderBy: { id: "asc" } })).toEqual(untouched);
+    const after = await db().vendorOrder.findMany({ where: { id: { in: [onHoldId, acceptedId] } }, orderBy: { id: "asc" } });
+    expect(after.every((slice) => slice.earningsSkippedAt !== null)).toBe(true);
+    expect(after.map((slice) => ({ ...slice, earningsSkippedAt: null, updatedAt: null })))
+      .toEqual(untouched.map((slice) => ({ ...slice, updatedAt: null })));
     const posted = await db().vendorLedgerEntry.findMany({ where: { type: "EARNING" } });
     expect(posted).toMatchObject([{ vendorOrderId: inTransitId, amountRwf: 18_000n }]);
     expect(await db().vendorOrder.findUniqueOrThrow({ where: { id: inTransitId } })).toMatchObject({ state: "DELIVERED", payoutHoldHoursSnapshot: 168 });

@@ -26,7 +26,8 @@ import {
 // published, photographed and stocked product, its live offer and its same-shop bundle are absent from
 // every shopper surface, from the staff pickers and from the public bucket. Each test then sets the flag
 // to true straight in the database (updateSettings refuses to, CC-50) and shows the very same rows appear,
-// so no assertion can pass vacuously. The BeautyBOX shop's own products stay listed throughout.
+// so no assertion can pass vacuously. The shop is visible to shoppers (DR-183), so the flag is the only
+// thing in the way. The BeautyBOX shop's own products stay listed throughout.
 // Synthetic data only; an in-memory fake stands in for the public bucket (no real storage, no network).
 
 let shop: Shop;
@@ -57,12 +58,13 @@ async function vendorPost(vendor: Vendor, route: typeof postOffer, path: string,
 /**
  * A third-party shop with everything a shopper could see: a product the shop submitted with its own
  * photo and stock, approved by staff (and so published), a second approved product, a live 20% offer
- * and a same-shop bundle of the two. Stock is read at the active location only, so the shop's location
- * is made the active one: the marketplace flag is then the only difference between the two runs.
+ * and a same-shop bundle of the two. The shop is visible to shoppers and its stock sits at its own
+ * approved location (DR-183), so the marketplace flag is the only difference between the two runs.
  */
 async function thirdPartyShelf(opts: { marketplaceEnabled?: boolean } = {}) {
   const vendor = await approvedVendor();
-  await setMarketplaceForTests(opts.marketplaceEnabled ?? false, { activeLocationId: vendor.locationId });
+  await db().seller.update({ where: { id: vendor.sellerId }, data: { visibleToShoppers: true } });
+  await setMarketplaceForTests(opts.marketplaceEnabled ?? false);
   const photoUploadId = await uploadVendorPhoto(vendor);
   const productId = await submitVendorProduct(vendor, [photoUploadId], { title: TITLE, categorySlug: CATEGORY });
   await approveProduct(productId);

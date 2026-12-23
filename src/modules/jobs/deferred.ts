@@ -16,8 +16,9 @@ export function deferredHandler(): (job: ClaimedJob) => Promise<JobOutcome> {
 /** Job types whose real handler ships in a later milestone. Remove a type here when its handler lands. */
 // VENDOR_PUSH_SEND left in M2b (src/modules/vendors/push.ts); MEDIA_PUBLIC_SYNC_BATCH in M2c
 // (src/modules/media/publication.ts); VENDOR_PAYOUT_EXECUTE in M3a (src/modules/payouts/payouts.ts).
-// ORDER_CHOICE_DEADLINE and VENDOR_PAYOUT_BATCH are added here a release before M3b enqueues them.
-const DEFERRED: JobType[] = ["VENDOR_ORDER_SLA_CHECK", "ORDER_CHOICE_DEADLINE", "VENDOR_PAYOUT_BATCH"];
+// VENDOR_ORDER_SLA_CHECK and ORDER_CHOICE_DEADLINE left in M3b-1 (src/modules/orders/sla.ts and
+// src/modules/orders/choice.ts). VENDOR_PAYOUT_BATCH stays here until its handler ships.
+const DEFERRED: JobType[] = ["VENDOR_PAYOUT_BATCH"];
 export const DEFERRED_JOB_TYPES: readonly JobType[] = DEFERRED;
 
 /** Test seam that mirrors shipping a real handler: the type leaves the deferred set (and so NEVER_EXHAUST). */

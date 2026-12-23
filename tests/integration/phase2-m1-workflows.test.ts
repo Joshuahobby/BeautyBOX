@@ -675,6 +675,8 @@ describe("marketplace visibility handoff to M0", () => {
     const { vendor } = await onboardPending();
     const sellerId = vendor.sellerId;
     await approve(sellerId);
+    // Both shops are visible to shoppers (DR-183), so the marketplace switch, approval and pause decide below.
+    await db().seller.update({ where: { id: sellerId }, data: { visibleToShoppers: true } });
     const ops = await staff("OPERATIONS");
     const admin = await staff("ADMIN");
     const storage = mediaStorage() as LocalMediaStorage;
@@ -706,6 +708,7 @@ describe("marketplace visibility handoff to M0", () => {
     await storage.publish(shelfKey);
     expect(firstParty.id).toBe(firstPartyProduct.sellerId);
     const rival = (await onboardPending()).vendor;
+    await db().seller.update({ where: { id: rival.sellerId }, data: { visibleToShoppers: true } });
     expect(await seller(rival.sellerId)).toMatchObject({ status: "PENDING_APPROVAL" });
     const rivalKey = await photoFor((await publishedProduct(rival.sellerId, (await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: rival.sellerId } })).id, "rival-cream")).id);
 

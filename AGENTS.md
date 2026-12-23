@@ -38,7 +38,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 - **`docs/RELEASE-CHECKLIST.md`:** update a gate's row when its status changes.
 - **A new migration:** list it in the RELEASE-CHECKLIST migration item and in the staging steps of `docs/DEPLOYMENT.md`.
 - **Wording:** plain English. Write dates as absolute dates (for example "24 November 2026"), never "today".
-- **Numbering:** the next decision is **DR-182**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-54**; CC-23 is reserved for PR #3.
+- **Numbering:** the next decision is **DR-189**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-55**; CC-23 is reserved for PR #3.
 
 ## Safety rules
 
@@ -66,6 +66,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 - **Hosted operating settings** change only through Staff â†’ Settings, which versions and audits them. The one direct SQL change so far (staging settings version 2, DR-060) was founder-approved. Do not repeat it without approval.
 - **Founder decisions:** never open public checkout or live payments, open the launch list, switch off the access wall, or create production resources without the founder's explicit decision (RELEASE-CHECKLIST G5).
 - **Pull requests:**
+  - **Commit author:** every commit must use author `Joshuahobby <gashua02@gmail.com>` with no AI or co-author attribution trailers. Verify the author during reviews and before pushing.
   - CI ("Build, data and browser checks") runs on pushes and PRs targeting `main` or `staging`.
   - Keep PRs as drafts until CI passes, then merge with **Create a merge commit**.
   - Browser tests must assert on visible elements, `.filter({ visible: true })`: React streaming briefly renders hidden duplicates, which caused CI flakes in runs 45151009162, 45291924231 and 45362920532.

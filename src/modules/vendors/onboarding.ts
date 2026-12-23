@@ -5,6 +5,9 @@ import { Prisma, type Seller, type SellerKycDocument } from "@/generated/prisma/
 import { audit } from "@/modules/audit/audit";
 import { isInsideCoverage, parseCoverage } from "@/modules/delivery/coverage";
 import { claimIdempotencyKey, completeIdempotencyKey } from "@/modules/idempotency/idempotency";
+import { destinationChange } from "@/modules/payouts/destination";
+import { invalidateDraftPayouts } from "@/modules/payouts/payouts";
+import { lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
@@ -287,15 +290,13 @@ export async function saveVendorOnboardingDraft(
   // from the idempotency table.
   const hash = hashToken("vendor-onboarding-draft\n" + canonicalJson(input));
   const acknowledged = await transaction(async (tx) => {
+    await setCommandTimeouts(tx);
     const scope = `vendor:${ctx.sellerId}:onboarding-draft`;
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
     if (claim.kind === "REPLAY") return;
     // Serialize the final save with the earlier PUT. If the earlier PUT won, its
     // completion record must be visible when we check which request made this version.
-    if (input.autosave && input.supersedes) {
-      await tx.$executeRaw`SELECT id FROM commerce.sellers WHERE id = ${ctx.sellerId}::uuid FOR UPDATE`;
-    }
-    const seller = await tx.seller.findUnique({ where: { id: ctx.sellerId } });
+    const [seller] = await lockSellers(tx, [ctx.sellerId]);
     if (!seller || seller.type !== "THIRD_PARTY") throw new DomainError("FORBIDDEN", "This shop cannot be edited.");
     if (!EDITABLE.includes(seller.status as (typeof EDITABLE)[number])) {
       throw new DomainError("ACTION_NOT_ALLOWED", "Your application can only be changed before it is submitted, or after changes were requested.");
@@ -338,23 +339,10 @@ export async function saveVendorOnboardingDraft(
       };
       touch("dispatch");
     }
-    if (input.payout !== undefined) {
-      const same = seller.payoutMethod === input.payout.method &&
-        seller.payoutAccountHolderName === input.payout.accountHolderName &&
-        seller.payoutDestinationEncrypted != null &&
-        decryptField(seller.payoutDestinationEncrypted) === input.payout.destination;
-      if (!same) {
-        data.payoutMethod = input.payout.method;
-        data.payoutDestinationEncrypted = encryptField(input.payout.destination);
-        data.payoutDestinationMasked = input.payout.method === "BANK_TRANSFER"
-          ? "••••" + input.payout.destination.slice(-4)
-          : maskPhone(input.payout.destination);
-        data.payoutAccountHolderName = input.payout.accountHolderName;
-        data.payoutDestinationVersion = { increment: 1 };
-        data.payoutAccountUpdatedAt = now();
-        data.payoutDestinationVerifiedAt = null;
-        touch("payout");
-      }
+    const destination = input.payout && destinationChange(seller, input.payout);
+    if (destination) {
+      Object.assign(data, destination);
+      touch("payout");
     }
     if (input.logoUploadId !== undefined) {
       data.logoStorageKey = input.logoUploadId === null ? null : await brandingKey(tx, ctx, input.logoUploadId, "logoUploadId");
@@ -375,6 +363,7 @@ export async function saveVendorOnboardingDraft(
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw slugTaken();
       throw error;
     }
+    if (destination) await invalidateDraftPayouts(tx, seller.id);
     // Field names only: never the values.
     await audit(tx, {
       actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller", entityId: seller.id, action: "VENDOR_ONBOARDING_DRAFT_SAVED",

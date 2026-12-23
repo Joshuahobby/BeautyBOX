@@ -10,7 +10,7 @@ import { applyVendorDecision } from "@/modules/staff/vendors";
 import { db, transaction } from "@/server/db";
 import { key, resetDatabase, seedShop, type Shop } from "./harness";
 import {
-  addProductPhotos, approveProduct as approve, approvedVendor, installFakeStorage, params, setMarketplaceForTests, staffIdentity,
+  addProductPhotos, approveProduct as approve, approvedVendor as approvedShop, installFakeStorage, params, setMarketplaceForTests, staffIdentity,
   submitVendorProduct as submitProduct, uploadVendorPhoto as upload, vendorRequest, vendorStockProduct,
 } from "./vendor-helpers";
 
@@ -19,6 +19,13 @@ import {
 // (REJECTED) photos lose their public copy, a Trusted shop's edit brings public copies up to date, and
 // moderation approval publishes only after the photos' public copies exist (DR-041). Synthetic data
 // only; an in-memory storage fake stands in for the public bucket (no real storage, no network).
+
+/** An approved shop that is visible to shoppers (DR-183), so its photos are public while the marketplace is open. */
+async function approvedVendor() {
+  const vendor = await approvedShop();
+  await db().seller.update({ where: { id: vendor.sellerId }, data: { visibleToShoppers: true } });
+  return vendor;
+}
 
 type Vendor = Awaited<ReturnType<typeof approvedVendor>>;
 

@@ -358,6 +358,23 @@ export function assertSnapshotRecipientReady(checkout: {
   }
 }
 
+/**
+ * DR-175: an order with a marketplace shop's goods needs the recipient's e-mail address
+ * (the order is claimed by an e-mailed code, and its updates are sent there). It stays
+ * optional for BeautyBOX's own goods (DR-100).
+ */
+export function assertMarketplaceRecipientEmail(checkout: {
+  recipientEmail: string | null;
+}): void {
+  if (checkout.recipientEmail) return;
+  const message =
+    "Enter an e-mail address. It is needed for orders with items from marketplace shops.";
+  throw new DomainError("VALIDATION_ERROR", message, {
+    // The same field name validateRecipient uses, so the checkout form shows it on the e-mail input.
+    fieldErrors: [{ field: "recipient.email", message }],
+  });
+}
+
 export function validateDestination(point: PointInput): PointInput {
   const valid =
     Number.isFinite(point.lat) &&

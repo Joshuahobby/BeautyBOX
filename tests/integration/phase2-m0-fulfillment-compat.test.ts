@@ -75,7 +75,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  expect(await hasLegacyOrderIdUniqueIndex()).toBe(true);
+  expect(await hasLegacyOrderIdUniqueIndex()).toBe(false);
 });
 
 describe("phase 2 M0 fulfillment composite compatibility & deliveredConfirmedAt", () => {
@@ -117,151 +117,139 @@ describe("phase 2 M0 fulfillment composite compatibility & deliveredConfirmedAt"
     const { customer: customer1, order: order1 } = await createPaidOrder();
     const { order: order2 } = await createPaidOrder();
 
-    try {
-      await ownerQuery("DROP INDEX commerce.fulfillments_order_id_key");
-      expect(await hasLegacyOrderIdUniqueIndex()).toBe(false);
+    expect(await hasLegacyOrderIdUniqueIndex()).toBe(false);
 
-      // Order 1: full lifecycle including hold/resume upsert, failed attempt, redelivery, and delivery confirmation.
-      await runCommand(order1.id, { action: "START_PREPARATION", reason: "Initial prep" });
-      await runCommand(order1.id, { action: "HOLD", reason: "Double-checking batch" });
-      await runCommand(order1.id, { action: "START_PREPARATION", reason: "Resume prep after hold" });
-      await runCommand(order1.id, { action: "ASSIGN_RIDER", reason: "First rider", riderReference: "RIDER-1" });
-      await runCommand(order1.id, {
-        action: "HAND_OVER",
-        reason: "First handover",
-        riderReference: "RIDER-1",
-        occurredAt: now().toISOString(),
-      });
-      await runCommand(order1.id, {
-        action: "RECORD_FAILED_ATTEMPT",
-        reason: "Recipient unavailable, returned to shop",
-        occurredAt: now().toISOString(),
-        custody: "BEAUTYBOX",
-      });
-      await runCommand(order1.id, { action: "ASSIGN_RIDER", reason: "Second rider for redelivery", riderReference: "RIDER-2" });
-      await runCommand(order1.id, {
-        action: "HAND_OVER",
-        reason: "Redelivery handover",
-        riderReference: "RIDER-2",
-        occurredAt: now().toISOString(),
-      });
-      const confirmAt = now();
-      await runCommand(order1.id, {
-        action: "CONFIRM_DELIVERY",
-        reason: "Delivered on redelivery",
-        occurredAt: confirmAt.toISOString(),
-        confirmationReference: "POD-REDELIVERY",
-      });
+    // Order 1: full lifecycle including hold/resume upsert, failed attempt, redelivery, and delivery confirmation.
+    await runCommand(order1.id, { action: "START_PREPARATION", reason: "Initial prep" });
+    await runCommand(order1.id, { action: "HOLD", reason: "Double-checking batch" });
+    await runCommand(order1.id, { action: "START_PREPARATION", reason: "Resume prep after hold" });
+    await runCommand(order1.id, { action: "ASSIGN_RIDER", reason: "First rider", riderReference: "RIDER-1" });
+    await runCommand(order1.id, {
+      action: "HAND_OVER",
+      reason: "First handover",
+      riderReference: "RIDER-1",
+      occurredAt: now().toISOString(),
+    });
+    await runCommand(order1.id, {
+      action: "RECORD_FAILED_ATTEMPT",
+      reason: "Recipient unavailable, returned to shop",
+      occurredAt: now().toISOString(),
+      custody: "BEAUTYBOX",
+    });
+    await runCommand(order1.id, { action: "ASSIGN_RIDER", reason: "Second rider for redelivery", riderReference: "RIDER-2" });
+    await runCommand(order1.id, {
+      action: "HAND_OVER",
+      reason: "Redelivery handover",
+      riderReference: "RIDER-2",
+      occurredAt: now().toISOString(),
+    });
+    const confirmAt = now();
+    await runCommand(order1.id, {
+      action: "CONFIRM_DELIVERY",
+      reason: "Delivered on redelivery",
+      occurredAt: confirmAt.toISOString(),
+      confirmationReference: "POD-REDELIVERY",
+    });
 
-      const delivered = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: order1.id, sequence: 1 } },
-      });
-      expect(delivered.sequence).toBe(1);
-      expect(delivered.state).toBe("DELIVERED");
-      expect(delivered.riderReference).toBe("RIDER-2");
-      expect(delivered.deliveredAt).not.toBeNull();
-      expect(delivered.deliveredConfirmedAt).not.toBeNull();
-      expect(Math.abs(delivered.deliveredConfirmedAt!.getTime() - confirmAt.getTime())).toBeLessThan(5_000);
+    const delivered = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: order1.id, sequence: 1 } },
+    });
+    expect(delivered.sequence).toBe(1);
+    expect(delivered.state).toBe("DELIVERED");
+    expect(delivered.riderReference).toBe("RIDER-2");
+    expect(delivered.deliveredAt).not.toBeNull();
+    expect(delivered.deliveredConfirmedAt).not.toBeNull();
+    expect(Math.abs(delivered.deliveredConfirmedAt!.getTime() - confirmAt.getTime())).toBeLessThan(5_000);
 
-      // Verify existing read views keep working with sequence=1 rows without fulfillments_order_id_key.
-      const staffView = await getStaffOrder(ops, order1.id);
-      expect(staffView.state).toBe("DELIVERED");
-      expect(staffView.deliveryState).toBe("DELIVERED");
-      expect(staffView.riderReference).toBe("RIDER-2");
+    // Verify existing read views keep working with sequence=1 rows without fulfillments_order_id_key.
+    const staffView = await getStaffOrder(ops, order1.id);
+    expect(staffView.state).toBe("DELIVERED");
+    expect(staffView.deliveryState).toBe("DELIVERED");
+    expect(staffView.riderReference).toBe("RIDER-2");
 
-      const customerView = await getCustomerOrderView(order1.id, { guestSession: customer1, orderSessionTokens: [] });
-      expect(customerView.state).toBe("DELIVERED");
-      expect(customerView.fulfillment?.state).toBe("DELIVERED");
-      expect(customerView.fulfillment?.deliveredAt).not.toBeNull();
+    const customerView = await getCustomerOrderView(order1.id, { guestSession: customer1, orderSessionTokens: [] });
+    expect(customerView.state).toBe("DELIVERED");
+    expect(customerView.fulfillment?.state).toBe("DELIVERED");
+    expect(customerView.fulfillment?.deliveredAt).not.toBeNull();
 
-      const lanes = await counterLanes(now());
-      const deliveredLane = lanes.find((l) => l.key === "DELIVERED");
-      expect(deliveredLane?.tickets.some((t) => t.id === order1.id)).toBe(true);
+    const lanes = await counterLanes(now());
+    const deliveredLane = lanes.find((l) => l.key === "DELIVERED");
+    expect(deliveredLane?.tickets.some((t) => t.id === order1.id)).toBe(true);
 
-      // Order 2: pre-handover cancellation resets sequence=1 fulfillment via scoped updateMany.
-      await runCommand(order2.id, { action: "START_PREPARATION", reason: "Start prep before cancel" });
-      await runCommand(order2.id, { action: "ASSIGN_RIDER", reason: "Assign before cancel", riderReference: "RIDER-CANCEL" });
-      await runCommand(order2.id, { action: "CANCEL", reason: "Customer cancelled before handover" });
+    // Order 2: pre-handover cancellation resets sequence=1 fulfillment via scoped updateMany.
+    await runCommand(order2.id, { action: "START_PREPARATION", reason: "Start prep before cancel" });
+    await runCommand(order2.id, { action: "ASSIGN_RIDER", reason: "Assign before cancel", riderReference: "RIDER-CANCEL" });
+    await runCommand(order2.id, { action: "CANCEL", reason: "Customer cancelled before handover" });
 
-      const cancelledFulfillment = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: order2.id, sequence: 1 } },
-      });
-      expect(cancelledFulfillment.sequence).toBe(1);
-      expect(cancelledFulfillment.state).toBe("UNASSIGNED");
-      expect(cancelledFulfillment.riderReference).toBeNull();
-    } finally {
-      await ownerQuery("CREATE UNIQUE INDEX IF NOT EXISTS fulfillments_order_id_key ON commerce.fulfillments (order_id)");
-    }
-
-    expect(await hasLegacyOrderIdUniqueIndex()).toBe(true);
+    const cancelledFulfillment = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: order2.id, sequence: 1 } },
+    });
+    expect(cancelledFulfillment.sequence).toBe(1);
+    expect(cancelledFulfillment.state).toBe("UNASSIGNED");
+    expect(cancelledFulfillment.riderReference).toBeNull();
   });
 
   it("fulfillment-composite-compat: isolates sequence=1 mutations from sibling sequence=2 fulfillments when commerce.fulfillments_order_id_key is absent", async () => {
     const { order: orderCancel } = await createPaidOrder();
     const { order: orderDeliver } = await createPaidOrder();
 
-    try {
-      await ownerQuery("DROP INDEX commerce.fulfillments_order_id_key");
-      expect(await hasLegacyOrderIdUniqueIndex()).toBe(false);
+    expect(await hasLegacyOrderIdUniqueIndex()).toBe(false);
 
-      // Cancellation resets only sequence=1 and leaves a sibling sequence=2 untouched.
-      await runCommand(orderCancel.id, { action: "START_PREPARATION", reason: "Start prep before cancel" });
-      await runCommand(orderCancel.id, { action: "ASSIGN_RIDER", reason: "Assign before cancel", riderReference: "RIDER-CANCEL" });
-      await ownerQuery(
-        `INSERT INTO commerce.fulfillments (order_id, sequence, state, rider_reference) VALUES ($1::uuid, 2, 'ASSIGNED', 'RIDER-SIBLING-2')`,
-        [orderCancel.id],
-      );
-      await runCommand(orderCancel.id, { action: "CANCEL", reason: "Customer cancelled before handover" });
+    // Cancellation resets only sequence=1 and leaves a sibling sequence=2 untouched.
+    await runCommand(orderCancel.id, { action: "START_PREPARATION", reason: "Start prep before cancel" });
+    await runCommand(orderCancel.id, { action: "ASSIGN_RIDER", reason: "Assign before cancel", riderReference: "RIDER-CANCEL" });
+    await ownerQuery(
+      `INSERT INTO commerce.fulfillments (order_id, sequence, state, rider_reference) VALUES ($1::uuid, 2, 'ASSIGNED', 'RIDER-SIBLING-2')`,
+      [orderCancel.id],
+    );
+    await runCommand(orderCancel.id, { action: "CANCEL", reason: "Customer cancelled before handover" });
 
-      const cancelledPrimary = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: orderCancel.id, sequence: 1 } },
-      });
-      expect(cancelledPrimary.state).toBe("UNASSIGNED");
-      expect(cancelledPrimary.riderReference).toBeNull();
+    const cancelledPrimary = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: orderCancel.id, sequence: 1 } },
+    });
+    expect(cancelledPrimary.state).toBe("UNASSIGNED");
+    expect(cancelledPrimary.riderReference).toBeNull();
 
-      const cancelledSibling = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: orderCancel.id, sequence: 2 } },
-      });
-      expect(cancelledSibling.state).toBe("ASSIGNED");
-      expect(cancelledSibling.riderReference).toBe("RIDER-SIBLING-2");
+    const cancelledSibling = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: orderCancel.id, sequence: 2 } },
+    });
+    expect(cancelledSibling.state).toBe("ASSIGNED");
+    expect(cancelledSibling.riderReference).toBe("RIDER-SIBLING-2");
 
-      // Primary fulfillment commands target only (orderId, sequence=1) even when sequence=2 already exists.
-      await ownerQuery(
-        `INSERT INTO commerce.fulfillments (order_id, sequence, state, rider_reference) VALUES ($1::uuid, 2, 'ASSIGNED', 'RIDER-VENDOR-2')`,
-        [orderDeliver.id],
-      );
-      await runCommand(orderDeliver.id, { action: "START_PREPARATION", reason: "Start primary prep alongside sequence=2" });
-      await runCommand(orderDeliver.id, { action: "ASSIGN_RIDER", reason: "Assign primary rider", riderReference: "RIDER-PRIMARY-1" });
-      await runCommand(orderDeliver.id, {
-        action: "HAND_OVER",
-        reason: "Hand over primary",
-        riderReference: "RIDER-PRIMARY-1",
-        occurredAt: now().toISOString(),
-      });
-      await runCommand(orderDeliver.id, {
-        action: "CONFIRM_DELIVERY",
-        reason: "Confirm primary delivery",
-        occurredAt: now().toISOString(),
-        confirmationReference: "POD-PRIMARY-1",
-      });
+    // Primary fulfillment commands target only (orderId, sequence=1) even when sequence=2 already exists.
+    await ownerQuery(
+      `INSERT INTO commerce.fulfillments (order_id, sequence, state, rider_reference) VALUES ($1::uuid, 2, 'ASSIGNED', 'RIDER-VENDOR-2')`,
+      [orderDeliver.id],
+    );
+    await runCommand(orderDeliver.id, { action: "START_PREPARATION", reason: "Start primary prep alongside sequence=2" });
+    await runCommand(orderDeliver.id, { action: "ASSIGN_RIDER", reason: "Assign primary rider", riderReference: "RIDER-PRIMARY-1" });
+    await runCommand(orderDeliver.id, {
+      action: "HAND_OVER",
+      reason: "Hand over primary",
+      riderReference: "RIDER-PRIMARY-1",
+      occurredAt: now().toISOString(),
+    });
+    await runCommand(orderDeliver.id, {
+      action: "CONFIRM_DELIVERY",
+      reason: "Confirm primary delivery",
+      occurredAt: now().toISOString(),
+      confirmationReference: "POD-PRIMARY-1",
+    });
 
-      const deliveredPrimary = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: orderDeliver.id, sequence: 1 } },
-      });
-      expect(deliveredPrimary.state).toBe("DELIVERED");
-      expect(deliveredPrimary.riderReference).toBe("RIDER-PRIMARY-1");
-      expect(deliveredPrimary.deliveredConfirmedAt).not.toBeNull();
+    const deliveredPrimary = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: orderDeliver.id, sequence: 1 } },
+    });
+    expect(deliveredPrimary.state).toBe("DELIVERED");
+    expect(deliveredPrimary.riderReference).toBe("RIDER-PRIMARY-1");
+    expect(deliveredPrimary.deliveredConfirmedAt).not.toBeNull();
 
-      const deliveredSibling = await db().fulfillment.findUniqueOrThrow({
-        where: { orderId_sequence: { orderId: orderDeliver.id, sequence: 2 } },
-      });
-      expect(deliveredSibling.state).toBe("ASSIGNED");
-      expect(deliveredSibling.riderReference).toBe("RIDER-VENDOR-2");
-    } finally {
-      await ownerQuery("DELETE FROM commerce.fulfillments WHERE sequence <> 1");
-      await ownerQuery("CREATE UNIQUE INDEX IF NOT EXISTS fulfillments_order_id_key ON commerce.fulfillments (order_id)");
-    }
+    const deliveredSibling = await db().fulfillment.findUniqueOrThrow({
+      where: { orderId_sequence: { orderId: orderDeliver.id, sequence: 2 } },
+    });
+    expect(deliveredSibling.state).toBe("ASSIGNED");
+    expect(deliveredSibling.riderReference).toBe("RIDER-VENDOR-2");
 
-    expect(await hasLegacyOrderIdUniqueIndex()).toBe(true);
+    // The staff view still summarises the primary trip.
+    expect(await getStaffOrder(ops, orderDeliver.id)).toMatchObject({ deliveryState: "DELIVERED", riderReference: "RIDER-PRIMARY-1" });
   });
 });

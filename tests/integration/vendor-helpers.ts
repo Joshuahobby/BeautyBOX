@@ -508,7 +508,7 @@ export async function seedThirdPartyOrder(opts: {
       await tx.fulfillment.create({ data: { orderId: order.id, state: "COLLECTED", riderReference: "RIDER-SYN", assignedAt: at, collectedAt: at } });
     }
     if (state === "DELIVERED") {
-      await tx.fulfillment.update({ where: { orderId: order.id }, data: { state: "DELIVERED", deliveredAt: at, deliveredConfirmedAt: at, version: { increment: 1 } } });
+      await tx.fulfillment.update({ where: { orderId_sequence: { orderId: order.id, sequence: 1 } }, data: { state: "DELIVERED", deliveredAt: at, deliveredConfirmedAt: at, version: { increment: 1 } } });
       await tx.order.update({ where: { id: order.id }, data: { state: "DELIVERED", version: { increment: 1 } } });
       await postDeliveryEarnings(tx, order.id, at);
     }

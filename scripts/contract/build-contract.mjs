@@ -3169,6 +3169,558 @@ contract.paths["/staff/orders/{orderId}/returns"].post.responses["200"] = {
 contract.info.description +=
   " CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf).";
 
+// CC-54 (Phase 2 M3b-1 Task 8, DR-184 to DR-187): the marketplace engine over HTTP. A shop's own
+// orders (accept, ready, the rider's pickup code, cancel), the shopper's choice after a part
+// cancellation, the Finance payout queue, refund amount mismatches, payout destination checks, shop
+// visibility, and Operations' pickup override, split trips, hub hold, complaint payout pause and
+// suspended-slice cancel. Trip commands may name their rider trip (fulfillmentId), and a payout
+// refusal says which rule refused it (Error.payoutCode).
+const m3bInt = (minimum) => ({ type: "integer", minimum, maximum: 9007199254740991 });
+const m3bRwf = m3bInt(0);
+const m3bVersion = m3bInt(1);
+const m3bTime = { type: "string", format: "date-time" };
+const m3bNullable = (schema) => ({ anyOf: [schema, { type: "null" }] });
+const m3bUuid = { type: "string", format: "uuid" };
+const m3bReason = { type: "string", minLength: 1, maxLength: 500, description: "Trimmed; recorded in the audit trail." };
+const m3bObject = (required, properties, description) => ({
+  type: "object",
+  additionalProperties: false,
+  required,
+  properties,
+  ...(description ? { description } : {}),
+});
+const m3bLimit = { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 50 } };
+const m3bCursor = { name: "cursor", in: "query", required: false, schema: m3bUuid };
+const vendorOrderStateEnum = {
+  type: "string",
+  enum: ["PAID_PENDING_ACCEPT", "ACCEPTED", "READY_FOR_PICKUP", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "CANCELLED_BEFORE_PICKUP", "ON_HOLD"],
+  description: "Where the shop's part of the order stands. An unpaid order is never shown to the shop.",
+};
+const stopStateEnum = { type: "string", enum: ["PENDING_PACK", "READY_FOR_PICKUP", "COLLECTED", "CANCELLED"] };
+const orderStateEnum = { type: "string", enum: ["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD", "DISPATCHED", "DELIVERED", "CANCELLED"] };
+const payoutStateEnum = { type: "string", enum: ["DRAFT", "PROCESSING", "PAID", "NEEDS_REVIEW", "FAILED", "CANCELLED"] };
+const payoutCodes = [
+  "PAYOUT_OUTSTANDING", "PAYOUT_ON_HOLD", "PAYOUT_DESTINATION_MISSING", "PAYOUT_COOLDOWN", "PAYOUT_DESTINATION_UNVERIFIED",
+  "PAYOUT_BELOW_MINIMUM", "PAYOUT_OVER_BALANCE", "PAYOUT_NOT_DRAFT", "PAYOUT_SAME_APPROVER", "PAYOUT_SOLO_ADMIN_ONLY",
+  "PAYOUT_SOLO_NOTE_REQUIRED", "PAYOUT_TRANSITION_NOT_ALLOWED", "PAYOUT_REFERENCE_REQUIRED",
+];
+
+schemas.Error.properties.payoutCode = {
+  type: "string",
+  enum: payoutCodes,
+  description:
+    "CC-54: present only when a payout command was refused; every other error is unchanged. It says which rule refused the payout, next to the usual code: PAYOUT_SOLO_ADMIN_ONLY comes with FORBIDDEN (403), PAYOUT_SOLO_NOTE_REQUIRED and PAYOUT_REFERENCE_REQUIRED with VALIDATION_ERROR (422), and the rest with ACTION_NOT_ALLOWED (409).",
+};
+
+// Trip commands may name the rider trip they act on (an order has more than one after a split).
+for (const action of ["ASSIGN_RIDER", "HAND_OVER", "CONFIRM_DELIVERY", "RECORD_FAILED_ATTEMPT"]) {
+  const variant = schemas.OrderCommand.oneOf.find((candidate) => candidate.properties.action.enum.includes(action));
+  if (!variant) throw new Error(`OrderCommand ${action} is missing from the contract`);
+  variant.properties.fulfillmentId = {
+    ...m3bUuid,
+    description:
+      "CC-54: the rider trip this command acts on (from the dispatch brief). Optional: left out, it is the order's first trip, as before. A trip that is not this order's is 404.",
+  };
+}
+
+const vendorOrderSummaryProperties = {
+  vendorOrderId: m3bUuid,
+  reference: { type: "string", description: "The shop's own order reference, such as BB-7K3M-9QXP-R1-2." },
+  state: vendorOrderStateEnum,
+  subtotalRwf: { ...m3bRwf, description: "The shop's own items only." },
+  commissionRwf: m3bNullable(m3bRwf),
+  vendorNetRwf: { ...m3bNullable(m3bRwf), description: "subtotalRwf less the commission: what the shop earns when the order is delivered." },
+  lineCount: m3bInt(1),
+  slaDeadlineAt: { ...m3bNullable(m3bTime), description: "When the shop must have accepted by." },
+  acceptedAt: m3bNullable(m3bTime),
+  readyForPickupAt: m3bNullable(m3bTime),
+  pickedUpAt: m3bNullable(m3bTime),
+  deliveredConfirmedAt: m3bNullable(m3bTime),
+  cancelledAt: m3bNullable(m3bTime),
+  createdAt: m3bTime,
+  orderVersion: { ...m3bVersion, description: "Send it back as expectedOrderVersion with the shop's next command." },
+};
+const vendorOrderSummaryRequired = Object.keys(vendorOrderSummaryProperties);
+const cancelledSliceProperties = {
+  vendorOrderId: m3bUuid,
+  state: { type: "string", description: "The slice's state after the cancel." },
+  deliveryDropRwf: { ...m3bRwf, description: "How much the order's delivery fee fell." },
+  obligationRwf: { ...m3bRwf, description: "The refund owed to the shopper for this slice." },
+  orderCancelled: { type: "boolean", description: "True when this was the order's last slice, so the order was cancelled too." },
+  needsShopperChoice: { type: "boolean", description: "True when the cancel was large enough to ask the shopper whether to deliver the rest." },
+};
+const cancelledSliceRequired = Object.keys(cancelledSliceProperties);
+const vendorOrderZeroLeak =
+  " The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.";
+const vendorOrderNotFound = " Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike.";
+const vendorOrderCommandNotes =
+  " Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422." +
+  vendorOrderNotFound;
+
+Object.assign(schemas, {
+  VendorOrderSummary: m3bObject(vendorOrderSummaryRequired, vendorOrderSummaryProperties),
+  VendorOrderPage: m3bObject(["items", "nextCursor"], {
+    items: { type: "array", items: vendorRef("VendorOrderSummary") },
+    nextCursor: m3bNullable(m3bUuid),
+  }),
+  VendorOrderLine: m3bObject(["title", "sku", "attributes", "quantity", "unitPriceRwf", "lineTotalRwf"], {
+    title: { type: "string" },
+    sku: { type: "string" },
+    attributes: { type: "object", additionalProperties: { type: "string" } },
+    quantity: m3bInt(1),
+    unitPriceRwf: m3bRwf,
+    lineTotalRwf: { ...m3bRwf, description: "Unit price times quantity, less any bundle saving." },
+  }),
+  VendorOrderStop: m3bObject(
+    ["state", "sequence", "pickupCodeAttempts", "pickupCodeLocked"],
+    {
+      state: stopStateEnum,
+      sequence: { ...m3bInt(1), description: "The pickup's place on the rider's trip." },
+      pickupCodeAttempts: { ...m3bInt(0), description: "Wrong codes typed so far." },
+      pickupCodeLocked: { type: "boolean", description: "True after too many wrong codes: only Operations can confirm this pickup now." },
+    },
+    "The rider's pickup at the shop. The pickup code is never returned, in any form: the rider reads it out and the shop types it.",
+  ),
+  VendorOrderDetail: m3bObject([...vendorOrderSummaryRequired, "commissionBps", "cancellationReason", "lines", "stop"], {
+    ...vendorOrderSummaryProperties,
+    commissionBps: m3bNullable({ type: "integer", minimum: 0, maximum: 10000 }),
+    cancellationReason: m3bNullable({ type: "string" }),
+    lines: { type: "array", items: vendorRef("VendorOrderLine"), description: "The shop's own items only." },
+    stop: { ...m3bNullable(vendorRef("VendorOrderStop")), description: "null until a rider trip is planned." },
+  }),
+  VendorOrderActionResult: m3bObject(
+    ["vendorOrderId", "state", "stopState", "orderVersion"],
+    {
+      vendorOrderId: m3bUuid,
+      state: { type: "string", enum: vendorOrderStateEnum.enum },
+      stopState: m3bNullable(stopStateEnum),
+      orderVersion: m3bVersion,
+    },
+    "Where the shop's own part of the order stands after its command.",
+  ),
+  VendorOrderStepInput: m3bObject(["expectedOrderVersion"], { expectedSellerId: vendorExpectedSeller, expectedOrderVersion: m3bVersion }),
+  VendorPickupCodeInput: m3bObject(["code"], {
+    expectedSellerId: vendorExpectedSeller,
+    code: { type: "string", pattern: "^\\d{4}$", description: "The four digits the rider reads out. Never logged or stored as typed." },
+  }),
+  VendorOrderCancelInput: m3bObject(["expectedOrderVersion", "reason"], {
+    expectedSellerId: vendorExpectedSeller,
+    expectedOrderVersion: m3bVersion,
+    reason: m3bReason,
+  }),
+
+  ShopperChoiceInput: m3bObject(["expectedVersion", "choice"], {
+    expectedVersion: m3bVersion,
+    choice: { type: "string", enum: ["DELIVER_REMAINING", "CANCEL_REST"] },
+    reason: { type: "string", maxLength: 500 },
+  }),
+  CancelledSlice: m3bObject(cancelledSliceRequired, cancelledSliceProperties),
+  ShopperChoiceResult: m3bObject(["state", "shopperChoiceState", "orderCancelled", "cancelled"], {
+    state: orderStateEnum,
+    shopperChoiceState: { type: "string", enum: ["PENDING", "DELIVER_REMAINING", "CANCEL_REST", "AUTO_CANCELLED"] },
+    orderCancelled: { type: "boolean" },
+    cancelled: { type: "array", items: vendorRef("CancelledSlice"), description: "The slices CANCEL_REST cancelled; empty for DELIVER_REMAINING." },
+  }),
+
+  StaffPayout: m3bObject(
+    ["id", "sellerId", "state", "adapter", "amountRwf", "destinationVersion", "destinationMasked", "createdByStaffId", "approvedByStaffId", "soloApprovalNote", "approvedAt", "providerReference", "failureNote", "resolvedAt", "version", "createdAt"],
+    {
+      id: m3bUuid,
+      sellerId: m3bUuid,
+      sellerName: { type: "string", description: "The shop's name. Only in the list." },
+      state: payoutStateEnum,
+      adapter: { type: "string", enum: ["MANUAL_FINANCE", "PAWAPAY_PAYOUT"] },
+      amountRwf: m3bInt(1),
+      destinationVersion: m3bInt(0),
+      destinationMasked: { type: "string", description: "The destination as it was masked when the payout was reserved. The full destination is never returned." },
+      createdByStaffId: m3bUuid,
+      approvedByStaffId: m3bNullable(m3bUuid),
+      soloApprovalNote: m3bNullable({ type: "string" }),
+      approvedAt: m3bNullable(m3bTime),
+      providerReference: m3bNullable({ type: "string" }),
+      failureNote: m3bNullable({ type: "string" }),
+      resolvedAt: m3bNullable(m3bTime),
+      version: m3bVersion,
+      createdAt: m3bTime,
+    },
+  ),
+  StaffPayoutPage: m3bObject(["items", "nextCursor"], {
+    items: { type: "array", items: vendorRef("StaffPayout") },
+    nextCursor: m3bNullable(m3bUuid),
+  }),
+  PayoutReserveInput: m3bObject(["sellerId"], {
+    sellerId: m3bUuid,
+    amountRwf: { ...m3bInt(1), description: "Left out, the shop's whole matured balance is reserved." },
+  }),
+  PayoutApproveInput: m3bObject(["expectedVersion"], {
+    expectedVersion: m3bVersion,
+    soloApprovalNote: { ...staffVendorReason, description: "Only for an administrator approving their own payout when nobody else can (PAYOUT_SOLO_NOTE_REQUIRED without it). " + staffVendorReason.description },
+  }),
+  PayoutResolveInput: m3bObject(["expectedVersion", "outcome", "note"], {
+    expectedVersion: m3bVersion,
+    outcome: {
+      type: "string",
+      enum: ["PAID", "FAILED", "NEEDS_REVIEW", "CANCELLED"],
+      description: "PAID and FAILED from PROCESSING or NEEDS_REVIEW; NEEDS_REVIEW from PROCESSING; CANCELLED from DRAFT. FAILED and CANCELLED put the money back on the shop's balance, once.",
+    },
+    providerReference: { type: "string", maxLength: 120, description: "The transfer reference. Required for PAID (PAYOUT_REFERENCE_REQUIRED without it)." },
+    note: { ...staffVendorReason, description: "What happened. " + staffVendorReason.description },
+  }),
+  RefundMismatchInput: m3bObject(["expectedVersion", "resolution", "reference", "reason"], {
+    expectedVersion: m3bVersion,
+    resolution: {
+      type: "string",
+      enum: ["ACCEPT_PROVIDER_AMOUNT", "RECORD_EXTRA_SHORTFALL", "MARK_UNDER_REVIEW_COMPLETE"],
+      description:
+        "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as paid by BeautyBOX directly. MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount.",
+    },
+    resolvedAmountRwf: { ...m3bRwf, description: "The amount Finance confirmed was paid. Needed when the provider reported none; when it reported one, a different amount is 422." },
+    reference: { type: "string", minLength: 1, maxLength: 120, description: "Where Finance checked it, such as a statement line. A phone number is 422." },
+    reason: staffVendorReason,
+  }),
+  PayoutDestinationVerifyInput: m3bObject(["expectedVersion", "expectedDestinationVersion", "reason"], {
+    expectedVersion: { ...m3bVersion, description: "The shop's version." },
+    expectedDestinationVersion: { ...m3bInt(0), description: "The destination version Finance checked; 409 VERSION_CONFLICT if the shop changed it since." },
+    reason: staffVendorReason,
+  }),
+  PayoutDestinationVerified: m3bObject(["verifiedAt", "destinationVersion"], { verifiedAt: m3bTime, destinationVersion: m3bInt(0) }),
+  SellerVisibilityInput: m3bObject(["expectedVersion", "visible", "reason"], { expectedVersion: m3bVersion, visible: { type: "boolean" }, reason: staffVendorReason }),
+  SellerVisibility: m3bObject(["sellerId", "version", "visibleToShoppers"], { sellerId: m3bUuid, version: m3bVersion, visibleToShoppers: { type: "boolean" } }),
+
+  StopOverrideInput: m3bObject(["vendorOrderId", "expectedOrderVersion", "reason"], { vendorOrderId: m3bUuid, expectedOrderVersion: m3bVersion, reason: m3bReason }),
+  VendorOrderStepResult: m3bObject(["orderId", "orderVersion", "vendorOrderId", "state", "stopId", "stopState"], {
+    orderId: m3bUuid,
+    orderVersion: m3bVersion,
+    vendorOrderId: m3bUuid,
+    state: { type: "string", description: "The slice's state after the step." },
+    stopId: m3bNullable(m3bUuid),
+    stopState: m3bNullable(stopStateEnum),
+  }),
+  SplitTripInput: m3bObject(["expectedOrderVersion", "vendorOrderIds", "reason"], {
+    expectedOrderVersion: m3bVersion,
+    vendorOrderIds: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, items: m3bUuid, description: "The slices whose pickups move to the new trip." },
+    reason: m3bReason,
+  }),
+  SplitTripResult: m3bObject(["orderId", "orderVersion", "fulfillmentId", "sequence", "stopIds"], {
+    orderId: m3bUuid,
+    orderVersion: m3bVersion,
+    fulfillmentId: { ...m3bUuid, description: "The new rider trip." },
+    sequence: m3bInt(1),
+    stopIds: { type: "array", items: m3bUuid },
+  }),
+  HeldAtHubInput: m3bObject(["fulfillmentId", "held", "reason"], { fulfillmentId: m3bUuid, held: { type: "boolean" }, reason: m3bReason }),
+  HeldAtHubResult: m3bObject(["orderId", "orderVersion", "fulfillmentId", "heldAtHub"], {
+    orderId: m3bUuid,
+    orderVersion: m3bVersion,
+    fulfillmentId: m3bUuid,
+    heldAtHub: { type: "boolean" },
+  }),
+  ComplaintHoldInput: m3bObject(["paused", "reason"], { paused: { type: "boolean" }, reason: m3bReason }),
+  ComplaintHoldResult: m3bObject(["orderId", "orderVersion", "complaintPayoutHoldActive", "sellers"], {
+    orderId: m3bUuid,
+    orderVersion: m3bVersion,
+    complaintPayoutHoldActive: { type: "boolean" },
+    sellers: {
+      type: "array",
+      items: m3bObject(["sellerId", "payoutHoldActive"], { sellerId: m3bUuid, payoutHoldActive: { type: "boolean" } }),
+      description: "Every shop on the order and whether its payouts are on hold now (a shop may be held for another reason too).",
+    },
+  }),
+  CancelSuspendedSliceInput: m3bObject(["vendorOrderId", "expectedVersion", "reason"], { vendorOrderId: m3bUuid, expectedVersion: m3bVersion, reason: m3bReason }),
+  SuspendedSliceResult: m3bObject([...cancelledSliceRequired, "orderState", "remainingVendorOrderIds"], {
+    ...cancelledSliceProperties,
+    orderState: orderStateEnum,
+    remainingVendorOrderIds: { type: "array", items: m3bUuid, description: "The slices that still go to the shopper." },
+  }),
+  DispatchBriefStop: m3bObject(
+    ["stopId", "sequence", "state", "vendorOrderId", "vendorOrderReference", "sellerId", "sellerType", "shopName", "pickup", "pickupCode", "pickupCodeLocked"],
+    {
+      stopId: m3bUuid,
+      sequence: m3bInt(1),
+      state: stopStateEnum,
+      vendorOrderId: m3bUuid,
+      vendorOrderReference: { type: "string" },
+      sellerId: m3bUuid,
+      sellerType: { type: "string", enum: ["FIRST_PARTY", "THIRD_PARTY"] },
+      shopName: { type: "string" },
+      pickup: m3bNullable(
+        m3bObject(["label", "addressText", "lat", "lng", "mapUrl"], {
+          label: { type: "string" },
+          addressText: { type: "string" },
+          lat: { type: "number" },
+          lng: { type: "number" },
+          mapUrl: { type: "string" },
+        }),
+      ),
+      pickupCode: {
+        ...m3bNullable(m3bObject(["spaced", "ariaLabel"], { spaced: { type: "string" }, ariaLabel: { type: "string" } })),
+        description: "The code the rider reads out at the shop. Only for a pickup not collected yet and not locked; always null while the shopper's choice is open.",
+      },
+      pickupCodeLocked: { type: "boolean" },
+    },
+  ),
+  DispatchBrief: m3bObject(["orderId", "orderReference", "recipient", "trips", "text"], {
+    orderId: m3bUuid,
+    orderReference: { type: "string" },
+    recipient: {
+      ...m3bNullable(
+        m3bObject(["name", "phone", "landmark", "instructions", "mapUrl"], {
+          name: { type: "string" },
+          phone: { type: "string" },
+          landmark: m3bNullable({ type: "string" }),
+          instructions: m3bNullable({ type: "string" }),
+          mapUrl: { type: "string" },
+        }),
+      ),
+      description: "null for a role that may not read contact details (orders.readContact).",
+    },
+    trips: {
+      type: "array",
+      items: m3bObject(["fulfillmentId", "sequence", "state", "riderReference", "heldAtHub", "splitReason", "stops"], {
+        fulfillmentId: m3bUuid,
+        sequence: m3bInt(1),
+        state: { type: "string", enum: ["UNASSIGNED", "ASSIGNED", "COLLECTED", "DELIVERED", "FAILED_ATTEMPT", "RETURNED"] },
+        riderReference: m3bNullable({ type: "string" }),
+        heldAtHub: { type: "boolean" },
+        splitReason: m3bNullable({ type: "string" }),
+        stops: { type: "array", items: vendorRef("DispatchBriefStop") },
+      }),
+    },
+    text: { type: "string", description: "The brief as plain text, ready to send to the rider. It holds pickup codes: never log or store it." },
+  }),
+});
+
+const vendorOrderIdParam = vendorId("vendorOrderId");
+const vendorOrderCommand = (operationId, summary, description, body) => ({
+  post: vendorOperation({
+    operationId,
+    summary,
+    description: description + vendorOrderCommandNotes + vendorOrderZeroLeak,
+    parameters: [vendorOrderIdParam, ...vendorIdempotency],
+    body: vendorRef(body),
+    response: vendorRef("VendorOrderActionResult"),
+  }),
+});
+Object.assign(contract.paths, {
+  "/vendor/orders": {
+    get: vendorOperation({
+      operationId: "listVendorOrders",
+      summary: "CC-54: the signed-in shop's own orders, newest first",
+      description:
+        "Each item is the shop's own part of a shopper's order. 20 at a time unless limit says otherwise; cursor is the vendorOrderId of the last item of the previous page, and an unknown cursor or another shop's id is 404. An unknown filter is 422." +
+        vendorOrderZeroLeak,
+      parameters: [vendorExpectedSellerQuery, { name: "state", in: "query", required: false, schema: { type: "string", enum: vendorOrderStateEnum.enum } }, m3bCursor, m3bLimit],
+      response: vendorRef("VendorOrderPage"),
+    }),
+  },
+  "/vendor/orders/{vendorOrderId}": {
+    get: vendorOperation({
+      operationId: "getVendorOrder",
+      summary: "CC-54: one of the shop's own orders, with its items and its pickup",
+      description: "The shop's own items, what it earns, and where the rider's pickup stands." + vendorOrderNotFound + vendorOrderZeroLeak,
+      parameters: [vendorOrderIdParam, vendorExpectedSellerQuery],
+      response: vendorRef("VendorOrderDetail"),
+    }),
+  },
+  "/vendor/orders/{vendorOrderId}/accept": vendorOrderCommand(
+    "acceptVendorOrder",
+    "CC-54: the shop accepts its paid order",
+    "PAID_PENDING_ACCEPT becomes ACCEPTED.",
+    "VendorOrderStepInput",
+  ),
+  "/vendor/orders/{vendorOrderId}/ready": vendorOrderCommand(
+    "markVendorOrderReady",
+    "CC-54: the shop says its order is packed and waiting for the rider",
+    "ACCEPTED becomes READY_FOR_PICKUP, and so does the pickup.",
+    "VendorOrderStepInput",
+  ),
+  "/vendor/orders/{vendorOrderId}/pickup-code": vendorOrderCommand(
+    "confirmVendorOrderPickup",
+    "CC-54: the shop types the rider's pickup code and hands the goods over",
+    "The rider reads out four digits; the right code marks the pickup COLLECTED. A wrong code is 422 with fieldErrors on code and counts as an attempt; after too many the pickup is locked (409 ACTION_NOT_ALLOWED) and only Operations can confirm it. Refused while the shopper is choosing whether to take the rest of a part-cancelled order.",
+    "VendorPickupCodeInput",
+  ),
+  "/vendor/orders/{vendorOrderId}/cancel": vendorOrderCommand(
+    "cancelVendorOrder",
+    "CC-54: the shop cancels its own order before the rider collects it",
+    "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned. On an order split over several rider trips, a shop whose own items have not been collected can still cancel after another trip has left. The shop and its member are checked again while the cancel runs: a shop suspended or paused, or a member switched off or in a two-step verification reset, meanwhile is 403 and nothing is changed.",
+    "VendorOrderCancelInput",
+  ),
+  "/orders/{orderId}/choice": {
+    post: vendorOperation({
+      operationId: "respondToShopperChoice",
+      summary: "CC-54: deliver the rest of a part-cancelled order, or cancel it all",
+      description:
+        "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). Whoever may open the order privately may answer: the guest session that placed it, or an order session from a private tracking link (no guest session is needed then). Staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. With neither a guest session nor an order session it is 401. Another shopper's order, and an order whose access was cut off by a support reissue of its link, is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
+      security: [{ GuestSession: [] }, { OrderSession: [] }, { StaffSession: [] }],
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("ShopperChoiceInput"),
+      response: vendorRef("ShopperChoiceResult"),
+    }),
+  },
+});
+
+const payoutNotes =
+  " Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same payout. A refusal by a payout rule carries payoutCode. An unknown field is 422 and an unknown or malformed id is 404.";
+const opsNotes =
+  " Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.";
+Object.assign(contract.paths, {
+  "/staff/payouts": {
+    get: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "listStaffPayouts",
+      summary: "CC-54: the Finance payout queue, newest first",
+      description:
+        "Needs payouts.read (ADMIN and FINANCE; 403 for other roles). 25 at a time unless limit says otherwise; cursor is the id of the last payout of the previous page (404 when unknown). Filter by state or by shop. The payout destination is shown only as masked.",
+      parameters: [
+        { name: "state", in: "query", required: false, schema: payoutStateEnum },
+        { name: "sellerId", in: "query", required: false, schema: m3bUuid },
+        m3bCursor,
+        m3bLimit,
+      ],
+      response: vendorRef("StaffPayoutPage"),
+    }),
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "reserveStaffPayout",
+      summary: "CC-54: reserve a payout of a shop's matured balance",
+      description:
+        "Writes a DRAFT payout and its debit together. Refusals, in order: PAYOUT_OUTSTANDING, PAYOUT_ON_HOLD, PAYOUT_DESTINATION_MISSING, PAYOUT_COOLDOWN (destination changed less than 24 hours ago), PAYOUT_DESTINATION_UNVERIFIED, PAYOUT_BELOW_MINIMUM, PAYOUT_OVER_BALANCE." +
+        payoutNotes,
+      parameters: [...vendorIdempotency],
+      body: vendorRef("PayoutReserveInput"),
+      status: "201",
+      responseDescription: "Payout reserved.",
+      response: vendorRef("StaffPayout"),
+    }),
+  },
+  "/staff/payouts/{payoutId}/approve": {
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "approveStaffPayout",
+      summary: "CC-54: approve a draft payout (dual control)",
+      description:
+        "DRAFT becomes PROCESSING. The approver must differ from the person who reserved it (PAYOUT_SAME_APPROVER) while two or more people can handle payouts; with fewer, only an administrator may approve their own (PAYOUT_SOLO_ADMIN_ONLY), with a note (PAYOUT_SOLO_NOTE_REQUIRED). Also refused with PAYOUT_NOT_DRAFT, PAYOUT_ON_HOLD and PAYOUT_DESTINATION_UNVERIFIED. An out-of-date expectedVersion is 409 VERSION_CONFLICT." +
+        payoutNotes,
+      parameters: [vendorId("payoutId"), ...vendorIdempotency],
+      body: vendorRef("PayoutApproveInput"),
+      response: vendorRef("StaffPayout"),
+    }),
+  },
+  "/staff/payouts/{payoutId}/resolve": {
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "resolveStaffPayout",
+      summary: "CC-54: record what happened to a payout",
+      description:
+        "PAID needs the transfer reference (PAYOUT_REFERENCE_REQUIRED). An outcome the payout's state does not allow is PAYOUT_TRANSITION_NOT_ALLOWED. A payout already in the requested final outcome is returned as it is. An out-of-date expectedVersion is 409 VERSION_CONFLICT." +
+        payoutNotes,
+      parameters: [vendorId("payoutId"), ...vendorIdempotency],
+      body: vendorRef("PayoutResolveInput"),
+      response: vendorRef("StaffPayout"),
+    }),
+  },
+  "/staff/refunds/{refundId}/mismatch": {
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "resolveRefundMismatch",
+      summary: "CC-54: Finance settles a refund whose paid amount differs from the amount approved",
+      description:
+        "Only for a SUCCEEDED refund with verificationFlag MISMATCH (409 ACTION_NOT_ALLOWED otherwise). Needs refunds.approve (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same refund. Audited; never moves money. An unknown field is 422 and an unknown or malformed id is 404.",
+      parameters: [vendorId("refundId"), ...vendorIdempotency],
+      body: vendorRef("RefundMismatchInput"),
+      response: vendorRef("Refund"),
+    }),
+  },
+  "/staff/vendors/{sellerId}/payout-destination/verify": {
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "verifyStaffVendorPayoutDestination",
+      summary: "CC-54: Finance confirms a shop's current payout destination",
+      description:
+        "A payout can be reserved only after Finance verified the destination the shop has now. The destination is never sent or returned. Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key. A shop that is switched off or has no destination is 409 ACTION_NOT_ALLOWED; an out-of-date version is 409 VERSION_CONFLICT. An unknown field is 422 and an unknown or malformed id is 404.",
+      parameters: [vendorId("sellerId"), ...vendorIdempotency],
+      body: vendorRef("PayoutDestinationVerifyInput"),
+      response: vendorRef("PayoutDestinationVerified"),
+    }),
+  },
+  "/staff/vendors/{sellerId}/visibility": {
+    post: staffVendorOperation(["ADMIN"], {
+      operationId: "setStaffVendorVisibility",
+      summary: "CC-54: show an approved shop to shoppers, or hide it",
+      description:
+        "Needs vendors.configureCommercial (ADMIN only; 403 for other roles). Only an APPROVED shop can be shown (409 ACTION_NOT_ALLOWED otherwise). Requires an Idempotency-Key. An out-of-date expectedVersion is 409 VERSION_CONFLICT. An unknown field is 422 and an unknown or malformed id is 404.",
+      parameters: [vendorId("sellerId"), ...vendorIdempotency],
+      body: vendorRef("SellerVisibilityInput"),
+      response: vendorRef("SellerVisibility"),
+    }),
+  },
+  "/staff/orders/{orderId}/stops/override": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "overrideOrderStopPickup",
+      summary: "CC-54: Operations confirms a shop's pickup without the shop's code",
+      description: "For a pickup whose code is locked or cannot be typed. The reason is audited. Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles)." + opsNotes,
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("StopOverrideInput"),
+      response: vendorRef("VendorOrderStepResult"),
+    }),
+  },
+  "/staff/orders/{orderId}/dispatch-brief": {
+    get: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "getOrderDispatchBrief",
+      summary: "CC-54: the rider trips of an order, their pickups and the brief to send the rider",
+      description:
+        "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles), because it holds live pickup codes. Never cached. The recipient is null for a role without orders.readContact. A cancelled order is 409 ACTION_NOT_ALLOWED and an unknown or malformed id is 404.",
+      parameters: [vendorId("orderId")],
+      response: vendorRef("DispatchBrief"),
+    }),
+  },
+  "/staff/orders/{orderId}/split": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "splitOrderTrip",
+      summary: "CC-54: move some shops' pickups to a new rider trip",
+      description:
+        "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles). The new trip is then assigned, handed over and delivered on its own, by naming its fulfillmentId in the order commands." +
+        opsNotes,
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("SplitTripInput"),
+      status: "201",
+      responseDescription: "Trip created.",
+      response: vendorRef("SplitTripResult"),
+    }),
+  },
+  "/staff/orders/{orderId}/held-at-hub": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "setOrderTripHeldAtHub",
+      summary: "CC-54: mark a rider trip as held at the hub, or release it",
+      description: "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles)." + opsNotes,
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("HeldAtHubInput"),
+      response: vendorRef("HeldAtHubResult"),
+    }),
+  },
+  "/staff/orders/{orderId}/complaint-hold": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS", "FINANCE"], {
+      operationId: "setOrderComplaintHold",
+      summary: "CC-54: pause the payouts of an order's shops while a complaint is open, or release the pause",
+      description:
+        "Needs fulfillment.write or refunds.approve (ADMIN, OPERATIONS and FINANCE; 403 for SUPPORT). A shop stays on hold while any other reason holds it." + opsNotes,
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("ComplaintHoldInput"),
+      response: vendorRef("ComplaintHoldResult"),
+    }),
+  },
+  "/staff/orders/{orderId}/cancel-suspended-slice": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "cancelSuspendedOrderSlice",
+      summary: "CC-54: cancel a suspended shop's part of an order so the rest can be delivered",
+      description:
+        "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. On a split order whose other trips are all delivered, orderState is DELIVERED. The reason is stored where the shop can read it, so a phone, ID, tax or account number in it is 422. An out-of-date expectedVersion is 409 VERSION_CONFLICT." +
+        opsNotes,
+      parameters: [vendorId("orderId"), ...vendorIdempotency],
+      body: vendorRef("CancelSuspendedSliceInput"),
+      response: vendorRef("SuspendedSliceResult"),
+    }),
+  },
+});
+contract.info.version = "1.2.18";
+contract.info.description +=
+  "\n\nv1.2.18: CC-54 adds the marketplace engine routes: a shop's own orders (GET /vendor/orders, GET /vendor/orders/{vendorOrderId}, and POST accept, ready, pickup-code and cancel), the shopper's choice after a part cancellation (POST /orders/{orderId}/choice), the Finance payout queue (GET and POST /staff/payouts, POST approve and resolve), POST /staff/refunds/{refundId}/mismatch, POST /staff/vendors/{sellerId}/payout-destination/verify and /visibility, and for Operations POST /staff/orders/{orderId}/stops/override, /split, /held-at-hub, /complaint-hold and /cancel-suspended-slice with GET /staff/orders/{orderId}/dispatch-brief. OrderCommand trip commands take an optional fulfillmentId, and Error may carry payoutCode.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

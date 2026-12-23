@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeautyBOX Phase 1 application API",
-    "version": "1.2.17",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval. CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf)."
+    "version": "1.2.18",
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval. CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf).\n\nv1.2.18: CC-54 adds the marketplace engine routes: a shop's own orders (GET /vendor/orders, GET /vendor/orders/{vendorOrderId}, and POST accept, ready, pickup-code and cancel), the shopper's choice after a part cancellation (POST /orders/{orderId}/choice), the Finance payout queue (GET and POST /staff/payouts, POST approve and resolve), POST /staff/refunds/{refundId}/mismatch, POST /staff/vendors/{sellerId}/payout-destination/verify and /visibility, and for Operations POST /staff/orders/{orderId}/stops/override, /split, /held-at-hub, /complaint-hold and /cancel-suspended-slice with GET /staff/orders/{orderId}/dispatch-brief. OrderCommand trip commands take an optional fulfillmentId, and Error may carry payoutCode."
   },
   "servers": [
     {
@@ -8731,6 +8731,1244 @@
           "OPERATIONS"
         ]
       }
+    },
+    "/vendor/orders": {
+      "get": {
+        "operationId": "listVendorOrders",
+        "summary": "CC-54: the signed-in shop's own orders, newest first",
+        "description": "Each item is the shop's own part of a shopper's order. 20 at a time unless limit says otherwise; cursor is the vendorOrderId of the last item of the previous page, and an unknown cursor or another shop's id is 404. An unknown filter is 422. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PAID_PENDING_ACCEPT",
+                "ACCEPTED",
+                "READY_FOR_PICKUP",
+                "PICKED_UP",
+                "IN_TRANSIT",
+                "DELIVERED",
+                "CANCELLED_BEFORE_PICKUP",
+                "ON_HOLD"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/orders/{vendorOrderId}": {
+      "get": {
+        "operationId": "getVendorOrder",
+        "summary": "CC-54: one of the shop's own orders, with its items and its pickup",
+        "description": "The shop's own items, what it earns, and where the rider's pickup stands. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vendorOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/orders/{vendorOrderId}/accept": {
+      "post": {
+        "operationId": "acceptVendorOrder",
+        "summary": "CC-54: the shop accepts its paid order",
+        "description": "PAID_PENDING_ACCEPT becomes ACCEPTED. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vendorOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorOrderStepInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/orders/{vendorOrderId}/ready": {
+      "post": {
+        "operationId": "markVendorOrderReady",
+        "summary": "CC-54: the shop says its order is packed and waiting for the rider",
+        "description": "ACCEPTED becomes READY_FOR_PICKUP, and so does the pickup. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vendorOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorOrderStepInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/orders/{vendorOrderId}/pickup-code": {
+      "post": {
+        "operationId": "confirmVendorOrderPickup",
+        "summary": "CC-54: the shop types the rider's pickup code and hands the goods over",
+        "description": "The rider reads out four digits; the right code marks the pickup COLLECTED. A wrong code is 422 with fieldErrors on code and counts as an attempt; after too many the pickup is locked (409 ACTION_NOT_ALLOWED) and only Operations can confirm it. Refused while the shopper is choosing whether to take the rest of a part-cancelled order. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vendorOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorPickupCodeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/orders/{vendorOrderId}/cancel": {
+      "post": {
+        "operationId": "cancelVendorOrder",
+        "summary": "CC-54: the shop cancels its own order before the rider collects it",
+        "description": "The shop's items go back on sale and the shopper is owed their refund. What the cancel means for the rest of the shopper's order is not returned. On an order split over several rider trips, a shop whose own items have not been collected can still cancel after another trip has left. The shop and its member are checked again while the cancel runs: a shop suspended or paused, or a member switched off or in a two-step verification reset, meanwhile is 403 and nothing is changed. Requires an Idempotency-Key; a replay returns the order as it stands. Needs an approved shop and an active member (403 FORBIDDEN otherwise); an expectedOrderVersion that is out of date is 409 VERSION_CONFLICT, and a step the order is not ready for is 409 ACTION_NOT_ALLOWED. An unknown field is 422. Another shop's order, an order that is not paid yet and an unknown or malformed id are all 404, exactly alike. The shop comes from the session. The answer holds the shop's own part of the order only: never the shopper's order total, products total or delivery fee, another shop's items, the recipient's name, phone, e-mail, landmark, instructions or map point, or a pickup code.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "vendorOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VendorOrderCancelInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{orderId}/choice": {
+      "post": {
+        "operationId": "respondToShopperChoice",
+        "summary": "CC-54: deliver the rest of a part-cancelled order, or cancel it all",
+        "description": "Open only while the order's shopperChoiceState is PENDING (409 ACTION_NOT_ALLOWED otherwise). Whoever may open the order privately may answer: the guest session that placed it, or an order session from a private tracking link (no guest session is needed then). Staff with orders.cancel (ADMIN, OPERATIONS) may answer for the shopper; a signed-in staff member without it is 403. With neither a guest session nor an order session it is 401. Another shopper's order, and an order whose access was cut off by a support reissue of its link, is 404, exactly like a missing one. DELIVER_REMAINING lets the remaining items go to the rider; CANCEL_REST cancels every remaining slice and the order, and the whole payment is owed back. Requires an Idempotency-Key; a replay returns the first answer. An unknown field is 422.",
+        "security": [
+          {
+            "GuestSession": []
+          },
+          {
+            "OrderSession": []
+          },
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShopperChoiceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShopperChoiceResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/staff/payouts": {
+      "get": {
+        "operationId": "listStaffPayouts",
+        "summary": "CC-54: the Finance payout queue, newest first",
+        "description": "Needs payouts.read (ADMIN and FINANCE; 403 for other roles). 25 at a time unless limit says otherwise; cursor is the id of the last payout of the previous page (404 when unknown). Filter by state or by shop. The payout destination is shown only as masked.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DRAFT",
+                "PROCESSING",
+                "PAID",
+                "NEEDS_REVIEW",
+                "FAILED",
+                "CANCELLED"
+              ]
+            }
+          },
+          {
+            "name": "sellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPayoutPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      },
+      "post": {
+        "operationId": "reserveStaffPayout",
+        "summary": "CC-54: reserve a payout of a shop's matured balance",
+        "description": "Writes a DRAFT payout and its debit together. Refusals, in order: PAYOUT_OUTSTANDING, PAYOUT_ON_HOLD, PAYOUT_DESTINATION_MISSING, PAYOUT_COOLDOWN (destination changed less than 24 hours ago), PAYOUT_DESTINATION_UNVERIFIED, PAYOUT_BELOW_MINIMUM, PAYOUT_OVER_BALANCE. Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same payout. A refusal by a payout rule carries payoutCode. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoutReserveInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Payout reserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPayout"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/payouts/{payoutId}/approve": {
+      "post": {
+        "operationId": "approveStaffPayout",
+        "summary": "CC-54: approve a draft payout (dual control)",
+        "description": "DRAFT becomes PROCESSING. The approver must differ from the person who reserved it (PAYOUT_SAME_APPROVER) while two or more people can handle payouts; with fewer, only an administrator may approve their own (PAYOUT_SOLO_ADMIN_ONLY), with a note (PAYOUT_SOLO_NOTE_REQUIRED). Also refused with PAYOUT_NOT_DRAFT, PAYOUT_ON_HOLD and PAYOUT_DESTINATION_UNVERIFIED. An out-of-date expectedVersion is 409 VERSION_CONFLICT. Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same payout. A refusal by a payout rule carries payoutCode. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "payoutId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoutApproveInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPayout"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/payouts/{payoutId}/resolve": {
+      "post": {
+        "operationId": "resolveStaffPayout",
+        "summary": "CC-54: record what happened to a payout",
+        "description": "PAID needs the transfer reference (PAYOUT_REFERENCE_REQUIRED). An outcome the payout's state does not allow is PAYOUT_TRANSITION_NOT_ALLOWED. A payout already in the requested final outcome is returned as it is. An out-of-date expectedVersion is 409 VERSION_CONFLICT. Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same payout. A refusal by a payout rule carries payoutCode. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "payoutId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoutResolveInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPayout"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/refunds/{refundId}/mismatch": {
+      "post": {
+        "operationId": "resolveRefundMismatch",
+        "summary": "CC-54: Finance settles a refund whose paid amount differs from the amount approved",
+        "description": "Only for a SUCCEEDED refund with verificationFlag MISMATCH (409 ACTION_NOT_ALLOWED otherwise). Needs refunds.approve (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key; a replay returns the same refund. Audited; never moves money. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "refundId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundMismatchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refund"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/vendors/{sellerId}/payout-destination/verify": {
+      "post": {
+        "operationId": "verifyStaffVendorPayoutDestination",
+        "summary": "CC-54: Finance confirms a shop's current payout destination",
+        "description": "A payout can be reserved only after Finance verified the destination the shop has now. The destination is never sent or returned. Needs payouts.execute (ADMIN and FINANCE; 403 for other roles). Requires an Idempotency-Key. A shop that is switched off or has no destination is 409 ACTION_NOT_ALLOWED; an out-of-date version is 409 VERSION_CONFLICT. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sellerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoutDestinationVerifyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutDestinationVerified"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/vendors/{sellerId}/visibility": {
+      "post": {
+        "operationId": "setStaffVendorVisibility",
+        "summary": "CC-54: show an approved shop to shoppers, or hide it",
+        "description": "Needs vendors.configureCommercial (ADMIN only; 403 for other roles). Only an APPROVED shop can be shown (409 ACTION_NOT_ALLOWED otherwise). Requires an Idempotency-Key. An out-of-date expectedVersion is 409 VERSION_CONFLICT. An unknown field is 422 and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sellerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SellerVisibilityInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SellerVisibility"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/stops/override": {
+      "post": {
+        "operationId": "overrideOrderStopPickup",
+        "summary": "CC-54: Operations confirms a shop's pickup without the shop's code",
+        "description": "For a pickup whose code is locked or cannot be typed. The reason is audited. Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles). Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopOverrideInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorOrderStepResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/dispatch-brief": {
+      "get": {
+        "operationId": "getOrderDispatchBrief",
+        "summary": "CC-54: the rider trips of an order, their pickups and the brief to send the rider",
+        "description": "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles), because it holds live pickup codes. Never cached. The recipient is null for a role without orders.readContact. A cancelled order is 409 ACTION_NOT_ALLOWED and an unknown or malformed id is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchBrief"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/split": {
+      "post": {
+        "operationId": "splitOrderTrip",
+        "summary": "CC-54: move some shops' pickups to a new rider trip",
+        "description": "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles). The new trip is then assigned, handed over and delivered on its own, by naming its fulfillmentId in the order commands. Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitTripInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Trip created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitTripResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/held-at-hub": {
+      "post": {
+        "operationId": "setOrderTripHeldAtHub",
+        "summary": "CC-54: mark a rider trip as held at the hub, or release it",
+        "description": "Needs fulfillment.write (ADMIN and OPERATIONS; 403 for other roles). Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldAtHubInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeldAtHubResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/complaint-hold": {
+      "post": {
+        "operationId": "setOrderComplaintHold",
+        "summary": "CC-54: pause the payouts of an order's shops while a complaint is open, or release the pause",
+        "description": "Needs fulfillment.write or refunds.approve (ADMIN, OPERATIONS and FINANCE; 403 for SUPPORT). A shop stays on hold while any other reason holds it. Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplaintHoldInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintHoldResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS",
+          "FINANCE"
+        ]
+      }
+    },
+    "/staff/orders/{orderId}/cancel-suspended-slice": {
+      "post": {
+        "operationId": "cancelSuspendedOrderSlice",
+        "summary": "CC-54: cancel a suspended shop's part of an order so the rest can be delivered",
+        "description": "Needs orders.cancel (ADMIN and OPERATIONS; 403 for other roles). The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise). The rest of the order goes on, unless the cancel is large enough to open the shopper's choice. On a split order whose other trips are all delivered, orderState is DELIVERED. The reason is stored where the shop can read it, so a phone, ID, tax or account number in it is 422. An out-of-date expectedVersion is 409 VERSION_CONFLICT. Requires an Idempotency-Key; a replay returns the first result. An unknown field is 422, and an unknown or malformed id, or a slice or trip that is not this order's, is 404.",
+        "security": [
+          {
+            "StaffSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelSuspendedSliceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuspendedSliceResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-roles": [
+          "ADMIN",
+          "OPERATIONS"
+        ]
+      }
     }
   },
   "components": {
@@ -8799,6 +10037,25 @@
               "USE_GOOGLE"
             ],
             "description": "CC-51 seller refusal. On 401, retry a rejected or expired proof in the dialog or sign in for an ended session. On 403, only MFA_REQUIRED permits two-step setup."
+          },
+          "payoutCode": {
+            "type": "string",
+            "enum": [
+              "PAYOUT_OUTSTANDING",
+              "PAYOUT_ON_HOLD",
+              "PAYOUT_DESTINATION_MISSING",
+              "PAYOUT_COOLDOWN",
+              "PAYOUT_DESTINATION_UNVERIFIED",
+              "PAYOUT_BELOW_MINIMUM",
+              "PAYOUT_OVER_BALANCE",
+              "PAYOUT_NOT_DRAFT",
+              "PAYOUT_SAME_APPROVER",
+              "PAYOUT_SOLO_ADMIN_ONLY",
+              "PAYOUT_SOLO_NOTE_REQUIRED",
+              "PAYOUT_TRANSITION_NOT_ALLOWED",
+              "PAYOUT_REFERENCE_REQUIRED"
+            ],
+            "description": "CC-54: present only when a payout command was refused; every other error is unchanged. It says which rule refused the payout, next to the usual code: PAYOUT_SOLO_ADMIN_ONLY comes with FORBIDDEN (403), PAYOUT_SOLO_NOTE_REQUIRED and PAYOUT_REFERENCE_REQUIRED with VALIDATION_ERROR (422), and the rest with ACTION_NOT_ALLOWED (409)."
           }
         },
         "required": [
@@ -12099,6 +13356,11 @@
               "riderReference": {
                 "type": "string",
                 "minLength": 1
+              },
+              "fulfillmentId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "CC-54: the rider trip this command acts on (from the dispatch brief). Optional: left out, it is the order's first trip, as before. A trip that is not this order's is 404."
               }
             },
             "required": [
@@ -12135,6 +13397,11 @@
               "occurredAt": {
                 "type": "string",
                 "format": "date-time"
+              },
+              "fulfillmentId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "CC-54: the rider trip this command acts on (from the dispatch brief). Optional: left out, it is the order's first trip, as before. A trip that is not this order's is 404."
               }
             },
             "required": [
@@ -12171,6 +13438,11 @@
               },
               "confirmationReference": {
                 "type": "string"
+              },
+              "fulfillmentId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "CC-54: the rider trip this command acts on (from the dispatch brief). Optional: left out, it is the order's first trip, as before. A trip that is not this order's is 404."
               }
             },
             "required": [
@@ -12212,6 +13484,11 @@
                   "BEAUTYBOX",
                   "RECIPIENT"
                 ]
+              },
+              "fulfillmentId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "CC-54: the rider trip this command acts on (from the dispatch brief). Optional: left out, it is the order's first trip, as before. A trip that is not this order's is 404."
               }
             },
             "required": [
@@ -18368,6 +19645,1709 @@
               "$ref": "#/components/schemas/RecordedReturn"
             },
             "description": "Oldest first."
+          }
+        }
+      },
+      "VendorOrderSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "reference",
+          "state",
+          "subtotalRwf",
+          "commissionRwf",
+          "vendorNetRwf",
+          "lineCount",
+          "slaDeadlineAt",
+          "acceptedAt",
+          "readyForPickupAt",
+          "pickedUpAt",
+          "deliveredConfirmedAt",
+          "cancelledAt",
+          "createdAt",
+          "orderVersion"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reference": {
+            "type": "string",
+            "description": "The shop's own order reference, such as BB-7K3M-9QXP-R1-2."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PAID_PENDING_ACCEPT",
+              "ACCEPTED",
+              "READY_FOR_PICKUP",
+              "PICKED_UP",
+              "IN_TRANSIT",
+              "DELIVERED",
+              "CANCELLED_BEFORE_PICKUP",
+              "ON_HOLD"
+            ],
+            "description": "Where the shop's part of the order stands. An unpaid order is never shown to the shop."
+          },
+          "subtotalRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The shop's own items only."
+          },
+          "commissionRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorNetRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "subtotalRwf less the commission: what the shop earns when the order is delivered."
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "slaDeadlineAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the shop must have accepted by."
+          },
+          "acceptedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readyForPickupAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pickedUpAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deliveredConfirmedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Send it back as expectedOrderVersion with the shop's next command."
+          }
+        }
+      },
+      "VendorOrderPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendorOrderSummary"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "VendorOrderLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "sku",
+          "attributes",
+          "quantity",
+          "unitPriceRwf",
+          "lineTotalRwf"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "unitPriceRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "lineTotalRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Unit price times quantity, less any bundle saving."
+          }
+        }
+      },
+      "VendorOrderStop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "sequence",
+          "pickupCodeAttempts",
+          "pickupCodeLocked"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING_PACK",
+              "READY_FOR_PICKUP",
+              "COLLECTED",
+              "CANCELLED"
+            ]
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "The pickup's place on the rider's trip."
+          },
+          "pickupCodeAttempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Wrong codes typed so far."
+          },
+          "pickupCodeLocked": {
+            "type": "boolean",
+            "description": "True after too many wrong codes: only Operations can confirm this pickup now."
+          }
+        },
+        "description": "The rider's pickup at the shop. The pickup code is never returned, in any form: the rider reads it out and the shop types it."
+      },
+      "VendorOrderDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "reference",
+          "state",
+          "subtotalRwf",
+          "commissionRwf",
+          "vendorNetRwf",
+          "lineCount",
+          "slaDeadlineAt",
+          "acceptedAt",
+          "readyForPickupAt",
+          "pickedUpAt",
+          "deliveredConfirmedAt",
+          "cancelledAt",
+          "createdAt",
+          "orderVersion",
+          "commissionBps",
+          "cancellationReason",
+          "lines",
+          "stop"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reference": {
+            "type": "string",
+            "description": "The shop's own order reference, such as BB-7K3M-9QXP-R1-2."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PAID_PENDING_ACCEPT",
+              "ACCEPTED",
+              "READY_FOR_PICKUP",
+              "PICKED_UP",
+              "IN_TRANSIT",
+              "DELIVERED",
+              "CANCELLED_BEFORE_PICKUP",
+              "ON_HOLD"
+            ],
+            "description": "Where the shop's part of the order stands. An unpaid order is never shown to the shop."
+          },
+          "subtotalRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The shop's own items only."
+          },
+          "commissionRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorNetRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "subtotalRwf less the commission: what the shop earns when the order is delivered."
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "slaDeadlineAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the shop must have accepted by."
+          },
+          "acceptedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "readyForPickupAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pickedUpAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deliveredConfirmedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancelledAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Send it back as expectedOrderVersion with the shop's next command."
+          },
+          "commissionBps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancellationReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendorOrderLine"
+            },
+            "description": "The shop's own items only."
+          },
+          "stop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VendorOrderStop"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until a rider trip is planned."
+          }
+        }
+      },
+      "VendorOrderActionResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "state",
+          "stopState",
+          "orderVersion"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PAID_PENDING_ACCEPT",
+              "ACCEPTED",
+              "READY_FOR_PICKUP",
+              "PICKED_UP",
+              "IN_TRANSIT",
+              "DELIVERED",
+              "CANCELLED_BEFORE_PICKUP",
+              "ON_HOLD"
+            ]
+          },
+          "stopState": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PENDING_PACK",
+                  "READY_FOR_PICKUP",
+                  "COLLECTED",
+                  "CANCELLED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "description": "Where the shop's own part of the order stands after its command."
+      },
+      "VendorOrderStepInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedOrderVersion"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "expectedOrderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "VendorPickupCodeInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{4}$",
+            "description": "The four digits the rider reads out. Never logged or stored as typed."
+          }
+        }
+      },
+      "VendorOrderCancelInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedOrderVersion",
+          "reason"
+        ],
+        "properties": {
+          "expectedSellerId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          },
+          "expectedOrderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "ShopperChoiceInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "choice"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "DELIVER_REMAINING",
+              "CANCEL_REST"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "CancelledSlice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "state",
+          "deliveryDropRwf",
+          "obligationRwf",
+          "orderCancelled",
+          "needsShopperChoice"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "The slice's state after the cancel."
+          },
+          "deliveryDropRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How much the order's delivery fee fell."
+          },
+          "obligationRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The refund owed to the shopper for this slice."
+          },
+          "orderCancelled": {
+            "type": "boolean",
+            "description": "True when this was the order's last slice, so the order was cancelled too."
+          },
+          "needsShopperChoice": {
+            "type": "boolean",
+            "description": "True when the cancel was large enough to ask the shopper whether to deliver the rest."
+          }
+        }
+      },
+      "ShopperChoiceResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "shopperChoiceState",
+          "orderCancelled",
+          "cancelled"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "PAID",
+              "PREPARING",
+              "ON_HOLD",
+              "DISPATCHED",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          },
+          "shopperChoiceState": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "DELIVER_REMAINING",
+              "CANCEL_REST",
+              "AUTO_CANCELLED"
+            ]
+          },
+          "orderCancelled": {
+            "type": "boolean"
+          },
+          "cancelled": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CancelledSlice"
+            },
+            "description": "The slices CANCEL_REST cancelled; empty for DELIVER_REMAINING."
+          }
+        }
+      },
+      "StaffPayout": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "sellerId",
+          "state",
+          "adapter",
+          "amountRwf",
+          "destinationVersion",
+          "destinationMasked",
+          "createdByStaffId",
+          "approvedByStaffId",
+          "soloApprovalNote",
+          "approvedAt",
+          "providerReference",
+          "failureNote",
+          "resolvedAt",
+          "version",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerName": {
+            "type": "string",
+            "description": "The shop's name. Only in the list."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PROCESSING",
+              "PAID",
+              "NEEDS_REVIEW",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "adapter": {
+            "type": "string",
+            "enum": [
+              "MANUAL_FINANCE",
+              "PAWAPAY_PAYOUT"
+            ]
+          },
+          "amountRwf": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "destinationVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "destinationMasked": {
+            "type": "string",
+            "description": "The destination as it was masked when the payout was reserved. The full destination is never returned."
+          },
+          "createdByStaffId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "approvedByStaffId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "soloApprovalNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providerReference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failureNote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "StaffPayoutPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StaffPayout"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PayoutReserveInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sellerId"
+        ],
+        "properties": {
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amountRwf": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Left out, the shop's whole matured balance is reserved."
+          }
+        }
+      },
+      "PayoutApproveInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "soloApprovalNote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Only for an administrator approving their own payout when nobody else can (PAYOUT_SOLO_NOTE_REQUIRED without it). Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          }
+        }
+      },
+      "PayoutResolveInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "outcome",
+          "note"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "PAID",
+              "FAILED",
+              "NEEDS_REVIEW",
+              "CANCELLED"
+            ],
+            "description": "PAID and FAILED from PROCESSING or NEEDS_REVIEW; NEEDS_REVIEW from PROCESSING; CANCELLED from DRAFT. FAILED and CANCELLED put the money back on the shop's balance, once."
+          },
+          "providerReference": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "The transfer reference. Required for PAID (PAYOUT_REFERENCE_REQUIRED without it)."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "What happened. Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          }
+        }
+      },
+      "RefundMismatchInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "resolution",
+          "reference",
+          "reason"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "ACCEPT_PROVIDER_AMOUNT",
+              "RECORD_EXTRA_SHORTFALL",
+              "MARK_UNDER_REVIEW_COMPLETE"
+            ],
+            "description": "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as paid by BeautyBOX directly. MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount."
+          },
+          "resolvedAmountRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The amount Finance confirmed was paid. Needed when the provider reported none; when it reported one, a different amount is 422."
+          },
+          "reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Where Finance checked it, such as a statement line. A phone number is 422."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          }
+        }
+      },
+      "PayoutDestinationVerifyInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "expectedDestinationVersion",
+          "reason"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "The shop's version."
+          },
+          "expectedDestinationVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The destination version Finance checked; 409 VERSION_CONFLICT if the shop changed it since."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          }
+        }
+      },
+      "PayoutDestinationVerified": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "verifiedAt",
+          "destinationVersion"
+        ],
+        "properties": {
+          "verifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "destinationVersion": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "SellerVisibilityInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "visible",
+          "reason"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail. A reason that contains a phone number, a run of nine or more digits (ID, tax or account numbers), encrypted text or a storage path is 422; describe the problem in words."
+          }
+        }
+      },
+      "SellerVisibility": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sellerId",
+          "version",
+          "visibleToShoppers"
+        ],
+        "properties": {
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "visibleToShoppers": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StopOverrideInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "expectedOrderVersion",
+          "reason"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedOrderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "VendorOrderStepResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderVersion",
+          "vendorOrderId",
+          "state",
+          "stopId",
+          "stopState"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "The slice's state after the step."
+          },
+          "stopId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopState": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PENDING_PACK",
+                  "READY_FOR_PICKUP",
+                  "COLLECTED",
+                  "CANCELLED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SplitTripInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedOrderVersion",
+          "vendorOrderIds",
+          "reason"
+        ],
+        "properties": {
+          "expectedOrderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "vendorOrderIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The slices whose pickups move to the new trip."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "SplitTripResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderVersion",
+          "fulfillmentId",
+          "sequence",
+          "stopIds"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "fulfillmentId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The new rider trip."
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "stopIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "HeldAtHubInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fulfillmentId",
+          "held",
+          "reason"
+        ],
+        "properties": {
+          "fulfillmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "HeldAtHubResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderVersion",
+          "fulfillmentId",
+          "heldAtHub"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "fulfillmentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "heldAtHub": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ComplaintHoldInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "paused",
+          "reason"
+        ],
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "ComplaintHoldResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderVersion",
+          "complaintPayoutHoldActive",
+          "sellers"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "complaintPayoutHoldActive": {
+            "type": "boolean"
+          },
+          "sellers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sellerId",
+                "payoutHoldActive"
+              ],
+              "properties": {
+                "sellerId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "payoutHoldActive": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Every shop on the order and whether its payouts are on hold now (a shop may be held for another reason too)."
+          }
+        }
+      },
+      "CancelSuspendedSliceInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "expectedVersion",
+          "reason"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Trimmed; recorded in the audit trail."
+          }
+        }
+      },
+      "SuspendedSliceResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "vendorOrderId",
+          "state",
+          "deliveryDropRwf",
+          "obligationRwf",
+          "orderCancelled",
+          "needsShopperChoice",
+          "orderState",
+          "remainingVendorOrderIds"
+        ],
+        "properties": {
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "description": "The slice's state after the cancel."
+          },
+          "deliveryDropRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How much the order's delivery fee fell."
+          },
+          "obligationRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The refund owed to the shopper for this slice."
+          },
+          "orderCancelled": {
+            "type": "boolean",
+            "description": "True when this was the order's last slice, so the order was cancelled too."
+          },
+          "needsShopperChoice": {
+            "type": "boolean",
+            "description": "True when the cancel was large enough to ask the shopper whether to deliver the rest."
+          },
+          "orderState": {
+            "type": "string",
+            "enum": [
+              "AWAITING_PAYMENT",
+              "PAID",
+              "PREPARING",
+              "ON_HOLD",
+              "DISPATCHED",
+              "DELIVERED",
+              "CANCELLED"
+            ]
+          },
+          "remainingVendorOrderIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The slices that still go to the shopper."
+          }
+        }
+      },
+      "DispatchBriefStop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stopId",
+          "sequence",
+          "state",
+          "vendorOrderId",
+          "vendorOrderReference",
+          "sellerId",
+          "sellerType",
+          "shopName",
+          "pickup",
+          "pickupCode",
+          "pickupCodeLocked"
+        ],
+        "properties": {
+          "stopId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING_PACK",
+              "READY_FOR_PICKUP",
+              "COLLECTED",
+              "CANCELLED"
+            ]
+          },
+          "vendorOrderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "vendorOrderReference": {
+            "type": "string"
+          },
+          "sellerId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sellerType": {
+            "type": "string",
+            "enum": [
+              "FIRST_PARTY",
+              "THIRD_PARTY"
+            ]
+          },
+          "shopName": {
+            "type": "string"
+          },
+          "pickup": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "label",
+                  "addressText",
+                  "lat",
+                  "lng",
+                  "mapUrl"
+                ],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "addressText": {
+                    "type": "string"
+                  },
+                  "lat": {
+                    "type": "number"
+                  },
+                  "lng": {
+                    "type": "number"
+                  },
+                  "mapUrl": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pickupCode": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "spaced",
+                  "ariaLabel"
+                ],
+                "properties": {
+                  "spaced": {
+                    "type": "string"
+                  },
+                  "ariaLabel": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code the rider reads out at the shop. Only for a pickup not collected yet and not locked; always null while the shopper's choice is open."
+          },
+          "pickupCodeLocked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DispatchBrief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "orderId",
+          "orderReference",
+          "recipient",
+          "trips",
+          "text"
+        ],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderReference": {
+            "type": "string"
+          },
+          "recipient": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "phone",
+                  "landmark",
+                  "instructions",
+                  "mapUrl"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "landmark": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "instructions": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "mapUrl": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null for a role that may not read contact details (orders.readContact)."
+          },
+          "trips": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "fulfillmentId",
+                "sequence",
+                "state",
+                "riderReference",
+                "heldAtHub",
+                "splitReason",
+                "stops"
+              ],
+              "properties": {
+                "fulfillmentId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "UNASSIGNED",
+                    "ASSIGNED",
+                    "COLLECTED",
+                    "DELIVERED",
+                    "FAILED_ATTEMPT",
+                    "RETURNED"
+                  ]
+                },
+                "riderReference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "heldAtHub": {
+                  "type": "boolean"
+                },
+                "splitReason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "stops": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DispatchBriefStop"
+                  }
+                }
+              }
+            }
+          },
+          "text": {
+            "type": "string",
+            "description": "The brief as plain text, ready to send to the rider. It holds pickup codes: never log or store it."
           }
         }
       }

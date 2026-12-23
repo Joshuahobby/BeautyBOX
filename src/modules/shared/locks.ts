@@ -6,9 +6,10 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 
 // Row-lock helpers for the Phase 2 M3a financial commands. DR-011 fixes one global lock order:
 //
-//   checkout -> order -> vendor_orders (ASC id) -> fulfillments -> payment_attempt -> reservation
-//   -> allocations -> inventory_lots (ASC id) -> payment_receipt -> refund_cases
-//   -> refund_obligations -> refunds (ASC id) -> operations -> sellers (ASC id) -> vendor_payouts (ASC id)
+//   checkout -> order -> vendor_orders (ASC id) -> fulfillments (ASC id) -> fulfillment_stops (ASC id)
+//   -> payment_attempt -> reservation -> allocations -> inventory_lots (ASC id) -> payment_receipt
+//   -> refund_cases -> refund_obligations -> refunds (ASC id) -> operations -> sellers (ASC id)
+//   -> vendor_payouts (ASC id)
 //
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.
@@ -27,6 +28,15 @@ export async function lockOrderAggregate(tx: Tx, orderId: string): Promise<Order
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
   await lockVendorOrders(tx, orderId);
   return tx.order.findUniqueOrThrow({ where: { id: orderId } });
+}
+
+/**
+ * Locks every rider trip of the order, then every pickup stop, each in ascending id order. Take it
+ * after lockOrderAggregate and before any payment attempt. An order without trips locks nothing.
+ */
+export async function lockFulfillmentsAndStops(tx: Tx, orderId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM commerce.fulfillments WHERE order_id = ${orderId}::uuid ORDER BY id FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM commerce.fulfillment_stops WHERE order_id = ${orderId}::uuid ORDER BY id FOR UPDATE`;
 }
 
 /** Locks one payment receipt. Take it after the order, allocations and lots. */

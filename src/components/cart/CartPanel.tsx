@@ -198,13 +198,17 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                     </span>
                     <div className={styles.lineBody}>
                       <div className={styles.lineHead}>
-                        <Link
-                          href={`/products/${line.productSlug}`}
-                          onClick={onClose}
-                          className={styles.lineTitle}
-                        >
-                          {line.title}
-                        </Link>
+                        {line.productSlug ? (
+                          <Link
+                            href={`/products/${line.productSlug}`}
+                            onClick={onClose}
+                            className={styles.lineTitle}
+                          >
+                            {line.title}
+                          </Link>
+                        ) : (
+                          <span className={styles.lineTitle}>{line.title}</span>
+                        )}
                         <span className={styles.lineTotal + " tabular"}>
                           {formatRwf(line.lineTotalRwf)}
                         </span>

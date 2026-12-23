@@ -139,14 +139,15 @@ describe("first-party slices on every snapshot revision", () => {
 
     // Simulate a seller change after checkout. The first-party corruption case
     // deliberately keeps the original stock in scope to reach planSlices.
-    const other = await db().seller.create({ data: { name: "Other shop", type: sellerType, status: "APPROVED", isActive: true } });
+    // Visible to shoppers, with an approved location below (DR-183): only the marketplace switch hides a third-party line.
+    const other = await db().seller.create({ data: { name: "Other shop", type: sellerType, status: "APPROVED", isActive: true, visibleToShoppers: true } });
     await db().product.update({
       where: { id: shop.lipBrownie.productId },
       data: { sellerId: other.id, moderationState: sellerType === "THIRD_PARTY" ? "APPROVED" : "NOT_REQUIRED" },
     });
     if (sellerType === "THIRD_PARTY") {
       const location = await db().dispatchLocation.create({
-        data: { ...shop.location, id: randomUUID(), sellerId: other.id, hours: undefined, parcelRules: {} },
+        data: { ...shop.location, id: randomUUID(), sellerId: other.id, approvalState: "APPROVED", hours: undefined, parcelRules: {} },
       });
       await db().inventoryLot.updateMany({
         where: { variantId: shop.lipBrownie.id },

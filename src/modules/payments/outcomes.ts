@@ -7,7 +7,11 @@ import { kigaliToday, currentSettings } from "@/modules/settings/settings";
 import { commitReservation, lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
-import { lockVendorOrders, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { startVendorOrderSla } from "@/modules/orders/sla";
+import { lockVendorOrders, openThirdPartySlices, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
+import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
+import { lockFulfillmentsAndStops, setCommandTimeouts } from "@/modules/shared/locks";
 
 // Application of VERIFIED provider outcomes (handoff Data-and-State-Model "Apply
 // verified success" and "Expiry and uncertain outcomes"). Callers must have verified
@@ -34,12 +38,16 @@ export type SuccessResult =
 const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
 
 /**
- * Lock order (DR-011): checkout -> order -> vendor_orders -> attempt (-> reservation -> lots), as in start-payment.
+ * Lock order (DR-011): checkout -> order -> vendor_orders (-> fulfillments -> fulfillment_stops)
+ * -> attempt (-> reservation -> lots), as in start-payment.
  * Every branch below that writes the order row, including the payment-state-only writes, then
  * calls syncFirstPartySlices under these locks, so a slice the M1 build left behind during a
  * rollback is repaired by the next verified outcome (DR-156).
+ *
+ * `withStops` also locks the order's rider trips and pickup stops, in their DR-011 place before
+ * the attempt: a verified payment for an order with a marketplace shop's slice plans its stops.
  */
-async function lockPaymentAggregate(tx: Tx, attemptId: string) {
+async function lockPaymentAggregate(tx: Tx, attemptId: string, options: { withStops?: boolean } = {}) {
   const ref = await tx.paymentAttempt.findUniqueOrThrow({
     where: { id: attemptId },
     select: { orderId: true, order: { select: { checkoutId: true } } },
@@ -47,6 +55,7 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.order.checkoutId}::uuid FOR UPDATE`;
   await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${ref.orderId}::uuid FOR UPDATE`;
   await lockVendorOrders(tx, ref.orderId);
+  if (options.withStops) await lockFulfillmentsAndStops(tx, ref.orderId);
   await tx.$queryRaw`SELECT id FROM commerce.payment_attempts WHERE id = ${attemptId}::uuid FOR UPDATE`;
   const attempt = await tx.paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
   const order = await tx.order.findUniqueOrThrow({ where: { id: ref.orderId } });
@@ -54,9 +63,42 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string) {
   return { attempt, order, checkout };
 }
 
+/**
+ * Opens the marketplace shops' slices of a paid order whose stock is fully allocated (M3b-1):
+ * - each THIRD_PARTY slice of the current revision still AWAITING_PAYMENT moves to
+ *   PAID_PENDING_ACCEPT and its acceptance clock starts at `paidAt` (openThirdPartySlices with
+ *   startVendorOrderSla, DR-175): the slice gets its cancel deadline, twice
+ *   settings.vendorAcceptSlaMinutes in the shop's open minutes, its first SLA check
+ *   (VENDOR_ORDER_SLA_CHECK, entity = the slice, due at the reminder, half the acceptance time in
+ *   open minutes) and its "new paid order" seller notice (VENDOR_ORDER_PAID) with its send jobs;
+ * - the order gets its primary rider trip and one pickup stop per live slice, a shop's stop with
+ *   its rider pickup code (ensureStopsForOrder).
+ * The check and the notice are queued by startVendorOrderSla only, never here as well. Every write
+ * is keyed on the slice, so running it again adds nothing. Returns the opened slice ids.
+ *
+ * The caller must have set the command timeouts (setCommandTimeouts) and hold the order, its
+ * slices, its trips and its stops, locked in DR-011 order before any later lock.
+ */
+export async function openPaidShopSlices(tx: Tx, orderId: string, paidAt: Date): Promise<string[]> {
+  const opened = await openThirdPartySlices(tx, orderId, paidAt, startVendorOrderSla);
+  if (opened.length === 0) return [];
+  const fulfillment = await ensurePrimaryFulfillment(tx, orderId);
+  await ensureStopsForOrder(tx, orderId, fulfillment.id);
+  return opened.map((slice) => slice.id);
+}
+
 export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedSuccess): Promise<SuccessResult> {
   return transaction(async (tx) => {
-    const { attempt, order, checkout } = await lockPaymentAggregate(tx, attemptId);
+    // An order with a marketplace shop's slice plans rider stops below, which needs the command
+    // timeouts and the trip and stop locks. A plain read decides it: slices never change seller,
+    // and an order of BeautyBOX's own goods only keeps the Phase 1 locks and no timeouts. Only the
+    // slices still in force count: an order retried with BeautyBOX's own goods alone has only
+    // superseded shop slices left, which are never opened and need no stops.
+    const shopSlices = await tx.vendorOrder.count({
+      where: { sellerType: "THIRD_PARTY", supersededAt: null, order: { attempts: { some: { id: attemptId } } } },
+    });
+    if (shopSlices > 0) await setCommandTimeouts(tx);
+    const { attempt, order, checkout } = await lockPaymentAggregate(tx, attemptId, { withStops: shopSlices > 0 });
     const at = now();
 
     // One receipt per deposit: a repeated or replayed success is a no-op (T05).
@@ -199,6 +241,9 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
         : { state: "ON_HOLD", holdReason: "STOCK_UNAVAILABLE", paymentState: "PAID", paidAt: at, version: { increment: 1 } },
     });
     await syncFirstPartySlices(tx, order.id);
+    // The shops' slices open only when every unit is allocated. On a stock hold they stay
+    // AWAITING_PAYMENT, with no deadline, stop, SLA check or notice, until the hold is resolved.
+    if (allocated && shopSlices > 0) await openPaidShopSlices(tx, order.id, at);
     if (!allocated) {
       await openRefundCase(tx, {
         orderId: order.id,
