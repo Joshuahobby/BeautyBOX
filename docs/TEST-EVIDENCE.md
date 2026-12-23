@@ -1,5 +1,35 @@
 # Test evidence
 
+## Phase 2 Milestone 3b-2 (marketplace UI) — 23 December 2026
+
+Source: branch `t3/phase2-m3b2`, cut from `origin/main` at `bccb807e87cb86d51ef54d79eb8ed2b3d162c1ef`, code head `b2ec0061e07079c83297cd0b347220ce26feaed8`. All runs were local on Windows with Node 22 and local PostgreSQL 16 (`beautybox_test`) using synthetic data and simulated providers only. **Zero database migrations; nothing has been pushed, merged or deployed, and no hosted database, pawaPay endpoint, SMS gateway or real e-mail service was touched.**
+
+Summary of waves and independent cross-model reviews (`gemini-4-neon`, `high`, read-only):
+
+- **Wave A — reads, `save-shop`, seller money and CC-55 (`37e9cad`, fixes `b96a85a`):** reviewed (0 Critical, 2 Important, 5 Minor — all fixed and verified in `b96a85a`). Full integration suite on `37e9cad` passed `81` files, `2` skipped (`1,294` passed, `8` skipped); targeted integration on `b96a85a` passed `4/4` files (`67/67`: `phase2-m3b2-reads`, `contract`, `phase2-m3b1-indexes`, `phase2-m3b1-stock-visibility`) and `npm run verify` exited `0` (`91` unit files).
+- **Wave B — Task 2 storefront (`46782d8`, merged `7f02922`, fixes `30e6e14`), Task 3 seller app (`99c7f7b`, fixes `da42a07`), Task 4 staff ops/finance (`8390419`, merged `1a1e24e`, fixes `e4ecb7e`):** each reviewed independently with 0 Critical findings; all Important and Minor fixes applied (`da42a07` `npm run verify` `92` files / `1,302` tests; `e4ecb7e` `93` files / `1,347` tests; `30e6e14` `94` files / `1,393` tests).
+- **Wave C — Task 5 Spec §7.0 CSS/platform hardening and Playwright marketplace E2E (`f11541d`, merged `8628682`, fixes `b2ec006`):** initial review returned `REQUEST_CHANGES` (1 Critical `isPublicShopSlug` first-party off-switch parity, 4 Important, 3 Minor). All eight findings were fixed in `b2ec006` and re-reviewed as **`APPROVE`** (0 Critical, 0 Important; 2 non-blocking Minor observations logged in `PROGRESS.md`).
+
+Verification on final code head `b2ec0061e07079c83297cd0b347220ce26feaed8` (`LOCAL_PG_PORT=54385`, `E2E_PORT=3185`):
+
+| Command or check | Exit | Result |
+| --- | --- | --- |
+| `npm run verify` (tokens, contract `v1.2`, images, typecheck, lint, unit) | 0 | All steps passed. Unit tests: `94/94` files, `1,394/1,394` tests passed |
+| `npx vitest run --project integration tests/integration/phase2-m3b2-reads.test.ts` | 0 | `1/1` file, `25/25` tests passed (including new `isPublicShopSlug` SQL checks for off-switch and open states) |
+| Playwright 6 regression specs (`csp`, `layout-a11y`, `neza`, `not-found`, `purchase`, `vendor-shell`) | 0 | `55/55` passed inside the `b2ec006` run before updating `weekHours(true)` in `phase2-m3b2-marketplace.spec.ts` |
+| `npx eslint tests/e2e/phase2-m3b2-marketplace.spec.ts` | 0 | Clean (after updating `weekHours(true)` to close today and tomorrow so `parseHours` accepts it) |
+| `npx playwright test tests/e2e/phase2-m3b2-marketplace.spec.ts` | 0 | `9/9` passed (`3.3m`): off switch, shops & multi-shop cart, two-shop order to paid payout, pilot visibility, `Item Out of Stock` (`DELIVER_REMAINING` and `CANCEL_REST`), category row `1024px–1440px`, `320px–1440px` + `200%` zoom with CSP/console/axe WCAG 2.2 A/AA, and Neza launcher exclusions |
+| `npm run db:local -- stop`, `status`, port check | 0 | Postgres stopped (`not running`); ports `54385` and `3185` clear |
+| `git diff --check` | 0 | Clean (CRLF warning only on `tests/unit/phase2-m0-capabilities-and-promise.test.ts`) |
+
+**Not run, and why:**
+
+- **Full integration suite on `b2ec006`:** last run in full on Wave A (`37e9cad`: `81` passed, `2` skipped; `1,294` passed, `8` skipped). Only `phase2-m3b2-reads.test.ts` was re-run on `b2ec006`; the full integration suite runs in GitHub Actions on the PR.
+- **Full Playwright E2E suite:** only the 7 specs above (`64/64` tests across the two runs) were executed locally on `b2ec006`. The remaining browser specs run in GitHub Actions on the PR.
+- **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`:** skipped locally because live sandbox/storage credentials are not used here.
+- **DR-037 compatibility check:** not required for M3b-2 because M3b-2 adds zero database migrations.
+- **Hosted deployment, switch changes, physical phones (Spec §10), isolated `STAGING` dark runs, and real pawaPay/SMS/e-mail:** not run; `marketplaceEnabled` and every shop's `visibleToShoppers` remain off on hosted `PRODUCTION`.
+
 ## Phase 2 Milestone 3b-1 deployed — 23 December 2026
 
 Source: `main` at `cb0e6f22c4a721ee92dc8e042c29264d4791226e`, the merge commit of [PR #110](https://github.com/Joshuahobby/BeautyBOX/pull/110), merged with a merge commit on 23 December 2026 after `20261222000000_phase2_m3b1_marketplace_engine` had been applied to hosted `PRODUCTION` (see [hosted migration evidence](#phase-2-milestone-3b-1-hosted-migration--23-december-2026)). All 35 commits on `t3/phase2-m3b1` were rewritten before push so author and committer match `Joshuahobby <gashua02@gmail.com>` with no attribution trailers (`TREE_IDENTICAL=True`; earlier local build-session commit IDs cited below such as `f088875`, `da63682` and `79509c7` are pre-rewrite ancestors mapped to normalized PR head `a15cace92dedf927015800eb0d93727c1fa5c57b`). All three checks passed on `a15cace92dedf927015800eb0d93727c1fa5c57b` (`Build, data and browser checks` in GitHub Actions run `51187684696`, job `158098374638`; `Vercel`; and `Vercel Preview Comments`).

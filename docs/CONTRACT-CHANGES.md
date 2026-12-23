@@ -411,3 +411,32 @@ Rules that hold for every new operation:
 **Known gap, older than CC-54.** The server accepts the order command `OVERRIDE_DELIVERY_FEE` (capability `delivery.override`), but `OrderCommand` in the contract has no variant for it. CC-54 does not add one. It is listed as a follow-up in [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-3b-1-the-marketplace-engine--22-december-2026).
 
 **Conformance.** `tests/integration/contract.test.ts` has a CC-54 scenario that calls every new operation at least once through the real route handlers and checks the answers against the contract, including a trip command that names its `fulfillmentId`. `tests/integration/phase2-m3b1-api-idor.test.ts` covers the two-tenant 404s, the session and role refusals, strict bodies, malformed ids, the caching header, replays and the `payoutCode` mapping on every new route. Amended in place for DR-188 (`OrderSession` security option on `/orders/{orderId}/choice`); `npm run contract:check` passes.
+
+## CC-55 — Marketplace reads, save shop for later and seller money (Phase 2 Milestone 3b-2)
+
+Contract version 1.2.19, 23 December 2026 (DR-189 to DR-193). Strictly additive: 4 new paths with 4 operations, 1 modified existing path, 6 new schemas and 7 extended existing schemas. No existing path, field or status code is removed or narrowed. Paths are relative to `/api/v1`. **Built on `t3/phase2-m3b2`; not merged or deployed yet.** Zero database migrations; every marketplace switch stays off.
+
+**New paths (4 paths, 4 operations).**
+
+- **`GET /shops` (`listShops`)**: public, no session required; cached like the catalogue. Lists shops allowed by `isSellerSellable()` (BeautyBOX first when it has a slug, then visible third-party shops by name). Answers `200` `PublicShopList` (`items`).
+- **`GET /shops/{slug}` (`getShop`)**: public, no session required; path parameter `slug`. Answers `200` `PublicShopResult` (`status: "OPEN"` with `shop`, or `status: "PAUSED"` with `shopName` and `slug` only for an otherwise sellable shop paused by its owner); `404` for hidden, unapproved, suspended, inactive or unknown slugs. Does not paginate or hydrate products.
+- **`POST /cart/save-shop` (`saveShopForLater`)**: `GuestSession`, same origin, required `Idempotency-Key`. Strict body `SaveShopInput` (`expectedVersion`, `sellerSlug`). Moves every line for that shop into the session's `PARKED` cart (merging quantities capped at `99`), clears any open quote on the editing checkout, and answers `200` `Cart` (`private, no-store`). Answers `401` without a guest session, `403` cross-origin, `404` for hidden/unknown/absent shops, `409` `VERSION_CONFLICT` or `PAYMENT_UNRESOLVED`, and `422` for invalid bodies.
+- **`GET /vendor/money` (`getVendorMoney`)**: `VendorSession`, optional `expectedSellerId` query parameter (`409` on account mismatch), `private, no-store`. Answers `200` `VendorMoney` for the signed-in shop only: balances, hold settings, masked payout destination (never encrypted fields or shopper PII), newest 50 ledger entries and recent payouts. Answers `401` without a seller session and `422` for unknown query parameters.
+
+**Modified existing path (1 path).**
+
+- **`GET /catalog/products`**: adds optional query parameter `shop` (`string`, `maxLength: 120`). Filters to products of a currently sellable shop; hidden or unknown slugs return an empty page rather than revealing existence.
+
+**New schemas (6).** `PublicShop` (`slug`, `name`, `isFirstParty`, `neighborhood`, `bio`, `logoUrl`, `bannerUrl`, `ratingCount`, `ratingAverage`, `productCount`, `openNow`, `nextOpenLabel`, `hours`), `PublicShopList` (`items`), `PublicShopResult` (`oneOf` 2 variants: `OPEN` and `PAUSED`), `SaveShopInput` (`expectedVersion`, `sellerSlug`), `CartMarketplace` (`hasThirdPartyItems`, `thirdPartyShopCount`, `maxVendorsPerOrder`, `afterKigaliCutoff`, `cutoffLabel`, `totalUnits`, `maxBagTotalUnits`, `bulkyUnits`, `maxBagBulkyItems`), and `VendorMoney` (`balances`, `payoutHoldActive`, `fastPayoutEnabled`, `holdHours`, `negativeBalanceSince`, `payoutDestination`, `recentEntries`, `recentPayouts`).
+
+**Extended existing schemas (7).**
+
+- **`Product`**: adds `seller` (optional for `StaffProduct` reuse).
+- **`CartLine`**: adds `seller` and `parcelClass` (optional for offline PWA carts). Hidden lines redact `seller: null`.
+- **`Cart`**: adds `marketplace` (`CartMarketplace`, optional for offline PWA carts; excludes hidden lines).
+- **`Checkout`**: adds `hasThirdPartyItems`, `requiresRecipientEmail`, `estimatedDeliveryWindow`, `deliveryLegs` and `extraStopFeeAbsorbedRwf`.
+- **`Order`**: adds `estimatedDeliveryWindow`, `fulfillments`, `shopperChoice` and `vendorSlices` (never commissions, vendor net or pickup codes).
+- **`StaffOrder`**: adds `hasThirdParty`, `complaintPayoutHoldActive`, `shopperChoiceState`, `shopperChoiceDeadlineAt`, `estimatedDeliveryWindow`, `isDeliveryOverridden`, `effectiveDeliveryRwf`, `vendorSlices` (with `stop` status, attempt count and lock flag, zero pickup-code values) and `fulfillments`.
+- **`StaffVendorDetail`**: adds `visibleToShoppers`, `payoutDestinationVersion` and `payoutDestinationVerifiedAt`.
+
+**Conformance.** Verified by the CC-55 scenario in `tests/integration/contract.test.ts`, `tests/integration/phase2-m3b2-reads.test.ts` (25/25 passed at `b2ec006`, including SQL-capture checks that encrypted payout destinations and pickup-code columns are never selected), `tests/integration/phase2-m2b-google-identity.test.ts` (`VENDOR_ROUTES` updated), and `npm run contract:check`.
