@@ -5,8 +5,7 @@ import { db, transaction, type Db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { routingAdapter } from "@/adapters/registry";
 import type { GeoPoint } from "@/adapters/routing/types";
-import { evaluateKigaliDeliveryWindow } from "@/lib/kigali-cutoff";
-import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
+import { parseHours } from "@/lib/weekly-hours";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
@@ -21,6 +20,7 @@ import { isInsideCoverage, parseCoverage } from "./coverage";
 import { bandForDistanceKm, bandLabelForFee } from "./bands";
 import { assertBagParcelCapacity, assertInterVendorSpread, assertVendorCap, planMultiOriginDelivery } from "./marketplace-delivery";
 import { deliveryFeeRwf } from "./tariff";
+import { estimateDeliveryWindow } from "./window";
 
 // Server delivery quote (DEL-02..07). The route is fetched outside any database lock;
 // the quote is then bound to the exact checkout revision, basket fingerprint, origin
@@ -104,33 +104,8 @@ export function assertBagAllowed(
   assertBagParcelCapacity(lines, { maxBagTotalUnits: settings.maxBagTotalUnits, maxBagBulkyItems: settings.maxBagBulkyItems });
 }
 
-/**
- * When a bag can be delivered (DR-175): the same day, or the next morning when the bag has a
- * marketplace shop's goods and it is past the Kigali cutoff, a shop is closed or closing soon,
- * or a shop's opening hours are missing. `label` is what the shopper may be told.
- *
- * DR-094: the same-day wording comes only from settings.deliveryPromise. When none is set the
- * label is null: no speed promise is made up.
- */
-export function estimateDeliveryWindow(input: {
-  settings: Pick<SettingsVersion, "deliveryPromise" | "sameDayCutoffKigali" | "shopClosingBufferMinutes">;
-  hasThirdPartyShop: boolean;
-  /** The marketplace shops' weekly hours only; null for a shop whose hours are missing or invalid. */
-  shopHours: readonly (WeeklyHours | null)[];
-  at: Date;
-}): { window: "SAME_DAY" | "NEXT_MORNING"; label: string | null; reason: string } {
-  const promise = input.settings.deliveryPromise?.trim() || null;
-  const result = evaluateKigaliDeliveryWindow({
-    now: input.at,
-    hasThirdPartyShop: input.hasThirdPartyShop,
-    cutoffKigali: input.settings.sameDayCutoffKigali,
-    closingBufferMinutes: input.settings.shopClosingBufferMinutes,
-    shopHours: input.shopHours,
-    // Always passed, so the helper never falls back to its built-in default promise.
-    sameDayLabel: promise ?? "",
-  });
-  return { window: result.window, label: result.window === "SAME_DAY" ? promise : result.label, reason: result.reason };
-}
+// Kept in its own module so the checkout view can use it without importing the quote module.
+export { estimateDeliveryWindow };
 
 /** estimateDeliveryWindow for a bag's sellers: only the marketplace shops' hours count. */
 export function bagDeliveryWindow(

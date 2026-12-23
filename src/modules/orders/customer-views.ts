@@ -81,6 +81,30 @@ export type CustomerOrderView = {
   canRequestCancellation: boolean;
   /** True only for the browser session that placed a paid order (CC-08). */
   canCreatePrivateLink: boolean;
+  // Additions (CC-55, M3b-2). `fulfillment` above stays the first trip.
+  /** What the shopper was told at payment about when the bag arrives; null when nothing was promised. */
+  estimatedDeliveryWindow: string | null;
+  /** Every rider trip of the order, in order, with the shops whose goods it carries. */
+  fulfillments: {
+    id: string;
+    sequence: number;
+    state: string;
+    heldAtHub: boolean;
+    deliveredAt: string | null;
+    promisedWindowStart: string | null;
+    promisedWindowEnd: string | null;
+    shopNames: string[];
+  }[];
+  /** The choice asked of the shopper when a shop cancels the larger part of the order (DR-186). */
+  shopperChoice: {
+    state: "NONE" | "PENDING" | "DELIVER_REMAINING" | "CANCEL_REST" | "EXPIRED";
+    deadlineAt: string | null;
+    /** The goods of the shops that have not cancelled. */
+    remainingProductsRwf: number;
+    cancelledShopNames: string[];
+  };
+  /** Each shop's part of the order, by its reference. Never a commission, a shop's net or a pickup code. */
+  vendorSlices: { reference: string; shopName: string; state: string; subtotalRwf: number }[];
 };
 
 /**
@@ -110,13 +134,31 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       lines: true,
       attempts: { orderBy: { createdAt: "desc" }, take: 1 },
       refundCases: { include: { refunds: true } },
-      fulfillments: { where: { sequence: PRIMARY_FULFILLMENT_SEQUENCE }, take: 1 },
+      // Every trip, with its pickups' shops by name only. A pickup's code columns are never selected.
+      fulfillments: {
+        orderBy: { sequence: "asc" },
+        select: {
+          id: true, sequence: true, state: true, heldAtHub: true, deliveredAt: true, promisedWindowStart: true, promisedWindowEnd: true,
+          stops: {
+            where: { state: { not: "CANCELLED" } },
+            orderBy: { sequence: "asc" },
+            select: { vendorOrder: { select: { seller: { select: { name: true } } } } },
+          },
+        },
+      },
       operations: { where: { type: "CANCELLATION_REQUEST" }, orderBy: { createdAt: "desc" }, take: 1 },
     },
   });
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
   const request = order.operations[0] ?? null;
-  const primary = order.fulfillments[0] ?? null;
+  const primary = order.fulfillments.find((f) => f.sequence === PRIMARY_FULFILLMENT_SEQUENCE) ?? null;
+  // The slices of the order as it stands now: its current revision, not superseded.
+  const slices = await db().vendorOrder.findMany({
+    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null },
+    orderBy: { reference: "asc" },
+    select: { reference: true, state: true, subtotalRwf: true, seller: { select: { name: true } } },
+  });
+  const cancelled = slices.filter((slice) => slice.state === "CANCELLED_BEFORE_PICKUP");
   const beforeHandover = order.state === "AWAITING_PAYMENT" || order.state === "PAID" || order.state === "PREPARING" || order.state === "ON_HOLD";
   return {
     id: order.id,
@@ -162,5 +204,28 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
     cancellationRequest: request ? { operationId: request.id, state: request.state, outcome: request.outcome } : null,
     canRequestCancellation: beforeHandover && request?.state !== "PENDING",
     canCreatePrivateLink: order.paidAt !== null && viewer.guestSession?.id === order.guestSessionId,
+    estimatedDeliveryWindow: order.estimatedDeliveryWindow,
+    fulfillments: order.fulfillments.map((trip) => ({
+      id: trip.id,
+      sequence: trip.sequence,
+      state: trip.state,
+      heldAtHub: trip.heldAtHub,
+      deliveredAt: trip.deliveredAt?.toISOString() ?? null,
+      promisedWindowStart: trip.promisedWindowStart?.toISOString() ?? null,
+      promisedWindowEnd: trip.promisedWindowEnd?.toISOString() ?? null,
+      shopNames: [...new Set(trip.stops.map((stop) => stop.vendorOrder.seller.name))],
+    })),
+    shopperChoice: {
+      state: order.shopperChoiceState === null ? "NONE" : order.shopperChoiceState === "AUTO_CANCELLED" ? "EXPIRED" : order.shopperChoiceState,
+      deadlineAt: order.shopperChoiceDeadlineAt?.toISOString() ?? null,
+      remainingProductsRwf: toRwf(slices.filter((slice) => slice.state !== "CANCELLED_BEFORE_PICKUP").reduce((sum, slice) => sum + slice.subtotalRwf, 0n)),
+      cancelledShopNames: [...new Set(cancelled.map((slice) => slice.seller.name))],
+    },
+    vendorSlices: slices.map((slice) => ({
+      reference: slice.reference,
+      shopName: slice.seller.name,
+      state: slice.state,
+      subtotalRwf: toRwf(slice.subtotalRwf),
+    })),
   };
 }

@@ -253,6 +253,10 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
     ...summaryOf(seller),
     fastPayoutEnabled: seller.fastPayoutEnabled,
     negativeBalanceSince: seller.negativeBalanceSince?.toISOString() ?? null,
+    // M3b-2 (CC-55): the pilot switch, and which payout destination Finance last checked.
+    visibleToShoppers: seller.visibleToShoppers,
+    payoutDestinationVersion: seller.payoutDestinationVersion,
+    payoutDestinationVerifiedAt: seller.payoutDestinationVerifiedAt?.toISOString() ?? null,
     trustedGuide,
     bio: seller.bio,
     pauseReason: seller.pauseReason,

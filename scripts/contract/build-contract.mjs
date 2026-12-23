@@ -3721,6 +3721,342 @@ contract.info.version = "1.2.18";
 contract.info.description +=
   "\n\nv1.2.18: CC-54 adds the marketplace engine routes: a shop's own orders (GET /vendor/orders, GET /vendor/orders/{vendorOrderId}, and POST accept, ready, pickup-code and cancel), the shopper's choice after a part cancellation (POST /orders/{orderId}/choice), the Finance payout queue (GET and POST /staff/payouts, POST approve and resolve), POST /staff/refunds/{refundId}/mismatch, POST /staff/vendors/{sellerId}/payout-destination/verify and /visibility, and for Operations POST /staff/orders/{orderId}/stops/override, /split, /held-at-hub, /complaint-hold and /cancel-suspended-slice with GET /staff/orders/{orderId}/dispatch-brief. OrderCommand trip commands take an optional fulfillmentId, and Error may carry payoutCode.";
 
+// CC-55 (Phase 2 M3b-2 Task 1): what the marketplace pages read. Public shop pages (GET /shops,
+// GET /shops/{slug}) and the shop filter on the catalog; who sells a product and a cart line; the
+// cart's marketplace summary and POST /cart/save-shop; the checkout's delivery legs and delivery
+// window; the shopper's and Staff's view of an order's shops and rider trips; three more fields on
+// a shop's Staff page; and the shop's own money (GET /vendor/money). Everything is additive.
+const m3b2Signed = { type: "integer", minimum: -9007199254740991, maximum: 9007199254740991 };
+const m3b2Text = (description) => ({ type: "string", ...(description ? { description } : {}) });
+const m3b2ShopSlug = { type: "string", minLength: 1, maxLength: 120 };
+const m3b2OpenState = {
+  openNow: { type: "boolean", description: "Whether the shop's dispatch point is open now, in Kigali time. BeautyBOX's own shop is always open." },
+  nextOpenLabel: m3bNullable(m3b2Text("While the shop is closed, when it opens next, such as \"Opens tomorrow at 08:00\"; null while it is open.")),
+};
+const m3b2ParcelClass = { type: "string", enum: ["STANDARD", "BULKY", "SPECIAL_HANDLING"] };
+Object.assign(schemas, {
+  PublicShop: m3bObject(
+    ["slug", "name", "isFirstParty", "neighborhood", "bio", "logoUrl", "bannerUrl", "ratingCount", "ratingAverage", "productCount", "openNow", "nextOpenLabel", "hours"],
+    {
+      slug: m3b2ShopSlug,
+      name: m3b2Text(),
+      isFirstParty: { type: "boolean", description: "True for BeautyBOX's own shop." },
+      neighborhood: m3bNullable(m3b2Text()),
+      bio: m3bNullable(m3b2Text()),
+      logoUrl: m3bNullable(m3b2Text("Null until the shop's branding has a reviewed public copy.")),
+      bannerUrl: m3bNullable(m3b2Text("Null until the shop's branding has a reviewed public copy.")),
+      ratingCount: m3bInt(0),
+      ratingAverage: m3bNullable({ type: "number", minimum: 1, maximum: 5, description: "One decimal place; null until the shop has a rating." }),
+      productCount: { ...m3bInt(0), description: "Products a shopper can see now that have at least one active option." },
+      ...m3b2OpenState,
+      hours: m3bNullable(vendorRef("WeeklyHours")),
+    },
+    "CC-55: a shop as shoppers see it. It is known by its slug and name: no seller id, contact, tax number, document or payout detail is ever part of it.",
+  ),
+  PublicShopList: m3bObject(["items"], { items: { type: "array", maxItems: 200, items: vendorRef("PublicShop") } }),
+  PublicShopResult: {
+    description: "CC-55: an open shop, or the notice that its owner has paused it (its name and page address only).",
+    oneOf: [
+      m3bObject(["status", "shop"], { status: { type: "string", enum: ["OPEN"] }, shop: vendorRef("PublicShop") }),
+      m3bObject(["status", "shopName", "slug"], { status: { type: "string", enum: ["PAUSED"] }, shopName: m3b2Text(), slug: m3b2ShopSlug }),
+    ],
+  },
+  SaveShopInput: m3bObject(
+    ["expectedVersion", "sellerSlug"],
+    { expectedVersion: m3bVersion, sellerSlug: { ...m3b2ShopSlug, description: "The slug of the shop whose lines are set aside, from the cart line's seller." } },
+  ),
+  CartMarketplace: m3bObject(
+    ["hasThirdPartyItems", "thirdPartyShopCount", "maxVendorsPerOrder", "afterKigaliCutoff", "cutoffLabel", "totalUnits", "maxBagTotalUnits", "bulkyUnits", "maxBagBulkyItems"],
+    {
+      hasThirdPartyItems: { type: "boolean", description: "The bag has goods of a marketplace shop the shopper can see." },
+      thirdPartyShopCount: { ...m3bInt(0), description: "Marketplace shops in the bag; BeautyBOX's own shop is not counted." },
+      maxVendorsPerOrder: m3bInt(1),
+      afterKigaliCutoff: { type: "boolean", description: "True when the bag has a marketplace shop's goods and the Kigali same-day cutoff has passed." },
+      cutoffLabel: m3bNullable({ type: "string", pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: "The same-day cutoff as a Kigali clock time, such as 16:30, while it applies to this bag; null otherwise." }),
+      totalUnits: m3bInt(0),
+      maxBagTotalUnits: m3bInt(1),
+      bulkyUnits: m3bInt(0),
+      maxBagBulkyItems: m3bInt(0),
+    },
+    "CC-55: what the cart page needs to explain a bag from several shops. A line the shopper can no longer see is counted for nothing here.",
+  ),
+  VendorMoney: m3bObject(
+    ["balances", "payoutHoldActive", "fastPayoutEnabled", "holdHours", "negativeBalanceSince", "payoutDestination", "recentEntries", "recentPayouts"],
+    {
+      balances: m3bObject(
+        ["maturedRwf", "pendingRwf", "totalRwf"],
+        { maturedRwf: m3b2Signed, pendingRwf: m3b2Signed, totalRwf: m3b2Signed },
+        "Whole RWF. Matured is what can be paid out now; pending is still inside its hold. A negative amount means the shop owes BeautyBOX.",
+      ),
+      payoutHoldActive: { type: "boolean", description: "Finance has paused payouts to this shop." },
+      fastPayoutEnabled: { type: "boolean" },
+      holdHours: { ...m3bInt(0), description: "How long a new earning is held before it can be paid out." },
+      negativeBalanceSince: m3bNullable(m3bTime),
+      payoutDestination: m3bNullable(
+        m3bObject(
+          ["method", "destinationMasked", "accountHolderName", "verifiedAt"],
+          {
+            method: { type: "string", enum: ["MTN_MOMO_RWA", "AIRTEL_RWA", "BANK_TRANSFER"] },
+            destinationMasked: m3b2Text("Masked: never the full number."),
+            accountHolderName: m3b2Text(),
+            verifiedAt: m3bNullable(m3bTime),
+          },
+        ),
+      ),
+      recentEntries: {
+        type: "array",
+        maxItems: 50,
+        description: "The newest 50 ledger entries, newest first. A debit is a negative amount.",
+        items: m3bObject(
+          ["id", "type", "amountRwf", "availableAt", "createdAt", "orderReference", "note"],
+          {
+            id: m3bUuid,
+            type: { type: "string", enum: ["EARNING", "RETURN_CLAWBACK", "RETURN_COLLECTION_FEE", "RETURN_DELIVERY_REFUND", "PAYOUT_DEBIT", "PAYOUT_REVERSAL", "MANUAL_ADJUSTMENT"] },
+            amountRwf: m3b2Signed,
+            availableAt: m3bTime,
+            createdAt: m3bTime,
+            orderReference: m3bNullable(m3b2Text("The shop's own order reference the entry belongs to, when it belongs to one.")),
+            note: m3bNullable(m3b2Text()),
+          },
+        ),
+      },
+      recentPayouts: {
+        type: "array",
+        maxItems: 20,
+        description: "The newest 20 payouts, newest first.",
+        items: m3bObject(
+          ["id", "state", "amountRwf", "destinationMasked", "providerReference", "failureNote", "createdAt", "resolvedAt"],
+          {
+            id: m3bUuid,
+            state: { type: "string", enum: ["DRAFT", "PROCESSING", "PAID", "NEEDS_REVIEW", "FAILED", "CANCELLED"] },
+            amountRwf: m3bRwf,
+            destinationMasked: m3b2Text(),
+            providerReference: m3bNullable(m3b2Text()),
+            failureNote: m3bNullable(m3b2Text()),
+            createdAt: m3bTime,
+            resolvedAt: m3bNullable(m3bTime),
+          },
+        ),
+      },
+    },
+    "CC-55: the signed-in shop's own money. Only this shop's balances, ledger entries and payouts: no shopper, no other shop, no full payout number.",
+  ),
+});
+
+// Who sells it. Optional on Product, because a Staff product view may not carry it.
+schemas.Product.properties.seller = m3bObject(
+  ["name", "slug", "isFirstParty"],
+  { name: m3b2Text(), slug: m3bNullable(m3b2ShopSlug), isFirstParty: { type: "boolean" } },
+  "CC-55: who sells the product. slug is the shop page's address (GET /shops/{slug}), or null when the seller has no shop page.",
+);
+contract.paths["/catalog/products"].get.parameters.push({
+  name: "shop",
+  in: "query",
+  required: false,
+  schema: { type: "string", maxLength: 120 },
+  description: "CC-55: only the products of the shop with this slug. A shop shoppers cannot see now gives an empty page. Empty means no filter.",
+});
+
+schemas.CartLine.required.push("seller", "parcelClass");
+schemas.CartLine.properties.seller = {
+  description: "CC-55: who sells the line and whether that shop is open now. Null for a line the shopper can no longer see: an unavailable line says nothing about whose it was.",
+  anyOf: [
+    m3bObject(["name", "slug", "isFirstParty", "openNow", "nextOpenLabel"], {
+      name: m3b2Text(),
+      slug: m3bNullable(m3b2ShopSlug),
+      isFirstParty: { type: "boolean" },
+      ...m3b2OpenState,
+    }),
+    { type: "null" },
+  ],
+};
+schemas.CartLine.properties.parcelClass = { ...m3b2ParcelClass, description: "CC-55: how the item travels. A bag holds a limited number of BULKY items (Cart.marketplace)." };
+schemas.Cart.required.push("marketplace");
+schemas.Cart.properties.marketplace = vendorRef("CartMarketplace");
+
+schemas.Checkout.required.push("hasThirdPartyItems", "requiresRecipientEmail", "estimatedDeliveryWindow", "deliveryLegs", "extraStopFeeAbsorbedRwf");
+Object.assign(schemas.Checkout.properties, {
+  hasThirdPartyItems: { type: "boolean", description: "CC-55: the checkout has goods of a marketplace shop. Once payment has started this is the frozen order's answer." },
+  requiresRecipientEmail: { type: "boolean", description: "CC-55: true when the recipient's e-mail address must be given before payment (a bag with marketplace goods)." },
+  estimatedDeliveryWindow: m3bNullable(m3b2Text("CC-55: when the bag is expected, in plain words, such as \"Next morning in Kigali\"; null when nothing can be promised yet. Once payment has started it is what the shopper was told then.")),
+  deliveryLegs: {
+    description: "CC-55: one entry per shop the rider collects from, the farthest first; null for a single-origin delivery and while there is no current quote for this bag.",
+    anyOf: [
+      {
+        type: "array",
+        items: m3bObject(["sellerName", "distanceBand", "feeRwf"], {
+          sellerName: m3b2Text(),
+          distanceBand: m3bNullable(m3b2Text("The distance band of this leg's fee, in plain words.")),
+          feeRwf: m3bRwf,
+        }),
+      },
+      { type: "null" },
+    ],
+  },
+  extraStopFeeAbsorbedRwf: { ...m3bRwf, description: "CC-55: what BeautyBOX pays for the rider's extra stops instead of the shopper; 0 when there are none or the shopper is charged for them." },
+});
+
+const m3b2Trip = {
+  id: m3bUuid,
+  sequence: m3bInt(1),
+  heldAtHub: { type: "boolean" },
+  deliveredAt: m3bNullable(m3bTime),
+};
+schemas.Order.required.push("estimatedDeliveryWindow", "fulfillments", "shopperChoice", "vendorSlices");
+Object.assign(schemas.Order.properties, {
+  estimatedDeliveryWindow: m3bNullable(m3b2Text("CC-55: what the shopper was told at payment about when the bag arrives; null when nothing was promised.")),
+  fulfillments: {
+    type: "array",
+    description: "CC-55: every rider trip of the order, in order, with the shops whose goods it carries by name. The existing fulfillment field is still the first trip.",
+    items: m3bObject(["id", "sequence", "state", "heldAtHub", "deliveredAt", "promisedWindowStart", "promisedWindowEnd", "shopNames"], {
+      ...m3b2Trip,
+      state: m3b2Text(),
+      promisedWindowStart: m3bNullable(m3bTime),
+      promisedWindowEnd: m3bNullable(m3bTime),
+      shopNames: { type: "array", items: m3b2Text() },
+    }),
+  },
+  shopperChoice: m3bObject(
+    ["state", "deadlineAt", "remainingProductsRwf", "cancelledShopNames"],
+    {
+      state: { type: "string", enum: ["NONE", "PENDING", "DELIVER_REMAINING", "CANCEL_REST", "EXPIRED"], description: "PENDING: answer with POST /orders/{orderId}/choice before deadlineAt. EXPIRED: no answer came in time and the rest was cancelled." },
+      deadlineAt: m3bNullable(m3bTime),
+      remainingProductsRwf: { ...m3bRwf, description: "The goods of the shops that have not cancelled." },
+      cancelledShopNames: { type: "array", items: m3b2Text() },
+    },
+    "CC-55: the choice asked of the shopper when a shop cancels the larger part of the order.",
+  ),
+  vendorSlices: {
+    type: "array",
+    description: "CC-55: each shop's part of the order as it stands now. Never a commission, a shop's earnings, a seller id or a pickup code. Empty for an order from before the marketplace.",
+    items: m3bObject(["reference", "shopName", "state", "subtotalRwf"], {
+      reference: m3b2Text("Such as BB-7K3M-9QXP-R1-2."),
+      shopName: m3b2Text(),
+      state: vendorOrderStateEnum,
+      subtotalRwf: m3bRwf,
+    }),
+  },
+});
+
+schemas.StaffOrder.required.push("hasThirdParty", "complaintPayoutHoldActive", "shopperChoiceState", "shopperChoiceDeadlineAt", "estimatedDeliveryWindow", "isDeliveryOverridden", "effectiveDeliveryRwf", "vendorSlices", "fulfillments");
+Object.assign(schemas.StaffOrder.properties, {
+  hasThirdParty: { type: "boolean", description: "CC-55: the order has a marketplace shop's goods." },
+  complaintPayoutHoldActive: { type: "boolean", description: "CC-55: payouts for this order are paused over a complaint." },
+  shopperChoiceState: m3bNullable({ type: "string", enum: ["PENDING", "DELIVER_REMAINING", "CANCEL_REST", "AUTO_CANCELLED"] }),
+  shopperChoiceDeadlineAt: m3bNullable(m3bTime),
+  estimatedDeliveryWindow: m3bNullable(m3b2Text("CC-55: what the shopper was told at payment.")),
+  isDeliveryOverridden: { type: "boolean", description: "CC-55: Staff set the delivery fee by hand." },
+  effectiveDeliveryRwf: m3bNullable({ ...m3bRwf, description: "CC-55: the delivery fee that still applies after cancelled slices; null for an order from before the marketplace engine." }),
+  vendorSlices: {
+    type: "array",
+    description: "CC-55: the order's current slices, one per seller, each with its rider pickup. A pickup code is never part of it.",
+    items: m3bObject(
+      ["id", "reference", "sellerId", "sellerName", "sellerType", "sellerStatus", "state", "subtotalRwf", "slaDeadlineAt", "acceptedAt", "readyForPickupAt", "pickedUpAt", "deliveredConfirmedAt", "cancelledAt", "cancellationReason", "stop"],
+      {
+        id: m3bUuid,
+        reference: m3b2Text(),
+        sellerId: m3bUuid,
+        sellerName: m3b2Text(),
+        sellerType: { type: "string", enum: ["FIRST_PARTY", "THIRD_PARTY"] },
+        sellerStatus: { type: "string", enum: ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "SUSPENDED", "CLOSED"] },
+        state: vendorOrderStateEnum,
+        subtotalRwf: m3bRwf,
+        slaDeadlineAt: m3bNullable(m3bTime),
+        acceptedAt: m3bNullable(m3bTime),
+        readyForPickupAt: m3bNullable(m3bTime),
+        pickedUpAt: m3bNullable(m3bTime),
+        deliveredConfirmedAt: m3bNullable(m3bTime),
+        cancelledAt: m3bNullable(m3bTime),
+        cancellationReason: m3bNullable(m3b2Text()),
+        stop: {
+          description: "The live pickup of the slice, else its latest cancelled one; null until a trip is planned.",
+          anyOf: [
+            m3bObject(["id", "fulfillmentId", "fulfillmentSequence", "state", "sequence", "pickupCodeAttempts", "pickupCodeLocked"], {
+              id: m3bUuid,
+              fulfillmentId: m3bUuid,
+              fulfillmentSequence: m3bInt(1),
+              state: stopStateEnum,
+              sequence: m3bInt(1),
+              pickupCodeAttempts: m3bInt(0),
+              pickupCodeLocked: { type: "boolean", description: "Too many wrong codes: only Operations can confirm this pickup now." },
+            }),
+            { type: "null" },
+          ],
+        },
+      },
+    ),
+  },
+  fulfillments: {
+    type: "array",
+    description: "CC-55: every rider trip of the order, in order. riderReference and deliveryState are still the first trip's.",
+    items: m3bObject(["id", "sequence", "state", "riderReference", "heldAtHub", "splitReason", "collectedAt", "deliveredAt", "deliveredConfirmedAt"], {
+      ...m3b2Trip,
+      state: m3b2Text(),
+      riderReference: m3bNullable(m3b2Text()),
+      splitReason: m3bNullable(m3b2Text()),
+      collectedAt: m3bNullable(m3bTime),
+      deliveredConfirmedAt: m3bNullable(m3bTime),
+    }),
+  },
+});
+
+schemas.StaffVendorDetail.required.push("visibleToShoppers", "payoutDestinationVersion", "payoutDestinationVerifiedAt");
+Object.assign(schemas.StaffVendorDetail.properties, {
+  visibleToShoppers: { type: "boolean", description: "CC-55: the shop's own switch (POST /staff/vendors/{sellerId}/visibility). Shoppers see the shop only while this is on and the marketplace is open." },
+  payoutDestinationVersion: { ...m3bVersion, description: "CC-55: goes up each time the shop changes where it is paid; POST /staff/vendors/{sellerId}/payout-destination/verify names it." },
+  payoutDestinationVerifiedAt: m3bNullable({ ...m3bTime, description: "CC-55: when Finance confirmed the current destination; null when it has not." }),
+});
+
+Object.assign(contract.paths, {
+  "/shops": {
+    get: vendorOperation({
+      operationId: "listShops",
+      summary: "CC-55: the shops shoppers can see",
+      description:
+        "BeautyBOX's own shop first, then the marketplace shops by name. A marketplace shop is listed only while the marketplace is open, the shop is approved, active, not paused and switched visible. Not paged: at most 200 shops. Public and cached for a short time.",
+      security: [],
+      response: vendorRef("PublicShopList"),
+    }),
+  },
+  "/shops/{slug}": {
+    get: vendorOperation({
+      operationId: "getShop",
+      summary: "CC-55: one shop's page",
+      description:
+        "status OPEN with the shop, or status PAUSED with only its name and page address when its owner has paused it. A shop that does not exist, is hidden, suspended or closed, and any marketplace shop while the marketplace is off, is 404, exactly like a missing one. The shop's products are read with GET /catalog/products?shop={slug}. Public and cached for a short time.",
+      security: [],
+      parameters: [{ name: "slug", in: "path", required: true, schema: m3b2ShopSlug }],
+      response: vendorRef("PublicShopResult"),
+    }),
+  },
+  "/cart/save-shop": {
+    post: vendorOperation({
+      operationId: "saveShopForLater",
+      summary: "CC-55: set one shop's lines aside for later",
+      description:
+        "Moves every line of the named shop out of the active cart into the lines set aside for this session (the same place Buy Now uses; POST /cart/saved/restore brings them back). Only lines the shopper can see are moved. A shop that is unknown or hidden, or that has no line in the cart, is 404. Versioned and idempotent: an out-of-date expectedVersion is 409 VERSION_CONFLICT, a replay returns the cart as it is now, and the same key with a different body is 409 IDEMPOTENCY_CONFLICT. Refused while the cart has a payment pending. An unknown field is 422.",
+      security: [{ GuestSession: [] }],
+      parameters: [...vendorIdempotency],
+      body: vendorRef("SaveShopInput"),
+      responseDescription: "The cart without the shop's lines",
+      response: vendorRef("Cart"),
+    }),
+  },
+  "/vendor/money": {
+    get: vendorOperation({
+      operationId: "getVendorMoney",
+      summary: "CC-55: the signed-in shop's balances, ledger entries and payouts",
+      description:
+        "The shop always comes from the session, never from the request. Read-only and never cached. An unknown query parameter is 422; expectedSellerId for another account is 409 ACCOUNT_CHANGED.",
+      parameters: [vendorExpectedSellerQuery],
+      response: vendorRef("VendorMoney"),
+    }),
+  },
+});
+contract.info.version = "1.2.19";
+contract.info.description +=
+  "\n\nv1.2.19: CC-55 adds what the marketplace pages read: GET /shops and GET /shops/{slug}, the shop query on GET /catalog/products, POST /cart/save-shop and GET /vendor/money. Product gains seller; CartLine gains seller and parcelClass; Cart gains marketplace; Checkout gains hasThirdPartyItems, requiresRecipientEmail, estimatedDeliveryWindow, deliveryLegs and extraStopFeeAbsorbedRwf; Order gains estimatedDeliveryWindow, fulfillments, shopperChoice and vendorSlices; StaffOrder gains hasThirdParty, complaintPayoutHoldActive, shopperChoiceState, shopperChoiceDeadlineAt, estimatedDeliveryWindow, isDeliveryOverridden, effectiveDeliveryRwf, vendorSlices and fulfillments; StaffVendorDetail gains visibleToShoppers, payoutDestinationVersion and payoutDestinationVerifiedAt. Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

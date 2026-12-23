@@ -1,11 +1,12 @@
 import "server-only";
-import type { PayoutState } from "@/generated/prisma/client";
+import { Prisma, type PayoutState } from "@/generated/prisma/client";
 import { db } from "@/server/db";
+import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { toRwf } from "@/modules/shared/money";
+import { toRwf, toSignedRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import type { PayoutView } from "./payouts";
+import { OUTSTANDING, type PayoutView } from "./payouts";
 
 // Payouts as the Staff -> Finance queue reads them (Phase 2 M3b-1, contract CC-54).
 //
@@ -83,4 +84,72 @@ export async function listStaffPayouts(
   });
   const items = rows.slice(0, limit).map(({ seller, ...payout }) => ({ ...payoutJson(payout), sellerName: seller.name }));
   return { items, nextCursor: rows.length > limit ? items[limit - 1]!.id : null };
+}
+
+/** A shop Finance may pay, with what it is owed now (Staff -> Finance, M3b-2). */
+export type PayoutEligibleSeller = {
+  sellerId: string;
+  sellerName: string;
+  /** May be negative: the shop owes BeautyBOX. */
+  maturedRwf: number;
+  pendingRwf: number;
+  totalRwf: number;
+  payoutHoldActive: boolean;
+  fastPayoutEnabled: boolean;
+  negativeBalanceSince: string | null;
+  payoutMethod: string | null;
+  payoutDestinationMasked: string | null;
+  payoutDestinationVersion: number;
+  payoutDestinationVerifiedAt: string | null;
+  hasOutstandingPayout: boolean;
+};
+
+const MAX_ELIGIBLE_SELLERS = 100;
+
+/**
+ * Approved marketplace shops with their balances, the largest matured balance first, then by
+ * name. Needs payouts.read or payouts.execute. The destination is shown masked only: the
+ * encrypted destination column is not in this query.
+ */
+export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<PayoutEligibleSeller[]> {
+  if (!can(staff.role, "payouts.read") && !can(staff.role, "payouts.execute")) {
+    throw new DomainError("FORBIDDEN", "Only Finance or an administrator can view payouts.");
+  }
+  const at = now();
+  // Literals, as in findOutstandingPayout, so the partial index vendor_payouts_one_outstanding_per_seller can be used.
+  const outstanding = Prisma.raw(OUTSTANDING.map((state) => `'${state}'`).join(", "));
+  // The same sums as sellerBalances (ledger.ts): a debit counts at once, a credit once it is available.
+  const rows = await db().$queryRaw<{
+    id: string; name: string; payout_hold_active: boolean; fast_payout_enabled: boolean; negative_balance_since: Date | null;
+    payout_method: string | null; payout_destination_masked: string | null; payout_destination_version: number;
+    payout_destination_verified_at: Date | null; matured: bigint; total: bigint; has_outstanding: boolean;
+  }[]>`
+    SELECT s.id, s.name, s.payout_hold_active, s.fast_payout_enabled, s.negative_balance_since, s.payout_method,
+           s.payout_destination_masked, s.payout_destination_version, s.payout_destination_verified_at,
+           COALESCE(b.matured, 0)::bigint AS matured, COALESCE(b.total, 0)::bigint AS total,
+           EXISTS (SELECT 1 FROM commerce.vendor_payouts p WHERE p.seller_id = s.id AND p.state IN (${outstanding})) AS has_outstanding
+      FROM commerce.sellers s
+      LEFT JOIN LATERAL (
+        SELECT SUM(e.amount_rwf) FILTER (WHERE e.amount_rwf < 0 OR e.available_at <= ${at}) AS matured, SUM(e.amount_rwf) AS total
+          FROM commerce.vendor_ledger_entries e
+         WHERE e.seller_id = s.id
+      ) b ON true
+     WHERE s.type = 'THIRD_PARTY' AND s.status = 'APPROVED'
+     ORDER BY COALESCE(b.matured, 0) DESC, lower(s.name) ASC, s.id ASC
+     LIMIT ${MAX_ELIGIBLE_SELLERS}`;
+  return rows.map((row) => ({
+    sellerId: row.id,
+    sellerName: row.name,
+    maturedRwf: toSignedRwf(row.matured),
+    pendingRwf: toSignedRwf(row.total - row.matured),
+    totalRwf: toSignedRwf(row.total),
+    payoutHoldActive: row.payout_hold_active,
+    fastPayoutEnabled: row.fast_payout_enabled,
+    negativeBalanceSince: row.negative_balance_since ? row.negative_balance_since.toISOString() : null,
+    payoutMethod: row.payout_method,
+    payoutDestinationMasked: row.payout_destination_masked,
+    payoutDestinationVersion: row.payout_destination_version,
+    payoutDestinationVerifiedAt: row.payout_destination_verified_at ? row.payout_destination_verified_at.toISOString() : null,
+    hasOutstandingPayout: row.has_outstanding,
+  }));
 }

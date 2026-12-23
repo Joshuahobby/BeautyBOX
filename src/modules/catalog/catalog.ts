@@ -9,6 +9,7 @@ import {
   isPublicProduct,
   productVisibilitySelect,
   sellableLotCondition,
+  sellableSellerCondition,
   visibleProductCondition,
   type StockScope,
   type MarketplaceVisibilitySettings,
@@ -47,6 +48,8 @@ export type PublicProduct = {
   variants: PublicVariant[];
   /** The live offer on this product (all its variants), if any (DR-073). */
   offer: { percentOff: number; campaign: string; endsAt: string } | null;
+  /** Who sells it (M3b-2). `slug` is the shop page's address, or null when the seller has no shop page. */
+  seller?: { name: string; slug: string | null; isFirstParty: boolean };
 };
 
 export type PublicCategory = {
@@ -62,6 +65,8 @@ export type ProductQuery = {
   q?: string;
   category?: string;
   brand?: string;
+  /** One shop's products, by the shop's slug (M3b-2). A shop shoppers cannot see has none. */
+  shop?: string;
   minPriceRwf?: number;
   maxPriceRwf?: number;
   availableOnly?: boolean;
@@ -195,6 +200,12 @@ export async function listProducts(query: ProductQuery): Promise<{
   }
   if (query.brand)
     where.push(Prisma.sql`lower(p.brand) = ${query.brand.toLowerCase()}`);
+  if (query.shop) {
+    // The seller is checked again here, by the same rule as isSellerSellable: a hidden, paused or
+    // unknown shop's slug finds nothing, exactly like a slug nobody has.
+    where.push(Prisma.sql`EXISTS (SELECT 1 FROM commerce.sellers shop
+      WHERE shop.id = p.seller_id AND shop.slug = ${query.shop} AND ${sellableSellerCondition("shop", scope)})`);
+  }
   const min = query.minPriceRwf ?? null;
   const max = query.maxPriceRwf ?? null;
   // Price filters and sorting use what the shopper pays now (live offers applied, DR-073).
@@ -332,7 +343,7 @@ async function loadProductRecords(
   const products = await client.product.findMany({
     where: { id: { in: ids } },
     include: {
-      seller: productVisibilitySelect.seller,
+      seller: { select: { ...productVisibilitySelect.seller.select, name: true, slug: true } },
       category: true,
       variants: {
         where: { isActive: true },
@@ -401,6 +412,7 @@ async function loadProductRecords(
               }
             : null;
         })(),
+        seller: { name: p.seller.name, slug: p.seller.slug, isFirstParty: p.seller.type === "FIRST_PARTY" },
         variants: p.variants.map((v) => {
           const media = p.media.find((m) => m.variantId === v.id);
           const regular = toRwf(v.priceRwf);

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeautyBOX Phase 1 application API",
-    "version": "1.2.18",
-    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval. CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf).\n\nv1.2.18: CC-54 adds the marketplace engine routes: a shop's own orders (GET /vendor/orders, GET /vendor/orders/{vendorOrderId}, and POST accept, ready, pickup-code and cancel), the shopper's choice after a part cancellation (POST /orders/{orderId}/choice), the Finance payout queue (GET and POST /staff/payouts, POST approve and resolve), POST /staff/refunds/{refundId}/mismatch, POST /staff/vendors/{sellerId}/payout-destination/verify and /visibility, and for Operations POST /staff/orders/{orderId}/stops/override, /split, /held-at-hub, /complaint-hold and /cancel-suspended-slice with GET /staff/orders/{orderId}/dispatch-brief. OrderCommand trip commands take an optional fulfillmentId, and Error may carry payoutCode."
+    "version": "1.2.19",
+    "description": "Design contract, not an implemented service. Server-derived money; RWF integer amounts. API prefix /api/v1. ISO UTC timestamps, opaque cursor pagination. Cookie auth requires origin/CSRF defense. All mutations use version checks where specified; idempotent intent keys claimed atomically. Staff roles are server DB records plus active MFA session. Error status mapping: validation400/422, auth401/403, private-not-found404, state/idempotency409, rate429, unavailable503. Unknown financial outcomes stay pending. Provider wire payloads are defined by official provider schemas, not this internal contract.\n\nv1.1.0 (BeautyBOX app): the v1.0.0 handoff contract plus documented additive changes CC-01..CC-20 (docs/CONTRACT-CHANGES.md). No v1.0.0 path, request field or status code was removed.\n\nv1.2.9: CC-43 adds POST /staff/orders/{orderId}/quote so staff can re-quote an unpaid order after a failed prompt (DR-104).\n\nv1.2.8: CC-39 to CC-42 add staff recipient corrections, removing and restoring closed orders, staff-requested customer payment prompts and staff order preparation (DR-104).\n\nv1.2.7: CC-38 adds versioned bundle editing in Staff (DR-103).\n\nv1.2.6: CC-37 allows stock import rows to bind a SKU to the expected option ID.\n\nv1.2.5: CC-36 adds PATCH /staff/offers/{offerId} to edit a scheduled or live offer and POST /staff/offers/bulk-end to end multiple offers at once (DR-101).\n\nv1.2.4: CC-35 makes checkout e-mail optional.\n\nv1.2.3: CC-34 adds POST /cart/buy-now and POST /cart/saved/restore (DR-099), and savedForLater on cart responses.\n\nv1.2.2: CC-33 adds state DRAFT to the product publication request: withdraw a published product to draft, or return an archived product to draft.\n\nv1.2.1: CC-32 adds DELETE /cart to clear all cart lines in a single versioned, idempotent operation.\n\nv1.2.0: CC-21 adds atomic cart option replacement. Existing responses and methods are unchanged.\n\nCC-22 adds the recipient's e-mail address: returned with checkouts and orders when present; CC-35 makes it optional when updating checkout. CC-24 adds the customer-messages switch to staff settings. CC-26 adds bulk publication actions for the staff catalog (archive / publish many products at once). CC-27 adds real offers: live offer prices in catalogue and cart responses, and staff endpoints to create and end offers. CC-28 adds bundles: the bundle saving on cart and order lines, and staff endpoints to create and end bundles. CC-29 adds distance-band delivery routing (DR-076): StaffOrder carries distanceMetres, the straight-line distance from Silverback Mall to the delivery pin, so Staff → Orders shows the band and fee; no new method or request field changes. CC-30 adds POST /order-access/lookup (DR-090): private-link-safe order lookup by reference and phone. CC-31 adds POST /delivery/check (DR-093): coverage and distance-band fee for a pin, for the shop's Deliver to picker.\n\nCC-44 adds the Neza pilot controls to staff settings: nezaEnabled, nezaProfile, nezaCurrency and nezaAllowanceMicros, each optional on update (DR-108).\n\nCC-45 adds the synthetic Neza pilot turn and aggregate events endpoints.\n\nv1.2.10: CC-46 adds `reply` to NezaReply: Neza's written answer to a shop question, checked by the server and linked to its source pages, or the reason it declined (DR-113).\n\nv1.2.11: CC-47 replaces POST /neza/turn with POST /neza/chat, Neza's support chat (DR-114): the browser sends the recent conversation and gets one reply checked by the server, with product cards and actions (order check, talk to a person, links). NezaEvent now counts PRODUCT_OPEN, ORDER_CHECK and PERSON_OPEN.\n\nv1.2.12: CC-48 adds independent mobile settings, cart reconciliation, interrupted payment lookup and optional order alerts.\n\nv1.2.13: CC-49 adds the vendor sign-up, onboarding, branding and identity-document upload, step-up and two-step verification endpoints under /vendor, the staff vendor review endpoints under /staff/vendors, and the vendorSignupEnabled and marketplaceEnabled settings.\n\nv1.2.14: CC-50 adds GET /vendor/step-up/active, the dispatch opening hours and ID or certificate name, document digests and sizes for staff review, approval bound to those digests, and refusals while the Seller Agreement is unpublished or the marketplace is not ready.\n\nv1.2.15: CC-51 adds GET /vendor/app, POST and DELETE /vendor/push, POST /vendor/push/status, POST /vendor/oauth/intent, the vendorPushEnabled setting, the ACCOUNT_CHANGED and CONFLICT error codes, seller refusal reasons, the recovery method check, and the optional expectedSellerId, autosave and supersedes fields of the seller application.\n\nv1.2.16: CC-52 adds the seller catalogue (GET and POST /vendor/products, GET and PUT /vendor/products/drafts, GET and PATCH /vendor/products/{productId}, POST /vendor/products/{productId}/stock), the PRODUCT_PHOTO upload purpose, seller offers and bundles (POST /vendor/promotions/offers and /bundles and their /end routes) with the PREVIEW_REQUIRED error and the VENDOR_STEEP_DISCOUNT step-up action, and Staff → Moderation (GET /staff/moderation, GET /staff/moderation/{productId}, POST /staff/moderation/{productId}/decision).\n\nv1.2.17: CC-53 (part 1) splits shop Trusted status into products approved without review (trustedAutoPublish) and faster payout (fastPayoutEnabled), adds negativeBalanceSince and trustedGuide to StaffVendorDetail, and adds fdaConcern to moderation SUSPEND decisions so a Rwanda FDA pause removes auto-approval. CC-53 (part 2) adds Staff → Orders → Record a return: GET and POST /staff/orders/{orderId}/returns (listOrderReturns, recordOrderReturn) with a dry run that previews the refund, including the part BeautyBOX pays directly when earlier goodwill used the payment's refund headroom (shortfallRwf).\n\nv1.2.18: CC-54 adds the marketplace engine routes: a shop's own orders (GET /vendor/orders, GET /vendor/orders/{vendorOrderId}, and POST accept, ready, pickup-code and cancel), the shopper's choice after a part cancellation (POST /orders/{orderId}/choice), the Finance payout queue (GET and POST /staff/payouts, POST approve and resolve), POST /staff/refunds/{refundId}/mismatch, POST /staff/vendors/{sellerId}/payout-destination/verify and /visibility, and for Operations POST /staff/orders/{orderId}/stops/override, /split, /held-at-hub, /complaint-hold and /cancel-suspended-slice with GET /staff/orders/{orderId}/dispatch-brief. OrderCommand trip commands take an optional fulfillmentId, and Error may carry payoutCode.\n\nv1.2.19: CC-55 adds what the marketplace pages read: GET /shops and GET /shops/{slug}, the shop query on GET /catalog/products, POST /cart/save-shop and GET /vendor/money. Product gains seller; CartLine gains seller and parcelClass; Cart gains marketplace; Checkout gains hasThirdPartyItems, requiresRecipientEmail, estimatedDeliveryWindow, deliveryLegs and extraStopFeeAbsorbedRwf; Order gains estimatedDeliveryWindow, fulfillments, shopperChoice and vendorSlices; StaffOrder gains hasThirdParty, complaintPayoutHoldActive, shopperChoiceState, shopperChoiceDeadlineAt, estimatedDeliveryWindow, isDeliveryOverridden, effectiveDeliveryRwf, vendorSlices and fulfillments; StaffVendorDetail gains visibleToShoppers, payoutDestinationVersion and payoutDestinationVerifiedAt. Everything is additive."
   },
   "servers": [
     {
@@ -143,6 +143,16 @@
                 "NEWEST"
               ]
             }
+          },
+          {
+            "name": "shop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "CC-55: only the products of the shop with this slug. A shop shoppers cannot see now gives an empty page. Empty means no filter."
           }
         ]
       }
@@ -9969,6 +9979,173 @@
           "OPERATIONS"
         ]
       }
+    },
+    "/shops": {
+      "get": {
+        "operationId": "listShops",
+        "summary": "CC-55: the shops shoppers can see",
+        "description": "BeautyBOX's own shop first, then the marketplace shops by name. A marketplace shop is listed only while the marketplace is open, the shop is approved, active, not paused and switched visible. Not paged: at most 200 shops. Public and cached for a short time.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShopList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/shops/{slug}": {
+      "get": {
+        "operationId": "getShop",
+        "summary": "CC-55: one shop's page",
+        "description": "status OPEN with the shop, or status PAUSED with only its name and page address when its owner has paused it. A shop that does not exist, is hidden, suspended or closed, and any marketplace shop while the marketplace is off, is 404, exactly like a missing one. The shop's products are read with GET /catalog/products?shop={slug}. Public and cached for a short time.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShopResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cart/save-shop": {
+      "post": {
+        "operationId": "saveShopForLater",
+        "summary": "CC-55: set one shop's lines aside for later",
+        "description": "Moves every line of the named shop out of the active cart into the lines set aside for this session (the same place Buy Now uses; POST /cart/saved/restore brings them back). Only lines the shopper can see are moved. A shop that is unknown or hidden, or that has no line in the cart, is 404. Versioned and idempotent: an out-of-date expectedVersion is 409 VERSION_CONFLICT, a replay returns the cart as it is now, and the same key with a different body is 409 IDEMPOTENCY_CONFLICT. Refused while the cart has a payment pending. An unknown field is 422.",
+        "security": [
+          {
+            "GuestSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveShopInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The cart without the shop's lines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cart"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vendor/money": {
+      "get": {
+        "operationId": "getVendorMoney",
+        "summary": "CC-55: the signed-in shop's balances, ledger entries and payouts",
+        "description": "The shop always comes from the session, never from the request. Read-only and never cached. An unknown query parameter is 422; expectedSellerId for another account is 409 ACCOUNT_CHANGED.",
+        "security": [
+          {
+            "VendorSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "expectedSellerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "CC-51: the seller account this screen was opened for. A precondition only, never the identity: the shop always comes from the session. A different account answers 409 ACCOUNT_CHANGED and nothing is written or uploaded."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VendorMoney"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Structured failure; use HTTP 400/401/403/404/409/422/429/503 as appropriate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10284,6 +10461,36 @@
               }
             ],
             "description": "CC-27: the live offer on this product (all its variants), or null."
+          },
+          "seller": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "slug",
+              "isFirstParty"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "slug": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "isFirstParty": {
+                "type": "boolean"
+              }
+            },
+            "description": "CC-55: who sells the product. slug is the shop page's address (GET /shops/{slug}), or null when the seller has no shop page."
           }
         },
         "required": [
@@ -10435,6 +10642,69 @@
               "maxLength": 80
             },
             "description": "CC-28: the bundles that gave this line its saving (empty when none)."
+          },
+          "seller": {
+            "description": "CC-55: who sells the line and whether that shop is open now. Null for a line the shopper can no longer see: an unavailable line says nothing about whose it was.",
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "slug",
+                  "isFirstParty",
+                  "openNow",
+                  "nextOpenLabel"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "isFirstParty": {
+                    "type": "boolean"
+                  },
+                  "openNow": {
+                    "type": "boolean",
+                    "description": "Whether the shop's dispatch point is open now, in Kigali time. BeautyBOX's own shop is always open."
+                  },
+                  "nextOpenLabel": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "While the shop is closed, when it opens next, such as \"Opens tomorrow at 08:00\"; null while it is open."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parcelClass": {
+            "type": "string",
+            "enum": [
+              "STANDARD",
+              "BULKY",
+              "SPECIAL_HANDLING"
+            ],
+            "description": "CC-55: how the item travels. A bag holds a limited number of BULKY items (Cart.marketplace)."
           }
         },
         "required": [
@@ -10448,7 +10718,9 @@
           "productSlug",
           "sku",
           "previousUnitPriceRwf",
-          "issues"
+          "issues",
+          "seller",
+          "parcelClass"
         ],
         "additionalProperties": false
       },
@@ -10532,6 +10804,9 @@
                 "type": "null"
               }
             ]
+          },
+          "marketplace": {
+            "$ref": "#/components/schemas/CartMarketplace"
           }
         },
         "required": [
@@ -10544,7 +10819,8 @@
           "canCheckout",
           "paymentPending",
           "checkoutId",
-          "savedForLater"
+          "savedForLater",
+          "marketplace"
         ],
         "additionalProperties": false
       },
@@ -10773,6 +11049,72 @@
               }
             ],
             "description": "CC-01 addition"
+          },
+          "hasThirdPartyItems": {
+            "type": "boolean",
+            "description": "CC-55: the checkout has goods of a marketplace shop. Once payment has started this is the frozen order's answer."
+          },
+          "requiresRecipientEmail": {
+            "type": "boolean",
+            "description": "CC-55: true when the recipient's e-mail address must be given before payment (a bag with marketplace goods)."
+          },
+          "estimatedDeliveryWindow": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "CC-55: when the bag is expected, in plain words, such as \"Next morning in Kigali\"; null when nothing can be promised yet. Once payment has started it is what the shopper was told then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deliveryLegs": {
+            "description": "CC-55: one entry per shop the rider collects from, the farthest first; null for a single-origin delivery and while there is no current quote for this bag.",
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "sellerName",
+                    "distanceBand",
+                    "feeRwf"
+                  ],
+                  "properties": {
+                    "sellerName": {
+                      "type": "string"
+                    },
+                    "distanceBand": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "description": "The distance band of this leg's fee, in plain words."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "feeRwf": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extraStopFeeAbsorbedRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "CC-55: what BeautyBOX pays for the rider's extra stops instead of the shopper; 0 when there are none or the shopper is charged for them."
           }
         },
         "required": [
@@ -10792,7 +11134,12 @@
           "orderId",
           "orderReference",
           "activeAttemptId",
-          "lastAttempt"
+          "lastAttempt",
+          "hasThirdPartyItems",
+          "requiresRecipientEmail",
+          "estimatedDeliveryWindow",
+          "deliveryLegs",
+          "extraStopFeeAbsorbedRwf"
         ],
         "additionalProperties": false
       },
@@ -11336,6 +11683,180 @@
           "canCreatePrivateLink": {
             "type": "boolean",
             "description": "CC-04 addition"
+          },
+          "estimatedDeliveryWindow": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "CC-55: what the shopper was told at payment about when the bag arrives; null when nothing was promised."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fulfillments": {
+            "type": "array",
+            "description": "CC-55: every rider trip of the order, in order, with the shops whose goods it carries by name. The existing fulfillment field is still the first trip.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "sequence",
+                "state",
+                "heldAtHub",
+                "deliveredAt",
+                "promisedWindowStart",
+                "promisedWindowEnd",
+                "shopNames"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "heldAtHub": {
+                  "type": "boolean"
+                },
+                "deliveredAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string"
+                },
+                "promisedWindowStart": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "promisedWindowEnd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "shopNames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "shopperChoice": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "state",
+              "deadlineAt",
+              "remainingProductsRwf",
+              "cancelledShopNames"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "NONE",
+                  "PENDING",
+                  "DELIVER_REMAINING",
+                  "CANCEL_REST",
+                  "EXPIRED"
+                ],
+                "description": "PENDING: answer with POST /orders/{orderId}/choice before deadlineAt. EXPIRED: no answer came in time and the rest was cancelled."
+              },
+              "deadlineAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "remainingProductsRwf": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "The goods of the shops that have not cancelled."
+              },
+              "cancelledShopNames": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CC-55: the choice asked of the shopper when a shop cancels the larger part of the order."
+          },
+          "vendorSlices": {
+            "type": "array",
+            "description": "CC-55: each shop's part of the order as it stands now. Never a commission, a shop's earnings, a seller id or a pickup code. Empty for an order from before the marketplace.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reference",
+                "shopName",
+                "state",
+                "subtotalRwf"
+              ],
+              "properties": {
+                "reference": {
+                  "type": "string",
+                  "description": "Such as BB-7K3M-9QXP-R1-2."
+                },
+                "shopName": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "PAID_PENDING_ACCEPT",
+                    "ACCEPTED",
+                    "READY_FOR_PICKUP",
+                    "PICKED_UP",
+                    "IN_TRANSIT",
+                    "DELIVERED",
+                    "CANCELLED_BEFORE_PICKUP",
+                    "ON_HOLD"
+                  ],
+                  "description": "Where the shop's part of the order stands. An unpaid order is never shown to the shop."
+                },
+                "subtotalRwf": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
           }
         },
         "required": [
@@ -11360,7 +11881,11 @@
           "fulfillment",
           "cancellationRequest",
           "canRequestCancellation",
-          "canCreatePrivateLink"
+          "canCreatePrivateLink",
+          "estimatedDeliveryWindow",
+          "fulfillments",
+          "shopperChoice",
+          "vendorSlices"
         ],
         "additionalProperties": false,
         "description": "Private customer projection. Supplier costs, payer number, raw receipts and internal notes are excluded."
@@ -11878,6 +12403,372 @@
             ],
             "minimum": 0,
             "description": "CC-29: the straight-line distance from Silverback Mall to the delivery pin in metres; stored on quotes and orders when the routing provider keeps it (bands and fake), null otherwise."
+          },
+          "hasThirdParty": {
+            "type": "boolean",
+            "description": "CC-55: the order has a marketplace shop's goods."
+          },
+          "complaintPayoutHoldActive": {
+            "type": "boolean",
+            "description": "CC-55: payouts for this order are paused over a complaint."
+          },
+          "shopperChoiceState": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "DELIVER_REMAINING",
+                  "CANCEL_REST",
+                  "AUTO_CANCELLED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shopperChoiceDeadlineAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimatedDeliveryWindow": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "CC-55: what the shopper was told at payment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "isDeliveryOverridden": {
+            "type": "boolean",
+            "description": "CC-55: Staff set the delivery fee by hand."
+          },
+          "effectiveDeliveryRwf": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "CC-55: the delivery fee that still applies after cancelled slices; null for an order from before the marketplace engine."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorSlices": {
+            "type": "array",
+            "description": "CC-55: the order's current slices, one per seller, each with its rider pickup. A pickup code is never part of it.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "reference",
+                "sellerId",
+                "sellerName",
+                "sellerType",
+                "sellerStatus",
+                "state",
+                "subtotalRwf",
+                "slaDeadlineAt",
+                "acceptedAt",
+                "readyForPickupAt",
+                "pickedUpAt",
+                "deliveredConfirmedAt",
+                "cancelledAt",
+                "cancellationReason",
+                "stop"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "reference": {
+                  "type": "string"
+                },
+                "sellerId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sellerName": {
+                  "type": "string"
+                },
+                "sellerType": {
+                  "type": "string",
+                  "enum": [
+                    "FIRST_PARTY",
+                    "THIRD_PARTY"
+                  ]
+                },
+                "sellerStatus": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT",
+                    "PENDING_APPROVAL",
+                    "APPROVED",
+                    "REJECTED",
+                    "SUSPENDED",
+                    "CLOSED"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "PAID_PENDING_ACCEPT",
+                    "ACCEPTED",
+                    "READY_FOR_PICKUP",
+                    "PICKED_UP",
+                    "IN_TRANSIT",
+                    "DELIVERED",
+                    "CANCELLED_BEFORE_PICKUP",
+                    "ON_HOLD"
+                  ],
+                  "description": "Where the shop's part of the order stands. An unpaid order is never shown to the shop."
+                },
+                "subtotalRwf": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "slaDeadlineAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "acceptedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "readyForPickupAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pickedUpAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "deliveredConfirmedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cancelledAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cancellationReason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "stop": {
+                  "description": "The live pickup of the slice, else its latest cancelled one; null until a trip is planned.",
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "fulfillmentId",
+                        "fulfillmentSequence",
+                        "state",
+                        "sequence",
+                        "pickupCodeAttempts",
+                        "pickupCodeLocked"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "fulfillmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "fulfillmentSequence": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING_PACK",
+                            "READY_FOR_PICKUP",
+                            "COLLECTED",
+                            "CANCELLED"
+                          ]
+                        },
+                        "sequence": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "pickupCodeAttempts": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "pickupCodeLocked": {
+                          "type": "boolean",
+                          "description": "Too many wrong codes: only Operations can confirm this pickup now."
+                        }
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "fulfillments": {
+            "type": "array",
+            "description": "CC-55: every rider trip of the order, in order. riderReference and deliveryState are still the first trip's.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "sequence",
+                "state",
+                "riderReference",
+                "heldAtHub",
+                "splitReason",
+                "collectedAt",
+                "deliveredAt",
+                "deliveredConfirmedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "heldAtHub": {
+                  "type": "boolean"
+                },
+                "deliveredAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string"
+                },
+                "riderReference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "splitReason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "collectedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "deliveredConfirmedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
           }
         },
         "required": [
@@ -11907,7 +12798,16 @@
           "receipts",
           "attempts",
           "notifications",
-          "deliveryAttempts"
+          "deliveryAttempts",
+          "hasThirdParty",
+          "complaintPayoutHoldActive",
+          "shopperChoiceState",
+          "shopperChoiceDeadlineAt",
+          "estimatedDeliveryWindow",
+          "isDeliveryOverridden",
+          "effectiveDeliveryRwf",
+          "vendorSlices",
+          "fulfillments"
         ],
         "additionalProperties": false
       },
@@ -16295,7 +17195,10 @@
           "holderNameMismatch",
           "fastPayoutEnabled",
           "negativeBalanceSince",
-          "trustedGuide"
+          "trustedGuide",
+          "visibleToShoppers",
+          "payoutDestinationVersion",
+          "payoutDestinationVerifiedAt"
         ],
         "properties": {
           "sellerId": {
@@ -16586,6 +17489,28 @@
           },
           "trustedGuide": {
             "$ref": "#/components/schemas/TrustedGuide"
+          },
+          "visibleToShoppers": {
+            "type": "boolean",
+            "description": "CC-55: the shop's own switch (POST /staff/vendors/{sellerId}/visibility). Shoppers see the shop only while this is on and the marketplace is open."
+          },
+          "payoutDestinationVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "CC-55: goes up each time the shop changes where it is paid; POST /staff/vendors/{sellerId}/payout-destination/verify names it."
+          },
+          "payoutDestinationVerifiedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "CC-55: when Finance confirmed the current destination; null when it has not."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -21350,6 +22275,548 @@
             "description": "The brief as plain text, ready to send to the rider. It holds pickup codes: never log or store it."
           }
         }
+      },
+      "PublicShop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "name",
+          "isFirstParty",
+          "neighborhood",
+          "bio",
+          "logoUrl",
+          "bannerUrl",
+          "ratingCount",
+          "ratingAverage",
+          "productCount",
+          "openNow",
+          "nextOpenLabel",
+          "hours"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "name": {
+            "type": "string"
+          },
+          "isFirstParty": {
+            "type": "boolean",
+            "description": "True for BeautyBOX's own shop."
+          },
+          "neighborhood": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logoUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Null until the shop's branding has a reviewed public copy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bannerUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Null until the shop's branding has a reviewed public copy."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ratingCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ratingAverage": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "One decimal place; null until the shop has a rating."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "productCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Products a shopper can see now that have at least one active option."
+          },
+          "openNow": {
+            "type": "boolean",
+            "description": "Whether the shop's dispatch point is open now, in Kigali time. BeautyBOX's own shop is always open."
+          },
+          "nextOpenLabel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "While the shop is closed, when it opens next, such as \"Opens tomorrow at 08:00\"; null while it is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WeeklyHours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "CC-55: a shop as shoppers see it. It is known by its slug and name: no seller id, contact, tax number, document or payout detail is ever part of it."
+      },
+      "PublicShopList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/PublicShop"
+            }
+          }
+        }
+      },
+      "PublicShopResult": {
+        "description": "CC-55: an open shop, or the notice that its owner has paused it (its name and page address only).",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "shop"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "OPEN"
+                ]
+              },
+              "shop": {
+                "$ref": "#/components/schemas/PublicShop"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "status",
+              "shopName",
+              "slug"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PAUSED"
+                ]
+              },
+              "shopName": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              }
+            }
+          }
+        ]
+      },
+      "SaveShopInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion",
+          "sellerSlug"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "sellerSlug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "The slug of the shop whose lines are set aside, from the cart line's seller."
+          }
+        }
+      },
+      "CartMarketplace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hasThirdPartyItems",
+          "thirdPartyShopCount",
+          "maxVendorsPerOrder",
+          "afterKigaliCutoff",
+          "cutoffLabel",
+          "totalUnits",
+          "maxBagTotalUnits",
+          "bulkyUnits",
+          "maxBagBulkyItems"
+        ],
+        "properties": {
+          "hasThirdPartyItems": {
+            "type": "boolean",
+            "description": "The bag has goods of a marketplace shop the shopper can see."
+          },
+          "thirdPartyShopCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Marketplace shops in the bag; BeautyBOX's own shop is not counted."
+          },
+          "maxVendorsPerOrder": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "afterKigaliCutoff": {
+            "type": "boolean",
+            "description": "True when the bag has a marketplace shop's goods and the Kigali same-day cutoff has passed."
+          },
+          "cutoffLabel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "description": "The same-day cutoff as a Kigali clock time, such as 16:30, while it applies to this bag; null otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxBagTotalUnits": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "bulkyUnits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxBagBulkyItems": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "description": "CC-55: what the cart page needs to explain a bag from several shops. A line the shopper can no longer see is counted for nothing here."
+      },
+      "VendorMoney": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "balances",
+          "payoutHoldActive",
+          "fastPayoutEnabled",
+          "holdHours",
+          "negativeBalanceSince",
+          "payoutDestination",
+          "recentEntries",
+          "recentPayouts"
+        ],
+        "properties": {
+          "balances": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "maturedRwf",
+              "pendingRwf",
+              "totalRwf"
+            ],
+            "properties": {
+              "maturedRwf": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "pendingRwf": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "totalRwf": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "description": "Whole RWF. Matured is what can be paid out now; pending is still inside its hold. A negative amount means the shop owes BeautyBOX."
+          },
+          "payoutHoldActive": {
+            "type": "boolean",
+            "description": "Finance has paused payouts to this shop."
+          },
+          "fastPayoutEnabled": {
+            "type": "boolean"
+          },
+          "holdHours": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How long a new earning is held before it can be paid out."
+          },
+          "negativeBalanceSince": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payoutDestination": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "method",
+                  "destinationMasked",
+                  "accountHolderName",
+                  "verifiedAt"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "MTN_MOMO_RWA",
+                      "AIRTEL_RWA",
+                      "BANK_TRANSFER"
+                    ]
+                  },
+                  "destinationMasked": {
+                    "type": "string",
+                    "description": "Masked: never the full number."
+                  },
+                  "accountHolderName": {
+                    "type": "string"
+                  },
+                  "verifiedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recentEntries": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The newest 50 ledger entries, newest first. A debit is a negative amount.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "type",
+                "amountRwf",
+                "availableAt",
+                "createdAt",
+                "orderReference",
+                "note"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "EARNING",
+                    "RETURN_CLAWBACK",
+                    "RETURN_COLLECTION_FEE",
+                    "RETURN_DELIVERY_REFUND",
+                    "PAYOUT_DEBIT",
+                    "PAYOUT_REVERSAL",
+                    "MANUAL_ADJUSTMENT"
+                  ]
+                },
+                "amountRwf": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "availableAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "orderReference": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "The shop's own order reference the entry belongs to, when it belongs to one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "note": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "recentPayouts": {
+            "type": "array",
+            "maxItems": 20,
+            "description": "The newest 20 payouts, newest first.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "state",
+                "amountRwf",
+                "destinationMasked",
+                "providerReference",
+                "failureNote",
+                "createdAt",
+                "resolvedAt"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "DRAFT",
+                    "PROCESSING",
+                    "PAID",
+                    "NEEDS_REVIEW",
+                    "FAILED",
+                    "CANCELLED"
+                  ]
+                },
+                "amountRwf": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "destinationMasked": {
+                  "type": "string"
+                },
+                "providerReference": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "failureNote": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "resolvedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "CC-55: the signed-in shop's own money. Only this shop's balances, ledger entries and payouts: no shopper, no other shop, no full payout number."
       }
     },
     "parameters": {

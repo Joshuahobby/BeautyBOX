@@ -279,6 +279,9 @@ export const vendorOrderQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });
 
+/** GET /vendor/money. */
+export const vendorMoneyQuery = z.strictObject({ expectedSellerId: z.uuid().optional() });
+
 /** POST /vendor/orders/{vendorOrderId}/accept and /ready. */
 export const vendorOrderStepInput = z.strictObject({ expectedSellerId: z.uuid().optional(), expectedOrderVersion: version });
 

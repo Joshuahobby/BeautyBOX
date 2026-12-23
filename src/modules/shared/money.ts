@@ -15,6 +15,13 @@ export function toRwf(value: bigint | number): number {
   return n;
 }
 
+/** A ledger amount or balance, which may be negative (a debit, or money a seller owes). */
+export function toSignedRwf(value: bigint): number {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || BigInt(n) !== value) throw new RangeError("RWF amount outside safe integer range");
+  return n;
+}
+
 export function sumRwf(values: readonly number[]): number {
   let total = 0n;
   for (const v of values) total += BigInt(toRwf(v));

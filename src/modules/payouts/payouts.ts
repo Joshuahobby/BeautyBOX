@@ -35,7 +35,8 @@ import { adapterOutcome } from "./adapter";
 const HOUR_MS = 3_600_000;
 export const DESTINATION_COOLDOWN_MS = 24 * HOUR_MS;
 
-const OUTSTANDING: readonly PayoutState[] = ["DRAFT", "PROCESSING", "NEEDS_REVIEW"];
+/** A payout in one of these states is still in progress: a seller has at most one. */
+export const OUTSTANDING: readonly PayoutState[] = ["DRAFT", "PROCESSING", "NEEDS_REVIEW"];
 
 /**
  * The seller's outstanding payout, if any, read through the partial unique index

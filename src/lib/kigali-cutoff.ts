@@ -1,5 +1,5 @@
 import { DEFAULT_KIGALI_DELIVERY_PROMISE } from "./delivery-promise";
-import { CLOCK, type Day, type WeeklyHours } from "./weekly-hours";
+import { CLOCK, DAYS, DAY_LABEL, type Day, type WeeklyHours } from "./weekly-hours";
 
 export type { WeeklyHours } from "./weekly-hours";
 
@@ -26,6 +26,41 @@ function minutes(clock: string): number {
   return Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
 }
 
+/** The Kigali weekday and the minutes since midnight there, seconds included as a fraction. */
+function kigaliMoment(now: Date): { day: Day; current: number } {
+  const parts = kigaliClock.formatToParts(now);
+  const day = parts.find((p) => p.type === "weekday")!.value.toLowerCase() as Day;
+  const hour = Number(parts.find((p) => p.type === "hour")!.value);
+  const minute = Number(parts.find((p) => p.type === "minute")!.value);
+  return { day, current: hour * 60 + minute + now.getUTCSeconds() / 60 + now.getUTCMilliseconds() / 60000 };
+}
+
+/** Whether the Kigali same-day cutoff ("16:30") has passed at `now`. The cutoff minute itself is still in time. */
+export function isAfterKigaliCutoff(now: Date, cutoffKigali: string): boolean {
+  if (!CLOCK.test(cutoffKigali)) throw new RangeError("Invalid Kigali cutoff");
+  return kigaliMoment(now).current > minutes(cutoffKigali);
+}
+
+/**
+ * Whether a shop is open at `now` in Kigali and, when it is not, when it opens next ("Opens today at
+ * 08:00", "Opens tomorrow at 08:00", "Opens Monday at 08:00"). A shop without stored hours is shown as
+ * open: there is nothing true to announce about it.
+ */
+export function kigaliOpenState(hours: WeeklyHours | null, now: Date): { openNow: boolean; nextOpenLabel: string | null } {
+  if (!hours) return { openNow: true, nextOpenLabel: null };
+  const { day, current } = kigaliMoment(now);
+  const today = hours[day];
+  if (today && current >= minutes(today.opens) && current < minutes(today.closes)) return { openNow: true, nextOpenLabel: null };
+  if (today && current < minutes(today.opens)) return { openNow: false, nextOpenLabel: `Opens today at ${today.opens}` };
+  const from = DAYS.indexOf(day);
+  for (let ahead = 1; ahead <= DAYS.length; ahead++) {
+    const next = DAYS[(from + ahead) % DAYS.length]!;
+    const range = hours[next];
+    if (range) return { openNow: false, nextOpenLabel: `Opens ${ahead === 1 ? "tomorrow" : DAY_LABEL[next]} at ${range.opens}` };
+  }
+  return { openNow: false, nextOpenLabel: null };
+}
+
 function sameDay(reason: "BEFORE_CUTOFF" | "FIRST_PARTY_ONLY", label: string) {
   return { window: "SAME_DAY", label, reason } as const;
 }
@@ -43,11 +78,7 @@ export function evaluateKigaliDeliveryWindow(input: DeliveryWindowInput) {
     throw new RangeError("Invalid Kigali cutoff or shop closing buffer");
   }
   const cutoff = minutes(cutoffKigali);
-  const parts = kigaliClock.formatToParts(now);
-  const day = parts.find((p) => p.type === "weekday")!.value.toLowerCase() as Day;
-  const hour = Number(parts.find((p) => p.type === "hour")!.value);
-  const minute = Number(parts.find((p) => p.type === "minute")!.value);
-  const current = hour * 60 + minute + now.getUTCSeconds() / 60 + now.getUTCMilliseconds() / 60000;
+  const { day, current } = kigaliMoment(now);
   if (current > cutoff) return nextMorning("AFTER_CUTOFF");
   if (shopHours.length === 0) return nextMorning("SHOP_CLOSED");
 
