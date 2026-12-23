@@ -4,12 +4,12 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { ArrowUp, Headset, Mail, MessageCircle, Phone, RotateCcw, Sparkles, X } from "lucide-react";
+import { ArrowUp, CheckCircle2, Clock, Headset, Mail, MessageCircle, Phone, RotateCcw, Sparkles, Sunrise, Tag, Truck, X, Zap } from "lucide-react";
 import { QuickAdd } from "@/components/commerce/QuickAdd";
 import { api, ApiError, ensureGuestSession } from "@/lib/api-client";
 import { toCanonicalRwandaPhone } from "@/lib/phone-input";
-import { formatNezaRwf, nezaMessages, type NezaLocale, type NezaMessages } from "@/content/neza/messages";
-import type { ChatAction, ChatResult, ProductCard } from "@/modules/neza/chat";
+import { formatNezaKigaliDateTime, formatNezaRwf, nezaCount, nezaMessages, type NezaLocale, type NezaMessages } from "@/content/neza/messages";
+import type { BundleCard, ChatAction, ChatResult, DeliveryEstimateCard, ProductCard, ShopCard } from "@/modules/neza/chat";
 import styles from "./NezaChat.module.css";
 
 // Neza, BeautyBOX's support chat (DR-114). A floating button at the bottom right of every
@@ -132,7 +132,40 @@ function ReplyText({ text }: { text: string }) {
   );
 }
 
-function Products({ products, m, locale, onOpen }: { products: ProductCard[]; m: NezaMessages; locale: NezaLocale; onOpen: () => void }) {
+/**
+ * A link inside this site, or null. The server only ever sends such links; a card restored from
+ * an older or damaged saved conversation is shown without one instead of breaking the chat.
+ */
+export function internalHref(href: unknown): string | null {
+  return typeof href === "string" && href.length <= 200 && /^\/(?!\/)[^\s\\]*$/.test(href) ? href : null;
+}
+
+/** A card's name: a link to its page, or plain words when the card carries no usable link. */
+function CardName({ href, name, onNavigate }: { href: string | null; name: string; onNavigate: () => void }) {
+  return href ? (
+    <Link href={href} className={styles.infoTitle} onClick={onNavigate}>
+      {name}
+    </Link>
+  ) : (
+    <span className={styles.infoTitle}>{name}</span>
+  );
+}
+
+export function Products({
+  products,
+  m,
+  locale,
+  onOpen,
+  onNavigate,
+}: {
+  products: ProductCard[];
+  m: NezaMessages;
+  locale: NezaLocale;
+  /** A product was opened: counted, then the chat closes. */
+  onOpen: () => void;
+  /** Another page was opened from the card: the chat closes. */
+  onNavigate: () => void;
+}) {
   return (
     <ul className={styles.cards}>
       {products.map((p) => (
@@ -157,6 +190,18 @@ function Products({ products, m, locale, onOpen }: { products: ProductCard[]; m:
                 </s>
               ) : null}
             </span>
+            {p.seller?.name ? (
+              <span className={styles.soldBy}>
+                {m.product.soldBy}{" "}
+                {p.seller.slug ? (
+                  <Link href={`/shops/${encodeURIComponent(p.seller.slug)}`} className={styles.soldByLink} onClick={onNavigate}>
+                    {p.seller.name}
+                  </Link>
+                ) : (
+                  <span className={styles.soldByName}>{p.seller.name}</span>
+                )}
+              </span>
+            ) : null}
             {p.variantId ? (
               <div className={styles.cardAdd}>
                 <QuickAdd variantId={p.variantId} title={p.title} />
@@ -170,6 +215,125 @@ function Products({ products, m, locale, onOpen }: { products: ProductCard[]; m:
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Shops Neza found (CC-56): each links to the shop's page and says whether it is open now. */
+export function Shops({ shops, m, locale, onNavigate }: { shops: ShopCard[]; m: NezaMessages; locale: NezaLocale; onNavigate: () => void }) {
+  return (
+    <ul className={styles.cards} aria-label={m.shop.heading}>
+      {shops.map((shop) => (
+        <li key={shop.slug} className={styles.infoCard}>
+          <div className={styles.infoHead}>
+            <CardName href={internalHref(shop.href)} name={shop.name} onNavigate={onNavigate} />
+            <span className={`${styles.pill} ${shop.openNow ? styles.pillGood : ""}`}>
+              {shop.openNow ? <CheckCircle2 size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}
+              {shop.openNow ? m.shop.open : m.shop.closed}
+            </span>
+          </div>
+          <p className={styles.infoMeta}>
+            {shop.neighborhood ? <span>{shop.neighborhood}</span> : null}
+            <span className={styles.numeric}>{nezaCount(shop.productCount, m.shop.products, locale)}</span>
+          </p>
+          {!shop.openNow && shop.nextOpenLabel ? <p className={styles.infoNote}>{shop.nextOpenLabel}</p> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Live bundles (CC-56): what the shopper saves, who sells it and when it ends. */
+export function Bundles({ bundles, m, locale, onNavigate }: { bundles: BundleCard[]; m: NezaMessages; locale: NezaLocale; onNavigate: () => void }) {
+  return (
+    <ul className={styles.cards} aria-label={m.bundle.heading}>
+      {bundles.map((bundle) => {
+        const ends = bundle.endsAt ? formatNezaKigaliDateTime(bundle.endsAt, locale) : null;
+        return (
+          <li key={bundle.id} className={styles.infoCard}>
+            <div className={styles.infoHead}>
+              <CardName href={internalHref(bundle.href)} name={bundle.name} onNavigate={onNavigate} />
+              <span className={`${styles.pill} ${styles.pillSaving} ${styles.numeric}`}>
+                <Tag size={14} aria-hidden="true" />
+                <span className="visually-hidden">{m.bundle.saving} </span>-{bundle.percentOff}%
+              </span>
+            </div>
+            <p className={styles.infoMeta}>
+              <span className={styles.numeric}>{nezaCount(bundle.productCount, m.bundle.items, locale)}</span>
+              <span>
+                {m.product.soldBy} {bundle.shopName ?? "BeautyBOX"}
+              </span>
+            </p>
+            {ends && bundle.endsAt ? (
+              <p className={styles.infoNote}>
+                {m.bundle.ends}{" "}
+                <time dateTime={bundle.endsAt} className={styles.numeric}>
+                  {ends}
+                </time>{" "}
+                ({m.kigaliTime})
+              </p>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** When a bag would arrive in Kigali and what delivery costs (CC-56), from the published rules. */
+export function DeliveryEstimate({ estimate, m, locale, onNavigate }: { estimate: DeliveryEstimateCard; m: NezaMessages; locale: NezaLocale; onNavigate: () => void }) {
+  const id = useId();
+  const href = internalHref(estimate.href);
+  const sameDay = estimate.window === "SAME_DAY";
+  const knownWindow = sameDay || estimate.window === "NEXT_MORNING";
+  const severalShops = estimate.shopCount > 1;
+  const fee = typeof estimate.feeRwf === "number" ? estimate.feeRwf : null;
+  const extra = severalShops && typeof estimate.extraStopFeeRwf === "number" ? estimate.extraStopFeeRwf : null;
+  const cutoff = typeof estimate.cutoffKigali === "string" && /^\d{2}:\d{2}$/.test(estimate.cutoffKigali) ? estimate.cutoffKigali : null;
+  return (
+    <section className={styles.estimate} aria-labelledby={`${id}-title`}>
+      <div className={styles.infoHead}>
+        <p id={`${id}-title`} className={styles.estimateTitle}>
+          <Truck size={16} aria-hidden="true" />
+          {m.delivery.title}
+        </p>
+        {knownWindow ? (
+          <span className={`${styles.pill} ${sameDay ? styles.pillGood : ""}`}>
+            {sameDay ? <Zap size={14} aria-hidden="true" /> : <Sunrise size={14} aria-hidden="true" />}
+            {sameDay ? m.delivery.sameDay : m.delivery.nextMorning}
+          </span>
+        ) : null}
+      </div>
+      {estimate.label ? <p>{estimate.label}</p> : null}
+      <dl className={styles.facts}>
+        <div>
+          <dt>{m.delivery.fee}</dt>
+          <dd>
+            {fee === null ? m.delivery.feeUnknown : <span className={styles.numeric}>{formatNezaRwf(fee, locale)}</span>}
+            {estimate.bandLabel ? <span className={styles.factNote}> · {estimate.bandLabel}</span> : null}
+          </dd>
+        </div>
+        {cutoff ? (
+          <div>
+            <dt>{m.delivery.cutoff}</dt>
+            <dd>
+              <span className={styles.numeric}>{cutoff}</span> ({m.kigaliTime})
+            </dd>
+          </div>
+        ) : null}
+        {extra !== null ? (
+          <div>
+            <dt>{m.delivery.extraShop}</dt>
+            <dd className={styles.numeric}>{formatNezaRwf(extra, locale)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {severalShops ? <p className={styles.infoNote}>{m.delivery.sealedBag}</p> : null}
+      {href ? (
+        <Link href={href} className={styles.cardLink} onClick={onNavigate}>
+          {m.delivery.link}
+        </Link>
+      ) : null}
+    </section>
   );
 }
 
@@ -510,10 +674,20 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
                   <div className={styles.bubble} data-source={entry.reply.source}>
                     <span className="visually-hidden">{nezaMessages[entry.locale].neza}: </span>
                     <ReplyText text={entry.reply.text} />
-                    {entry.reply.products.length ? (
-                      <Products products={entry.reply.products} m={nezaMessages[entry.locale]} locale={entry.locale} onOpen={() => { sendEvent("PRODUCT_OPEN", entry.locale); close(); }} />
+                    {entry.reply.products?.length ? (
+                      <Products products={entry.reply.products} m={nezaMessages[entry.locale]} locale={entry.locale} onOpen={() => { sendEvent("PRODUCT_OPEN", entry.locale); close(); }} onNavigate={close} />
                     ) : null}
-                    <Actions actions={entry.reply.actions} support={support} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
+                    {/* CC-56 cards. A conversation saved before them has none of these fields. */}
+                    {entry.reply.shops?.length ? (
+                      <Shops shops={entry.reply.shops} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
+                    ) : null}
+                    {entry.reply.bundles?.length ? (
+                      <Bundles bundles={entry.reply.bundles} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
+                    ) : null}
+                    {entry.reply.deliveryEstimate ? (
+                      <DeliveryEstimate estimate={entry.reply.deliveryEstimate} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
+                    ) : null}
+                    <Actions actions={entry.reply.actions ?? []} support={support} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
                   </div>
                 </div>
               ) : (

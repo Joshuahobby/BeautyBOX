@@ -300,6 +300,7 @@
 
 /* A reply with product cards or a form uses the full width of the conversation. */
 .bubble:has(> .cards),
+.bubble:has(> .estimate),
 .bubble:has(> .order) {
   width: 100%;
   max-width: 100%;
@@ -481,6 +482,177 @@
   min-height: var(--control-min-hit-target);
   color: var(--color-primary);
   font-weight: 700;
+}
+
+/* "Sold by" under a product's price (CC-56). The shop's name is a 44 px target when it links. */
+
+.soldBy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-1);
+  min-width: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.soldByName {
+  min-width: 0;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.soldByLink {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-min-hit-target);
+  color: var(--color-primary);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Shop, bundle and delivery cards (CC-56). Every child may shrink and long names wrap, so a
+   card never makes the chat scroll sideways, down to a 320 px phone. */
+
+.infoCard,
+.estimate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  overflow-wrap: anywhere;
+}
+
+.estimate {
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.infoHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--space-2);
+  min-width: 0;
+}
+
+.infoTitle,
+.estimateTitle {
+  flex: 1 1 120px;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control-min-hit-target);
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+a.infoTitle {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.estimateTitle svg,
+.pill svg {
+  flex: none;
+}
+
+/* A status in words with an icon, never colour alone. It keeps its width and stays on one line;
+   the name beside it wraps instead. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 3px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.pillGood {
+  border-color: transparent;
+  background: var(--color-success-surface);
+  color: var(--color-success-text);
+}
+
+.pillSaving {
+  border-color: transparent;
+  background: var(--color-primary);
+  color: var(--color-primary-text);
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
+.infoMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.infoMeta > span {
+  min-width: 0;
+}
+
+.infoNote {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+}
+
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  min-width: 0;
+}
+
+.facts dt {
+  min-width: 0;
+  color: var(--color-muted);
+}
+
+.facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+}
+
+.factNote {
+  color: var(--color-muted);
+  font-weight: 400;
 }
 
 /* Talk to a person, order check, links */
@@ -700,7 +872,9 @@
 .primary:focus-visible,
 .textButton:focus-visible,
 .cardLink:focus-visible,
-.cardTitle:focus-visible {
+.cardTitle:focus-visible,
+.soldByLink:focus-visible,
+.infoTitle:focus-visible {
   outline: var(--control-focus-width) solid var(--color-accent);
   outline-offset: var(--control-focus-gap);
 }

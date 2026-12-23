@@ -88,6 +88,7 @@ export function SettingsEditor({
     nezaEnabled: settings.nezaEnabled ?? false,
     nezaProfile: settings.nezaProfile ?? "",
     nezaAllowance: microsToAmount(settings.nezaAllowanceMicros ?? null),
+    nezaMarketplaceEnabled: settings.nezaMarketplaceEnabled ?? false,
     vendorSignupEnabled: settings.vendorSignupEnabled ?? false,
     vendorPushEnabled: settings.vendorPushEnabled ?? false,
     reason: "",
@@ -142,6 +143,7 @@ export function SettingsEditor({
       // The billing currency always follows the selected profile.
       nezaCurrency: f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? settings.nezaCurrency ?? null) : null,
       nezaAllowanceMicros: allowance,
+      nezaMarketplaceEnabled: f.nezaMarketplaceEnabled,
       // The marketplace switch is not sent: it stays off until third-party listings are built.
       vendorSignupEnabled: f.vendorSignupEnabled,
       vendorPushEnabled: f.vendorPushEnabled,
@@ -188,7 +190,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "nezaMarketplaceEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -300,6 +302,7 @@ export function SettingsEditor({
           error={errors.nezaAllowanceMicros ?? errors.nezaCurrency}
           help="Per UTC calendar month, in the profile's billing currency. Leave empty or enter 0 to hide Neza. When the month's allowance is used up, Neza points shoppers to the team until the next month."
         />
+        {check("nezaMarketplaceEnabled", "Let Neza search shops, bundles and Kigali delivery estimates (still shows only shops visible to shoppers)")}
       </fieldset>
 
       <fieldset id="settings-sellers" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>

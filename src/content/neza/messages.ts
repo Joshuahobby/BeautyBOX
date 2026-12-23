@@ -43,6 +43,40 @@ export type NezaMessages = {
     view: string;
     from: string;
     regular: string;
+    /** Before the shop's name: "Sold by Kigali Glow". */
+    soldBy: string;
+  };
+  // Neza 2.0 cards (CC-56). A count line carries {count}; see nezaCount.
+  /** After a time or a date, in brackets: "16:30 (Kigali time)". */
+  kigaliTime: string;
+  shop: {
+    /** Names the list of shop cards for a screen reader. */
+    heading: string;
+    open: string;
+    closed: string;
+    products: NezaCountForms;
+  };
+  bundle: {
+    heading: string;
+    /** Read before the "-20%" pill by a screen reader. */
+    saving: string;
+    items: NezaCountForms;
+    /** Before the end date: "Ends 24 Dec 2026, 18:00". */
+    ends: string;
+  };
+  delivery: {
+    title: string;
+    sameDay: string;
+    nextMorning: string;
+    fee: string;
+    /** Shown in place of the fee until the shopper has given a place. */
+    feeUnknown: string;
+    /** Names the time after which an order arrives the next morning. */
+    cutoff: string;
+    /** Before the fee each further shop adds. */
+    extraShop: string;
+    sealedBag: string;
+    link: string;
   };
   order: {
     title: string;
@@ -78,6 +112,9 @@ export type NezaMessages = {
     generic: string;
   };
 };
+
+/** A count line for one thing and for several, each with {count}. */
+export type NezaCountForms = { one: string; other: string };
 
 export const nezaMessages: Record<NezaLocale, NezaMessages> = {
   en: {
@@ -115,6 +152,31 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       view: "View",
       from: "From",
       regular: "Regular price",
+      soldBy: "Sold by",
+    },
+    kigaliTime: "Kigali time",
+    shop: {
+      heading: "Shops",
+      open: "Open now",
+      closed: "Closed",
+      products: { one: "{count} product", other: "{count} products" },
+    },
+    bundle: {
+      heading: "Bundles",
+      saving: "Saving",
+      items: { one: "{count} product", other: "{count} products" },
+      ends: "Ends",
+    },
+    delivery: {
+      title: "Kigali delivery estimate",
+      sameDay: "Same-day delivery",
+      nextMorning: "Next morning",
+      fee: "Delivery fee",
+      feeUnknown: "The fee depends on where we deliver.",
+      cutoff: "Same-day cut-off",
+      extraShop: "Each extra shop adds",
+      sealedBag: "Products from several shops arrive together in one sealed bag.",
+      link: "Delivery details",
     },
     order: {
       title: "Check an order",
@@ -202,6 +264,31 @@ export const nezaMessages: Record<NezaLocale, NezaMessages> = {
       view: "Voir",
       from: "À partir de",
       regular: "Prix habituel",
+      soldBy: "Vendu par",
+    },
+    kigaliTime: "heure de Kigali",
+    shop: {
+      heading: "Boutiques",
+      open: "Ouvert",
+      closed: "Fermé",
+      products: { one: "{count} produit", other: "{count} produits" },
+    },
+    bundle: {
+      heading: "Lots",
+      saving: "Réduction",
+      items: { one: "{count} produit", other: "{count} produits" },
+      ends: "Se termine le",
+    },
+    delivery: {
+      title: "Estimation de livraison à Kigali",
+      sameDay: "Livraison le jour même",
+      nextMorning: "Le lendemain matin",
+      fee: "Frais de livraison",
+      feeUnknown: "Les frais dépendent du lieu de livraison.",
+      cutoff: "Limite pour le jour même",
+      extraShop: "Chaque boutique supplémentaire ajoute",
+      sealedBag: "Les produits de plusieurs boutiques arrivent ensemble dans un seul sac scellé.",
+      link: "Détails de la livraison",
     },
     order: {
       title: "Vérifier une commande",
@@ -271,4 +358,25 @@ export function formatNezaRwf(amount: number, locale: NezaLocale): string {
   return locale === "fr"
     ? `${new Intl.NumberFormat("fr-FR").format(amount)} RWF`
     : `RWF ${new Intl.NumberFormat("en-US").format(amount)}`;
+}
+
+/**
+ * "1 product", "4 products", "1 produit", "1 200 produits". French counts nothing and one thing
+ * in the singular; English only one.
+ */
+export function nezaCount(count: number, forms: NezaCountForms, locale: NezaLocale): string {
+  const n = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  const single = locale === "fr" ? n < 2 : n === 1;
+  return (single ? forms.one : forms.other).replace("{count}", new Intl.NumberFormat(locale === "fr" ? "fr-FR" : "en-US").format(n));
+}
+
+const kigaliDateTime: Record<NezaLocale, Intl.DateTimeFormat> = {
+  en: new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kigali", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+  fr: new Intl.DateTimeFormat("fr-FR", { timeZone: "Africa/Kigali", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+};
+
+/** A moment as Kigali reads it ("24 Dec 2026, 18:00"), or null when the text is not a date. */
+export function formatNezaKigaliDateTime(iso: string, locale: NezaLocale): string | null {
+  const at = new Date(iso);
+  return typeof iso === "string" && !Number.isNaN(at.getTime()) ? kigaliDateTime[locale].format(at) : null;
 }

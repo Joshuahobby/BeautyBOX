@@ -1,8 +1,10 @@
 // Never match a prefix such as /api or arbitrary Next page data.
 export function storefront(path: string) {
   return (
-    ["/", "/shop", "/cart", "/app-settings"].includes(path) ||
-    /^\/products\/[\w-]+$/.test(path)
+    ["/", "/shop", "/shops", "/cart", "/app-settings"].includes(path) ||
+    /^\/products\/[\w-]+$/.test(path) ||
+    // The shop directory and one shop's page (Phase 2 M3c), never anything below a shop.
+    /^\/shops\/[\w-]+$/.test(path)
   );
 }
 export function staticAsset(url: URL, origin: string) {
