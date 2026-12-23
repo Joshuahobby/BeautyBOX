@@ -848,6 +848,9 @@ model SettingsVersion {
   nezaProfile            String?         @map("neza_profile")
   nezaCurrency           String?         @map("neza_currency")
   nezaAllowanceMicros    BigInt?         @map("neza_allowance_micros")
+  /// M3c: lets Neza talk about marketplace shops, bundles and delivery. Off by default, and
+  /// independent of marketplaceEnabled: a shop shoppers cannot see stays hidden from Neza too.
+  nezaMarketplaceEnabled Boolean         @default(false) @map("neza_marketplace_enabled")
   quoteTtlSeconds        Int             @map("quote_ttl_seconds")
   reservationTtlSeconds  Int             @map("reservation_ttl_seconds")
   paymentMethodAllowlist PaymentMethod[] @map("payment_method_allowlist")
@@ -920,6 +923,47 @@ model NezaDailyCounter {
 
   @@id([day, locale, event, topic, latencyBucket])
   @@map("neza_daily_counters")
+  @@schema("commerce")
+}
+
+enum NezaKnowledgeStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+
+  @@schema("commerce")
+}
+
+/// One piece of shop information in one language, written and published by staff (M3c). Neza
+/// reads only PUBLISHED entries. Plain words only: the application refuses markup, web addresses
+/// and personal details; CHECK constraints hold the slug, locale, topic, lengths and the link.
+/// Entries are archived, never deleted.
+model NezaKnowledgeEntry {
+  id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug               String
+  locale             String
+  topic              String
+  title              String
+  body               String
+  ctaHref            String?             @map("cta_href")
+  ctaLabel           String?             @map("cta_label")
+  status             NezaKnowledgeStatus @default(DRAFT)
+  version            Int                 @default(1)
+  createdByStaffId   String              @map("created_by_staff_id") @db.Uuid
+  updatedByStaffId   String              @map("updated_by_staff_id") @db.Uuid
+  publishedByStaffId String?             @map("published_by_staff_id") @db.Uuid
+  publishedAt        DateTime?           @map("published_at") @db.Timestamptz(3)
+  archivedAt         DateTime?           @map("archived_at") @db.Timestamptz(3)
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime            @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  createdBy   StaffMember  @relation("NezaKnowledgeCreatedBy", fields: [createdByStaffId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy   StaffMember  @relation("NezaKnowledgeUpdatedBy", fields: [updatedByStaffId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy StaffMember? @relation("NezaKnowledgePublishedBy", fields: [publishedByStaffId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([slug, locale])
+  @@index([locale, status, topic, updatedAt(sort: Desc), id(sort: Desc)], map: "neza_knowledge_entries_locale_status_topic_updated_idx")
+  @@map("neza_knowledge_entries")
   @@schema("commerce")
 }
 
@@ -1907,6 +1951,10 @@ model StaffMember {
   reviewedSellers      Seller[]
   reviewedKycDocuments SellerKycDocument[]
   moderatedProducts    Product[]
+
+  nezaKnowledgeCreated   NezaKnowledgeEntry[] @relation("NezaKnowledgeCreatedBy")
+  nezaKnowledgeUpdated   NezaKnowledgeEntry[] @relation("NezaKnowledgeUpdatedBy")
+  nezaKnowledgePublished NezaKnowledgeEntry[] @relation("NezaKnowledgePublishedBy")
 
   @@map("staff_members")
   @@schema("commerce")

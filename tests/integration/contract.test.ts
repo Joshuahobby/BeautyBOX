@@ -89,6 +89,12 @@ import * as supplierRoute from "@/app/api/v1/staff/suppliers/[supplierId]/route"
 import * as obligationsRoute from "@/app/api/v1/staff/supplier-obligations/route";
 import * as settlementRoute from "@/app/api/v1/staff/supplier-obligations/[obligationId]/settlement/route";
 import * as settingsRoute from "@/app/api/v1/staff/settings/route";
+import * as nezaKnowledge from "@/app/api/v1/staff/neza-knowledge/route";
+import * as nezaKnowledgeEntry from "@/app/api/v1/staff/neza-knowledge/[entryId]/route";
+import * as nezaKnowledgePublish from "@/app/api/v1/staff/neza-knowledge/[entryId]/publish/route";
+import * as nezaKnowledgeArchive from "@/app/api/v1/staff/neza-knowledge/[entryId]/archive/route";
+import * as nezaKnowledgeCounters from "@/app/api/v1/staff/neza-knowledge/counters/route";
+import { recordMetric } from "@/modules/neza/metrics";
 import * as launchListRoute from "@/app/api/v1/launch-list/route";
 import * as siteAccessRoute from "@/app/api/v1/site-access/route";
 import * as nezaChat from "@/app/api/v1/neza/chat/route";
@@ -2321,6 +2327,107 @@ describe("API contract conformance (v1.1)", () => {
     expect(money.body.recentPayouts).toHaveLength(1);
     expect(money.body.payoutDestination).toMatchObject({ method: "MTN_MOMO_RWA", destinationMasked: "0788 ••• 457" });
     expect(money.res.headers.get("cache-control")).toMatch(/^private, no-store/);
+    expectConformance();
+  });
+
+  it("Neza knowledge entries, their counters and the marketplace setting conform (CC-56)", async () => {
+    // Every CC-56 operation answers here at least once. The CHECK constraints, the audit rows,
+    // replays and the read plan are proved in phase2-m3c-schema-knowledge.test.ts.
+    const admin = await staffHeader("ADMIN");
+    const ops = await staffHeader("OPERATIONS");
+    const finance = await staffHeader("FINANCE");
+
+    // The setting is off by default; a PUT that leaves it out keeps it, and ADMIN can switch it on.
+    const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    expect(current.body.nezaMarketplaceEnabled).toBe(false);
+    const { version: _v, publicationBlocks: _p, nezaMarketplaceEnabled: _n, ...editable } = current.body;
+    const kept = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin,
+      body: { expectedVersion: current.body.version, settings: { ...editable, dispatchHours: "Synthetic hours" }, reason: "Synthetic CC-56 contract check" },
+    });
+    expect(kept.body.nezaMarketplaceEnabled).toBe(false);
+    const switched = await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin,
+      body: { expectedVersion: kept.body.version, settings: { ...editable, dispatchHours: "Synthetic hours", nezaMarketplaceEnabled: true }, reason: "Synthetic CC-56 contract check" },
+    });
+    expect(switched.body.nezaMarketplaceEnabled).toBe(true);
+
+    const draft = {
+      slug: "delivery-times", locale: "en", topic: "DELIVERY",
+      title: "When orders arrive", body: "Orders placed before the cut-off time arrive the same day in Kigali.\nLater orders arrive the next morning.",
+      ctaHref: "/delivery", ctaLabel: "Delivery details",
+    };
+    await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", { status: 401, body: draft });
+    await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", { staff: finance, status: 403, body: draft });
+    await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", { staff: ops, status: 422, body: { ...draft, title: "See https://example.test" } });
+    const created = await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", { staff: ops, status: 201, body: draft });
+    expect(created.body).toMatchObject({ ...draft, status: "DRAFT", version: 1, publishedAt: null, archivedAt: null, createdByName: "Contract OPERATIONS", publishedByName: null });
+    expect(created.res.headers.get("cache-control")).toMatch(/^private, no-store/);
+    await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", { staff: admin, status: 409, body: draft });
+    const french = await call(nezaKnowledge.POST, "POST", "/staff/neza-knowledge", {
+      staff: admin, status: 201,
+      body: { slug: "delivery-times", locale: "fr", topic: "DELIVERY", title: "Quand arrivent les commandes", body: "Les commandes passées avant l'heure limite arrivent le jour même à Kigali." },
+    });
+    expect(french.body).toMatchObject({ ctaHref: null, ctaLabel: null, createdByName: "Contract ADMIN" });
+
+    const entryId = String(created.body.id);
+    const params = { entryId };
+    const reason = "Synthetic CC-56 contract check";
+    const edited = await call(nezaKnowledgeEntry.PATCH, "PATCH", `/staff/neza-knowledge/${entryId}`, {
+      staff: admin, params, body: { expectedVersion: 1, reason, title: "When your order arrives", ctaHref: null, ctaLabel: null },
+    });
+    expect(edited.body).toMatchObject({ title: "When your order arrives", ctaHref: null, ctaLabel: null, version: 2, status: "DRAFT", updatedByName: "Contract ADMIN" });
+    await call(nezaKnowledgeEntry.PATCH, "PATCH", `/staff/neza-knowledge/${entryId}`, { staff: admin, status: 409, params, body: { expectedVersion: 1, reason, topic: "FAQ" } });
+    await call(nezaKnowledgeEntry.PATCH, "PATCH", `/staff/neza-knowledge/${entryId}`, { staff: admin, status: 422, params, body: { expectedVersion: 2, reason } });
+    const unknownId = randomUUID();
+    await call(nezaKnowledgeEntry.PATCH, "PATCH", `/staff/neza-knowledge/${unknownId}`, { staff: admin, status: 404, params: { entryId: unknownId }, body: { expectedVersion: 1, reason, topic: "FAQ" } });
+
+    const published = await call(nezaKnowledgePublish.POST, "POST", `/staff/neza-knowledge/${entryId}/publish`, { staff: ops, params, body: { expectedVersion: 2, reason } });
+    expect(published.body).toMatchObject({ status: "PUBLISHED", version: 3, publishedByName: "Contract OPERATIONS", archivedAt: null });
+    expect(published.body.publishedAt).toEqual(expect.any(String));
+    await call(nezaKnowledgePublish.POST, "POST", `/staff/neza-knowledge/${entryId}/publish`, { staff: ops, status: 409, params, body: { expectedVersion: 3, reason } });
+    await call(nezaKnowledgePublish.POST, "POST", `/staff/neza-knowledge/${entryId}/publish`, { staff: finance, status: 403, params, body: { expectedVersion: 3, reason } });
+
+    const page = await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge?locale=en&status=PUBLISHED&topic=DELIVERY&limit=1", { staff: ops });
+    expect((page.body.items as Json[]).map((item) => item.id)).toEqual([entryId]);
+    expect(page.body.nextCursor).toBeNull();
+    const firstPage = await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge?limit=1", { staff: admin });
+    expect(firstPage.body.items).toHaveLength(1);
+    expect(firstPage.body.nextCursor).toEqual(expect.any(String));
+    const secondPage = await call(nezaKnowledge.GET, "GET", `/staff/neza-knowledge?limit=1&cursor=${String(firstPage.body.nextCursor)}`, { staff: admin });
+    expect(secondPage.body.items).toHaveLength(1);
+    expect(secondPage.body.nextCursor).toBeNull();
+    expect(page.res.headers.get("cache-control")).toMatch(/^private, no-store/);
+    await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge?unknown=1", { staff: admin, status: 422 });
+    await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge", { staff: finance, status: 403 });
+    await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge", { status: 401 });
+
+    const archived = await call(nezaKnowledgeArchive.POST, "POST", `/staff/neza-knowledge/${entryId}/archive`, { staff: admin, params, body: { expectedVersion: 3, reason } });
+    expect(archived.body).toMatchObject({ status: "ARCHIVED", version: 4 });
+    expect(archived.body.archivedAt).toEqual(expect.any(String));
+    expect(archived.body.publishedAt).toEqual(expect.any(String));
+    await call(nezaKnowledgeArchive.POST, "POST", `/staff/neza-knowledge/${entryId}/archive`, { staff: admin, status: 409, params, body: { expectedVersion: 4, reason } });
+    await call(nezaKnowledgeArchive.POST, "POST", `/staff/neza-knowledge/${entryId}/archive`, { staff: admin, status: 422, params, body: { expectedVersion: 4 } });
+    await call(nezaKnowledgeArchive.POST, "POST", "/staff/neza-knowledge/not-an-id/archive", { staff: admin, status: 404, params: { entryId: "not-an-id" }, body: { expectedVersion: 4, reason } });
+
+    // Counters: the four events CC-56 adds are counted and read back as codes and numbers only.
+    await recordMetric({ event: "ZERO_MATCH_CATEGORY", locale: "en", topic: "skincare" });
+    await recordMetric({ event: "NOT_SURE", locale: "en" });
+    await recordMetric({ event: "HANDOVER", locale: "fr" });
+    await recordMetric({ event: "VENDOR_ONBOARDING", locale: "en" });
+    await recordMetric({ event: "VENDOR_ONBOARDING", locale: "en" });
+    const counters = await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters", { staff: ops });
+    const totals = Object.fromEntries((counters.body.totals as Json[]).map((row) => [row.event, row.count]));
+    expect(totals).toMatchObject({ ZERO_MATCH_CATEGORY: 1, NOT_SURE: 1, HANDOVER: 1, VENDOR_ONBOARDING: 2, MESSAGE_ANSWERED: 0 });
+    expect(counters.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ event: "ZERO_MATCH_CATEGORY", locale: "en", topic: "skincare", count: 1 })]));
+    expect(counters.body.truncated).toBe(false);
+    expect(counters.res.headers.get("cache-control")).toMatch(/^private, no-store/);
+    const day = String(counters.body.to);
+    const filtered = await call(nezaKnowledgeCounters.GET, "GET", `/staff/neza-knowledge/counters?from=${day}&to=${day}&locale=en&event=VENDOR_ONBOARDING`, { staff: admin });
+    expect(filtered.body).toMatchObject({ from: day, to: day, totals: [{ event: "VENDOR_ONBOARDING", count: 2 }] });
+    await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters?from=2026-01-01&to=2026-12-01", { staff: admin, status: 422 });
+    await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters", { staff: finance, status: 403 });
+    await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters", { status: 401 });
     expectConformance();
   });
 

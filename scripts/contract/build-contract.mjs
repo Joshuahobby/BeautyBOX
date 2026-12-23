@@ -4057,6 +4057,232 @@ contract.info.version = "1.2.19";
 contract.info.description +=
   "\n\nv1.2.19: CC-55 adds what the marketplace pages read: GET /shops and GET /shops/{slug}, the shop query on GET /catalog/products, POST /cart/save-shop and GET /vendor/money. Product gains seller; CartLine gains seller and parcelClass; Cart gains marketplace; Checkout gains hasThirdPartyItems, requiresRecipientEmail, estimatedDeliveryWindow, deliveryLegs and extraStopFeeAbsorbedRwf; Order gains estimatedDeliveryWindow, fulfillments, shopperChoice and vendorSlices; StaffOrder gains hasThirdParty, complaintPayoutHoldActive, shopperChoiceState, shopperChoiceDeadlineAt, estimatedDeliveryWindow, isDeliveryOverridden, effectiveDeliveryRwf, vendorSlices and fulfillments; StaffVendorDetail gains visibleToShoppers, payoutDestinationVersion and payoutDestinationVerifiedAt. Everything is additive.";
 
+// CC-56 (Phase 2 M3c Task 1): Neza 2.0. Staff write and publish what Neza knows (neza.knowledgeWrite:
+// ADMIN and OPERATIONS) and read its aggregate counters; staff settings gain nezaMarketplaceEnabled;
+// and NezaChatReply (generated above from src/modules/neza/chat.ts) gains the optional shops, bundles
+// and deliveryEstimate cards and the optional seller of a product card. Everything is additive.
+schemas.Settings.properties.nezaMarketplaceEnabled = {
+  type: "boolean",
+  description:
+    "CC-56: let Neza talk about marketplace shops, bundles and delivery. Off by default, and independent of marketplaceEnabled: a shop or product shoppers cannot see stays hidden from Neza too. Optional on update; left out, the current value is kept.",
+};
+const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
+const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];
+const nezaMetricEvents = [
+  "MESSAGE_ANSWERED", "MESSAGE_FIXED", "MESSAGE_UNAVAILABLE", "PRODUCT_OPEN", "ORDER_CHECK", "PERSON_OPEN",
+  "CRITERION_EDIT", "GUIDED_FALLBACK", "UNRESOLVED_TOPIC", "TURN_COMPLETED",
+  "ZERO_MATCH_CATEGORY", "NOT_SURE", "HANDOVER", "VENDOR_ONBOARDING",
+];
+const nezaLocale = { type: "string", enum: ["en", "fr"] };
+const nezaKnowledgeTopic = { type: "string", enum: nezaKnowledgeTopics };
+const nezaKnowledgeStatus = {
+  type: "string",
+  enum: nezaKnowledgeStatuses,
+  description: "Neza answers only from PUBLISHED entries. An ARCHIVED entry is kept, never deleted, and can be published again.",
+};
+const nezaMetricEvent = { type: "string", enum: nezaMetricEvents };
+const nezaKnowledgePlainText =
+  " Plain words only: markup or a < or > sign, a web address, a phone number, an e-mail address, an order number, a written-out password or PIN, or an ID or account number is 422.";
+const nezaKnowledgeSlug = {
+  type: "string",
+  minLength: 2,
+  maxLength: 80,
+  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+  description: "Lower-case name of the entry. One entry per slug in each language; it never changes.",
+};
+const nezaKnowledgeTitle = { type: "string", minLength: 3, maxLength: 140, description: "Trimmed. One line." + nezaKnowledgePlainText };
+const nezaKnowledgeBody = { type: "string", minLength: 10, maxLength: 2000, description: "Trimmed; line breaks are kept." + nezaKnowledgePlainText };
+const nezaKnowledgeHref = {
+  type: "string",
+  maxLength: 200,
+  pattern: "^/(?!/)[A-Za-z0-9\\-._~/?#&=%+:@,;!*()]*$",
+  description: "The button's page on this site: one leading slash, never //host, no backslash or white space.",
+};
+const nezaKnowledgeLabel = { type: "string", minLength: 1, maxLength: 80, description: "Trimmed. The button's words." + nezaKnowledgePlainText };
+const nezaKnowledgeButton = " ctaHref and ctaLabel go together: both set, or both null.";
+const nezaDay = { type: "string", format: "date", description: "A UTC day, YYYY-MM-DD." };
+Object.assign(schemas, {
+  NezaKnowledgeEntry: m3bObject(
+    [
+      "id", "slug", "locale", "topic", "title", "body", "ctaHref", "ctaLabel", "status", "version", "createdAt", "updatedAt",
+      "publishedAt", "archivedAt", "createdByName", "updatedByName", "publishedByName",
+    ],
+    {
+      id: m3bUuid,
+      slug: nezaKnowledgeSlug,
+      locale: nezaLocale,
+      topic: nezaKnowledgeTopic,
+      title: { type: "string" },
+      body: { type: "string" },
+      ctaHref: m3bNullable({ type: "string" }),
+      ctaLabel: m3bNullable({ type: "string" }),
+      status: nezaKnowledgeStatus,
+      version: { ...m3bVersion, description: "Goes up with every change. Send it back as expectedVersion." },
+      createdAt: m3bTime,
+      updatedAt: m3bTime,
+      publishedAt: m3bNullable({ ...m3bTime, description: "When it was last published; kept when it is archived." }),
+      archivedAt: m3bNullable(m3bTime),
+      createdByName: { type: "string", description: "The staff member's display name." },
+      updatedByName: { type: "string" },
+      publishedByName: m3bNullable({ type: "string" }),
+    },
+    "CC-56: one piece of shop information in one language, written by staff for Neza to answer from.",
+  ),
+  NezaKnowledgePage: m3bObject(["items", "nextCursor"], {
+    items: { type: "array", maxItems: 100, items: vendorRef("NezaKnowledgeEntry") },
+    nextCursor: m3bNullable({ ...m3bUuid, description: "Send it back as cursor for the next page; null on the last page." }),
+  }),
+  NezaKnowledgeCreateInput: m3bObject(
+    ["slug", "locale", "topic", "title", "body"],
+    {
+      slug: nezaKnowledgeSlug,
+      locale: nezaLocale,
+      topic: nezaKnowledgeTopic,
+      title: nezaKnowledgeTitle,
+      body: nezaKnowledgeBody,
+      ctaHref: m3bNullable(nezaKnowledgeHref),
+      ctaLabel: m3bNullable(nezaKnowledgeLabel),
+    },
+    "CC-56: a new entry. It starts as a DRAFT." + nezaKnowledgeButton + " Left out, the entry has no button.",
+  ),
+  NezaKnowledgeUpdateInput: m3bObject(
+    ["expectedVersion", "reason"],
+    {
+      expectedVersion: m3bVersion,
+      reason: staffVendorReason,
+      topic: nezaKnowledgeTopic,
+      title: nezaKnowledgeTitle,
+      body: nezaKnowledgeBody,
+      ctaHref: m3bNullable(nezaKnowledgeHref),
+      ctaLabel: m3bNullable(nezaKnowledgeLabel),
+    },
+    "CC-56: at least one of topic, title, body, ctaHref and ctaLabel. A field left out keeps its value." + nezaKnowledgeButton + " The slug and the language never change.",
+  ),
+  NezaKnowledgeTransitionInput: m3bObject(["expectedVersion", "reason"], { expectedVersion: m3bVersion, reason: staffVendorReason }),
+  NezaKnowledgeCounters: m3bObject(
+    ["from", "to", "totals", "items", "truncated"],
+    {
+      from: nezaDay,
+      to: nezaDay,
+      totals: {
+        type: "array",
+        maxItems: nezaMetricEvents.length,
+        description: "One total per counted event over the range, zero when nothing was counted; only the event asked for when event is given.",
+        items: m3bObject(["event", "count"], { event: nezaMetricEvent, count: m3bInt(0) }),
+      },
+      items: {
+        type: "array",
+        maxItems: 2000,
+        description: "Per day, language, event and topic code, the latest day first. Latency buckets are summed.",
+        items: m3bObject(["day", "locale", "event", "topic", "count"], {
+          day: nezaDay,
+          locale: nezaLocale,
+          event: nezaMetricEvent,
+          topic: { type: "string", maxLength: 32, description: "A coarse code such as a category slug or a tool name; empty when the event has none. Never text a shopper typed." },
+          count: m3bInt(0),
+        }),
+      },
+      truncated: { type: "boolean", description: "True when the range had more than 2,000 rows; choose a shorter range or a filter." },
+    },
+    "CC-56: Neza's aggregate counters. Codes and numbers only: no message, shopper or session is counted by name.",
+  ),
+});
+const nezaKnowledgeRoles = ["ADMIN", "OPERATIONS"];
+const nezaKnowledgeAccess = " Needs neza.knowledgeWrite (ADMIN and OPERATIONS; 403 for other roles). Never cached (private, no-store).";
+const nezaKnowledgeWriteNotes =
+  nezaKnowledgeAccess +
+  " Requires an Idempotency-Key; a replay returns the entry as it stands, and the same key with a different body is 409 IDEMPOTENCY_CONFLICT. Audited. An unknown field is 422.";
+const nezaKnowledgeIdNotes = " An out-of-date expectedVersion is 409 VERSION_CONFLICT. An unknown or malformed id is 404.";
+Object.assign(contract.paths, {
+  "/staff/neza-knowledge": {
+    get: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "listNezaKnowledge",
+      summary: "CC-56: what staff have written for Neza, the latest change first",
+      description:
+        "50 at a time unless limit says otherwise; cursor is the id of the last entry of the previous page. Filter by language, status or topic. An unknown or repeated query parameter is 422." +
+        nezaKnowledgeAccess,
+      parameters: [
+        { name: "locale", in: "query", required: false, schema: nezaLocale },
+        { name: "status", in: "query", required: false, schema: { type: "string", enum: nezaKnowledgeStatuses } },
+        { name: "topic", in: "query", required: false, schema: nezaKnowledgeTopic },
+        m3bCursor,
+        { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100 } },
+      ],
+      response: vendorRef("NezaKnowledgePage"),
+    }),
+    post: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "createNezaKnowledge",
+      summary: "CC-56: write a new draft entry",
+      description:
+        "Neza does not read a draft. A slug already used in the same language is 409 CONFLICT. Text that is not plain words (see the fields) is 422 with the field named." +
+        nezaKnowledgeWriteNotes,
+      parameters: [...vendorIdempotency],
+      body: vendorRef("NezaKnowledgeCreateInput"),
+      status: "201",
+      responseDescription: "Draft written.",
+      response: vendorRef("NezaKnowledgeEntry"),
+    }),
+  },
+  "/staff/neza-knowledge/{entryId}": {
+    patch: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "updateNezaKnowledge",
+      summary: "CC-56: change an entry's topic, words or button",
+      description:
+        "A published entry stays published, so the change is what Neza says next. An ARCHIVED entry is 409 ACTION_NOT_ALLOWED: publish it again first. A request that changes nothing keeps the version." +
+        nezaKnowledgeIdNotes +
+        nezaKnowledgeWriteNotes,
+      parameters: [vendorId("entryId"), ...vendorIdempotency],
+      body: vendorRef("NezaKnowledgeUpdateInput"),
+      response: vendorRef("NezaKnowledgeEntry"),
+    }),
+  },
+  "/staff/neza-knowledge/{entryId}/publish": {
+    post: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "publishNezaKnowledge",
+      summary: "CC-56: publish a draft, or an archived entry again",
+      description:
+        "From then on Neza may answer from it, in its own language only. An entry that is already PUBLISHED is 409 ACTION_NOT_ALLOWED." +
+        nezaKnowledgeIdNotes +
+        nezaKnowledgeWriteNotes,
+      parameters: [vendorId("entryId"), ...vendorIdempotency],
+      body: vendorRef("NezaKnowledgeTransitionInput"),
+      response: vendorRef("NezaKnowledgeEntry"),
+    }),
+  },
+  "/staff/neza-knowledge/{entryId}/archive": {
+    post: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "archiveNezaKnowledge",
+      summary: "CC-56: archive an entry so Neza stops answering from it",
+      description:
+        "Takes effect at once. Nothing is deleted. An entry that is already ARCHIVED is 409 ACTION_NOT_ALLOWED." +
+        nezaKnowledgeIdNotes +
+        nezaKnowledgeWriteNotes,
+      parameters: [vendorId("entryId"), ...vendorIdempotency],
+      body: vendorRef("NezaKnowledgeTransitionInput"),
+      response: vendorRef("NezaKnowledgeEntry"),
+    }),
+  },
+  "/staff/neza-knowledge/counters": {
+    get: staffVendorOperation(nezaKnowledgeRoles, {
+      operationId: "getNezaKnowledgeCounters",
+      summary: "CC-56: Neza's aggregate counters over a range of days",
+      description:
+        "An inclusive range of UTC days: the last 30 days when neither from nor to is given, 30 days from a single bound, and 93 days at most (422 beyond, or when to is before from). Filter by language or event. An unknown or repeated query parameter is 422." +
+        nezaKnowledgeAccess,
+      parameters: [
+        { name: "from", in: "query", required: false, schema: nezaDay },
+        { name: "to", in: "query", required: false, schema: nezaDay },
+        { name: "locale", in: "query", required: false, schema: nezaLocale },
+        { name: "event", in: "query", required: false, schema: nezaMetricEvent },
+      ],
+      response: vendorRef("NezaKnowledgeCounters"),
+    }),
+  },
+});
+contract.info.version = "1.2.20";
+contract.info.description +=
+  "\n\nv1.2.20: CC-56 adds Neza 2.0's staff knowledge routes (GET and POST /staff/neza-knowledge, PATCH /staff/neza-knowledge/{entryId}, POST publish and archive, and GET /staff/neza-knowledge/counters; ADMIN and OPERATIONS), the nezaMarketplaceEnabled setting (off by default; optional on update), and on NezaChatReply the optional shops, bundles and deliveryEstimate cards and the optional seller of a product card. Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

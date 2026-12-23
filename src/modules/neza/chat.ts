@@ -27,6 +27,9 @@ export const MAX_HISTORY = 16;
 /** At most this many model calls answer one message (two tool rounds and the reply). */
 export const MAX_STEPS = 3;
 export const MAX_PRODUCTS = 4;
+/** Phase 2 M3c (CC-56): at most this many shop cards and bundle cards under one reply. */
+export const MAX_SHOPS = 4;
+export const MAX_BUNDLES = 4;
 
 export const chatMessageSchema = z.strictObject({
   role: z.enum(["user", "assistant"]),
@@ -61,8 +64,77 @@ export const productCardSchema = z.strictObject({
   regularPriceRwf: z.int().nonnegative().nullable(),
   /** True when the price is the lowest of several options. */
   priceFrom: z.boolean(),
+  /**
+   * CC-56: who sells the product, for the "Sold by" line. slug is the shop page's address
+   * (/shops/{slug}), or null when the seller has no shop page. Left out while Neza answers about
+   * BeautyBOX's own shelf only.
+   */
+  seller: z
+    .strictObject({
+      name: z.string().min(1).max(120),
+      slug: z.string().min(1).max(120).nullable(),
+      isFirstParty: z.boolean(),
+    })
+    .optional(),
 });
 export type ProductCard = z.infer<typeof productCardSchema>;
+
+// CC-56 (Phase 2 M3c): the cards Neza 2.0 can show under a reply. Each is built by the server from
+// the shop, bundle or delivery rule it names, never from the model's words, and every link stays
+// inside this site. The text fields are bounded so a card always fits the chat.
+
+/** A shop shoppers can see now. */
+export const shopCardSchema = z.strictObject({
+  slug: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+  /** The shop's page, /shops/{slug}. */
+  href: internalHref,
+  /** True for BeautyBOX's own shop. */
+  isFirstParty: z.boolean(),
+  neighborhood: z.string().min(1).max(120).nullable(),
+  openNow: z.boolean(),
+  /** When the shop next opens, in plain words such as "Opens tomorrow at 09:00"; null when it is open or unknown. */
+  nextOpenLabel: z.string().min(1).max(120).nullable(),
+  /** How many of its products shoppers can buy now. */
+  productCount: z.int().nonnegative(),
+});
+export type ShopCard = z.infer<typeof shopCardSchema>;
+
+/** A live bundle: products sold together for less. */
+export const bundleCardSchema = z.strictObject({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(120),
+  percentOff: z.int().min(1).max(90),
+  productCount: z.int().min(2),
+  /** Where the shopper can see and buy the bundle. */
+  href: internalHref,
+  /** The seller's shop, or null for a BeautyBOX bundle. */
+  shopName: z.string().min(1).max(120).nullable(),
+  shopSlug: z.string().min(1).max(120).nullable(),
+  /** When the bundle ends, or null while it has no end. */
+  endsAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type BundleCard = z.infer<typeof bundleCardSchema>;
+
+/** When a bag would arrive and what delivery costs, from the published Kigali rules. */
+export const deliveryEstimateCardSchema = z.strictObject({
+  window: z.enum(["SAME_DAY", "NEXT_MORNING"]),
+  /** The same-day cut-off in Kigali time, as "HH:MM" (for example "16:30"). */
+  cutoffKigali: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  /** The promise in plain words, such as "Next morning in Kigali"; null when nothing can be promised. */
+  label: z.string().min(1).max(160).nullable(),
+  /** The distance band the fee belongs to, in plain words; null when no place was given. */
+  bandLabel: z.string().min(1).max(120).nullable(),
+  /** The delivery fee, or null when it depends on a place the shopper has not given. */
+  feeRwf: z.int().nonnegative().nullable(),
+  /** What each further shop adds to the fee; null when the bag is from one shop. */
+  extraStopFeeRwf: z.int().nonnegative().nullable(),
+  /** How many shops the rider collects from. */
+  shopCount: z.int().min(1),
+  /** The page with the full delivery rules. */
+  href: internalHref,
+});
+export type DeliveryEstimateCard = z.infer<typeof deliveryEstimateCardSchema>;
 
 export const chatActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("order-check") }),
@@ -88,6 +160,10 @@ export const chatResultSchema = z.strictObject({
     text: z.string().min(1).max(1500),
     products: z.array(productCardSchema).max(MAX_PRODUCTS),
     actions: z.array(chatActionSchema).max(4),
+    // CC-56: each is left out unless the reply has something of its kind to show.
+    shops: z.array(shopCardSchema).max(MAX_SHOPS).optional(),
+    bundles: z.array(bundleCardSchema).max(MAX_BUNDLES).optional(),
+    deliveryEstimate: deliveryEstimateCardSchema.nullable().optional(),
   }),
 });
 export type ChatResult = z.infer<typeof chatResultSchema>;

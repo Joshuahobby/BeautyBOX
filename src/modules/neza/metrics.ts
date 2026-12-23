@@ -23,6 +23,12 @@ export const METRIC_EVENTS = [
   "GUIDED_FALLBACK",
   "UNRESOLVED_TOPIC",
   "TURN_COMPLETED",
+  // Phase 2 M3c (Neza 2.0): what shoppers ask that Neza cannot serve yet. ZERO_MATCH_CATEGORY's
+  // topic is the category searched; the others carry no topic or a coarse reason code.
+  "ZERO_MATCH_CATEGORY",
+  "NOT_SURE",
+  "HANDOVER",
+  "VENDOR_ONBOARDING",
 ] as const;
 export type MetricEvent = (typeof METRIC_EVENTS)[number];
 
