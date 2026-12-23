@@ -32,6 +32,10 @@ export const LIMITS = {
   callbackUnverified: { limit: 20, windowSeconds: 600 },
   orderAction: { limit: 20, windowSeconds: 600 }, // cancellation requests, private-link creation
   siteAccess: { limit: 8, windowSeconds: 600 }, // access-code attempts per address (DR-044)
+  customerCodeEmail: { limit: 3, windowSeconds: 900 }, // shopper codes per e-mail address (DR-199)
+  customerCodeAddress: { limit: 10, windowSeconds: 900 }, // shopper codes per network address
+  customerCodeVerify: { limit: 15, windowSeconds: 3600 }, // guesses per address being proved, over all its codes
+  account: { limit: 120, windowSeconds: 600 }, // other account requests, per customer or network address
   launchList: { limit: 10, windowSeconds: 600 }, // launch-list sign-ups per address (DR-045)
 } as const;
 

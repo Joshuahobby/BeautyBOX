@@ -1,0 +1,152 @@
+import "server-only";
+import { audit } from "@/modules/audit/audit";
+import { currentSettings } from "@/modules/settings/settings";
+import { addSeconds, now } from "@/modules/shared/clock";
+import { DomainError, notFound } from "@/modules/shared/errors";
+import { lockPersonaGrants } from "@/modules/shared/personas";
+import { hashToken, newOpaqueToken } from "@/server/crypto";
+import { db, transaction, type Tx } from "@/server/db";
+import { consumeCode, verifyCode } from "./codes";
+
+// Shopper identity (Phase 2 M4a, DR-199). It is owned by the app, not by a Supabase session: the
+// bb_account cookie holds a random token whose keyed hash is stored here, and nothing under /vendor or
+// /staff reads it. One verified e-mail address is one account. Accounts are optional; while the
+// shopperAccountsEnabled setting is off nobody is signed in and every account route answers 404.
+
+export const ACCOUNT_COOKIE = "bb_account";
+const SESSION_SECONDS = 30 * 24 * 60 * 60; // fixed: use never extends it
+
+export type CustomerContext = Readonly<{ customerId: string; sessionId: string; email: string; displayName: string | null }>;
+export type SignInMethod = "EMAIL_CODE" | "GOOGLE";
+export type SignedIn = { customer: { email: string; displayName: string | null }; token: string; expiresAt: Date };
+
+export async function assertShopperAccountsOn(): Promise<void> {
+  if (!(await currentSettings()).shopperAccountsEnabled) throw notFound();
+}
+
+/** Who the cookie belongs to. A missing or malformed cookie costs a guest no query. */
+export async function resolveCustomer(rawToken: string | null | undefined): Promise<CustomerContext | null> {
+  if (!rawToken || rawToken.length < 32 || rawToken.length > 128) return null;
+  if (!(await currentSettings()).shopperAccountsEnabled) return null;
+  const session = await db().customerSession.findUnique({
+    where: { tokenHash: hashToken(rawToken) },
+    select: { id: true, expiresAt: true, revokedAt: true, customer: { select: { id: true, email: true, displayName: true, deletedAt: true } } },
+  });
+  if (!session || session.revokedAt || session.expiresAt <= now()) return null;
+  const { customer } = session;
+  if (customer.deletedAt || !customer.email) return null;
+  return { customerId: customer.id, sessionId: session.id, email: customer.email, displayName: customer.displayName };
+}
+
+/** A new session with a token of its own; an existing token is never adopted. Lock the customer first. */
+export async function openCustomerSession(tx: Tx, customerId: string, method: SignInMethod): Promise<{ token: string; expiresAt: Date }> {
+  const token = newOpaqueToken();
+  const at = now();
+  const expiresAt = addSeconds(at, SESSION_SECONDS);
+  await tx.customerSession.create({ data: { customerId, tokenHash: hashToken(token), method, createdAt: at, expiresAt } });
+  return { token, expiresAt };
+}
+
+/** Ends every open session of the customer, or only the one named. Returns how many ended. */
+export async function endCustomerSessions(tx: Tx, customerId: string, only?: { sessionId: string }): Promise<number> {
+  const { count } = await tx.customerSession.updateMany({
+    where: { customerId, revokedAt: null, ...(only ? { id: only.sessionId } : {}) }, data: { revokedAt: now() },
+  });
+  return count;
+}
+
+/** Locks an active customer (lock order: order, then customer_profile, then order_claims). Null when deleted. */
+export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
+  const [row] = await tx.$queryRaw<{ id: string; email: string }[]>`
+    SELECT id, email FROM commerce.customer_profiles WHERE id = ${customerId}::uuid AND deleted_at IS NULL FOR UPDATE`;
+  return row ?? null;
+}
+
+/** A staff member (active or not) never holds a shopper account. Call after lockPersonaGrants. */
+export async function isStaffIdentity(tx: Tx, identity: { email: string; authUserId?: string }): Promise<boolean> {
+  const staff = await tx.staffMember.findFirst({
+    where: { OR: [
+      { email: { equals: identity.email, mode: "insensitive" } },
+      ...(identity.authUserId ? [{ authUserId: identity.authUserId }] : []),
+    ] },
+    select: { id: true },
+  });
+  return staff !== null;
+}
+
+/**
+ * Opens the session and writes the audit row, in the caller's transaction. The session this browser held
+ * until now ends, so signing in again never leaves an older one open behind the replaced cookie.
+ */
+export async function startSignedInSession(
+  tx: Tx, customer: { id: string; email: string; displayName: string | null }, method: SignInMethod,
+  meta: { previousToken?: string | null; requestId: string | null },
+): Promise<SignedIn> {
+  if (meta.previousToken) {
+    await tx.customerSession.updateMany({ where: { tokenHash: hashToken(meta.previousToken), revokedAt: null }, data: { revokedAt: now() } });
+  }
+  const session = await openCustomerSession(tx, customer.id, method);
+  await audit(tx, {
+    actor: { type: "CUSTOMER", id: customer.id }, entityType: "customer_profile", entityId: customer.id,
+    action: "CUSTOMER_SIGNED_IN", after: { method }, requestId: meta.requestId,
+  });
+  return { customer: { email: customer.email, displayName: customer.displayName }, ...session };
+}
+
+export async function auditAccountCreated(tx: Tx, customerId: string, method: SignInMethod, requestId: string | null) {
+  await audit(tx, {
+    actor: { type: "CUSTOMER", id: customerId }, entityType: "customer_profile", entityId: customerId,
+    action: "CUSTOMER_ACCOUNT_CREATED", after: { method }, requestId,
+  });
+}
+
+const staffAddress = () =>
+  new DomainError("FORBIDDEN", "This address belongs to a BeautyBOX staff account. Use another e-mail address to shop with an account.");
+
+/**
+ * POST /account/session with an e-mailed code. The first right code for an address opens its account.
+ * The proof is spent even when the address turns out to be a staff member's, which is only said here,
+ * after the code proved the address.
+ */
+export async function signInWithCode(
+  input: { codeId: string; code: string; browserToken: string },
+  meta: { previousToken?: string | null; requestId: string | null },
+): Promise<SignedIn> {
+  const proof = await verifyCode({ ...input, purpose: "SIGN_IN" });
+  const signedIn = await transaction(async (tx) => {
+    // Before any row: serializes with staff and seller grants, and with another first sign-in.
+    await lockPersonaGrants(tx);
+    const { email } = await consumeCode(tx, proof);
+    if (await isStaffIdentity(tx, { email })) return null;
+    const existing = await tx.customerProfile.findFirst({ where: { email, deletedAt: null }, select: { id: true } });
+    const id = existing?.id ?? (await tx.customerProfile.create({ data: { email }, select: { id: true } })).id;
+    if (!existing) await auditAccountCreated(tx, id, "EMAIL_CODE", meta.requestId);
+    // The account may have been deleted between the read and the lock; the shopper then asks again.
+    if (!(await lockCustomer(tx, id))) throw new DomainError("CONFLICT", "Your account changed. Please sign in again.");
+    const { displayName } = await tx.customerProfile.findUniqueOrThrow({ where: { id }, select: { displayName: true } });
+    return startSignedInSession(tx, { id, email, displayName }, "EMAIL_CODE", meta);
+  });
+  if (!signedIn) throw staffAddress();
+  return signedIn;
+}
+
+/** DELETE /account/session: ends this browser's session only. */
+export async function signOut(customer: CustomerContext, requestId: string | null): Promise<void> {
+  await transaction(async (tx) => {
+    if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
+    await audit(tx, {
+      actor: { type: "CUSTOMER", id: customer.customerId }, entityType: "customer_profile", entityId: customer.customerId,
+      action: "CUSTOMER_SIGNED_OUT", requestId,
+    });
+  });
+}
+
+const DAY_SECONDS = 86_400;
+
+/** Codes go a day after they expire, sessions 30 days after they ended (DR-199). */
+export async function purgeSignInRecords(): Promise<{ customerCodesDeleted: number; customerSessionsDeleted: number }> {
+  const codes = await db().customerCode.deleteMany({ where: { expiresAt: { lt: addSeconds(now(), -DAY_SECONDS) } } });
+  const ended = addSeconds(now(), -30 * DAY_SECONDS);
+  const sessions = await db().customerSession.deleteMany({ where: { OR: [{ expiresAt: { lt: ended } }, { revokedAt: { lt: ended } }] } });
+  return { customerCodesDeleted: codes.count, customerSessionsDeleted: sessions.count };
+}

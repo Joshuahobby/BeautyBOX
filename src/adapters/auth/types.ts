@@ -30,8 +30,9 @@ export interface StaffIdentityVerifier {
 /**
  * The Google identity the provider issued, as the server read it right after its own code exchange.
  * Never taken from user_metadata, which the account holder can edit.
+ * `subject` is Google's own stable account id (`sub`), empty when the identity record has none.
  */
-export type GoogleIdentity = { email: string; emailVerified: boolean; name: string | null };
+export type GoogleIdentity = { subject: string; email: string; emailVerified: boolean; name: string | null };
 
 /** A session opened by the server's PKCE code exchange for the seller Google sign-in (DR-162). */
 export type VendorOAuthSession = {

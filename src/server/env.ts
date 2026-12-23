@@ -124,6 +124,8 @@ const schema = z
     // Seller Google sign-in (DR-162): off until the founder has created the Google client and the
     // Supabase provider settings. Off, no Google button shows and every Google session is refused.
     VENDOR_GOOGLE_SIGN_IN: z.enum(["off", "on"]).default("off"),
+    // Shopper Google sign-in (DR-199): off until the founder turns it on. E-mailed codes do not need it.
+    SHOPPER_GOOGLE_SIGN_IN: z.enum(["off", "on"]).default("off"),
     // Staff and vendor identity. The test provider exists only for automated tests.
     STAFF_AUTH_PROVIDER: z
       .enum(["disabled", "supabase", "test"])
@@ -253,6 +255,14 @@ const schema = z
       }
       if (hosted && env.TURNSTILE_PROVIDER !== "cloudflare") {
         problem("TURNSTILE_PROVIDER", "seller Google sign-in on a hosted shop needs TURNSTILE_PROVIDER=cloudflare");
+      }
+    }
+    if (env.SHOPPER_GOOGLE_SIGN_IN === "on") {
+      if (env.STAFF_AUTH_PROVIDER === "disabled") {
+        problem("SHOPPER_GOOGLE_SIGN_IN", "Google sign-in needs STAFF_AUTH_PROVIDER=supabase");
+      }
+      if (hosted && env.TURNSTILE_PROVIDER !== "cloudflare") {
+        problem("TURNSTILE_PROVIDER", "shopper Google sign-in on a hosted shop needs TURNSTILE_PROVIDER=cloudflare");
       }
     }
     if (env.SELLER_AGREEMENT_TEST_FILE && env.APP_ENV !== "test") {

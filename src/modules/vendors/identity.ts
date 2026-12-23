@@ -4,7 +4,7 @@ import { SupabaseStaffVerifier } from "@/adapters/auth/supabase";
 import { TestVendorVerifier } from "@/adapters/auth/test";
 import type { SellerRole, SellerStatus, VendorMfaState } from "@/generated/prisma/client";
 import { DomainError } from "@/modules/shared/errors";
-import { identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
+import { hasPendingIdentityDeletion, identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
 import { sha256Hex } from "@/server/crypto";
 import { db, type Db, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -101,7 +101,7 @@ export function vendorFirstFactor(claims: VerifiedStaffClaims, googleEnabled: bo
 export async function assertVendorIdentityAvailable(tx: Tx, identity: PersonaIdentity) {
   await lockPersonaGrants(tx);
   const query = { where: identityMatch(identity), select: { id: true } };
-  if (await tx.staffMember.findFirst(query) || await tx.sellerMembership.findFirst(query)) {
+  if (await tx.staffMember.findFirst(query) || await tx.sellerMembership.findFirst(query) || await hasPendingIdentityDeletion(tx, identity)) {
     throw new DomainError("ACTION_NOT_ALLOWED", "This account cannot be registered as a vendor.");
   }
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { hashToken } from "@/server/crypto";
 import type { Tx } from "@/server/db";
 
 export type PersonaIdentity = { authUserId: string; email: string };
@@ -16,4 +17,19 @@ export function identityMatch(identity: PersonaIdentity) {
       { email: { equals: identity.email.trim().toLowerCase(), mode: "insensitive" as const } },
     ],
   };
+}
+
+/** The keyed hash an identity deletion reservation keeps instead of the address (Phase 2 M4a, DR-201). */
+export const identityEmailHash = (email: string) => hashToken(`bb-identity-email|v1|${email.trim().toLowerCase()}`);
+
+/**
+ * A shopper deleted their account and the Supabase user behind it is about to be deleted, so no seller or
+ * staff membership may be granted to it now. Call after lockPersonaGrants, which the deletion also takes.
+ */
+export async function hasPendingIdentityDeletion(tx: Tx, identity: PersonaIdentity): Promise<boolean> {
+  const pending = await tx.identityDeletionReservation.findFirst({
+    where: { state: "PENDING", OR: [{ supabaseUserId: identity.authUserId }, { emailHash: identityEmailHash(identity.email) }] },
+    select: { id: true },
+  });
+  return pending !== null;
 }

@@ -60,7 +60,7 @@ export const TEST_OAUTH_CODE = "test-oauth-code";
 /**
  * TEST-ONLY stand-in for the Google code exchange. The session comes from `x-test-vendor` and the
  * Google identity from `x-test-vendor-google-email` (`x-test-vendor-google-verified: false` marks it
- * unverified, `x-test-vendor-google-name` names it). It starts the test session cookie, as the hosted
+ * unverified, `x-test-vendor-google-name` names it, `x-test-vendor-google-subject` is its Google id). It starts the test session cookie, as the hosted
  * exchange writes the Supabase session cookies.
  */
 export class TestVendorOAuthExchanger implements VendorOAuthExchanger {
@@ -74,7 +74,10 @@ export class TestVendorOAuthExchanger implements VendorOAuthExchanger {
     return {
       claims,
       google: email
-        ? { email, emailVerified: input.headers.get("x-test-vendor-google-verified") !== "false", name: input.headers.get("x-test-vendor-google-name") }
+        ? {
+            subject: input.headers.get("x-test-vendor-google-subject") ?? `test-google:${claims.authUserId}`,
+            email, emailVerified: input.headers.get("x-test-vendor-google-verified") !== "false", name: input.headers.get("x-test-vendor-google-name"),
+          }
         : null,
       discard: async () => {
         input.cookies.setAll?.([{ name: TEST_VENDOR_COOKIE, value: "", options: { ...TEST_VENDOR_COOKIE_OPTIONS, maxAge: 0 } }]);

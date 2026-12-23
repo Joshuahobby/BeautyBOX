@@ -5,6 +5,7 @@ import { LIMITS } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 import { now } from "@/modules/shared/clock";
 import { LAUNCH_RETENTION_DAYS, purgeLaunchList } from "@/modules/launch/launch-list";
+import { purgeSignInRecords } from "@/modules/customers/identity";
 import { clearSpentStagingUploads } from "@/modules/media/staging-cleanup";
 import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
 
@@ -47,6 +48,9 @@ export async function runHousekeeping(): Promise<HousekeepingResult> {
   return { launchSignupsDeleted, rateLimitBucketsDeleted };
 }
 
+/** Spent shopper codes and ended sessions (Phase 2 M4a, DR-199). Indexed, and usually removes nothing. */
+export const runCustomerHousekeeping = purgeSignInRecords;
+
 /**
  * Called first by every job-runner run (Supabase Cron, once a minute), before any job, so a slow
  * or failing job cannot hold it up. Both deletes are indexed and usually remove nothing.
@@ -58,6 +62,12 @@ export async function runHousekeepingSafely(): Promise<void> {
   } catch (error) {
     // Never fails the job run; the next run (a minute later) tries again.
     logEvent("warn", "housekeeping_failed", { error: error instanceof Error ? error.name : "unknown" });
+  }
+  try {
+    const result = await runCustomerHousekeeping();
+    if (result.customerCodesDeleted > 0 || result.customerSessionsDeleted > 0) logEvent("info", "customer_housekeeping_done", result);
+  } catch (error) {
+    logEvent("warn", "customer_housekeeping_failed", { error: error instanceof Error ? error.name : "unknown" });
   }
   // Database work only (the purge job touches storage), so it belongs here. A failure here never blocks the run.
   try {
