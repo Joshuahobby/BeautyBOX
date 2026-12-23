@@ -69,8 +69,10 @@ CREATE TABLE commerce.neza_knowledge_entries (
   CONSTRAINT neza_knowledge_entries_topic_check CHECK (
     topic IN ('DELIVERY', 'PAYMENT', 'RETURNS', 'MARKETPLACE', 'SHOPS', 'SELLERS', 'POLICY', 'FAQ')
   ),
-  CONSTRAINT neza_knowledge_entries_title_check CHECK (char_length(btrim(title)) BETWEEN 3 AND 140),
-  CONSTRAINT neza_knowledge_entries_body_check CHECK (char_length(btrim(body)) BETWEEN 10 AND 2000),
+  -- Spaces, tabs and line breaks are all trimmed before the length is counted, so a title, body or
+  -- label of white space alone is refused (btrim with one argument trims spaces only).
+  CONSTRAINT neza_knowledge_entries_title_check CHECK (char_length(btrim(title, E' \t\n\r')) BETWEEN 3 AND 140),
+  CONSTRAINT neza_knowledge_entries_body_check CHECK (char_length(btrim(body, E' \t\n\r')) BETWEEN 10 AND 2000),
   -- An address inside this site only: one leading slash, never "//host" or "/\host" (browsers read a
   -- backslash as a slash), no white space. Written without a lookahead, which PostgreSQL's regular
   -- expressions do not all support the way JavaScript's do.
@@ -84,7 +86,7 @@ CREATE TABLE commerce.neza_knowledge_entries (
     )
   ),
   CONSTRAINT neza_knowledge_entries_cta_label_check CHECK (
-    cta_label IS NULL OR char_length(btrim(cta_label)) BETWEEN 1 AND 80
+    cta_label IS NULL OR char_length(btrim(cta_label, E' \t\n\r')) BETWEEN 1 AND 80
   ),
   CONSTRAINT neza_knowledge_entries_cta_pair_check CHECK ((cta_href IS NULL) = (cta_label IS NULL)),
   CONSTRAINT neza_knowledge_entries_version_check CHECK (version >= 1)

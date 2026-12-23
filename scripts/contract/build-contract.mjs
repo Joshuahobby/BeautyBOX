@@ -4199,7 +4199,7 @@ Object.assign(contract.paths, {
       operationId: "listNezaKnowledge",
       summary: "CC-56: what staff have written for Neza, the latest change first",
       description:
-        "50 at a time unless limit says otherwise; cursor is the id of the last entry of the previous page. Filter by language, status or topic. An unknown or repeated query parameter is 422." +
+        "50 at a time unless limit says otherwise; cursor is the id of the last entry of the previous page (404 when it names no entry). Filter by language, status or topic. An unknown or repeated query parameter is 422." +
         nezaKnowledgeAccess,
       parameters: [
         { name: "locale", in: "query", required: false, schema: nezaLocale },

@@ -6,10 +6,13 @@ import {
   KNOWLEDGE_TEXT_MESSAGES,
   NEZA_KNOWLEDGE_STATUSES,
   NEZA_KNOWLEDGE_TOPICS,
+  archiveKnowledgeEntry,
   createKnowledgeEntry,
+  getKnowledgeCounters,
   listKnowledgeEntries,
   listPublishedKnowledgeEntries,
   publishKnowledgeEntry,
+  updateKnowledgeEntry,
 } from "@/modules/neza/knowledge-admin";
 import { METRIC_EVENTS, recordMetric } from "@/modules/neza/metrics";
 import { now } from "@/modules/shared/clock";
@@ -206,6 +209,22 @@ describe("CHECK constraints", () => {
     expect(await entryCount()).toBe(0);
   });
 
+  it("neza_knowledge_entries counts no space, tab or line break at either end toward a title's, body's or label's length", async () => {
+    const { staffId } = await staff("ADMIN");
+    const refuse = (over: Row, constraint: string) => expect(insertEntry(staffId, over), JSON.stringify(over)).rejects.toMatchObject(checkError(constraint));
+
+    // Three line breaks are three characters, but no title.
+    for (const title of ["\n\n\n", "\t\t\t", "\r\n\r\n", " \t\n\r ", "\nab\t"]) await refuse({ title }, "neza_knowledge_entries_title_check");
+    for (const body of ["\n".repeat(12), "\t".repeat(10), `\t\n${"x".repeat(9)}\r\n`]) await refuse({ body }, "neza_knowledge_entries_body_check");
+    for (const cta_label of ["\t", "\n", " \r\n "]) await refuse({ cta_href: "/help", cta_label }, "neza_knowledge_entries_cta_label_check");
+    expect(await entryCount()).toBe(0);
+
+    // White space around real words is still only trimmed for the count, and kept inside them.
+    await insertEntry(staffId, { title: "\nabc\t", body: `\r\n${"x".repeat(10)}\n`, cta_href: "/help", cta_label: "\tx\n" });
+    await insertEntry(staffId, { title: "a\tc", body: `Line one\n\n${"x".repeat(2)}` });
+    expect(await entryCount()).toBe(2);
+  });
+
   it("neza_knowledge_entries accepts every topic, both locales, every status and a link inside the site", async () => {
     const { staffId } = await staff("ADMIN");
     for (const topic of NEZA_KNOWLEDGE_TOPICS) await insertEntry(staffId, { topic });
@@ -291,12 +310,30 @@ describe("who may use the knowledge routes", () => {
     for (const response of [created, edited, published, archived, list, counters]) noStore(response);
   });
 
-  it("the module refuses a role without neza.knowledgeWrite even when a caller skips the route check", async () => {
-    const finance = await staffIdentity("FINANCE");
-    await expectDomainError(listKnowledgeEntries(finance, {}), "FORBIDDEN");
-    await expectDomainError(createKnowledgeEntry(finance, entryInput() as never, key(), null), "FORBIDDEN");
-    await expectDomainError(publishKnowledgeEntry(finance, randomUUID(), { expectedVersion: 1, reason: "x" }, key(), null), "FORBIDDEN");
-    expect(await entryCount()).toBe(0);
+  it("the module refuses a role without neza.knowledgeWrite on all six operations, even when a caller skips the route check", async () => {
+    const admin = await staff("ADMIN");
+    // A real draft, so a missing check would have something to read, change, publish or archive.
+    const created = await create(admin.header);
+    const entryId = created.body.id as string;
+    const change = { expectedVersion: 1, reason: "Checked" };
+
+    for (const role of ["FINANCE", "SUPPORT"] as const) {
+      const member = await staffIdentity(role);
+      await expectDomainError(listKnowledgeEntries(member, {}), "FORBIDDEN");
+      await expectDomainError(getKnowledgeCounters(member, {}), "FORBIDDEN");
+      await expectDomainError(createKnowledgeEntry(member, entryInput({ slug: `by-${role.toLowerCase()}` }) as never, key(), null), "FORBIDDEN");
+      await expectDomainError(updateKnowledgeEntry(member, entryId, { ...change, title: "A title this role may not write" }, key(), null), "FORBIDDEN");
+      await expectDomainError(publishKnowledgeEntry(member, entryId, change, key(), null), "FORBIDDEN");
+      await expectDomainError(archiveKnowledgeEntry(member, entryId, change, key(), null), "FORBIDDEN");
+      // The role is checked before the id is read: an unknown entry is not revealed as 404.
+      await expectDomainError(updateKnowledgeEntry(member, randomUUID(), { ...change, title: "A title this role may not write" }, key(), null), "FORBIDDEN");
+      await expectDomainError(archiveKnowledgeEntry(member, "not-a-uuid", change, key(), null), "FORBIDDEN");
+    }
+
+    expect(await entryCount()).toBe(1);
+    expect(await db().nezaKnowledgeEntry.findUniqueOrThrow({ where: { id: entryId } })).toMatchObject({ version: 1, status: "DRAFT", title: created.body.title, archivedAt: null, publishedAt: null });
+    const audits = await db().auditEvent.findMany({ where: { action: { startsWith: "NEZA_KNOWLEDGE" } }, select: { action: true } });
+    expect(audits).toEqual([{ action: "NEZA_KNOWLEDGE_CREATED" }]);
   });
 
   it("refuses an unknown or repeated query parameter (422) instead of ignoring it", async () => {
@@ -561,6 +598,151 @@ describe("a knowledge entry's life", () => {
     }
   });
 
+  it("refuses an order number, a written-out password, a short link, a bare or scheme-relative address and a Unicode line separator (422)", async () => {
+    const { header } = await staff("ADMIN");
+    const cases: [string, string][] = [
+      ["BB-7K3M-9QXP", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["bb 7k3m 9qxp", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["bb7k3m9qxp", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["BB-7K3M 9QXP", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["PIN 1234", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["mot de passe est 4829", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["password: secret123", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["password=hunter", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["mot de passe = abc", KNOWLEDGE_TEXT_MESSAGES.personal],
+      ["wa.me/beautybox", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["t.me/beautybox", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["bit.ly/3xYz", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["youtu.be/abcdef", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["goo.gl/maps", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["//evil.test/deal", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["beautybox.fr", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["beautybox.co.rw", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["foo.co/bar", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["foo.me/bar", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["foo.ly/bar", KNOWLEDGE_TEXT_MESSAGES.link],
+      ["Line one\u2028line two", KNOWLEDGE_TEXT_MESSAGES.control],
+      ["Paragraph one\u2029paragraph two", KNOWLEDGE_TEXT_MESSAGES.control],
+    ];
+    for (const [text, message] of cases) {
+      // On its own, and inside a sentence, in each field that takes words.
+      const attempts: [Body, string][] = [
+        [{ body: text.padEnd(10, ".") }, "body"],
+        [{ body: `Our delivery team answers every day. ${text} Thank you.` }, "body"],
+        [{ title: `Note ${text} here` }, "title"],
+        [{ ctaHref: "/help", ctaLabel: text }, "ctaLabel"],
+      ];
+      for (const [over, field] of attempts) {
+        const refused = await create(header, over);
+        expect(refused.status, `${field}: ${text}`).toBe(422);
+        expect(refused.body.code, `${field}: ${text}`).toBe("VALIDATION_ERROR");
+        expect(refused.body.fieldErrors, `${field}: ${text}`).toEqual([{ field, message }]);
+      }
+    }
+    expect(await entryCount()).toBe(0);
+  });
+
+  it("keeps Kigali shop wording that only looks like an order number, a password or a web address, in English and French", async () => {
+    const { header } = await staff("ADMIN");
+    const texts = [
+      "Our BB skin care range is delivered same day in Kigali.",
+      "Shop our BB glow kits and BB face balm.",
+      // A price or a count further on is not part of "BB glow kits".
+      "Shop our BB glow kits from RWF 5,000 or 3 BB face balm jars.",
+      "Ne partagez jamais votre mot de passe : gardez-le secret.",
+      "Ne partagez jamais votre mot de passe\u00A0: gardez-le secret.",
+      "Votre mot de passe : BeautyBOX ne vous le demande jamais.",
+      "Your MoMo PIN or password: never share it with anyone.",
+      "Password: use at least 8 characters.",
+      "A serum, e.g. a light one, i.e. water based: RWF 1,500.00, ready in 30 min.",
+      "Open 8 a.m./p.m. daily and/or by appointment. Sizes: 30 ml / 50 ml, rated 4.5/5.",
+    ];
+    for (const [i, text] of texts.entries()) {
+      const inBody = await create(header, { slug: `wording-body-${i}`, locale: i % 2 ? "fr" : "en", body: text });
+      expect(inBody.status, text).toBe(201);
+      expect(inBody.body.body).toBe(text);
+      const inTitle = await create(header, { slug: `wording-title-${i}`, title: text });
+      expect(inTitle.status, text).toBe(201);
+      expect(inTitle.body.title).toBe(text);
+      // What may be saved may be published: the same rule is read again on the way out.
+      expect((await publish(header, inBody.body.id as string, 1)).status, text).toBe(200);
+    }
+    expect(await entryCount()).toBe(texts.length * 2);
+  });
+
+  it("checks the words again when an entry is published: a row whose text was written around the rules is refused (422)", async () => {
+    const admin = await staff("ADMIN");
+    const stays = async (id: string, expected: Row) => expect(await db().nezaKnowledgeEntry.findUniqueOrThrow({ where: { id } })).toMatchObject(expected);
+
+    // Inserted straight into the table: the database holds the shape, not the meaning.
+    const inserted = await insertEntry(admin.staffId, { slug: "inserted", body: "See https://evil.test/offer for the details." });
+    const publishKey = key();
+    const refused = await publish(admin.header, inserted, 1, publishKey);
+    expect(refused.status).toBe(422);
+    expect(refused.body.code).toBe("VALIDATION_ERROR");
+    expect(refused.body.fieldErrors).toEqual([{ field: "body", message: KNOWLEDGE_TEXT_MESSAGES.link }]);
+    noStore(refused);
+    await stays(inserted, { status: "DRAFT", version: 1, publishedAt: null, publishedByStaffId: null });
+
+    // A draft saved through the route, then changed in the table: every field is read again.
+    const created = await create(admin.header, { ctaHref: "/help", ctaLabel: "Help" });
+    const changed = created.body.id as string;
+    await ownerQuery(`UPDATE commerce.neza_knowledge_entries SET title = '<b>Same-day</b> delivery', body = 'Call Aline on +250 788 123 456 today.', cta_label = 'wa.me/beautybox' WHERE id = $1`, [changed]);
+    const all = await publish(admin.header, changed, 1);
+    expect(all.status).toBe(422);
+    expect(all.body.fieldErrors).toEqual([
+      { field: "title", message: KNOWLEDGE_TEXT_MESSAGES.markup },
+      { field: "body", message: KNOWLEDGE_TEXT_MESSAGES.personal },
+      { field: "ctaLabel", message: KNOWLEDGE_TEXT_MESSAGES.link },
+    ]);
+    await stays(changed, { status: "DRAFT", version: 1 });
+
+    // An archived entry is checked again before it is published again.
+    const live = await create(admin.header, { slug: "was-live" });
+    const liveId = live.body.id as string;
+    expect((await publish(admin.header, liveId, 1)).status).toBe(200);
+    expect((await archive(admin.header, liveId, 2)).status).toBe(200);
+    await ownerQuery(`UPDATE commerce.neza_knowledge_entries SET body = 'The staff password: hunter2hunter2' WHERE id = $1`, [liveId]);
+    const again = await publish(admin.header, liveId, 3);
+    expect(again.status).toBe(422);
+    expect(again.body.fieldErrors).toEqual([{ field: "body", message: KNOWLEDGE_TEXT_MESSAGES.personal }]);
+    await stays(liveId, { status: "ARCHIVED", version: 3 });
+
+    // Nothing reached Neza, and a refused publish leaves no audit row.
+    expect(await listPublishedKnowledgeEntries("en")).toEqual([]);
+    expect(await db().auditEvent.count({ where: { action: "NEZA_KNOWLEDGE_PUBLISHED" } })).toBe(1);
+
+    // Once the words are put right the entry can be published. The refused request claimed
+    // nothing: the same Idempotency-Key is free for the request that follows the correction.
+    const fixed = await patch(admin.header, inserted, { expectedVersion: 1, reason: "Remove the web address", body: "See the delivery page for the details." });
+    expect(fixed.status).toBe(200);
+    const published = await publish(admin.header, inserted, 2, publishKey);
+    expect(published.status).toBe(200);
+    expect(published.body).toMatchObject({ status: "PUBLISHED", version: 3 });
+    expect((await listPublishedKnowledgeEntries("en")).map((entry) => entry.id)).toEqual([inserted]);
+  });
+
+  it("stores line endings as \\n for a caller that skips the request schema", async () => {
+    const admin = await staffIdentity("ADMIN");
+    const created = await createKnowledgeEntry(
+      admin,
+      { ...entryInput(), body: "  Orders arrive the same day.\r\nLater orders arrive the next morning.\rAsk us anything.\r\n" } as never,
+      key(),
+      "req-direct-create",
+    );
+    expect(created.body).toBe("Orders arrive the same day.\nLater orders arrive the next morning.\nAsk us anything.");
+    expect((await db().nezaKnowledgeEntry.findUniqueOrThrow({ where: { id: created.id } })).body).toBe(created.body);
+
+    const edited = await updateKnowledgeEntry(admin, created.id, { expectedVersion: 1, reason: "Shorter", body: "Orders arrive the same day.\r\nAsk us anything." }, key(), "req-direct-update");
+    expect(edited).toMatchObject({ version: 2, body: "Orders arrive the same day.\nAsk us anything." });
+    // The same words with other line endings are no change: the version stays.
+    const same = await updateKnowledgeEntry(admin, created.id, { expectedVersion: 2, reason: "Same words", body: "Orders arrive the same day.\rAsk us anything.\r\n" }, key(), null);
+    expect(same).toMatchObject({ version: 2, body: "Orders arrive the same day.\nAsk us anything." });
+    // A lone carriage return never reaches the table, so the text check never sees one.
+    const { rows } = await ownerQuery(`SELECT count(*)::int AS n FROM commerce.neza_knowledge_entries WHERE strpos(body, chr(13)) > 0`);
+    expect(rows[0].n).toBe(0);
+  });
+
   it("keeps ordinary shop wording: prices, times, advice that names a PIN, and line breaks", async () => {
     const { header } = await staff("ADMIN");
     const text = "Delivery in Kigali costs from RWF 1,500.\r\nOrders placed before 16:30 arrive the same day; later orders arrive the next morning, 08:00 - 12:00.\nBeautyBOX never asks for your MoMo PIN or password. Returns are accepted within 7 days of 24 December 2026.";
@@ -598,6 +780,102 @@ describe("a knowledge entry's life", () => {
     expect(await slugs("?status=PUBLISHED")).toEqual(["two"]);
     expect(await slugs("?topic=PAYMENT&locale=en")).toEqual(["two"]);
     expect(await slugs("?status=ARCHIVED")).toEqual([]);
+  });
+
+  /** Every page of a list, read by following nextCursor to the end. */
+  async function pages(as: string, query: string) {
+    const read: string[][] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await call(listRoute.GET, "GET", `${BASE}?${query}${cursor ? `&cursor=${cursor}` : ""}`, { staff: as });
+      expect(page.status, query).toBe(200);
+      read.push((page.body.items as Body[]).map((entry) => entry.id as string));
+      cursor = page.body.nextCursor as string | null;
+      // A cursor is always the id of the last entry shown.
+      if (cursor) expect(cursor).toBe(read.at(-1)!.at(-1));
+      expect(read.length).toBeLessThan(20);
+    } while (cursor);
+    return read;
+  }
+
+  it("pages entries changed at the same instant by id, newest id first, with none repeated or skipped", async () => {
+    const admin = await staff("ADMIN");
+    const at = (minutes: number) => new Date(Date.UTC(2026, 5, 1, 10, minutes)).toISOString();
+    const newer = await insertEntry(admin.staffId, { updated_at: at(1) });
+    const older = await insertEntry(admin.staffId, { updated_at: at(-1) });
+    const tied: string[] = [];
+    for (let i = 0; i < 5; i += 1) tied.push(await insertEntry(admin.staffId, { updated_at: at(0) }));
+    // PostgreSQL orders a uuid as its lower-case text orders.
+    const expected = [newer, ...[...tied].sort().reverse(), older];
+
+    for (const limit of [1, 2, 3, 4, 7]) {
+      const read = await pages(admin.header, `limit=${limit}`);
+      expect(read.flat(), `limit ${limit}`).toEqual(expected);
+      expect(read.map((page) => page.length), `limit ${limit}`).toEqual(
+        Array.from({ length: Math.ceil(expected.length / limit) }, (_, i) => Math.min(limit, expected.length - i * limit)),
+      );
+    }
+    // The module answers the same way to a caller that skips the route.
+    const direct = await listKnowledgeEntries(await staffIdentity("OPERATIONS"), { limit: 3, cursor: expected[2] });
+    expect(direct.items.map((entry) => entry.id)).toEqual(expected.slice(3, 6));
+    expect(direct.nextCursor).toBe(expected[5]);
+  });
+
+  it("drops no entry from the next page when the cursor entry has left the filter between two pages", async () => {
+    const admin = await staff("ADMIN");
+    const at = (minutes: number) => new Date(Date.UTC(2026, 5, 1, 10, minutes)).toISOString();
+    // Five drafts, d[4] changed last; a published and a French entry the filter never shows.
+    const d: string[] = [];
+    for (let i = 0; i < 5; i += 1) d.push(await insertEntry(admin.staffId, { slug: `draft-${i}`, updated_at: at(i) }));
+    await insertEntry(admin.staffId, { slug: "published", status: "PUBLISHED", updated_at: at(2) });
+    await insertEntry(admin.staffId, { slug: "french", locale: "fr", updated_at: at(3) });
+    const query = "status=DRAFT&locale=en&limit=2";
+    const page = async (cursor?: string) => {
+      const response = await call(listRoute.GET, "GET", `${BASE}?${query}${cursor ? `&cursor=${cursor}` : ""}`, { staff: admin.header });
+      expect(response.status).toBe(200);
+      return { ids: (response.body.items as Body[]).map((entry) => entry.id as string), next: response.body.nextCursor as string | null };
+    };
+
+    const first = await page();
+    expect(first).toEqual({ ids: [d[4], d[3]], next: d[3] });
+
+    // The cursor entry stops being a draft where it stands (its change time is untouched): the
+    // next page is exactly the drafts that come after it.
+    await ownerQuery(`UPDATE commerce.neza_knowledge_entries SET status = 'ARCHIVED' WHERE id = $1`, [d[3]]);
+    expect(await page(d[3])).toEqual({ ids: [d[2], d[1]], next: d[1] });
+    expect(await page(d[1])).toEqual({ ids: [d[0]], next: null });
+
+    // The cursor entry is published through the route, which also makes it the latest change.
+    // The pages that follow start again above the drafts they had passed: one is shown twice,
+    // none is left out.
+    await ownerQuery(`UPDATE commerce.neza_knowledge_entries SET status = 'DRAFT' WHERE id = $1`, [d[3]]);
+    expect((await publish(admin.header, d[3]!, 1)).status).toBe(200);
+    const second = await page(d[3]);
+    expect(second).toEqual({ ids: [d[4], d[2]], next: d[2] });
+    const third = await page(second.next!);
+    expect(third).toEqual({ ids: [d[1], d[0]], next: null });
+    const stillDrafts = [d[4], d[2], d[1], d[0]];
+    expect([...new Set([...first.ids, ...second.ids, ...third.ids])].filter((id) => id !== d[3]).sort()).toEqual([...stillDrafts].sort());
+  });
+
+  it("refuses a cursor that names no entry (404) instead of starting again from the first page", async () => {
+    const admin = await staff("ADMIN");
+    await create(admin.header);
+    const unknown = randomUUID();
+    for (const query of [`?cursor=${unknown}`, `?limit=1&status=DRAFT&cursor=${unknown}`]) {
+      const refused = await call(listRoute.GET, "GET", `${BASE}${query}`, { staff: admin.header });
+      expect(refused.status, query).toBe(404);
+      expect(refused.body.code).toBe("NOT_FOUND");
+      expect(refused.body.items).toBeUndefined();
+      noStore(refused);
+    }
+    // A role that may not read the list learns nothing about which ids exist.
+    const finance = await staff("FINANCE");
+    expect((await call(listRoute.GET, "GET", `${BASE}?cursor=${unknown}`, { staff: finance.header })).status).toBe(403);
+    // A caller that skips the route's schema gets the same answer, also for an id that is not a uuid.
+    const identity = await staffIdentity("ADMIN");
+    await expectDomainError(listKnowledgeEntries(identity, { cursor: unknown }), "NOT_FOUND");
+    await expectDomainError(listKnowledgeEntries(identity, { cursor: "not-a-uuid" }), "NOT_FOUND");
   });
 });
 
@@ -712,6 +990,28 @@ describe("GET /staff/neza-knowledge/counters", () => {
     expect((await call(countersRoute.GET, "GET", `${BASE}/counters?from=2026-07-31&to=2026-11-01`, { staff: header })).status).toBe(422);
     // A start alone runs to the end of its 30 days.
     expect(await read("?from=2026-11-01")).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
+  });
+
+  it("an end alone starts 30 days earlier, both days counted", async () => {
+    const admin = await staff("ADMIN");
+    await add("2026-10-31", "en", "HANDOVER", "", "", 100); // one day too early
+    await add("2026-11-01", "en", "HANDOVER", "", "", 1);
+    await add("2026-11-30", "fr", "HANDOVER", "", "", 2);
+    await add("2026-12-01", "en", "HANDOVER", "", "", 100); // one day too late
+
+    const counters = await call(countersRoute.GET, "GET", `${BASE}/counters?to=2026-11-30`, { staff: admin.header });
+    expect(counters.status).toBe(200);
+    expect(counters.body).toMatchObject({ from: "2026-11-01", to: "2026-11-30", truncated: false });
+    expect((counters.body.totals as Body[]).filter((t) => t.count > 0)).toEqual([{ event: "HANDOVER", count: 3 }]);
+    expect(counters.body.items).toEqual([
+      { day: "2026-11-30", locale: "fr", event: "HANDOVER", topic: "", count: 2 },
+      { day: "2026-11-01", locale: "en", event: "HANDOVER", topic: "", count: 1 },
+    ]);
+
+    // The range crosses a month and a year end by the calendar, and the module agrees with the route.
+    const direct = await getKnowledgeCounters(await staffIdentity("OPERATIONS"), { to: "2027-01-15", event: "HANDOVER" });
+    expect(direct).toMatchObject({ from: "2026-12-17", to: "2027-01-15", totals: [{ event: "HANDOVER", count: 0 }], items: [] });
+    expect(await getKnowledgeCounters(await staffIdentity("ADMIN"), { to: "2026-03-01" })).toMatchObject({ from: "2026-01-31", to: "2026-03-01" });
   });
 });
 

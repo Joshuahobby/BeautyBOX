@@ -2399,6 +2399,8 @@ describe("API contract conformance (v1.1)", () => {
     expect(secondPage.body.nextCursor).toBeNull();
     expect(page.res.headers.get("cache-control")).toMatch(/^private, no-store/);
     await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge?unknown=1", { staff: admin, status: 422 });
+    // A cursor that names no entry is 404, as the description says.
+    await call(nezaKnowledge.GET, "GET", `/staff/neza-knowledge?cursor=${unknownId}`, { staff: admin, status: 404 });
     await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge", { staff: finance, status: 403 });
     await call(nezaKnowledge.GET, "GET", "/staff/neza-knowledge", { status: 401 });
 

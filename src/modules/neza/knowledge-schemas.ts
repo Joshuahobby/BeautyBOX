@@ -35,20 +35,54 @@ export const KNOWLEDGE_TEXT_MESSAGES = {
   ctaPair: "Give the button both a link and a label, or neither.",
 } as const;
 
-/** Invisible format characters (zero-width spaces and joiners, direction marks, soft hyphens). */
-const HIDDEN = /\p{Cf}/u;
+/**
+ * Invisible format characters (zero-width spaces and joiners, direction marks, soft hyphens) and
+ * the Unicode line and paragraph separators, which break a line without being a "\n".
+ */
+const HIDDEN = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 const CONTROL = /\p{Cc}/u;
 const CONTROL_EXCEPT_NEWLINE = /[^\P{Cc}\n]/u;
 /** Any angle bracket, so "<catalog_item>", "</b>", "< script" and full-width forms are all refused. */
 const MARKUP = /[<>]/;
-const WEB_ADDRESS =
-  /https?:\/\/|\b[a-z][a-z0-9+.-]{1,20}:\/\/|www\.|\]\(|\b[a-z0-9-]+\.(?:com|rw|org|net|io|africa|shop|app)\b/i;
+/**
+ * Endings refused on their own ("beautybox.fr"). Two-letter endings that are also words ("me",
+ * "co", "ly", "be") are refused only with a path after them, so a missing space after a full stop
+ * ("...in Kigali.Me and my...") is not read as an address.
+ */
+const BARE_ENDINGS = "com|rw|org|net|io|africa|shop|app|fr|uk|ke|ug|tz|info|biz|store|online|site|xyz";
+const LINK_SHORTENERS = "wa\\.me|t\\.me|bit\\.ly|youtu\\.be|goo\\.gl";
+const WEB_ADDRESS = new RegExp(
+  [
+    "https?:\\/\\/",
+    // Any other scheme ("ftp://", "whatsapp://"), then a scheme-relative address ("//evil.test/deal").
+    "\\b[a-z][a-z0-9+.-]{1,20}:\\/\\/",
+    "\\/\\/[a-z0-9]",
+    "www\\.",
+    // A Markdown link.
+    "\\]\\(",
+    `\\b(?:${LINK_SHORTENERS})\\b`,
+    `\\b[a-z0-9-]+\\.(?:${BARE_ENDINGS})\\b`,
+    // Any other ending with a path: "foo.co/bar", "foo.me/bar", "foo.ly/bar".
+    "\\b[a-z0-9-]+\\.[a-z]{2,24}\\/",
+  ].join("|"),
+  "i",
+);
 const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
-/** A BeautyBOX order reference, as the chat screens it (src/modules/neza/chat.ts). */
-const ORDER_REFERENCE = /\bBB[- ]?[A-Z0-9]{4}[- ]?[A-Z0-9]{4}\b/i;
-/** A secret that is written out: "PIN 1234", "password: ...". Naming a PIN in advice is fine. */
+/**
+ * A BeautyBOX order reference: "BB-7K3M-9QXP" with both hyphens, or the same eight characters
+ * with other or no separators ("BB 7K3M 9QXP", "bb7k3m9qxp") when at least one of them is a
+ * digit. The digit is what tells a reference from shop wording such as "BB skin care" or
+ * "BB glow kits". Narrower than the chat's own screen (src/modules/neza/chat.ts), which reads a
+ * shopper's message, not text staff write.
+ */
+const ORDER_REFERENCE = /\bBB(?:-[A-Z0-9]{4}-[A-Z0-9]{4}|[- ]?(?=[A-Z0-9 -]{0,8}\d)[A-Z0-9]{4}[- ]?[A-Z0-9]{4})\b/i;
+/**
+ * A secret that is written out: "PIN 1234", "password: secret123", "password=hunter". Naming a
+ * PIN or a password in advice is fine, also before a colon ("Votre mot de passe : gardez-le
+ * secret."): after ":" only a word with a digit in it is read as the secret itself.
+ */
 const CREDENTIAL =
-  /\b(?:pin|otp|password|passcode|mot de passe|code secret|code pin)\b[\s:=]*(?:(?:is|est)\b)?[\s:=]*\d{4,}|\b(?:password|passcode|mot de passe)\s*[:=]/i;
+  /\b(?:pin|otp|password|passcode|mot de passe|code secret|code pin)\b[\s:=]*(?:(?:is|est)\b)?[\s:=]*\d{4,}|\b(?:password|passcode|mot de passe)\s*[:=]\s*(?=\S*\d)\S{4,}|\b(?:password|passcode|mot de passe)\s*=\s*\S{3,}/i;
 
 /**
  * Why a title, body or button label cannot be saved, or null when it can. Compatibility forms
@@ -74,11 +108,12 @@ const { slug: SLUG, title: TITLE, body: BODY, ctaHref: HREF, ctaLabel: LABEL, re
 
 const slugSchema = z.string().min(SLUG.min).max(SLUG.max).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const titleSchema = z.string().trim().min(TITLE.min).max(TITLE.max);
-/** Line endings are stored as "\n" whatever the browser sent. */
+/** Line endings are stored as "\n" whatever the browser, or a caller that skips the schema, sent. */
+export const normalizeKnowledgeBody = (value: string) => value.replace(/\r\n?/g, "\n").trim();
 const bodySchema = z
   .string()
   .max(BODY.max * 2)
-  .transform((value) => value.replace(/\r\n?/g, "\n").trim())
+  .transform(normalizeKnowledgeBody)
   .pipe(z.string().min(BODY.min).max(BODY.max));
 /**
  * A page on this site: one leading slash, then only characters an address needs. Never "//host",

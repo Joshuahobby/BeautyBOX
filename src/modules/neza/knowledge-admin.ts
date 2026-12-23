@@ -16,6 +16,7 @@ import {
   NEZA_KNOWLEDGE_PAGE,
   knowledgeHrefSchema,
   knowledgeTextProblem,
+  normalizeKnowledgeBody,
   type KnowledgeCreateInput,
   type KnowledgeListQuery,
   type KnowledgeTransitionInput,
@@ -176,23 +177,34 @@ async function lockEntry(tx: Tx, entryId: string, expectedVersion: number): Prom
 
 // ---------------------------------------------------------------- staff reads
 
-/** Entries for the staff screen, the latest change first. */
+/**
+ * Entries for the staff screen, the latest change first. `cursor` is the id of the last entry of
+ * the previous page; an id that names no entry is refused (404 NOT_FOUND).
+ */
 export async function listKnowledgeEntries(
   staff: StaffIdentity,
   query: KnowledgeListQuery,
 ): Promise<{ items: KnowledgeEntryView[]; nextCursor: string | null }> {
   assertCanWrite(staff);
   const limit = Math.min(Math.max(query.limit ?? NEZA_KNOWLEDGE_PAGE.default, 1), NEZA_KNOWLEDGE_PAGE.max);
+  const cursor = query.cursor ?? null;
+  if (cursor && !isUuid(cursor)) throw notFound();
+  // The next page is read from the cursor entry's own place in the order (its change time, then
+  // its id), whatever the filters say. So an entry that left the filter between two pages, a
+  // draft that was published for example, still marks where the next page starts, and entries
+  // changed in the same millisecond are neither repeated nor skipped.
+  const anchor = cursor ? await db().nezaKnowledgeEntry.findUnique({ where: { id: cursor }, select: { updatedAt: true } }) : null;
+  if (cursor && !anchor) throw notFound();
   const rows = await db().nezaKnowledgeEntry.findMany({
     where: {
       ...(query.locale ? { locale: query.locale } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.topic ? { topic: query.topic } : {}),
+      ...(anchor && cursor ? { OR: [{ updatedAt: { lt: anchor.updatedAt } }, { updatedAt: anchor.updatedAt, id: { lt: cursor } }] } : {}),
     },
     include: names,
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
     take: limit + 1,
-    ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
   });
   return { items: rows.slice(0, limit).map(viewOf), nextCursor: rows.length > limit ? rows[limit - 1]!.id : null };
 }
@@ -207,7 +219,7 @@ export async function createKnowledgeEntry(
   requestId: string | null,
 ): Promise<KnowledgeEntryView> {
   assertCanWrite(staff);
-  const content: Content = { title: input.title.trim(), body: input.body.trim(), ctaHref: input.ctaHref ?? null, ctaLabel: input.ctaLabel?.trim() ?? null };
+  const content: Content = { title: input.title.trim(), body: normalizeKnowledgeBody(input.body), ctaHref: input.ctaHref ?? null, ctaLabel: input.ctaLabel?.trim() ?? null };
   assertContent(content);
   const taken = () => new DomainError("CONFLICT", "An entry with this slug already exists in this language.", { fieldErrors: [{ field: "slug", message: "Choose another slug." }] });
   let entryId: string | null = null;
@@ -281,7 +293,7 @@ export async function updateKnowledgeEntry(
     const next = {
       topic: topic ?? (entry.topic as NezaKnowledgeTopic),
       title: title?.trim() ?? entry.title,
-      body: body?.trim() ?? entry.body,
+      body: body === undefined ? entry.body : normalizeKnowledgeBody(body),
       ctaHref: ctaHref === undefined ? entry.ctaHref : ctaHref,
       ctaLabel: ctaLabel === undefined ? entry.ctaLabel : (ctaLabel?.trim() ?? null),
     };

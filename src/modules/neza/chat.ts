@@ -122,7 +122,7 @@ export const deliveryEstimateCardSchema = z.strictObject({
   /** The same-day cut-off in Kigali time, as "HH:MM" (for example "16:30"). */
   cutoffKigali: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   /** The promise in plain words, such as "Next morning in Kigali"; null when nothing can be promised. */
-  label: z.string().min(1).max(160).nullable(),
+  label: z.string().min(1).max(300).nullable(),
   /** The distance band the fee belongs to, in plain words; null when no place was given. */
   bandLabel: z.string().min(1).max(120).nullable(),
   /** The delivery fee, or null when it depends on a place the shopper has not given. */
