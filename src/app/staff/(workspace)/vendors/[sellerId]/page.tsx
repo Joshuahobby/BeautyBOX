@@ -38,7 +38,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
   const { marketplaceEnabled } = await currentSettings();
   const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
-  const payoutToVerify = can(role, "payouts.execute") && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
+  const payoutToVerify = can(role, "payouts.execute") && detail.status === "APPROVED" && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
   const gaps = detail.readiness.missing.map(missingLabel);
   const approveWarnings = [
     gaps.length ? `Still missing: ${gaps.join(", ")}.` : "",

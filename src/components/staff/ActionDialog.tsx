@@ -181,7 +181,10 @@ export function ActionDialog(props: ActionDialogProps) {
       } else if (f.asBoolean) {
         out[f.name] = raw === "true";
       } else if (f.kind === "checks") {
-        out[f.name] = raw.split(",");
+        const valid = new Set((f.options ?? []).map((o) => o.value));
+        const selected = raw.split(",").filter((v) => valid.has(v));
+        if (!f.optional && selected.length === 0) fieldErrors[f.name] = "Required.";
+        else out[f.name] = selected;
       } else {
         out[f.name] = raw;
       }
@@ -261,6 +264,8 @@ export function ActionDialog(props: ActionDialogProps) {
           router.refresh();
         }
       } else {
+        setValues({});
+        setErrors({});
         setOpen(false);
         router.refresh();
         succeeded();
@@ -281,8 +286,12 @@ export function ActionDialog(props: ActionDialogProps) {
           // The fields the server refused are shown again, so they can be corrected.
           if (definitive) setReviewing(null);
         }
-        if (definitive && e.fieldErrors[0])
-          document.getElementById(`f-${e.fieldErrors[0].field}`)?.focus();
+        if (definitive && e.fieldErrors[0]) {
+          const firstField = e.fieldErrors[0].field;
+          requestAnimationFrame(() =>
+            document.getElementById(`f-${firstField}`)?.focus(),
+          );
+        }
       } else {
         setError("Something went wrong. Please try again.");
       }
@@ -396,7 +405,10 @@ export function ActionDialog(props: ActionDialogProps) {
                     />
                   );
                 if (f.kind === "checks") {
-                  const chosen = value ? value.split(",") : [];
+                  const valid = new Set((f.options ?? []).map((o) => o.value));
+                  const chosen = value
+                    ? value.split(",").filter((v) => valid.has(v))
+                    : [];
                   return (
                     <fieldset
                       key={f.name}

@@ -7,7 +7,7 @@ import { OrderMarketplacePanel } from "@/components/staff/OrderMarketplacePanel"
 import { RecordReturnDialog } from "@/components/staff/RecordReturnDialog";
 import { RefundMismatchDialog } from "@/components/staff/RefundMismatchDialog";
 import { EXCEPTION_LABEL, humanize, ORDER_STATE_LABEL } from "@/components/staff/labels";
-import { isMismatchResolvable, showsMarketplacePanel, tripStepsShownPerTrip } from "@/components/staff/marketplace-labels";
+import { isMismatchResolvable, orderLevelRiderStepsSuppressed, showsMarketplacePanel, tripStepsShownPerTrip } from "@/components/staff/marketplace-labels";
 import { formatKigaliDateTime } from "@/messages";
 import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
 import { getOrderReturns } from "@/modules/returns/read";
@@ -239,8 +239,9 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   }
   // A marketplace order (Phase 2 M3b-2) shows its rider steps under each trip, not here.
   const marketplace = showsMarketplacePanel(order);
+  const suppressedSteps = orderLevelRiderStepsSuppressed(order);
   const perTripSteps = tripStepsShownPerTrip(order);
-  const commands = commandsFor(order).filter((c) => can(staff.role, c.capability) && !perTripSteps.includes(c.action));
+  const commands = commandsFor(order).filter((c) => can(staff.role, c.capability) && !suppressedSteps.includes(c.action));
   const riderStepsMoved = perTripSteps.length > 0 && can(staff.role, "fulfillment.write");
   const readiness = can(staff.role, "orders.payment") ? await staffPaymentReadiness(order.id) : null;
   const paymentReady = readiness?.kind === "READY" ? { expectedRevision: readiness.expectedRevision, quoteId: readiness.quoteId, acceptedTotalRwf: readiness.totalRwf } : null;

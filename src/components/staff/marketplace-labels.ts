@@ -262,9 +262,16 @@ export function tripActions(order: MarketplaceOrder, trip: Trip): TripActions {
     handOverBlocked,
     confirmDelivery: carries && order.state === "DISPATCHED" && out,
     failedAttempt: carries && order.state === "DISPATCHED" && out,
-    hold: !trip.heldAtHub && trip.state !== "DELIVERED",
+    hold: carries && order.state !== "DELIVERED" && !trip.heldAtHub && trip.state !== "DELIVERED",
     release: trip.heldAtHub,
   };
+}
+
+export const TRIP_SCOPED_COMMANDS = ["ASSIGN_RIDER", "HAND_OVER", "CONFIRM_DELIVERY", "RECORD_FAILED_ATTEMPT"] as const;
+
+/** On a marketplace order with rider trips, all four trip commands belong to the trip cards so none can leak into top-level Next steps on split or redelivery states. */
+export function orderLevelRiderStepsSuppressed(order: MarketplaceOrder): readonly string[] {
+  return showsMarketplacePanel(order) && order.fulfillments.length > 0 ? TRIP_SCOPED_COMMANDS : [];
 }
 
 /**

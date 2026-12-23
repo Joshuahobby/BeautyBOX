@@ -8,6 +8,7 @@ import {
   mismatchAmountError,
   mismatchAmountRequired,
   mismatchOptions,
+  orderLevelRiderStepsSuppressed,
   PAYOUT_CODE_MESSAGE,
   PAYOUT_CODES,
   payoutApprovalMode,
@@ -21,6 +22,7 @@ import {
   splitCandidates,
   splitConfirmation,
   splitSelectionError,
+  TRIP_SCOPED_COMMANDS,
   tripActions,
   tripStepsShownPerTrip,
   visibilityAction,
@@ -326,6 +328,31 @@ describe("rider trip actions", () => {
     // A Phase 1 order, and an order with no trip yet, keep every step where it always was.
     expect(tripStepsShownPerTrip(order({ hasThirdParty: false, vendorSlices: [slice(1)] }))).toEqual([]);
     expect(tripStepsShownPerTrip(order({ fulfillments: [] }))).toEqual([]);
+  });
+
+  it("suppresses all four order-level trip commands on marketplace orders with trips and never offers hold on delivered orders", () => {
+    const splitDispatched = order({
+      state: "DISPATCHED",
+      vendorSlices: [slice(1, { state: "DELIVERED" }, { state: "COLLECTED" }), slice(2, {}, { fulfillmentId: TRIP_2, fulfillmentSequence: 2 })],
+      fulfillments: [trip({ state: "DELIVERED" }), trip({ id: TRIP_2, sequence: 2, state: "UNASSIGNED" })],
+    });
+    expect(orderLevelRiderStepsSuppressed(splitDispatched)).toEqual(TRIP_SCOPED_COMMANDS);
+
+    const redeliveryDispatched = order({
+      state: "DISPATCHED",
+      fulfillments: [trip({ state: "ASSIGNED", riderReference: "Moto 12", collectedAt: "2026-12-23T09:00:00.000Z" })],
+    });
+    expect(orderLevelRiderStepsSuppressed(redeliveryDispatched)).toEqual(TRIP_SCOPED_COMMANDS);
+
+    expect(orderLevelRiderStepsSuppressed(order({ hasThirdParty: false, vendorSlices: [slice(1)] }))).toEqual([]);
+    expect(orderLevelRiderStepsSuppressed(order({ fulfillments: [] }))).toEqual([]);
+
+    const deliveredWithEmptiedTrip = order({
+      state: "DELIVERED",
+      vendorSlices: [slice(1, { state: "DELIVERED" }, { state: "COLLECTED" })],
+      fulfillments: [trip({ state: "DELIVERED" }), trip({ id: TRIP_2, sequence: 2, state: "UNASSIGNED" })],
+    });
+    expect(tripActions(deliveredWithEmptiedTrip, deliveredWithEmptiedTrip.fulfillments[1]!)).toMatchObject({ hold: false });
   });
 });
 
