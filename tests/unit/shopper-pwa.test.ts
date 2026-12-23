@@ -577,6 +577,124 @@ describe("Device storage and reconciliation", () => {
       expect(await saved()).toHaveLength(1);
     });
 
+    it("keeps a product when a shop with the same slug is gone, and the shop when the product is gone", async () => {
+      await allow();
+      const request = vi.fn();
+      vi.stubGlobal("fetch", request);
+      // A shop and a product are different things kept in one store, and may share a slug.
+      const slug = shop.slug;
+      const product = { slug, title: "Glow Kigali serum", variants: [], images: [] };
+      const productList = new URL(origin + "/api/v1/catalog/products");
+      const productDetail = new URL(origin + "/api/v1/catalog/products/" + slug);
+      const photo = origin + "/images/products/glow-kigali.webp";
+      const readProduct = (url: URL) => publicCatalog(new Request(url), url);
+      const savedOffline = async (reader: (url: URL) => Promise<Response>, url: URL) => {
+        request.mockRejectedValueOnce(new Error("offline"));
+        try {
+          return (await reader(url)).headers.has("X-BeautyBOX-Offline");
+        } catch {
+          return false;
+        }
+      };
+      const fill = async () => {
+        await clearDownloads();
+        request.mockResolvedValueOnce(Response.json({ items: [product], total: 1, nextCursor: null }, pub));
+        await readProduct(productList);
+        request.mockResolvedValueOnce(Response.json(product, pub));
+        await readProduct(productDetail);
+        await saveListing({ slug, title: product.title, image: photo, options: [] }, "en");
+        await saveImage(photo, new Blob(["photo"]));
+        request.mockResolvedValueOnce(Response.json({ items: [shop] }, pub));
+        await read(list);
+        request.mockResolvedValueOnce(Response.json({ status: "OPEN", shop }, pub));
+        await read(detail);
+        // Two product pages, the viewed product, the shop list and the shop's page.
+        expect(await saved()).toHaveLength(5);
+      };
+
+      for (const status of [404, 410]) {
+        // The shop is gone: its page and the list that named it go, and nothing of the product.
+        await fill();
+        request.mockResolvedValueOnce(new Response("", { status }));
+        expect((await read(detail)).status).toBe(status);
+        expect(await savedOffline(read, detail), String(status)).toBe(false);
+        expect(await savedOffline(read, list), String(status)).toBe(false);
+        expect((await listings("en")).map((row) => row.slug), String(status)).toEqual([slug]);
+        expect((await savedImage(photo))?.size, String(status)).toBe(5);
+        expect(await savedOffline(readProduct, productList), String(status)).toBe(true);
+        expect(await savedOffline(readProduct, productDetail), String(status)).toBe(true);
+
+        // The product is gone: every copy of it and its photo go, and nothing of the shop.
+        await fill();
+        request.mockResolvedValueOnce(new Response("", { status }));
+        expect((await readProduct(productDetail)).status).toBe(status);
+        expect(await listings("en"), String(status)).toEqual([]);
+        expect(await savedImage(photo), String(status)).toBeUndefined();
+        expect(await savedOffline(readProduct, productList), String(status)).toBe(false);
+        expect(await savedOffline(readProduct, productDetail), String(status)).toBe(false);
+        expect(await savedOffline(read, list), String(status)).toBe(true);
+        expect(await savedOffline(read, detail), String(status)).toBe(true);
+      }
+    });
+
+    it("keeps a product when a shop's page with the same slug is gone, in the service worker", async () => {
+      await allow();
+      const request = vi.fn();
+      vi.stubGlobal("fetch", request);
+      // The worker file registers its listeners on "self" when it loads; it is loaded once, here.
+      const listeners = new Map<string, (event: unknown) => void>();
+      vi.stubGlobal("self", {
+        addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+        location: { origin },
+      });
+      vi.stubGlobal("__SHELL__", "test");
+      await import("@/pwa/worker");
+      const open = async (path: string, status: number) => {
+        request.mockResolvedValueOnce(new Response("", { status }));
+        let answer: Promise<Response> | undefined;
+        listeners.get("fetch")!({
+          // A navigation cannot be built with "new Request" outside a browser.
+          request: { method: "GET", mode: "navigate", destination: "document", url: origin + path, headers: new Headers() },
+          respondWith: (response: Promise<Response>) => { answer = response; },
+        });
+        expect(answer, path).toBeDefined();
+        expect((await answer!).status).toBe(status);
+      };
+      const slug = shop.slug;
+      const fill = async () => {
+        await clearDownloads();
+        await saveListing({ slug, title: "Glow Kigali serum", image: "photo", options: [] }, "en");
+        await saveImage("photo", new Blob(["photo"]));
+        request.mockResolvedValueOnce(Response.json({ items: [shop] }, pub));
+        await read(list);
+        request.mockResolvedValueOnce(Response.json({ status: "OPEN", shop }, pub));
+        await read(detail);
+        expect(await saved()).toHaveLength(3);
+      };
+
+      for (const status of [404, 410]) {
+        await fill();
+        await open("/shops/" + slug, status);
+        expect((await listings("en")).map((row) => row.slug), String(status)).toEqual([slug]);
+        expect((await savedImage("photo"))?.size, String(status)).toBe(5);
+        // Only the viewed product is left: the shop's page and the list that named it are gone.
+        expect(await saved(), String(status)).toHaveLength(1);
+
+        await fill();
+        await open("/products/" + slug, status);
+        expect(await listings("en"), String(status)).toEqual([]);
+        expect(await savedImage("photo"), String(status)).toBeUndefined();
+        const left = await saved();
+        expect(left, String(status)).toHaveLength(2);
+        expect(left.every((copy) => copy.includes("Glow Kigali")), String(status)).toBe(true);
+      }
+      // A page that loads removes nothing.
+      await fill();
+      await open("/shops/" + slug, 200);
+      await open("/products/" + slug, 200);
+      expect(await saved()).toHaveLength(3);
+    });
+
     it("stops serving a saved shop after seven days or once browsing is switched off", async () => {
       await allow();
       const at = Date.now();
@@ -590,6 +708,46 @@ describe("Device storage and reconciliation", () => {
       vi.mocked(Date.now).mockReturnValue(at + 7 * day);
       await expect(read(list)).rejects.toThrow("offline");
       expect(await saved()).toEqual([]);
+
+      // Browsing switched off while the device is offline: a saved copy is not read.
+      vi.mocked(Date.now).mockReturnValue(at);
+      for (const [url, body] of [
+        [list, { items: [shop] }],
+        [detail, { status: "OPEN", shop }],
+      ] as const) {
+        await allow();
+        request.mockResolvedValueOnce(Response.json(body, pub));
+        await read(url);
+        expect(await saved(), url.pathname).toHaveLength(1);
+        await allow(false);
+        await expect(read(url), url.pathname).rejects.toThrow("offline");
+        // The request is passed through as it came: no saved copy is looked for.
+        expect(request.mock.lastCall, url.pathname).toHaveLength(1);
+        expect(await saved(), url.pathname).toHaveLength(1);
+
+        // Switched off after the request left and before the network failed: still not read, and
+        // the copy is removed.
+        await allow();
+        request.mockImplementationOnce(async () => {
+          await allow(false);
+          throw new Error("offline");
+        });
+        await expect(read(url), url.pathname).rejects.toThrow("offline");
+        expect(await saved(), url.pathname).toEqual([]);
+
+        // Switched off while the answer was on its way: the shopper gets the live answer and the
+        // device keeps nothing of it.
+        await allow();
+        request.mockImplementationOnce(async () => {
+          await allow(false);
+          return Response.json(body, pub);
+        });
+        const answer = await read(url);
+        expect(answer.status, url.pathname).toBe(200);
+        expect(answer.headers.has("X-BeautyBOX-Offline"), url.pathname).toBe(false);
+        expect(await answer.text(), url.pathname).toContain("Glow Kigali");
+        expect(await saved(), url.pathname).toEqual([]);
+      }
     });
   });
   it("reads back an ambiguous response instead of incrementing twice", async () => {

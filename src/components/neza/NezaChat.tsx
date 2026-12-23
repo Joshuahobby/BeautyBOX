@@ -66,6 +66,8 @@ function watchDialogs(onChange: () => void) {
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role"] });
   return () => observer.disconnect();
 }
+/** A time of day as the delivery card carries it: "HH:MM", 00:00 to 23:59 (CC-56). */
+const KIGALI_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const REFERENCE_FORMAT = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
@@ -286,9 +288,11 @@ export function DeliveryEstimate({ estimate, m, locale, onNavigate }: { estimate
   const sameDay = estimate.window === "SAME_DAY";
   const knownWindow = sameDay || estimate.window === "NEXT_MORNING";
   const severalShops = estimate.shopCount > 1;
-  const fee = typeof estimate.feeRwf === "number" ? estimate.feeRwf : null;
-  const extra = severalShops && typeof estimate.extraStopFeeRwf === "number" ? estimate.extraStopFeeRwf : null;
-  const cutoff = typeof estimate.cutoffKigali === "string" && /^\d{2}:\d{2}$/.test(estimate.cutoffKigali) ? estimate.cutoffKigali : null;
+  // A saved card can be damaged: an amount is shown only when it is a real number, and the
+  // cut-off only when it is a time of day ("99:99" and "1e999" are neither).
+  const fee = typeof estimate.feeRwf === "number" && Number.isFinite(estimate.feeRwf) ? estimate.feeRwf : null;
+  const extra = severalShops && typeof estimate.extraStopFeeRwf === "number" && Number.isFinite(estimate.extraStopFeeRwf) ? estimate.extraStopFeeRwf : null;
+  const cutoff = typeof estimate.cutoffKigali === "string" && KIGALI_TIME.test(estimate.cutoffKigali) ? estimate.cutoffKigali : null;
   return (
     <section className={styles.estimate} aria-labelledby={`${id}-title`}>
       <div className={styles.infoHead}>
@@ -334,6 +338,45 @@ export function DeliveryEstimate({ estimate, m, locale, onNavigate }: { estimate
         </Link>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * The cards of one kind in a reply, or none. A conversation restored from this tab's storage can
+ * be older than a field or damaged, so anything that is not a list of cards is left out.
+ */
+function cardList<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value.filter((card) => typeof card === "object" && card !== null) : [];
+}
+
+/** Everything shown under the words of one of Neza's replies: products, shops, bundles, delivery. */
+export function ReplyCards({
+  reply,
+  m,
+  locale,
+  onOpen,
+  onNavigate,
+}: {
+  reply: Pick<Reply, "products" | "shops" | "bundles" | "deliveryEstimate">;
+  m: NezaMessages;
+  locale: NezaLocale;
+  /** A product was opened: counted, then the chat closes. */
+  onOpen: () => void;
+  /** Another page was opened from a card: the chat closes. */
+  onNavigate: () => void;
+}) {
+  const products = cardList(reply.products);
+  // CC-56 cards. A conversation saved before them has none of these fields.
+  const shops = cardList(reply.shops);
+  const bundles = cardList(reply.bundles);
+  const estimate = typeof reply.deliveryEstimate === "object" && reply.deliveryEstimate !== null && !Array.isArray(reply.deliveryEstimate) ? reply.deliveryEstimate : null;
+  return (
+    <>
+      {products.length ? <Products products={products} m={m} locale={locale} onOpen={onOpen} onNavigate={onNavigate} /> : null}
+      {shops.length ? <Shops shops={shops} m={m} locale={locale} onNavigate={onNavigate} /> : null}
+      {bundles.length ? <Bundles bundles={bundles} m={m} locale={locale} onNavigate={onNavigate} /> : null}
+      {estimate ? <DeliveryEstimate estimate={estimate} m={m} locale={locale} onNavigate={onNavigate} /> : null}
+    </>
   );
 }
 
@@ -674,19 +717,7 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
                   <div className={styles.bubble} data-source={entry.reply.source}>
                     <span className="visually-hidden">{nezaMessages[entry.locale].neza}: </span>
                     <ReplyText text={entry.reply.text} />
-                    {entry.reply.products?.length ? (
-                      <Products products={entry.reply.products} m={nezaMessages[entry.locale]} locale={entry.locale} onOpen={() => { sendEvent("PRODUCT_OPEN", entry.locale); close(); }} onNavigate={close} />
-                    ) : null}
-                    {/* CC-56 cards. A conversation saved before them has none of these fields. */}
-                    {entry.reply.shops?.length ? (
-                      <Shops shops={entry.reply.shops} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
-                    ) : null}
-                    {entry.reply.bundles?.length ? (
-                      <Bundles bundles={entry.reply.bundles} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
-                    ) : null}
-                    {entry.reply.deliveryEstimate ? (
-                      <DeliveryEstimate estimate={entry.reply.deliveryEstimate} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
-                    ) : null}
+                    <ReplyCards reply={entry.reply} m={nezaMessages[entry.locale]} locale={entry.locale} onOpen={() => { sendEvent("PRODUCT_OPEN", entry.locale); close(); }} onNavigate={close} />
                     <Actions actions={entry.reply.actions ?? []} support={support} m={nezaMessages[entry.locale]} locale={entry.locale} onNavigate={close} />
                   </div>
                 </div>

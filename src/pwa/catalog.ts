@@ -237,6 +237,11 @@ type ShopAnswer =
   | { status: "OPEN"; shop: PublicShop }
   | { status: "PAUSED"; shopName: string; slug: string };
 
+// Shop pages share the "products" store with product pages and listings, and a shop may have the
+// same slug as a product. A shop is therefore named "shop:<slug>" in a saved page: a colon is never
+// part of a slug, so removing a shop cannot remove a product, or the other way round.
+export const shopListing = (slug: string) => "shop:" + slug;
+
 /** What is kept of an answer, and the shops it names (so removing one removes every copy). */
 function shopPage(
   body: ShopAnswer,
@@ -248,13 +253,13 @@ function shopPage(
     if (!("items" in body) || !Array.isArray(body.items))
       throw Error("Unexpected shop list");
     const items = body.items.map((shop) => shopSnapshot(shop, origin, base));
-    return { data: { items }, slugs: items.map((shop) => shop.slug) };
+    return { data: { items }, slugs: items.map((shop) => shopListing(shop.slug)) };
   }
   if ("status" in body && body.status === "OPEN") {
     const shop = shopSnapshot(body.shop, origin, base);
     return {
       data: { status: "OPEN", shop },
-      slugs: [...new Set([shop.slug, slug])],
+      slugs: [...new Set([shop.slug, slug])].map(shopListing),
     };
   }
   if (
@@ -265,7 +270,7 @@ function shopPage(
   )
     return {
       data: { status: "PAUSED", shopName: body.shopName, slug: body.slug },
-      slugs: [...new Set([body.slug, slug])],
+      slugs: [...new Set([body.slug, slug])].map(shopListing),
     };
   throw Error("Unexpected shop");
 }
@@ -327,7 +332,7 @@ export async function publicShopCatalog(request: Request, url: URL) {
       await clearDownloads().catch(() => {});
     // A shop that is gone: its own saved page and every saved list that names it.
     if ([404, 410].includes(live.status) && slug)
-      await removeListing(slug).catch(() => {});
+      await removeListing(shopListing(slug)).catch(() => {});
   }
   return live;
 }

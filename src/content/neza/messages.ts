@@ -377,6 +377,8 @@ const kigaliDateTime: Record<NezaLocale, Intl.DateTimeFormat> = {
 
 /** A moment as Kigali reads it ("24 Dec 2026, 18:00"), or null when the text is not a date. */
 export function formatNezaKigaliDateTime(iso: string, locale: NezaLocale): string | null {
+  // A saved conversation can hold anything here: only a string is ever read as a date.
+  if (typeof iso !== "string") return null;
   const at = new Date(iso);
-  return typeof iso === "string" && !Number.isNaN(at.getTime()) ? kigaliDateTime[locale].format(at) : null;
+  return Number.isNaN(at.getTime()) ? null : kigaliDateTime[locale].format(at);
 }

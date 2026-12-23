@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { CacheFirst } from "serwist";
-import { publicCatalog, publicShopCatalog } from "./catalog";
+import { publicCatalog, publicShopCatalog, shopListing } from "./catalog";
 import {
   basket,
   clearDownloads,
@@ -204,12 +204,13 @@ async function navigate(request: Request, url: URL) {
       url.pathname.startsWith("/products/")
     )
       await removeListing(url.pathname.slice(10)).catch(() => {});
-    // A shop page that is gone ("/shops/" is 7 characters): its saved copies go too.
+    // A shop page that is gone ("/shops/" is 7 characters): its saved copies go too, and never
+    // a product that happens to have the same slug.
     if (
       (response.status === 404 || response.status === 410) &&
       url.pathname.startsWith("/shops/")
     )
-      await removeListing(url.pathname.slice(7)).catch(() => {});
+      await removeListing(shopListing(url.pathname.slice(7))).catch(() => {});
     return response;
   } catch (error) {
     const flags = await policy();

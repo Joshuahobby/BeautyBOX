@@ -29,7 +29,8 @@ import {
   topNoMatchCategories,
   type KnowledgeForm,
 } from "@/app/staff/(workspace)/neza-knowledge/NezaKnowledgeClient";
-import { Bundles, DeliveryEstimate, internalHref, Products, Shops } from "@/components/neza/NezaChat";
+import { Bundles, DeliveryEstimate, internalHref, Products, ReplyCards, Shops } from "@/components/neza/NezaChat";
+import { StaffNav } from "@/components/staff/StaffClient";
 import { formatNezaKigaliDateTime, formatNezaRwf, nezaCount, nezaFixedWording, nezaMessages } from "@/content/neza/messages";
 import { ApiError } from "@/lib/api-client";
 import type { BundleCard, DeliveryEstimateCard, ProductCard, ShopCard } from "@/modules/neza/chat";
@@ -106,6 +107,9 @@ const bundles = (items: BundleCard[], locale: "en" | "fr" = "en") =>
   renderToStaticMarkup(createElement(Bundles, { bundles: items, m: nezaMessages[locale], locale, onNavigate: noop }));
 const delivery = (card: DeliveryEstimateCard, locale: "en" | "fr" = "en") =>
   renderToStaticMarkup(createElement(DeliveryEstimate, { estimate: card, m: nezaMessages[locale], locale, onNavigate: noop }));
+/** The cards under a reply as it was read back from the browser's storage, whatever it holds. */
+const replyCards = (reply: unknown) =>
+  renderToStaticMarkup(createElement(ReplyCards, { reply: reply as never, m: en, locale: "en", onOpen: noop, onNavigate: noop }));
 
 /** Every nested key of a message tree, so the two languages can be compared. */
 function keysOf(value: unknown, prefix = ""): string[] {
@@ -179,6 +183,11 @@ describe("Neza chat cards (CC-56)", () => {
     expect(french).toContain("Se termine le");
     expect(french).toContain("(heure de Kigali)");
     expect(formatNezaKigaliDateTime("not a date", "en")).toBeNull();
+    // Only a string is ever read as a date: a symbol would make "new Date" throw.
+    for (const notText of [null, undefined, 1798756200000, {}, [], true, Symbol("date")]) {
+      expect(formatNezaKigaliDateTime(notText as never, "en")).toBeNull();
+    }
+    expect(bundles([{ ...bundle, endsAt: 1798756200000 } as unknown as BundleCard])).not.toContain("Ends");
   });
 
   it("shows the delivery window, fee and cut-off, and the extra-shop fee only for several shops", () => {
@@ -238,6 +247,67 @@ describe("Neza chat cards (CC-56)", () => {
     expect(odd).toContain("The fee depends on where we deliver.");
   });
 
+  it("shows a cut-off only when it is a time of day, and a fee only when it is a real number", () => {
+    for (const cutoffKigali of ["00:00", "09:05", "23:59"]) {
+      const html = delivery({ ...estimate, cutoffKigali });
+      expect(html, cutoffKigali).toContain(en.delivery.cutoff);
+      expect(html, cutoffKigali).toContain(`>${cutoffKigali}</span> (Kigali time)`);
+    }
+    for (const cutoffKigali of ["99:99", "24:00", "16:60", "7:30", "16:30:00", " 16:30", "16:30\n", "", null, 1630, ["16:30"]]) {
+      const html = delivery({ ...estimate, label: null, cutoffKigali } as unknown as DeliveryEstimateCard);
+      expect(html, String(cutoffKigali)).not.toContain(en.delivery.cutoff);
+      expect(html, String(cutoffKigali)).not.toContain("(Kigali time)");
+      // The rest of the card is still shown.
+      expect(html, String(cutoffKigali)).toContain(formatNezaRwf(1500, "en"));
+    }
+
+    // "1e999" in a saved conversation is read back as Infinity; NaN cannot be saved but is refused too.
+    expect((JSON.parse('{"feeRwf":1e999}') as { feeRwf: number }).feeRwf).toBe(Number.POSITIVE_INFINITY);
+    for (const amount of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const html = delivery({ ...estimate, shopCount: 2, feeRwf: amount, extraStopFeeRwf: amount });
+      expect(html, String(amount)).toContain("The fee depends on where we deliver.");
+      expect(html, String(amount)).not.toContain("Each extra shop adds");
+      expect(html, String(amount)).not.toMatch(/NaN|∞|Infinity|RWF/);
+      // Several shops are still explained, without an amount.
+      expect(html, String(amount)).toContain("one sealed bag");
+    }
+    const real = delivery({ ...estimate, shopCount: 2, feeRwf: 0, extraStopFeeRwf: 500 });
+    expect(real).toContain(formatNezaRwf(0, "en"));
+    expect(real).toContain(formatNezaRwf(500, "en"));
+  });
+
+  it("shows a saved reply's cards only when they are lists of cards, and leaves the rest out", () => {
+    const whole = replyCards({ products: [product], shops: [shop], bundles: [bundle], deliveryEstimate: estimate });
+    expect(whole).toContain("Shea body butter");
+    expect(whole).toContain("Open now");
+    expect(whole).toContain("Evening routine");
+    expect(whole).toContain("Kigali delivery estimate");
+
+    // A reply saved before CC-56, and one with nothing to show.
+    expect(replyCards({ products: [product] })).toContain("Shea body butter");
+    expect(replyCards({ products: [], shops: [], bundles: [], deliveryEstimate: null })).toBe("");
+    expect(replyCards({})).toBe("");
+
+    // A damaged conversation: whatever is not a list is left out instead of breaking the chat.
+    for (const notList of ["glow-kigali", 5, true, { length: 2 }, { 0: shop, length: 1 }, null]) {
+      expect(replyCards({ products: notList, shops: notList, bundles: notList }), JSON.stringify(notList)).toBe("");
+      // One damaged field does not hide the others.
+      const mixed = replyCards({ products: [product], shops: notList, bundles: [bundle], deliveryEstimate: estimate });
+      expect(mixed, JSON.stringify(notList)).toContain("Shea body butter");
+      expect(mixed, JSON.stringify(notList)).toContain("Evening routine");
+      expect(mixed, JSON.stringify(notList)).toContain("Kigali delivery estimate");
+      expect(mixed, JSON.stringify(notList)).not.toContain("Open now");
+    }
+    for (const notCard of ["soon", 5, true, [estimate], null]) {
+      expect(replyCards({ products: [], deliveryEstimate: notCard }), JSON.stringify(notCard)).toBe("");
+    }
+    // A list with damaged items keeps only its cards.
+    const partly = replyCards({ products: [null, product, "x"], shops: [5, shop], bundles: [null, "b-1"] });
+    expect(partly).toContain("Shea body butter");
+    expect(partly).toContain("Glow Kigali");
+    expect(partly.match(/<li/g)).toHaveLength(2);
+  });
+
   it("uses no inline styles and keeps every status as words (DR-039)", () => {
     const all = [
       products([{ ...product, seller: { name: "Glow Kigali", slug: "glow-kigali", isFirstParty: false } }]),
@@ -271,6 +341,38 @@ describe("Neza chat cards (CC-56)", () => {
     expect(nezaCount(0, en.shop.products, "en")).toBe("0 products");
     expect(nezaCount(0, fr.shop.products, "fr")).toBe("0 produit");
     expect(nezaCount(2, fr.bundle.items, "fr")).toBe("2 produits");
+  });
+});
+
+// ---------------------------------------------------------------- staff navigation
+
+describe("Staff navigation: Neza knowledge", () => {
+  const items = [
+    { href: "/staff", label: "Overview" },
+    { href: "/staff/vendors", label: "Seller shops" },
+    { href: "/staff/neza-knowledge", label: "Neza knowledge" },
+    { href: "/staff/settings", label: "Settings" },
+  ];
+  const link = /<a[^>]*href="\/staff\/neza-knowledge"[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>Neza knowledge<\/a>/;
+
+  it("lists it under Administration in the desktop sidebar, with an icon", () => {
+    const html = renderToStaticMarkup(createElement(StaffNav, { items }));
+    // The desktop sidebar is the only place with group headings.
+    const group = /Administration<\/span><ul[^>]*>(.*?)<\/ul>/.exec(html)?.[1] ?? "";
+    expect(group).toMatch(link);
+    expect(group.match(/<li/g)).toHaveLength(3);
+    // In the order the shell lists the screens: after Seller shops, before Settings.
+    expect([...group.matchAll(/href="([^"]+)"/g)].map((match) => match[1])).toEqual(["/staff/vendors", "/staff/neza-knowledge", "/staff/settings"]);
+    // The small-screen menu lists every screen, also with its icon.
+    const menu = html.slice(0, html.indexOf("Workspace</span>"));
+    expect(menu).toMatch(link);
+    expect(html.match(/href="\/staff\/neza-knowledge"/g)).toHaveLength(2);
+  });
+
+  it("leaves it out for staff whose role does not include it", () => {
+    const html = renderToStaticMarkup(createElement(StaffNav, { items: items.filter((item) => item.href !== "/staff/neza-knowledge") }));
+    expect(html).not.toContain("Neza knowledge");
+    expect(html).toContain("Administration");
   });
 });
 

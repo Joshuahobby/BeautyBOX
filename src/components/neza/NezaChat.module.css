@@ -571,17 +571,23 @@ a.infoTitle {
   flex: none;
 }
 
-/* A status in words with an icon, never colour alone. It keeps its width and stays on one line;
-   the name beside it wraps instead. */
+/* A status in words with an icon, never colour alone. It keeps its own width, so it stays on one
+   line and the name beside it wraps instead. It is never wider than its card: at 200% text size
+   on a 320px screen the words wrap inside the pill instead of running past the card's edge.
+   The radius is one em (13px), half the height of one line (18px + 6px padding + 2px border): a
+   pill on one line is fully rounded at any text size, and one that wraps keeps its words clear of
+   the corners. */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   flex-shrink: 0;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
   padding: 3px 10px;
   border: 1px solid var(--color-rule);
-  border-radius: 999px;
+  border-radius: 1em;
   background: var(--color-surface);
   color: var(--color-text);
   font-size: 13px;
