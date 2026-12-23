@@ -16,6 +16,7 @@ import { addSimpleToCart, adminHeader, appOrigin, axeViolations, expectNoHorizon
 // Isolation: the marketplace switch, the same-day cutoff, the shop limit and Neza are settings
 // versions that this file writes and puts back after every test, and every shop made here is hidden
 // again, so the specs that run after this one see the Phase 1 shop exactly as the seed left it.
+test.describe.configure({ mode: "serial" });
 
 const env = parseEnv(readFileSync(".env.test", "utf8"));
 
@@ -84,25 +85,26 @@ function kigaliNow() {
   return { minutes: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(), day: DAY_KEYS[shifted.getUTCDay()]! };
 }
 
-/** Open all day, every day; with `closedToday`, shut on today's Kigali weekday only. */
+/** Open all day, every day; with `closedToday`, shut today and tomorrow (5 open days so parseHours accepts it, safe across midnight). */
 function weekHours(closedToday = false) {
   const open = { opens: "00:00", closes: "23:59" };
   const week: Record<string, unknown> = { timezone: "Africa/Kigali" };
-  for (const day of DAY_KEYS) week[day] = closedToday && day === kigaliNow().day ? null : open;
+  const todayIdx = DAY_KEYS.indexOf(kigaliNow().day);
+  const closed = closedToday ? new Set([DAY_KEYS[todayIdx]!, DAY_KEYS[(todayIdx + 1) % 7]!]) : new Set<string>();
+  for (const day of DAY_KEYS) week[day] = closed.has(day) ? null : open;
   return week;
 }
 
 /**
  * The running server reads the real clock, so the cutoff checks set the cutoff itself: "00:00" for
- * "after cutoff" and "23:59" for "before cutoff", with shops open 00:00 to 23:59 and a 15-minute
- * closing buffer. That holds at any hour except from 23:40 to just after midnight in Kigali, when a
- * shop is "closing soon" or the day turns over. A run that starts then waits for 00:03 (at most 23
- * minutes), with the test's time limit extended by the wait.
+ * "after cutoff" and "23:59" for "before cutoff", with shops open 00:00 to 23:59. That holds at
+ * any minute except around Kigali midnight (23:58 to 00:01). A run that hits that window waits
+ * for 00:02 (at most 4 minutes), with the test's time limit extended by the wait.
  */
 async function awayFromKigaliMidnight() {
   const waitMinutes = () => {
     const { minutes } = kigaliNow();
-    return minutes < 3 ? 3 - minutes : minutes > 23 * 60 + 40 ? 24 * 60 + 3 - minutes : 0;
+    return minutes < 2 ? 2 - minutes : minutes >= 23 * 60 + 58 ? 24 * 60 + 2 - minutes : 0;
   };
   const wait = waitMinutes();
   if (wait === 0) return;
@@ -222,16 +224,16 @@ const RECIPIENT = { name: "Demo Recipient", phone: "0788 555 111", email: "buyer
 
 async function fillDetails(page: Page, email: string | null) {
   await expect(page.getByRole("heading", { name: "Your details" }).filter({ visible: true })).toBeVisible();
-  await page.getByLabel("Recipient name").fill(RECIPIENT.name);
-  await page.getByLabel("Delivery phone").fill(RECIPIENT.phone);
-  if (email !== null) await page.getByLabel("E-mail address").fill(email);
+  await page.getByLabel("Recipient name").filter({ visible: true }).fill(RECIPIENT.name);
+  await page.getByLabel("Delivery phone").filter({ visible: true }).fill(RECIPIENT.phone);
+  if (email !== null) await page.getByLabel("E-mail address").filter({ visible: true }).fill(email);
   await page.getByRole("button", { name: "Continue to delivery" }).filter({ visible: true }).click();
 }
 
 async function pinKimironko(page: Page) {
-  await page.getByLabel(/Search for a place/).fill("Kimironko");
-  await page.getByRole("button", { name: /Kimironko/ }).first().click();
-  await expect(page.getByRole("status").filter({ hasText: "Pin set to" })).toBeVisible();
+  await page.getByLabel(/Search for a place/).filter({ visible: true }).fill("Kimironko");
+  await page.getByRole("button", { name: /Kimironko/ }).filter({ visible: true }).first().click();
+  await expect(page.getByRole("status").filter({ hasText: "Pin set to" }).filter({ visible: true })).toBeVisible();
 }
 
 /** Buys one item from each given shop as a guest and returns the paid order. */
@@ -300,6 +302,11 @@ test("off switch: with the marketplace closed the shop is the Phase 1 shop", asy
 
   expect((await page.goto(`/shops/${shop.slug}`))?.status(), "a shop page while the marketplace is closed").toBe(404);
   expect((await page.goto(`/products/${shop.productSlug}`))?.status(), "a marketplace product while the marketplace is closed").toBe(404);
+  const [firstParty] = await sql<{ slug: string }>(
+    `SELECT slug FROM commerce.sellers WHERE type = 'FIRST_PARTY' AND slug IS NOT NULL LIMIT 1`,
+  );
+  const firstPartySlug = firstParty?.slug ?? "beautybox-official";
+  expect((await page.goto(`/shops/${firstPartySlug}`))?.status(), "a first-party shop page while the marketplace is closed").toBe(404);
 
   // The category row is there, without "Shops".
   await page.goto("/");
@@ -479,6 +486,7 @@ test("shoppers browse shops, see who sells a product, and manage a bag from seve
 
 test("a two-shop order: required e-mail, one delivery fee, seller pickup codes, trip dispatch and a paid payout", async ({ page, browser }) => {
   test.setTimeout(600_000);
+  await awayFromKigaliMidnight();
   const glow = await makeShop("Kigali Glow", { priceRwf: 20_000 });
   const naturals = await makeShop("Nyamirambo Naturals", { priceRwf: 30_000 });
   // No payout hold in this run: the ledger is append-only, so an earning cannot be aged afterwards,
@@ -526,7 +534,7 @@ test("a two-shop order: required e-mail, one delivery fee, seller pickup codes, 
     await expect(page.getByText(`Sold by ${shop.name}`).filter({ visible: true }).first()).toBeVisible();
   }
   await expectNoHorizontalScroll(page);
-  const payLabel = (await page.getByRole("button", { name: /^Pay RWF/ }).textContent()) ?? "";
+  const payLabel = (await page.getByRole("button", { name: /^Pay RWF/ }).filter({ visible: true }).textContent()) ?? "";
   const totalRwf = Number(payLabel.replace(/\D/g, ""));
   // The total is the two items plus exactly one delivery fee (a second fee would be at least RWF 1,000 more).
   const feeRwf = totalRwf - glow.priceRwf - naturals.priceRwf;
@@ -724,6 +732,7 @@ test("a two-shop order: required e-mail, one delivery fee, seller pickup codes, 
 
 test("an admin shows an approved shop to shoppers and hides it again", async ({ page, browser }) => {
   test.setTimeout(240_000);
+  await awayFromKigaliMidnight();
   const shop = await makeShop("Unlisted Lily", { visible: false });
   await patchSettings(OPEN_BEFORE_CUTOFF);
   expect((await page.goto(`/shops/${shop.slug}`))?.status()).toBe(404);
@@ -759,7 +768,8 @@ for (const path of [
 ] as const) {
   test(`Item Out of Stock: the seller cancels their items and the shopper chooses ${path.answer}`, async ({ page, browser }) => {
     test.setTimeout(420_000);
-      const glow = await makeShop("Kigali Glow", { priceRwf: 20_000 });
+    await awayFromKigaliMidnight();
+    const glow = await makeShop("Kigali Glow", { priceRwf: 20_000 });
     const naturals = await makeShop("Nyamirambo Naturals", { priceRwf: 30_000 });
     await patchSettings(OPEN_BEFORE_CUTOFF);
     const { orderId, url } = await buyFromShops(page, [glow, naturals]);
@@ -820,6 +830,7 @@ function violationSummary(violations: Awaited<ReturnType<typeof axeViolations>>)
 }
 
 test("the category row still fits on one line once \"Shops\" is added, from 1024px to 1440px", async ({ page }) => {
+  await awayFromKigaliMidnight();
   await makeShop("Kigali Glow");
   await patchSettings(OPEN_BEFORE_CUTOFF);
   for (const width of [1024, 1100, 1200, 1299, 1300, 1319, 1320, 1339, 1340, 1360, 1440]) {
@@ -847,6 +858,7 @@ test("the category row still fits on one line once \"Shops\" is added, from 1024
 
 test("marketplace screens fit from 320px to 1440px and at 200% zoom, with no CSP, console or accessibility problems", async ({ page, browser }) => {
   test.setTimeout(900_000);
+  await awayFromKigaliMidnight();
   const glow = await makeShop("Kigali Glow", { priceRwf: 20_000 });
   const naturals = await makeShop("Nyamirambo Naturals", { priceRwf: 30_000 });
   const resting = await makeShop("Resting Rose", { paused: true });
@@ -958,6 +970,7 @@ test("marketplace screens fit from 320px to 1440px and at 200% zoom, with no CSP
 
 test("the Neza launcher stays out of seller, sign-in and checkout screens and from under open dialogs", async ({ page, browser }) => {
   test.setTimeout(300_000);
+  await awayFromKigaliMidnight();
   const glow = await makeShop("Kigali Glow");
   const naturals = await makeShop("Nyamirambo Naturals");
   // A shop limit of one, so the second shop's item opens the shop-limit alert dialog.

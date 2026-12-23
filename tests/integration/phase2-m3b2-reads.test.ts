@@ -24,7 +24,7 @@ import { reservePayout } from "@/modules/payouts/payouts";
 import { GUEST_COOKIE, type GuestSession } from "@/modules/session/guest-session";
 import { now } from "@/modules/shared/clock";
 import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
-import { getPublicShop, listPublicShops } from "@/modules/shops/shops";
+import { getPublicShop, isPublicShopSlug, listPublicShops } from "@/modules/shops/shops";
 import { getStaffVendorDetail } from "@/modules/staff/vendors";
 import { getVendorMoney } from "@/modules/vendors/money";
 import { encryptField } from "@/server/crypto";
@@ -257,6 +257,42 @@ describe("public shops", () => {
     // A suspended shop that is also paused is not announced as paused.
     await db().seller.update({ where: { id: suspended.sellerId }, data: { isPaused: true } });
     await expectDomainError(getPublicShop(suspended.slug), "NOT_FOUND");
+  });
+
+  it("isPublicShopSlug rejects every slug while the marketplace is off and skips product/hours queries when open", async () => {
+    await giveOfficialShopASlug();
+    const active = await pilotShop("Active Shop");
+    const paused = await pilotShop("Paused Shop");
+    const hidden = await pilotShop("Hidden Shop", { visible: false });
+    const suspended = await pilotShop("Suspended Shop");
+    const inactive = await pilotShop("Inactive Shop");
+    await db().seller.update({ where: { id: paused.sellerId }, data: { isPaused: true } });
+    await db().seller.update({ where: { id: suspended.sellerId }, data: { status: "SUSPENDED" } });
+    await db().seller.update({ where: { id: inactive.sellerId }, data: { isActive: false } });
+
+    // Marketplace off: false even for BeautyBOX's own slug, with zero seller/product/hours queries.
+    const offRun = await captureSql(async () => {
+      for (const slug of [OFFICIAL_SLUG, active.slug, paused.slug, "no-such-shop"]) {
+        expect(await isPublicShopSlug(slug), `off: ${slug}`).toBe(false);
+      }
+    });
+    expect(offRun.error).toBeUndefined();
+    const offSql = offRun.queries.map((q) => q.query).join("\n");
+    expect(offSql).not.toMatch(/"sellers"|"products"|"variants"|"dispatch_locations"/);
+
+    // Marketplace open: matches page eligibility without loading product counts or opening hours.
+    await openMarketplace();
+    const openRun = await captureSql(async () => {
+      expect(await isPublicShopSlug(OFFICIAL_SLUG)).toBe(true);
+      expect(await isPublicShopSlug(active.slug)).toBe(true);
+      expect(await isPublicShopSlug(paused.slug)).toBe(true);
+      for (const slug of [hidden.slug, suspended.slug, inactive.slug, "no-such-shop", "", "x".repeat(121)]) {
+        expect(await isPublicShopSlug(slug), `open: ${slug}`).toBe(false);
+      }
+    });
+    expect(openRun.error).toBeUndefined();
+    const openSql = openRun.queries.map((q) => q.query).join("\n");
+    expect(openSql).not.toMatch(/"products"|"variants"|"dispatch_locations"/);
   });
 });
 

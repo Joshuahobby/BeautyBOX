@@ -40,15 +40,32 @@ const HIDDEN_ON = /^\/(checkout|payment|vendor|sell|login)(\/|$)/;
  */
 const OTHER_DIALOG = '[role="dialog"]:not([data-neza-panel]), [role="alertdialog"]';
 
+const otherDialogOpen = () => document.querySelector(OTHER_DIALOG) !== null;
+const noDialogOnServer = () => false;
+const noopSubscribe = () => () => undefined;
+const neverCovered = () => false;
+
 function watchDialogs(onChange: () => void) {
   // Dialogs are mounted when they open and removed when they close, here and in the libraries
-  // used; a role set later is watched too.
-  const observer = new MutationObserver(onChange);
+  // used; a role set later is watched too. Skip text/non-element mutations and emit only on flips.
+  let last = otherDialogOpen();
+  const observer = new MutationObserver((records) => {
+    const relevant = records.some(
+      (record) =>
+        record.type === "attributes" ||
+        [...record.addedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE) ||
+        [...record.removedNodes].some((node) => node.nodeType === Node.ELEMENT_NODE),
+    );
+    if (!relevant) return;
+    const next = otherDialogOpen();
+    if (next !== last) {
+      last = next;
+      onChange();
+    }
+  });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role"] });
   return () => observer.disconnect();
 }
-const otherDialogOpen = () => document.querySelector(OTHER_DIALOG) !== null;
-const noDialogOnServer = () => false;
 const REFERENCE_FORMAT = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
@@ -289,8 +306,14 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
   const threadRef = useRef<HTMLDivElement>(null);
   const m = nezaMessages[locale];
   // The floating launcher never sits on top of another dialog, drawer or sheet (spec 7.0).
-  const coveredByDialog = useSyncExternalStore(watchDialogs, otherDialogOpen, noDialogOnServer);
-  const hidden = HIDDEN_ON.test(pathname ?? "") || coveredByDialog;
+  const routeHidden = HIDDEN_ON.test(pathname ?? "");
+  const coveredByDialog = useSyncExternalStore(
+    routeHidden ? noopSubscribe : watchDialogs,
+    routeHidden ? neverCovered : otherDialogOpen,
+    noDialogOnServer,
+  );
+  if (coveredByDialog && open) setOpen(false);
+  const hidden = routeHidden || coveredByDialog;
 
   // On first open, restore this tab's conversation, or pick French when the page is in French.
   function onOpenChange(next: boolean) {
