@@ -277,7 +277,7 @@ export const EXTRA_PICKUPS_COVERED = "BeautyBOX covers extra shop pickups";
 
 /** True when the shopper pays one delivery fee and BeautyBOX pays for the extra shop pickups. */
 export function coversExtraPickups(checkout: Pick<Checkout, "deliveryLegs" | "extraStopFeeAbsorbedRwf"> | null | undefined): boolean {
-  return (checkout?.extraStopFeeAbsorbedRwf ?? 0) > 0 || pickupLegs(checkout).length > 0;
+  return (checkout?.extraStopFeeAbsorbedRwf ?? 0) > 0;
 }
 
 export type BagProblem = { kind: "spread" | "bag" | "shops"; title: string; body: string };

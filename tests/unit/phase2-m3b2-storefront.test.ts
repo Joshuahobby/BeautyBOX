@@ -517,9 +517,9 @@ describe("multi-origin checkout", () => {
     expect(html(createElement(PickupLegs, { checkout: { deliveryLegs: [LEGS[0]!], extraStopFeeAbsorbedRwf: 0 } }))).toBe("");
   });
 
-  it("says BeautyBOX covers the extra pickups, with the amount when there is one", () => {
+  it("says BeautyBOX covers the extra pickups only when an extra fee was absorbed", () => {
     expect(coversExtraPickups({ deliveryLegs: [LEGS[0]!], extraStopFeeAbsorbedRwf: 0 })).toBe(false);
-    expect(coversExtraPickups({ deliveryLegs: LEGS, extraStopFeeAbsorbedRwf: 0 })).toBe(true);
+    expect(coversExtraPickups({ deliveryLegs: LEGS, extraStopFeeAbsorbedRwf: 0 })).toBe(false);
     expect(coversExtraPickups({ deliveryLegs: null, extraStopFeeAbsorbedRwf: 500 })).toBe(true);
     expect(pickupLegLabel(LEGS[0]!)).toBe("Kigali Glow · 4-6 km");
     expect(pickupLegLabel(LEGS[1]!)).toBe("Inzozi Beauty");
@@ -535,7 +535,8 @@ describe("multi-origin checkout", () => {
     expect(withAmount).not.toContain(formatRwf(1500));
 
     const noAmount = textOf(html(createElement(PickupLegs, { checkout: { deliveryLegs: LEGS, extraStopFeeAbsorbedRwf: 0 } })));
-    expect(noAmount).toContain(EXTRA_PICKUPS_COVERED);
+    expect(noAmount).toContain("One delivery fee, 2 shop pickups");
+    expect(noAmount).not.toContain(EXTRA_PICKUPS_COVERED);
     expect(noAmount).not.toContain("RWF");
   });
 

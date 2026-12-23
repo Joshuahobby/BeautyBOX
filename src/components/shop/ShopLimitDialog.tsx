@@ -78,16 +78,17 @@ export function ShopLimitWatcher() {
   const pathname = usePathname();
   const bag = marketplaceBag(cart);
   const over = isOverShopLimit(bag);
-  const [seen, setSeen] = useState<{ loaded: boolean; over: boolean }>({ loaded: false, over: false });
+  const count = bag?.thirdPartyShopCount ?? 0;
+  const [seen, setSeen] = useState<{ loaded: boolean; count: number }>({ loaded: false, count: 0 });
   const [open, setOpen] = useState(false);
 
   // Derived during render (no effect): compare this bag with the one seen last time.
   const loaded = cart !== null;
-  if (seen.loaded !== loaded || seen.over !== over) {
-    setSeen({ loaded, over });
-    if (seen.loaded && loaded && over && !seen.over && pathname !== "/cart") setOpen(true);
-    if (!over) setOpen(false);
+  if (seen.loaded !== loaded || seen.count !== count) {
+    setSeen({ loaded, count });
+    if (seen.loaded && loaded && over && count > seen.count && pathname !== "/cart") setOpen(true);
   }
+  if (!over && open) setOpen(false);
 
   if (!bag || !cart || !open) return null;
   return <ShopLimitDialog open onOpenChange={setOpen} bag={bag} shopNames={bagShopNames(cart.lines)} />;

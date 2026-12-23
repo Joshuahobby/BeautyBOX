@@ -11,6 +11,7 @@ import styles from "@/components/shop/Shop.module.css";
 import { describeHours } from "@/lib/weekly-hours";
 import { messages } from "@/messages";
 import { listProducts } from "@/modules/catalog/catalog";
+import { currentSettings } from "@/modules/settings/settings";
 import { isDomainError } from "@/modules/shared/errors";
 import { getPublicShopSummary, type PublicShopSummaryResult } from "@/modules/shops/shops";
 import { serverEnv } from "@/server/env";
@@ -27,6 +28,8 @@ const PAGE_SIZE = 24;
  * suspended one and an address nobody has all answer the same way (DR-189).
  */
 const loadShop = cache(async (slug: string): Promise<PublicShopSummaryResult | null> => {
+  const { marketplaceEnabled } = await currentSettings();
+  if (!marketplaceEnabled) return null;
   try {
     return await getPublicShopSummary(slug);
   } catch (error) {

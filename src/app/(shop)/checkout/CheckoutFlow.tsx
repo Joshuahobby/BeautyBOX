@@ -645,7 +645,11 @@ export function CheckoutFlow({
       });
     setDetailsIssues(issues);
     if (issues.length > 0) {
-      focusFirstInvalid(issues, summaryRef.current);
+      if (issues.some((i) => i.fieldId.startsWith("recipient-"))) {
+        goTo("details", () => focusFirstInvalid(issues, summaryRef.current));
+      } else {
+        focusFirstInvalid(issues, summaryRef.current);
+      }
       return;
     }
     if (!payerPhone) setPayerPhone(phone);

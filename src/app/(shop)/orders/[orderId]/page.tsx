@@ -435,6 +435,11 @@ export default async function OrderPage({
                 ))}
               </ol>
             </section>
+          ) : order.fulfillments.length === 1 &&
+            order.fulfillments[0]?.heldAtHub ? (
+            <Notice tone="info" title={HELD_AT_HUB.title} role="status">
+              <p>{HELD_AT_HUB.body}</p>
+            </Notice>
           ) : null}
 
           {shopParts.length > 0 ? (
@@ -531,7 +536,8 @@ export default async function OrderPage({
                     ? formatKigaliDateTime(
                         order.fulfillment.promisedWindowStart,
                       )
-                    : messages.order.deliveryWindowPending}
+                    : order.estimatedDeliveryWindow ||
+                      messages.order.deliveryWindowPending}
                 </span>
               </div>
             </div>

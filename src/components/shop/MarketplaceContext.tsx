@@ -29,7 +29,7 @@ export function useMarketplaceOpen(): boolean {
  * Now, and it says so). With it open, items are also set aside by "Save shop for later", so the
  * wording names neither. `lead` is one sentence about what was just saved.
  */
-export function SavedItems({ lead = null }: { lead?: string | null }) {
+export function SavedItems({ lead = null, onRestored }: { lead?: string | null; onRestored?: () => void }) {
   const open = useMarketplaceOpen();
   const { cart, restoreSaved, announce } = useCart();
   const [busy, setBusy] = useState(false);
@@ -46,6 +46,7 @@ export function SavedItems({ lead = null }: { lead?: string | null }) {
     setError(null);
     try {
       await restoreSaved();
+      onRestored?.();
       announce(`${items} moved back to your cart`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.errors.generic);

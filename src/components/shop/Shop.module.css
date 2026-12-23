@@ -353,6 +353,9 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-3) var(--space-4);
+}
+
+.heroTop > :first-child {
   margin-top: calc(clamp(72px, 14vw, 104px) / -2);
 }
 

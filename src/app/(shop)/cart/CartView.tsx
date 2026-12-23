@@ -257,7 +257,7 @@ export function CartView({
           Everything on the shelf is in our Kigali shop, ready to pack.
         </p>
         <ButtonLink href="/shop">{messages.cart.shopProducts}</ButtonLink>
-        <SavedItems lead={savedShop} />
+        <SavedItems lead={savedShop} onRestored={() => setSavedShop(null)} />
       </div>
     );
   }
@@ -521,7 +521,7 @@ export function CartView({
         </Notice>
       ) : null}
 
-      <SavedItems lead={savedShop} />
+      <SavedItems lead={savedShop} onRestored={() => setSavedShop(null)} />
 
       {orphanShopError ? <Notice tone="danger" title={orphanShopError} role="alert" /> : null}
 
