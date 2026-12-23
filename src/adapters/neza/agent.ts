@@ -113,14 +113,30 @@ function syntheticUsage(request: { system: string; messages: WireMessage[] }, ou
   return { inputUnits: Math.ceil(input / 4), outputUnits: Math.max(1, Math.ceil(out.length / 4)) };
 }
 
+/** "RWF 2,000" in English, "2 000 RWF" in French: the thousands are grouped as a person would write them. */
+function rwf(amount: number, fr: boolean): string {
+  const grouped = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, fr ? " " : ",");
+  return fr ? `${grouped} RWF` : `RWF ${grouped}`;
+}
+
 export const syntheticChatModel: ChatModel = async (request) => {
   const last = request.messages.at(-1)!;
   const fr = /The shopper chose French\./.test(request.system);
   const done = (text: string) => ({ text, toolCalls: [], usage: syntheticUsage(request, text) });
   const tools = (...calls: ToolCall[]) => ({ text: null, toolCalls: calls, usage: syntheticUsage(request, JSON.stringify(calls)) });
+  // Neza 2.0 (Phase 2 M3c): the concierge tools are used only when this request offers them, so
+  // every earlier trigger behaves as before while the marketplace concierge is off.
+  const offered = (name: string) => request.tools.some((t) => t.name === name);
 
   if (last.role === "tool") {
     const result = last.content;
+    if (/"shops":\[/.test(result)) return done(fr ? "Voici des boutiques que vous pouvez visiter :" : "Here are shops you can visit:");
+    if (/"bundles":\[/.test(result)) return done(fr ? "Voici les coffrets disponibles en ce moment :" : "Here are the bundles available right now:");
+    if (/"same_day_cutoff_kigali"/.test(result)) {
+      const fee = /"fee_rwf":(\d+)/.exec(result);
+      if (fee) return done(fr ? `Les frais de livraison sont de ${rwf(Number(fee[1]), true)}.` : `The delivery fee is ${rwf(Number(fee[1]), false)}.`);
+      return done(fr ? "Vos frais de livraison exacts s'affichent au paiement, avant de payer." : "Your exact delivery fee is shown at checkout before you pay.");
+    }
     if (/"found":0/.test(result)) return done(fr ? "Je n'ai rien trouvé de correspondant sur notre rayon. Essayez une recherche plus large." : "I couldn't find a match on our shelf. Try a broader search or another category.");
     if (/"products"/.test(result)) return done(fr ? "Voici ce que nous avons sur le rayon :" : "Here is what we have on the shelf:");
     if (/order form/.test(result)) return done(fr ? "Vous pouvez vérifier votre commande en toute sécurité avec le formulaire ci-dessous." : "You can check your order securely with the form below.");
@@ -133,11 +149,34 @@ export const syntheticChatModel: ChatModel = async (request) => {
   if (/(my|mon|ma) (order|commande)|where is my|ou est ma/.test(q)) return tools(call("show_order_check"));
   if (/complain|reclamation|a person|human|agent|quelqu'un/.test(q)) return tools(call("contact_support"));
   if (/price check/.test(q)) return done("That one costs RWF 1,800.");
+  if (offered("vendor_onboarding") && /sell on|become a (?:seller|vendor)|open a shop|vendre sur|devenir vendeu|ouvrir une boutique/.test(q)) {
+    return tools(call("vendor_onboarding"));
+  }
+  const area = /(?:deliver\w*|livr\w*)\b.*?\b(?:to|a|vers|pour)\s+([a-z][a-z-]+)/.exec(q);
+  if (offered("estimate_delivery") && area) {
+    const shopCount = /(\d)\s*(?:shops|boutiques)/.exec(q);
+    const oneShop = /\b(?:shop|boutique):([a-z0-9][a-z0-9-]*)/.exec(q);
+    return tools(call("estimate_delivery", {
+      area: area[1],
+      ...(shopCount ? { shop_count: Number(shopCount[1]) } : {}),
+      ...(oneShop ? { shop: oneShop[1] } : {}),
+    }));
+  }
+  if (offered("search_bundles_and_deals") && /bundles?\b|deals?\b|coffrets?\b|promotions?\b/.test(q)) {
+    const oneShop = /\b(?:shop|boutique):([a-z0-9][a-z0-9-]*)/.exec(q);
+    return tools(call("search_bundles_and_deals", oneShop ? { shop: oneShop[1] } : {}));
+  }
+  if (offered("discover_shops") && /\bshops\b|\bboutiques\b/.test(q)) {
+    const where = /(?:\bin|\bnear|\ba|\bdans|\bpres de)\s+([a-z][a-z-]+)\s*\??\s*$/.exec(q);
+    return tools(call("discover_shops", where ? { neighborhood: where[1] } : {}));
+  }
   const product = PRODUCT_WORDS.find(([pattern]) => pattern.test(q));
   if (product) {
     const max = q.match(/(?:under|below|moins de|max(?:imum)?)\s*(?:rwf\s*)?(\d[\d ,.]*)/);
     const maxPrice = max ? Number(max[1]!.replace(/[^\d]/g, "")) : undefined;
-    return tools(call("search_products", { query: product[1], ...(maxPrice ? { max_price_rwf: maxPrice } : {}) }));
+    // "shop:glow-corner" looks in one shop, when the tool offered here can.
+    const oneShop = offered("discover_shops") ? /\b(?:shop|boutique):([a-z0-9][a-z0-9-]*)/.exec(q) : null;
+    return tools(call("search_products", { query: product[1], ...(maxPrice ? { max_price_rwf: maxPrice } : {}), ...(oneShop ? { shop: oneShop[1] } : {}) }));
   }
   if (/beautybox/.test(q) && /what|qu'est|c'est quoi|who/.test(q)) {
     return done(fr
