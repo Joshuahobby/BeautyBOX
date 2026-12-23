@@ -10,7 +10,8 @@ import { POLICIES, type PolicyTopic } from "@/content/policies";
  *
  * Included: About, the Help page's FAQs and help topics, the support contact as Help
  * shows it, live settings the storefront displays (delivery promise, payment methods,
- * dispatch hours) and the policy pages when they are published. Never included: stock
+ * dispatch hours), the policy pages when they are published, and the entries staff published
+ * in Staff -> Neza knowledge for the conversation's language. Never included: stock
  * counts, costs, suppliers' terms, staff, orders, shoppers or anything from Staff.
  *
  * Pure and free of server imports, so the server, the unit tests and the evaluation
@@ -39,7 +40,25 @@ export type KnowledgeFacts = {
   policiesPublished: boolean;
   /** Published shop categories with products, as the navigation shows them. */
   categories?: readonly { title: string; slug: string }[];
+  /**
+   * Phase 2 M3c: the entries staff published in Staff -> Neza knowledge for the language of this
+   * conversation. Only PUBLISHED entries of that language may be passed in; a draft, an archived
+   * entry or one in the other language never is.
+   */
+  staffEntries?: readonly StaffKnowledgeEntry[];
 };
+
+export type StaffKnowledgeEntry = {
+  slug: string;
+  topic: string;
+  title: string;
+  body: string;
+  ctaHref: string | null;
+  ctaLabel: string | null;
+};
+
+/** Staff entries add at most this many characters to what the model reads on every message. */
+export const MAX_STAFF_KNOWLEDGE_CHARS = 12_000;
 
 const MAX_FACT = 240;
 
@@ -48,6 +67,27 @@ function clean(value: unknown): string | null {
   const text = value.replace(/\s+/g, " ").trim();
   return text && text.length <= MAX_FACT ? text : null;
 }
+
+/**
+ * A staff entry's text as the model reads it: its lines kept, spaces tidied. Null when it carries
+ * an angle bracket or a hidden character. The staff routes already refuse both; this is the second
+ * check, because the text becomes part of what a reply is checked against.
+ */
+function staffText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string" || /[<>]|[\p{Cf}\p{Zl}\p{Zp}]/u.test(value.normalize("NFKC"))) return null;
+  const text = value
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+  return text && text.length <= maxLength ? text : null;
+}
+
+/**
+ * A link inside this site, as the staff routes and the database require of an entry's button. A
+ * backslash is refused as well: browsers read "/\evil.com" as "//evil.com", another site.
+ */
+const INTERNAL_HREF = /^\/(?!\/)[^\s\\]{0,199}$/;
 
 function slug(text: string): string {
   return text
@@ -170,6 +210,25 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
         });
       }
     }
+  }
+
+  let staffChars = 0;
+  for (const entry of facts.staffEntries ?? []) {
+    const title = staffText(entry.title, 140)?.replace(/\n/g, " ") ?? null;
+    const body = staffText(entry.body, 2000);
+    if (!title || !body || !/^[a-z0-9-]{1,80}$/.test(entry.slug) || !/^[A-Z_]{1,30}$/.test(entry.topic)) continue;
+    staffChars += title.length + body.length;
+    if (staffChars > MAX_STAFF_KNOWLEDGE_CHARS) break;
+    // The button is kept only as a pair, and only to a page on this site.
+    const label = staffText(entry.ctaLabel, 80);
+    const cta = entry.ctaHref && INTERNAL_HREF.test(entry.ctaHref) && label ? { href: entry.ctaHref, label } : null;
+    items.push({
+      id: `staff:${entry.topic.toLowerCase().replace(/_/g, "-")}:${entry.slug}`,
+      title,
+      text: body,
+      href: cta?.href ?? "/help",
+      label: cta?.label ?? "Help & FAQ",
+    });
   }
 
   return items;

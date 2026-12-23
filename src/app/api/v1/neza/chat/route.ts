@@ -25,7 +25,10 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   let result: ChatResult;
   try {
     const sessionHash = Buffer.from(hashToken(session.id), "base64url").toString("hex");
-    result = await handleChat(input, sessionHash, settings.nezaProfile);
+    // Neza 2.0 (Phase 2 M3c): the marketplace concierge tools and counters follow the staff switch.
+    result = await handleChat(input, sessionHash, settings.nezaProfile, {
+      marketplaceConcierge: Boolean(settings.nezaMarketplaceEnabled),
+    });
   } catch {
     // Never pass a message-bearing database, validation or adapter error to the HTTP logger.
     throw new DomainError("PROVIDER_UNAVAILABLE", "Neza is unavailable.");
