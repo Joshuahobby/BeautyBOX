@@ -2,10 +2,15 @@ import Link from "next/link";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { Notice } from "@/components/ui/Notice";
+import { FinancePayoutsPanel } from "@/components/staff/FinancePayoutsPanel";
 import { humanize } from "@/components/staff/labels";
+import { isPayoutFilterState, PAYOUT_FILTER_STATES, type PayoutFilterState } from "@/components/staff/marketplace-labels";
 import { formatKigaliDateTime } from "@/messages";
 import { countPaymentExceptions, listPaymentExceptions } from "@/modules/payments/reconcile";
+import { listPayoutEligibleSellers, listStaffPayouts } from "@/modules/payouts/read";
+import { DomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
+import { can } from "@/modules/staff/capabilities";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
 
@@ -36,10 +41,25 @@ function nextHref(sp: Record<string, string | undefined>, param: string, cursor:
   return `/staff/finance?${q}`;
 }
 
+/**
+ * Link to the seller payouts queue filtered to one status (null for all), keeping the other queues'
+ * positions. A new filter starts from its first page.
+ */
+function payoutsHref(sp: Record<string, string | undefined>, state: PayoutFilterState | null) {
+  const q = new URLSearchParams(Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === "string"));
+  q.delete("po");
+  if (state) q.set("ps", state);
+  else q.delete("ps");
+  const query = q.toString();
+  return `/staff/finance${query ? `?${query}` : ""}#payouts-title`;
+}
+
 // A04 finance workspace: unresolved and flagged deposits, refunds waiting for a decision or
 // for the provider, refunds confirmed for a different amount, and open refund cases with
 // nothing requested yet. Each queue pages explicitly and shows its true size (RF-29).
 // Actions happen on the order page, where the full payment and refund context is shown.
+// Phase 2 M3b-2 adds what marketplace shops are owed and the seller payouts queue (spec §7.3),
+// for the roles that may see payouts.
 export default async function FinancePage({ searchParams }: { searchParams: SearchParams }) {
   const access = await staffPageAccess("payments.read");
   if (access.kind === "NONE") return null;
@@ -87,6 +107,18 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
     }),
   );
   const caseTotal = await db().refundCase.count({ where: casesWhere });
+
+  const role = access.staff.role;
+  const showPayouts = can(role, "payouts.read") || can(role, "payouts.execute");
+  const payoutState = isPayoutFilterState(sp.ps) ? sp.ps : null;
+  const payoutSellers = showPayouts ? await listPayoutEligibleSellers(access.staff) : [];
+  // A cursor that no longer names a payout (an old link) falls back to the first page.
+  const payoutPage = showPayouts
+    ? await listStaffPayouts(access.staff, { state: payoutState ?? undefined, cursor: uuidOrNull(sp.po) }).catch((error: unknown) => {
+        if (error instanceof DomainError && error.code === "NOT_FOUND") return listStaffPayouts(access.staff, { state: payoutState ?? undefined });
+        throw error;
+      })
+    : null;
 
   return (
     <div className={styles.stack}>
@@ -193,11 +225,13 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
           <h2 id="mismatch-title" className="section-title">
             Refunds confirmed for a different amount ({mismatchTotal})
           </h2>
-          <p className="muted">The provider completed these refunds for an amount other than the one approved. Reconcile them with the provider; the customer was not sent a confirmed amount.</p>
+          <p className="muted">
+            The provider completed these refunds for an amount other than the one approved. Reconcile them with the provider, then open the order and choose Resolve mismatch in its refunds. The customer was not sent a confirmed amount.
+          </p>
           <ul className="u-m-0 u-indent">
             {mismatches.map((r) => (
               <li key={r.id}>
-                <Link href={`/staff/orders/${r.refundCase.order.id}`}>
+                <Link href={`/staff/orders/${r.refundCase.order.id}#payments-title`}>
                   <code>{r.refundCase.order.reference}</code>
                 </Link>{" "}
                 · approved {formatRwf(Number(r.amountRwf))} · provider reported {r.providerAmountRwf === null ? "a different amount" : formatRwf(Number(r.providerAmountRwf))}
@@ -250,6 +284,19 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
         )}
         {cases.more ? <Link href={nextHref(sp, "cs", cases.items[cases.items.length - 1]!.id)}>More refund cases</Link> : null}
       </section>
+
+      {payoutPage ? (
+        <FinancePayoutsPanel
+          sellers={payoutSellers}
+          payouts={payoutPage.items}
+          stateFilter={payoutState}
+          filters={[null, ...PAYOUT_FILTER_STATES].map((state) => ({ state, href: payoutsHref(sp, state) }))}
+          moreHref={payoutPage.nextCursor ? `${nextHref(sp, "po", payoutPage.nextCursor)}#payouts-title` : null}
+          currentStaffId={access.staff.staffId}
+          isAdmin={role === "ADMIN"}
+          canExecute={can(role, "payouts.execute")}
+        />
+      ) : null}
     </div>
   );
 }
