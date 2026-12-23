@@ -1,5 +1,40 @@
 # Test evidence
 
+## Phase 2 Milestone 3b-1 deployed — 23 December 2026
+
+Source: `main` at `cb0e6f22c4a721ee92dc8e042c29264d4791226e`, the merge commit of [PR #110](https://github.com/Joshuahobby/BeautyBOX/pull/110), merged with a merge commit on 23 December 2026 after `20261222000000_phase2_m3b1_marketplace_engine` had been applied to hosted `PRODUCTION` (see [hosted migration evidence](#phase-2-milestone-3b-1-hosted-migration--23-december-2026)). All 35 commits on `t3/phase2-m3b1` were rewritten before push so author and committer match `Joshuahobby <gashua02@gmail.com>` with no attribution trailers (`TREE_IDENTICAL=True`; earlier local build-session commit IDs cited below such as `f088875`, `da63682` and `79509c7` are pre-rewrite ancestors mapped to normalized PR head `a15cace92dedf927015800eb0d93727c1fa5c57b`). All three checks passed on `a15cace92dedf927015800eb0d93727c1fa5c57b` (`Build, data and browser checks` in GitHub Actions run `51187684696`, job `158098374638`; `Vercel`; and `Vercel Preview Comments`).
+
+Read-only checks on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` after the Vercel production deploy (23 December 2026, ~10:07 UTC):
+
+| Check | Result on both hosts |
+| --- | --- |
+| `GET /` | HTTP `200`, `X-Beautybox-Revision: cb0e6f22c4a721ee92dc8e042c29264d4791226e` |
+| `GET /api/v1/vendor/orders` (new in M3b-1) | HTTP `401` without a seller session |
+| `GET /api/v1/staff/payouts` (new in M3b-1) | HTTP `401` without a staff session |
+| `POST /api/v1/orders/00000000-0000-4000-8000-000000000000/choice` (new in M3b-1; no session, no `Origin`) | HTTP `403` |
+| `GET /api/v1/vendor/app` | HTTP `200`, `{"pushKey":null,"support":{"whatsapp":"+250788641811","phone":"+250788641811"}}` (seller alerts off) |
+| `GET /api/v1/mobile-app` | HTTP `200` (shopper app unchanged) |
+
+**Not run, and why:** signed-in marketplace flows (no M3b-2 screens yet and every marketplace switch stays off), physical Android and iPhone checks, real pawaPay deposits/refunds/payouts, isolated `STAGING` dark runs (isolated staging does not exist yet, DR-175), and any switch change (`marketplaceEnabled` stays `false` and locked; every shop's `visible_to_shoppers` stays `false`). No setting was changed by this documentation pull request and no data was written.
+
+## Phase 2 Milestone 3b-1 hosted migration — 23 December 2026
+
+Source: branch `t3/phase2-m3b1` at normalized head `a15cace92dedf927015800eb0d93727c1fa5c57b` (PR #110 after all three CI checks passed in GitHub Actions run `51187684696`, job `158098374638`), up to date with `main` (`88eaf6e0350390826d99d8db411fa53e1ef61984`, 0 commits behind). Both live shop hosts served `88eaf6e0350390826d99d8db411fa53e1ef61984` before the apply, matching the DR-037 compatibility check ([evidence](#dr-037-live-88eaf6e-on-m3b-1-compatibility-check--22-december-2026)).
+
+The SQL checks ran inside `BEGIN READ ONLY; ... ROLLBACK;` through the same target resolution, TLS CA verification and `PRODUCTION` profile guard as `hosted:migrate`, printing JSON values and counts only (no secrets or connection URLs).
+
+| Step | Command / check | Result |
+| --- | --- | --- |
+| Live shop before merge | `Invoke-WebRequest -Method Head` on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com` | HTTP `200` on both, `X-Beautybox-Revision: 88eaf6e0350390826d99d8db411fa53e1ef61984` |
+| Initial Silverback Mall pin check (held the apply) | Read-only hosted `commerce.dispatch_locations` query | Caught `-1.96617, 30.124285` (2,438 m east of `DISPATCH_POINT` `-1.968846, 30.102513`). Apply held until the founder updated the active location in Staff → Settings |
+| Pre-apply read-only plan | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` | Deployment profile `PRODUCTION`; `25 applied; 1 pending: 20261222000000_phase2_m3b1_marketplace_engine`; `read-only run: nothing changed` |
+| Pre-apply SQL checks (`BEGIN READ ONLY`) | M3b-1 runbook queries (after founder pin update) | `activeLoc`: `Silverback Mall` (`id: f1d3f8b2-4938-423e-a8a1-f530a30d0897`, `lat: -1.968846`, `lng: 30.102513`, `settings_version: 15`, `loc_version: 5`, `is_active: true`, `approval_state: APPROVED`, `marketplace_enabled: false`); `ordersWithMultipleFulfillments`: `0`; `fulfillmentIndexes`: `["fulfillments_order_id_key", "fulfillments_order_id_sequence_key"]`; `slaIndexes`: `["vendor_orders_sla_open_idx"]` |
+| Apply | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file --apply --confirm PRODUCTION` | Exit `0`: `applied 20261222000000_phase2_m3b1_marketplace_engine` |
+| Post-apply SQL checks (`BEGIN READ ONLY`) | All 12 M3b-1 runbook queries | `fulfillmentsOrderIdKey`: `0`; `fulfillmentsOrderIdSequenceKey`: `1`; `newTableIndexes`: `4`; `vendorOrdersSlaOpenIdx`: `1`; `vendorOrdersSlaDeadlineActiveIdx`: `0`; `tenantTriggers`: `2`; `visibleToShoppersDefault`: `"false"`; `visibleSellers`: `0`; `fulfillmentStops`: `0`; `deliveryQuoteLegs`: `0`; `latestSettings`: `version: 15`, `marketplace_enabled: false`, `max_inter_vendor_spread_km: 12`, `max_bag_total_units: 20`, `max_bag_bulky_items: 2`; `runtimeDeletePrivileges`: `stops_del: false`, `legs_del: false` |
+| Re-run read-only plan | `npm run hosted:migrate -- --env-file "C:\Users\Public\Joshua Backup\BeautyBOX\app\.env.staging.local" --legacy-prod-staging-file` | Deployment profile `PRODUCTION`; `26 applied; 0 pending` |
+
+**Not run, and why:** isolated `STAGING` apply (isolated staging does not exist yet), dark runs on the live database (DR-175 allows dark runs only after the isolated staging split is verified), and any switch change (`marketplaceEnabled` stays off and locked; every shop's `visible_to_shoppers` stays `false`).
+
 ## Phase 2 Milestone 3b-1 final fix wave — 22 December 2026
 
 Source: branch `t3/phase2-m3b1-final-fixes`, cut from `da63682fadde9af2dafff2cb9a24c8fecc2beef0` (the M3b-1 branch with its Task 10 documents). The wave is the one commit on top of it; that commit also adds this entry, so its own id is in the hand-off report and not here. All runs were local, on 22 December 2026 (the full integration run started late that evening and it and the last checks ended after midnight, early on 23 December 2026), on Windows with Node 22.23.1, against a local PostgreSQL 16 on port `54376` with synthetic data and simulated providers. **Nothing is pushed, merged or deployed, and nothing was read from or written to a hosted database, pawaPay or a real e-mail or SMS service.** The wave changes no migration and no table.

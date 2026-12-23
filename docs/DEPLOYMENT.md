@@ -431,7 +431,7 @@ Repeat the pre-apply checks (each still 0), then the read-only plan: 25 applied,
 
 ### Phase 2 Milestone 3b-1: the marketplace engine (22 December 2026)
 
-M3b-1 adds one migration (DR-182 to DR-187, contract CC-54): `20261222000000_phase2_m3b1_marketplace_engine`. **It is ready in Git on `t3/phase2-m3b1` (`f088875`) and has not been applied to the hosted `PRODUCTION` database.** `main` and both shop hosts are at `88eaf6e` (read on 22 December 2026). Apply it **before** merging the M3b-1 pull request to `main`, and only after every check below passes. Every marketplace switch stays off: `marketplaceEnabled` is `false` and locked in Staff → Settings, and every shop's `visible_to_shoppers` starts `false`. Nothing here opens the marketplace. That waits for the founder's DR-170 confirmations, the M3b-2 screens and the isolated staging split.
+M3b-1 adds one migration (DR-182 to DR-187, contract CC-54): `20261222000000_phase2_m3b1_marketplace_engine`. **It was applied to the hosted `PRODUCTION` database on 23 December 2026 (`26 applied, 0 pending`) before [PR #110](https://github.com/Joshuahobby/BeautyBOX/pull/110) merged as `cb0e6f2`, and both shop hosts serve `cb0e6f2`.** Every marketplace switch stays off: `marketplaceEnabled` is `false` and locked in Staff → Settings, and every shop's `visible_to_shoppers` starts `false`. Nothing here opens the marketplace. That waits for the founder's DR-170 confirmations, the M3b-2 screens and the isolated staging split.
 
 What the migration changes:
 
@@ -458,7 +458,7 @@ The migration runs in one transaction under `hosted:migrate` and does not use `C
    ROLLBACK;
    ```
 
-   If it differs, stop. Correcting a dispatch location is a founder decision; it is not part of this runbook.
+   If it differs, stop. Correcting a dispatch location is a founder decision; it is not part of this runbook. **Result on 23 December 2026:** the initial read-only pre-check caught `-1.96617, 30.124285` (2,438 m east of `DISPATCH_POINT`). The founder updated BeautyBOX's active dispatch location in Staff → Settings (settings version `15`, location version `5`) to `-1.968846, 30.102513`, and the read-only re-check passed before the apply.
 3. **No order with two trips, and the indexes as expected.**
 
    ```sql
@@ -524,7 +524,7 @@ Then repeat the read-only plan: 26 applied, 0 pending.
 **Rollback.** Leave the schema in place.
 
 - **Everything except the dropped index is additive.** The M3a build ignores the new tables and columns; its inserts omit them and the defaults apply.
-- **The dropped index (`CONTRACT` #2).** A build still works without `fulfillments_order_id_key` when it finds an order's trip by `(order_id, sequence = 1)` or through the `order.fulfillments` list. `tests/integration/phase2-m0-fulfillment-compat.test.ts` shows the M0-and-later code path does. Whether the whole live build `88eaf6e` works on the M3b-1 schema is what step 1 above proves, and that run has not been done yet.
+- **The dropped index (`CONTRACT` #2).** A build still works without `fulfillments_order_id_key` when it finds an order's trip by `(order_id, sequence = 1)` or through the `order.fulfillments` list. `tests/integration/phase2-m0-fulfillment-compat.test.ts` shows the M0-and-later code path does. The DR-037 run for `88eaf6e` passed on 22 December 2026 with `0` runtime incompatibilities ([evidence](TEST-EVIDENCE.md#dr-037-live-88eaf6e-on-m3b-1-compatibility-check--22-december-2026)).
 - **Do not recreate the index by hand.** It can be rebuilt only while no order has two trips. Before a rollback, run the first query of step 3: it must be 0. While the marketplace is off no order has a second trip, because a split needs pickup stops and stops are planned only for an order with a marketplace shop.
 - **The rollback floor does not change:** it is still the M2a build (DR-180).
 - After a rollback, the M3a build's deferred handlers take `VENDOR_ORDER_SLA_CHECK` and `ORDER_CHOICE_DEADLINE` jobs again. None is queued while the marketplace is off.
