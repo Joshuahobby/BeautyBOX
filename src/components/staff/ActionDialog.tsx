@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Dialog } from "radix-ui";
+import { AlertDialog, Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
@@ -18,13 +18,16 @@ import styles from "./Staff.module.css";
 export type ActionField = {
   name: string;
   label: string;
-  kind?: "text" | "textarea" | "amount" | "datetime" | "select";
+  /** "checks" is a list of tick boxes from `options`; its value is sent as an array. */
+  kind?: "text" | "textarea" | "amount" | "datetime" | "select" | "checks";
   defaultValue?: string;
   help?: string;
   options?: { value: string; label: string }[];
   optional?: boolean;
   /** Send a select's "true"/"false" value as a boolean. */
   asBoolean?: boolean;
+  /** The smallest amount accepted (kind "amount"): 1 unless set. */
+  min?: number;
 };
 
 type Operation = {
@@ -51,7 +54,35 @@ export type ActionDialogProps = {
   method?: "POST" | "PATCH";
   /** The endpoint answers with a pollable Operation (202). */
   operation?: boolean;
+  /**
+   * Opens as an alert dialog, for a step that cannot be undone: it names the record and the money,
+   * and closes only by a button or the Escape key, never by a stray click outside.
+   */
+  alert?: boolean;
+  // The four below are functions, so only a client component can pass them.
+  /** Sends the request in place of `api` (for example to keep an extra field of the error answer). */
+  request?: typeof api;
+  /** The text shown for a refused request; the server's message unless set. */
+  describeError?: (error: ApiError) => string;
+  /** Checks the entries together once each field is valid; returns messages by field name. */
+  checkBody?: (body: Record<string, unknown>) => Record<string, string>;
+  /** Adds a confirm step: these lines, built from the entries, are shown before anything is sent. */
+  review?: (body: Record<string, unknown>) => string[];
 };
+
+// The same parts under both Radix frames, so the dialog body is written once.
+const FRAME = {
+  dialog: { Root: Dialog.Root, Trigger: Dialog.Trigger, Portal: Dialog.Portal, Overlay: Dialog.Overlay, Content: Dialog.Content, Title: Dialog.Title, Close: Dialog.Close },
+  alert: {
+    Root: AlertDialog.Root,
+    Trigger: AlertDialog.Trigger,
+    Portal: AlertDialog.Portal,
+    Overlay: AlertDialog.Overlay,
+    Content: AlertDialog.Content,
+    Title: AlertDialog.Title,
+    Close: AlertDialog.Cancel,
+  },
+} as const;
 
 function localNow(): string {
   const d = new Date();
@@ -87,6 +118,8 @@ export function ActionDialog(props: ActionDialogProps) {
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [operation, setOperation] = useState<Operation | null>(null);
+  // The confirm step (props.review): the entries as they will be sent, and what the user is asked.
+  const [reviewing, setReviewing] = useState<{ lines: string[]; body: Record<string, unknown> } | null>(null);
   const intent = useRef<{
     key: string;
     endpoint: string;
@@ -111,6 +144,7 @@ export function ActionDialog(props: ActionDialogProps) {
     setError(null);
     setConflict(false);
     setOperation(null);
+    setReviewing(null);
     pollRun.current++;
     if (!uncertain) intent.current = null;
   }
@@ -135,7 +169,7 @@ export function ActionDialog(props: ActionDialogProps) {
         if (
           !/^\d+$/.test(raw) ||
           !Number.isSafeInteger(Number(raw)) ||
-          Number(raw) < 1
+          Number(raw) < (f.min ?? 1)
         )
           fieldErrors[f.name] = "Enter a whole amount in RWF.";
         else out[f.name] = Number(raw);
@@ -146,10 +180,14 @@ export function ActionDialog(props: ActionDialogProps) {
         else out[f.name] = at.toISOString();
       } else if (f.asBoolean) {
         out[f.name] = raw === "true";
+      } else if (f.kind === "checks") {
+        out[f.name] = raw.split(",");
       } else {
         out[f.name] = raw;
       }
     }
+    if (Object.keys(fieldErrors).length === 0 && props.checkBody)
+      Object.assign(fieldErrors, props.checkBody(out));
     setErrors(fieldErrors);
     const first = Object.keys(fieldErrors)[0];
     if (first) document.getElementById(`f-${first}`)?.focus();
@@ -184,8 +222,12 @@ export function ActionDialog(props: ActionDialogProps) {
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy || conflict) return;
-    const payload = intent.current?.body ?? body();
+    const payload = intent.current?.body ?? reviewing?.body ?? body();
     if (!payload) return;
+    if (props.review && !reviewing && !intent.current) {
+      setReviewing({ lines: props.review(payload), body: payload });
+      return;
+    }
     setBusy(true);
     setError(null);
     setConflict(false);
@@ -197,7 +239,9 @@ export function ActionDialog(props: ActionDialogProps) {
     };
     const original = intent.current;
     try {
-      const result = await api<Operation | Record<string, unknown>>(
+      const result = await (props.request ?? api)<
+        Operation | Record<string, unknown>
+      >(
         original.endpoint,
         {
           method: original.method,
@@ -207,6 +251,7 @@ export function ActionDialog(props: ActionDialogProps) {
       );
       intent.current = null;
       setUncertain(false);
+      setReviewing(null);
       if (props.operation) {
         const op = result as Operation;
         setOperation(op);
@@ -228,11 +273,14 @@ export function ActionDialog(props: ActionDialogProps) {
       if (definitive) intent.current = null;
       if (e instanceof ApiError) {
         setConflict(e.code === "VERSION_CONFLICT");
-        setError(e.message);
-        if (e.fieldErrors.length > 0)
+        setError(props.describeError ? props.describeError(e) : e.message);
+        if (e.fieldErrors.length > 0) {
           setErrors(
             Object.fromEntries(e.fieldErrors.map((f) => [f.field, f.message])),
           );
+          // The fields the server refused are shown again, so they can be corrected.
+          if (definitive) setReviewing(null);
+        }
         if (definitive && e.fieldErrors[0])
           document.getElementById(`f-${e.fieldErrors[0].field}`)?.focus();
       } else {
@@ -244,9 +292,11 @@ export function ActionDialog(props: ActionDialogProps) {
   }
 
   const describedBy = `${props.endpoint.replace(/[^a-z0-9]/gi, "-")}-summary`;
+  const Frame = FRAME[props.alert ? "alert" : "dialog"];
+  const locked = busy || uncertain || conflict;
 
   return (
-    <Dialog.Root
+    <Frame.Root
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
@@ -258,10 +308,11 @@ export function ActionDialog(props: ActionDialogProps) {
         } else {
           pollRun.current++;
           if (operation && operation.state !== "PENDING") setOperation(null);
+          if (!uncertain) setReviewing(null);
         }
       }}
     >
-      <Dialog.Trigger asChild>
+      <Frame.Trigger asChild>
         <Button
           variant={props.triggerVariant ?? "secondary"}
           aria-label={props.triggerAriaLabel}
@@ -269,14 +320,14 @@ export function ActionDialog(props: ActionDialogProps) {
         >
           {props.triggerLabel}
         </Button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className={styles.dialogOverlay} />
-        <Dialog.Content
+      </Frame.Trigger>
+      <Frame.Portal>
+        <Frame.Overlay className={styles.dialogOverlay} />
+        <Frame.Content
           className={styles.dialog}
           aria-describedby={describedBy}
         >
-          <Dialog.Title className="section-title">{props.title}</Dialog.Title>
+          <Frame.Title className="section-title">{props.title}</Frame.Title>
           <div id={describedBy}>
             {props.summary.map((line) => (
               <p key={line}>{line}</p>
@@ -307,21 +358,28 @@ export function ActionDialog(props: ActionDialogProps) {
                 {operation.outcome ? <p>{operation.outcome}</p> : null}
               </Notice>
               <div className={styles.row}>
-                <Dialog.Close asChild>
+                <Frame.Close asChild>
                   <Button variant="secondary">Close</Button>
-                </Dialog.Close>
+                </Frame.Close>
               </div>
             </div>
           ) : (
             <form className={styles.formGrid} onSubmit={submit} noValidate>
-              {props.fields.map((f) => {
+              {reviewing ? (
+                <Notice tone="warning" title="Check before you confirm" role="alert">
+                  {reviewing.lines.map((line) => (
+                    <p key={line}>{line}</p>
+                  ))}
+                </Notice>
+              ) : null}
+              {(reviewing ? [] : props.fields).map((f) => {
                 const common = {
                   id: `f-${f.name}`,
                   label: f.label,
                   help: f.help,
                   error: errors[f.name] ?? null,
                   optional: f.optional,
-                  disabled: busy || uncertain || conflict,
+                  disabled: locked,
                 };
                 const value = values[f.name] ?? "";
                 const set = (v: string) =>
@@ -337,6 +395,47 @@ export function ActionDialog(props: ActionDialogProps) {
                       onChange={(e) => set(e.target.value)}
                     />
                   );
+                if (f.kind === "checks") {
+                  const chosen = value ? value.split(",") : [];
+                  return (
+                    <fieldset
+                      key={f.name}
+                      id={common.id}
+                      tabIndex={-1}
+                      className={styles.actionChecks}
+                      aria-invalid={errors[f.name] ? true : undefined}
+                      aria-describedby={
+                        errors[f.name] ? `${common.id}-error` : undefined
+                      }
+                    >
+                      <legend className="label-text">{f.label}</legend>
+                      {f.options?.map((o) => (
+                        <label key={o.value} className={styles.actionCheck}>
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(o.value)}
+                            disabled={common.disabled}
+                            onChange={(e) =>
+                              set(
+                                (e.target.checked
+                                  ? [...chosen, o.value]
+                                  : chosen.filter((v) => v !== o.value)
+                                ).join(","),
+                              )
+                            }
+                          />
+                          <span>{o.label}</span>
+                        </label>
+                      ))}
+                      {f.help ? <p className="label-text muted">{f.help}</p> : null}
+                      {errors[f.name] ? (
+                        <p id={`${common.id}-error`} role="alert">
+                          {errors[f.name]}
+                        </p>
+                      ) : null}
+                    </fieldset>
+                  );
+                }
                 if (f.kind === "select") {
                   return (
                     <div key={f.name} className={`${styles.stack} u-gap-4px`}>
@@ -414,19 +513,31 @@ export function ActionDialog(props: ActionDialogProps) {
                 />
               ) : null}
               <div className={styles.row}>
-                <Dialog.Close asChild>
+                <Frame.Close asChild>
                   <Button variant="secondary">
                     {uncertain ? "Close" : "Cancel"}
                   </Button>
-                </Dialog.Close>
+                </Frame.Close>
+                {reviewing && !uncertain ? (
+                  <Button
+                    variant="secondary"
+                    disabled={busy || conflict}
+                    onClick={() => {
+                      setReviewing(null);
+                      setError(null);
+                    }}
+                  >
+                    Back
+                  </Button>
+                ) : null}
                 <Button type="submit" busy={busy} disabled={conflict}>
                   {uncertain ? "Check action outcome" : props.confirmLabel}
                 </Button>
               </div>
             </form>
           )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </Frame.Content>
+      </Frame.Portal>
+    </Frame.Root>
   );
 }
