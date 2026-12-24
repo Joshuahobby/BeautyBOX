@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { deleteAccount } from "@/modules/customers/deletion";
+import { GOOGLE_CONNECT_COOKIE, googleConnectCookieOptions } from "@/modules/customers/google";
 import { readJson, withApi } from "@/server/http/api";
 import {
   clearAccountCookie, clearCodeBrowserCookie, clearKnownBrowser, CODE_BROWSER_COOKIE, customerChanging,
@@ -21,5 +22,6 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   clearAccountCookie(response);
   clearCodeBrowserCookie(response);
   clearKnownBrowser(response);
+  response.cookies.set(GOOGLE_CONNECT_COOKIE, "", { ...googleConnectCookieOptions(), maxAge: 0 });
   return response;
 });

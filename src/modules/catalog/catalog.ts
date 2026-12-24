@@ -289,7 +289,9 @@ export async function isPublicProductSlug(slug: string): Promise<boolean> {
 
 /** The products among `ids` that the shop shows now, in the same order. For saved lists such as favourites. */
 export async function publicProductsByIds(ids: string[]): Promise<PublicProduct[]> {
-  return ids.length === 0 ? [] : loadProducts(ids, await stockScope());
+  if (ids.length === 0) return [];
+  // Like listProducts: without an option to buy there is no price to show.
+  return (await loadProducts(ids, await stockScope())).filter((product) => product.variants.length > 0);
 }
 
 async function availabilityByVariant(

@@ -11,7 +11,7 @@ export const GET = withApi(async (request: NextRequest, _params, ctx) =>
 
 // Saves a new address (DR-201). Repeating the request with its Idempotency-Key never saves a second one.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
-  const { customer, idempotencyKey } = await customerChanging(request);
+  const { customer, idempotencyKey } = await customerChanging(request, "accountChange");
   const address = await saveAddress(customer, await readJson(request, customerAddressInput), { idempotencyKey, requestId: ctx.requestId });
   return jsonResponse(address, { status: 201, requestId: ctx.requestId });
 });

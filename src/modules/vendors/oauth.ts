@@ -144,9 +144,14 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
     return refuse(OAUTH_REDIRECTS.notAllowed);
   }
   if (purpose === "signin") return refuse(OAUTH_REDIRECTS.noAccount);
+  if (!claims.oauthVerifiedAt) {
+    // Without it nobody can tell whether this sign-in is older than the deletion of its identity.
+    logEvent("warn", "vendor_oauth_time_missing", {});
+    return refuse(OAUTH_REDIRECTS.restart);
+  }
   try {
     const created = await registerGoogleVendorAccount(
-      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email), provenAt: claims.oauthVerifiedAt ?? new Date(0) }, meta,
+      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email), provenAt: claims.oauthVerifiedAt }, meta,
     );
     // Applications closed since the intent: /sell says so.
     return created ? { redirectTo: OAUTH_REDIRECTS.apply, keepSession: true } : refuse(OAUTH_REDIRECTS.apply);

@@ -15,14 +15,14 @@ const known = (addressId: string) => {
 
 // Replaces the whole address. Another customer's address answers 404, like one that does not exist.
 export const PUT = withApi<{ addressId: string }>(async (request: NextRequest, params, ctx) => {
-  const { customer, idempotencyKey } = await customerChanging(request);
+  const { customer, idempotencyKey } = await customerChanging(request, "accountChange");
   const addressId = known(params.addressId);
   const address = await saveAddress(customer, await readJson(request, customerAddressInput), { addressId, idempotencyKey, requestId: ctx.requestId });
   return jsonResponse(address, { requestId: ctx.requestId });
 });
 
 export const DELETE = withApi<{ addressId: string }>(async (request: NextRequest, params, ctx) => {
-  const { customer } = await customerChanging(request);
+  const { customer } = await customerChanging(request, "accountChange");
   await removeAddress(customer, known(params.addressId), ctx.requestId);
   return new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
 });

@@ -8,7 +8,13 @@ import { issueCode, verifyCode } from "@/modules/customers/codes";
 import { deleteAccount, runIdentityDeletions } from "@/modules/customers/deletion";
 import { favoriteIds } from "@/modules/customers/favorites";
 import { resolveCustomer, type CustomerContext, ACCOUNT_COOKIE } from "@/modules/customers/identity";
-import { runIdentityDeletionsSafely } from "@/modules/ops/housekeeping";
+import { GOOGLE_CONNECT_COOKIE } from "@/modules/customers/google";
+import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/commands";
+import { runHousekeepingSafely, runIdentityDeletionsSafely } from "@/modules/ops/housekeeping";
+import { resolveStockHold } from "@/modules/orders/slice-commands";
+import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
+import { decideRefund } from "@/modules/refunds/refunds";
+import { acceptReturn } from "@/modules/returns/returns";
 import { now } from "@/modules/shared/clock";
 import { identityEmailHash } from "@/modules/shared/personas";
 import { registerGoogleVendorAccount } from "@/modules/vendors/onboarding";
@@ -30,21 +36,23 @@ import {
   settleAndDrain, startFreshRateLimitWindow, type Shop,
 } from "./harness";
 import { setShopperAccountsForTests, shopperAddress, shopperCode, signIn, TestBrowser, wrongCode } from "./customer-helpers";
-import { approvedVendor, call, setMarketplaceForTests, signUp, vendorStockProduct } from "./vendor-helpers";
+import { approvedVendor, call, captureSql, setMarketplaceForTests, signUp, staffIdentity, vendorStockProduct } from "./vendor-helpers";
 
 // Phase 2 M4a Task 3, DR-201: saved addresses, favourites, and deleting an account with the sign-in
 // identity behind it.
 
 const logged = vi.hoisted(() => [] as string[]);
+const levels = vi.hoisted(() => [] as string[]);
 vi.mock("@/server/log", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/log")>();
-  return { ...actual, logEvent: (_level: string, event: string, fields: Record<string, unknown> = {}) => void logged.push(JSON.stringify({ event, fields })) };
+  return { ...actual, logEvent: (level: string, event: string, fields: Record<string, unknown> = {}) => { levels.push(`${level} ${event}`); logged.push(JSON.stringify({ event, fields })); } };
 });
 
 let shop: Shop;
 let authAdmin: FakeAuthAdminAdapter;
 beforeEach(async () => {
   logged.length = 0;
+  levels.length = 0;
   await resetDatabase();
   authAdmin = new FakeAuthAdminAdapter();
   setAdaptersForTests({ email: new FakeEmailAdapter(), authAdmin });
@@ -96,7 +104,7 @@ const deleteWithCode = async (who: Pick<Shopper, "browser" | "email">) => remove
 /** The same through the module, without a browser. */
 async function deleteDirectly(customer: CustomerContext) {
   const browserToken = newOpaqueToken();
-  const { codeId } = await issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, browserToken });
+  const { codeId } = await issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, sessionId: customer.sessionId, browserToken });
   const input = { codeId, code: await shopperCode(customer.email), confirm: "DELETE" as const };
   return () => deleteAccount(customer, input, browserToken);
 }
@@ -236,6 +244,30 @@ describe("addresses and favourites", () => {
     expect(JSON.stringify(await db().auditEvent.findMany({ where: { action: { startsWith: "CUSTOMER_FAVORITE" } } }))).not.toContain(productId);
   });
 
+  it("leaves out a product without an option to buy, as the shop's own list does", async () => {
+    const { browser } = await shopper();
+    const { productId } = shop.cleanser;
+    expect((await favorites.add(browser, productId)).status).toBe(204);
+    await db().variant.updateMany({ where: { productId }, data: { isActive: false } });
+    expect((await favorites.list(browser)).body).toEqual({ items: [] });
+    expect((await favorites.add(browser, productId)).status).toBe(404);
+  });
+
+  it("cleans what the shopper types before it checks it", async () => {
+    const { browser } = await shopper();
+    const saved = await addresses.add(browser, {
+      label: "\u202EHo\u200Bme\u0000",
+      // 120 characters are allowed: the hidden ones do not count.
+      recipient: { ...HOME.recipient, name: "\u2066" + "a".repeat(120) + "\u2069", landmark: "Blue\u200F\ngate", instructions: "Ring twice\r\nthen\u0007 wait\uFEFF" },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect(saved.body).toMatchObject({ label: "Home", recipient: { name: "a".repeat(120), landmark: "Blue gate", instructions: "Ring twice\nthen wait" } });
+    for (const over of [{ label: "\u200B\u2060" }, { recipient: { ...HOME.recipient, name: "\u200D\u202E" } }]) expect((await addresses.add(browser, over)).status).toBe(422);
+    const patch = async (displayName: string) => (await browser.call(profileRoute.PATCH, "PATCH", "/account/profile", { body: { displayName } })).body.displayName;
+    expect(await patch("\u202EAmina\u200B 👩\u200D🔬")).toBe("Amina 👩\u200D🔬");
+    expect(await patch("\u200B")).toBeNull();
+  });
+
   it("stops at 200 favourites", async () => {
     const { browser, customer } = await shopper();
     await ownerQuery(
@@ -273,6 +305,75 @@ describe("addresses and favourites", () => {
     expect(list.headers.get("cache-control")).toMatch(/^private, no-store/);
     expect(await db().customerFavorite.count()).toBe(0);
     expect(await db().customerCode.count({ where: { purpose: "DELETE_ACCOUNT" } })).toBe(0);
+  });
+});
+
+describe("two sessions of one shopper", () => {
+  async function twoBrowsers() {
+    const owner = await shopper("owner");
+    const thief = new TestBrowser();
+    expect((await signIn(owner.email, thief)).done.status).toBe(200);
+    startFreshRateLimitWindow(3600);
+    return { owner, thief };
+  }
+  const signOut = (browser: TestBrowser, query = "") => browser.call(sessionRoute.DELETE, "DELETE", `/account/session${query}`);
+  const whoAmI = async (browser: TestBrowser) => (await browser.call(sessionRoute.GET, "GET", "/account/session")).body.customer;
+
+  it("lets one delete the account and sign out while the other has used everything up", async () => {
+    const { owner, thief } = await twoBrowsers();
+    const last = (await signIn(owner.email)).browser;
+    startFreshRateLimitWindow(3600);
+    // Three codes, fifteen wrong guesses, then every other request.
+    for (let i = 0; i < 3; i++) {
+      const { codeId, code } = await deletionCode({ browser: thief, email: owner.email });
+      for (let n = 1; n <= 5; n++) expect((await remove(thief, { codeId, code: wrongCode(code, n), confirm: "DELETE" })).status).toBe(401);
+      advanceSeconds(61);
+    }
+    expect((await thief.call(deletionCodeRoute.POST, "POST", "/account/deletion-code")).status).toBe(429);
+    let status = 0;
+    for (let i = 0; i < 125 && status !== 429; i++) status = (await thief.call(sessionRoute.GET, "GET", "/account/session")).status;
+    expect(status).toBe(429);
+    expect((await signOut(thief)).status).toBe(429);
+
+    expect((await signOut(last)).status).toBe(204);
+    expect((await deleteWithCode(owner)).status).toBe(204);
+  });
+
+  it("has a tighter limit for changes, per session, that leaves reading and deletion alone", async () => {
+    const { owner, thief } = await twoBrowsers();
+    const productId = shop.cleanser.productId;
+    for (let i = 0; i < 20; i++) {
+      expect((await favorites.remove(thief, productId)).status).toBe(204);
+      expect((await addresses.remove(thief, randomUUID())).status).toBe(404);
+      expect((await thief.call(profileRoute.PATCH, "PATCH", "/account/profile", { body: { displayName: "A" } })).status).toBe(200);
+    }
+    for (const refused of [
+      await favorites.add(thief, productId), await favorites.remove(thief, productId), await addresses.add(thief), await addresses.replace(thief, randomUUID()),
+      await addresses.remove(thief, randomUUID()), await thief.call(profileRoute.PATCH, "PATCH", "/account/profile", { body: { displayName: "B" } }),
+    ]) expect(refused.status).toBe(429);
+    expect((await favorites.list(thief)).status).toBe(200);
+    expect((await addresses.add(owner.browser)).status).toBe(201);
+    expect((await deleteWithCode({ browser: thief, email: owner.email })).status).toBe(204);
+  });
+
+  it("signs out everywhere only when asked to, and says so once in the audit", async () => {
+    const { owner, thief } = await twoBrowsers();
+    const stranger = await shopper("stranger");
+    for (const query of ["?everywhere=false", "?everywhere=", "?everywhere=TRUE", "?everywhere=1", "?everywhere=true&everywhere=true", "?all=true"]) {
+      expect((await signOut(owner.browser, query)).status, query).toBe(422);
+    }
+    expect(await whoAmI(owner.browser)).toMatchObject({ email: owner.email });
+    const done = await signOut(owner.browser, "?everywhere=true");
+    expect(done.status).toBe(204);
+    expect(done.headers.get("cache-control")).toMatch(/^private, no-store/);
+    for (const cookie of [ACCOUNT_COOKIE, ACCOUNT_HINT_COOKIE]) expect(done.setCookies.some((line) => line.startsWith(`${cookie}=;`))).toBe(true);
+    expect(await whoAmI(owner.browser)).toBeNull();
+    expect(await whoAmI(thief)).toBeNull();
+    expect(await whoAmI(stranger.browser)).toMatchObject({ email: stranger.email });
+    const audits = () => db().auditEvent.findMany({ where: { action: "CUSTOMER_SIGNED_OUT_EVERYWHERE" } });
+    expect(await audits()).toMatchObject([{ entityId: owner.customer.customerId, afterSummary: { sessions: 2 } }]);
+    expect((await signOut(owner.browser, "?everywhere=true")).status).toBe(204);
+    expect(await audits()).toHaveLength(1);
   });
 });
 
@@ -329,7 +430,7 @@ describe("deleting an account", () => {
       expect(refused.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
       expect(refused.body.message).toContain(order.reference);
     }
-    for (const [state, source] of [["CANCELLED", "CANCELLATION"], ["DELIVERED", "RETURN"], ["DELIVERED", "STAFF_REQUEST"]] as const) {
+    for (const [state, source] of [["CANCELLED", "CANCELLATION"], ["CANCELLED", "STOCK_HOLD"], ["DELIVERED", "RETURN"], ["DELIVERED", "STAFF_REQUEST"]] as const) {
       await setOrder({ state });
       const open = await db().refundCase.create({ data: { orderId: order.id, source, reason: "Synthetic" } });
       const refused = await attempt();
@@ -341,6 +442,99 @@ describe("deleting an account", () => {
     expect(await db().orderClaim.count({ where: { revokedAt: null } })).toBe(1);
     expect(await db().customerSession.count({ where: { revokedAt: null } })).toBe(1);
     // An order that left the account no longer counts; a finished one never does.
+    expect((await attempt()).status).toBe(204);
+  });
+
+  /** The real flow: paid too late for the last unit, held, the stock found again, delivered. Its case stays open. */
+  async function deliveredAfterHold() {
+    const who = await shopper();
+    const ops = await staffIdentity("OPERATIONS");
+    const command = async (orderId: string, cmd: Record<string, unknown>) => {
+      const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+      return applyOrderCommand(ops, orderId, { reason: "Synthetic", ...cmd, expectedVersion: version } as OrderCommand, key(), null);
+    };
+    // The last unit: the slow payment's stock hold runs out, somebody else buys it, then the slow payment arrives.
+    const slow = await newCustomer();
+    await addToCart(slow, shop.last.id, 1);
+    const { attemptId } = await pay(slow, await readyCheckout(slow), { phone: PHONES.neverSettles });
+    await drainJobs();
+    startFreshRateLimitWindow(3600);
+    await drainJobs();
+    const fast = await newCustomer();
+    await addToCart(fast, shop.last.id, 1);
+    await pay(fast, await readyCheckout(fast));
+    await drainJobs();
+    await settleAndDrain();
+    const { amountRwf, orderId } = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+    expect(await applyVerifiedSuccess(attemptId, {
+      amountRwf: Number(amountRwf), currency: "RWF", providerTransactionId: "late", providerStatus: "COMPLETED", evidenceRef: "late",
+    })).toBe("ON_HOLD");
+    const { reference } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    await db().orderClaim.create({ data: { orderId, customerId: who.customer.customerId, proof: "GUEST_SESSION" } });
+    const attempt = async () => {
+      startFreshRateLimitWindow(3600);
+      return deleteWithCode(who);
+    };
+    const blocked = async () => {
+      const refused = await attempt();
+      expect(refused.status).toBe(409);
+      expect(refused.body.message).toContain(reference);
+    };
+    await blocked();
+
+    // The other buyer cancels, so staff find the stock after all, and the order is delivered.
+    const other = await db().order.findFirstOrThrow({ where: { guestSessionId: fast.id } });
+    await command(other.id, { action: "CANCEL" });
+    const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    expect(await resolveStockHold(ops, { orderId, expectedVersion: version, cancelVendorOrderIds: [], reason: "Stock found" }, key(), null)).toMatchObject({ allocated: true });
+    await command(orderId, { action: "START_PREPARATION" });
+    await command(orderId, { action: "ASSIGN_RIDER", riderReference: "RIDER-7" });
+    await command(orderId, { action: "HAND_OVER", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
+    await blocked();
+    await command(orderId, { action: "CONFIRM_DELIVERY", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+    const hold = await db().refundCase.findFirstOrThrow({ where: { orderId } });
+    expect(hold).toMatchObject({ source: "STOCK_HOLD", state: "OPEN" });
+    return { who, ops, orderId, hold, attempt, blocked };
+  }
+
+  it("lets a customer go once an order from a stock hold is delivered, though its case stays open", async () => {
+    const { who, hold, attempt } = await deliveredAfterHold();
+    expect((await attempt()).status).toBe(204);
+    expect(await db().customerProfile.count({ where: { id: who.customer.customerId, deletedAt: null } })).toBe(0);
+    expect((await db().refundCase.findUniqueOrThrow({ where: { id: hold.id } })).state).toBe("OPEN");
+  });
+
+  it("still waits for an unpaid return, or a live refund, on that same case", async () => {
+    const { who, ops, orderId, hold, attempt, blocked } = await deliveredAfterHold();
+    // A return is recorded on that same case. Until it is paid back, the account stays.
+    const line = await db().orderLine.findFirstOrThrow({ where: { orderId } });
+    const returned = await acceptReturn(ops, {
+      orderId, lines: [{ orderLineId: line.id, quantity: 1 }], reason: "FAULTY", sealed: false, disposition: "WRITE_OFF", collectionFeeRwf: 0, note: "Pump broken",
+    }, key(), null);
+    expect(returned.caseId).toBe(hold.id);
+    await blocked();
+    // Still owed when finance refuses this refund: no refund is live, the obligation is.
+    const finance = await staffIdentity("FINANCE");
+    const refund = await db().refund.findUniqueOrThrow({ where: { id: returned.refundId! } });
+    await decideRefund(finance, refund.id, { expectedVersion: refund.version, decision: "REJECT", reason: "Checking" }, key(), null);
+    await blocked();
+    expect(await db().customerProfile.count({ where: { id: who.customer.customerId, deletedAt: null } })).toBe(1);
+
+    // Without the amount owed, each state of the refund by itself.
+    await ownerQuery("ALTER TABLE commerce.refund_allocations DISABLE TRIGGER USER; ALTER TABLE commerce.refund_obligations DISABLE TRIGGER USER");
+    try {
+      await ownerQuery("DELETE FROM commerce.refund_allocations WHERE refund_id = $1", [refund.id]);
+      await ownerQuery("DELETE FROM commerce.refund_obligations WHERE case_id = $1", [hold.id]);
+    } finally {
+      await ownerQuery("ALTER TABLE commerce.refund_allocations ENABLE TRIGGER USER; ALTER TABLE commerce.refund_obligations ENABLE TRIGGER USER");
+    }
+    // A refund still being decided blocks, one that is final does not.
+    await ownerQuery("UPDATE commerce.refunds SET state = 'REQUESTED' WHERE id = $1", [refund.id]);
+    await blocked();
+    await ownerQuery("UPDATE commerce.refunds SET state = 'FAILED', verification_flag = 'NEEDS_REVIEW' WHERE id = $1", [refund.id]);
+    await blocked();
+    await ownerQuery("UPDATE commerce.refunds SET state = 'REJECTED', verification_flag = NULL WHERE id = $1", [refund.id]);
+    expect((await db().refundCase.findUniqueOrThrow({ where: { id: hold.id } })).state).toBe("OPEN");
     expect((await attempt()).status).toBe(204);
   });
 
@@ -389,6 +583,7 @@ describe("deleting an account", () => {
     expect(await counts(customerId)).toEqual({ addresses: 1, favorites: 1, sessions: 2, claims: 1 });
     expect(await db().customerProfile.findUniqueOrThrow({ where: { id: customerId } })).toMatchObject({ email: who.email, deletedAt: null });
 
+    who.browser.cookies.set(GOOGLE_CONNECT_COOKIE, "sealed");
     const done = await deleteWithCode(who);
     expect(done.status).toBe(204);
     expect(done.headers.get("cache-control")).toMatch(/^private, no-store/);
@@ -401,7 +596,7 @@ describe("deleting an account", () => {
     expect(await counts(other.customer.customerId)).toMatchObject({ addresses: 1, favorites: 1, sessions: 1 });
 
     // This browser forgets the account, and that it ever signed in to the address.
-    for (const cookie of [ACCOUNT_COOKIE, ACCOUNT_HINT_COOKIE, CODE_BROWSER_COOKIE, KNOWN_BROWSER_COOKIE]) {
+    for (const cookie of [ACCOUNT_COOKIE, ACCOUNT_HINT_COOKIE, CODE_BROWSER_COOKIE, KNOWN_BROWSER_COOKIE, GOOGLE_CONNECT_COOKIE]) {
       expect(who.browser.cookies.has(cookie), cookie).toBe(false);
       expect(done.setCookies.some((line) => line.startsWith(`${cookie}=;`)), cookie).toBe(true);
     }
@@ -413,7 +608,7 @@ describe("deleting an account", () => {
     for (let round = 0; round < 10; round++) {
       const { customer } = await shopper(`race${round}`);
       const go = await deleteDirectly(customer);
-      await Promise.allSettled([go(), issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, browserToken: newOpaqueToken() })]);
+      await Promise.allSettled([go(), issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, sessionId: customer.sessionId, browserToken: newOpaqueToken() })]);
       expect(await db().customerProfile.count({ where: { id: customer.customerId, deletedAt: null } })).toBe(0);
       expect(await db().customerCode.count({ where: { customerId: customer.customerId } })).toBe(0);
     }
@@ -426,7 +621,10 @@ describe("deleting an account", () => {
     await favorites.add(who.browser, shop.cleanser.productId);
     expect((await deleteWithCode(who)).status).toBe(204);
     // Also while the sign-in identity behind the old account is still waiting to be removed.
-    expect(await db().identityDeletionReservation.count({ where: { state: "PENDING" } })).toBe(1);
+    const pending = await db().identityDeletionReservation.findFirstOrThrow({ where: { state: "PENDING" } });
+    // Nothing in the kept row says which deleted profile it came from.
+    const { deletedAt } = await db().customerProfile.findUniqueOrThrow({ where: { id: who.customer.customerId } });
+    for (const at of [pending.createdAt, pending.updatedAt, pending.nextAttemptAt]) expect(at.getTime()).not.toBe(deletedAt!.getTime());
     startFreshRateLimitWindow(3600);
     const { browser, done } = await signIn(who.email);
     expect(done.body).toEqual({ customer: { email: who.email, displayName: null } });
@@ -462,7 +660,10 @@ describe("the sign-in identity behind a deleted account", () => {
     const seller = await signUp("Seller Who Leaves");
     const { emailHash } = await leaving(seller.authUserId);
     expect(await runIdentityDeletions()).toEqual({ done: 0, kept: 1 });
-    expect(await reservation(emailHash)).toMatchObject({ state: "KEPT_MEMBERSHIP", supabaseUserId: null });
+    // The hash of the address goes at once: nothing needs it any more.
+    const kept = await db().identityDeletionReservation.findFirstOrThrow();
+    expect(kept).toMatchObject({ state: "KEPT_MEMBERSHIP", supabaseUserId: null });
+    expect(kept.emailHash).not.toBe(emailHash);
     expect(authAdmin.deletedShoppers).toEqual([]);
     expect((await call(onboardingRoute.GET, "GET", "/vendor/onboarding", { vendor: seller.aal1 })).status).toBe(200);
     // The same for a staff member, active or not.
@@ -520,6 +721,47 @@ describe("the sign-in identity behind a deleted account", () => {
     expect(logged.join()).not.toContain(supabaseUserId);
   });
 
+  it("forgets the hash of the address a day after the identity is gone, at most once", async () => {
+    const { emailHash } = await leaving();
+    expect(await runIdentityDeletions()).toEqual({ done: 1, kept: 0 });
+    advanceSeconds(23 * 3600);
+    await runHousekeepingSafely();
+    expect(await reservation(emailHash)).toMatchObject({ state: "DONE" });
+    advanceSeconds(2 * 3600);
+    await runHousekeepingSafely();
+    const [row, ...rest] = await db().identityDeletionReservation.findMany();
+    expect(rest).toEqual([]);
+    expect(row).toMatchObject({ state: "DONE", supabaseUserId: null });
+    expect(row!.emailHash).not.toBe(emailHash);
+    advanceSeconds(48 * 3600);
+    await runHousekeepingSafely();
+    expect(await db().identityDeletionReservation.findMany()).toEqual([row]);
+    // One still waiting for the provider keeps it: it keeps memberships away.
+    const waiting = await leaving();
+    advanceSeconds(48 * 3600);
+    await runHousekeepingSafely();
+    expect(await reservation(waiting.emailHash)).toMatchObject({ state: "PENDING" });
+  });
+
+  it("raises the log level to error at the tenth failed attempt", async () => {
+    await leaving();
+    vi.spyOn(authAdmin, "deleteShopperUser").mockRejectedValue(new Error("provider down"));
+    for (let i = 0; i < 11; i++) {
+      await runIdentityDeletions();
+      advanceSeconds(3601);
+    }
+    const failures = levels.filter((line) => line.endsWith("identity_deletion_failed"));
+    expect(failures).toEqual([...Array(9).fill("warn identity_deletion_failed"), ...Array(2).fill("error identity_deletion_failed")]);
+  });
+
+  it("does not take the lock every grant needs when there is nothing to do", async () => {
+    const lockTaken = async () => (await captureSql(runIdentityDeletions)).queries.some(({ query }) => query.includes("persona-grants"));
+    expect(await lockTaken()).toBe(false);
+    await leaving();
+    expect(await lockTaken()).toBe(true);
+    expect(await lockTaken()).toBe(false);
+  });
+
   it("is part of every job-runner run", async () => {
     const { supabaseUserId, emailHash } = await leaving();
     const response = await jobsRoute.POST(
@@ -562,5 +804,5 @@ it("spends a deletion code only with the deletion", async () => {
   await go();
   const [code] = await db().customerCode.findMany({ where: { customerId: customer.customerId } });
   expect(code).toBeUndefined();
-  await expect(verifyCode({ codeId: randomUUID(), code: "123456", purpose: "DELETE_ACCOUNT", browserToken: "x" })).rejects.toMatchObject({ reason: "PROOF_REJECTED" });
+  await expect(verifyCode({ codeId: randomUUID(), code: "123456", purpose: "DELETE_ACCOUNT", browserToken: "x", sessionId: customer.sessionId })).rejects.toMatchObject({ reason: "PROOF_REJECTED" });
 });

@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   const { customer } = await customerChanging(request);
   const browserToken = codeBrowserToken(request);
-  const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, browserToken });
+  const issued = await issueCode({
+    purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, sessionId: customer.sessionId, browserToken,
+  });
   const response = jsonResponse(
     {
       codeId: issued.codeId, expiresAt: issued.expiresAt.toISOString(), resendAfterSeconds: issued.resendAfterSeconds,

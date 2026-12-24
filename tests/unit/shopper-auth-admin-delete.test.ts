@@ -10,7 +10,9 @@ function admin(status: number, body: unknown = {}) {
   const calls: string[] = [];
   const transport: typeof fetch = async (input, init) => {
     calls.push(`${init?.method} ${new URL(String(input)).pathname}`);
-    return Response.json(body, { status });
+    // The real service names its version when asked with one, and only then the client reads `code`.
+    const version = new Headers(init?.headers).get("x-supabase-api-version");
+    return Response.json(body, { status, headers: version ? { "x-supabase-api-version": version } : {} });
   };
   return { calls, adapter: new SupabaseAuthAdminAdapter("https://auth.example.test", "test-secret", transport) };
 }
@@ -24,6 +26,16 @@ describe("deleting a shopper's provider user", () => {
 
   it("treats a user who is already gone as done", async () => {
     await expect(admin(404, { code: "user_not_found", message: "User not found" }).adapter.deleteShopperUser(USER)).resolves.toBeUndefined();
+    // As an older service writes it.
+    await expect(admin(404, { code: 404, error_code: "user_not_found", msg: "User not found" }).adapter.deleteShopperUser(USER)).resolves.toBeUndefined();
+  });
+
+  it("does not take any other 404 for a user who is gone", async () => {
+    for (const body of [{}, { message: "no Route matched with those values" }, { code: "not_found", message: "Not found" }]) {
+      const { adapter } = admin(404, body);
+      await expect(adapter.deleteShopperUser(USER), JSON.stringify(body)).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+      await expect(adapter.deleteUnregisteredUser(USER), JSON.stringify(body)).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+    }
   });
 
   it("reports every other failure", async () => {

@@ -171,15 +171,17 @@ describe("a stranger cannot lock a shopper out", () => {
     expect(browser.cookies.get(KNOWN_BROWSER_COOKIE)).not.toBe(known);
   });
 
-  it("counts deletion codes and guesses against the account, not the address", async () => {
+  it("counts deletion codes and guesses against the session, not the address", async () => {
     const email = address();
     const customerId = await customer(email);
     await exhaust(email);
     const browserToken = newOpaqueToken();
-    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId });
-    await expect(verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken })).resolves.toBeTruthy();
-    for (let i = 0; i < 2; i++) await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId });
-    await expectDomainError(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId }), "RATE_LIMITED");
+    const sessionId = randomUUID();
+    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId, sessionId });
+    await expect(verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken, sessionId })).resolves.toBeTruthy();
+    for (let i = 0; i < 2; i++) await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId });
+    await expectDomainError(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId }), "RATE_LIMITED");
+    await expect(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId: randomUUID() })).resolves.toBeTruthy();
   });
 });
 

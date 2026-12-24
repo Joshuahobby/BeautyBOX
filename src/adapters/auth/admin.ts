@@ -62,7 +62,8 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
 
   async deleteUnregisteredUser(authUserId: string) {
     const { error } = await this.admin.deleteUser(authUserId);
-    if (error && error.status !== 404) throw unavailable();
+    // Only the auth service itself says that the user is gone; a gateway or a wrong address answers 404 too.
+    if (error && !(error.status === 404 && error.code === "user_not_found")) throw unavailable();
   }
 
   async revokeUserMfaAndSessions(userId: string) {

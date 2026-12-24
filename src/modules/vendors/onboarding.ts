@@ -139,12 +139,12 @@ async function createDraftShop(
  * account is refused. Returns null when applications are closed. Never moves or reuses an existing membership.
  */
 export async function registerGoogleVendorAccount(
-  { provenAt = now(), ...owner }: { authUserId: string; email: string; displayName: string; provenAt?: Date },
+  owner: { authUserId: string; email: string; displayName: string; provenAt: Date },
   meta: { requestId: string | null },
 ): Promise<{ sellerId: string } | null> {
   if (!(await currentSettings()).vendorSignupEnabled) return null;
   await rateLimit("vendorSignup", "email:" + owner.email.toLowerCase());
-  const sellerId = await createDraftShop({ ...owner, provenAt, signupMethod: "GOOGLE" }, meta);
+  const sellerId = await createDraftShop({ ...owner, signupMethod: "GOOGLE" }, meta);
   return { sellerId };
 }
 

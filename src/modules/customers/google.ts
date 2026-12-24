@@ -15,6 +15,7 @@ import { rateLimit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 import { assertHuman, consumeCode, proofRejected, verifyCode } from "./codes";
 import { assertShopperAccountsOn, auditAccountCreated, isStaffIdentity, lockCustomer, startSignedInSession, type SignedIn } from "./identity";
+import { cleanText } from "./text";
 
 // Shopper Google sign-in (Phase 2 M4a, DR-199), inert until the founder turns on SHOPPER_GOOGLE_SIGN_IN.
 // It uses the seller flow's exchange (DR-162) only to learn who Google says this is. The Supabase session
@@ -106,7 +107,7 @@ function googleProof({ claims, google }: VendorOAuthSession): GoogleProof | null
   // The same rule as for sellers: a fresh oauth session of an account linked to Google and at most an e-mail
   // identity, so the oauth proof can only be Google's.
   if (vendorFirstFactor(claims, true) !== "google" || !google?.emailVerified || !google.subject) return null;
-  const name = (google.name ?? "").replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80).trim();
+  const name = cleanText(google.name ?? "").slice(0, 80).trim();
   return { email: google.email.trim().toLowerCase(), subject: google.subject, supabaseUserId: claims.authUserId, name: name || null };
 }
 

@@ -7,6 +7,7 @@ import { lockPersonaGrants, sameEmail } from "@/modules/shared/personas";
 import { hashToken, newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { consumeCode, verifyCode } from "./codes";
+import { cleanText } from "./text";
 
 // Shopper identity (Phase 2 M4a, DR-199). It is owned by the app, not by a Supabase session: the
 // bb_account cookie holds a random token whose keyed hash is stored here, and nothing under /vendor or
@@ -56,8 +57,9 @@ export async function endCustomerSessions(tx: Tx, customerId: string, only?: { s
 }
 
 /**
- * Locks an active customer. Lock order: order, then customer_profile, then order_claims; and
- * customer_codes → customer_profile, so spend a code before calling this. Null when deleted.
+ * Locks an active customer. Lock order (shared/locks.ts): the persona lock, then the account's code lock,
+ * then customer_codes and the order, both before customer_profile, then order_claims. So spend a code
+ * before calling this. Null when deleted.
  */
 export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
   const [row] = await tx.$queryRaw<{ id: string; email: string }[]>`
@@ -153,6 +155,21 @@ export async function signOut(customer: CustomerContext, requestId: string | nul
   });
 }
 
+/** DELETE /account/session?everywhere=true: ends every session of the shopper, this one included. */
+export async function signOutEverywhere(customer: CustomerContext, requestId: string | null): Promise<void> {
+  const { customerId } = customer;
+  await transaction(async (tx) => {
+    // A sign-in opens its session under this lock too, so one is either ended here or began afterwards.
+    if (!(await lockCustomer(tx, customerId))) return;
+    const sessions = await endCustomerSessions(tx, customerId);
+    if (sessions === 0) return;
+    await audit(tx, {
+      actor: { type: "CUSTOMER", id: customerId }, entityType: "customer_profile", entityId: customerId,
+      action: "CUSTOMER_SIGNED_OUT_EVERYWHERE", after: { sessions }, requestId,
+    });
+  });
+}
+
 export type Profile = { email: string; displayName: string | null; googleConnected: boolean };
 
 /** GET /account/profile. */
@@ -166,7 +183,7 @@ export async function readProfile(customer: CustomerContext): Promise<Profile> {
 
 /** PATCH /account/profile: the name only, blank to clear it. The address is the account and never changes here. */
 export async function saveDisplayName(customer: CustomerContext, name: string | null, requestId: string | null): Promise<Profile> {
-  const displayName = name?.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim() || null;
+  const displayName = (name && cleanText(name)) || null;
   if (displayName && displayName.length > 80) {
     throw new DomainError("VALIDATION_ERROR", "Check the highlighted details.", {
       fieldErrors: [{ field: "displayName", message: "Use 80 characters or fewer." }],

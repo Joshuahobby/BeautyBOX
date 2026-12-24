@@ -32,3 +32,6 @@ export function knownBrowserNonce(cookie: string | undefined, email: string): st
   if (!nonce || !issued || !mac || rest.length > 0 || !constantTimeEqual(mac, knownMac(email, nonce, issued))) return null;
   return now().getTime() / 1000 - Number(issued) < KNOWN_BROWSER_SECONDS ? nonce : null;
 }
+
+/** One signed-in browser. Limits count per session, so a stolen one cannot use up the owner's sign-out or deletion. */
+export const sessionSubject = (customer: { customerId: string; sessionId: string }) => `customer:${customer.customerId}:${customer.sessionId}`;

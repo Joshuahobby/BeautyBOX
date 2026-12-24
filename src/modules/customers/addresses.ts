@@ -8,6 +8,7 @@ import { DomainError, notFound } from "@/modules/shared/errors";
 import { hashToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { lockActiveCustomer, type CustomerContext } from "./identity";
+import { cleanText } from "./text";
 
 // Saved delivery addresses (Phase 2 M4a, DR-201): at most 5, checked by the same rules as checkout. An
 // order keeps its own copy, so changing or removing an address never changes an order. Another
@@ -37,11 +38,8 @@ const view = (row: CustomerAddress): SavedAddress => ({
   isDefault: row.isDefault,
 });
 
-/** PostgreSQL text cannot hold a NUL character; it would answer 500. */
-const text = (value: string) => value.replaceAll("\u0000", "");
-
 function validated(input: AddressInput) {
-  const label = input.label.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
+  const label = cleanText(input.label);
   if (label.length < 1 || label.length > 40) {
     throw new DomainError("VALIDATION_ERROR", "Check the highlighted details.", {
       fieldErrors: [{ field: "label", message: "Name this address in 40 characters or fewer." }],
@@ -49,8 +47,8 @@ function validated(input: AddressInput) {
   }
   const { recipient } = input;
   const to = validateRecipient({
-    name: text(recipient.name), phone: recipient.phone,
-    landmark: recipient.landmark && text(recipient.landmark), instructions: recipient.instructions && text(recipient.instructions),
+    name: cleanText(recipient.name), phone: recipient.phone,
+    landmark: cleanText(recipient.landmark ?? ""), instructions: cleanText(recipient.instructions ?? "", { lines: true }),
   });
   const { lat, lng } = validateDestination(input.destination);
   return { label, recipientName: to.name, recipientPhone: to.phone, landmark: to.landmark, instructions: to.instructions, lat, lng };

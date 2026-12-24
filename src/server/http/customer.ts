@@ -2,7 +2,7 @@ import "server-only";
 import type { NextRequest, NextResponse } from "next/server";
 import { CODE_SECONDS } from "@/modules/customers/codes";
 import { ACCOUNT_COOKIE, assertShopperAccountsOn, resolveCustomer, sessionEnded, type CustomerContext } from "@/modules/customers/identity";
-import { KNOWN_BROWSER_SECONDS, knownBrowserNonce, newKnownBrowser } from "@/modules/customers/limit-keys";
+import { KNOWN_BROWSER_SECONDS, knownBrowserNonce, newKnownBrowser, sessionSubject } from "@/modules/customers/limit-keys";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { newOpaqueToken } from "@/server/crypto";
 import { serverEnv } from "@/server/env";
@@ -31,19 +31,27 @@ export async function requireCustomer(request: NextRequest): Promise<CustomerCon
   return customer;
 }
 
-/** For a GET under /account: requireCustomer, within the shopper's own request limit. */
+/** For a GET under /account: requireCustomer, within this session's own request limit. */
 export async function customerReading(request: NextRequest): Promise<CustomerContext> {
   const customer = await requireCustomer(request);
-  await rateLimit("account", "customer:" + customer.customerId);
+  await rateLimit("account", sessionSubject(customer));
   return customer;
 }
 
-/** For every change under /account: also from this site only and with an Idempotency-Key. Still 404 first while accounts are off. */
-export async function customerChanging(request: NextRequest): Promise<{ customer: CustomerContext; idempotencyKey: string }> {
+/**
+ * For every change under /account: also from this site only and with an Idempotency-Key. Still 404 first
+ * while accounts are off. Profile, address and favourite changes name `accountChange`, a tighter limit of
+ * their own; using that up never stops the account's deletion, which counts as an ordinary request.
+ */
+export async function customerChanging(
+  request: NextRequest, limit: "account" | "accountChange" = "account",
+): Promise<{ customer: CustomerContext; idempotencyKey: string }> {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
   const idempotencyKey = validateIdempotencyKey(idempotencyKeyFrom(request));
-  return { customer: await customerReading(request), idempotencyKey };
+  const customer = await requireCustomer(request);
+  await rateLimit(limit, sessionSubject(customer));
+  return { customer, idempotencyKey };
 }
 
 export function setAccountCookie(response: NextResponse, token: string, expiresAt: Date) {

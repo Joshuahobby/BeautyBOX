@@ -1,19 +1,43 @@
 import "server-only";
 import { authAdminAdapter } from "@/adapters/registry";
+import type { Prisma } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
+import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { setCommandTimeouts } from "@/modules/shared/locks";
 import { identityEmailHash, lockPersonaGrants } from "@/modules/shared/personas";
+import { newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
 import { consumeCode, lockCustomerCodes, proofRejected, verifyCode } from "./codes";
 import { lockActiveCustomer, type CustomerContext } from "./identity";
 
-// Deleting a shopper account (Phase 2 M4a, DR-201). Everything personal goes in one transaction; orders
-// stay, because the shop must keep them, but no longer belong to an account. The Supabase user behind a
-// Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller
-// memberships away from it, and one that already has a membership is kept.
+// Deleting a shopper account (Phase 2 M4a, DR-201). In one transaction the address, name, Google link,
+// saved addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must
+// keep them, and so does the record that this account once held them, revoked: they belong to no account
+// now. The Supabase user behind a Google sign-in goes later, from housekeeping: until then a PENDING
+// reservation keeps staff and seller memberships away from it, and one that already has a membership is
+// kept.
+
+/**
+ * A case in which something is still to be paid back or decided. On a delivered order a stock hold's case
+ * stays open for ever once the stock was found, so that one counts only with an amount owed or a live refund
+ * in it. The source alone does not settle it: a later return is refunded through the same open case.
+ */
+const UNFINISHED_CASE = {
+  state: "OPEN",
+  OR: [
+    { order: { state: { not: "DELIVERED" } } },
+    // An overpayment or a payment under review is owed before anybody asks for its refund.
+    { source: { not: "STOCK_HOLD" } },
+    { obligations: { some: { source: { notIn: [...NOT_OWED_OBLIGATION_SOURCES] } } } },
+    { refunds: { some: { OR: [
+      { state: { in: ["REQUESTED", "APPROVED", "QUEUED", "SUBMITTED", "PENDING"] } },
+      { state: "FAILED", verificationFlag: "NEEDS_REVIEW" },
+    ] } } },
+  ],
+} satisfies Prisma.RefundCaseWhereInput;
 
 /**
  * An order in the account that still needs something: paid and not delivered yet, a refund or return that
@@ -27,7 +51,7 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
       order: { OR: [
         { state: { in: ["PAID", "PREPARING", "ON_HOLD", "DISPATCHED"] } },
         // A return is refunded through a case too. A case closes only when all it owes has been paid back.
-        { refundCases: { some: { state: "OPEN" } } },
+        { refundCases: { some: UNFINISHED_CASE } },
         { state: "AWAITING_PAYMENT", reservations: { some: { state: "ACTIVE", expiresAt: { gt: now() } } } },
       ] },
     },
@@ -43,7 +67,7 @@ export async function deleteAccount(
   if (input.confirm !== "DELETE") {
     throw new DomainError("VALIDATION_ERROR", "Type DELETE to confirm.", { fieldErrors: [{ field: "confirm", message: "Type DELETE to confirm." }] });
   }
-  const proof = await verifyCode({ codeId: input.codeId, code: input.code, purpose: "DELETE_ACCOUNT", browserToken });
+  const proof = await verifyCode({ codeId: input.codeId, code: input.code, purpose: "DELETE_ACCOUNT", browserToken, sessionId: customer.sessionId });
   const { customerId } = customer;
   await transaction(async (tx) => {
     await setCommandTimeouts(tx);
@@ -69,8 +93,10 @@ export async function deleteAccount(
     await tx.customerSession.deleteMany({ where: { customerId } });
     const { supabaseUserId } = await tx.customerProfile.findUniqueOrThrow({ where: { id: customerId }, select: { supabaseUserId: true } });
     if (supabaseUserId) {
+      // Only the hour, and due at once: the exact time would lead back to the deleted profile.
+      const hour = new Date(Math.floor(at.getTime() / 3_600_000) * 3_600_000);
       await tx.identityDeletionReservation.createMany({
-        data: [{ supabaseUserId, emailHash: identityEmailHash(email), nextAttemptAt: at, createdAt: at, updatedAt: at }], skipDuplicates: true,
+        data: [{ supabaseUserId, emailHash: identityEmailHash(email), nextAttemptAt: hour, createdAt: hour, updatedAt: hour }], skipDuplicates: true,
       });
     }
     await tx.customerProfile.update({
@@ -84,6 +110,10 @@ export async function deleteAccount(
 }
 
 const PROVIDER_TIMEOUT_MS = 5_000;
+/** From this failed attempt on (about four hours in) somebody should look at it. */
+const ALARMING_ATTEMPTS = 10;
+/** In place of an address's keyed hash that nothing needs any more. No real hash has a colon. */
+const ERASED = "erased:";
 
 async function withinFiveSeconds(work: Promise<void>): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
@@ -104,6 +134,10 @@ async function withinFiveSeconds(work: Promise<void>): Promise<void> {
  * failed or slow call leaves it PENDING for a later run, when "already gone" counts as done.
  */
 export async function runIdentityDeletions(): Promise<{ done: number; kept: number }> {
+  // Nearly every run finds nothing, and then never holds up a grant. Decided again under the lock.
+  if (!(await db().identityDeletionReservation.findFirst({ where: { state: "PENDING", nextAttemptAt: { lte: now() } }, select: { id: true } }))) {
+    return { done: 0, kept: 0 };
+  }
   const next = await transaction(async (tx) => {
     await setCommandTimeouts(tx);
     await lockPersonaGrants(tx);
@@ -114,7 +148,9 @@ export async function runIdentityDeletions(): Promise<{ done: number; kept: numb
     if (!row) return null;
     const member = { where: { authUserId: row.supabaseUserId }, select: { id: true } };
     if (await tx.sellerMembership.findFirst(member) || await tx.staffMember.findFirst(member)) {
-      await tx.identityDeletionReservation.update({ where: { id: row.id }, data: { state: "KEPT_MEMBERSHIP", supabaseUserId: null, updatedAt: at } });
+      await tx.identityDeletionReservation.update({
+        where: { id: row.id }, data: { state: "KEPT_MEMBERSHIP", supabaseUserId: null, emailHash: ERASED + newOpaqueToken(), updatedAt: at },
+      });
       return "KEPT" as const;
     }
     // Moved on before the call, so a run that dies half-way does not try again every minute. At most an hour.
@@ -130,12 +166,25 @@ export async function runIdentityDeletions(): Promise<{ done: number; kept: numb
   try {
     await withinFiveSeconds(authAdminAdapter().deleteShopperUser(next.supabaseUserId));
   } catch {
-    logEvent("warn", "identity_deletion_failed", { reservationId: next.id, attempt: next.attempts + 1 });
+    const attempt = next.attempts + 1;
+    logEvent(attempt >= ALARMING_ATTEMPTS ? "error" : "warn", "identity_deletion_failed", { reservationId: next.id, attempt });
     return { done: 0, kept: 0 };
   }
-  // Closed: only the keyed hash of the address stays.
+  // Closed: only the keyed hash of the address stays, for a day (eraseIdentityHashes).
   await db().identityDeletionReservation.updateMany({
     where: { id: next.id, state: "PENDING" }, data: { state: "DONE", supabaseUserId: null, updatedAt: now() },
   });
   return { done: 1, kept: 0 };
+}
+
+/**
+ * A day after the identity is gone, no Google sign-in from before then can still be under way, so the hash
+ * of its address goes (the row cannot: the app may not delete one). At most 500 a run, each only once.
+ */
+export async function eraseIdentityHashes(): Promise<number> {
+  return db().$executeRaw`
+    UPDATE commerce.identity_deletion_reservations SET email_hash = ${ERASED} || gen_random_uuid() WHERE id = ANY (ARRAY(
+      SELECT id FROM commerce.identity_deletion_reservations
+       WHERE state = 'DONE' AND updated_at < ${addSeconds(now(), -86_400)} AND NOT starts_with(email_hash, ${ERASED})
+       ORDER BY updated_at LIMIT 500))`;
 }
