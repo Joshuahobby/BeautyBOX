@@ -32,12 +32,14 @@ export async function requestStaffPayment(staff: StaffIdentity, orderId: string,
  * cart's current subtotal plus that quote, exactly what startPayment will charge.
  * NEEDS_QUOTE: the order is unpaid and its checkout is editable, but the quote is missing,
  * expired, for an older revision or for a basket that has since changed (for example after
- * a verified payment failure, which clears the quote). UNAVAILABLE: no prompt is possible, also once
- * the shopper left their account in the browser that placed the order.
+ * a verified payment failure, which clears the quote). CUSTOMER_SIGNED_OUT: the order is
+ * unpaid, but the shopper left their account in the browser that placed it, so its checkout is no longer
+ * theirs. UNAVAILABLE: no prompt is possible.
  */
 export type StaffPaymentReadiness =
   | { kind: "READY"; expectedRevision: number; quoteId: string; totalRwf: number }
   | { kind: "NEEDS_QUOTE" }
+  | { kind: "CUSTOMER_SIGNED_OUT" }
   | { kind: "UNAVAILABLE" };
 
 async function loadPayable(orderId: string) {
@@ -56,13 +58,14 @@ type Payable = NonNullable<Awaited<ReturnType<typeof loadPayable>>>;
 const editable = (state: Payable["checkout"]["state"]) => state === "EDITING" || state === "REVIEWED";
 
 function payableNow(order: Payable, at: Date) {
-  return order.state === "AWAITING_PAYMENT" && !order.archivedAt && order.guestAccessRevokedAt === null && order.attempts.length === 0 && order.receipts.length === 0 && order.guestSession.expiresAt > at && order.checkout.expiresAt > at;
+  return order.state === "AWAITING_PAYMENT" && !order.archivedAt && order.attempts.length === 0 && order.receipts.length === 0 && order.guestSession.expiresAt > at && order.checkout.expiresAt > at;
 }
 
 export async function staffPaymentReadiness(orderId: string): Promise<StaffPaymentReadiness> {
   const order = await loadPayable(orderId);
   const at = now();
   if (!order || !payableNow(order, at)) return { kind: "UNAVAILABLE" };
+  if (order.guestAccessRevokedAt) return { kind: "CUSTOMER_SIGNED_OUT" };
   const { checkout } = order;
   if (!editable(checkout.state)) return { kind: "UNAVAILABLE" };
   const quote = checkout.currentQuoteId ? await db().deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } }) : null;

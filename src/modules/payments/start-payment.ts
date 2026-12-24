@@ -18,7 +18,7 @@ import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
-import { claimAtCheckout } from "@/modules/customers/claims";
+import { claimAtCheckout, startAnewForNextPayer } from "@/modules/customers/claims";
 import type { CustomerContext } from "@/modules/customers/identity";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
@@ -158,7 +158,7 @@ export async function startPayment(
     }
 
     // 5. Order with a fresh immutable snapshot for this payment intent.
-    const order = await upsertOrderSnapshot(tx, {
+    const { order, nextPayer } = await upsertOrderSnapshot(tx, {
       session,
       checkout,
       quote,
@@ -228,6 +228,7 @@ export async function startPayment(
     await tx.deliveryQuote.update({ where: { id: quote.id }, data: { state: "USED", usedAt: at } });
     await tx.checkout.update({ where: { id: checkout.id }, data: { state: "PAYMENT_PENDING" } });
     await tx.order.update({ where: { id: order.id }, data: { paymentState: "PENDING", version: { increment: 1 } } });
+    if (nextPayer) await startAnewForNextPayer(tx, order.id, saveFor?.customer?.customerId ?? null, requestId);
 
     await audit(tx, {
       actor,
@@ -252,12 +253,16 @@ async function customerOrGuest(signedInCustomer: () => Promise<CustomerContext |
   }
 }
 
+/** Staff read this on the order page, and as the answer to a request made from an older page. */
+export const CUSTOMER_SIGNED_OUT =
+  "The customer signed out on the device where this order was placed, so payment can no longer be requested here. Create a new checkout instead.";
+
 /**
  * The shopper left their account in the browser that placed the order (orders/access.ts). Its checkout is the
  * next person's now, so staff may not put their details or their total on this order.
  */
 export const leftByShopper = () =>
-  new DomainError("ACTION_NOT_ALLOWED", "The customer has signed out where this order was placed, so it can no longer be paid from here. Create a new checkout before requesting payment.");
+  new DomainError("ACTION_NOT_ALLOWED", CUSTOMER_SIGNED_OUT);
 
 const quoteChanged = () => new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
 
@@ -431,6 +436,9 @@ async function upsertOrderSnapshot(
   const dataOrigin = basket.lines.length > 0 ? await basketDataOrigin(tx, basket.lines.map((l) => l.productId)) : "SYNTHETIC_DEMO";
 
   let order;
+  // Closed here when somebody left their account (endSavedOrderAccess): whoever pays now may follow the order.
+  // A support reissue is never undone: it needs a verified payment, refused below.
+  const reopened = input.payingHere && existing !== null && existing.guestAccessRevokedAt !== null;
   if (existing === null) {
     order = await tx.order.create({
       data: {
@@ -456,12 +464,9 @@ async function upsertOrderSnapshot(
     if (receipts > 0) throw new DomainError("ACTION_NOT_ALLOWED", "This order already has a payment. Contact support.");
     // A new revision replaces an earlier multi-origin revision's parts, also when it is a Phase 1 quote.
     const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
-    // Closed here when somebody left their account (endSavedOrderAccess): whoever pays now may follow the order.
-    // A support reissue is never undone: it needs a verified payment, refused above.
-    const reopened = input.payingHere && existing.guestAccessRevokedAt !== null ? { guestAccessRevokedAt: null } : {};
     order = await tx.order.update({
       where: { id: existing.id },
-      data: { ...snapshot, ...parts, ...reopened, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
+      data: { ...snapshot, ...parts, ...(reopened ? { guestAccessRevokedAt: null } : {}), isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
     });
   }
 
@@ -493,8 +498,9 @@ async function upsertOrderSnapshot(
   });
   // Phase 2 M4a (DR-200): an order placed while signed in is saved to that account, and a retry
   // by somebody else ends the first account's claim. Never a reason to refuse payment.
-  if (input.saveFor) await claimAtCheckout(tx, order.id, input.saveFor.customer, input.requestId);
-  return order;
+  const claimOf = input.saveFor ? await claimAtCheckout(tx, order.id, input.saveFor.customer, input.requestId) : "NOBODY";
+  // Somebody else than before pays: an earlier claim ended, or the order was closed here and is not the payer's own.
+  return { order, nextPayer: claimOf === "SOMEBODY_ELSE" || (reopened && claimOf !== "PAYER") };
 }
 
 async function basketDataOrigin(tx: Tx, productIds: string[]) {

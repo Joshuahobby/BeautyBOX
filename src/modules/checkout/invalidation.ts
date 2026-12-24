@@ -40,12 +40,13 @@ export const WITHOUT_PERSONAL_DETAILS = {
  * Leaving an account (orders/access.ts): this browser's open checkouts lose the personal details, however they
  * were filled in. The bag stays. One whose payment is being checked is not changed, but it is locked too: the
  * payment then either has its order already, which the caller closes next, or finds a new revision. If that
- * payment fails, applyVerifiedFailure takes the details out.
+ * payment fails, applyVerifiedFailure takes the details out. Found through every cart of the guest session, one
+ * that "Buy now" set aside too, because carts and checkouts have an index for that and guest_session_id has none.
  */
 export async function clearOpenCheckouts(tx: Tx, guestSessionId: string): Promise<void> {
   const locked = await tx.$queryRaw<{ id: string; state: string }[]>`
     SELECT id, state FROM commerce.checkouts
-     WHERE guest_session_id = ${guestSessionId}::uuid AND state IN ('EDITING', 'REVIEWED', 'PAYMENT_PENDING')
+     WHERE cart_id IN (SELECT id FROM commerce.carts WHERE guest_session_id = ${guestSessionId}::uuid) AND state IN ('EDITING', 'REVIEWED', 'PAYMENT_PENDING')
      ORDER BY id FOR UPDATE`;
   const ids = locked.filter((checkout) => checkout.state !== "PAYMENT_PENDING").map((checkout) => checkout.id);
   if (ids.length === 0) return;

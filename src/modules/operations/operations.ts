@@ -138,6 +138,18 @@ export async function getStaffOperation(operationId: string): Promise<OperationV
   return operationView(op);
 }
 
+const PAID_BY_SOMEBODY_ELSE = "Somebody else paid for this order afterwards.";
+
+/**
+ * The order goes on as another shopper's (claims.ts, startAnewForNextPayer): the request of the one before them
+ * ends, so staff do not cancel the new payer's order on it. Returns how many. The caller holds the order.
+ */
+export const closeCancellationRequestForNextPayer = (tx: Tx, orderId: string) =>
+  resolveOperations(tx, { orderId, type: "CANCELLATION_REQUEST" }, "FAILED", PAID_BY_SOMEBODY_ELSE);
+
+/** A request closed like that was never the new payer's, so their order page says nothing about it. */
+export const madeByEarlierPayer = (request: Pick<Operation, "outcome">) => request.outcome === PAID_BY_SOMEBODY_ELSE;
+
 export async function pendingCancellationRequest(orderId: string) {
   return db().operation.findFirst({ where: { orderId, type: "CANCELLATION_REQUEST", state: "PENDING" } });
 }
