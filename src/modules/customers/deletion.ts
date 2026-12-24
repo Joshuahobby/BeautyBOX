@@ -2,6 +2,7 @@ import "server-only";
 import { authAdminAdapter } from "@/adapters/registry";
 import type { Prisma } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
+import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access";
 import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
@@ -16,9 +17,9 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 // Deleting a shopper account (Phase 2 M4a, DR-201). In one transaction the address, name, Google link,
 // saved addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must
 // keep them, and so does the record that this account once held them, revoked: they belong to no account
-// now. The Supabase user behind a Google sign-in goes later, from housekeeping: until then a PENDING
-// reservation keeps staff and seller memberships away from it, and one that already has a membership is
-// kept.
+// now, and close in the browser that deletes the account as after a sign-out. The Supabase user behind a
+// Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller
+// memberships away from it, and one that already has a membership is kept.
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
@@ -65,7 +66,8 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
 
 /** POST /account/deletion. The code must have been made for this very account, not only in this browser. */
 export async function deleteAccount(
-  customer: CustomerContext, input: { codeId: string; code: string; confirm: "DELETE" }, browserToken: string, requestId: string | null = null,
+  customer: CustomerContext, input: { codeId: string; code: string; confirm: "DELETE" }, browserToken: string, browser: BrowserAccess,
+  requestId: string | null = null,
 ): Promise<void> {
   if (input.confirm !== "DELETE") {
     throw new DomainError("VALIDATION_ERROR", "Type DELETE to confirm.", { fieldErrors: [{ field: "confirm", message: "Type DELETE to confirm." }] });
@@ -78,6 +80,8 @@ export async function deleteAccount(
     await lockPersonaGrants(tx);
     // No code can be made for this account from here on, so the ones deleted below are all of them.
     await lockCustomerCodes(tx, customerId);
+    // Orders come before every row below. Undone with the rest when the deletion is refused or fails.
+    await endSavedOrderAccess(tx, customerId, browser);
     if ((await consumeCode(tx, proof)).customerId !== customerId) throw proofRejected();
     // Lock order: customer_codes, then customer_profile.
     await tx.customerCode.deleteMany({ where: { OR: [{ customerId }, { email: customer.email, customerId: null }] } });

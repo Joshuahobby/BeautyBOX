@@ -15,7 +15,10 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // come after the order (and its checkout, slices and cart, where a command locks those too):
 //
 //   persona grants (shared/personas.ts) -> the browser's codes -> the account's codes (both customers/codes.ts)
-//   -> checkout -> order -> customer_codes -> customer_profile -> customer_sessions -> order_claims
+//   -> checkout -> order -> customer_codes -> customer_profile -> order_claims -> customer_sessions
+//
+// An account deletion goes nearly all the way: persona grants, the account's codes, its orders that close in
+// this browser (ASC id), then the rows of its codes, profile, claims and sessions.
 //
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.

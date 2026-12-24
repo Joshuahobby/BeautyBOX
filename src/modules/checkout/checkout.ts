@@ -94,25 +94,9 @@ export async function getCheckoutView(
 ): Promise<CheckoutView> {
   const checkout = await db().checkout.findFirst({
     where: { id: checkoutId, guestSessionId: session.id },
-    include: {
-      order: {
-        select: { guestAccessRevokedAt: true, paidAt: true, _count: { select: { receipts: true } } },
-      },
-    },
   });
   if (!checkout) throw notFound();
-  const { order, ...own } = checkout;
-  // The recipient of an order this browser may no longer open (a sign-out or a support reissue) is not
-  // shown here either. Once its payment failed the checkout is open again, for whoever pays the bag next.
-  if (
-    order?.guestAccessRevokedAt &&
-    (order.paidAt !== null ||
-      order._count.receipts > 0 ||
-      own.state === "PAYMENT_PENDING" ||
-      own.state === "CONVERTED")
-  )
-    throw notFound();
-  return buildCheckoutView(own);
+  return buildCheckoutView(checkout);
 }
 
 export async function buildCheckoutView(
@@ -142,6 +126,18 @@ export async function buildCheckoutView(
 
   // While a payment is pending the frozen order snapshot is the truth, not the live cart.
   const frozen = checkout.state === "PAYMENT_PENDING" || checkout.state === "CONVERTED";
+
+  // The recipient of an order this browser may no longer open (leaving an account, or a support reissue) is
+  // not shown here either. Once its payment failed the checkout is open again, for whoever pays the bag next.
+  // The receipts are counted only for an order closed like that.
+  if (
+    order?.guestAccessRevokedAt &&
+    (frozen ||
+      order.state !== "AWAITING_PAYMENT" ||
+      (await client.paymentReceipt.count({ where: { orderId: order.id } })) > 0)
+  )
+    throw notFound();
+
   const productsRwf = frozen ? toRwf(order?.productsRwf ?? 0n) : basket.subtotalRwf;
   const deliveryRwf = frozen
     ? toRwf(order?.deliveryRwf ?? 0n)

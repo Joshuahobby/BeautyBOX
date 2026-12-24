@@ -104,12 +104,13 @@ async function deletionCode({ browser, email }: Pick<Shopper, "browser" | "email
 const remove = (browser: TestBrowser, body: object) => browser.call(deletionRoute.POST, "POST", "/account/deletion", { body });
 const deleteWithCode = async (who: Pick<Shopper, "browser" | "email">) => remove(who.browser, { ...(await deletionCode(who)), confirm: "DELETE" });
 
+const NO_ACCESS = { guestSession: null, orderSessionTokens: [] };
 /** The same through the module, without a browser. */
 async function deleteDirectly(customer: CustomerContext) {
   const browserToken = newOpaqueToken();
   const { codeId } = await issueCode({ purpose: "DELETE_ACCOUNT", email: customer.email, customerId: customer.customerId, sessionId: customer.sessionId, browserToken });
   const input = { codeId, code: await shopperCode(customer.email), confirm: "DELETE" as const };
-  return () => deleteAccount(customer, input, browserToken);
+  return () => deleteAccount(customer, input, browserToken, NO_ACCESS);
 }
 
 const linkSupabase = (customer: CustomerContext, supabaseUserId: string) =>
@@ -420,7 +421,7 @@ describe("deleting an account", () => {
     const who = await shopper();
     const { codeId, code } = await deletionCode(who);
     for (const confirm of [undefined, "delete", "DELETE ", ""]) expect((await remove(who.browser, { codeId, code, confirm })).status).toBe(422);
-    await expectDomainError(deleteAccount(who.customer, { codeId, code, confirm: "delete" as string as "DELETE" }, "x"), "VALIDATION_ERROR");
+    await expectDomainError(deleteAccount(who.customer, { codeId, code, confirm: "delete" as string as "DELETE" }, "x", NO_ACCESS), "VALIDATION_ERROR");
     const rejected = async (body: object) => {
       const answer = await remove(who.browser, { confirm: "DELETE", ...body });
       expect(answer.status).toBe(401);

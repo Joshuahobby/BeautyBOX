@@ -68,11 +68,12 @@ export async function orderAccess(orderId: string, viewer: OrderViewer, client: 
 }
 
 /**
- * Signing out on a shared phone: the orders saved in the account that are paid, or whose payment is still
- * being checked, no longer open in this browser by its guest session or its links, so the next person cannot
- * read them. The account keeps them, other browsers keep their access, and an unpaid checkout stays with the
- * cart; paying it again opens its order here again (start-payment.ts). For every way of leaving an account.
- * Call it before the customer or the sessions are locked or changed (shared/locks.ts). Returns how many orders.
+ * Leaving an account on a shared phone (signing out, signing in as somebody else, deleting it): the orders
+ * saved in it no longer open in this browser by its guest session or its links, so the next person cannot
+ * read them. Only an order that can still be paid here, with no payment being checked, stays open with its
+ * cart. One closed while its payment was checked opens here again when it is paid again (start-payment.ts).
+ * The account keeps its orders and other browsers keep their access. Call it before any code, customer or
+ * session row is locked or changed (shared/locks.ts). Returns how many orders.
  */
 export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: BrowserAccess): Promise<number> {
   const guestSessionId = browser.guestSession?.id ?? null;
@@ -81,7 +82,7 @@ export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: B
   const orders = await tx.$queryRaw<{ id: string }[]>`
     SELECT o.id FROM commerce.order_claims c JOIN commerce.orders o ON o.id = c.order_id
      WHERE c.customer_id = ${customerId}::uuid AND c.revoked_at IS NULL
-       AND (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id)
+       AND (o.state <> 'AWAITING_PAYMENT' OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id)
          OR EXISTS (SELECT 1 FROM commerce.payment_attempts p WHERE p.order_id = o.id AND p.state IN ('CREATED', 'PENDING')))
        AND ((o.guest_session_id = ${guestSessionId}::uuid AND o.guest_access_revoked_at IS NULL)
          OR o.id IN (SELECT s.order_id FROM commerce.order_sessions s WHERE s.session_hash = ANY(${sessionHashes}) AND s.revoked_at IS NULL))
