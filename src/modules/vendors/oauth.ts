@@ -101,7 +101,8 @@ export async function startVendorOAuth(
   return { cookie: issueVendorOAuthIntent(input.purpose) };
 }
 
-function vendorOAuthExchanger(): VendorOAuthExchanger | null {
+/** The server-side Google exchange. Shoppers use it too (DR-199), only to read the Google identity. */
+export function oauthExchanger(): VendorOAuthExchanger | null {
   const env = serverEnv();
   if (env.STAFF_AUTH_PROVIDER === "supabase") {
     return new SupabaseVendorOAuthExchanger(env.NEXT_PUBLIC_SUPABASE_URL!, env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!);
@@ -143,9 +144,14 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
     return refuse(OAUTH_REDIRECTS.notAllowed);
   }
   if (purpose === "signin") return refuse(OAUTH_REDIRECTS.noAccount);
+  if (!claims.oauthVerifiedAt) {
+    // Without it nobody can tell whether this sign-in is older than the deletion of its identity.
+    logEvent("warn", "vendor_oauth_time_missing", {});
+    return refuse(OAUTH_REDIRECTS.restart);
+  }
   try {
     const created = await registerGoogleVendorAccount(
-      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email) }, meta,
+      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email), provenAt: claims.oauthVerifiedAt }, meta,
     );
     // Applications closed since the intent: /sell says so.
     return created ? { redirectTo: OAUTH_REDIRECTS.apply, keepSession: true } : refuse(OAUTH_REDIRECTS.apply);
@@ -163,6 +169,12 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
 const providerErrors = new Set(["signup_disabled", "unexpected_failure", "server_error", "temporarily_unavailable",
   "provider_disabled", "bad_oauth_state", "bad_oauth_callback", "oauth_provider_not_supported", "invalid_request", "unauthorized_client"]);
 
+/** Null when the person cancelled at Google; otherwise a known code that is safe to log. */
+export function oauthProviderErrorCode(error: string): string | null {
+  if (["access_denied", "user_cancelled", "user_canceled"].includes(error)) return null;
+  return providerErrors.has(error) ? error : "OTHER_PROVIDER_ERROR";
+}
+
 export async function completeVendorOAuth(
   auth: AuthInput & { code: string | null; attempt: string | null; providerError: string | null },
   intentCookie: string | undefined,
@@ -172,13 +184,13 @@ export async function completeVendorOAuth(
   const intent = readVendorOAuthIntent(intentCookie);
   if (!intent || !auth.attempt || auth.attempt !== intent.nonce) return refuse(OAUTH_REDIRECTS.restart);
   if (!auth.code && auth.providerError !== null) {
-    if (["access_denied", "user_cancelled", "user_canceled"].includes(auth.providerError)) return refuse(OAUTH_REDIRECTS.cancelled);
-    const code = providerErrors.has(auth.providerError) ? auth.providerError : "OTHER_PROVIDER_ERROR";
+    const code = oauthProviderErrorCode(auth.providerError);
+    if (code === null) return refuse(OAUTH_REDIRECTS.cancelled);
     logEvent("warn", "vendor_oauth_provider_failed", { code, requestId: meta.requestId });
     return refuse(OAUTH_REDIRECTS.unavailable);
   }
   if (!auth.code || auth.code.length > 2048) return refuse(OAUTH_REDIRECTS.notAllowed);
-  const exchanger = vendorOAuthExchanger();
+  const exchanger = oauthExchanger();
   if (!exchanger) return refuse(OAUTH_REDIRECTS.unavailable);
   const session = await exchanger.exchange(auth.code, auth);
   if (!session) return refuse(OAUTH_REDIRECTS.notAllowed);

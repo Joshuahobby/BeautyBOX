@@ -167,7 +167,7 @@ describe("phase 2 M0 fulfillment composite compatibility & deliveredConfirmedAt"
     expect(staffView.deliveryState).toBe("DELIVERED");
     expect(staffView.riderReference).toBe("RIDER-2");
 
-    const customerView = await getCustomerOrderView(order1.id, { guestSession: customer1, orderSessionTokens: [] });
+    const customerView = await getCustomerOrderView(order1.id, { guestSession: customer1, orderSessionTokens: [], customer: null });
     expect(customerView.state).toBe("DELIVERED");
     expect(customerView.fulfillment?.state).toBe("DELIVERED");
     expect(customerView.fulfillment?.deliveredAt).not.toBeNull();

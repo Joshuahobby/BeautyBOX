@@ -14,9 +14,13 @@ type Policy = {
   sections: { heading: string; paragraphs: string[]; language?: "en" | "fr" }[];
 };
 
-/** The policy for a /help/<topic> segment; inherited names such as "constructor" are not topics. */
-export function policyFor(topic: string): Policy | null {
-  return Object.hasOwn(POLICIES, topic) ? POLICIES[topic as PolicyTopic] : null;
+/**
+ * The policy for a /help/<topic> segment; inherited names such as "constructor" are not topics. Pass
+ * `accounts: true` only while shopper accounts are on: the privacy policy then also explains them.
+ */
+export function policyFor(topic: string, { accounts = false }: { accounts?: boolean } = {}): Policy | null {
+  if (!Object.hasOwn(POLICIES, topic)) return null;
+  return accounts && topic === "privacy" ? PRIVACY_WITH_ACCOUNTS : POLICIES[topic as PolicyTopic];
 }
 
 export const POLICIES: Record<PolicyTopic, Policy> = {
@@ -211,4 +215,40 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       },
     ],
   },
+};
+
+// DRAFT for the founder (Phase 2 M4a, DR-199 to DR-202): review before shopper accounts are switched on.
+// The privacy policy above, with what an account adds. Nothing of this is shown while accounts are off.
+const ACCOUNT_SECTION: Policy["sections"][number] = {
+  heading: "Your account, if you create one",
+  paragraphs: [
+    "You can create an account with your e-mail address and a 6-digit code we send to it. There is no password. An account holds your e-mail address, your name, your favourite products, which orders you saved to it and up to 5 delivery addresses. A saved address holds the name you give it, the recipient's name and phone, the exact place on the map, the landmark and your instructions for the rider.",
+    "If you sign in with Google, Google gives us your e-mail address and your name. We put that name on a new account automatically; you can change or remove it on your account page. The account then also holds the reference that connects it to Google. We do not receive your Google password.",
+    "We use this information only to give you the account you asked for: to sign you in, show your orders, fill in a saved address at checkout and keep your favourites. We do not use it for marketing.",
+    "Cloudflare runs a security check in your browser when you sign in, to make sure that a person and not a program is asking. It sees technical details such as your network address and browser, not your code.",
+    "You stay signed in for 30 days on each device, or until you sign out. You can sign out of all devices at once from your account page. A sign-in code works once and for 10 minutes. To send it, we store the address you typed, and we keep that address until about a day after the code has expired, even if you never create an account.",
+    "Accounts use a few essential cookies: bb_account keeps you signed in for 30 days, bb_account_hint also lasts 30 days and tells the page that it can ask who is signed in, bb_code ties a code to the browser that asked for it for 10 minutes, and bb_known remembers for 180 days that you have signed in on this browser before, so that other people's wrong tries do not lock you out. If you choose Google, three more cookies protect that sign-in while it is under way. None of them is used for advertising or tracking.",
+    "When a sign-in ends, we keep the record of it for 30 more days and then delete it. We also keep a record of important account actions, such as creating the account, signing in and out, saving an order or an address, connecting Google and deleting the account, so that we can look into misuse. That record does not contain your e-mail address, your name or a delivery address. We have not set a date for deleting this record of account actions.",
+    "You can delete your account from your account page when your saved orders and any refunds are finished. We then delete your e-mail address from the account, your name, the Google connection, your saved addresses, your favourites and every sign-in. Your orders stay, with a record that each once belonged to an account that no longer exists, because tax law requires us to keep order records. An order keeps the delivery and contact details it was placed with for as long as the section on how long we keep information says.",
+  ],
+};
+
+/** Each change: the words of the policy above, and what they become. */
+const WITH_ACCOUNTS: [string, string][] = [
+  ["This checkout does not require a customer account.", "Accounts are optional: you can always buy as a guest, without one."],
+  ["Resend for order e-mails, Google for place search and routing when enabled,", "Resend for order e-mails and account codes, Google for place search and routing when enabled and for Google sign-in if you choose it, Cloudflare for the security check when you sign in,"],
+  ["and only with providers bound to protect it.", "and only with providers bound to protect it. Account information is kept in the same database."],
+  ["for as long as Rwandan tax and accounting law requires. Delivery details,", "for as long as Rwandan tax and accounting law requires. Account information is kept until you delete your account. Delivery details,"],
+  ["Last updated: 13 December 2026.", "Last updated: 24 December 2026."],
+];
+
+const PRIVACY_WITH_ACCOUNTS: Policy = {
+  ...POLICIES.privacy,
+  sections: POLICIES.privacy.sections.flatMap((section, index) => {
+    const changed = {
+      ...section,
+      paragraphs: section.language === "fr" ? section.paragraphs : section.paragraphs.map((text) => WITH_ACCOUNTS.reduce((now, [from, to]) => now.replace(from, to), text)),
+    };
+    return index === 0 ? [changed, ACCOUNT_SECTION] : [changed];
+  }),
 };

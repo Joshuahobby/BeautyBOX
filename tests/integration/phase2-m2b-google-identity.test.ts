@@ -8,6 +8,7 @@ import { TEST_OAUTH_CODE, TEST_VENDOR_COOKIE } from "@/adapters/auth/test";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { now } from "@/modules/shared/clock";
+import { identityEmailHash } from "@/modules/shared/personas";
 import { OAUTH_INTENT_COOKIE } from "@/modules/vendors/oauth";
 import { db } from "@/server/db";
 import { resetServerEnvForTests } from "@/server/env";
@@ -44,6 +45,9 @@ import * as vendorOrderReadyRoute from "@/app/api/v1/vendor/orders/[vendorOrderI
 import * as vendorOrderPickupCodeRoute from "@/app/api/v1/vendor/orders/[vendorOrderId]/pickup-code/route";
 import * as vendorOrderCancelRoute from "@/app/api/v1/vendor/orders/[vendorOrderId]/cancel/route";
 import * as vendorMoneyRoute from "@/app/api/v1/vendor/money/route";
+import * as vendorStatementsRoute from "@/app/api/v1/vendor/statements/route";
+import * as vendorStatementRoute from "@/app/api/v1/vendor/statements/[month]/route";
+import * as vendorStatementCsvRoute from "@/app/api/v1/vendor/statements/[month]/csv/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -143,12 +147,13 @@ async function intent(purpose: "signin" | "signup", token = "test-pass") {
   return { ...result, cookie: cookie?.split(";")[0]?.slice(OAUTH_INTENT_COOKIE.length + 1) ?? null, setCookie: cookie ?? "" };
 }
 
-type Callback = { session: string; email?: string; verified?: boolean; name?: string; intent?: string | null; code?: string | null; query?: string; attempt?: string };
+type Callback = { session: string; email?: string; verified?: boolean; name?: string; intent?: string | null; code?: string | null; query?: string; attempt?: string; at?: string };
 
 async function callback(opts: Callback) {
   const headers: Record<string, string> = { "x-test-vendor": opts.session };
   if (opts.email) headers["x-test-vendor-google-email"] = opts.email;
   if (opts.verified === false) headers["x-test-vendor-google-verified"] = "false";
+  if (opts.at) headers["x-test-vendor-auth-at"] = opts.at;
   if (opts.name) headers["x-test-vendor-google-name"] = opts.name;
   if (opts.intent) headers.cookie = `${OAUTH_INTENT_COOKIE}=${opts.intent}`;
   const code = opts.code === undefined ? TEST_OAUTH_CODE : opts.code;
@@ -232,6 +237,9 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["orders/[vendorOrderId]/pickup-code/route.ts", vendorOrderPickupCodeRoute.POST, "POST", "/vendor/orders/x/pickup-code", { params: { vendorOrderId: id() }, body: { code: "0000" } }],
   ["orders/[vendorOrderId]/cancel/route.ts", vendorOrderCancelRoute.POST, "POST", "/vendor/orders/x/cancel", { params: { vendorOrderId: id() }, body: { expectedOrderVersion: 1, reason: "Out of stock" } }],
   ["money/route.ts", vendorMoneyRoute.GET, "GET", "/vendor/money"],
+  ["statements/route.ts", vendorStatementsRoute.GET, "GET", "/vendor/statements"],
+  ["statements/[month]/route.ts", vendorStatementRoute.GET, "GET", "/vendor/statements/2026-01", { params: { month: "2026-01" } }],
+  ["statements/[month]/csv/route.ts", vendorStatementCsvRoute.GET, "GET", "/vendor/statements/2026-01/csv", { params: { month: "2026-01" } }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];
@@ -399,6 +407,24 @@ describe("Google sign-up and sign-in", () => {
     const done = await callback({ session: googleSession(randomUUID()), email: "nobody@example.test", intent: cookie });
     expect(done).toMatchObject({ redirect: "/vendor/sign-in?error=no-account", signedIn: false, clearsIntent: true });
     expect(await sellerCount()).toBe(sellers);
+  });
+
+  it("opens a shop only with a Google sign-in that is newer than the deletion of that identity", async () => {
+    const sellers = await sellerCount();
+    const email = `gone-${randomUUID().slice(0, 6)}@example.test`;
+    const deletedAt = now();
+    await db().identityDeletionReservation.create({ data: { emailHash: identityEmailHash(email), state: "DONE", updatedAt: deletedAt } });
+    const attempt = async (at: string) =>
+      callback({ session: googleSession(randomUUID()), email, at, intent: (await intent("signup")).cookie });
+    expect(await attempt(String(deletedAt.getTime() - 1000))).toMatchObject({ redirect: "/vendor/sign-in?error=not-allowed", signedIn: false });
+    // Without a time nobody can tell, so the seller starts again.
+    logged.length = 0;
+    expect(await attempt("no-time")).toMatchObject({ redirect: "/vendor/sign-in?error=restart", signedIn: false });
+    expect(logged.map((line) => line.event)).toContain("vendor_oauth_time_missing");
+    expect(JSON.stringify(logged)).not.toContain(email);
+    expect(await sellerCount()).toBe(sellers);
+    expect(await attempt(String(deletedAt.getTime() + 1000))).toMatchObject({ redirect: "/sell", signedIn: true });
+    expect(await sellerCount()).toBe(sellers + 1);
   });
 
   it("refuses an e-mail that Google has not verified", async () => {

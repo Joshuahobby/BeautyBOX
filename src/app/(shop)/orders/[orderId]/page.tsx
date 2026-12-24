@@ -12,6 +12,7 @@ import { ProgressPill } from "@/components/shop/ShopBits";
 import {
   HELD_AT_HUB,
   multiShopOrderCopy,
+  orderStatusPill,
   shopPartStatus,
   tripShopsLabel,
   tripStatus,
@@ -22,6 +23,11 @@ import {
   GUEST_COOKIE,
   resolveGuestSession,
 } from "@/modules/session/guest-session";
+import { OrderPageClaim } from "@/components/account/ClaimOrder";
+import { ReorderButton } from "@/components/account/Reorder";
+import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
+import { orderSavedTo } from "@/modules/customers/orders";
+import { currentSettings } from "@/modules/settings/settings";
 import { orderSessionTokensFrom } from "@/modules/orders/access";
 import {
   getCustomerOrderView,
@@ -92,35 +98,16 @@ function progress(order: CustomerOrderView): Step[] {
   }));
 }
 
-function statusBadgeFor(order: CustomerOrderView): {
-  label: string;
-  toneClass: string;
-} {
-  if (order.state === "DELIVERED") {
-    return { label: "Delivered", toneClass: styles.badgeDelivered! };
-  }
-  if (order.state === "DISPATCHED") {
-    return { label: "On the way", toneClass: styles.badgeOnWay! };
-  }
-  if (order.state === "PREPARING") {
-    return { label: "Packed", toneClass: styles.badgePacked! };
-  }
-  if (order.state === "PAID" && order.paymentState === "PAID") {
-    return { label: "Order confirmed", toneClass: styles.badgeDelivered! };
-  }
-  return {
-    label:
-      order.state === "ON_HOLD"
-        ? "On hold"
-        : order.state === "CANCELLED"
-          ? "Cancelled"
-          : "Pending",
-    toneClass: styles.badgePending!,
-  };
-}
+/** The words of the list on /orders, in this page's colours. */
+const BADGE = {
+  pending: styles.badgePending,
+  packed: styles.badgePacked,
+  onWay: styles.badgeOnWay,
+  delivered: styles.badgeDelivered,
+};
 
-// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session or an order-scoped
-// session can see an order; anything else gets the same generic message whether or not it exists.
+// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
+// session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
 export default async function OrderPage({
   params,
   searchParams,
@@ -132,12 +119,14 @@ export default async function OrderPage({
   const sp = await searchParams;
   const queryOrder = Array.isArray(sp.order) ? sp.order[0] : sp.order;
   const jar = await cookies();
+  const customer = await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value);
   let order: CustomerOrderView | null = null;
   if (z.uuid().safeParse(orderId).success) {
     try {
       order = await getCustomerOrderView(orderId, {
         guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
         orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
+        customer,
       });
     } catch (error) {
       if (!isDomainError(error)) throw error;
@@ -170,6 +159,9 @@ export default async function OrderPage({
     );
   }
 
+  // M4a (DR-200, DR-201): saving to an account and ordering again exist only while accounts are on.
+  const accountsOn = (await currentSettings().catch(() => null))?.shopperAccountsEnabled === true;
+  const savedTo = accountsOn ? await orderSavedTo(order.id, customer) : null;
   const confirmed = order.state === "PAID" && order.paymentState === "PAID";
   const onHold = order.state === "ON_HOLD";
   const stateMessage =
@@ -179,7 +171,7 @@ export default async function OrderPage({
           order.state as keyof typeof messages.order.states
         ];
   const steps = progress(order);
-  const badge = statusBadgeFor(order);
+  const badge = orderStatusPill(order as Parameters<typeof orderStatusPill>[0]);
   // M3b-2 (DR-190): an order from one place has one trip and one part, and shows neither list.
   const trips = order.fulfillments.length > 1 ? order.fulfillments : [];
   const shopParts = order.vendorSlices.length > 1 ? order.vendorSlices : [];
@@ -195,7 +187,7 @@ export default async function OrderPage({
     <div className="container page">
       <header className={styles.headerBanner}>
         <div className={styles.headerMain}>
-          <span className={styles.statusBadge + " " + badge.toneClass}>
+          <span className={styles.statusBadge + " " + BADGE[badge.tone]}>
             {badge.label}
           </span>
           <h1 className={styles.headerTitle}>
@@ -546,6 +538,10 @@ export default async function OrderPage({
           <p className="label-text muted">{messages.order.keepPrivate}</p>
 
           <div className="u-flex-wrap-3">
+            {accountsOn && order.paidAt !== null ? <ReorderButton orderId={order.id} /> : null}
+            {savedTo ? (
+              <OrderPageClaim order={{ id: order.id, reference: order.reference }} savedTo={savedTo} />
+            ) : null}
             {order.canRequestCancellation ? (
               <RequestCancellation orderId={order.id} version={order.version} />
             ) : null}

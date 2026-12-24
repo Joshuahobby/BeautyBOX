@@ -5,7 +5,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
-import { canViewOrder, viewerKey, type OrderViewer } from "@/modules/orders/access";
+import { canViewOrder, orderAccess, viewerKey, type OrderViewer } from "@/modules/orders/access";
 
 // Durable, pollable operations (contract Operation). Customer: cancellation requests.
 // Staff: payment/refund reconcile and private-link reissue. An operation records that
@@ -101,6 +101,8 @@ export async function requestCancellation(
     const ref = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { checkoutId: true } });
     await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+    // Again under the lock: the shopper may have left the account, or deleted it, while this waited.
+    if (!(await orderAccess(orderId, viewer, tx))) throw notFound();
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
     if (order.version !== input.expectedVersion) {
       throw new DomainError("VERSION_CONFLICT", "This order was updated. Review its current status before asking to cancel.");
@@ -137,6 +139,28 @@ export async function getStaffOperation(operationId: string): Promise<OperationV
   if (!op) throw notFound();
   return operationView(op);
 }
+
+/**
+ * Why a shopper's cancellation request ends without an answer to it. These sentences are stored with the request
+ * and compared below, so never reword one in place: requests closed before keep the old words. To change what
+ * is written from now on, add the new sentence and keep comparing with the old one too.
+ */
+export const LEFT_BY_SHOPPER = {
+  PAID_BY_SOMEBODY_ELSE: "Somebody else paid for this order afterwards.",
+  ACCOUNT_DELETED: "The shopper deleted their account before this order was paid.",
+} as const;
+export type LeftByShopper = keyof typeof LEFT_BY_SHOPPER;
+
+/**
+ * An unpaid order is no longer the shopper's who asked to cancel it (claims.ts, endRequestAndAlerts): their request
+ * ends, so staff do not cancel the next payer's order on it. Returns how many. The caller holds the order.
+ */
+export const closeCancellationRequest = (tx: Tx, orderId: string, why: LeftByShopper) =>
+  resolveOperations(tx, { orderId, type: "CANCELLATION_REQUEST" }, "FAILED", LEFT_BY_SHOPPER[why]);
+
+/** A request closed like that was never the next payer's, so their order page says nothing about it. */
+export const madeByEarlierPayer = (request: Pick<Operation, "outcome">) =>
+  Object.values<string | null>(LEFT_BY_SHOPPER).includes(request.outcome);
 
 export async function pendingCancellationRequest(orderId: string) {
   return db().operation.findFirst({ where: { orderId, type: "CANCELLATION_REQUEST", state: "PENDING" } });

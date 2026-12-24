@@ -92,6 +92,7 @@ export async function liveKnowledgeFacts(locale?: Locale): Promise<KnowledgeFact
     paymentMethods,
     dispatchHours,
     policiesPublished: settings?.policiesApproved === true || !production,
+    shopperAccounts: settings?.shopperAccountsEnabled === true,
     categories: categories.map((c) => ({ title: c.title, slug: c.slug })),
     staffEntries: staffEntries
       .filter((entry) => entry.locale === locale)

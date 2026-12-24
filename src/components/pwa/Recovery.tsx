@@ -47,7 +47,7 @@ export function Recovery() {
         setUnresolved(false);
         if (
           path !== statusPath &&
-          !/^\/(orders|order-access|help|app-settings)(\/|$)/.test(path)
+          !/^\/(orders|order-access|help|app-settings|login|account)(\/|$)/.test(path)
         )
           router.replace(statusPath);
       } catch {

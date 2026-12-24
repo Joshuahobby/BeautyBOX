@@ -165,9 +165,16 @@ describe("the hosted Google code exchange", () => {
       user_metadata: { email: "amina@example.test", email_verified: true, full_name: "Edited" },
       identities: [{ provider: "google", identity_data: { email: "amina@example.test" } }],
     }));
-    expect((await exchanger().exchange("code", input))?.google).toEqual({ email: "amina@example.test", emailVerified: false, name: null });
+    expect((await exchanger().exchange("code", input))?.google).toEqual({ subject: "", email: "amina@example.test", emailVerified: false, name: null });
     exchanged(user({ user_metadata: { email: "amina@example.test", email_verified: true }, identities: [{ provider: "email", identity_data: { email: "amina@example.test", email_verified: true } }] }));
     expect((await exchanger().exchange("code", input))?.google).toBeNull();
+  });
+
+  it("takes Google's account id only from the identity record, and only as text", async () => {
+    for (const [sub, subject] of [["1098", "1098"], [" 1098 ", "1098"], [undefined, ""], [1098, ""], [null, ""]] as const) {
+      exchanged(user({ user_metadata: { sub: "edited", provider_id: "edited" }, identities: [{ provider: "google", identity_data: { sub, email: "amina@example.test", email_verified: true } }] }));
+      expect((await exchanger().exchange("code", input))?.google?.subject, String(sub)).toBe(subject);
+    }
   });
 
   it("refuses a Google identity whose e-mail is not the account's", async () => {
@@ -244,18 +251,27 @@ describe("verified provider claims", () => {
   });
 });
 
+// Sellers and shoppers (DR-199) have a switch each, with the same rules.
+const SWITCHES = ["VENDOR_GOOGLE_SIGN_IN", "SHOPPER_GOOGLE_SIGN_IN"] as const;
+
 describe("Google sign-in switch and the security check", () => {
-  it("is off unless set to on", () => {
-    expect(serverEnv().VENDOR_GOOGLE_SIGN_IN).toBe("off");
-    stub({ VENDOR_GOOGLE_SIGN_IN: "on" });
-    expect(serverEnv().VENDOR_GOOGLE_SIGN_IN).toBe("on");
-    stub({ VENDOR_GOOGLE_SIGN_IN: "yes" });
-    expect(serverEnv).toThrow(/VENDOR_GOOGLE_SIGN_IN/);
+  it.each(SWITCHES)("keeps %s off unless set to on", (name) => {
+    expect(serverEnv()[name]).toBe("off");
+    stub({ [name]: "on" });
+    expect(serverEnv()[name]).toBe("on");
+    expect(serverEnv()[SWITCHES.find((other) => other !== name)!]).toBe("off");
+    stub({ [name]: "yes" });
+    expect(serverEnv).toThrow(new RegExp(name));
   });
 
-  it("needs a sign-in provider when on", () => {
-    stub({ VENDOR_GOOGLE_SIGN_IN: "on", STAFF_AUTH_PROVIDER: "disabled" });
-    expect(serverEnv).toThrow(/VENDOR_GOOGLE_SIGN_IN/);
+  it.each(SWITCHES)("keeps %s off, and the app running, when it is set to nothing", (name) => {
+    stub({ [name]: "" });
+    expect(serverEnv()[name]).toBe("off");
+  });
+
+  it.each(SWITCHES)("needs a sign-in provider when %s is on", (name) => {
+    stub({ [name]: "on", STAFF_AUTH_PROVIDER: "disabled" });
+    expect(serverEnv).toThrow(new RegExp(name));
   });
 
   it("uses the simulated check locally and in tests when nothing is set", () => {
@@ -278,14 +294,14 @@ describe("Google sign-in switch and the security check", () => {
     expect(serverEnv).toThrow(/TURNSTILE_PROVIDER/);
   });
 
-  it.each(["staging", "production"] as const)("needs Cloudflare Turnstile on a hosted %s shop once Google sign-in is on", (appEnv) => {
-    const google = { VENDOR_GOOGLE_SIGN_IN: "on", STAFF_AUTH_PROVIDER: "supabase", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" };
+  it.each(SWITCHES.flatMap((name) => (["staging", "production"] as const).map((appEnv) => [appEnv, name] as const)))("needs Cloudflare Turnstile on a hosted %s shop once %s is on", (appEnv, name) => {
+    const google = { [name]: "on", STAFF_AUTH_PROVIDER: "supabase", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" };
     hosted(appEnv, google);
     expect(serverEnv).toThrow(/TURNSTILE_PROVIDER/);
     hosted(appEnv, { ...google, TURNSTILE_PROVIDER: "disabled" });
     expect(serverEnv).toThrow(/TURNSTILE_PROVIDER/);
     hosted(appEnv, { ...google, TURNSTILE_PROVIDER: "cloudflare", TURNSTILE_SECRET_KEY: "test-only", NEXT_PUBLIC_TURNSTILE_SITE_KEY: "public" });
-    expect(serverEnv().VENDOR_GOOGLE_SIGN_IN).toBe("on");
+    expect(serverEnv()[name]).toBe("on");
   });
 
   it("allows Google sign-in with the simulated check in tests", () => {

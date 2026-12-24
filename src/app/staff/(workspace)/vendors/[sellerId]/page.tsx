@@ -2,12 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionDialog } from "@/components/staff/ActionDialog";
 import { formatKigaliDate, MARKETPLACE_OFF_NOTE, visibilityAction } from "@/components/staff/marketplace-labels";
-import { VendorCommercialDialog, VendorKycDocuments } from "@/components/staff/VendorDetailClient";
+import { VendorCommercialDialog, VendorKycDocuments, VendorStatementDownload } from "@/components/staff/VendorDetailClient";
 import { Notice } from "@/components/ui/Notice";
 import { ENTITY_TYPE_LABEL, missingLabel, PAYOUT_METHOD_LABEL, percentFromBasisPoints, SELLER_STATUS_LABEL, SELLER_STATUS_TONE } from "@/components/vendor/labels";
 import { approvalDocuments } from "@/lib/vendor-review";
 import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
+import { listStatementMonths } from "@/modules/ledger/statements";
 import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
@@ -35,6 +36,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const canApprove = can(role, "vendors.approve");
   const canConfigure = can(role, "vendors.configureCommercial");
   const canResetMfa = can(role, "staff.manage");
+  const statementMonths = can(role, "payouts.read") ? await listStatementMonths(detail.sellerId) : null;
   // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
   const { marketplaceEnabled } = await currentSettings();
   const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
@@ -175,6 +177,13 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <p>Your role cannot open identity documents.</p>
         </section>
       )}
+
+      {statementMonths ? (
+        <section className={styles.panel} aria-labelledby="vendor-statements">
+          <h2 id="vendor-statements">Monthly statements</h2>
+          <VendorStatementDownload sellerId={detail.sellerId} months={statementMonths} />
+        </section>
+      ) : null}
 
       <section className={styles.panel} aria-labelledby="vendor-actions">
         <h2 id="vendor-actions">Decisions</h2>

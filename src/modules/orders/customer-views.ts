@@ -4,6 +4,7 @@ import { notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { now } from "@/modules/shared/clock";
 import { PRIMARY_FULFILLMENT_SEQUENCE } from "@/modules/fulfillment/primary";
+import { madeByEarlierPayer } from "@/modules/operations/operations";
 import { canViewOrder, type OrderViewer } from "./access";
 import { rescheduleJob } from "@/modules/jobs/outbox";
 import { PAYMENT_CHECK_KEY } from "@/modules/payments/start-payment";
@@ -143,7 +144,8 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
     },
   });
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
-  const request = order.operations[0] ?? null;
+  const latest = order.operations[0];
+  const request = latest && !madeByEarlierPayer(latest) ? latest : null;
   const primary = order.fulfillments.find((f) => f.sequence === PRIMARY_FULFILLMENT_SEQUENCE) ?? null;
   // The slices of the order as it stands now (current revision, not superseded) and its live pickups.
   const [slices, stops] = await Promise.all([
@@ -213,7 +215,7 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       : null,
     cancellationRequest: request ? { operationId: request.id, state: request.state, outcome: request.outcome } : null,
     canRequestCancellation: beforeHandover && request?.state !== "PENDING",
-    canCreatePrivateLink: order.paidAt !== null && viewer.guestSession?.id === order.guestSessionId,
+    canCreatePrivateLink: order.paidAt !== null && viewer.guestSession?.id === order.guestSessionId && order.guestAccessRevokedAt === null,
     estimatedDeliveryWindow: order.estimatedDeliveryWindow,
     fulfillments: order.fulfillments.map((trip) => ({
       id: trip.id,

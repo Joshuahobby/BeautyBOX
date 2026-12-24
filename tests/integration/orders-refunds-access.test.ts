@@ -242,7 +242,7 @@ describe("I09 fulfilment commands", () => {
     await command(ops, first.order.id, { action: "CANCEL", reason: "Customer request before packing" });
     const resolved = await json(await getOperation(req("GET", `/api/v1/operations/${r1.body.id}`, { cookies }), params({ operationId: String(r1.body.id) })));
     expect(resolved.body.state).toBe("SUCCEEDED");
-    const view = await getCustomerOrderView(first.order.id, { guestSession: first.customer, orderSessionTokens: [] });
+    const view = await getCustomerOrderView(first.order.id, { guestSession: first.customer, orderSessionTokens: [], customer: null });
     expect(view.cancellationRequest?.state).toBe("SUCCEEDED");
     expect(view.canRequestCancellation).toBe(false);
 

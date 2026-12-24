@@ -1,16 +1,21 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { api } from "@/lib/api-client";
+import type { StatementMonth } from "@/modules/ledger/statements";
 import type { VendorMoney } from "@/modules/vendors/money";
 import { PAYOUT_METHOD_LABEL, VENDOR_EMPTY } from "./labels";
 import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy } from "./money-labels";
 import { kigaliDateTime, kigaliTime, orderProblem } from "./order-labels";
-import { PayoutAccountPill, PayoutStatePill } from "./OrderStatePill";
+import { PayoutAccountPill, PayoutStatePill, StatementOpenPill } from "./OrderStatePill";
+import { STATEMENT_COPY, statementMonthLabel } from "@/modules/ledger/statement-wording";
 import styles from "./Vendor.module.css";
+
+type StatementMonths = { month: StatementMonth; isOpen: boolean }[];
 
 function Balance({ title, amountRwf, help }: { title: string; amountRwf: number; help: string }) {
   const amount = balanceAmount(amountRwf);
@@ -24,16 +29,19 @@ function Balance({ title, amountRwf, help }: { title: string; amountRwf: number;
 }
 
 /**
- * The shop's own money: what BeautyBOX owes it, what is still held, its payout account, and its
- * latest balance activity and payouts. The server sends the first reading; Refresh reads
- * GET /vendor/money for the account this screen was opened for (409 ACCOUNT_CHANGED otherwise).
+ * The shop's own money: what BeautyBOX owes it, what is still held, its payout account, its latest
+ * balance activity and payouts, and its monthly statements. The server sends the first reading;
+ * Refresh reads GET /vendor/money and /vendor/statements for the account this screen was opened
+ * for (409 ACCOUNT_CHANGED otherwise). One of them failing does not hold back the other.
  * Nothing about a shopper is shown, and the payout account only as the server masked it.
  */
-export function VendorMoneyView({ sellerId, initial, at }: { sellerId: string; initial: VendorMoney; at: string }) {
+export function VendorMoneyView({ sellerId, initial, months, at }: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string }) {
   const [money, setMoney] = useState(initial);
+  const [statements, setStatements] = useState(months);
   const [loadedAt, setLoadedAt] = useState(at);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [listProblem, setListProblem] = useState<string | null>(null);
   const [stopped, setStopped] = useState(false);
   const sending = useRef(false);
 
@@ -42,17 +50,30 @@ export function VendorMoneyView({ sellerId, initial, at }: { sellerId: string; i
     sending.current = true;
     setBusy(true);
     setProblem(null);
-    try {
-      setMoney(await api<VendorMoney>(`/vendor/money?expectedSellerId=${encodeURIComponent(sellerId)}`));
-      setLoadedAt(new Date().toISOString());
-    } catch (error) {
-      const refused = orderProblem(error);
-      setProblem(refused.message);
-      setStopped(refused.stopped);
-    } finally {
-      sending.current = false;
-      setBusy(false);
+    setListProblem(null);
+    const query = `expectedSellerId=${encodeURIComponent(sellerId)}`;
+    const [fresh, list] = await Promise.allSettled([
+      api<VendorMoney>(`/vendor/money?${query}`),
+      api<{ items: StatementMonths }>(`/vendor/statements?${query}`),
+    ]);
+    const refused = fresh.status === "rejected" ? orderProblem(fresh.reason) : null;
+    const listRefused = list.status === "rejected" ? orderProblem(list.reason) : null;
+    // Signed out, or another account: whichever answer says so, nothing on this screen is refreshed any more.
+    const stop = [refused, listRefused].find((answer) => answer?.stopped);
+    if (stop) {
+      setProblem(stop.message);
+      setStopped(true);
+    } else {
+      if (fresh.status === "fulfilled") {
+        setMoney(fresh.value);
+        setLoadedAt(new Date().toISOString());
+      }
+      if (list.status === "fulfilled") setStatements(list.value.items);
+      setProblem(refused?.message ?? null);
+      setListProblem(listRefused?.message ?? null);
     }
+    sending.current = false;
+    setBusy(false);
   }
 
   const { balances, payoutDestination: account } = money;
@@ -153,6 +174,27 @@ export function VendorMoneyView({ sellerId, initial, at }: { sellerId: string; i
                   {payout.state === "FAILED" && payout.failureNote ? <span className="label-text">{copy.payoutFailure(payout.failureNote)}</span> : null}
                 </div>
                 <span className={styles.lineTotal}>{formatSignedRwf(payout.amountRwf)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className={styles.fieldset} aria-labelledby="money-statements-title">
+        <h2 id="money-statements-title" className="section-title">{STATEMENT_COPY.listTitle}</h2>
+        {listProblem ? (
+          <Notice tone="danger" title={copy.statementsProblem} role="alert">
+            <p>{listProblem}</p>
+          </Notice>
+        ) : null}
+        {statements.length === 0 ? (
+          <p>{STATEMENT_COPY.listEmpty}</p>
+        ) : (
+          <ul className={styles.lineList}>
+            {statements.map(({ month, isOpen }) => (
+              <li key={month} className={styles.lineItem}>
+                <Link href={`/vendor/statements/${month}`} className={styles.actionLink}>{statementMonthLabel(month)}</Link>
+                {isOpen ? <StatementOpenPill /> : null}
               </li>
             ))}
           </ul>

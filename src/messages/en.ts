@@ -455,7 +455,7 @@ export const en = {
     itemsCount: "{count} products",
     total: "Total",
     states: {
-      AWAITING_PAYMENT: "Awaiting payment confirmation",
+      AWAITING_PAYMENT: "Waiting for payment confirmation",
       PAID: "Your order is confirmed. We will prepare it for delivery.",
       PREPARING: "We are preparing your order.",
       ON_HOLD:

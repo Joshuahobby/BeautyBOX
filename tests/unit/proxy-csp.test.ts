@@ -69,6 +69,42 @@ describe("content security policy from the proxy", () => {
     expect(policy["connect-src"]).toBe(path.startsWith("/staff") ? "'self' https://abc.supabase.co" : "'self'");
   });
 
+  // Shopper accounts (Phase 2 M4a, DR-199): private pages, but never a Supabase session surface.
+  it.each(["/login", "/login/google/callback", "/account", "/account/addresses", "/orders", "/orders/3f0f8e0a-0000-4000-8000-000000000000"])(
+    "keeps %s private, out of search and away from the Supabase session", async (path) => {
+      set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" });
+      vi.stubEnv("STAFF_AUTH_PROVIDER", "supabase");
+      const response = await proxy(new NextRequest(`https://shop.example${path}`, { headers: { cookie: "session=seller" } }));
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      expect(response.cookies.get("session")).toBeUndefined();
+      expect(response.headers.get("x-middleware-request-cookie") ?? "").not.toContain("rotated");
+      expect((await csp(path))["connect-src"]).not.toContain("supabase");
+    });
+
+  it("allows Turnstile on /login only among the shopper pages", async () => {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co" });
+    const login = await csp("/login");
+    expect(Object.keys(login).filter((key) => login[key]!.includes("https://challenges.cloudflare.com")).sort())
+      .toEqual(["connect-src", "frame-src", "script-src"]);
+    expect(login["connect-src"]).toBe("'self' https://challenges.cloudflare.com");
+    for (const path of ["/account", "/orders", "/loginx", "/login-help"]) {
+      expect(Object.values(await csp(path)).join(" "), path).not.toContain("challenges.cloudflare.com");
+    }
+  });
+
+  it.each(["/shop", "/shops", "/shops/amina", "/products/test-serum", "/accounts", "/order-access", "/cart"])("leaves the headers of %s as they were", async (path) => {
+    set({ NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "public" });
+    vi.stubEnv("STAFF_AUTH_PROVIDER", "supabase");
+    const response = await proxy(new NextRequest(`https://shop.example${path}`, { headers: { cookie: "session=old" } }));
+    expect(response.headers.get("cache-control")).toBeNull();
+    expect(response.headers.get("x-robots-tag")).toBeNull();
+    expect(response.cookies.get("session")).toBeUndefined();
+    const policy = await csp(path);
+    expect(policy["connect-src"]).toBe("'self'");
+    expect(policy["frame-src"]).toBe("https://www.google.com");
+  });
+
   it("Supabase storage: photos everywhere and staff connections only on the staff side of the shop", async () => {
     set({ MEDIA_STORAGE: "supabase", NEXT_PUBLIC_SUPABASE_URL: "https://abc.supabase.co" });
     const shop = await csp("/");

@@ -27,9 +27,10 @@ export async function generateMetadata({
 // unapproved policy is not presented as published (checkout stays closed anyway).
 export default async function PolicyPage({ params }: { params: Params }) {
   const topic = (await params).topic;
-  const policy = policyFor(topic);
-  if (!policy) notFound();
+  if (!policyFor(topic)) notFound();
   const settings = await currentSettings().catch(() => null);
+  // What accounts add to the privacy policy is shown only while they are on (DR-199).
+  const policy = policyFor(topic, { accounts: settings?.shopperAccountsEnabled === true })!;
   const approved = settings?.policiesApproved === true;
   const production = serverEnv().APP_ENV === "production";
 

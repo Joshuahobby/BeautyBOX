@@ -49,7 +49,7 @@ export async function reissueOrderAccess(
       entityType: "order",
       entityId: orderId,
       action: "ORDER_ACCESS_REISSUED",
-      after: { revokedLinks: revoked.links, revokedSessions: revoked.sessions, guestSessionCutOff: revoked.guestSession, caseReference },
+      after: { revokedLinks: revoked.links, revokedSessions: revoked.sessions, guestSessionCutOff: revoked.guestSession, revokedClaims: revoked.claims, caseReference },
       reason,
       requestId,
     });

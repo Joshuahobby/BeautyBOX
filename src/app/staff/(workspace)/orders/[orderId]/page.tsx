@@ -16,6 +16,7 @@ import { formatRwf } from "@/modules/shared/money";
 import { can, type Capability } from "@/modules/staff/capabilities";
 import { bandForDistanceKm } from "@/modules/delivery/bands";
 import { staffPageAccess } from "@/server/staff-page";
+import { CUSTOMER_SIGNED_OUT } from "@/modules/payments/start-payment";
 import { staffPaymentReadiness } from "@/modules/payments/staff-request";
 import styles from "@/components/staff/Staff.module.css";
 
@@ -246,6 +247,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   const readiness = can(staff.role, "orders.payment") ? await staffPaymentReadiness(order.id) : null;
   const paymentReady = readiness?.kind === "READY" ? { expectedRevision: readiness.expectedRevision, quoteId: readiness.quoteId, acceptedTotalRwf: readiness.totalRwf } : null;
   const needsQuote = readiness?.kind === "NEEDS_QUOTE";
+  const customerSignedOut = readiness?.kind === "CUSTOMER_SIGNED_OUT";
   const canRefund = can(staff.role, "refunds.request");
   const canApprove = can(staff.role, "refunds.approve");
   const canReconcile = can(staff.role, "payments.reconcile");
@@ -296,7 +298,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
         </Notice>
       ) : null}
 
-      {commands.length > 0 || paymentReady || needsQuote || riderStepsMoved ? (
+      {commands.length > 0 || paymentReady || needsQuote || customerSignedOut || riderStepsMoved ? (
         <section className={styles.stack} aria-labelledby="actions-title">
           <h2 id="actions-title" className="section-title">
             Next steps
@@ -306,6 +308,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
               Rider steps for this order are under <a href="#marketplace-title">Marketplace shops &amp; rider trips</a>, one set for each trip.
             </p>
           ) : null}
+          {customerSignedOut ? <p className="label-text muted u-m-0">{CUSTOMER_SIGNED_OUT}</p> : null}
           <div className={styles.row}>
             {paymentReady ? <ActionDialog triggerLabel="Request payment" title="Request a mobile money payment" summary={[`Order ${order.reference} · ${formatRwf(paymentReady.acceptedTotalRwf)}`, "The customer must request and approve the prompt on their phone. Payment stays pending until verified."]} warning="Confirm the number and amount with the customer. Never ask for their PIN." endpoint={`/staff/orders/${order.id}/payment`} staticBody={{ ...paymentReady, expectedVersion: order.version }} fields={[{ name: "method", label: "Mobile money network", kind: "select", options: [{ value: "MTN_MOMO_RWA", label: "MTN MoMo" }, { value: "AIRTEL_RWA", label: "Airtel Money" }] }, { name: "payerPhone", label: "Mobile money number", defaultValue: order.recipient.phone }, { name: "customerConfirmed", label: "Customer requested this prompt", kind: "select", asBoolean: true, options: [{ value: "false", label: "No" }, { value: "true", label: "Yes" }] }]} confirmLabel="Request payment" successMessage="Payment requested. Wait for verification." /> : null}
             {needsQuote ? <ActionDialog triggerLabel="Get a new quote" title="Get a new delivery quote" summary={[`Order ${order.reference}`, "The last payment did not complete, or the quote expired or no longer matches the basket. This recalculates delivery for the saved pin and basket so you can request payment again."]} warning="This does not contact the customer or request any money. Review the new total with the customer before requesting payment." endpoint={`/staff/orders/${order.id}/quote`} staticBody={{ expectedVersion: order.version }} fields={[]} confirmLabel="Get new quote" successMessage="New quote ready. Review the total with the customer, then request payment." /> : null}

@@ -5,6 +5,7 @@ import { now } from "@/modules/shared/clock";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { kigaliToday, currentSettings } from "@/modules/settings/settings";
 import { commitReservation, lockReservationForAttempt, reallocateAndCommit, releaseReservation } from "@/modules/inventory/reservations";
+import { WITHOUT_PERSONAL_DETAILS } from "@/modules/checkout/invalidation";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { startVendorOrderSla } from "@/modules/orders/sla";
@@ -299,8 +300,13 @@ export async function applyVerifiedFailure(
       await syncFirstPartySlices(tx, order.id);
     }
     // Only a verified failure reopens the path to a new attempt, and only after a new review.
+    // Whoever started the payment may have left their account in that browser since: the checkout then opens
+    // without their details, for the next person. The order keeps them.
     if (checkout.state === "PAYMENT_PENDING") {
-      await tx.checkout.update({ where: { id: checkout.id }, data: { state: "EDITING", currentQuoteId: null } });
+      await tx.checkout.update({
+        where: { id: checkout.id },
+        data: order.guestAccessRevokedAt ? WITHOUT_PERSONAL_DETAILS : { state: "EDITING", currentQuoteId: null },
+      });
     }
     await audit(tx, {
       actor: PROVIDER_ACTOR,

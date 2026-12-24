@@ -241,6 +241,19 @@ describe("signup gating", () => {
     expect(await db().seller.count({ where: { type: "THIRD_PARTY" } })).toBe(1);
   });
 
+  it("does not refuse an applicant whose address only looks like a staff member's or a seller's to ILIKE", async () => {
+    const at = `x${randomUUID().slice(0, 8)}.example.test`;
+    await db().staffMember.create({ data: { authUserId: randomUUID(), email: `acb@${at}`, displayName: "Staff", role: "SUPPORT" } });
+    expect((await registerVendorAccount(signupInput({ email: `acd@${at}` }), meta)).sellerId).toBeTruthy();
+    expect((await registerVendorAccount(signupInput({ email: `a_b@${at}` }), { ...meta, remoteIp: "198.51.100.77" })).sellerId).toBeTruthy();
+    expect((await registerVendorAccount(signupInput({ email: `a_d@${at}` }), { ...meta, remoteIp: "198.51.100.78" })).sellerId).toBeTruthy();
+    // The address itself, in any case, is still refused before a provider account is made.
+    const create = vi.spyOn(authAdmin, "createVendorUser");
+    await expect(registerVendorAccount(signupInput({ email: `ACB@${at}` }), { ...meta, remoteIp: "198.51.100.79" }))
+      .rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("does not delete a staff member auth user when signup collides with staff on authUserId", async () => {
     const authUserId = randomUUID();
     await db().staffMember.create({ data: { authUserId, email: "other@example.test", displayName: "Staff", role: "SUPPORT" } });
@@ -249,7 +262,7 @@ describe("signup gating", () => {
       turnstile,
       authAdmin: {
         createVendorUser: async () => ({ authUserId }), revokeUserMfaAndSessions: async () => undefined,
-        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove,
+        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove, deleteShopperUser: async () => undefined,
       },
     });
     await expect(registerVendorAccount(signupInput(), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
@@ -267,7 +280,7 @@ describe("signup gating", () => {
       turnstile,
       authAdmin: {
         createVendorUser: async () => ({ authUserId: freshAuthId }), revokeUserMfaAndSessions: async () => undefined,
-        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove,
+        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove, deleteShopperUser: async () => undefined,
       },
     });
     // Bypass the pre-check via a race between check and transaction: mock the pre-check miss on first staffMember.findFirst.
@@ -286,7 +299,7 @@ describe("signup gating", () => {
       turnstile,
       authAdmin: {
         createVendorUser: async () => ({ authUserId: fresh2 }), revokeUserMfaAndSessions: async () => undefined,
-        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove,
+        sendSignupConfirmation: async () => undefined, deleteUnregisteredUser: remove, deleteShopperUser: async () => undefined,
       },
     });
     const spy2 = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);

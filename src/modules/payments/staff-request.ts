@@ -11,7 +11,7 @@ import { evaluateBasket } from "@/modules/cart/basket";
 import { kigaliToday, operatingContext } from "@/modules/settings/settings";
 import { requestQuote } from "@/modules/delivery/quote";
 import { audit } from "@/modules/audit/audit";
-import { startPayment, type PayRequest } from "./start-payment";
+import { leftByShopper, startPayment, type PayRequest } from "./start-payment";
 
 /** Staff ask the customer's mobile-money account to approve; this never records payment as paid. */
 export async function requestStaffPayment(staff: StaffIdentity, orderId: string, expectedVersion: number, body: PayRequest, key: string, requestId: string | null) {
@@ -19,7 +19,11 @@ export async function requestStaffPayment(staff: StaffIdentity, orderId: string,
   const order = await db().order.findUnique({ where: { id: orderId }, include: { guestSession: true } });
   if (!order) throw notFound();
   if (order.guestSession.expiresAt <= now()) throw new DomainError("ACTION_NOT_ALLOWED", "This checkout has expired. Create a new checkout before requesting payment.");
-  return startPayment({ id: order.guestSessionId, expiresAt: order.guestSession.expiresAt }, order.checkoutId, body, key, requestId, { actor: { type: "STAFF", id: staff.staffId }, orderId, expectedVersion });
+  return startPayment({ id: order.guestSessionId, expiresAt: order.guestSession.expiresAt }, order.checkoutId, body, key, requestId, {
+    actor: { type: "STAFF", id: staff.staffId }, orderId, expectedVersion,
+    // A sign-out after this read moves the checkout's revision on, which startPayment then refuses.
+    leftByShopper: order.guestAccessRevokedAt !== null,
+  });
 }
 
 /**
@@ -28,11 +32,14 @@ export async function requestStaffPayment(staff: StaffIdentity, orderId: string,
  * cart's current subtotal plus that quote, exactly what startPayment will charge.
  * NEEDS_QUOTE: the order is unpaid and its checkout is editable, but the quote is missing,
  * expired, for an older revision or for a basket that has since changed (for example after
- * a verified payment failure, which clears the quote). UNAVAILABLE: no prompt is possible.
+ * a verified payment failure, which clears the quote). CUSTOMER_SIGNED_OUT: the order is
+ * unpaid, but the shopper left their account in the browser that placed it, so its checkout is no longer
+ * theirs. UNAVAILABLE: no prompt is possible.
  */
 export type StaffPaymentReadiness =
   | { kind: "READY"; expectedRevision: number; quoteId: string; totalRwf: number }
   | { kind: "NEEDS_QUOTE" }
+  | { kind: "CUSTOMER_SIGNED_OUT" }
   | { kind: "UNAVAILABLE" };
 
 async function loadPayable(orderId: string) {
@@ -58,6 +65,7 @@ export async function staffPaymentReadiness(orderId: string): Promise<StaffPayme
   const order = await loadPayable(orderId);
   const at = now();
   if (!order || !payableNow(order, at)) return { kind: "UNAVAILABLE" };
+  if (order.guestAccessRevokedAt) return { kind: "CUSTOMER_SIGNED_OUT" };
   const { checkout } = order;
   if (!editable(checkout.state)) return { kind: "UNAVAILABLE" };
   const quote = checkout.currentQuoteId ? await db().deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } }) : null;
@@ -80,6 +88,7 @@ export async function requoteStaffOrder(staff: StaffIdentity, orderId: string, e
   const order = await loadPayable(orderId);
   if (!order) throw notFound();
   if (order.version !== expectedVersion) throw new DomainError("VERSION_CONFLICT", "This order changed. Reload before getting a new quote.");
+  if (order.guestAccessRevokedAt) throw leftByShopper();
   if (!payableNow(order, now()) || !editable(order.checkout.state)) throw new DomainError("ACTION_NOT_ALLOWED", "This order cannot be quoted for payment now.");
   const session = { id: order.guestSessionId, expiresAt: order.guestSession.expiresAt };
   const quoteKey = `staff-requote-${sha256Hex(`${staff.staffId}:${orderId}:${key}`)}`;

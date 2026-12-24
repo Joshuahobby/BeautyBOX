@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { MarketNav } from "@/lib/market-nav";
+import { AccountLink } from "@/components/account/AccountLink";
 import { navWithShops } from "@/components/shop/marketplace";
 import {
   CartButton,
@@ -15,17 +16,20 @@ import styles from "./Layout.module.css";
  * search / delivery / cart row, the phone delivery row and the category row. Both
  * "Deliver to" controls open the Kigali delivery-area picker (`DeliverTo`). While the
  * marketplace is open (M3b-2, DR-189) the category row and the phone menu also list "Shops";
- * with it off, which is the default, the header is exactly the Phase 1 header. */
+ * with it off, which is the default, the header is exactly the Phase 1 header. The account link
+ * (DR-199) is there only while shopper accounts are on. */
 export function SiteHeader({
   nav: baseNav,
   topLong,
   topShort,
   marketplaceEnabled = false,
+  accountsEnabled = false,
 }: {
   nav: MarketNav;
   topLong: string;
   topShort: string;
   marketplaceEnabled?: boolean;
+  accountsEnabled?: boolean;
 }) {
   const nav = navWithShops(baseNav, marketplaceEnabled);
   return (
@@ -81,6 +85,7 @@ export function SiteHeader({
           </form>
           <div className={styles.actions}>
             <DeliverTo variant="pill" />
+            {accountsEnabled ? <AccountLink /> : null}
             <CartButton />
           </div>
         </div>

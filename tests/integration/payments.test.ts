@@ -70,7 +70,7 @@ describe("happy path: product -> cart -> quote -> pending -> verified paid -> co
     expect(await lotTotals(shop.cleanser.id)).toEqual({ onHand: 10, reserved: 0, committed: 2 });
     expect(await db().paymentReceipt.count({ where: { orderId: order.id } })).toBe(1);
     expect(await db().allocation.count()).toBe(2 + 0); // cleanser (one lot by FEFO) + lip
-    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] });
+    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null });
     expect(view.state).toBe("PAID");
     expect(view.totalRwf).toBe(44100);
     expect(await ledgerMismatches()).toBe(0);

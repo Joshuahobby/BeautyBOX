@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef } from "react";
+import { PaymentNote } from "@/components/account/PaymentNote";
 import { Money } from "@/components/ui/Money";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { BundleNote } from "@/components/commerce/BundleNote";
@@ -163,7 +164,7 @@ export function CheckoutSummary({
       </div>
 
       <p className={styles.summaryPayNote}>
-        MTN MoMo or Airtel Money · No account needed
+        <PaymentNote />
       </p>
     </aside>
   );

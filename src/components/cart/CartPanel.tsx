@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
+import { PaymentNote } from "@/components/account/PaymentNote";
 import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
@@ -377,7 +378,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                 </button>
               )}
               <p className={styles.payNote}>
-                MTN MoMo or Airtel Money · No account needed
+                <PaymentNote />
               </p>
             </div>
           </>

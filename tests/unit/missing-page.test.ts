@@ -10,13 +10,19 @@ vi.mock("@/modules/shops/shops", () => ({
   isPublicShopSlug: (slug: string) => isPublicShopSlug(slug),
 }));
 
-const { isDocumentRequest, isMissingShopItem } = await import(
+const currentSettings = vi.fn<() => Promise<{ shopperAccountsEnabled: boolean }>>();
+vi.mock("@/modules/settings/settings", () => ({
+  currentSettings: () => currentSettings(),
+}));
+
+const { isDocumentRequest, isMissingShopItem, accountPageWhileOff } = await import(
   "@/server/missing-page"
 );
 
 beforeEach(() => {
   isPublicProductSlug.mockReset();
   isPublicShopSlug.mockReset();
+  currentSettings.mockReset();
 });
 
 describe("isDocumentRequest", () => {
@@ -76,5 +82,27 @@ describe("isMissingShopItem", () => {
       expect(await isMissingShopItem(path)).toBe(false);
     expect(isPublicProductSlug).not.toHaveBeenCalled();
     expect(isPublicShopSlug).not.toHaveBeenCalled();
+  });
+});
+
+describe("accountPageWhileOff (DR-199)", () => {
+  it("answers 404 for the account pages and sends /orders to the order lookup while accounts are off", async () => {
+    currentSettings.mockResolvedValue({ shopperAccountsEnabled: false });
+    expect(await accountPageWhileOff("/login")).toBe("missing");
+    expect(await accountPageWhileOff("/account/")).toBe("missing");
+    expect(await accountPageWhileOff("/orders")).toBe("order-access");
+  });
+
+  it("leaves the pages alone while accounts are on, or when the setting cannot be read", async () => {
+    currentSettings.mockResolvedValueOnce({ shopperAccountsEnabled: true });
+    expect(await accountPageWhileOff("/login")).toBeNull();
+    currentSettings.mockRejectedValueOnce(new Error("database down"));
+    expect(await accountPageWhileOff("/account")).toBeNull();
+  });
+
+  it("never reads the setting for another address, an order's own page included", async () => {
+    for (const path of ["/", "/cart", "/checkout", "/orders/123", "/login/google/callback", "/accounts"])
+      expect(await accountPageWhileOff(path), path).toBeNull();
+    expect(currentSettings).not.toHaveBeenCalled();
   });
 });

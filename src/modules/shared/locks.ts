@@ -11,6 +11,29 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 //   -> refund_cases -> refund_obligations -> refunds (ASC id) -> operations -> sellers (ASC id)
 //   -> vendor_payouts (ASC id)
 //
+// Shopper accounts (M4a) add three advisory locks, taken before any row, and then their own rows. These
+// come after the order (and its checkout, slices and cart, where a command locks those too):
+//
+//   persona grants (shared/personas.ts) -> the browser's codes -> the account's codes (both customers/codes.ts)
+//   -> checkout -> order -> customer_codes -> customer_profile -> order_claims -> customer_sessions
+//
+// The alert enrolments of an order (push_enrollments) are ended just before its operations, so after every lock
+// of both lists except the last two: ... -> push_enrollments -> operations -> sellers -> vendor_payouts.
+// Whoever ends them for the order holds the order, as enrolling does. A device that withdraws, a delivery
+// that is over and the expiry sweep change enrolments without it, and lock nothing of the order after that.
+// The enrolments of several orders have no fixed order against the sweep and `unsubscribe` (push.ts): a deadlock
+// there is tried again, or the sweep runs again on the next tick. A payment that ends enrolments is tried again
+// too, before any money is requested.
+//
+// An account deletion goes nearly all the way: persona grants, the account's codes, this browser's open
+// checkouts (ASC id), the account's orders that close in it together with its other unpaid ones (ASC id, one
+// statement), then the rows of its codes, profile, claims and sessions, and last the enrolments and
+// cancellation requests of its unpaid orders, unless a payment has no certain outcome yet. Signing out does
+// the same from the checkouts to the sessions, for the orders that close here only. A payment that somebody
+// else than before makes ends the earlier claim after the order, and the enrolments and the request after the
+// lots (payments/start-payment.ts). A browser whose session ended elsewhere takes the checkouts and the orders
+// only (closeEndedSession, customers/identity.ts), and so does one in which somebody else signed in.
+//
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.
 

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { publicMediaBase } from "@/modules/catalog/media";
 import { VENDOR_WORKER_PATH } from "@/pwa/vendor-policy";
-import { isDocumentRequest, isMissingShopItem } from "@/server/missing-page";
+import { accountPageWhileOff, isDocumentRequest, isMissingShopItem } from "@/server/missing-page";
 import {
   accessCookieValue,
   gateDecision,
@@ -12,7 +12,7 @@ import {
 } from "@/server/site-gate";
 
 // Per-request Content-Security-Policy with a nonce for framework scripts and styles, plus
-// Supabase session refresh on auth surfaces. Only vendor pages may load Turnstile.
+// Supabase session refresh on auth surfaces. Only vendor pages and /login may load Turnstile.
 //
 // Styles (DR-039): production allows only same-origin stylesheets and <style> elements
 // carrying this response's nonce. There is no 'unsafe-inline', so style="" attributes in
@@ -106,7 +106,11 @@ export async function proxy(request: NextRequest) {
   const vendorWorker = request.nextUrl.pathname === VENDOR_WORKER_PATH;
   const turnstileSurface = !vendorWorker && /^\/(sell|vendor)(?:\/|$)/.test(request.nextUrl.pathname);
   const authSurface = request.nextUrl.pathname.startsWith("/staff") || turnstileSurface;
-  const turnstile = turnstileSurface ? " https://challenges.cloudflare.com" : "";
+  // Shopper account pages (DR-199) are private too, but their session is the app's own: they never
+  // refresh, read or connect to a Supabase session, which may be a seller's in the same browser.
+  const shopperSurface = /^\/(login|account|orders)(?:\/|$)/.test(request.nextUrl.pathname);
+  const shopperLogin = /^\/login(?:\/|$)/.test(request.nextUrl.pathname);
+  const turnstile = turnstileSurface || shopperLogin ? " https://challenges.cloudflare.com" : "";
   const supabase = supabaseOrigin();
   const media = mediaOrigin(request.nextUrl.origin);
   // Only the worker fetches readable cross-origin copies of approved photos.
@@ -154,12 +158,19 @@ export async function proxy(request: NextRequest) {
     rewritten.headers.set("Content-Security-Policy", csp);
     return rewritten;
   }
-  // A page load of a missing product or help topic: answer 404 before any loading screen
-  // streams. Router fetches and prefetches skip the lookup and still reach the page's own
-  // not-found boundary.
+  // A page load of a missing product or help topic, or of an account page while shopper accounts
+  // are off (DR-199): answer before any loading screen streams. Router fetches and prefetches skip
+  // the lookup and still reach the page's own not-found boundary.
+  const document = isDocumentRequest(request.headers, request.method);
+  const accountOff = document ? await accountPageWhileOff(request.nextUrl.pathname) : null;
+  if (accountOff === "order-access")
+    return NextResponse.redirect(new URL("/order-access", request.url), {
+      status: 307,
+      headers: PRIVATE_HEADERS,
+    });
   if (
-    isDocumentRequest(request.headers, request.method) &&
-    (await isMissingShopItem(request.nextUrl.pathname))
+    accountOff === "missing" ||
+    (document && (await isMissingShopItem(request.nextUrl.pathname)))
   ) {
     const missing = NextResponse.rewrite(new URL("/404", request.url), {
       request: { headers: requestHeaders },
@@ -196,7 +207,7 @@ export async function proxy(request: NextRequest) {
     );
     await client.auth.getClaims().catch(() => null);
   }
-  if (authSurface) {
+  if (authSurface || shopperSurface) {
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }

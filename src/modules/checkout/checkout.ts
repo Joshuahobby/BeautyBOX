@@ -126,6 +126,20 @@ export async function buildCheckoutView(
 
   // While a payment is pending the frozen order snapshot is the truth, not the live cart.
   const frozen = checkout.state === "PAYMENT_PENDING" || checkout.state === "CONVERTED";
+
+  // The recipient of an order this browser may no longer open (leaving an account, or a support reissue) is
+  // not shown here either. Once its payment failed the checkout is open again, for whoever pays the bag next:
+  // without the details (applyVerifiedFailure) and, below, without a word about that order.
+  // The receipts are counted only for an order closed like that.
+  const closedHere = order?.guestAccessRevokedAt != null;
+  if (
+    closedHere &&
+    (frozen ||
+      order.state !== "AWAITING_PAYMENT" ||
+      (await client.paymentReceipt.count({ where: { orderId: order.id } })) > 0)
+  )
+    throw notFound();
+
   const productsRwf = frozen ? toRwf(order?.productsRwf ?? 0n) : basket.subtotalRwf;
   const deliveryRwf = frozen
     ? toRwf(order?.deliveryRwf ?? 0n)
@@ -210,10 +224,10 @@ export async function buildCheckoutView(
             ),
           }
         : null,
-    orderId: order?.id ?? null,
-    orderReference: order?.reference ?? null,
+    orderId: closedHere ? null : (order?.id ?? null),
+    orderReference: closedHere ? null : (order?.reference ?? null),
     activeAttemptId: unresolved?.id ?? null,
-    lastAttempt: lastAttempt
+    lastAttempt: lastAttempt && !closedHere
       ? { id: lastAttempt.id, state: lastAttempt.state }
       : null,
     hasThirdPartyItems,

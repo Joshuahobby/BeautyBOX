@@ -657,6 +657,98 @@ Then repeat the read-only plan: it must report `27 applied; 0 pending`.
 - **Do not narrow the counter check or drop the table by hand.** Rows with the new events would break a narrower check.
 - **The rollback floor does not change:** it is still the M2a build (DR-180).
 
+### Phase 2 Milestone 4a: shopper accounts and seller statements (24 December 2026)
+
+M4a adds one migration (DR-199 to DR-202, contract CC-57): `20261225000000_phase2_m4a_accounts`. **It has not been applied to any hosted database yet.** The M4a build reads the new settings column on every settings read, so apply the migration **before** merging M4a to `main`. `shopperAccountsEnabled` starts `false`: applying the migration and deploying the build opens no sign-in, account page or account API. **Seller statements have no switch** and go live with the build.
+
+What the migration changes:
+
+- **One new settings column.** `settings_versions.shopper_accounts_enabled` (`boolean NOT NULL DEFAULT false`).
+- **Seven new tables:** `customer_profiles`, `customer_sessions`, `customer_codes`, `order_claims`, `customer_addresses`, `customer_favorites` and `identity_deletion_reservations`, with their checks and indexes. Their foreign keys point at `orders`, `products` and `customer_profiles`.
+- **Runtime grants (DR-009).** `beautybox_runtime` gets `SELECT, INSERT, UPDATE` on all seven, and `DELETE` only on sessions, codes, addresses and favourites. No `TRUNCATE`.
+- It drops and renames nothing, adds no value to an existing enum (so no job type) and backfills no rows.
+
+**Before the hosted apply.** Do these in order. Stop at the first one that fails, and report it; do not edit rows by hand.
+
+1. **DR-037 compatibility of the live build. Passed on 24 December 2026 for `5371e00`** (the M3c code of `ade5391` with its documents): 76 of 76 browser tests and 306 of 306 integration tests on the migrated schema ([evidence](TEST-EVIDENCE.md#dr-037-live-5371e00-on-m4a-compatibility-check--24-december-2026)). One plain index on the new, empty `order_claims` table (`order_claims_order_id_revoked_at_idx`) was added to the file after that check; no build before M4a uses the table. Read `X-Beautybox-Revision` on both hosts first. If the live build has any other code change, repeat the check for that revision.
+2. **The database is in the state the migration expects.** Run this read-only query.
+
+   ```sql
+   BEGIN READ ONLY;
+   -- the new setting column is not there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+      AND column_name = 'shopper_accounts_enabled';
+   -- none of the new tables is there yet: must be 0
+   SELECT count(*) FROM pg_tables WHERE schemaname = 'commerce' AND tablename IN (
+     'customer_profiles', 'customer_sessions', 'customer_codes', 'order_claims',
+     'customer_addresses', 'customer_favorites', 'identity_deletion_reservations');
+   -- the runtime group role the grants name exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** from the branch checkout, updated from `main`. It must report `27 applied; 1 pending: 20261225000000_phase2_m4a_accounts` and list nothing else as pending. Stop on anything else, for example PR #3's `20261101000000`.
+4. **A quiet window.** The migration takes its locks up front with `NOWAIT`: `ACCESS EXCLUSIVE` on `settings_versions`, `SHARE ROW EXCLUSIVE` on `orders` and `products`. If one is in use at that instant it stops with `55P03`, rolls back completely and changes nothing. **If that happens, nothing is broken: run it again in a quieter moment.** Locally it took 76 to 139 milliseconds. It was not rehearsed under live traffic.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+**After the apply, before merging,** run these read-only checks on the same database:
+
+```sql
+BEGIN READ ONLY;
+-- the new setting column: must be boolean, NO, false
+SELECT data_type, is_nullable, column_default FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+   AND column_name = 'shopper_accounts_enabled';
+-- no settings version has accounts on: must be 0
+SELECT count(*) FROM commerce.settings_versions WHERE shopper_accounts_enabled;
+-- the seven tables, with the owner of the rest of the schema: must be 7
+SELECT count(*) FROM pg_tables t JOIN pg_tables s
+    ON s.schemaname = 'commerce' AND s.tablename = 'settings_versions' AND s.tableowner = t.tableowner
+ WHERE t.schemaname = 'commerce' AND t.tablename IN (
+   'customer_profiles', 'customer_sessions', 'customer_codes', 'order_claims',
+   'customer_addresses', 'customer_favorites', 'identity_deletion_reservations');
+-- one active claim per order, one account per address: must be 2
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname IN ('order_claims_one_active_per_order_key', 'customer_profiles_active_email_key')
+   AND indexdef LIKE 'CREATE UNIQUE INDEX%WHERE%';
+-- what the runtime role may do. Must be true, true, true, false for every table; the last column (DELETE)
+-- must be true only for customer_sessions, customer_codes, customer_addresses and customer_favorites
+SELECT t.name, has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'SELECT') AS s,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'INSERT') AS i,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'UPDATE') AS u,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'TRUNCATE') AS t,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'DELETE') AS d
+  FROM (VALUES ('customer_profiles'), ('customer_sessions'), ('customer_codes'), ('order_claims'),
+               ('customer_addresses'), ('customer_favorites'), ('identity_deletion_reservations')) AS t(name);
+ROLLBACK;
+```
+
+Then repeat the read-only plan: it must report `28 applied; 0 pending`.
+
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Check in Staff → Settings that shopper accounts are off, that `GET /api/v1/account/session` answers `404`, and that `GET /api/v1/vendor/statements` answers `401` without a seller session.
+
+**Turning shopper accounts on is a separate founder step, and not part of this runbook.** It changes only through Staff → Settings. The conditions are in [RELEASE-CHECKLIST](RELEASE-CHECKLIST.md), under "M4a prerequisites".
+
+**What to watch once accounts are on.** `replaced_account_not_closed`: somebody signed in over another account, and that account's saved orders could not be closed in the browser within about a second. `ended_session_not_closed`: the same, for a sign-in that had ended on another device; one is harmless, because the next page load tries again, but repeated ones mean that it keeps failing. `identity_deletion_failed` at error level: a deleted account's Supabase user could not be removed after 10 tries.
+
+**Rollback.** Leave the schema in place.
+
+- **Everything is additive.** The M3c build ignores the new column and tables. The rollback floor does not change: it is still the M2a build (DR-180).
+- **An older build turns accounts off at its next settings save,** because it writes a new settings version without the column. An administrator turns them on again after rolling forward.
+- **Claims need a look before accounts go on again.** While accounts are off, or an older build is live, a support reissue on that older build, or a payment retried by somebody else, does not end an existing claim. Before switching accounts back on, find the orders whose access was reissued, or that were paid again, since the switch-off, and end their claims, with the founder's approval.
+- **Access closed by leaving an account stays closed** in that browser while the M4a build is live, also with accounts off, until the same bag is paid again there. For a paid order, support reissues the link. For an unpaid one, staff create a new checkout.
+- **Once accounts have been on, prefer switching them off over going back to the M3c build.** The M3c build ignores closed access at checkout:
+  - It shows the recipient's name, phone and e-mail again at checkout to whoever uses that browser next, when a payment was still being checked as the shopper signed out.
+  - A bag paid again there does not open its order: the payer needs a link reissued by support.
+  - Old codes and sessions, and the logins of deleted accounts, are not cleaned up until M4a is live again.
+- **If the M3c build must go live after accounts have been on,** first list the checkouts that this affects, read-only: an order with `guest_access_revoked_at` set, in state `AWAITING_PAYMENT`, whose checkout is `PAYMENT_PENDING`. Clearing their recipient details by SQL changes live data, so it needs the founder's approval. While accounts have never been on, no such checkout can exist and the rollback is safe as it is.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

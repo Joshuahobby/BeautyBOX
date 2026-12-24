@@ -157,7 +157,7 @@ describe("RF-11 a refund the provider confirms for a different amount", () => {
     expect((await db().refund.findUniqueOrThrow({ where: { id: next.id } })).state).toBe("SUCCEEDED");
     expect(await db().notification.count({ where: { event: "REFUND_CONFIRMED", intentKey: odd.id } })).toBe(0);
     expect(await db().notification.count({ where: { event: "REFUND_CONFIRMED", intentKey: next.id } })).toBe(1);
-    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] });
+    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null });
     expect(view.refunds.find((r) => r.id === odd.id)?.state).toBe("UNDER_REVIEW");
     expect((await opsSummary()).alerts).toContain("REFUND_AMOUNT_MISMATCH");
   });
@@ -223,7 +223,7 @@ describe("RF-15 a failed delivery with the goods back at BeautyBOX", () => {
     await command(ops, order.id, { action: "HAND_OVER", reason: "Collected", riderReference: "R1", occurredAt: new Date().toISOString() });
     const shipped = await lotTotals(shop.cleanser.id);
     await command(ops, order.id, { action: "RECORD_FAILED_ATTEMPT", reason: "Nobody home", occurredAt: new Date().toISOString(), custody: "BEAUTYBOX" });
-    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] });
+    const view = await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null });
     expect(view.fulfillment?.state).toBe("FAILED_ATTEMPT");
     await expectDomainError(command(ops, order.id, { action: "CONFIRM_DELIVERY", reason: "x", occurredAt: new Date().toISOString(), confirmationReference: "" }), "ACTION_NOT_ALLOWED");
     await command(ops, order.id, { action: "ASSIGN_RIDER", reason: "Second attempt", riderReference: "R2" });
@@ -261,7 +261,7 @@ describe("RF-17 the customer only sees refunds that are actually happening", () 
     setAdaptersForTests({ payments: provider });
     const finance = await staff("FINANCE");
     const { order, receipt, customer } = await paidOrder();
-    const viewer = { guestSession: customer, orderSessionTokens: [] };
+    const viewer = { guestSession: customer, orderSessionTokens: [], customer: null };
     const requested = await requestRefund(finance, { orderId: order.id, receiptId: receipt.id, amountRwf: 2000, reason: "Goodwill" }, k(), null);
     expect((await getCustomerOrderView(order.id, viewer)).refunds).toEqual([]);
     const approved = await decideRefund(finance, requested.id, { expectedVersion: requested.version, decision: "APPROVE", reason: "ok" }, k(), null);
@@ -281,7 +281,7 @@ describe("RF-17 the customer only sees refunds that are actually happening", () 
     setAdaptersForTests({ payments: provider });
     const finance = await staff("FINANCE");
     const { order, receipt, customer } = await paidOrder();
-    const viewer = { guestSession: customer, orderSessionTokens: [] };
+    const viewer = { guestSession: customer, orderSessionTokens: [], customer: null };
     const failing = await approvedRefund(finance, order.id, receipt.id, 2000);
     provider.refundStatus.set(failing.providerRefundId!, () => ({ kind: "FAILED", providerStatus: "FAILED", failureCode: "RECIPIENT_NOT_ALLOWED_TO_RECEIVE", evidence: { ref: "x", observedAt: new Date().toISOString() } }));
     await settleAndDrain(10); // submitted
@@ -384,17 +384,17 @@ describe("RF-25 one browser can hold private access to several orders", () => {
   it("keeps access to the first order after opening the second order's link", async () => {
     const first = await paidOrder();
     const second = await paidOrder();
-    const linkA = await issueLinkForOwner({ guestSession: first.customer, orderSessionTokens: [] }, first.order.id);
-    const linkB = await issueLinkForOwner({ guestSession: second.customer, orderSessionTokens: [] }, second.order.id);
+    const linkA = await issueLinkForOwner({ guestSession: first.customer, orderSessionTokens: [], customer: null }, first.order.id);
+    const linkB = await issueLinkForOwner({ guestSession: second.customer, orderSessionTokens: [], customer: null }, second.order.id);
     const token = (url: string) => /#token=([A-Za-z0-9_-]+)/.exec(url)![1]!;
     const browser: string[] = [];
-    const a = await exchangePrivateLink(token(linkA.url), { guestSession: null, orderSessionTokens: browser });
+    const a = await exchangePrivateLink(token(linkA.url), { guestSession: null, orderSessionTokens: browser, customer: null });
     if (a.kind === "OK" && a.session) browser.push(a.session.token);
-    const b = await exchangePrivateLink(token(linkB.url), { guestSession: null, orderSessionTokens: browser });
+    const b = await exchangePrivateLink(token(linkB.url), { guestSession: null, orderSessionTokens: browser, customer: null });
     if (b.kind === "OK" && b.session) browser.push(b.session.token);
     expect(browser).toHaveLength(2);
-    expect((await getCustomerOrderView(first.order.id, { guestSession: null, orderSessionTokens: browser })).id).toBe(first.order.id);
-    expect((await getCustomerOrderView(second.order.id, { guestSession: null, orderSessionTokens: browser })).id).toBe(second.order.id);
+    expect((await getCustomerOrderView(first.order.id, { guestSession: null, orderSessionTokens: browser, customer: null })).id).toBe(first.order.id);
+    expect((await getCustomerOrderView(second.order.id, { guestSession: null, orderSessionTokens: browser, customer: null })).id).toBe(second.order.id);
   });
 });
 

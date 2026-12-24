@@ -65,6 +65,12 @@ body {
   flex-direction: column;
 }
 
+/* A page the Back button restores is hidden while its sign-in is checked (AccountProvider). It keeps its
+   layout, so it comes back at the same place; .gate in Account.module.css is what shows meanwhile. */
+html[data-account-check] body {
+  visibility: hidden;
+}
+
 main {
   flex: 1 0 auto;
 }

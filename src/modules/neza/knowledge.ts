@@ -1,6 +1,6 @@
 import { beautybox, helpTopics } from "@/content/beautybox";
 import { faqsWithPromise } from "@/content/help-faq";
-import { POLICIES, type PolicyTopic } from "@/content/policies";
+import { POLICIES, policyFor, type PolicyTopic } from "@/content/policies";
 
 /**
  * Neza's shop knowledge (DR-113): what the public storefront shows a shopper right now,
@@ -38,6 +38,8 @@ export type KnowledgeFacts = {
   dispatchHours: string | null;
   /** False in production until the policies are approved: the pages are then not published. */
   policiesPublished: boolean;
+  /** True while shopper accounts are on: the privacy policy then also explains them, as its page does. */
+  shopperAccounts?: boolean;
   /** Published shop categories with products, as the navigation shows them. */
   categories?: readonly { title: string; slug: string }[];
   /**
@@ -199,7 +201,8 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
   }
 
   if (facts.policiesPublished) {
-    for (const [topic, policy] of Object.entries(POLICIES) as [PolicyTopic, (typeof POLICIES)[PolicyTopic]][]) {
+    for (const topic of Object.keys(POLICIES) as PolicyTopic[]) {
+      const policy = policyFor(topic, { accounts: facts.shopperAccounts })!;
       for (const section of policy.sections) {
         items.push({
           id: `policy:${topic}:${slug(section.heading)}`,

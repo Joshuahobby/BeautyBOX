@@ -348,6 +348,8 @@ export const settingsInput = z.strictObject({
   marketplaceEnabled: z.boolean().optional(),
   // CC-51: seller app notifications. Optional; left out, the current value is kept.
   vendorPushEnabled: z.boolean().optional(),
+  // Phase 2 M4a: optional shopper accounts. Left out, the current value is kept.
+  shopperAccountsEnabled: z.boolean().optional(),
 });
 
 export const settingsUpdateInput = z.strictObject({

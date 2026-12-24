@@ -67,6 +67,20 @@ import {
   type StepKey,
 } from "./parts";
 import { DeliveryZonePicker } from "./LocationControls";
+import { useAccount } from "@/components/account/AccountProvider";
+import {
+  BAG_PAYING,
+  CheckoutAccountNote,
+  CheckoutSignIn,
+  ClosedOrder,
+  savedAddressOf,
+  SavedAddressChoices,
+  savedPlaceLabel,
+  SaveThisAddress,
+  useSavedAddresses,
+} from "@/components/account/CheckoutAccount";
+import { PaymentNote, useGuestWords } from "@/components/account/PaymentNote";
+import type { SavedAddress } from "@/modules/customers/addresses";
 import styles from "./checkout.module.css";
 
 // A quick browser check; the server validates the address properly (DR-059). The field
@@ -198,6 +212,22 @@ export function CheckoutFlow({
   const [uncertain, setUncertain] = useState(false);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // M4a (DR-200): the checkout answers 404 when its order no longer opens in this browser.
+  const [closed, setClosed] = useState(false);
+  // The cart, which this page reads anyway, says that a payment for the bag is still being checked.
+  const [bagPaying, setBagPaying] = useState(false);
+  const retried = useRef(false);
+  const { status: accountStatus, askAgain } = useAccount();
+  const guestWords = useGuestWords();
+  const savedAddresses = useSavedAddresses();
+  // The form waits up to two seconds for the saved addresses, so that it does not move while the shopper
+  // types. After that it opens without them and keeps their place.
+  const [waited, setWaited] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  // The checkout for which the server holds delivery details. When they are gone the next time the page
+  // asks, the account they belonged to has left this browser, perhaps in another tab. A new checkout has
+  // none yet, and that says nothing.
+  const detailsKept = useRef<string | null>(null);
   const [step, setStep] = useState<StepKey>("details");
   const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -261,6 +291,26 @@ export function CheckoutFlow({
     );
   }, []);
 
+  /** Removes everything this page holds about the delivery, and starts at the first step. */
+  const startAgain = useCallback(() => {
+    detailsKept.current = null;
+    pinIntent.current++;
+    payKey.current = null;
+    for (const clear of [setName, setPhone, setEmail, setLandmark, setInstructions, setQuery, setPayerPhone])
+      clear("");
+    for (const clear of [setPlaceLabel, setLocationMessage, setNotice]) clear(null);
+    setLocating(false);
+    setResolvingPlace(false);
+    setPlaces(null);
+    setDestination(null);
+    setQuote(null);
+    setPreviousFee(null);
+    setMethod(null);
+    setDetailsIssues([]);
+    setPayIssues([]);
+    goTo("details");
+  }, [goTo]);
+
   const load = useCallback(async () => {
     try {
       await ensureGuestSession();
@@ -269,6 +319,7 @@ export function CheckoutFlow({
         router.replace("/cart");
         return;
       }
+      setBagPaying(currentCart.paymentPending);
       const current = await api<Checkout>(
         `/checkouts/${currentCart.checkoutId}`,
       );
@@ -280,15 +331,20 @@ export function CheckoutFlow({
         router.replace(`/orders/${current.orderId}`);
         return;
       }
+      const leftBehind = detailsKept.current === current.id && !current.recipient;
+      if (leftBehind) startAgain();
       setCheckout(current);
+      setLoadError(null);
+      setClosed(false);
       if (current.recipient) {
+        detailsKept.current = current.id;
         setName(current.recipient.name);
         setPhone(displayRwandaPhone(current.recipient.phone));
         setEmail(current.recipient.email ?? "");
         setPayerPhone((p) => p || displayRwandaPhone(current.recipient!.phone));
         setLandmark(current.recipient.landmark ?? "");
         setInstructions(current.recipient.instructions ?? "");
-      } else {
+      } else if (!leftBehind) {
         const draft = mobile ? null : readCheckoutDraft(current.id);
         if (draft) {
           if (draft.name) setName(draft.name);
@@ -326,16 +382,18 @@ export function CheckoutFlow({
           currency: "RWF",
         });
         setStep("payment");
-      } else {
+      } else if (!leftBehind) {
         setStep("details");
       }
-      if (current.lastAttempt?.state === "FAILED" && !current.quote) {
+      // Without details there is no earlier try to explain: the next person starts afresh.
+      if (current.lastAttempt?.state === "FAILED" && !current.quote && current.recipient) {
         setNotice(messages.payment.failedRecheck);
       }
     } catch (e) {
+      setClosed(e instanceof ApiError && e.status === 404);
       setLoadError(e instanceof ApiError ? e.message : messages.errors.generic);
     }
-  }, [refreshCart, router, mobile]);
+  }, [refreshCart, router, mobile, startAgain]);
 
   useEffect(() => {
     let active = true;
@@ -344,6 +402,24 @@ export function CheckoutFlow({
       active = false;
     };
   }, [load]);
+
+  /** After a failed start: the notice goes away with its button, so the focus goes to the form. */
+  function retry() {
+    retried.current = true;
+    void load();
+  }
+  const opened = checkout !== null && formOpen && !loadError;
+  useEffect(() => {
+    if (!opened || !retried.current) return;
+    retried.current = false;
+    headingRef.current?.focus();
+  }, [opened]);
+
+  useEffect(() => {
+    void askAgain();
+    const timer = window.setTimeout(() => setWaited(true), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [askAgain]);
 
   useEffect(() => {
     if (!checkout || mobile) return;
@@ -499,6 +575,25 @@ export function CheckoutFlow({
     setLocationMessage(
       `Area selected: ${zone.name}. This uses an approximate neighbourhood location. Add your building or gate landmark so our rider can find you.`,
     );
+  }
+
+  // A saved address only fills in the form: the server still checks the area and the fee. It is not
+  // written to this device's delivery location, because the address belongs to the account.
+  function pickSavedAddress(address: SavedAddress) {
+    const { recipient, destination: point, label } = address;
+    pinIntent.current++;
+    setResolvingPlace(false);
+    setLocating(false);
+    setName(recipient.name);
+    setPhone(displayRwandaPhone(recipient.phone));
+    setLandmark(recipient.landmark ?? "");
+    setInstructions(recipient.instructions ?? "");
+    setDestination(point);
+    setPlaceLabel(savedPlaceLabel(address));
+    setQuote(null);
+    setProblem(null);
+    setDetailsIssues([]);
+    setLocationMessage(`Delivery location: your saved address ${label}.`);
   }
 
   async function choosePlace(place: PlaceSuggestion) {
@@ -695,6 +790,7 @@ export function CheckoutFlow({
       // The save has committed even if quoting or the final read fails. Keep its
       // revision so one retry does not resubmit an obsolete expectedRevision.
       setCheckout(updated);
+      detailsKept.current = updated.id;
       // PATCH supersedes any previous quote, even when only contact details
       // changed. Never let a failed refresh reuse that obsolete client quote.
       setQuote(null);
@@ -743,6 +839,7 @@ export function CheckoutFlow({
     setProblem(null);
     try {
       const latest = await api<Checkout>(`/checkouts/${checkout.id}`);
+      if (detailsKept.current === latest.id && !latest.recipient) return await load();
       const fresh = await api<Quote>(`/checkouts/${latest.id}/quotes`, {
         method: "POST",
         body: { expectedRevision: latest.revision },
@@ -912,19 +1009,25 @@ export function CheckoutFlow({
     return (
       <div className="stack-4">
         <h1 className="page-title">Checkout</h1>
-        <Notice
-          tone="danger"
-          title={loadError}
-          actions={
-            <Button variant="secondary" onClick={() => void load()}>
-              {messages.catalog.retry}
-            </Button>
-          }
-        />
+        {closed && accountStatus !== "off" ? (
+          <ClosedOrder paying={bagPaying} onRetry={retry} />
+        ) : (
+          <Notice
+            tone={closed && bagPaying ? "warning" : "danger"}
+            title={closed && bagPaying ? BAG_PAYING : loadError}
+            actions={
+              <Button variant="secondary" onClick={retry}>
+                {messages.catalog.retry}
+              </Button>
+            }
+          />
+        )}
       </div>
     );
   }
-  if (!checkout) {
+  if (checkout && !formOpen && (step !== "details" || waited || !savedAddresses.loading))
+    setFormOpen(true);
+  if (!checkout || !formOpen) {
     return (
       <div className="stack-3">
         <h1 className="page-title">Checkout</h1>
@@ -948,6 +1051,13 @@ export function CheckoutFlow({
       : null);
   const total = checkout.totalRwf;
   const activeZoneId = matchingZoneId(destination);
+  const addressChoices = {
+    addresses: savedAddresses.addresses,
+    loading: savedAddresses.loading,
+    failed: savedAddresses.failed,
+    onPick: pickSavedAddress,
+  };
+  const fromAccount = savedAddressOf(savedAddresses.addresses, checkout);
   // M3b-2: both are false for every order without a marketplace shop's goods.
   const emailRequired = needsRecipientEmail(checkout, cart);
   const deliveryWindow = checkout.hasThirdPartyItems
@@ -994,6 +1104,7 @@ export function CheckoutFlow({
                 Who should we contact about this delivery?
               </p>
               <ErrorSummary ref={summaryRef} issues={detailsIssues} />
+              <SavedAddressChoices place="top" {...addressChoices} />
               <TextField
                 id="recipient-name"
                 label={messages.checkout.recipientName}
@@ -1073,7 +1184,12 @@ export function CheckoutFlow({
                   />
                 </details>
               )}
-              <p className="label-text muted">{messages.checkout.noAccount}</p>
+              <CheckoutAccountNote />
+              <SavedAddressChoices place="below" {...addressChoices} />
+              {guestWords ? (
+                <p className="label-text muted">{messages.checkout.noAccount}</p>
+              ) : null}
+              <CheckoutSignIn />
               <Button type="submit" full>
                 Continue to delivery
               </Button>
@@ -1217,6 +1333,19 @@ export function CheckoutFlow({
                   maxLength={500}
                 />
               </details>
+              {destination ? (
+                <SaveThisAddress
+                  draft={{
+                    name,
+                    phone: toCanonicalRwandaPhone(phone),
+                    landmark,
+                    instructions,
+                    destination,
+                  }}
+                  addresses={savedAddresses.addresses}
+                  onSaved={savedAddresses.add}
+                />
+              ) : null}
               {quoteExpired ? (
                 <Notice tone="warning" title={messages.checkout.quoteExpired} />
               ) : null}
@@ -1253,8 +1382,9 @@ export function CheckoutFlow({
               <DeliveryAddress
                 recipient={checkout.recipient}
                 destination={checkout.destination}
-                placeLabel={placeLabel}
+                placeLabel={fromAccount ? savedPlaceLabel(fromAccount) : placeLabel}
               />
+              <CheckoutAccountNote />
               {previousFee !== null ? (
                 <Notice
                   tone="warning"
@@ -1444,7 +1574,7 @@ export function CheckoutFlow({
                     : messages.checkout.reviewHeading}
                 </Button>
                 <p className={styles.payNote}>
-                  MTN MoMo or Airtel Money · No account needed
+                  <PaymentNote />
                 </p>
                 <Button variant="quiet" onClick={() => goTo("delivery")}>
                   {messages.checkout.changeLocation}

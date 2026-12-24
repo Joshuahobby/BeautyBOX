@@ -150,6 +150,25 @@ import * as splitTrip from "@/app/api/v1/staff/orders/[orderId]/split/route";
 import * as heldAtHub from "@/app/api/v1/staff/orders/[orderId]/held-at-hub/route";
 import * as complaintHold from "@/app/api/v1/staff/orders/[orderId]/complaint-hold/route";
 import * as cancelSuspendedSlice from "@/app/api/v1/staff/orders/[orderId]/cancel-suspended-slice/route";
+import * as accountCodes from "@/app/api/v1/account/codes/route";
+import * as accountSession from "@/app/api/v1/account/session/route";
+import * as accountGoogle from "@/app/api/v1/account/google/intent/route";
+import * as accountOrders from "@/app/api/v1/account/orders/route";
+import * as accountProfile from "@/app/api/v1/account/profile/route";
+import * as accountAddresses from "@/app/api/v1/account/addresses/route";
+import * as accountAddress from "@/app/api/v1/account/addresses/[addressId]/route";
+import * as accountFavorites from "@/app/api/v1/account/favorites/route";
+import * as accountFavorite from "@/app/api/v1/account/favorites/[productId]/route";
+import * as claimCodes from "@/app/api/v1/account/claim-codes/route";
+import * as claimCodeVerify from "@/app/api/v1/account/claim-codes/[codeId]/verify/route";
+import * as deletionCode from "@/app/api/v1/account/deletion-code/route";
+import * as accountDeletion from "@/app/api/v1/account/deletion/route";
+import * as orderClaim from "@/app/api/v1/orders/[orderId]/claim/route";
+import * as orderReorder from "@/app/api/v1/orders/[orderId]/reorder/route";
+import * as vendorStatements from "@/app/api/v1/vendor/statements/route";
+import * as vendorStatement from "@/app/api/v1/vendor/statements/[month]/route";
+import * as vendorStatementCsv from "@/app/api/v1/vendor/statements/[month]/csv/route";
+import * as staffStatementCsv from "@/app/api/v1/staff/vendors/[sellerId]/statements/[month]/csv/route";
 import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
@@ -160,6 +179,7 @@ import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
 import { encryptField } from "@/server/crypto";
 import { transaction } from "@/server/db";
 import { approvedVendor, seedThirdPartyOrder, setMarketplaceForTests, vendorCode, vendorStockProduct } from "./vendor-helpers";
+import { setShopperAccountsForTests, shopperAddress, shopperCode, TestBrowser, wrongCode } from "./customer-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -213,7 +233,7 @@ const contract = JSON.parse(
       {
         responses: Record<
           string,
-          { content?: Record<string, { schema: object }> }
+          { content?: Record<string, { schema?: object }> }
         >;
       }
     >
@@ -2430,6 +2450,150 @@ describe("API contract conformance (v1.1)", () => {
     await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters?from=2026-01-01&to=2026-12-01", { staff: admin, status: 422 });
     await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters", { staff: finance, status: 403 });
     await call(nezaKnowledgeCounters.GET, "GET", "/staff/neza-knowledge/counters", { status: 401 });
+    expectConformance();
+  });
+
+  it("shopper accounts, order claims, reorder and shop statements conform (CC-57)", async () => {
+    // Every CC-57 operation answers here at least once. What each one does and refuses is proved in the
+    // phase2-m4a tests; this one holds their answers to the published contract.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter() });
+    const shopper = new TestBrowser();
+    /** One request from this browser, checked against the contract. A 204 and a file have no JSON to check. */
+    const ask = async (
+      route: unknown, method: string, pathWithQuery: string,
+      opts: { status?: number; body?: unknown; params?: Record<string, string>; browser?: TestBrowser; headers?: Record<string, string> } = {},
+    ) => {
+      const { status = 200, browser = shopper, ...rest } = opts;
+      const answer = await browser.call(route, method, pathWithQuery, rest);
+      expect(answer.status, `${method} ${pathWithQuery} ${JSON.stringify(answer.body)}`).toBe(status);
+      expect(answer.headers.get("cache-control"), pathWithQuery).toMatch(/^private, no-store/);
+      const pathname = new URL(`${origin()}/api/v1${pathWithQuery}`).pathname;
+      if (answer.body !== null) {
+        validate(method, pathname, answer.status, answer.body);
+        return answer;
+      }
+      const { template, op } = operationFor(method, pathname);
+      const documented = op.responses[String(status)];
+      const type = (answer.headers.get("content-type") ?? "").split(";")[0]!;
+      checked.add(`${method} ${template}`);
+      expect(documented, `${method} ${template} ${status}`).toBeDefined();
+      expect(Object.keys(documented?.content ?? {}), `${method} ${template}`).toEqual(type ? [type] : []);
+      return answer;
+    };
+
+    // Off: every account route is a plain 404, and Google stays 404 when only accounts are on.
+    await ask(accountSession.GET, "GET", "/account/session", { status: 404 });
+    await ask(accountCodes.POST, "POST", "/account/codes", { status: 404, body: {} });
+    const admin = await staffHeader("ADMIN");
+    const off = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    expect(off.body.shopperAccountsEnabled).toBe(false);
+    await setShopperAccountsForTests(true);
+    await ask(accountGoogle.POST, "POST", "/account/google/intent", { status: 404, body: { turnstileToken: "test-pass" } });
+    process.env.SHOPPER_GOOGLE_SIGN_IN = "on";
+    resetServerEnvForTests();
+    try {
+      const intent = await ask(accountGoogle.POST, "POST", "/account/google/intent", { body: { turnstileToken: "test-pass" } });
+      expect(intent.body.status).toBe("READY");
+    } finally {
+      delete process.env.SHOPPER_GOOGLE_SIGN_IN;
+      resetServerEnvForTests();
+    }
+
+    // Sign in with a code.
+    const email = shopperAddress("contract");
+    expect((await ask(accountSession.GET, "GET", "/account/session")).body).toEqual({ customer: null });
+    await ask(accountCodes.POST, "POST", "/account/codes", { status: 422, body: { email: "not an address", turnstileToken: "test-pass" } });
+    const issued = await ask(accountCodes.POST, "POST", "/account/codes", { status: 202, body: { email, turnstileToken: "test-pass" } });
+    const code = await shopperCode(email);
+    const refused = await ask(accountSession.POST, "POST", "/account/session", { status: 401, body: { codeId: issued.body.codeId, code: wrongCode(code) } });
+    expect(refused.body.reason).toBe("PROOF_REJECTED");
+    await ask(accountSession.POST, "POST", "/account/session", { body: { codeId: issued.body.codeId, code } });
+    expect((await ask(accountSession.GET, "GET", "/account/session")).body.customer).toEqual({ email, displayName: null });
+
+    // Profile, addresses and favourites.
+    await ask(accountProfile.GET, "GET", "/account/profile");
+    expect((await ask(accountProfile.PATCH, "PATCH", "/account/profile", { body: { displayName: "Demo Shopper" } })).body).toEqual({ email, displayName: "Demo Shopper", googleConnected: false });
+    const address = { label: "Home", recipient: { name: "Demo Recipient", phone: "+250788555111", landmark: "Near the market" }, destination: DEST_5KM };
+    const saved = await ask(accountAddresses.POST, "POST", "/account/addresses", { status: 201, body: address });
+    const addressId = String(saved.body.id);
+    expect((await ask(accountAddresses.GET, "GET", "/account/addresses")).body.items).toHaveLength(1);
+    await ask(accountAddress.PUT, "PUT", `/account/addresses/${addressId}`, { params: { addressId }, body: { ...address, label: "Office" } });
+    await ask(accountAddress.DELETE, "DELETE", `/account/addresses/${addressId}`, { status: 204, params: { addressId } });
+    await ask(accountAddress.DELETE, "DELETE", `/account/addresses/${addressId}`, { status: 404, params: { addressId } });
+    const productId = shop.cleanser.productId;
+    await ask(accountFavorite.PUT, "PUT", `/account/favorites/${productId}`, { status: 204, params: { productId } });
+    expect((await ask(accountFavorites.GET, "GET", "/account/favorites")).body.items).toHaveLength(1);
+    expect((await ask(accountFavorites.GET, "GET", "/account/favorites?view=ids")).body).toEqual({ productIds: [productId] });
+    await ask(accountFavorite.DELETE, "DELETE", `/account/favorites/${productId}`, { status: 204, params: { productId } });
+
+    // Two paid orders of one guest: saved from this browser, and with the code sent to the order's address.
+    const guest = await newCustomer();
+    shopper.cookies.set(GUEST_COOKIE, guest.token);
+    const buyOne = async () => {
+      await addToCart(guest, shop.cleanser.id, 1);
+      const { attemptId } = await pay(guest, await readyCheckout(guest));
+      await drainJobs();
+      await settleAndDrain();
+      const { orderId } = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+      return db().order.update({ where: { id: orderId }, data: { recipientEmail: shopperAddress("order") } });
+    };
+    const [first, second] = [await buyOne(), await buyOne()];
+    expect((await ask(accountOrders.GET, "GET", "/account/orders")).body.onThisBrowser).toHaveLength(2);
+    await ask(orderClaim.POST, "POST", `/orders/${first.id}/claim`, { params: { orderId: first.id } });
+    await ask(orderClaim.POST, "POST", `/orders/${randomUUID()}/claim`, { status: 404, params: { orderId: randomUUID() } });
+    const claim = await ask(claimCodes.POST, "POST", "/account/claim-codes", { status: 202, body: { reference: second.reference, phone: "+250788555111" } });
+    const codeId = String(claim.body.codeId);
+    const claimCode = await shopperCode(second.recipientEmail!);
+    await ask(claimCodeVerify.POST, "POST", `/account/claim-codes/${codeId}/verify`, { status: 401, params: { codeId }, body: { code: wrongCode(claimCode) } });
+    await ask(claimCodeVerify.POST, "POST", `/account/claim-codes/${codeId}/verify`, { params: { codeId }, body: { code: claimCode } });
+    const history = await ask(accountOrders.GET, "GET", "/account/orders");
+    expect((history.body.items as Json[]).map((item) => item.id).sort()).toEqual([first.id, second.id].sort());
+    await ask(accountOrders.GET, "GET", `/account/orders?cursor=${randomUUID()}`, { status: 404 });
+
+    // Reorder: added, added with a difference, and left out all have the documented shape.
+    const version = async () => Number((await call(cart.GET, "GET", "/cart", { cookies: { [GUEST_COOKIE]: guest.token } })).body.version);
+    const again = await ask(orderReorder.POST, "POST", `/orders/${first.id}/reorder`, { params: { orderId: first.id }, body: { expectedVersion: await version() } });
+    expect(again.body.added).toHaveLength(1);
+    await db().variant.update({ where: { id: shop.cleanser.id }, data: { priceRwf: { increment: 500 } } });
+    const dearer = await ask(orderReorder.POST, "POST", `/orders/${first.id}/reorder`, { params: { orderId: first.id }, body: { expectedVersion: await version() } });
+    expect((dearer.body.adjusted as Json[]).map((line) => line.reason)).toEqual(["PRICE_CHANGED"]);
+    await db().product.update({ where: { id: productId }, data: { publishState: "ARCHIVED" } });
+    const gone = await ask(orderReorder.POST, "POST", `/orders/${first.id}/reorder`, { params: { orderId: first.id }, body: { expectedVersion: await version() } });
+    expect(gone.body.skipped).toHaveLength(1);
+    await ask(orderReorder.POST, "POST", `/orders/${first.id}/reorder`, { status: 409, params: { orderId: first.id }, body: { expectedVersion: 9_999 } });
+
+    // Deletion is refused while an order is on its way, and then ends the account and its session.
+    await db().order.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { state: "DISPATCHED" } });
+    advanceSeconds(61);
+    const proof = await ask(deletionCode.POST, "POST", "/account/deletion-code", { status: 202 });
+    const deletion = { codeId: proof.body.codeId, code: await shopperCode(email), confirm: "DELETE" };
+    await ask(accountDeletion.POST, "POST", "/account/deletion", { status: 409, body: deletion });
+    await db().order.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { state: "DELIVERED" } });
+    advanceSeconds(61);
+    const fresh = await ask(deletionCode.POST, "POST", "/account/deletion-code", { status: 202 });
+    await ask(accountDeletion.POST, "POST", "/account/deletion", { status: 204, body: { codeId: fresh.body.codeId, code: await shopperCode(email), confirm: "DELETE" } });
+    await ask(accountDeletion.POST, "POST", "/account/deletion", { status: 401, body: deletion });
+    await ask(accountSession.DELETE, "DELETE", "/account/session", { status: 204 });
+    await ask(accountSession.DELETE, "DELETE", "/account/session?everywhere=true", { status: 401 });
+    await ask(accountSession.DELETE, "DELETE", "/account/session?everywhere=yes", { status: 422 });
+
+    // The statements of a shop with one entry this month: for the shop itself and for Finance.
+    const seller = await approvedVendor();
+    await transaction((tx) => postLedgerEntry(tx, {
+      sellerId: seller.sellerId, type: "MANUAL_ADJUSTMENT", amountRwf: 2_500n, availableAt: now(), dedupeKey: `adjustment:contract-${randomUUID()}`, note: "Synthetic correction",
+    }));
+    const asSeller = { headers: { "x-test-vendor": seller.session }, browser: new TestBrowser() };
+    const months = await ask(vendorStatements.GET, "GET", "/vendor/statements", asSeller);
+    const month = String((months.body.items as Json[])[0]!.month);
+    const statement = await ask(vendorStatement.GET, "GET", `/vendor/statements/${month}`, { ...asSeller, params: { month } });
+    expect(statement.body).toMatchObject({ month, isOpen: true, adjustmentsRwf: 2_500, closingRwf: 2_500 });
+    await ask(vendorStatement.GET, "GET", "/vendor/statements/2020-01", { ...asSeller, status: 404, params: { month: "2020-01" } });
+    await ask(vendorStatementCsv.GET, "GET", `/vendor/statements/${month}/csv`, { ...asSeller, params: { month } });
+    const staffPath = `/staff/vendors/${seller.sellerId}/statements/${month}/csv`;
+    const staffParams = { sellerId: seller.sellerId, month };
+    const asStaff = async (role: "FINANCE" | "SUPPORT") => ({ headers: { "x-test-staff": await staffHeader(role) }, browser: new TestBrowser(), params: staffParams });
+    await ask(staffStatementCsv.GET, "GET", staffPath, await asStaff("FINANCE"));
+    await ask(staffStatementCsv.GET, "GET", staffPath, { ...(await asStaff("SUPPORT")), status: 403 });
     expectConformance();
   });
 

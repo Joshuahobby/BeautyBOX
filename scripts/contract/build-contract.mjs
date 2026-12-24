@@ -4066,6 +4066,12 @@ schemas.Settings.properties.nezaMarketplaceEnabled = {
   description:
     "CC-56: let Neza talk about marketplace shops, bundles and delivery. Off by default, and independent of marketplaceEnabled: a shop or product shoppers cannot see stays hidden from Neza too. Optional on update; left out, the current value is kept.",
 };
+// The switch for the shopper accounts of CC-57 (DR-199), below.
+schemas.Settings.properties.shopperAccountsEnabled = {
+  type: "boolean",
+  description:
+    "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept.",
+};
 const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
 const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];
 const nezaMetricEvents = [
@@ -4282,6 +4288,326 @@ Object.assign(contract.paths, {
 contract.info.version = "1.2.20";
 contract.info.description +=
   "\n\nv1.2.20: CC-56 adds Neza 2.0's staff knowledge routes (GET and POST /staff/neza-knowledge, PATCH /staff/neza-knowledge/{entryId}, POST publish and archive, and GET /staff/neza-knowledge/counters; ADMIN and OPERATIONS), the nezaMarketplaceEnabled setting (off by default; optional on update), and on NezaChatReply the optional shops, bundles and deliveryEstimate cards and the optional seller of a product card. Everything is additive.";
+
+// CC-57 (Phase 2 M4a, DR-199 to DR-202): optional shopper accounts (sign-in by e-mailed code, order history
+// and claims, reorder, saved addresses, favourites, deletion) and the shops' monthly statements.
+contract.components.securitySchemes.AccountSession = {
+  type: "apiKey",
+  in: "cookie",
+  name: "bb_account",
+  description:
+    "CC-57: a signed-in shopper: an opaque, HttpOnly token that lasts 30 days, ended by signing out or deleting the account. It never replaces the guest session, a private order link, a staff or a seller session, and no guest route needs it.",
+};
+const accountSecurity = [{ AccountSession: [] }];
+const accountText = (maxLength, description) => ({ type: "string", minLength: 1, maxLength, ...(description ? { description } : {}) });
+const accountCode = { type: "string", pattern: "^[0-9]{6}$", description: "The 6 digits from the e-mail. Works once, for 10 minutes, only in the browser that asked for it." };
+const accountSignedRwf = { type: "integer", minimum: -9007199254740991, maximum: 9007199254740991 };
+const accountPoint = m3bObject(["lat", "lng"], { lat: { type: "number", minimum: -90, maximum: 90 }, lng: { type: "number", minimum: -180, maximum: 180 } });
+const accountPhone = { type: "string", pattern: "^\\+2507[0-9]{8}$" };
+const accountMonth = { type: "string", pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$", description: "A calendar month in Kigali time, YYYY-MM." };
+const accountMonthParameter = { name: "month", in: "path", required: true, schema: accountMonth };
+const accountTurnstile = { type: "string", minLength: 1, maxLength: 2048, description: "Cloudflare Turnstile token for the action shopper_login; 403 FORBIDDEN when it fails." };
+const reorderedLine = {
+  variantId: m3bUuid,
+  title: { type: "string" },
+  attributes: { type: "object", additionalProperties: { type: "string" } },
+  quantity: { ...m3bInt(0), description: "How many were added. Zero, only in adjusted, when the cart already holds all that is left." },
+  orderedQuantity: m3bInt(1),
+  unitPriceRwf: { ...m3bRwf, description: "Today's price." },
+  orderedUnitPriceRwf: m3bRwf,
+  bundleSavingRwf: { ...m3bRwf, description: "What the ordered quantity (orderedQuantity) saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed." },
+  orderedBundleSavingRwf: { ...m3bRwf, description: "What the ordered quantity (orderedQuantity) saved through a bundle in the order." },
+};
+const reorderedLineRequired = Object.keys(reorderedLine);
+const statementTotals = ["openingRwf", "salesRwf", "feesRwf", "returnsRwf", "collectionFeesRwf", "deliveryRefundsRwf", "adjustmentsRwf", "payoutsRwf", "closingRwf"];
+Object.assign(schemas, {
+  ShopperCustomer: m3bObject(["email", "displayName"], { email: { type: "string", format: "email" }, displayName: m3bNullable({ type: "string" }) }),
+  ShopperSession: m3bObject(["customer"], { customer: m3bNullable(vendorRef("ShopperCustomer")) }, "CC-57: who is signed in as a shopper in this browser; customer is null for a guest."),
+  ShopperCodeIssued: m3bObject(
+    ["codeId", "expiresAt", "resendAfterSeconds", "message"],
+    {
+      codeId: { ...m3bUuid, description: "Names the request, never the code itself." },
+      expiresAt: m3bTime,
+      resendAfterSeconds: { ...m3bInt(0), description: "Another code can be asked for after this many seconds." },
+      message: { type: "string" },
+    },
+    "CC-57: the same answer whether or not an e-mail was sent.",
+  ),
+  ShopperCodeInput: {
+    description: "CC-57: a sign-in code for an address, or a code to connect the Google account this browser has just returned with. The address of the second comes from that return, never from the request.",
+    anyOf: [
+      m3bObject(["email", "turnstileToken"], { purpose: { type: "string", const: "SIGN_IN" }, email: { type: "string", format: "email", maxLength: 254, description: "Trimmed and lower-cased." }, turnstileToken: accountTurnstile }),
+      m3bObject(["purpose", "turnstileToken"], { purpose: { type: "string", const: "CONNECT_GOOGLE" }, turnstileToken: accountTurnstile }),
+    ],
+  },
+  ShopperSignInInput: m3bObject(["codeId", "code"], { codeId: m3bUuid, code: accountCode, purpose: { type: "string", enum: ["SIGN_IN", "CONNECT_GOOGLE"], default: "SIGN_IN" } }),
+  ShopperGoogleIntentInput: m3bObject(["turnstileToken"], { turnstileToken: accountTurnstile }),
+  ShopperGoogleIntent: m3bObject(["status", "attempt"], { status: { type: "string", const: "READY" }, attempt: { type: "string", description: "Goes into the return address of the Google request; it must match the signed intent cookie." } }),
+  ShopperOrderSummary: m3bObject(
+    ["id", "reference", "createdAt", "state", "paymentState", "totalRwf", "itemTitles", "moreItems"],
+    {
+      id: m3bUuid,
+      reference: { type: "string" },
+      createdAt: m3bTime,
+      state: { type: "string", enum: ["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD", "DISPATCHED", "DELIVERED", "CANCELLED"] },
+      paymentState: { type: "string", enum: ["UNPAID", "PENDING", "PAID", "PARTIALLY_REFUNDED", "REFUNDED", "EXCEPTION"], description: "An order in state PAID is confirmed only while its payment is PAID." },
+      totalRwf: m3bRwf,
+      itemTitles: { type: "array", maxItems: 3, items: { type: "string" }, description: "The first product names; a product is named once." },
+      moreItems: { ...m3bInt(0), description: "How many products are not named in itemTitles." },
+    },
+    "CC-57: enough to recognise an order. Who receives it, and where, is only on the order's own page.",
+  ),
+  ShopperOrderPage: m3bObject(["items", "nextCursor", "onThisBrowser"], {
+    items: { type: "array", maxItems: 20, items: vendorRef("ShopperOrderSummary"), description: "Orders saved to the account, the last saved first." },
+    nextCursor: m3bNullable({ ...m3bUuid, description: "Send it back as cursor for the next page; null on the last page." }),
+    onThisBrowser: { type: "array", maxItems: 20, items: vendorRef("ShopperOrderSummary"), description: "Orders this browser can open that no account has saved. First page only; empty on every other page." },
+  }),
+  ShopperOrderClaim: m3bObject(["orderId"], { orderId: m3bUuid }),
+  ShopperClaimCodeInput: m3bObject(["code"], { code: accountCode }),
+  ReorderInput: m3bObject(["expectedVersion"], { expectedVersion: { ...m3bVersion, description: "The version of the cart." } }),
+  ReorderResult: m3bObject(
+    ["cart", "added", "adjusted", "skipped"],
+    {
+      cart: vendorRef("Cart"),
+      added: { type: "array", items: m3bObject(reorderedLineRequired, reorderedLine), description: "Added as ordered." },
+      adjusted: {
+        type: "array",
+        items: m3bObject([...reorderedLineRequired, "reason"], { ...reorderedLine, reason: { type: "string", enum: ["PRICE_CHANGED", "FEWER_LEFT"], description: "PRICE_CHANGED also covers a bundle saving that is smaller or gone." } }),
+        description: "Added, with a difference the shopper must see.",
+      },
+      skipped: { type: "array", items: m3bObject(["title", "reason"], { title: { type: "string" }, reason: { type: "string", enum: ["SOLD_OUT", "NO_LONGER_SOLD"] } }) },
+    },
+    "CC-57: what an earlier order put in the cart. With nothing left to sell, added and adjusted are empty and the cart is unchanged.",
+  ),
+  ShopperProfile: m3bObject(["email", "displayName", "googleConnected"], { email: { type: "string", format: "email" }, displayName: m3bNullable({ type: "string", maxLength: 80 }), googleConnected: { type: "boolean" } }),
+  ShopperProfileInput: m3bObject(["displayName"], { displayName: m3bNullable({ type: "string", maxLength: 200, description: "Trimmed; more than 80 characters after that is 422. Empty or null removes the name." }) }),
+  ShopperAddress: m3bObject(["id", "label", "recipient", "destination", "isDefault"], {
+    id: m3bUuid,
+    label: accountText(40),
+    recipient: m3bObject(["name", "phone", "landmark", "instructions"], { name: { type: "string" }, phone: accountPhone, landmark: m3bNullable({ type: "string" }), instructions: m3bNullable({ type: "string" }) }),
+    destination: accountPoint,
+    isDefault: { type: "boolean" },
+  }),
+  ShopperAddressList: m3bObject(["items"], { items: { type: "array", maxItems: 5, items: vendorRef("ShopperAddress"), description: "The default first, then the newest." } }),
+  ShopperAddressInput: m3bObject(["label", "recipient", "destination"], {
+    label: accountText(40, "Trimmed."),
+    recipient: m3bObject(["name", "phone"], { name: accountText(120), phone: accountPhone, landmark: { type: "string", maxLength: 240 }, instructions: { type: "string", maxLength: 500 } }),
+    destination: accountPoint,
+    isDefault: { type: "boolean", description: "True makes this the default. Left out or false never takes the default away." },
+  }),
+  ShopperFavorites: {
+    description: "CC-57: the favourites the shop shows now or, with view=ids, every saved product id.",
+    anyOf: [
+      m3bObject(["items"], { items: { type: "array", maxItems: 200, items: vendorRef("Product") } }),
+      m3bObject(["productIds"], { productIds: { type: "array", maxItems: 200, items: m3bUuid } }),
+    ],
+  },
+  ShopperDeletionInput: m3bObject(["codeId", "code", "confirm"], { codeId: m3bUuid, code: accountCode, confirm: { type: "string", const: "DELETE" } }),
+  SellerStatementMonths: m3bObject(["items"], { items: { type: "array", description: "The newest first.", items: m3bObject(["month", "isOpen"], { month: accountMonth, isOpen: { type: "boolean", description: "The running month, which can still change." } }) } }),
+  SellerStatement: m3bObject(
+    ["shopName", "month", "isOpen", ...statementTotals, "lines"],
+    {
+      shopName: { type: "string" },
+      month: accountMonth,
+      isOpen: { type: "boolean", description: "The running month, which can still change." },
+      ...Object.fromEntries(statementTotals.map((name) => [name, accountSignedRwf])),
+      lines: {
+        type: "array",
+        items: m3bObject(["at", "type", "orderReference", "note", "amountRwf"], {
+          at: m3bTime,
+          type: { type: "string", enum: ["SALE", "FEE", "RETURN_CLAWBACK", "RETURN_COLLECTION_FEE", "RETURN_DELIVERY_REFUND", "PAYOUT_DEBIT", "PAYOUT_REVERSAL", "MANUAL_ADJUSTMENT"] },
+          orderReference: m3bNullable({ type: "string", description: "The shop's own order reference." }),
+          note: m3bNullable({ type: "string" }),
+          amountRwf: accountSignedRwf,
+        }),
+      },
+    },
+    "CC-57: one Kigali month of a shop's balance. Every total is signed whole RWF: openingRwf plus the seven totals is closingRwf. An earning is two lines, the sale and BeautyBOX's fee. No shopper detail and no payout destination.",
+  ),
+});
+/** Success without a body, or with a file: vendorOperation only knows JSON. */
+const accountAnswer = (operation, status, answer) => ({ ...operation, responses: { [status]: answer, default: vendorErrors } });
+const accountNoContent = (spec) => accountAnswer(vendorOperation(spec), "204", { description: spec.responseDescription ?? "Done. No body." });
+const statementCsv = {
+  description: "The statement as a UTF-8 CSV file (Content-Disposition attachment). Text that a spreadsheet could read as a formula is made harmless.",
+  content: { "text/csv": { schema: { type: "string" } } },
+};
+const accountOff = " 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).";
+const accountReadNotes = " Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 120 requests per session in 10 minutes." + accountOff;
+const accountWriteNotes = " From this site only (403), with an Idempotency-Key." + accountReadNotes;
+const accountChangeNotes = " Profile, address and favourite changes share a limit of 60 per session in 10 minutes." + accountWriteNotes;
+const accountCodeNotes = " Asked again within a minute it is 429 RATE_LIMITED with Retry-After; it is also limited per address and per network. 503 PROVIDER_UNAVAILABLE while customer e-mail is off.";
+const accountProofNotes = " A wrong, used or expired code is 401 with the reason PROOF_REJECTED, always in the same words; five wrong tries end a code.";
+const statementNotes = " A month without a statement, a malformed one, or one still to come is 404. Never cached.";
+Object.assign(contract.paths, {
+  "/account/codes": {
+    post: vendorOperation({
+      operationId: "requestShopperCode",
+      summary: "CC-57: e-mail a 6-digit code to sign in, or to connect Google",
+      description: "Needs no session. The same 202 answer for a new, a known, a staff and a seller address." + accountCodeNotes + " CONNECT_GOOGLE is 404 while Google sign-in is off. Sets the HttpOnly cookie bb_code, which ties the code to this browser. Same origin and an Idempotency-Key are required; the key is not replayed." + accountOff,
+      security: [], parameters: [...vendorIdempotency], body: vendorRef("ShopperCodeInput"), status: "202", response: vendorRef("ShopperCodeIssued"),
+    }),
+  },
+  "/account/session": {
+    get: vendorOperation({
+      operationId: "getShopperSession",
+      summary: "CC-57: who is signed in as a shopper in this browser",
+      description: "customer is null for a guest. The page asks only when the readable cookie bb_account_hint is there, so a guest causes no request. When the session of the cookie ended elsewhere (signed out everywhere, or the account deleted), customer is null and this browser leaves the account as with DELETE: it no longer opens orders that are saved to the account, and its open checkout loses the recipient, the destination and the quote. After a deletion only the checkout is emptied. The cart stays, and a payment being checked is not changed. The cookies are then cleared; if the server was too busy to do this they stay, and the next request tries again." + accountOff,
+      security: [{}, { AccountSession: [] }], response: vendorRef("ShopperSession"),
+    }),
+    post: vendorOperation({
+      operationId: "signInShopper",
+      summary: "CC-57: sign in with an e-mailed code",
+      description: "Creates the account at the first sign-in. A staff address is 403." + accountProofNotes + " Repeating a request never opens a second session: a used code is 401. Sets bb_account (HttpOnly, 30 days), bb_account_hint (readable, proves nothing) and bb_known (HttpOnly, 180 days: gives this browser sign-in limits of its own). The guest cart stays. When somebody else was signed in on this browser before, also when that session has already ended, this browser no longer opens the orders saved to the earlier account and its open checkout loses the recipient, the destination and the quote. If the earlier account no longer exists, only the checkout is emptied. The same shopper signing in again changes nothing." + accountOff,
+      security: [], parameters: [...vendorIdempotency], body: vendorRef("ShopperSignInInput"), response: vendorRef("ShopperSession"),
+    }),
+    delete: accountNoContent({
+      operationId: "signOutShopper",
+      summary: "CC-57: sign out of this browser, or of every browser",
+      description: "This browser then no longer opens orders that are saved to the account, paid or not, and its open checkout loses the recipient, the destination and the quote. The cart stays. The same happens when another customer signs in here, and when the account is deleted. Signing out twice is fine. With the cookie of a session that ended elsewhere it does the same for this browser as GET. If the server was too busy to do that, the answer is the same but the cookies stay, and the next request tries again. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. If a row it needs, such as one of the shopper's orders, is being changed at that moment, the answer is 409 CONFLICT after a few seconds. Nothing has changed: the shopper is still signed in and can try again. Any other query is 422." + accountOff,
+      security: [{}, { AccountSession: [] }],
+      parameters: [{ name: "everywhere", in: "query", required: false, schema: { type: "string", enum: ["true"] } }, ...vendorIdempotency],
+      responseDescription: "Signed out. No body.",
+    }),
+  },
+  "/account/google/intent": {
+    post: vendorOperation({
+      operationId: "startShopperGoogleSignIn",
+      summary: "CC-57: start shopper Google sign-in after the security check",
+      description: "404 NOT_FOUND while the server setting SHOPPER_GOOGLE_SIGN_IN is unset or off, before anything else is read. Sets a signed, HttpOnly intent cookie for 10 minutes; Google returns to the page route GET /login/google/callback, which answers 303 to one fixed address: /account, /login?connect=google, or /login with error=staff-address, not-allowed, restart, cancelled or unavailable. A Google account whose address already has a shopper account is connected only after a code sent to that address." + accountOff,
+      security: [], parameters: [...vendorIdempotency], body: vendorRef("ShopperGoogleIntentInput"), response: vendorRef("ShopperGoogleIntent"),
+    }),
+  },
+  "/account/orders": {
+    get: vendorOperation({
+      operationId: "listShopperOrders",
+      summary: "CC-57: the orders saved to the account, and those of this browser",
+      description: "20 a page. Only orders that were saved to the account: never one whose address merely looks the same. A cursor that names no saved order is 404." + accountReadNotes,
+      security: accountSecurity, parameters: [m3bCursor], response: vendorRef("ShopperOrderPage"),
+    }),
+  },
+  "/account/claim-codes": {
+    post: vendorOperation({
+      operationId: "requestOrderClaimCode",
+      summary: "CC-57: e-mail a code to the address on an order, to save that order",
+      description: "The same 202 answer whether or not the reference and phone belong to an order, and whether or not it has an address; the e-mail is sent after the answer." + accountCodeNotes + accountWriteNotes,
+      security: accountSecurity, parameters: [...vendorIdempotency], body: vendorRef("OrderAccessLookupInput"), status: "202", response: vendorRef("ShopperCodeIssued"),
+    }),
+  },
+  "/account/claim-codes/{codeId}/verify": {
+    post: vendorOperation({
+      operationId: "claimOrderWithCode",
+      summary: "CC-57: save an order with the code sent to its address",
+      description: "409 CONFLICT when another account has saved it." + accountProofNotes + accountWriteNotes,
+      security: accountSecurity, parameters: [vendorId("codeId"), ...vendorIdempotency], body: vendorRef("ShopperClaimCodeInput"), response: vendorRef("ShopperOrderClaim"),
+    }),
+  },
+  "/orders/{orderId}/claim": {
+    post: vendorOperation({
+      operationId: "claimOrder",
+      summary: "CC-57: save an order this browser can open to the account",
+      description: "Besides the account, the browser must show that it can open the order by itself: with the guest session that placed it, or with the order session of its private link. An order this browser cannot open is 404, like one that does not exist. 409 CONFLICT when another account has saved it. Saving it again changes nothing." + accountWriteNotes,
+      security: [{ AccountSession: [], GuestSession: [] }, { AccountSession: [], OrderSession: [] }], parameters: [vendorId("orderId"), ...vendorIdempotency], response: vendorRef("ShopperOrderClaim"),
+    }),
+  },
+  "/orders/{orderId}/reorder": {
+    post: vendorOperation({
+      operationId: "reorder",
+      summary: "CC-57: put the items of an earlier order in the cart, at today's price",
+      description: "No account is needed: any session that may open the order can use it. The items go into the cart of the guest session (POST /session), so that session is always needed; an order session or an account session comes with it when the guest session alone cannot open the order. An order still waiting for payment is 409 ACTION_NOT_ALLOWED. Adds up to what is in stock and never changes the lines already there. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a replay returns the first answer with the cart as it is now. Counts towards the cart limit. From this site only." + accountOff,
+      security: [{ GuestSession: [] }, { GuestSession: [], OrderSession: [] }, { GuestSession: [], AccountSession: [] }], parameters: [vendorId("orderId"), ...vendorIdempotency], body: vendorRef("ReorderInput"), response: vendorRef("ReorderResult"),
+    }),
+  },
+  "/account/profile": {
+    get: vendorOperation({ operationId: "getShopperProfile", summary: "CC-57: the shopper's address, name and Google connection", description: accountReadNotes.trim(), security: accountSecurity, response: vendorRef("ShopperProfile") }),
+    patch: vendorOperation({
+      operationId: "updateShopperProfile", summary: "CC-57: change or remove the shopper's name", description: "The e-mail address cannot be changed." + accountChangeNotes,
+      security: accountSecurity, parameters: [...vendorIdempotency], body: vendorRef("ShopperProfileInput"), response: vendorRef("ShopperProfile"),
+    }),
+  },
+  "/account/addresses": {
+    get: vendorOperation({ operationId: "listShopperAddresses", summary: "CC-57: the saved delivery addresses", description: accountReadNotes.trim(), security: accountSecurity, response: vendorRef("ShopperAddressList") }),
+    post: vendorOperation({
+      operationId: "createShopperAddress", summary: "CC-57: save a delivery address",
+      description: "At most 5 (409 ACTION_NOT_ALLOWED). The first becomes the default. Checked by the rules of checkout; the delivery area and the fee are still checked at checkout. A replay returns the address saved the first time." + accountChangeNotes,
+      security: accountSecurity, parameters: [...vendorIdempotency], body: vendorRef("ShopperAddressInput"), status: "201", response: vendorRef("ShopperAddress"),
+    }),
+  },
+  "/account/addresses/{addressId}": {
+    put: vendorOperation({
+      operationId: "replaceShopperAddress", summary: "CC-57: replace a saved address", description: "The whole address. Another shopper's address is 404. No earlier order changes." + accountChangeNotes,
+      security: accountSecurity, parameters: [vendorId("addressId"), ...vendorIdempotency], body: vendorRef("ShopperAddressInput"), response: vendorRef("ShopperAddress"),
+    }),
+    delete: accountNoContent({
+      operationId: "removeShopperAddress", summary: "CC-57: remove a saved address", description: "When it was the default, the newest of the others becomes the default. A repeat is 404: it is already gone." + accountChangeNotes,
+      security: accountSecurity, parameters: [vendorId("addressId"), ...vendorIdempotency], responseDescription: "Removed. No body.",
+    }),
+  },
+  "/account/favorites": {
+    get: vendorOperation({
+      operationId: "listShopperFavorites", summary: "CC-57: the favourite products", description: "Products the shop does not show now are left out of items and come back when it shows them again." + accountReadNotes,
+      security: accountSecurity, parameters: [{ name: "view", in: "query", required: false, schema: { type: "string", enum: ["ids"] } }], response: vendorRef("ShopperFavorites"),
+    }),
+  },
+  "/account/favorites/{productId}": {
+    put: accountNoContent({
+      operationId: "addShopperFavorite", summary: "CC-57: save a product as a favourite", description: "At most 200 (409 ACTION_NOT_ALLOWED). A product shoppers cannot see is 404. Repeating it changes nothing." + accountChangeNotes,
+      security: accountSecurity, parameters: [vendorId("productId"), ...vendorIdempotency], responseDescription: "Saved. No body.",
+    }),
+    delete: accountNoContent({
+      operationId: "removeShopperFavorite", summary: "CC-57: remove a favourite", description: "Repeating it changes nothing." + accountChangeNotes,
+      security: accountSecurity, parameters: [vendorId("productId"), ...vendorIdempotency], responseDescription: "Removed. No body.",
+    }),
+  },
+  "/account/deletion-code": {
+    post: vendorOperation({
+      operationId: "requestAccountDeletionCode", summary: "CC-57: e-mail a code for deleting the account", description: "Goes to the account's own address and works for this session only." + accountCodeNotes + accountWriteNotes,
+      security: accountSecurity, parameters: [...vendorIdempotency], status: "202", response: vendorRef("ShopperCodeIssued"),
+    }),
+  },
+  "/account/deletion": {
+    post: accountNoContent({
+      operationId: "deleteShopperAccount", summary: "CC-57: delete the account for good",
+      description: "Removes the address, name, Google connection, saved addresses, favourites and sessions. Orders stay for the tax records, with a record that they once belonged to an account that no longer exists. 409 ACTION_NOT_ALLOWED while a saved order or its refund is not finished; the message names the order. A repeat is 401 SESSION_ENDED: the account is gone." + accountProofNotes + accountWriteNotes,
+      security: accountSecurity, parameters: [...vendorIdempotency], body: vendorRef("ShopperDeletionInput"), responseDescription: "Deleted. No body.",
+    }),
+  },
+  "/vendor/statements": {
+    get: vendorOperation({
+      operationId: "listVendorStatements", summary: "CC-57: the months the signed-in shop has a statement for", description: "From the month of the first ledger entry to the running month. The shop always comes from the session. An unknown query is 422; expectedSellerId for another account is 409 ACCOUNT_CHANGED. Never cached.",
+      parameters: [vendorExpectedSellerQuery], response: vendorRef("SellerStatementMonths"),
+    }),
+  },
+  "/vendor/statements/{month}": {
+    get: vendorOperation({
+      operationId: "getVendorStatement", summary: "CC-57: one month of the signed-in shop's statement", description: "The shop always comes from the session. An unknown query is 422; expectedSellerId for another account is 409 ACCOUNT_CHANGED." + statementNotes,
+      parameters: [accountMonthParameter, vendorExpectedSellerQuery], response: vendorRef("SellerStatement"),
+    }),
+  },
+  "/vendor/statements/{month}/csv": {
+    get: accountAnswer(
+      vendorOperation({
+        operationId: "downloadVendorStatement", summary: "CC-57: the same statement as a CSV file", description: "The shop always comes from the session. An unknown query is 422; expectedSellerId for another account is 409 ACCOUNT_CHANGED." + statementNotes,
+        parameters: [accountMonthParameter, vendorExpectedSellerQuery],
+      }),
+      "200", statementCsv,
+    ),
+  },
+  "/staff/vendors/{sellerId}/statements/{month}/csv": {
+    get: accountAnswer(
+      staffVendorOperation(["ADMIN", "FINANCE"], {
+        operationId: "downloadStaffVendorStatement", summary: "CC-57: a shop's monthly statement as a CSV file, for staff", description: "Needs payouts.read (ADMIN and FINANCE; 403 for other roles). The same file as the shop's own. An unknown shop and BeautyBOX's own shop are 404." + statementNotes,
+        parameters: [vendorId("sellerId"), accountMonthParameter],
+      }),
+      "200", statementCsv,
+    ),
+  },
+});
+schemas.Error.properties.reason.description +=
+  " CC-57: shopper accounts use PROOF_REJECTED (a wrong, used or expired code) and SESSION_ENDED (sign in again) in the same way.";
+contract.info.version = "1.2.21";
+contract.info.description +=
+  "\n\nv1.2.21: CC-57 adds optional shopper accounts, off by default (shopperAccountsEnabled): the AccountSession cookie; POST /account/codes; GET, POST and DELETE /account/session; POST /account/google/intent; GET /account/orders; POST /account/claim-codes and its verify; POST /orders/{orderId}/claim and /orders/{orderId}/reorder; GET and PATCH /account/profile; the /account/addresses and /account/favorites routes; and POST /account/deletion-code and /account/deletion. It also adds the shops' monthly statements: GET /vendor/statements, /vendor/statements/{month} and its csv, and GET /staff/vendors/{sellerId}/statements/{month}/csv. Guest checkout is unchanged and never needs an account. Everything is additive.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
