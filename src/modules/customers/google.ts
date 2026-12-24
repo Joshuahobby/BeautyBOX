@@ -163,11 +163,12 @@ export async function completeShopperGoogle(
 
 /** POST /account/session with a CONNECT_GOOGLE code: the code proves the account, the sealed cookie the Google identity. */
 export async function connectGoogleWithCode(
-  input: { codeId: string; code: string; browserToken: string; sealedProof: string | undefined },
+  input: { codeId: string; code: string; browserToken: string; sealedProof: string | undefined; knownBrowser?: string },
   meta: { previousToken?: string | null; requestId: string | null },
 ): Promise<SignedIn> {
-  const google = openGoogleProof(input.sealedProof);
-  const proof = await verifyCode({ codeId: input.codeId, code: input.code, purpose: "CONNECT_GOOGLE", browserToken: input.browserToken });
+  const { sealedProof, ...code } = input;
+  const google = openGoogleProof(sealedProof);
+  const proof = await verifyCode({ ...code, purpose: "CONNECT_GOOGLE" });
   return transaction(async (tx) => {
     await lockPersonaGrants(tx);
     const { email } = await consumeCode(tx, proof);
@@ -182,6 +183,11 @@ export async function connectGoogleWithCode(
     // Deleted since, or this Google account was connected to another shopper account meanwhile.
     if (!customer || (await tx.customerProfile.findFirst({ where: { googleSubject: google.subject, id: { not: customer.id } }, select: { id: true } }))) {
       throw new DomainError("CONFLICT", "Your account changed. Please sign in again.");
+    }
+    // One Google account per shopper account: a second one never takes over the link.
+    const { googleSubject } = await tx.customerProfile.findUniqueOrThrow({ where: { id: customer.id }, select: { googleSubject: true } });
+    if (googleSubject !== null && googleSubject !== google.subject) {
+      throw new DomainError("ACTION_NOT_ALLOWED", "Another Google account is already connected to this account. Sign in with that one, or with a code sent to your e-mail.");
     }
     const { displayName } = await tx.customerProfile.update({
       where: { id: customer.id },

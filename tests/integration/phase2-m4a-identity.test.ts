@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TEST_OAUTH_CODE, TEST_VENDOR_COOKIE, TestVendorOAuthExchanger } from "@/adapters/auth/test";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { consumeCode, issueCode, issueSilentCode, verifyCode, type CodePurpose } from "@/modules/customers/codes";
 import { GOOGLE_CONNECT_COOKIE, SHOPPER_OAUTH_INTENT_COOKIE } from "@/modules/customers/google";
-import { ACCOUNT_COOKIE, endCustomerSessions, lockCustomer, openCustomerSession, resolveCustomer } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, endCustomerSessions, isStaffIdentity, lockCustomer, openCustomerSession, resolveCustomer } from "@/modules/customers/identity";
 import { runCustomerHousekeeping } from "@/modules/ops/housekeeping";
 import { now } from "@/modules/shared/clock";
 import { identityEmailHash } from "@/modules/shared/personas";
@@ -17,7 +18,8 @@ import { registerGoogleVendorAccount } from "@/modules/vendors/onboarding";
 import { newOpaqueToken } from "@/server/crypto";
 import { db, transaction } from "@/server/db";
 import { resetServerEnvForTests } from "@/server/env";
-import { CODE_BROWSER_COOKIE } from "@/server/http/customer";
+import { CODE_BROWSER_COOKIE, requireCustomer } from "@/server/http/customer";
+import { LIMITS, rateLimit } from "@/server/http/rate-limit";
 import * as codesRoute from "@/app/api/v1/account/codes/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
 import * as intentRoute from "@/app/api/v1/account/google/intent/route";
@@ -27,7 +29,7 @@ import * as staffSettings from "@/app/api/v1/staff/settings/route";
 import * as onboardingRoute from "@/app/api/v1/vendor/onboarding/route";
 import * as ordersRoute from "@/app/api/v1/vendor/orders/route";
 import { advanceSeconds, expectDomainError, key, ownerQuery, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
-import { setShopperAccountsForTests, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
+import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, signIn, TestBrowser, wrongCode } from "./customer-helpers";
 import { call, signUp, staffIdentity } from "./vendor-helpers";
 
 // Phase 2 M4a Task 1, DR-199: shopper sign-in owned by the app. A bb_account session is never a seller
@@ -67,19 +69,8 @@ afterEach(() => {
   resetServerEnvForTests();
 });
 
-const address = (name = "shopper") => `${name}-${randomUUID().slice(0, 8)}@example.test`;
-const askCode = (browser: TestBrowser, email: string, over: Record<string, unknown> = {}) =>
-  browser.call(codesRoute.POST, "POST", "/account/codes", { body: { email, turnstileToken: "test-pass", ...over } });
-const enterCode = (browser: TestBrowser, codeId: string, code: string, over: Record<string, unknown> = {}) =>
-  browser.call(sessionRoute.POST, "POST", "/account/session", { body: { codeId, code, ...over } });
+const address = shopperAddress;
 const whoAmI = (browser: TestBrowser) => browser.call(sessionRoute.GET, "GET", "/account/session");
-
-async function signIn(email: string, browser = new TestBrowser()) {
-  const asked = await askCode(browser, email);
-  expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-  const done = await enterCode(browser, asked.body.codeId, await shopperCode(email.trim().toLowerCase()));
-  return { browser, asked, done };
-}
 
 describe("signing in with an e-mailed code", () => {
   it("signs in with an e-mailed code and creates one account per address", async () => {
@@ -417,6 +408,27 @@ describe("the shopper session", () => {
     expect(await resolveCustomer(planted)).toBeNull();
   });
 
+  it("lets a shopper sign out although the shared network used up its requests", async () => {
+    const { browser } = await signIn(address());
+    const token = browser.cookies.get(ACCOUNT_COOKIE)!;
+    for (let i = 0; i <= LIMITS.account.limit; i++) await rateLimit("account", "ip:" + browser.ip).catch(() => null);
+    expect((await browser.call(sessionRoute.DELETE, "DELETE", "/account/session")).status).toBe(204);
+    expect(await resolveCustomer(token)).toBeNull();
+  });
+
+  it("gives requireCustomer's callers the shopper, 401 SESSION_ENDED for a guest and 404 while the switch is off", async () => {
+    const { browser } = await signIn(address());
+    const request = (token?: string) =>
+      new NextRequest(`${process.env.APP_ORIGIN}/api/v1/account/session`, { headers: token ? { cookie: `${ACCOUNT_COOKIE}=${token}` } : {} });
+    const token = browser.cookies.get(ACCOUNT_COOKIE)!;
+    expect(await requireCustomer(request(token))).toEqual(await resolveCustomer(token));
+    for (const guest of [undefined, newOpaqueToken()]) {
+      expect(await expectDomainError(requireCustomer(request(guest)), "UNAUTHORIZED")).toMatchObject({ httpStatus: 401, reason: "SESSION_ENDED" });
+    }
+    await setShopperAccountsForTests(false);
+    for (const anyone of [undefined, token]) expect(await expectDomainError(requireCustomer(request(anyone)), "NOT_FOUND")).toMatchObject({ httpStatus: 404 });
+  });
+
   it("never accepts bb_account on /vendor or /staff APIs", async () => {
     const seller = await signUp("Also A Shopper");
     const { browser } = await signIn(seller.email);
@@ -445,6 +457,27 @@ describe("the shopper session", () => {
     advanceSeconds(30 * 86_400);
     expect(await runCustomerHousekeeping()).toEqual({ customerCodesDeleted: 0, customerSessionsDeleted: 1 });
     expect(await db().customerProfile.count()).toBe(2);
+  });
+
+  it("deletes at most 500 codes and 500 sessions in one run, and never a live session", async () => {
+    const { browser } = await signIn(address());
+    const { customerId } = (await resolveCustomer(browser.cookies.get(ACCOUNT_COOKIE)!))!;
+    await ownerQuery(
+      `INSERT INTO commerce.customer_sessions (customer_id, token_hash, method, expires_at, revoked_at)
+       SELECT $1, 'old-' || i, 'EMAIL_CODE', $2::timestamptz + CASE WHEN i % 2 = 0 THEN interval '0' ELSE interval '90 days' END,
+              CASE WHEN i % 2 = 0 THEN NULL ELSE $2::timestamptz END FROM generate_series(1, 1100) i`,
+      [customerId, new Date(now().getTime() - 31 * 86_400_000)],
+    );
+    await ownerQuery(
+      `INSERT INTO commerce.customer_codes (purpose, email, browser_hash, code_mac, expires_at)
+       SELECT 'SIGN_IN', 'old@example.test', 'b', 'm', $1 FROM generate_series(1, 700)`,
+      [new Date(now().getTime() - 2 * 86_400_000)],
+    );
+    expect(await runCustomerHousekeeping()).toEqual({ customerCodesDeleted: 500, customerSessionsDeleted: 500 });
+    expect(await runCustomerHousekeeping()).toEqual({ customerCodesDeleted: 200, customerSessionsDeleted: 500 });
+    expect(await runCustomerHousekeeping()).toEqual({ customerCodesDeleted: 0, customerSessionsDeleted: 100 });
+    expect(await db().customerSession.count()).toBe(1);
+    expect(await resolveCustomer(browser.cookies.get(ACCOUNT_COOKIE)!)).toMatchObject({ customerId });
   });
 });
 
@@ -617,6 +650,31 @@ describe("continuing with Google", () => {
     expect((await returnFromGoogle(new TestBrowser(), { email: address() })).status).toBe(404);
   });
 
+  it("never replaces another Google account that is already connected", async () => {
+    const [email, authUserId] = [address(), randomUUID()];
+    await db().customerProfile.create({ data: { email, googleSubject: "sub-first", supabaseUserId: authUserId } });
+    const browser = new TestBrowser();
+    expect((await continueWithGoogle(browser, { email, subject: "sub-other" })).location).toBe("/login?connect=google");
+    const sent = await connect(browser);
+    const refused = await enterCode(browser, sent.body.codeId, await shopperCode(email), { purpose: "CONNECT_GOOGLE" });
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+    expect(browser.cookies.has(ACCOUNT_COOKIE)).toBe(false);
+    expect(await db().customerProfile.findFirstOrThrow()).toMatchObject({ googleSubject: "sub-first", supabaseUserId: authUserId });
+  });
+
+  it("limits returns from Google by network address, before anything is exchanged", async () => {
+    const exchange = vi.spyOn(TestVendorOAuthExchanger.prototype, "exchange");
+    const browser = new TestBrowser();
+    const { attempt } = await intent(browser);
+    for (let i = 0; i < LIMITS.account.limit; i++) await rateLimit("account", "ip:" + browser.ip).catch(() => null);
+    const refused = await returnFromGoogle(browser, { email: address(), attempt });
+    expect(refused.status).toBe(303);
+    expect(refused.location).toBe("/login?error=unavailable");
+    expect(exchange).not.toHaveBeenCalled();
+    expect(await db().customerProfile.count()).toBe(0);
+  });
+
   it("does not open an account on a sign-in identity that is waiting to be deleted", async () => {
     const [email, authUserId] = [address(), randomUUID()];
     await db().identityDeletionReservation.create({ data: { supabaseUserId: authUserId, emailHash: identityEmailHash(email) } });
@@ -665,6 +723,24 @@ describe("staff, sellers and shoppers stay apart", () => {
     expect(await seller({ email: leaving, authUserId: leavingUser })).toBeTruthy();
     expect((await grant(address())).role).toBe("SUPPORT");
     expect((await reactivate(1)).isActive).toBe(true);
+  });
+
+  it("does not take an underscore or a percent sign in an address for a wildcard", async () => {
+    const tail = `${randomUUID().slice(0, 8)}@example.test`;
+    await grant(`acb-${tail}`);
+    expect((await signIn(`a_b-${tail}`)).done.status).toBe(200);
+    // The code form refuses a percent sign; Google could still send one.
+    for (const [email, isStaff] of [[`a%-${tail}`, false], [`ACB-${tail}`, true]] as const) {
+      expect(await transaction((tx) => isStaffIdentity(tx, { email }))).toBe(isStaff);
+    }
+    const seller = (email: string) => registerGoogleVendorAccount({ authUserId: randomUUID(), email, displayName: "New Shop" }, { requestId: null });
+    expect(await seller(`a_b-${tail}`)).toBeTruthy();
+    // The address itself still counts, in any case, also when the stored one has capitals.
+    await expectDomainError(seller(`ACB-${tail}`), "ACTION_NOT_ALLOWED");
+    await expectDomainError(grant(`A_B-${tail}`), "ACTION_NOT_ALLOWED");
+    await db().staffMember.create({ data: { authUserId: randomUUID(), email: `Old_Staff-${tail}`, displayName: "Old", role: "SUPPORT" } });
+    await expectDomainError(seller(`old_staff-${tail}`), "ACTION_NOT_ALLOWED");
+    expect((await signIn(`old_staff-${tail}`)).done.status).toBe(403);
   });
 
   it("never lets a staff grant and a first shopper sign-in both succeed for one address", async () => {

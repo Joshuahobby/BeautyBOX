@@ -48,7 +48,7 @@ export async function runHousekeeping(): Promise<HousekeepingResult> {
   return { launchSignupsDeleted, rateLimitBucketsDeleted };
 }
 
-/** Spent shopper codes and ended sessions (Phase 2 M4a, DR-199). Indexed, and usually removes nothing. */
+/** Spent shopper codes and ended sessions (Phase 2 M4a, DR-199): at most 500 of each per run. */
 export const runCustomerHousekeeping = purgeSignInRecords;
 
 /**

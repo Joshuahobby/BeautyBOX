@@ -2,12 +2,15 @@ import "server-only";
 import type { NextRequest, NextResponse } from "next/server";
 import { CODE_SECONDS } from "@/modules/customers/codes";
 import { ACCOUNT_COOKIE, assertShopperAccountsOn, resolveCustomer, type CustomerContext } from "@/modules/customers/identity";
+import { knownBrowserNonce, newKnownBrowser } from "@/modules/customers/limit-keys";
 import { DomainError } from "@/modules/shared/errors";
 import { newOpaqueToken } from "@/server/crypto";
 import { serverEnv } from "@/server/env";
 
 /** Ties an e-mailed code to the browser that asked for it. Only the account API ever receives it. */
 export const CODE_BROWSER_COOKIE = "bb_code";
+/** Limits of its own for a browser that signed in to an address before; never proof of identity (limit-keys.ts). */
+export const KNOWN_BROWSER_COOKIE = "bb_known";
 /** Readable by the page and proves nothing: it only says that asking for the session is worth a request. */
 export const ACCOUNT_HINT_COOKIE = "bb_account_hint";
 
@@ -52,4 +55,12 @@ export function setCodeBrowserCookie(response: NextResponse, token: string) {
 
 export function clearCodeBrowserCookie(response: NextResponse) {
   response.cookies.set(CODE_BROWSER_COOKIE, "", { httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: 0 });
+}
+
+/** After a sign-in: keeps this browser's cookie when it is for this address, else makes a new one (180 days). */
+export function rememberBrowser(request: NextRequest, response: NextResponse, email: string) {
+  if (knownBrowserNonce(request.cookies.get(KNOWN_BROWSER_COOKIE)?.value, email)) return;
+  response.cookies.set(KNOWN_BROWSER_COOKIE, newKnownBrowser(email), {
+    httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: 180 * 86_400,
+  });
 }

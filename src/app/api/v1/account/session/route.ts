@@ -4,7 +4,9 @@ import { connectGoogleWithCode, assertShopperGoogleOn, GOOGLE_CONNECT_COOKIE, go
 import { ACCOUNT_COOKIE, assertShopperAccountsOn, signInWithCode, signOut } from "@/modules/customers/identity";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
-import { clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, setAccountCookie } from "@/server/http/customer";
+import {
+  clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, KNOWN_BROWSER_COOKIE, rememberBrowser, setAccountCookie,
+} from "@/server/http/customer";
 import { rateLimit } from "@/server/http/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +36,9 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   await rateLimit("account", "ip:" + clientAddress(request));
   const { purpose, ...code } = await readJson(request, input);
   // Without the cookie the empty token matches no code, and the answer is the same as for a wrong one.
-  const proof = { ...code, browserToken: request.cookies.get(CODE_BROWSER_COOKIE)?.value ?? "" };
+  const proof = {
+    ...code, browserToken: request.cookies.get(CODE_BROWSER_COOKIE)?.value ?? "", knownBrowser: request.cookies.get(KNOWN_BROWSER_COOKIE)?.value,
+  };
   const meta = { previousToken: request.cookies.get(ACCOUNT_COOKIE)?.value, requestId: ctx.requestId };
   if (purpose === "CONNECT_GOOGLE") await assertShopperGoogleOn();
   const signedIn = purpose === "CONNECT_GOOGLE"
@@ -42,6 +46,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
     : await signInWithCode(proof, meta);
   const response = jsonResponse({ customer: signedIn.customer }, { requestId: ctx.requestId });
   setAccountCookie(response, signedIn.token, signedIn.expiresAt);
+  rememberBrowser(request, response, signedIn.customer.email);
   clearCodeBrowserCookie(response);
   if (purpose === "CONNECT_GOOGLE") response.cookies.set(GOOGLE_CONNECT_COOKIE, "", { ...googleConnectCookieOptions(), maxAge: 0 });
   return response;
@@ -52,8 +57,9 @@ export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
   validateIdempotencyKey(idempotencyKeyFrom(request));
-  await rateLimit("account", "ip:" + clientAddress(request));
+  // Counted per shopper, so a busy shared network cannot keep anybody signed in.
   const customer = await customerFrom(request);
+  await rateLimit("account", customer ? "customer:" + customer.customerId : "ip:" + clientAddress(request));
   if (customer) await signOut(customer, ctx.requestId);
   const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
   clearAccountCookie(response);

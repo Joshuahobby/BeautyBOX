@@ -8,7 +8,9 @@ import {
 import { ACCOUNT_COOKIE } from "@/modules/customers/identity";
 import { isDomainError } from "@/modules/shared/errors";
 import { serverEnv } from "@/server/env";
-import { setAccountCookie } from "@/server/http/customer";
+import { clientAddress } from "@/server/http/api";
+import { rememberBrowser, setAccountCookie } from "@/server/http/customer";
+import { rateLimit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +37,7 @@ export async function GET(request: NextRequest) {
   const query = request.nextUrl.searchParams;
   let result: GoogleReturn;
   try {
+    await rateLimit("account", "ip:" + clientAddress(request));
     result = await completeShopperGoogle(
       {
         cookies: { getAll: () => verifiers, setAll: (list) => { written.push(...list); } }, headers: request.headers,
@@ -52,7 +55,10 @@ export async function GET(request: NextRequest) {
   for (const cookie of written) {
     if (VERIFIER.test(cookie.name) && !cookie.value) response.cookies.set(cookie.name, "", { ...cookie.options, maxAge: 0 });
   }
-  if (result.signedIn) setAccountCookie(response, result.signedIn.token, result.signedIn.expiresAt);
+  if (result.signedIn) {
+    setAccountCookie(response, result.signedIn.token, result.signedIn.expiresAt);
+    rememberBrowser(request, response, result.signedIn.customer.email);
+  }
   if (result.connect) response.cookies.set(GOOGLE_CONNECT_COOKIE, result.connect, googleConnectCookieOptions());
   // A stale return leaves a newer attempt's cookie alone.
   if (result.redirectTo !== SHOPPER_OAUTH_REDIRECTS.restart) {

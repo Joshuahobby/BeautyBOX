@@ -71,6 +71,8 @@ CREATE TABLE commerce.customer_sessions (
 CREATE UNIQUE INDEX customer_sessions_token_hash_key ON commerce.customer_sessions (token_hash);
 CREATE INDEX customer_sessions_customer_id_idx ON commerce.customer_sessions (customer_id);
 CREATE INDEX customer_sessions_expires_at_idx ON commerce.customer_sessions (expires_at);
+-- For clearing sessions that were ended early; open ones are not in it.
+CREATE INDEX customer_sessions_revoked_at_idx ON commerce.customer_sessions (revoked_at) WHERE revoked_at IS NOT NULL;
 
 -- ---------------------------------------------------------------- customer_codes
 

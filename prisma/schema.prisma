@@ -2342,6 +2342,7 @@ model CustomerProfile {
 }
 
 /// Behind the bb_account cookie. Only the keyed hash of the token is stored; 30 days, never extended.
+/// The partial index over ended sessions (customer_sessions_revoked_at_idx) lives in SQL.
 model CustomerSession {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   customerId String    @map("customer_id") @db.Uuid

@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
+import { expect } from "vitest";
+import * as codesRoute from "@/app/api/v1/account/codes/route";
+import * as sessionRoute from "@/app/api/v1/account/session/route";
 import { ownerQuery } from "./harness";
 
 // Shared by the shopper-account tests (Phase 2 M4a): a browser with its own cookies and network
@@ -79,3 +82,17 @@ export async function shopperCode(recipient: string): Promise<string> {
 
 /** A well-formed code that is not the right one. */
 export const wrongCode = (code: string, step = 1) => String((Number(code) + step) % 1_000_000).padStart(6, "0");
+
+export const shopperAddress = (name = "shopper") => `${name}-${randomUUID().slice(0, 8)}@example.test`;
+export const askCode = (browser: TestBrowser, email: string, over: Record<string, unknown> = {}) =>
+  browser.call(codesRoute.POST, "POST", "/account/codes", { body: { email, turnstileToken: "test-pass", ...over } });
+export const enterCode = (browser: TestBrowser, codeId: string, code: string, over: Record<string, unknown> = {}) =>
+  browser.call(sessionRoute.POST, "POST", "/account/session", { body: { codeId, code, ...over } });
+
+/** Signs in with an e-mailed code. Needs FakeEmailAdapter, set after resetDatabase(). */
+export async function signIn(email: string, browser = new TestBrowser()) {
+  const asked = await askCode(browser, email);
+  expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+  const done = await enterCode(browser, asked.body.codeId, await shopperCode(email.trim().toLowerCase()));
+  return { browser, asked, done };
+}

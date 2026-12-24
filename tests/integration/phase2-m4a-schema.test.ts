@@ -150,6 +150,13 @@ describe("order_claims", () => {
   });
 });
 
+describe("customer_sessions", () => {
+  it("has a partial index for clearing ended sessions", async () => {
+    const { rows } = await ownerQuery(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'commerce' AND indexname = 'customer_sessions_revoked_at_idx'`);
+    expect(rows[0]?.indexdef).toMatch(/\(revoked_at\) WHERE \(revoked_at IS NOT NULL\)/);
+  });
+});
+
 describe("identity_deletion_reservations", () => {
   it("reserves a sign-in identity once, and a closed one may keep only the keyed hash", async () => {
     const supabaseUserId = randomUUID();

@@ -3,7 +3,7 @@ import { audit } from "@/modules/audit/audit";
 import { currentSettings } from "@/modules/settings/settings";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
-import { lockPersonaGrants } from "@/modules/shared/personas";
+import { lockPersonaGrants, sameEmail } from "@/modules/shared/personas";
 import { hashToken, newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { consumeCode, verifyCode } from "./codes";
@@ -55,7 +55,10 @@ export async function endCustomerSessions(tx: Tx, customerId: string, only?: { s
   return count;
 }
 
-/** Locks an active customer (lock order: order, then customer_profile, then order_claims). Null when deleted. */
+/**
+ * Locks an active customer. Lock order: order, then customer_profile, then order_claims; and
+ * customer_codes → customer_profile, so spend a code before calling this. Null when deleted.
+ */
 export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
   const [row] = await tx.$queryRaw<{ id: string; email: string }[]>`
     SELECT id, email FROM commerce.customer_profiles WHERE id = ${customerId}::uuid AND deleted_at IS NULL FOR UPDATE`;
@@ -66,7 +69,7 @@ export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: st
 export async function isStaffIdentity(tx: Tx, identity: { email: string; authUserId?: string }): Promise<boolean> {
   const staff = await tx.staffMember.findFirst({
     where: { OR: [
-      { email: { equals: identity.email, mode: "insensitive" } },
+      { email: sameEmail(identity.email) },
       ...(identity.authUserId ? [{ authUserId: identity.authUserId }] : []),
     ] },
     select: { id: true },
@@ -109,7 +112,7 @@ const staffAddress = () =>
  * after the code proved the address.
  */
 export async function signInWithCode(
-  input: { codeId: string; code: string; browserToken: string },
+  input: { codeId: string; code: string; browserToken: string; knownBrowser?: string },
   meta: { previousToken?: string | null; requestId: string | null },
 ): Promise<SignedIn> {
   const proof = await verifyCode({ ...input, purpose: "SIGN_IN" });
@@ -142,11 +145,23 @@ export async function signOut(customer: CustomerContext, requestId: string | nul
 }
 
 const DAY_SECONDS = 86_400;
+const PURGE_BATCH = 500;
 
-/** Codes go a day after they expire, sessions 30 days after they ended (DR-199). */
+/**
+ * Codes go a day after they expire, sessions 30 days after they ended (DR-199). At most 500 of each per
+ * run, the oldest first; the next run, a minute later, takes the rest. Every branch reads one index.
+ */
 export async function purgeSignInRecords(): Promise<{ customerCodesDeleted: number; customerSessionsDeleted: number }> {
-  const codes = await db().customerCode.deleteMany({ where: { expiresAt: { lt: addSeconds(now(), -DAY_SECONDS) } } });
+  const spent = addSeconds(now(), -DAY_SECONDS);
   const ended = addSeconds(now(), -30 * DAY_SECONDS);
-  const sessions = await db().customerSession.deleteMany({ where: { OR: [{ expiresAt: { lt: ended } }, { revokedAt: { lt: ended } }] } });
-  return { customerCodesDeleted: codes.count, customerSessionsDeleted: sessions.count };
+  const customerCodesDeleted = await db().$executeRaw`
+    DELETE FROM commerce.customer_codes WHERE id = ANY (ARRAY(
+      SELECT id FROM commerce.customer_codes WHERE expires_at < ${spent} ORDER BY expires_at LIMIT ${PURGE_BATCH}))`;
+  const customerSessionsDeleted = await db().$executeRaw`
+    DELETE FROM commerce.customer_sessions WHERE id = ANY (ARRAY(
+      (SELECT id FROM commerce.customer_sessions WHERE revoked_at < ${ended} ORDER BY revoked_at LIMIT ${PURGE_BATCH})
+      UNION
+      (SELECT id FROM commerce.customer_sessions WHERE expires_at < ${ended} ORDER BY expires_at LIMIT ${PURGE_BATCH})
+      LIMIT ${PURGE_BATCH}))`;
+  return { customerCodesDeleted, customerSessionsDeleted };
 }

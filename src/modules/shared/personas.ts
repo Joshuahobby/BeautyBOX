@@ -10,11 +10,17 @@ export async function lockPersonaGrants(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('beautybox:persona-grants'))`;
 }
 
+/**
+ * The same address in any case. Prisma compares with ILIKE here, where `_` and `%` are wildcards: they are
+ * escaped, so a_b@… never matches acb@…. Stored addresses may have capitals (Google sends them as they are).
+ */
+export const sameEmail = (email: string) => ({ equals: email.trim().toLowerCase().replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const });
+
 export function identityMatch(identity: PersonaIdentity) {
   return {
     OR: [
       { authUserId: identity.authUserId },
-      { email: { equals: identity.email.trim().toLowerCase(), mode: "insensitive" as const } },
+      { email: sameEmail(identity.email) },
     ],
   };
 }

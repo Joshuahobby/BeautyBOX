@@ -1,5 +1,6 @@
 import "server-only";
 import { randomInt, randomUUID } from "node:crypto";
+import { after } from "next/server";
 import { z } from "zod";
 import { emailAdapter, turnstileAdapter } from "@/adapters/registry";
 import type { EmailSendResult } from "@/adapters/email/types";
@@ -9,9 +10,10 @@ import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { vendorEmailIsOff } from "@/modules/vendors/notifications";
 import { constantTimeEqual, hashToken, newOpaqueToken } from "@/server/crypto";
-import { db, transaction, type Tx } from "@/server/db";
-import { rateLimit } from "@/server/http/rate-limit";
+import { db, transaction, type Db, type Tx } from "@/server/db";
+import { rateLimit, refundRateLimit, type RateLimitHit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
+import { knownBrowserNonce, limitAddress } from "./limit-keys";
 
 // E-mailed 6-digit codes for shoppers (Phase 2 M4a, DR-199). A code lasts 10 minutes, allows 5 attempts,
 // works once, and is bound to one purpose and to the browser that asked (the bb_code cookie). Only a
@@ -19,7 +21,11 @@ import { logEvent } from "@/server/log";
 // same answer whoever the address belongs to: nothing here looks the address up.
 
 export type CodePurpose = "SIGN_IN" | "CLAIM_ORDER" | "DELETE_ACCOUNT" | "CONNECT_GOOGLE";
-export type IssueCodeInput = { purpose: CodePurpose; email: string; browserToken: string; customerId?: string; orderId?: string };
+export type IssueCodeInput = {
+  purpose: CodePurpose; email: string; browserToken: string; customerId?: string; orderId?: string;
+  /** The raw bb_known cookie. It only picks which limit counts (limit-keys.ts). */
+  knownBrowser?: string;
+};
 export type IssuedCode = { codeId: string; expiresAt: Date; resendAfterSeconds: 60 };
 
 export const CODE_SECONDS = 600;
@@ -61,74 +67,114 @@ async function send(id: string, purpose: CodePurpose, to: string, code: string):
 const unavailable = () =>
   new DomainError("PROVIDER_UNAVAILABLE", "We cannot e-mail you a code at the moment. Please try again later.");
 
-async function limitIssue(input: IssueCodeInput, email: string): Promise<{ mayDeliver: boolean }> {
+/**
+ * Who a sign-in, Google or deletion code counts against. An account being deleted counts by itself, and a
+ * browser that signed in to this address before has limits of its own, so a stranger cannot use them up.
+ */
+function limitSubject(purpose: CodePurpose, email: string, customerId: string | null | undefined, knownBrowser: string | undefined): string {
+  if (purpose === "DELETE_ACCOUNT") return "customer:" + customerId;
+  const nonce = knownBrowserNonce(knownBrowser, email);
+  return nonce ? `known:${nonce}:${email}` : "email:" + limitAddress(email);
+}
+
+async function limitIssue(input: IssueCodeInput, email: string): Promise<{ mayDeliver: boolean; hits: RateLimitHit[] }> {
   if (input.purpose !== "CLAIM_ORDER") {
-    await rateLimit("customerCodeEmail", "email:" + email);
-    return { mayDeliver: true };
+    return { mayDeliver: true, hits: [await rateLimit("customerCodeEmail", limitSubject(input.purpose, email, input.customerId, input.knownBrowser))] };
   }
   // The address behind an order is not the asker's own, so its limit must not show: the asking account is
   // limited openly, and an address that already had its three codes silently gets no more.
-  await rateLimit("customerCodeEmail", "claim-customer:" + input.customerId);
+  const asking = await rateLimit("customerCodeEmail", "claim-customer:" + input.customerId);
   try {
-    await rateLimit("customerCodeEmail", "claim-email:" + email);
-    return { mayDeliver: true };
+    return { mayDeliver: true, hits: [asking, await rateLimit("customerCodeEmail", "claim-email:" + limitAddress(email))] };
   } catch (error) {
-    if (error instanceof DomainError && error.code === "RATE_LIMITED") return { mayDeliver: false };
+    if (error instanceof DomainError && error.code === "RATE_LIMITED") return { mayDeliver: false, hits: [asking] };
     throw error;
+  }
+}
+
+/** One minute between two codes for the same purpose in one browser. */
+async function assertWaited(client: Db | Tx, purpose: CodePurpose, email: string, browser: string): Promise<void> {
+  const at = now();
+  const last = await client.customerCode.findFirst({
+    // A shopper who mistyped the address can correct it at once. A claim waits whatever order it names,
+    // so the wait never tells a matched order from an unmatched one.
+    where: { browserHash: browser, purpose, createdAt: { gt: addSeconds(at, -RESEND_SECONDS) }, ...(purpose === "CLAIM_ORDER" ? {} : { email }) },
+    orderBy: { createdAt: "desc" }, select: { createdAt: true },
+  });
+  if (!last) return;
+  throw new DomainError("RATE_LIMITED", "Please wait before requesting another code.", {
+    retryAfterSeconds: Math.max(1, Math.ceil((addSeconds(last.createdAt, RESEND_SECONDS).getTime() - at.getTime()) / 1000)),
+  });
+}
+
+/** After the response when there is one to wait for; otherwise now, because nothing else would do the work. */
+async function afterResponseOrNow(task: () => Promise<unknown>): Promise<void> {
+  try {
+    after(task);
+  } catch {
+    // No request scope (a script or a test).
+    await task();
   }
 }
 
 async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode> {
   const { purpose, customerId, orderId } = input;
   const email = input.email.trim().toLowerCase();
-  if (purpose === "CLAIM_ORDER" && !customerId) throw new Error("A claim code needs the asking customer");
+  if ((purpose === "CLAIM_ORDER" || purpose === "DELETE_ACCOUNT") && !customerId) throw new Error("This code needs the asking customer");
   // Refused before the limits and any write: a code that cannot be sent is never issued.
   if (await vendorEmailIsOff()) throw unavailable();
-  const { mayDeliver } = await limitIssue(input, email);
+  const browser = browserHash(input.browserToken);
+  // Before the limits, so asking again too early costs nothing. Decided again under the lock below.
+  await assertWaited(db(), purpose, email, browser);
+  const { mayDeliver, hits } = await limitIssue(input, email);
+  const refund = () => Promise.all(hits.map(refundRateLimit));
   const deliver = wanted && mayDeliver;
 
-  const browser = browserHash(input.browserToken);
   const id = randomUUID();
   const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
-  const expiresAt = await transaction(async (tx) => {
-    // One browser asks for one code at a time.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-code:" + browser}))`;
-    const at = now();
-    const last = await tx.customerCode.findFirst({
-      // A shopper who mistyped the address can correct it at once. A claim waits whatever order it names,
-      // so the wait never tells a matched order from an unmatched one.
-      where: { browserHash: browser, purpose, createdAt: { gt: addSeconds(at, -RESEND_SECONDS) }, ...(purpose === "CLAIM_ORDER" ? {} : { email }) },
-      orderBy: { createdAt: "desc" }, select: { createdAt: true },
-    });
-    if (last) {
-      throw new DomainError("RATE_LIMITED", "Please wait before requesting another code.", {
-        retryAfterSeconds: Math.max(1, Math.ceil((addSeconds(last.createdAt, RESEND_SECONDS).getTime() - at.getTime()) / 1000)),
+  let expiresAt: Date;
+  try {
+    expiresAt = await transaction(async (tx) => {
+      // One browser asks for one code at a time.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-code:" + browser}))`;
+      await assertWaited(tx, purpose, email, browser);
+      const at = now();
+      // Only this browser's earlier codes: asking elsewhere cannot cancel someone else's sign-in.
+      await tx.customerCode.updateMany({ where: { browserHash: browser, purpose, consumedAt: null, expiresAt: { gt: at } }, data: { expiresAt: at } });
+      const until = addSeconds(at, CODE_SECONDS);
+      await tx.customerCode.create({ data: {
+        id, purpose, email, browserHash: browser, customerId, orderId, createdAt: at, expiresAt: until,
+        // A code that is not delivered is keyed to a random secret, so no six digits can ever match it.
+        codeMac: codeMac(id, purpose, browser, deliver ? code : newOpaqueToken()),
+      } });
+      await audit(tx, {
+        actor: { type: "CUSTOMER", id: customerId ?? null }, entityType: "customer_code", entityId: id,
+        action: "CUSTOMER_CODE_ISSUED", after: { purpose },
       });
-    }
-    // Only this browser's earlier codes: asking elsewhere cannot cancel someone else's sign-in.
-    await tx.customerCode.updateMany({ where: { browserHash: browser, purpose, consumedAt: null, expiresAt: { gt: at } }, data: { expiresAt: at } });
-    const until = addSeconds(at, CODE_SECONDS);
-    await tx.customerCode.create({ data: {
-      id, purpose, email, browserHash: browser, customerId, orderId, createdAt: at, expiresAt: until,
-      // A code that is not delivered is keyed to a random secret, so no six digits can ever match it.
-      codeMac: codeMac(id, purpose, browser, deliver ? code : newOpaqueToken()),
-    } });
-    await audit(tx, {
-      actor: { type: "CUSTOMER", id: customerId ?? null }, entityType: "customer_code", entityId: id,
-      action: "CUSTOMER_CODE_ISSUED", after: { purpose },
+      return until;
     });
-    return until;
-  });
+  } catch (error) {
+    // No code exists, so none is charged: usually two requests at once, of which one has to wait.
+    await refund();
+    throw error;
+  }
 
   const issued: IssuedCode = { codeId: id, expiresAt, resendAfterSeconds: RESEND_SECONDS };
   if (!deliver) return issued;
-  const result = await send(id, purpose, email, code);
-  if (result.kind === "ACCEPTED") return issued;
-  logEvent("warn", "customer_code_not_confirmed", { codeId: id, purpose, outcome: result.kind });
-  // UNKNOWN may have arrived, and the answer already tells the shopper to look in the inbox. For a claim, a
-  // refused delivery would reveal that the order was found, so the answer stays the same there too.
-  if (result.kind === "UNKNOWN" || purpose === "CLAIM_ORDER") return issued;
+  const sendAndLog = async () => {
+    const { kind } = await send(id, purpose, email, code);
+    if (kind !== "ACCEPTED") logEvent("warn", "customer_code_not_confirmed", { codeId: id, purpose, outcome: kind });
+    return kind;
+  };
+  if (purpose === "CLAIM_ORDER") {
+    // Neither the time a claim takes nor a refused delivery may reveal that the order was found.
+    await afterResponseOrNow(sendAndLog);
+    return issued;
+  }
+  // UNKNOWN may have arrived, and the answer already tells the shopper to look in the inbox.
+  if ((await sendAndLog()) !== "FAILED") return issued;
   await db().customerCode.updateMany({ where: { id, consumedAt: null }, data: { expiresAt: now() } });
+  await refund();
   throw unavailable();
 }
 
@@ -145,14 +191,19 @@ export function issueSilentCode(input: IssueCodeInput): Promise<IssuedCode> {
   return issue(input, false);
 }
 
-/** POST /account/codes with the address the shopper typed: network limit, then the security check, then the code. */
+/**
+ * POST /account/codes with the address the shopper typed. The security check comes before the network's
+ * few codes are counted, so failed checks cannot use those up; the looser limit bounds the checks.
+ */
 export async function requestShopperCode(
-  input: { purpose: "SIGN_IN" | "CONNECT_GOOGLE"; email: string; turnstileToken: string; browserToken: string },
+  input: { purpose: "SIGN_IN" | "CONNECT_GOOGLE"; email: string; turnstileToken: string; browserToken: string; knownBrowser?: string },
   meta: { remoteIp: string },
 ): Promise<IssuedCode> {
+  const { turnstileToken, ...code } = input;
+  await rateLimit("account", "ip:" + meta.remoteIp);
+  await assertHuman(turnstileToken, meta.remoteIp);
   await rateLimit("customerCodeAddress", "ip:" + meta.remoteIp);
-  await assertHuman(input.turnstileToken, meta.remoteIp);
-  return issueCode({ purpose: input.purpose, email: input.email, browserToken: input.browserToken });
+  return issueCode(code);
 }
 
 export async function assertHuman(token: string, remoteIp: string): Promise<void> {
@@ -166,7 +217,7 @@ const verified = Symbol("verified customer code");
 export type CodeProof = { readonly [verified]: string };
 
 /** Call BEFORE opening the mutation transaction. Even a rejected guess commits. */
-export async function verifyCode(input: { codeId: string; code: string; purpose: CodePurpose; browserToken: string }): Promise<CodeProof> {
+export async function verifyCode(input: { codeId: string; code: string; purpose: CodePurpose; browserToken: string; knownBrowser?: string }): Promise<CodeProof> {
   if (!CODE_ID.safeParse(input.codeId).success) throw proofRejected();
   const browser = browserHash(input.browserToken);
   const open = Prisma.sql`id = ${input.codeId}::uuid AND purpose = ${input.purpose} AND browser_hash = ${browser}
@@ -174,9 +225,16 @@ export async function verifyCode(input: { codeId: string; code: string; purpose:
   const [target] = await db().$queryRaw<{ email: string; customerId: string | null }[]>`
     SELECT email, customer_id AS "customerId" FROM commerce.customer_codes WHERE ${open}`;
   if (!target) throw proofRejected();
-  // Counted against the address being proved, so new codes or browsers do not buy more guesses. For a claim
-  // the asker does not know the address, so the asking account is counted.
-  await rateLimit("customerCodeVerify", input.purpose === "CLAIM_ORDER" ? "customer:" + target.customerId : "email:" + target.email);
+  // Counted against the address or account being proved, so new codes or browsers do not buy more guesses.
+  if (input.purpose === "CLAIM_ORDER") {
+    await rateLimit("customerCodeVerify", "claim-customer:" + target.customerId);
+    // Also over all accounts, but the asker does not know the address, so its limit must not show.
+    await rateLimit("customerCodeVerify", "claim-email:" + limitAddress(target.email)).catch((error) => {
+      throw error instanceof DomainError && error.code === "RATE_LIMITED" ? proofRejected() : error;
+    });
+  } else {
+    await rateLimit("customerCodeVerify", limitSubject(input.purpose, target.email, target.customerId, input.knownBrowser));
+  }
   const [row] = await db().$queryRaw<{ id: string; code_mac: string }[]>`
     UPDATE commerce.customer_codes SET attempts = attempts + 1 WHERE ${open} RETURNING id, code_mac`;
   if (!row || !constantTimeEqual(row.code_mac, codeMac(row.id, input.purpose, browser, input.code))) throw proofRejected();

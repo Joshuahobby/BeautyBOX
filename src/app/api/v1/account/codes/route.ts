@@ -5,7 +5,7 @@ import { assertShopperGoogleOn, GOOGLE_CONNECT_COOKIE, googleConnectCookieOption
 import { assertShopperAccountsOn } from "@/modules/customers/identity";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
-import { codeBrowserToken, setCodeBrowserCookie } from "@/server/http/customer";
+import { codeBrowserToken, KNOWN_BROWSER_COOKIE, setCodeBrowserCookie } from "@/server/http/customer";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   const email = body.purpose === "CONNECT_GOOGLE" ? openGoogleProof(sealed).email : body.email;
   const browserToken = codeBrowserToken(request);
   const issued = await requestShopperCode(
-    { purpose: body.purpose ?? "SIGN_IN", email, turnstileToken: body.turnstileToken, browserToken },
+    { purpose: body.purpose ?? "SIGN_IN", email, turnstileToken: body.turnstileToken, browserToken, knownBrowser: request.cookies.get(KNOWN_BROWSER_COOKIE)?.value },
     { remoteIp: clientAddress(request) },
   );
   const response = jsonResponse(
