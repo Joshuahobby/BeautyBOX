@@ -5,7 +5,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
-import { canViewOrder, viewerKey, type OrderViewer } from "@/modules/orders/access";
+import { canViewOrder, orderAccess, viewerKey, type OrderViewer } from "@/modules/orders/access";
 
 // Durable, pollable operations (contract Operation). Customer: cancellation requests.
 // Staff: payment/refund reconcile and private-link reissue. An operation records that
@@ -101,6 +101,8 @@ export async function requestCancellation(
     const ref = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { checkoutId: true } });
     await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ref.checkoutId}::uuid FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+    // Again under the lock: the shopper may have left the account, or deleted it, while this waited.
+    if (!(await orderAccess(orderId, viewer, tx))) throw notFound();
     const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
     if (order.version !== input.expectedVersion) {
       throw new DomainError("VERSION_CONFLICT", "This order was updated. Review its current status before asking to cancel.");
@@ -143,7 +145,7 @@ export async function getStaffOperation(operationId: string): Promise<OperationV
  * and compared below, so never reword one in place: requests closed before keep the old words. To change what
  * is written from now on, add the new sentence and keep comparing with the old one too.
  */
-const LEFT_BY_SHOPPER = {
+export const LEFT_BY_SHOPPER = {
   PAID_BY_SOMEBODY_ELSE: "Somebody else paid for this order afterwards.",
   ACCOUNT_DELETED: "The shopper deleted their account before this order was paid.",
 } as const;

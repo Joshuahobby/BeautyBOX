@@ -1,7 +1,7 @@
 import "server-only";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { closeCancellationRequest, type LeftByShopper } from "@/modules/operations/operations";
+import { closeCancellationRequest, LEFT_BY_SHOPPER, type LeftByShopper } from "@/modules/operations/operations";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
 import { normalizeOrderReference, phoneMatchesOrder } from "@/modules/orders/private-links";
 import { now } from "@/modules/shared/clock";
@@ -82,11 +82,19 @@ export async function claimOrder(
  * row. The payer's own claim stays through payment retries; a claim from an earlier try by somebody else on
  * the same phone ends, also when nobody is signed in now. Nothing here may stop a payment: an account
  * deleted meanwhile just leaves a guest order. Returns whose claim it found.
+ *
+ * Without an active claim the order may still be a deleted shopper's: a deletion leaves their request and alerts
+ * while a payment has no certain outcome (deletion.ts). The first payment after it is somebody else's, or the same
+ * person's as a guest. Later ones are that payer's retries, so what they set going themselves stays.
  */
 export async function claimAtCheckout(
   tx: Tx, orderId: string, customer: CustomerContext | null, requestId: string | null,
 ): Promise<"NOBODY" | "PAYER" | "SOMEBODY_ELSE"> {
-  const earlier = await tx.orderClaim.findFirst({ where: { orderId, revokedAt: null }, select: { id: true, customerId: true } });
+  // The active claim, or else the one that ended last.
+  const latest = await tx.orderClaim.findFirst({
+    where: { orderId }, orderBy: { revokedAt: { sort: "desc", nulls: "first" } }, select: { id: true, customerId: true, revokedAt: true, revokedReason: true },
+  });
+  const earlier = latest?.revokedAt === null ? latest : null;
   if (earlier && earlier.customerId === customer?.customerId) return "PAYER";
   // Locked before the earlier claim is touched (lockCustomer); saveClaim locks it again at no cost.
   if (customer) await lockCustomer(tx, customer.customerId);
@@ -98,7 +106,10 @@ export async function claimAtCheckout(
     });
   }
   if (customer) await saveClaim(tx, orderId, customer.customerId, "CHECKOUT", requestId);
-  return earlier ? "SOMEBODY_ELSE" : "NOBODY";
+  if (earlier) return "SOMEBODY_ELSE";
+  if (!latest?.revokedAt || latest.revokedReason !== "ACCOUNT_DELETED") return "NOBODY";
+  const paidSince = await tx.paymentAttempt.findFirst({ where: { orderId, createdAt: { gt: latest.revokedAt } }, select: { id: true } });
+  return paidSince ? "NOBODY" : "SOMEBODY_ELSE";
 }
 
 /**
@@ -110,7 +121,7 @@ export async function claimAtCheckout(
 export async function endRequestAndAlerts(
   tx: Tx, orderId: string, why: LeftByShopper, customerId: string | null, requestId: string | null,
 ): Promise<void> {
-  const event = { actor: { type: "CUSTOMER" as const, id: customerId }, entityType: "order", entityId: orderId, requestId };
+  const event = { actor: { type: "CUSTOMER" as const, id: customerId }, entityType: "order", entityId: orderId, reason: LEFT_BY_SHOPPER[why], requestId };
   const devices = (await tx.pushEnrollment.updateMany({ where: { orderId, subscription: { not: null } }, data: { subscription: null } })).count;
   const requests = await closeCancellationRequest(tx, orderId, why);
   if (devices > 0) await audit(tx, { ...event, action: "ORDER_ALERTS_ENDED", after: { reason: why, devices } });

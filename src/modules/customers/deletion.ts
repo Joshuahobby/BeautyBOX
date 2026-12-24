@@ -68,12 +68,15 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
 
 /**
  * The account's unpaid orders with a cancellation request or alerts still going. Somebody else may pay such an
- * order later, on the phone it was placed on, and by then no claim says that it was not theirs from the start.
+ * order later, on the phone it was placed on. Left out while a payment has no certain outcome yet: nobody else can
+ * pay the order then, and if the money still arrives, staff must see that the shopper asked to cancel. If it does
+ * not, the next payment by somebody else ends them (claimAtCheckout).
  */
 async function unpaidWithRequestOrAlerts(tx: Tx, customerId: string): Promise<string[]> {
   const orders = await tx.order.findMany({
     where: {
       state: "AWAITING_PAYMENT", claims: { some: { customerId, revokedAt: null } },
+      attempts: { none: { OR: [{ state: { in: ["CREATED", "PENDING"] } }, { verificationFlag: { not: null } }] } },
       OR: [
         { operations: { some: { type: "CANCELLATION_REQUEST", state: "PENDING" } } },
         { pushEnrollments: { some: { subscription: { not: null } } } },

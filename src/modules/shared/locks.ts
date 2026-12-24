@@ -21,6 +21,8 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // of both lists except the last two: ... -> push_enrollments -> operations -> sellers -> vendor_payouts.
 // Whoever ends them for the order holds the order, as enrolling does. A device that withdraws, a delivery
 // that is over and the expiry sweep change enrolments without it, and lock nothing of the order after that.
+// The enrolments of several orders have no fixed order against the sweep and `unsubscribe` (push.ts): a deadlock
+// there is tried again, or the sweep runs again on the next tick, and no payment is touched.
 //
 // An account deletion goes nearly all the way: persona grants, the account's codes, this browser's open
 // checkouts (ASC id), the account's orders that close in it together with its other unpaid ones (ASC id, one

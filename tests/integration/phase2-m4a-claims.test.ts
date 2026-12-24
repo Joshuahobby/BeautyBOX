@@ -27,7 +27,8 @@ import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { enroll } from "@/modules/notifications/push";
 import { reissueOrderAccess } from "@/modules/orders/access-reissue";
 import { revokeOrderAccess } from "@/modules/orders/private-links";
-import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
+import { getStaffOrder } from "@/modules/orders/staff-views";
+import { applyVerifiedFailure, applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import { requestStaffPayment, requoteStaffOrder, staffPaymentReadiness } from "@/modules/payments/staff-request";
 import { startPayment } from "@/modules/payments/start-payment";
 import { getSettings, updateSettings } from "@/modules/settings/admin";
@@ -1292,12 +1293,12 @@ describe("signing out of a shared browser", () => {
     return asked.body.id as string;
   };
   /** The first shopper's payment failed. Their own phone gets the order's alerts, and they asked to cancel. */
-  const unpaidWithRequest = async () => {
+  const unpaidWithRequest = async (payerPhone: string = PHONES.fail) => {
     const alerts = await alertsOn();
     const { browser, guest } = await guestBrowser();
     const { customer, email } = await account(browser);
     await addToCart(guest, shop.cleanser.id, 1);
-    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    const orderId = await payAt(browser, await readyCheckout(guest), payerPhone);
     await drainJobs();
     await settleAndDrain();
     const phone = await anotherSession(customer.customerId);
@@ -1355,6 +1356,10 @@ describe("signing out of a shared browser", () => {
       const by = { actorType: "CUSTOMER", actorId: customer.customerId, entityType: "order", entityId: orderId };
       expect(await closings()).toMatchObject([{ ...by, afterSummary: { reason: "ACCOUNT_DELETED", requests: 1 } }]);
       expect(await db().auditEvent.findMany({ where: { action: "ORDER_ALERTS_ENDED" } })).toMatchObject([{ ...by, afterSummary: { reason: "ACCOUNT_DELETED", devices: 1 } }]);
+      // Staff read why in the order's history.
+      const why = "The shopper deleted their account before this order was paid.";
+      const { audit } = await getStaffOrder(await staffIdentity("SUPPORT"), orderId);
+      for (const action of ["CANCELLATION_REQUEST_CLOSED", "ORDER_ALERTS_ENDED"]) expect(audit).toContainEqual(expect.objectContaining({ action, reason: why }));
 
       if (withAccount) await account(browser);
       expect(await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS))).toBe(orderId);
@@ -1384,6 +1389,79 @@ describe("signing out of a shared browser", () => {
     expect((await (await deletion(phone, email))()).status).toBe(204);
     expect([await state(requestId), await alertsLeft(orderId), await state(theirRequest)]).toEqual(["FAILED", 0, "PENDING"]);
   });
+
+  it("ends the requests of unpaid orders on two devices, and closes only the one on the device that deletes", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer, email } = await account(browser);
+    const other = await guestBrowser();
+    await anotherSession(customer.customerId, other.browser);
+    const orders: { orderId: string; requestId: string }[] = [];
+    for (const here of [{ browser, guest }, other]) {
+      await addToCart(here.guest, shop.cleanser.id, 1);
+      const orderId = await payAt(here.browser, await readyCheckout(here.guest), PHONES.fail);
+      await drainJobs();
+      await settleAndDrain();
+      orders.push({ orderId, requestId: await askToCancel(here.browser, orderId) });
+    }
+    expect((await (await deletion(browser, email))()).status).toBe(204);
+    const [mine, elsewhere] = await Promise.all(orders.map(async ({ orderId, requestId }) => ({
+      request: (await db().operation.findUniqueOrThrow({ where: { id: requestId } })).state,
+      closed: (await db().order.findUniqueOrThrow({ where: { id: orderId } })).guestAccessRevokedAt,
+    })));
+    expect(mine).toEqual({ request: "FAILED", closed: expect.any(Date) });
+    expect(elsewhere).toEqual({ request: "FAILED", closed: null });
+  });
+
+  /** The first shopper's payment has no answer yet, its stock hold is over, and they deleted the account elsewhere. */
+  const deletedWhilePaying = async () => {
+    const first = await unpaidWithRequest(PHONES.neverSettles);
+    const staff = await staffIdentity("ADMIN");
+    const { expiresAt } = await db().reservation.findFirstOrThrow({ where: { orderId: first.orderId } });
+    advanceSeconds((expiresAt.getTime() - now().getTime()) / 1000 + 1);
+    await drainJobs();
+    const attempt = await db().paymentAttempt.findFirstOrThrow({ where: { orderId: first.orderId } });
+    expect(attempt.state).toBe("PENDING");
+    expect((await (await deletion(first.phone, first.email))()).status).toBe(204);
+    expect((await getStaffOrder(staff, first.orderId)).cancellationRequest).toMatchObject({ operationId: first.requestId });
+    expect(await alertsLeft(first.orderId)).toBe(1);
+    expect(await closings()).toEqual([]);
+    return { ...first, attempt, staff };
+  };
+
+  it("lets staff still see the request when the deleted shopper's payment succeeds after all", async () => {
+    const { alerts, attempt, orderId, requestId, staff, theirDevice } = await deletedWhilePaying();
+    expect(await applyVerifiedSuccess(attempt.id, {
+      amountRwf: Number(attempt.amountRwf), currency: "RWF", providerTransactionId: "late", providerStatus: "COMPLETED", evidenceRef: "late",
+    })).toBe("APPLIED");
+    await drainJobs();
+    expect(await getStaffOrder(staff, orderId)).toMatchObject({ state: "PAID", cancellationRequest: { operationId: requestId } });
+    expect(alerts.sentTo(theirDevice.endpoint)).toBeGreaterThan(0);
+  });
+
+  it.each([["another account", true], ["a guest", false]] as const)(
+    "does not carry it over when that payment fails and %s pays, whose own request then stays", async (_who, withAccount) => {
+      const { alerts, attempt, browser, guest, orderId, requestId, staff, theirDevice } = await deletedWhilePaying();
+      await applyVerifiedFailure(attempt.id, { failureCode: "PAYER_DECLINED", providerStatus: "FAILED" });
+      expect((await getStaffOrder(staff, orderId)).cancellationRequest).toMatchObject({ operationId: requestId });
+
+      if (withAccount) await account(browser);
+      expect(await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS), PHONES.fail)).toBe(orderId);
+      expect((await db().operation.findUniqueOrThrow({ where: { id: requestId } })).state).toBe("FAILED");
+      expect(await closings()).toMatchObject([{ afterSummary: { reason: "PAID_BY_SOMEBODY_ELSE" }, reason: "Somebody else paid for this order afterwards." }]);
+      await drainJobs();
+      await settleAndDrain();
+      const mine = device();
+      await enroll({ guestSession: guest, orderSessionTokens: [], customer: null }, { orderId, subscription: mine, locale: "en" });
+      const own = await askToCancel(browser, orderId);
+      // Paying again is the same shopper's retry.
+      expect(await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS))).toBe(orderId);
+      await drainJobs();
+      await settleAndDrain();
+      expect(await open(browser, orderId)).toMatchObject({ status: 200, body: { state: "PAID", cancellationRequest: { operationId: own, state: "PENDING" } } });
+      expect(alerts.sentTo(mine.endpoint)).toBeGreaterThan(0);
+      expect(alerts.sentTo(theirDevice.endpoint)).toBe(0);
+      expect(await closings()).toHaveLength(1);
+    });
 
   it("ends the first shopper's claim too when accounts were switched off before the next person pays", async () => {
     const { alerts, browser, guest, customer, orderId, phone, theirDevice, requestId } = await unpaidWithRequest();
@@ -1441,6 +1519,36 @@ describe("signing out of a shared browser", () => {
     });
     await Promise.all(running);
   };
+
+  it.each([
+    ["the sign-out here", "sign-out", false],
+    ["the deletion here", "deletion", false],
+    ["the deletion on another device", "deletion", true],
+  ] as const)("makes no cancellation request that waited behind %s", async (_what, way, fromOtherDevice) => {
+    const { browser, guest } = await guestBrowser();
+    const { customer, email } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    const asking = fromOtherDevice ? await anotherSession(customer.customerId) : browser;
+    const remove = way === "deletion" ? await deletion(browser, email) : () => signOut(browser);
+    const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    let left = 0;
+    let asked: Awaited<ReturnType<TestBrowser["call"]>> | undefined;
+    await inTurn(orderId, "checkouts", [
+      async () => { left = (await remove()).status; },
+      async () => {
+        asked = await asking.call(cancellationRoute.POST, "POST", `/orders/${orderId}/cancellation-requests`, {
+          params: { orderId }, body: { expectedVersion: version, reason: "Not needed any more" },
+        });
+      },
+    ]);
+    expect([left, asked!.status]).toEqual([204, 404]);
+    expect(await db().operation.count({ where: { orderId } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: "CANCELLATION_REQUESTED" } })).toBe(0);
+  });
+
   const plentyOfStock = async () => (await createProduct({
     sellerId: shop.seller.id, locationId: shop.location.id, dataOrigin: "SYNTHETIC_DEMO", brand: "Test Brand", description: "Test product",
     categorySlug: "skincare", slug: "plenty", title: "Plenty", variants: [{ sku: "T-PLENTY", priceRwf: 9000, lots: [{ quantity: 30 }] }],
