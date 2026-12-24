@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
+import * as delivery from "@/adapters/push/web";
 import { setAdaptersForTests } from "@/adapters/registry";
 import * as deletionRoute from "@/app/api/v1/account/deletion/route";
 import * as deletionCodeRoute from "@/app/api/v1/account/deletion-code/route";
@@ -18,25 +19,28 @@ import * as cancellationRoute from "@/app/api/v1/orders/[orderId]/cancellation-r
 import * as choiceRoute from "@/app/api/v1/orders/[orderId]/choice/route";
 import * as claimRoute from "@/app/api/v1/orders/[orderId]/claim/route";
 import * as reorderRoute from "@/app/api/v1/orders/[orderId]/reorder/route";
-import { getCartView } from "@/modules/cart/cart";
+import { getCartView, setCartLine } from "@/modules/cart/cart";
 import { lockCustomerCodes } from "@/modules/customers/codes";
 import { ACCOUNT_COOKIE, lockCustomer, openCustomerSession, resolveCustomer } from "@/modules/customers/identity";
 import { createProduct } from "@/modules/dev/fixtures";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
+import { enroll } from "@/modules/notifications/push";
 import { reissueOrderAccess } from "@/modules/orders/access-reissue";
 import { revokeOrderAccess } from "@/modules/orders/private-links";
 import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
 import { requestStaffPayment, requoteStaffOrder, staffPaymentReadiness } from "@/modules/payments/staff-request";
 import { startPayment } from "@/modules/payments/start-payment";
+import { getSettings, updateSettings } from "@/modules/settings/admin";
+import * as mobile from "@/modules/settings/mobile";
 import { now } from "@/modules/shared/clock";
-import { db, transaction } from "@/server/db";
+import { db, setDbForTests, transaction } from "@/server/db";
 import { account, copyOrder, guestBrowser, openLink, placeOrder, RECIPIENT_PHONE } from "./account-order-helpers";
 import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
 import {
   addToCart, advanceSeconds, DEST_3KM, drainJobs, key, ownerQuery, PHONES, readyCheckout, resetDatabase, seedShop, settleAndDrain,
   startFreshRateLimitWindow, type Shop,
 } from "./harness";
-import { captureSql, staffIdentity } from "./vendor-helpers";
+import { captureSql, explainPlan, planReadsIndex, staffIdentity } from "./vendor-helpers";
 
 // Phase 2 M4a Task 2, DR-200: an order joins an account only by an explicit claim, made with live access
 // in this browser or with a code e-mailed to the order's own address.
@@ -70,7 +74,10 @@ beforeEach(async () => {
   startFreshRateLimitWindow(3600);
   await setShopperAccountsForTests(true);
 });
-afterEach(() => setAdaptersForTests({}));
+afterEach(() => {
+  setAdaptersForTests({});
+  vi.restoreAllMocks();
+});
 
 const claim = (browser: TestBrowser, orderId: string, idempotencyKey?: string) =>
   browser.call(claimRoute.POST, "POST", `/orders/${orderId}/claim`, { params: { orderId }, key: idempotencyKey });
@@ -91,6 +98,28 @@ const lockWaits = async () => (await ownerQuery(
   "SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()",
 )).rows[0].n as number;
 const untilWaiting = (count: number) => vi.waitFor(async () => expect(await lockWaits()).toBe(count), { timeout: 5_000, interval: 25 });
+/** How many deadlocks the database reported while `work` ran: transaction() tries again without a word. */
+async function deadlocksDuring(work: () => Promise<unknown>): Promise<number> {
+  const original = db();
+  let deadlocks = 0;
+  setDbForTests(new Proxy(original, {
+    get(target, name) {
+      const value = Reflect.get(target, name) as unknown;
+      if (name !== "$transaction" || typeof value !== "function") return value;
+      return (...args: unknown[]) => (value.apply(target, args) as Promise<unknown>).catch((error: unknown) => {
+        const { code, message, meta } = error as { code?: string; message?: string; meta?: unknown };
+        if (/P2034|40P01|deadlock detected/.test(`${code} ${message} ${JSON.stringify(meta)}`)) deadlocks++;
+        throw error;
+      });
+    },
+  }));
+  try {
+    await work();
+  } finally {
+    setDbForTests(original);
+  }
+  return deadlocks;
+}
 const oneLine = () => [{ variantId: shop.cleanser.id, quantity: 1 }];
 
 async function payAt(browser: TestBrowser, ready: Awaited<ReturnType<typeof readyCheckout>>, payerPhone: string = PHONES.success) {
@@ -1016,50 +1045,142 @@ describe("signing out of a shared browser", () => {
       sellerId: shop.seller.id, locationId: shop.location.id, dataOrigin: "SYNTHETIC_DEMO", brand: "Test Brand", description: "Test product",
       categorySlug: "skincare", slug: "plenty", title: "Plenty", variants: [{ sku: "T-PLENTY", priceRwf: 9000, lots: [{ quantity: 30 }] }],
     });
-    for (let round = 0; round < 20; round++) {
-      startFreshRateLimitWindow(3600);
-      const { customer } = await account(browser);
-      await addToCart(guest, plenty!.id, 1);
-      const ready = await readyCheckout(guest);
-      const pay = () => browser.call(payRoute, "POST", `/checkouts/${ready.checkout.id}/payments`, {
-        params: { checkoutId: ready.checkout.id },
-        body: { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone: PHONES.fail },
-      });
-      const leave = () => signOut(browser);
-      // Both wait for the checkout at the same time, and get it in turn: the payment first in every other round.
-      const payFirst = round % 2 === 0;
-      const running: Promise<Awaited<ReturnType<typeof pay>>>[] = [];
-      await transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ready.checkout.id}::uuid FOR UPDATE`;
-        for (const send of payFirst ? [pay, leave] : [leave, pay]) {
-          running.push(send());
-          await untilWaiting(running.length);
+    const deadlocks = await deadlocksDuring(async () => {
+      for (let round = 0; round < 20; round++) {
+        startFreshRateLimitWindow(3600);
+        const { customer } = await account(browser);
+        await addToCart(guest, plenty!.id, 1);
+        const ready = await readyCheckout(guest);
+        const pay = () => browser.call(payRoute, "POST", `/checkouts/${ready.checkout.id}/payments`, {
+          params: { checkoutId: ready.checkout.id },
+          body: { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone: PHONES.fail },
+        });
+        const leave = () => signOut(browser);
+        // Both wait for the checkout at the same time, and get it in turn: the payment first in every other round.
+        const payFirst = round % 2 === 0;
+        const running: Promise<Awaited<ReturnType<typeof pay>>>[] = [];
+        await transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ready.checkout.id}::uuid FOR UPDATE`;
+          for (const send of payFirst ? [pay, leave] : [leave, pay]) {
+            running.push(send());
+            await untilWaiting(running.length);
+          }
+        });
+        const answers = await Promise.all(running);
+        const [paid, left] = payFirst ? [answers[0]!, answers[1]!] : [answers[1]!, answers[0]!];
+        expect(left.status).toBe(204);
+        const order = await db().order.findUnique({ where: { checkoutId: ready.checkout.id } });
+        expect(order !== null).toBe(payFirst);
+        // A payment that started may be read before or after this browser was shut out of its order.
+        if (payFirst) expect([202, 404]).toContain(paid.status);
+        else expect(paid).toMatchObject({ status: 409, body: { code: "VERSION_CONFLICT" } });
+        if (order) {
+          expect(order).toMatchObject({ recipientName: "Test Recipient", recipientPhone: RECIPIENT_PHONE });
+          expect(await claims(order.id)).toMatchObject([{ customerId: customer.customerId, revokedAt: null }]);
+          expect((await open(browser, order.id)).status).toBe(404);
+          await drainJobs();
+          await settleAndDrain();
         }
-      });
-      const answers = await Promise.all(running);
-      const [paid, left] = payFirst ? [answers[0]!, answers[1]!] : [answers[1]!, answers[0]!];
-      expect(left.status).toBe(204);
-      const order = await db().order.findUnique({ where: { checkoutId: ready.checkout.id } });
-      expect(order !== null).toBe(payFirst);
-      // A payment that started may be read before or after this browser was shut out of its order.
-      if (payFirst) expect([202, 404]).toContain(paid.status);
-      else expect(paid).toMatchObject({ status: 409, body: { code: "VERSION_CONFLICT" } });
-      if (order) {
-        expect(order).toMatchObject({ recipientName: "Test Recipient", recipientPhone: RECIPIENT_PHONE });
-        expect(await claims(order.id)).toMatchObject([{ customerId: customer.customerId, revokedAt: null }]);
-        expect((await open(browser, order.id)).status).toBe(404);
+        await noDetailsLeft(browser, ready.checkout.id, 1, plenty!.id);
+        expect(await db().paymentAttempt.count({ where: { state: { in: ["CREATED", "PENDING"] } } })).toBe(0);
+        const theirs = await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS));
         await drainJobs();
         await settleAndDrain();
+        expect((await db().order.findUniqueOrThrow({ where: { id: theirs } })).state).toBe("PAID");
+        await onlyTheirs(theirs);
       }
-      await noDetailsLeft(browser, ready.checkout.id, 1, plenty!.id);
-      expect(await db().paymentAttempt.count({ where: { state: { in: ["CREATED", "PENDING"] } } })).toBe(0);
-      const theirs = await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS));
-      await drainJobs();
-      await settleAndDrain();
-      expect((await db().order.findUniqueOrThrow({ where: { id: theirs } })).state).toBe("PAID");
-      await onlyTheirs(theirs);
-    }
+    });
+    expect(deadlocks).toBe(0);
   }, 120_000);
+
+  it("keeps a cart change made while the shopper signs out, and still leaves no details", async () => {
+    const { browser, guest } = await guestBrowser();
+    await addToCart(guest, shop.cleanser.id, 1);
+    const deadlocks = await deadlocksDuring(async () => {
+      for (let round = 0; round < 20; round++) {
+        startFreshRateLimitWindow(3600);
+        await account(browser);
+        const ready = await readyCheckout(guest);
+        const quantity = 1 + ((round + 1) % 3);
+        const { version } = await getCartView(guest);
+        const change = () => setCartLine(guest, { variantId: shop.cleanser.id, quantity, expectedVersion: version }, key());
+        const leave = async () => expect((await signOut(browser)).status).toBe(204);
+        const running: Promise<unknown>[] = [];
+        await transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${ready.checkout.id}::uuid FOR UPDATE`;
+          for (const send of round % 2 === 0 ? [change, leave] : [leave, change]) {
+            running.push(send());
+            await untilWaiting(running.length);
+          }
+        });
+        await Promise.all(running);
+        await noDetailsLeft(browser, ready.checkout.id, quantity);
+      }
+    });
+    expect(deadlocks).toBe(0);
+  }, 120_000);
+
+  it("sees a deadlock that is tried again", async () => {
+    const { guest } = await guestBrowser();
+    const first = await placeOrder(guest, oneLine());
+    const [second] = await copyOrder(first.id, 1) as [string];
+    let meet = 0;
+    const both = async () => {
+      meet++;
+      await vi.waitFor(() => expect(meet).toBeGreaterThanOrEqual(2), { interval: 10 });
+    };
+    const lockInTurn = (ids: string[]) => transaction(async (tx) => {
+      for (const id of ids) {
+        await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${id}::uuid FOR UPDATE`;
+        if (id === ids[0]) await both();
+      }
+    });
+    expect(await deadlocksDuring(() => Promise.all([lockInTurn([first.id, second]), lockInTurn([second, first.id])]))).toBe(1);
+  });
+
+  it("finds this browser's checkouts by index, also in a large table and for a set-aside cart", async () => {
+    const { browser, guest } = await guestBrowser();
+    await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    // "Buy now" sets a cart aside; a checkout on such a cart is emptied too.
+    const { expiresAt } = await db().cart.findFirstOrThrow({ where: { guestSessionId: guest.id } });
+    const parked = await db().cart.create({ data: { guestSessionId: guest.id, state: "PARKED", expiresAt } });
+    const aside = await db().checkout.create({ data: { cartId: parked.id, guestSessionId: guest.id, expiresAt, recipientName: "Test Recipient", recipientPhone: RECIPIENT_PHONE } });
+    await ownerQuery(`
+      WITH s AS (INSERT INTO commerce.guest_sessions (token_hash, expires_at)
+                 SELECT 'plan-' || n, now() + interval '1 day' FROM generate_series(1, 5000) n RETURNING id),
+           c AS (INSERT INTO commerce.carts (guest_session_id, state, expires_at, updated_at)
+                 SELECT id, 'ACTIVE', now() + interval '1 day', now() FROM s RETURNING id, guest_session_id)
+      INSERT INTO commerce.checkouts (cart_id, guest_session_id, state, expires_at, updated_at)
+      SELECT id, guest_session_id, 'EDITING', now() + interval '1 day', now() FROM c`);
+    await ownerQuery("ANALYZE commerce.carts, commerce.checkouts");
+    const { queries, error } = await captureSql(() => signOut(browser));
+    expect(error).toBeUndefined();
+    const read = queries.find(({ query }) => /SELECT id, state FROM commerce\.checkouts/.test(query))!;
+    const plan = await explainPlan(read);
+    for (const index of ["carts_guest_session_id_state_idx", "checkouts_one_open_per_cart"]) expect(planReadsIndex(plan, index), plan.text).toBe(true);
+    expect(plan.nodes.filter((node) => node.type === "Seq Scan"), plan.text).toEqual([]);
+    for (const id of [ready.checkout.id, aside.id]) expect(await db().checkout.findUniqueOrThrow({ where: { id } })).toMatchObject(BLANK);
+    expect(await db().checkout.count({ where: { revision: { gt: 1 } } })).toBe(2);
+  });
+
+  it("brings the checkout details back when a deletion is refused", async () => {
+    const { browser, guest } = await guestBrowser();
+    const paid = await placeOrder(guest, oneLine());
+    const { email } = await account(browser);
+    expect((await claim(browser, paid.id)).status).toBe(200);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    const before = await db().checkout.findUniqueOrThrow({ where: { id: ready.checkout.id } });
+    expect(before).toMatchObject({ state: "REVIEWED", recipientName: "Test Recipient" });
+    // The paid order is not delivered yet. That is found after the checkout was emptied.
+    expect((await (await deletion(browser, email))()).body.code).toBe("ACTION_NOT_ALLOWED");
+    expect(await db().checkout.findUniqueOrThrow({ where: { id: ready.checkout.id } })).toEqual(before);
+    expect((await db().deliveryQuote.findUniqueOrThrow({ where: { id: ready.quote.id } })).state).toBe("VALID");
+    expect(await readCheckout(browser, ready.checkout.id)).toMatchObject({ status: 200, body: { quoteId: ready.quote.id, recipient: { name: "Test Recipient" } } });
+    await payAt(browser, ready);
+  });
 
   it("keeps the two shoppers apart when staff work on the order that was left", async () => {
     const { browser, guest } = await guestBrowser();
@@ -1102,7 +1223,7 @@ describe("signing out of a shared browser", () => {
     expect(await row()).toEqual(before);
     expect((await db().deliveryQuote.findUniqueOrThrow({ where: { id: mine.quote.id } })).state).toBe("VALID");
     // Nor may the first shopper's order, still in their account, be charged with the next person's details.
-    expect(await staffPaymentReadiness(orderId)).toEqual({ kind: "UNAVAILABLE" });
+    expect(await staffPaymentReadiness(orderId)).toEqual({ kind: "CUSTOMER_SIGNED_OUT" });
     await expect(requoteStaffOrder(staff, orderId, await version(), key(), null)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
     const body = { expectedRevision: mine.checkout.revision, quoteId: mine.quote.id, acceptedTotalRwf: mine.total, method: "MTN_MOMO_RWA" as const, payerPhone: PHONES.success };
     await expect(requestStaffPayment(staff, orderId, await version(), body, key(), null)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
@@ -1111,6 +1232,125 @@ describe("signing out of a shared browser", () => {
     expect(await payAt(browser, mine)).toBe(orderId);
     await onlyTheirs(orderId);
     expect(await staffPaymentReadiness(orderId)).toEqual({ kind: "UNAVAILABLE" });
+  });
+
+  it("refuses a staff payment request when the customer signs out after staff read the order", async () => {
+    const { browser, guest } = await guestBrowser();
+    await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    const staff = await staffIdentity("ADMIN");
+    const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    const seen = await requoteStaffOrder(staff, orderId, version, key(), null);
+    const ask = () => requestStaffPayment(staff, orderId, version, {
+      expectedRevision: seen.expectedRevision, quoteId: seen.quoteId, acceptedTotalRwf: seen.totalRwf, method: "MTN_MOMO_RWA", payerPhone: PHONES.success,
+    }, key(), null).then(() => "accepted", (error: { code: string }) => error.code);
+    const before = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    const { checkoutId } = before;
+
+    // The closest it can get: staff's request has read the order as open, and then waits behind the sign-out.
+    let left: Promise<{ status: number }>, asked: Promise<string>;
+    await transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM commerce.checkouts WHERE id = ${checkoutId}::uuid FOR UPDATE`;
+      left = signOut(browser);
+      await untilWaiting(1);
+      asked = ask();
+      await untilWaiting(2);
+    });
+    expect((await left!).status).toBe(204);
+    expect(await asked!).toBe("VERSION_CONFLICT");
+    // And from the page that was read before, also once the next person has filled in their details.
+    expect(await ask()).toBe("VERSION_CONFLICT");
+    await noDetailsLeft(browser, checkoutId);
+    await readyCheckout(guest, DEST_3KM, THEIRS);
+    expect(await ask()).toBe("VERSION_CONFLICT");
+    expect(await db().paymentAttempt.count()).toBe(1);
+    expect(await db().order.findUniqueOrThrow({ where: { id: orderId } })).toEqual({ ...before, guestAccessRevokedAt: expect.any(Date), updatedAt: expect.any(Date) });
+  });
+
+  /** Order alerts on, with a push service that only takes notes. Returns the devices it wrote to. */
+  const alertsOn = async () => {
+    vi.spyOn(mobile, "vapid").mockReturnValue({ publicKey: "simulated", privateKey: "simulated", subject: "mailto:test@example.test" });
+    const send = vi.spyOn(delivery, "sendAlert").mockResolvedValue(true);
+    const staff = await staffIdentity("ADMIN");
+    const current = await getSettings(staff);
+    await updateSettings(staff, { expectedVersion: current.version, settings: { ...current, pwaPush: true }, reason: "Test order alerts" }, key(), null);
+    return { sentTo: (endpoint: string) => send.mock.calls.filter((call) => JSON.stringify(call).includes(endpoint)).length };
+  };
+  const device = () => ({
+    endpoint: `https://web.push.apple.com/${randomUUID()}`,
+    keys: { auth: randomBytes(16).toString("base64url"), p256dh: createECDH("prime256v1").generateKeys().toString("base64url") },
+  });
+  const askToCancel = async (browser: TestBrowser, orderId: string) => {
+    const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+    const asked = await browser.call(cancellationRoute.POST, "POST", `/orders/${orderId}/cancellation-requests`, {
+      params: { orderId }, body: { expectedVersion: version, reason: "Not needed any more" },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    return asked.body.id as string;
+  };
+  /** The first shopper's payment failed. Their own phone gets the order's alerts, and they asked to cancel. */
+  const unpaidWithRequest = async () => {
+    const alerts = await alertsOn();
+    const { browser, guest } = await guestBrowser();
+    const { customer, email } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    const phone = await anotherSession(customer.customerId);
+    const theirDevice = device();
+    const viewer = { guestSession: null, orderSessionTokens: [], customer: await resolveCustomer(phone.cookies.get(ACCOUNT_COOKIE)!) };
+    await enroll(viewer, { orderId, subscription: theirDevice, locale: "en" });
+    return { alerts, browser, guest, customer, email, orderId, phone, theirDevice, requestId: await askToCancel(phone, orderId) };
+  };
+  const closings = () => db().auditEvent.findMany({ where: { action: "CANCELLATION_REQUEST_CLOSED" } });
+
+  it.each([
+    ["another account pays after a sign-out", "sign-out", true],
+    ["a guest pays after a sign-out", "sign-out", false],
+    ["another account pays after a deletion", "deletion", true],
+    ["a guest pays after a deletion", "deletion", false],
+  ] as const)("carries neither the cancellation request nor the alerts over when %s", async (_who, way, withAccount) => {
+    const { alerts, browser, guest, email, orderId, phone, theirDevice, requestId } = await unpaidWithRequest();
+    await (way === "sign-out" ? signOut(browser) : (await deletion(browser, email))());
+    // Leaving alone ends neither: it is still the first shopper's order.
+    expect((await db().operation.findUniqueOrThrow({ where: { id: requestId } })).state).toBe("PENDING");
+    const next = withAccount ? await account(browser) : null;
+    expect(await payAt(browser, await readyCheckout(guest, DEST_3KM, THEIRS))).toBe(orderId);
+
+    expect(await db().operation.findUniqueOrThrow({ where: { id: requestId } })).toMatchObject({ state: "FAILED", resolvedAt: expect.any(Date) });
+    expect(await closings()).toMatchObject([{ actorType: "CUSTOMER", actorId: next?.customer.customerId ?? null, entityType: "order", entityId: orderId, afterSummary: { requests: 1 } }]);
+    const mine = device();
+    const sessions = { guestSession: guest, orderSessionTokens: [], customer: null };
+    await enroll(sessions, { orderId, subscription: mine, locale: "en" });
+    await drainJobs();
+    await settleAndDrain();
+    // Paid, with nothing said about a request the payer never made, and their own can be made.
+    expect(await open(browser, orderId)).toMatchObject({ status: 200, body: { state: "PAID", cancellationRequest: null, canRequestCancellation: true } });
+    expect(alerts.sentTo(mine.endpoint)).toBeGreaterThan(0);
+    expect(alerts.sentTo(theirDevice.endpoint)).toBe(0);
+    expect((await open(phone, orderId)).status).toBe(404);
+    const own = await askToCancel(browser, orderId);
+    expect(own).not.toBe(requestId);
+    expect((await open(browser, orderId)).body.cancellationRequest).toMatchObject({ operationId: own, state: "PENDING" });
+  });
+
+  it("keeps the payer's own cancellation request and alerts when they pay again, also after signing in again", async () => {
+    const { alerts, browser, guest, customer, orderId, theirDevice, requestId } = await unpaidWithRequest();
+    expect(await payAt(browser, await readyCheckout(guest), PHONES.fail)).toBe(orderId);
+    await drainJobs();
+    await settleAndDrain();
+    await signOut(browser);
+    await anotherSession(customer.customerId, browser);
+    expect(await payAt(browser, await readyCheckout(guest))).toBe(orderId);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await open(browser, orderId)).toMatchObject({ body: { state: "PAID", cancellationRequest: { operationId: requestId, state: "PENDING" }, canRequestCancellation: false } });
+    expect(alerts.sentTo(theirDevice.endpoint)).toBeGreaterThan(0);
+    expect(await closings()).toEqual([]);
   });
 
   it("leaves a guest's own checkout as it is when a payment fails", async () => {
