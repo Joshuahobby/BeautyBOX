@@ -17,9 +17,9 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 // Deleting a shopper account (Phase 2 M4a, DR-201). In one transaction the address, name, Google link,
 // saved addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must
 // keep them, and so does the record that this account once held them, revoked: they belong to no account
-// now, and close in the browser that deletes the account as after a sign-out. The Supabase user behind a
-// Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller
-// memberships away from it, and one that already has a membership is kept.
+// now, and all of them close in the browser that deletes the account. The Supabase user behind a Google
+// sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller memberships
+// away from it, and one that already has a membership is kept.
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
@@ -81,7 +81,7 @@ export async function deleteAccount(
     // No code can be made for this account from here on, so the ones deleted below are all of them.
     await lockCustomerCodes(tx, customerId);
     // Orders come before every row below. Undone with the rest when the deletion is refused or fails.
-    await endSavedOrderAccess(tx, customerId, browser);
+    await endSavedOrderAccess(tx, customerId, browser, { unpaidToo: true });
     if ((await consumeCode(tx, proof)).customerId !== customerId) throw proofRejected();
     // Lock order: customer_codes, then customer_profile.
     await tx.customerCode.deleteMany({ where: { OR: [{ customerId }, { email: customer.email, customerId: null }] } });

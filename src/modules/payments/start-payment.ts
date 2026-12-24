@@ -448,8 +448,8 @@ async function upsertOrderSnapshot(
     if (receipts > 0) throw new DomainError("ACTION_NOT_ALLOWED", "This order already has a payment. Contact support.");
     // A new revision replaces an earlier multi-origin revision's parts, also when it is a Phase 1 quote.
     const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
-    // Closed here by a sign-out while the last payment was being checked (endSavedOrderAccess): whoever pays
-    // now may follow the order. A support reissue is never undone: it needs a verified payment, refused above.
+    // Closed here when somebody left their account (endSavedOrderAccess): whoever pays now may follow the order.
+    // A support reissue is never undone: it needs a verified payment, refused above.
     const reopened = input.payingHere && existing.guestAccessRevokedAt !== null ? { guestAccessRevokedAt: null } : {};
     order = await tx.order.update({
       where: { id: existing.id },

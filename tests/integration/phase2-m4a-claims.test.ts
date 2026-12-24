@@ -774,6 +774,14 @@ describe("signing out of a shared browser", () => {
     expect(await signedInAs(browser)).toBe(next);
   });
 
+  /** Asks for a deletion code. The answer sends the deletion, as often as it is called. */
+  const deletion = async (browser: TestBrowser, email: string) => {
+    const asked = await browser.call(deletionCodeRoute.POST, "POST", "/account/deletion-code");
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    const body = { codeId: asked.body.codeId, code: await shopperCode(email), confirm: "DELETE" };
+    return () => browser.call(deletionRoute.POST, "POST", "/account/deletion", { body });
+  };
+
   it("closes them here too when the account is deleted, all or nothing", async () => {
     const { browser, guest } = await guestBrowser();
     await addToCart(guest, shop.cleanser.id, 1);
@@ -788,10 +796,7 @@ describe("signing out of a shared browser", () => {
     const { customer, email } = await account(browser);
     for (const id of [orderId, linkedId]) expect((await claim(browser, id)).status).toBe(200);
 
-    const asked = await browser.call(deletionCodeRoute.POST, "POST", "/account/deletion-code");
-    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
-    const body = { codeId: asked.body.codeId, code: await shopperCode(email), confirm: "DELETE" };
-    const remove = () => browser.call(deletionRoute.POST, "POST", "/account/deletion", { body });
+    const remove = await deletion(browser, email);
     const nothingChanged = async () => {
       expect(await signedInAs(browser)).toBe(email);
       for (const id of [orderId, linkedId]) {
@@ -817,6 +822,34 @@ describe("signing out of a shared browser", () => {
     expect((await claim(browser, orderId)).status).toBe(404);
     expect(await db().orderClaim.count({ where: { customerId: next.customer.customerId } })).toBe(0);
     expect((await open(elsewhere.browser, linkedId)).status).toBe(200);
+  });
+
+  it("closes an unpaid order too when the account is deleted, until somebody pays the bag again", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { email } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    // Abandoned: the payment failed and its stock hold is over, so it does not hold up the deletion.
+    expect(await db().order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ state: "AWAITING_PAYMENT", guestAccessRevokedAt: null });
+    expect(await db().reservation.count({ where: { orderId, state: "ACTIVE" } })).toBe(0);
+    expect((await open(browser, orderId)).status).toBe(200);
+    expect((await (await deletion(browser, email))()).status).toBe(204);
+
+    const next = await account(browser);
+    expect((await open(browser, orderId)).status).toBe(404);
+    expect((await history(browser)).body).toEqual({ items: [], nextCursor: null, onThisBrowser: [] });
+    expect((await claim(browser, orderId)).status).toBe(404);
+
+    const theirs = { name: "Second Shopper", phone: "+250788555222", email: "second@example.com", landmark: "Green gate" };
+    expect(await payAt(browser, await readyCheckout(guest, undefined, theirs))).toBe(orderId);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await open(browser, orderId)).toMatchObject({ status: 200, body: { state: "PAID", recipient: { name: "Second Shopper" } } });
+    expect(await claims(orderId)).toMatchObject([
+      { revokedReason: "ACCOUNT_DELETED" }, { customerId: next.customer.customerId, proof: "CHECKOUT", revokedAt: null },
+    ]);
   });
 
   it("never offers an order that is saved to somebody", async () => {
