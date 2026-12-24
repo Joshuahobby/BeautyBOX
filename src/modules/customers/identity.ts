@@ -64,7 +64,7 @@ export async function endCustomerSessions(tx: Tx, customerId: string, only?: { s
 
 /**
  * Locks an active customer. Lock order (shared/locks.ts): the persona lock and the code locks, then the
- * order, then customer_codes, then customer_profile, then sessions and order_claims. So lock the order
+ * order, then customer_codes, then customer_profile, then order_claims, then sessions. So lock the order
  * first, then spend a code, then call this. Null when deleted.
  */
 export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
@@ -156,14 +156,19 @@ export async function signInWithCode(
 /**
  * After signing in as somebody else without signing out: this browser no longer opens the previous account's
  * orders, as after a sign-out. In its own transaction, because the sign-in locks the customer and orders come
- * first. The sign-in has happened, so a failure is only logged.
+ * first. The sign-in has happened, so a failure is only logged, and an order somebody else holds is not
+ * waited for: the shopper gets the answer, with its cookie, only after this.
  */
 export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
   const { replacedCustomerId } = signedIn;
   if (!replacedCustomerId) return;
   try {
     const presented = await browser();
-    await transaction((tx) => endSavedOrderAccess(tx, replacedCustomerId, presented));
+    await transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
+      await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
+      await endSavedOrderAccess(tx, replacedCustomerId, presented);
+    }, { attempts: 1, timeoutMs: 3_000 });
   } catch (error) {
     logEvent("error", "replaced_account_not_closed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
   }

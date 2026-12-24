@@ -1,5 +1,19 @@
 # Test evidence
 
+## DR-037 live 5371e00 on M4a compatibility check — 24 December 2026
+
+A separate agent ran this check (M4a Task 5B). It is recorded from its report; the author of this entry did not repeat it. Question: does the build that is live on 24 December 2026 keep working once `20261225000000_phase2_m4a_accounts` is applied, before M4a is merged? **Result: yes.** Local only, synthetic data, Node 22.23.1 and PostgreSQL 16.16. Live build: `5371e001a36b06d7e79e1634b6ab165cd1c60c98`, which differs from the M3c merge `ade5391` only in five documentation files. Migration from `e2a91f3`; it is unchanged at `ca3549d`.
+
+- **The migration.** Applied by the real `scripts/ops/hosted-migrate.ts`, with a test-only preload that pointed it at the local database. `27 applied; 1 pending`, then `28 applied; 0 pending`. It took 139 ms on the demo seed, and 76 ms on a database written by the live build while its server ran. A comparison of the whole schema before and after found 120 lines added and none removed or changed, and every existing row was identical.
+- **A held lock.** With another session writing to `orders`, it stopped with `55P03`, exit code 1, and left nothing behind.
+- **The old build across the apply, without a restart:** 1 of 1 passed. A checkout left open before the apply was paid after it; earlier orders and private links still opened; a support reissue closed the old link; an order went through to delivery; a settings page loaded before the apply still saved; three seller pages and a job run worked.
+- **Browser suites of `5371e00` on the migrated database:** 75 of 75 (`purchase` 7, `orders-staff` 31, `vendor-shell` 10, `phase2-m1-onboarding` 18, `phase2-m3b2-marketplace` 9).
+- **Integration suites of `5371e00` on their own migrated database:** 18 of 18 files, 306 of 306 tests, none skipped.
+
+**Observed:** a settings save on the old build sets `shopper_accounts_enabled` back to `false`.
+
+**Not run, and why:** the hosted database, the live site and real providers (out of scope); real Supabase staff and seller sign-in (test identities were used); the other 67 integration files and 34 browser spec files of the old build, and its unit tests (a targeted check on a shared computer); the apply under concurrent web traffic.
+
 ## Phase 2 Milestone 3c deployed — 23 December 2026
 
 Source: `main` at `ade53914965961767955034a2c9eda25dc8ee52e`, the merge commit of [PR #114](https://github.com/Joshuahobby/BeautyBOX/pull/114) (head `d28feb761600cb620bc1488fd3d45b3e18ec34a1`), merged on 23 December 2026 at 22:10 UTC.
