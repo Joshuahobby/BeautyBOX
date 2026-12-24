@@ -78,6 +78,7 @@ import {
   SaveThisAddress,
   useSavedAddresses,
 } from "@/components/account/CheckoutAccount";
+import { PaymentNote, useGuestWords } from "@/components/account/PaymentNote";
 import type { SavedAddress } from "@/modules/customers/addresses";
 import styles from "./checkout.module.css";
 
@@ -213,7 +214,7 @@ export function CheckoutFlow({
   // M4a (DR-200): the checkout answers 404 when its order no longer opens in this browser.
   const [closed, setClosed] = useState(false);
   const { status: accountStatus, askAgain } = useAccount();
-  const noAccountUsed = accountStatus === "off" || accountStatus === "guest";
+  const guestWords = useGuestWords();
   const savedAddresses = useSavedAddresses();
   // The form waits up to two seconds for the saved addresses, so that it does not move while the shopper
   // types. After that it opens without them and keeps their place.
@@ -1158,7 +1159,7 @@ export function CheckoutFlow({
                 </details>
               )}
               <CheckoutAccountNote />
-              {noAccountUsed ? (
+              {guestWords ? (
                 <p className="label-text muted">{messages.checkout.noAccount}</p>
               ) : null}
               <CheckoutSignIn />
@@ -1546,8 +1547,7 @@ export function CheckoutFlow({
                     : messages.checkout.reviewHeading}
                 </Button>
                 <p className={styles.payNote}>
-                  MTN MoMo or Airtel Money
-                  {noAccountUsed ? " · No account needed" : ""}
+                  <PaymentNote />
                 </p>
                 <Button variant="quiet" onClick={() => goTo("delivery")}>
                   {messages.checkout.changeLocation}

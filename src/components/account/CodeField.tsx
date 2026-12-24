@@ -11,8 +11,17 @@ import { messages } from "@/messages";
 /** The answer to every request for an e-mailed code. */
 export type SentCode = { codeId: string; expiresAt: string; resendAfterSeconds: number; message: string };
 
-/** Moves the focus after the next paint, for a control that replaces the one just pressed. */
-export const focusSoon = (id: string) => window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+/**
+ * Moves the focus to a control that replaces the one just pressed. On a busy phone the new control can take
+ * more than one frame to appear, or to become active again, so it waits up to half a second for it.
+ */
+export function focusSoon(id: string, frames = 30) {
+  window.requestAnimationFrame(() => {
+    const target = document.getElementById(id);
+    target?.focus();
+    if (frames > 1 && (!target || document.activeElement !== target)) focusSoon(id, frames - 1);
+  });
+}
 
 /**
  * Above the field. The address is named only while the page knows it: it is never stored, so after a reload

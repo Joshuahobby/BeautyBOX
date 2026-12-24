@@ -65,6 +65,11 @@ body {
   flex-direction: column;
 }
 
+/* A page the Back button restores is hidden while its sign-in is checked (AccountProvider). */
+body[hidden] {
+  display: none;
+}
+
 main {
   flex: 1 0 auto;
 }

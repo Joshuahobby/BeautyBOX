@@ -197,13 +197,15 @@ for (const width of [320, 390, 768, 1440]) {
 
       await addSimpleToCart(page, COMB);
       await page.goto("/cart");
+      await expect(headerLink(page, "Your account")).toBeVisible();
+      await expect(page.locator("main").getByText(/No account needed/).filter({ visible: true })).toHaveCount(0);
       await button(page, "Continue to checkout").click();
       await button(page, "Mum").click();
       await expect(text(page, "Mum is filled in. Check the details, then continue.")).toBeVisible();
       await expect(field(page, "Recipient name")).toHaveValue("Demo Mother");
       const masked = `This order will be saved to s•••@example.test.`;
       await expect(text(page, masked)).toBeVisible();
-      await expect(text(page, /No account needed/)).toHaveCount(0);
+      await expect(page.locator("main").getByText(/No account needed/).filter({ visible: true })).toHaveCount(0);
       await expect(text(page, email)).toHaveCount(0);
       await expectSound(page, "checkout, signed in");
       await button(page, "Continue to delivery").click();
@@ -215,7 +217,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(heading(page, "Review and pay")).toBeVisible();
       await expect(text(page, masked)).toBeVisible();
       await expect(text(page, "Mum (Remera)")).toBeVisible();
-      await expect(text(page, /No account needed/)).toHaveCount(0);
+      await expect(page.locator("main").getByText(/No account needed/).filter({ visible: true })).toHaveCount(0);
       await expectSound(page, "payment, signed in");
       await pay(page, "+250788123000");
       const order = await confirmed(page);

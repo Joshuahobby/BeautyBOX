@@ -122,12 +122,14 @@ test("the wait, an expired code and a new code all work after a reload", async (
 
 test("asking for another code keeps the focus and names the inbox", async ({ page }) => {
   const email = address();
+  await page.clock.install();
   await page.goto("/login");
   await field(page, "E-mail address").fill(email);
   await button(page, "E-mail me a code").click();
   await expect(text(page, `Check the inbox of ${email} for a 6-digit code. It works for 10 minutes.`)).toBeVisible();
   await sql("UPDATE commerce.customer_codes SET created_at = created_at - interval '2 minutes' WHERE email = $1", [email]);
-  await button(page, "Send another code").click({ timeout: 90_000 });
+  await page.clock.fastForward("01:01");
+  await button(page, "Send another code").click();
   await expect(text(page, `Check the inbox of ${email} for a new 6-digit code. It works for 10 minutes.`)).toBeVisible();
   await expect(field(page, "6-digit code")).toBeFocused();
 });
@@ -304,7 +306,9 @@ test("the order list loads more, counts the products it leaves out and uses the 
   await expect(saved.getByRole("listitem").nth(20).getByRole("link")).toBeFocused();
   await expect(button(page, "Load more")).toHaveCount(0);
 
-  await sql("UPDATE commerce.orders SET state = 'AWAITING_PAYMENT', payment_state = 'PENDING' WHERE id = $1", [order.id]);
+  await sql("UPDATE commerce.orders SET state = 'AWAITING_PAYMENT', payment_state = 'PENDING' WHERE id IN (SELECT order_id FROM commerce.order_claims WHERE customer_id = $1)", [
+    await customerId(email),
+  ]);
   await page.goto("/orders");
   await expect(saved.getByRole("listitem").first().getByText("Waiting for payment", { exact: true })).toBeVisible();
   await page.goto(order.path);
@@ -528,8 +532,10 @@ test("saved addresses at checkout: one place kept, no double, a way back, and fi
   await button(page, "Work").click();
   await button(page, "Continue to delivery").click();
   await button(page, "Continue to payment").click();
+  await expect(heading(page, "Review and pay")).toBeVisible();
   await expect(text(page, "Work (Remera)")).toBeVisible();
   await page.reload();
+  await expect(heading(page, "Review and pay")).toBeVisible();
   await expect(text(page, "Work (Remera)")).toBeVisible();
 
   // Five are saved: there is no room for a sixth, so nothing is offered.
@@ -537,7 +543,7 @@ test("saved addresses at checkout: one place kept, no double, a way back, and fi
   await add("Four", "+250788555004");
   await add("Five", "+250788555005");
   await page.reload();
-  await button(page, "Change delivery location").click();
+  await button(page, "Change location").click();
   await button(page, "Back to details").click();
   await typeDetails(page, "Sixth Person");
   await button(page, "Continue to delivery").click();

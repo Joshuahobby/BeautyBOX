@@ -19,6 +19,7 @@ import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
 import { useAccount } from "@/components/account/AccountProvider";
 import { ClosedOrder } from "@/components/account/CheckoutAccount";
+import { PaymentNote } from "@/components/account/PaymentNote";
 import { ReorderBanner } from "@/components/account/Reorder";
 import { SavedItems } from "@/components/shop/MarketplaceContext";
 import { ShopStatusPill } from "@/components/shop/ShopBits";
@@ -757,7 +758,7 @@ export function CartView({
           </Button>
 
           <p className={styles.payNote}>
-            MTN MoMo or Airtel Money · No account needed
+            <PaymentNote />
           </p>
         </aside>
       </div>
