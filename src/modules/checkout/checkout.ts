@@ -94,9 +94,25 @@ export async function getCheckoutView(
 ): Promise<CheckoutView> {
   const checkout = await db().checkout.findFirst({
     where: { id: checkoutId, guestSessionId: session.id },
+    include: {
+      order: {
+        select: { guestAccessRevokedAt: true, paidAt: true, _count: { select: { receipts: true } } },
+      },
+    },
   });
   if (!checkout) throw notFound();
-  return buildCheckoutView(checkout);
+  const { order, ...own } = checkout;
+  // The recipient of an order this browser may no longer open (a sign-out or a support reissue) is not
+  // shown here either. Once its payment failed the checkout is open again, for whoever pays the bag next.
+  if (
+    order?.guestAccessRevokedAt &&
+    (order.paidAt !== null ||
+      order._count.receipts > 0 ||
+      own.state === "PAYMENT_PENDING" ||
+      own.state === "CONVERTED")
+  )
+    throw notFound();
+  return buildCheckoutView(own);
 }
 
 export async function buildCheckoutView(

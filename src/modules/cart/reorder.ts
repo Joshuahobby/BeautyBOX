@@ -1,5 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { offerUnitPrice } from "@/lib/offer-price";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
@@ -8,7 +9,7 @@ import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { db, transaction } from "@/server/db";
-import { evaluateBasket } from "./basket";
+import { evaluateBasket, type EvaluatedLine } from "./basket";
 import { buildView, bumpCart, lockActiveCart, MAX_LINE_QUANTITY, scopeFor, type CartView } from "./cart";
 
 // Reorder (Phase 2 M4a, DR-201): puts the items of an earlier order into this browser's cart, at today's
@@ -20,7 +21,7 @@ export type ReorderLine = {
   /** Added now; 0 when the cart already held all there is. */
   quantity: number;
   orderedQuantity: number; unitPriceRwf: number; orderedUnitPriceRwf: number;
-  /** The bundle saving (DR-075) on the whole cart line now, and on the order's line. Less than then is PRICE_CHANGED. */
+  /** The bundle saving (DR-075) on as many units as were ordered: now, and on the order. Less than then is PRICE_CHANGED. */
   bundleSavingRwf: number; orderedBundleSavingRwf: number;
 };
 type ReorderChanges = {
@@ -32,6 +33,21 @@ export type ReorderResult = { cart: CartView } & ReorderChanges;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORDER_REORDERED = "ORDER_REORDERED";
+
+/**
+ * The bundle saving on `quantity` units of a cart line, which may hold more: its best ones, because the line's
+ * bundles come with the highest percentage first (applyBundles).
+ */
+function savingOn(line: EvaluatedLine, quantity: number, percentOff: ReadonlyMap<string, number>): number {
+  let left = quantity;
+  let saving = 0;
+  for (const bundle of line.bundles) {
+    const units = Math.min(left, bundle.units);
+    saving += units * Math.max(0, line.unitPriceRwf - offerUnitPrice(line.regularUnitPriceRwf, percentOff.get(bundle.id) ?? 0));
+    left -= units;
+  }
+  return saving;
+}
 
 export async function reorder(
   session: GuestSession, viewer: OrderViewer, orderId: string, input: { expectedVersion: number }, key: string, requestId: string | null = null,
@@ -70,11 +86,11 @@ export async function reorder(
         addedAt: new Date(at.getTime() + i), // keeps their order in the cart
       })),
     });
-    // One limit: the bundle savings read here still count an item that needs special delivery, which is taken
-    // out below, so the order's other lines do not report a saving that ends with it. The cart does.
-    const basket = await evaluateBasket(tx, cart.id, await scopeFor(tx));
+    const stock = await scopeFor(tx);
+    const basket = await evaluateBasket(tx, cart.id, stock);
 
     const changes: ReorderChanges = { added: [], adjusted: [], skipped: [] };
+    const taken: { line: (typeof ordered)[number]; quantity: number }[] = [];
     let changed = false;
     for (const line of ordered) {
       const where = { cartId_variantId: { cartId: cart.id, variantId: line.variantId } };
@@ -97,11 +113,20 @@ export async function reorder(
         await tx.cartLine.update({ where, data: { quantity: total, updatedAt: at } });
       }
       changed ||= quantity > 0;
+      taken.push({ line, quantity });
+    }
+
+    // Prices and bundle savings come from the finished cart: a set can be complete only now, or no longer.
+    const finished = await evaluateBasket(tx, cart.id, stock);
+    const bundleIds = finished.lines.flatMap((line) => line.bundles.map((bundle) => bundle.id));
+    const percentOff = new Map((await tx.bundle.findMany({ where: { id: { in: bundleIds } }, select: { id: true, percentOff: true } })).map((b) => [b.id, b.percentOff]));
+    for (const { line, quantity } of taken) {
+      const today = finished.lines.find((candidate) => candidate.variantId === line.variantId)!;
       const orderedUnitPriceRwf = toRwf(line.unitPriceRwf);
       const result: ReorderLine = {
         variantId: line.variantId, title: today.title, attributes: today.attributes,
         quantity, orderedQuantity: line.quantity, unitPriceRwf: today.unitPriceRwf, orderedUnitPriceRwf,
-        bundleSavingRwf: today.bundleSavingRwf, orderedBundleSavingRwf: toRwf(line.bundleSavingRwf),
+        bundleSavingRwf: savingOn(today, line.quantity, percentOff), orderedBundleSavingRwf: toRwf(line.bundleSavingRwf),
       };
       if (quantity < line.quantity) changes.adjusted.push({ ...result, reason: "FEWER_LEFT" });
       else if (today.unitPriceRwf !== orderedUnitPriceRwf || result.bundleSavingRwf < result.orderedBundleSavingRwf) changes.adjusted.push({ ...result, reason: "PRICE_CHANGED" });

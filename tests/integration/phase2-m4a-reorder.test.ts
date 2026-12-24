@@ -188,6 +188,38 @@ it("does not reorder an order that is not paid, whose items are still in the car
   expect(await getCartView(guest)).toEqual(before);
 });
 
+it("reads the bundle saving from the finished cart, for as many units as were ordered", async () => {
+  const { browser, guest } = await guestBrowser();
+  const staff = await staffIdentity("OPERATIONS");
+  const products = await db().product.findMany({ where: { slug: { in: ["test-cleanser", "test-lip"] } }, select: { id: true } });
+  const bundle = await createBundle(staff, {
+    name: "Test Set", percentOff: 10, productIds: products.map((p) => p.id), startsAt: new Date(now().getTime() - 60_000).toISOString(), endsAt: null,
+  }, key(), null);
+  const order = await placeOrder(guest, [line(shop.cleanser.id, 2), line(shop.lipBrownie.id, 2)]);
+  const rows = (list: { title: string; quantity: number; bundleSavingRwf: number; orderedBundleSavingRwf: number }[]) =>
+    Object.fromEntries(list.map((row) => [row.title, [row.quantity, row.bundleSavingRwf, row.orderedBundleSavingRwf]]));
+
+  await setStock(shop.cleanser.id, 20);
+  await setStock(shop.lipBrownie.id, 20);
+
+  // One cleanser waits in the cart already: both sets are complete all the same.
+  await addToCart(guest, shop.cleanser.id, 1);
+  const full = (await reorder(browser, guest, order.id)).body;
+  expect(full.cart.lines.map((l: { quantity: number }) => l.quantity).sort()).toEqual([2, 3]);
+  expect([rows(full.added), full.adjusted]).toEqual([{ "Test Cleanser": [2, 3000, 3000], "Test Lip": [2, 2400, 2400] }, []]);
+
+  // More sets in the cart than were ordered must not hide that each one saves less now.
+  await updateBundle(staff, bundle.id, { expectedVersion: bundle.version, name: "Test Set", percentOff: 5, startsAt: bundle.startsAt, endsAt: null, reason: "Smaller saving" }, key(), null);
+  const more = (await reorder(browser, guest, order.id)).body;
+  expect([more.added, rows(more.adjusted)]).toEqual([[], { "Test Cleanser": [2, 1400, 3000], "Test Lip": [2, 1200, 2400] }]);
+
+  // The other half of the set is sold out, so no set is complete.
+  await clearCart(guest, { expectedVersion: more.cart.version }, key());
+  await setStock(shop.lipBrownie.id, 0);
+  const half = (await reorder(browser, guest, order.id)).body;
+  expect([half.added, rows(half.adjusted), half.skipped]).toEqual([[], { "Test Cleanser": [2, 0, 3000] }, [{ title: "Test Lip", reason: "SOLD_OUT" }]]);
+});
+
 it("reports a bundle saving that is still given as added, and one that ended or shrank as a changed price", async () => {
   const { browser, guest } = await guestBrowser();
   const staff = await staffIdentity("OPERATIONS");

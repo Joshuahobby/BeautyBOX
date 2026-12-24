@@ -6,6 +6,7 @@ import * as claimCodesRoute from "@/app/api/v1/account/claim-codes/route";
 import * as verifyRoute from "@/app/api/v1/account/claim-codes/[codeId]/verify/route";
 import * as ordersRoute from "@/app/api/v1/account/orders/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
+import * as checkoutRoute from "@/app/api/v1/checkouts/[checkoutId]/route";
 import { POST as payRoute } from "@/app/api/v1/checkouts/[checkoutId]/payments/route";
 import * as orderRoute from "@/app/api/v1/orders/[orderId]/route";
 import * as accessLinkRoute from "@/app/api/v1/orders/[orderId]/access-link/route";
@@ -21,7 +22,7 @@ import { startPayment } from "@/modules/payments/start-payment";
 import { now } from "@/modules/shared/clock";
 import { db, transaction } from "@/server/db";
 import { account, copyOrder, guestBrowser, openLink, placeOrder, RECIPIENT_PHONE } from "./account-order-helpers";
-import { setShopperAccountsForTests, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
+import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
 import {
   addToCart, advanceSeconds, drainJobs, key, ownerQuery, PHONES, readyCheckout, resetDatabase, seedShop, settleAndDrain,
   startFreshRateLimitWindow, type Shop,
@@ -38,8 +39,20 @@ vi.mock("next/server", async (importOriginal) => {
   return { ...actual, after: (task: () => Promise<unknown>) => (scope.on ? void scope.tasks.push(task) : actual.after(task)) };
 });
 
+// Makes closing the orders of an account fail, as a lost database connection would.
+const closing = vi.hoisted(() => ({ fails: false }));
+vi.mock("@/modules/orders/access", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/modules/orders/access")>();
+  return {
+    ...actual,
+    endSavedOrderAccess: (...args: Parameters<typeof actual.endSavedOrderAccess>) =>
+      closing.fails ? Promise.reject(new Error("The connection was lost")) : actual.endSavedOrderAccess(...args),
+  };
+});
+
 let shop: Shop;
 beforeEach(async () => {
+  closing.fails = false;
   scope.on = false;
   scope.tasks.length = 0;
   await resetDatabase();
@@ -59,6 +72,8 @@ const askClaimCode = (browser: TestBrowser, reference: string, phone = RECIPIENT
   browser.call(claimCodesRoute.POST, "POST", "/account/claim-codes", { body: { reference, phone } });
 const enterClaimCode = (browser: TestBrowser, codeId: string, code: string) =>
   browser.call(verifyRoute.POST, "POST", `/account/claim-codes/${codeId}/verify`, { params: { codeId }, body: { code } });
+const readCheckout = (browser: TestBrowser, checkoutId: string) =>
+  browser.call(checkoutRoute.GET, "GET", `/checkouts/${checkoutId}`, { params: { checkoutId } });
 const claims = (orderId: string) => db().orderClaim.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
 const withoutId = ({ requestId, ...body }: Record<string, unknown>) => (expect(requestId).toBeTruthy(), body);
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
@@ -377,6 +392,41 @@ describe("a support reissue", () => {
     ]);
   });
 
+  it("cannot be undone by paying again", async () => {
+    const closedAt = async (id: string) => (await db().order.findUniqueOrThrow({ where: { id } })).guestAccessRevokedAt;
+    for (const payerPhone of [PHONES.success, PHONES.mismatch]) {
+      const { browser, guest } = await guestBrowser();
+      await addToCart(guest, shop.cleanser.id, 1);
+      const ready = await readyCheckout(guest);
+      const orderId = await payAt(browser, ready, payerPhone);
+      await drainJobs();
+      await settleAndDrain();
+      expect((await readCheckout(browser, ready.checkout.id)).body.state).toBe("CONVERTED");
+      await reissue(orderId);
+      const at = await closedAt(orderId);
+      expect(at).not.toBeNull();
+      expect((await readCheckout(browser, ready.checkout.id)).status).toBe(404);
+
+      // Even if the checkout were open again, the order itself refuses a new payment once money was verified.
+      const { checkout } = ready;
+      await db().checkout.update({ where: { id: checkout.id }, data: { state: "REVIEWED", currentQuoteId: ready.quote.id } });
+      await db().deliveryQuote.update({ where: { id: ready.quote.id }, data: { state: "VALID" } });
+      const payAgain = async () => {
+        const { status, body } = await browser.call(payRoute, "POST", `/checkouts/${checkout.id}/payments`, {
+          params: { checkoutId: checkout.id },
+          body: { expectedRevision: checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone: PHONES.success },
+        });
+        return [status, body.code, body.message];
+      };
+      expect(await payAgain(), payerPhone).toEqual([409, "ACTION_NOT_ALLOWED", "This order can no longer be paid."]);
+      // Nor would it if the order still waited for payment: the receipt alone is enough.
+      await db().order.update({ where: { id: orderId }, data: { state: "AWAITING_PAYMENT" } });
+      expect(await payAgain(), payerPhone).toEqual([409, "ACTION_NOT_ALLOWED", "This order already has a payment. Contact support."]);
+      expect(await closedAt(orderId)).toEqual(at);
+      expect((await readCheckout(browser, checkout.id)).status).toBe(404);
+    }
+  });
+
   it("does not let a claim slip past a reissue running at the same time", async () => {
     const { guest } = await guestBrowser();
     const order = await placeOrder(guest, oneLine());
@@ -489,6 +539,11 @@ describe("what a saved order allows", () => {
 
 describe("signing out of a shared browser", () => {
   const signOut = (browser: TestBrowser, query = "") => browser.call(sessionRoute.DELETE, "DELETE", "/account/session" + query);
+  const signedOut = () => db().auditEvent.findMany({ where: { action: { startsWith: "CUSTOMER_SIGNED_OUT" } }, orderBy: { occurredAt: "asc" } });
+  const anotherSession = async (customerId: string, browser = new TestBrowser()) => {
+    browser.cookies.set(ACCOUNT_COOKIE, (await transaction((tx) => openCustomerSession(tx, customerId, "EMAIL_CODE"))).token);
+    return browser;
+  };
 
   it("closes the paid orders of the account in this browser, and nothing else", async () => {
     const { browser, guest } = await guestBrowser();
@@ -510,6 +565,7 @@ describe("signing out of a shared browser", () => {
     expect(await claims(unpaidId)).toHaveLength(1);
 
     expect((await signOut(browser)).status).toBe(204);
+    expect(await signedOut()).toMatchObject([{ action: "CUSTOMER_SIGNED_OUT", entityId: owner.customer.customerId, afterSummary: { ordersClosed: 3 } }]);
     for (const id of [order.id, linkedId, cancelledId]) expect((await open(browser, id)).status, id).toBe(404);
     expect((await open(browser, unsavedId)).status).toBe(200);
     expect((await open(elsewhere.browser, linkedId)).status).toBe(200);
@@ -541,12 +597,85 @@ describe("signing out of a shared browser", () => {
     const order = await placeOrder(guest, oneLine());
     const { customer } = await account(browser);
     expect((await claim(browser, order.id)).status).toBe(200);
-    const phone = new TestBrowser();
-    phone.cookies.set(ACCOUNT_COOKIE, (await transaction((tx) => openCustomerSession(tx, customer.customerId, "EMAIL_CODE"))).token);
+    const phone = await anotherSession(customer.customerId);
     expect((await open(phone, order.id)).status).toBe(200);
     expect((await signOut(browser, "?everywhere=true")).status).toBe(204);
+    expect(await signedOut()).toMatchObject([{ action: "CUSTOMER_SIGNED_OUT_EVERYWHERE", afterSummary: { sessions: 2, ordersClosed: 1 } }]);
     for (const each of [browser, phone]) expect((await open(each, order.id)).status).toBe(404);
     expect(await claims(order.id)).toMatchObject([{ customerId: customer.customerId, revokedAt: null }]);
+  });
+
+  it("closes an order whose payment is still being checked, which the owner then reads in the account only", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    const orderId = await payAt(browser, ready);
+    expect((await signOut(browser)).status).toBe(204);
+    expect((await open(browser, orderId)).status).toBe(404);
+    expect((await readCheckout(browser, ready.checkout.id)).status).toBe(404);
+    await drainJobs();
+    await settleAndDrain();
+    expect((await db().order.findUniqueOrThrow({ where: { id: orderId } })).state).toBe("PAID");
+
+    await account(browser);
+    expect((await open(browser, orderId)).status).toBe(404);
+    expect((await readCheckout(browser, ready.checkout.id)).status).toBe(404);
+    expect((await history(browser)).body).toMatchObject({ items: [], onThisBrowser: [] });
+    const phone = await anotherSession(customer.customerId);
+    expect((await open(phone, orderId)).status).toBe(200);
+    expect(ids((await history(phone)).body.items)).toEqual([orderId]);
+  });
+
+  it("lets this browser try again when that payment fails, and opens the order to whoever pays it", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    const orderId = await payAt(browser, ready, PHONES.fail);
+    await signOut(browser);
+    await drainJobs();
+    await settleAndDrain();
+    expect((await open(browser, orderId)).status).toBe(404);
+    // The checkout page reads this first, so without it nobody could pay the bag again.
+    expect(await readCheckout(browser, ready.checkout.id)).toMatchObject({ status: 200, body: { state: "EDITING" } });
+
+    expect(await payAt(browser, await readyCheckout(guest))).toBe(orderId);
+    expect((await open(browser, orderId)).status).toBe(200);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await open(browser, orderId)).toMatchObject({ status: 200, body: { state: "PAID" } });
+    expect((await open(await anotherSession(customer.customerId), orderId)).status).toBe(404);
+  });
+
+  it("closes the previous account's orders when somebody else signs in without signing out", async () => {
+    const { browser, guest } = await guestBrowser();
+    const signInHere = async (email: string) => {
+      const asked = await askCode(browser, email);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      const done = await enterCode(browser, asked.body.codeId, await shopperCode(email));
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      expect(Object.keys(done.body).sort()).toEqual(["customer"]);
+      advanceSeconds(61);
+    };
+    const [first, second, third] = [shopperAddress("first"), shopperAddress("second"), shopperAddress("third")];
+    const order = await placeOrder(guest, oneLine());
+    await signInHere(first);
+    expect((await claim(browser, order.id)).status).toBe(200);
+    // The same person again changes nothing.
+    await signInHere(first);
+    expect((await db().order.findUniqueOrThrow({ where: { id: order.id } })).guestAccessRevokedAt).toBeNull();
+    await signInHere(second);
+    expect((await open(browser, order.id)).status).toBe(404);
+    expect((await history(browser)).body).toMatchObject({ items: [], onThisBrowser: [] });
+    expect(await claims(order.id)).toMatchObject([{ revokedAt: null }]);
+
+    // When the orders cannot be closed, the sign-in still counts.
+    const later = await placeOrder(guest, oneLine());
+    expect((await claim(browser, later.id)).status).toBe(200);
+    closing.fails = true;
+    await signInHere(third);
+    expect((await browser.call(sessionRoute.GET, "GET", "/account/session")).body.customer).toMatchObject({ email: third });
   });
 
   it("never offers an order that is saved to somebody", async () => {

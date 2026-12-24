@@ -23,12 +23,14 @@ import { LIMITS, rateLimit } from "@/server/http/rate-limit";
 import * as codesRoute from "@/app/api/v1/account/codes/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
 import * as intentRoute from "@/app/api/v1/account/google/intent/route";
+import * as orderRoute from "@/app/api/v1/orders/[orderId]/route";
 import * as callbackRoute from "@/app/login/google/callback/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffSettings from "@/app/api/v1/staff/settings/route";
 import * as onboardingRoute from "@/app/api/v1/vendor/onboarding/route";
 import * as ordersRoute from "@/app/api/v1/vendor/orders/route";
 import { advanceSeconds, expectDomainError, key, ownerQuery, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
+import { account, guestBrowser, placeOrder } from "./account-order-helpers";
 import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, signIn, TestBrowser, wrongCode } from "./customer-helpers";
 import { call, signUp, staffIdentity } from "./vendor-helpers";
 
@@ -49,6 +51,8 @@ vi.mock("@/server/log", async (importOriginal) => {
 
 const REJECTED = { code: "UNAUTHORIZED", reason: "PROOF_REJECTED" };
 
+let shop: Awaited<ReturnType<typeof seedShop>>;
+
 function google(value: "on" | "off") {
   vi.stubEnv("SHOPPER_GOOGLE_SIGN_IN", value);
   resetServerEnvForTests();
@@ -58,7 +62,7 @@ beforeEach(async () => {
   logged.length = 0;
   await resetDatabase();
   setAdaptersForTests({ email: new FakeEmailAdapter() });
-  await seedShop();
+  shop = await seedShop();
   startFreshRateLimitWindow(3600);
   await setShopperAccountsForTests(true, true, { vendor_signup_enabled: true });
 });
@@ -528,6 +532,18 @@ describe("continuing with Google", () => {
     const later = new TestBrowser();
     expect((await continueWithGoogle(later, { email: address("renamed"), subject: "sub-1" })).location).toBe("/account");
     expect(await db().customerProfile.count()).toBe(1);
+  });
+
+  it("closes the previous account's orders in this browser when Google signs somebody else in", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, [{ variantId: shop.cleanser.id, quantity: 1 }]);
+    const { customer } = await account(browser);
+    await db().orderClaim.create({ data: { orderId: order.id, customerId: customer.customerId, proof: "GUEST_SESSION" } });
+    const open = () => browser.call(orderRoute.GET, "GET", `/orders/${order.id}`, { params: { orderId: order.id } });
+    expect((await open()).status).toBe(200);
+    expect((await continueWithGoogle(browser, { email: address("google") })).location).toBe("/account");
+    expect((await open()).status).toBe(404);
+    expect(await db().orderClaim.findFirstOrThrow()).toMatchObject({ customerId: customer.customerId, revokedAt: null });
   });
 
   it("asks for one code before connecting Google to an existing address", async () => {

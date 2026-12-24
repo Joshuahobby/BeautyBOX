@@ -1,11 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { connectGoogleWithCode, assertShopperGoogleOn, GOOGLE_CONNECT_COOKIE, googleConnectCookieOptions } from "@/modules/customers/google";
-import { ACCOUNT_COOKIE, assertShopperAccountsOn, signInWithCode, signOut, signOutEverywhere } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, assertShopperAccountsOn, closeReplacedAccount, sessionEnded, signInWithCode, signOut, signOutEverywhere } from "@/modules/customers/identity";
 import { sessionSubject } from "@/modules/customers/limit-keys";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { DomainError } from "@/modules/shared/errors";
-import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
+import { assertSameOrigin, clientAddress, errorResponse, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
 import {
   clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, KNOWN_BROWSER_COOKIE, rememberBrowser, setAccountCookie,
 } from "@/server/http/customer";
@@ -47,6 +47,7 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   const signedIn = purpose === "CONNECT_GOOGLE"
     ? await connectGoogleWithCode({ ...proof, sealedProof: request.cookies.get(GOOGLE_CONNECT_COOKIE)?.value }, meta)
     : await signInWithCode(proof, meta);
+  await closeReplacedAccount(signedIn, () => viewerFrom(request, null), ctx.requestId);
   const response = jsonResponse({ customer: signedIn.customer }, { requestId: ctx.requestId });
   setAccountCookie(response, signedIn.token, signedIn.expiresAt);
   rememberBrowser(request, response, signedIn.customer.email);
@@ -66,8 +67,9 @@ function wantsEverywhere(request: NextRequest): boolean {
 }
 
 // Signs out of this browser, or with ?everywhere=true of every browser. This browser then no longer opens
-// the paid orders in the account either. The cart is a guest session of its own and stays, with an unpaid
-// checkout. Repeating it changes nothing.
+// the orders in the account either. The cart is a guest session of its own and stays, with an unpaid
+// checkout. Repeating it changes nothing, but ?everywhere=true needs a live session: without one it could
+// end nothing, so it answers 401 (and still clears the cookies) instead of claiming that it did.
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
@@ -77,7 +79,9 @@ export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   const customer = await customerFrom(request);
   await rateLimit("account", customer ? sessionSubject(customer) : "ip:" + clientAddress(request));
   if (customer) await (everywhere ? signOutEverywhere : signOut)(customer, await viewerFrom(request, customer), ctx.requestId);
-  const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
+  const response = everywhere && !customer
+    ? errorResponse(sessionEnded(), ctx.requestId)
+    : new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
   clearAccountCookie(response);
   return response;
 });

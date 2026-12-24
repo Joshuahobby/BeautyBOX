@@ -68,29 +68,32 @@ export async function orderAccess(orderId: string, viewer: OrderViewer, client: 
 }
 
 /**
- * Signing out on a shared phone: the paid orders saved in the account no longer open in this browser by its
- * guest session or its links, so the next person cannot read them. The account keeps them, other browsers
- * keep their access, and an unpaid checkout stays with the cart. For every way of signing out. Call it
- * before the customer or the sessions are locked or changed (lock order at lockCustomer).
+ * Signing out on a shared phone: the orders saved in the account that are paid, or whose payment is still
+ * being checked, no longer open in this browser by its guest session or its links, so the next person cannot
+ * read them. The account keeps them, other browsers keep their access, and an unpaid checkout stays with the
+ * cart; paying it again opens its order here again (start-payment.ts). For every way of leaving an account.
+ * Call it before the customer or the sessions are locked or changed (shared/locks.ts). Returns how many orders.
  */
-export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: BrowserAccess): Promise<void> {
+export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: BrowserAccess): Promise<number> {
   const guestSessionId = browser.guestSession?.id ?? null;
   const sessionHashes = browser.orderSessionTokens.map(hashToken);
-  if (!guestSessionId && sessionHashes.length === 0) return;
+  if (!guestSessionId && sessionHashes.length === 0) return 0;
   const orders = await tx.$queryRaw<{ id: string }[]>`
     SELECT o.id FROM commerce.order_claims c JOIN commerce.orders o ON o.id = c.order_id
      WHERE c.customer_id = ${customerId}::uuid AND c.revoked_at IS NULL
-       AND (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id))
+       AND (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id)
+         OR EXISTS (SELECT 1 FROM commerce.payment_attempts p WHERE p.order_id = o.id AND p.state IN ('CREATED', 'PENDING')))
        AND ((o.guest_session_id = ${guestSessionId}::uuid AND o.guest_access_revoked_at IS NULL)
          OR o.id IN (SELECT s.order_id FROM commerce.order_sessions s WHERE s.session_hash = ANY(${sessionHashes}) AND s.revoked_at IS NULL))
      ORDER BY o.id FOR UPDATE OF o`;
-  if (orders.length === 0) return;
+  if (orders.length === 0) return 0;
   const at = now();
   const ids = orders.map((order) => order.id);
   if (guestSessionId) {
     await tx.order.updateMany({ where: { id: { in: ids }, guestSessionId, guestAccessRevokedAt: null }, data: { guestAccessRevokedAt: at } });
   }
   await tx.orderSession.updateMany({ where: { orderId: { in: ids }, sessionHash: { in: sessionHashes }, revokedAt: null }, data: { revokedAt: at } });
+  return orders.length;
 }
 
 export async function canViewOrder(orderId: string, viewer: OrderViewer): Promise<boolean> {

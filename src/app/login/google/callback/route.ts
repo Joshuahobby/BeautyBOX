@@ -5,12 +5,13 @@ import {
   assertShopperGoogleOn, completeShopperGoogle, GOOGLE_CONNECT_COOKIE, googleConnectCookieOptions, SHOPPER_OAUTH_INTENT_COOKIE,
   SHOPPER_OAUTH_REDIRECTS, shopperOAuthIntentCookieOptions, type GoogleReturn,
 } from "@/modules/customers/google";
-import { ACCOUNT_COOKIE } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, closeReplacedAccount } from "@/modules/customers/identity";
 import { isDomainError } from "@/modules/shared/errors";
 import { serverEnv } from "@/server/env";
 import { clientAddress } from "@/server/http/api";
 import { rememberBrowser, setAccountCookie } from "@/server/http/customer";
 import { rateLimit } from "@/server/http/rate-limit";
+import { viewerFrom } from "@/server/http/session";
 import { logEvent } from "@/server/log";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,8 @@ export async function GET(request: NextRequest) {
       request.cookies.get(SHOPPER_OAUTH_INTENT_COOKIE)?.value,
       { previousToken: request.cookies.get(ACCOUNT_COOKIE)?.value, requestId },
     );
+    // Coming from Google the browser sends bb_guest but not the bb_order_ cookies, which are SameSite=Strict.
+    if (result.signedIn) await closeReplacedAccount(result.signedIn, () => viewerFrom(request, null), requestId);
   } catch (error) {
     // The error code only: never a message or an e-mail address.
     logEvent("warn", "shopper_oauth_callback_failed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });

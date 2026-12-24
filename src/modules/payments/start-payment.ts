@@ -168,6 +168,7 @@ export async function startPayment(
       totalRwf,
       marketplace,
       saveFor,
+      payingHere: !staffIntent,
       requestId,
     });
 
@@ -363,6 +364,8 @@ async function upsertOrderSnapshot(
     totalRwf: number;
     marketplace: MarketplaceSnapshot | null;
     saveFor: { customer: CustomerContext | null } | null;
+    /** The shopper pays in the browser that holds the checkout; false when staff ask for the payment. */
+    payingHere: boolean;
     requestId: string | null;
   },
 ) {
@@ -445,9 +448,12 @@ async function upsertOrderSnapshot(
     if (receipts > 0) throw new DomainError("ACTION_NOT_ALLOWED", "This order already has a payment. Contact support.");
     // A new revision replaces an earlier multi-origin revision's parts, also when it is a Phase 1 quote.
     const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
+    // Closed here by a sign-out while the last payment was being checked (endSavedOrderAccess): whoever pays
+    // now may follow the order. A support reissue is never undone: it needs a verified payment, refused above.
+    const reopened = input.payingHere && existing.guestAccessRevokedAt !== null ? { guestAccessRevokedAt: null } : {};
     order = await tx.order.update({
       where: { id: existing.id },
-      data: { ...snapshot, ...parts, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
+      data: { ...snapshot, ...parts, ...reopened, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
     });
   }
 
