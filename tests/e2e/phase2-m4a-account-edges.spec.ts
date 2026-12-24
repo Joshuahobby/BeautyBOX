@@ -395,7 +395,7 @@ test("a sign-out that meets a busy order changes nothing, says so and works on t
     try {
       await button(page, press).click();
       const alert = page.locator("main").getByRole("alert").filter({ visible: true });
-      await expect(alert).toContainText("One of your orders is being updated. Please try again in a moment.", { timeout: 15_000 });
+      await expect(alert).toContainText("One of your orders is being updated. Please try again in a moment.");
       await expect(alert).toContainText("You are still signed in on this device.");
       await expect(button(page, press)).toBeEnabled();
     } finally {
@@ -420,7 +420,7 @@ test("a sign-out does not wait for a check that never answers", async ({ page })
   await signIn(page, email);
   await page.route("**/api/v1/account/session*", (route) => (route.request().method() === "GET" ? new Promise(() => {}) : route.fallback()));
   await button(page, "Sign out").click();
-  await expect(text(page, "You are signed out.")).toBeVisible({ timeout: 15_000 });
+  await expect(text(page, "You are signed out.")).toBeVisible();
   expect(alertsOff).toContain("DELETE");
   expect(await sql("SELECT id FROM commerce.customer_sessions WHERE customer_id = $1 AND revoked_at IS NULL", [await customerId(email)])).toHaveLength(0);
 });
@@ -1011,7 +1011,7 @@ test("a server too busy to close an ended sign-in keeps the cookies, and the nex
   page.on("request", (request) => void (asked += request.url().endsWith("/account/session") ? 1 : 0));
   try {
     await page.reload();
-    await expect(text(page, ENDED)).toBeVisible({ timeout: 10_000 });
+    await expect(text(page, ENDED)).toBeVisible();
     await expect(headerLink(page, "Sign in")).toBeVisible();
     await page.waitForLoadState("networkidle");
     // The hint stays with the other cookie, and the page does not load again and again.
