@@ -520,6 +520,6 @@ Rules for the account routes:
 
 **Extended schema (1).** `Settings` adds the optional `shopperAccountsEnabled`; left out of an update, the current value is kept, and a hosted shop refuses to switch it on without customer e-mail and Cloudflare Turnstile. The description of `Error` now names the two reasons above for shoppers too; its values are unchanged.
 
-**Signing out** closes the account's saved orders in this browser, paid or not, and takes the recipient, destination and quote out of its open checkout. The cart stays. The same happens when another customer signs in here and when the account is deleted.
+**Signing out** closes the account's saved orders in this browser, paid or not, and takes the recipient, destination and quote out of its open checkout. The cart stays. The same happens when another customer signs in here, when the account is deleted here, and when this browser presents the cookie of a session that ended elsewhere; after a deletion elsewhere only the checkout is emptied. If the server is too busy to do that, the cookies stay and the next request tries again.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.
