@@ -742,7 +742,7 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
 - **Everything is additive.** The M3c build ignores the new column and tables. The rollback floor does not change: it is still the M2a build (DR-180).
 - **An older build turns accounts off at its next settings save,** because it writes a new settings version without the column. An administrator turns them on again after rolling forward.
 - **Claims need a look before accounts go on again.** While accounts are off, or an older build is live, a support reissue on that older build, or a payment retried by somebody else, does not end an existing claim. Before switching accounts back on, find the orders whose access was reissued, or that were paid again, since the switch-off, and end their claims, with the founder's approval.
-- **Access closed by a sign-out stays closed** in that browser, also with accounts off. Support reissues the order's link.
+- **Access closed by leaving an account stays closed** in that browser, also with accounts off, until the same bag is paid again there. For a paid order, support reissues the link. For an unpaid one, staff create a new checkout.
 
 ### Vercel settings
 
