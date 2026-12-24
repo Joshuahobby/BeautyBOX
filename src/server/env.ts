@@ -50,6 +50,9 @@ export function isLocalImitation(
 const unsetIfEmpty = <T extends z.ZodType>(schema: T) =>
   z.preprocess((v) => (v === "" ? undefined : v), schema.optional());
 
+/** A switch that is off unless it says "on". Empty means "not set" here too, and must not stop the app. */
+const offUnlessOn = z.preprocess((v) => (v === "" ? undefined : v), z.enum(["off", "on"]).default("off"));
+
 const base64Key = z
   .string()
   .refine(
@@ -123,9 +126,9 @@ const schema = z
     NEXT_PUBLIC_TURNSTILE_SITE_KEY: unsetIfEmpty(z.string().trim()),
     // Seller Google sign-in (DR-162): off until the founder has created the Google client and the
     // Supabase provider settings. Off, no Google button shows and every Google session is refused.
-    VENDOR_GOOGLE_SIGN_IN: z.enum(["off", "on"]).default("off"),
+    VENDOR_GOOGLE_SIGN_IN: offUnlessOn,
     // Shopper Google sign-in (DR-199): off until the founder turns it on. E-mailed codes do not need it.
-    SHOPPER_GOOGLE_SIGN_IN: z.enum(["off", "on"]).default("off"),
+    SHOPPER_GOOGLE_SIGN_IN: offUnlessOn,
     // Staff and vendor identity. The test provider exists only for automated tests.
     STAFF_AUTH_PROVIDER: z
       .enum(["disabled", "supabase", "test"])

@@ -264,6 +264,11 @@ describe("Google sign-in switch and the security check", () => {
     expect(serverEnv).toThrow(new RegExp(name));
   });
 
+  it.each(SWITCHES)("keeps %s off, and the app running, when it is set to nothing", (name) => {
+    stub({ [name]: "" });
+    expect(serverEnv()[name]).toBe("off");
+  });
+
   it.each(SWITCHES)("needs a sign-in provider when %s is on", (name) => {
     stub({ [name]: "on", STAFF_AUTH_PROVIDER: "disabled" });
     expect(serverEnv).toThrow(new RegExp(name));

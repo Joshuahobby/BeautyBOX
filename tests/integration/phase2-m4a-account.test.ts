@@ -29,7 +29,7 @@ import * as addressRoute from "@/app/api/v1/account/addresses/[addressId]/route"
 import * as favoritesRoute from "@/app/api/v1/account/favorites/route";
 import * as favoriteRoute from "@/app/api/v1/account/favorites/[productId]/route";
 import * as deletionCodeRoute from "@/app/api/v1/account/deletion-code/route";
-import { LIMITS, rateLimit } from "@/server/http/rate-limit";
+import { LIMITS } from "@/server/http/rate-limit";
 import * as deletionRoute from "@/app/api/v1/account/deletion/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
 import * as jobsRoute from "@/app/api/v1/internal/jobs/run/route";
@@ -38,7 +38,7 @@ import {
   addToCart, advanceSeconds, DEST_5KM, drainJobs, expectDomainError, key, newCustomer, ownerQuery, pay, PHONES, readyCheckout, resetDatabase, seedShop,
   settleAndDrain, startFreshRateLimitWindow, type Shop,
 } from "./harness";
-import { setShopperAccountsForTests, shopperAddress, shopperCode, signIn, TestBrowser, wrongCode } from "./customer-helpers";
+import { setShopperAccountsForTests, shopperAddress, shopperCode, signIn, TestBrowser, useUp, wrongCode } from "./customer-helpers";
 import { approvedVendor, call, captureSql, setMarketplaceForTests, signUp, staffIdentity, vendorStockProduct } from "./vendor-helpers";
 
 // Phase 2 M4a Task 3, DR-201: saved addresses, favourites, and deleting an account with the sign-in
@@ -409,7 +409,7 @@ describe("two sessions of one shopper", () => {
   it("counts deletion codes against the network's limit too", async () => {
     const { owner } = await twoBrowsers();
     startFreshRateLimitWindow(3600);
-    for (let i = 0; i < LIMITS.customerCodeAddress.limit; i++) await rateLimit("customerCodeAddress", "ip:" + owner.browser.ip);
+    await useUp("customerCodeAddress", "ip:" + owner.browser.ip, LIMITS.customerCodeAddress.limit);
     const refused = await owner.browser.call(deletionCodeRoute.POST, "POST", "/account/deletion-code");
     expect([refused.status, refused.body.code]).toEqual([429, "RATE_LIMITED"]);
     expect(await db().customerCode.count({ where: { purpose: "DELETE_ACCOUNT" } })).toBe(0);

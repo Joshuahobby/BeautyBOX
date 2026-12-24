@@ -4,9 +4,10 @@ import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access
 import { currentSettings } from "@/modules/settings/settings";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, isDomainError, notFound } from "@/modules/shared/errors";
+import { setCommandTimeouts } from "@/modules/shared/locks";
 import { lockPersonaGrants, sameEmail } from "@/modules/shared/personas";
 import { hashToken, newOpaqueToken } from "@/server/crypto";
-import { db, transaction, type Tx } from "@/server/db";
+import { db, isCommandTimeout, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
 import { consumeCode, verifyCode } from "./codes";
 import { cleanText } from "./text";
@@ -23,8 +24,8 @@ export type CustomerContext = Readonly<{ customerId: string; sessionId: string; 
 export type SignInMethod = "EMAIL_CODE" | "GOOGLE";
 export type SignedIn = {
   customer: { email: string; displayName: string | null }; token: string; expiresAt: Date;
-  /** Somebody else whose live session this browser held until now (closeReplacedAccount). */
-  replacedCustomerId: string | null;
+  /** The session of somebody else that this browser's cookie was for until now, live or over (closeReplacedAccount). */
+  replaced: { customerId: string | null } | null;
 };
 
 export async function assertShopperAccountsOn(): Promise<void> {
@@ -34,6 +35,8 @@ export async function assertShopperAccountsOn(): Promise<void> {
 /** A session that is over: signed out or deleted elsewhere, or expired. Without its row nobody knows whose it was. */
 export type EndedSession = { customerId: string | null };
 
+const wellFormed = (rawToken: string | null | undefined): rawToken is string => !!rawToken && rawToken.length >= 32 && rawToken.length <= 128;
+
 /** Who the cookie belongs to. A missing or malformed cookie costs a guest no query. */
 export async function resolveCustomer(rawToken: string | null | undefined): Promise<CustomerContext | null> {
   return (await readSession(rawToken)).customer;
@@ -41,7 +44,7 @@ export async function resolveCustomer(rawToken: string | null | undefined): Prom
 
 /** resolveCustomer, which also says when the cookie is of a session that is over (closeEndedSession). */
 export async function readSession(rawToken: string | null | undefined): Promise<{ customer: CustomerContext | null; ended: EndedSession | null }> {
-  if (!rawToken || rawToken.length < 32 || rawToken.length > 128) return { customer: null, ended: null };
+  if (!wellFormed(rawToken)) return { customer: null, ended: null };
   if (!(await currentSettings()).shopperAccountsEnabled) return { customer: null, ended: null };
   const session = await db().customerSession.findUnique({
     where: { tokenHash: hashToken(rawToken) },
@@ -105,6 +108,19 @@ export async function isStaffIdentity(tx: Tx, identity: { email: string; authUse
 }
 
 /**
+ * Ends the session whose cookie a sign-in replaces, if it is not over yet. Returns whose it was unless it is
+ * the same shopper's, also when it ended elsewhere before; without its row nobody knows whose.
+ */
+async function endReplacedSession(tx: Tx, rawToken: string | null | undefined, customerId: string): Promise<SignedIn["replaced"]> {
+  if (!wellFormed(rawToken)) return null;
+  const tokenHash = hashToken(rawToken);
+  const select = { customerId: true } as const;
+  const [endedNow] = await tx.customerSession.updateManyAndReturn({ where: { tokenHash, revokedAt: null }, data: { revokedAt: now() }, select });
+  const previous = endedNow ?? (await tx.customerSession.findUnique({ where: { tokenHash }, select })) ?? { customerId: null };
+  return previous.customerId === customerId ? null : previous;
+}
+
+/**
  * Opens the session and writes the audit row, in the caller's transaction. The session this browser held
  * until now ends, so signing in again never leaves an older one open behind the replaced cookie.
  */
@@ -112,18 +128,13 @@ export async function startSignedInSession(
   tx: Tx, customer: { id: string; email: string; displayName: string | null }, method: SignInMethod,
   meta: { previousToken?: string | null; requestId: string | null },
 ): Promise<SignedIn> {
-  const [previous] = meta.previousToken
-    ? await tx.customerSession.updateManyAndReturn({
-      where: { tokenHash: hashToken(meta.previousToken), revokedAt: null }, data: { revokedAt: now() }, select: { customerId: true, expiresAt: true },
-    })
-    : [];
-  const replacedCustomerId = previous && previous.expiresAt > now() && previous.customerId !== customer.id ? previous.customerId : null;
+  const replaced = await endReplacedSession(tx, meta.previousToken, customer.id);
   const session = await openCustomerSession(tx, customer.id, method);
   await audit(tx, {
     actor: { type: "CUSTOMER", id: customer.id }, entityType: "customer_profile", entityId: customer.id,
     action: "CUSTOMER_SIGNED_IN", after: { method }, requestId: meta.requestId,
   });
-  return { customer: { email: customer.email, displayName: customer.displayName }, ...session, replacedCustomerId };
+  return { customer: { email: customer.email, displayName: customer.displayName }, ...session, replaced };
 }
 
 export async function auditAccountCreated(tx: Tx, customerId: string, method: SignInMethod, requestId: string | null) {
@@ -185,13 +196,14 @@ async function closeInPassing(
 }
 
 /**
- * After signing in as somebody else without signing out: this browser no longer opens the previous account's
- * orders or shows its details at checkout, as after a sign-out. In its own transaction, because the sign-in
- * locks the customer and checkouts and orders come first. The sign-in has happened, and the shopper gets the
- * answer, with its cookie, only after this.
+ * After signing in as somebody else without signing out, or after that session ended elsewhere: this browser no
+ * longer opens the previous account's orders or shows its details at checkout, as after a sign-out. When nobody
+ * knows any more whose session it was, only the checkout is emptied (closeEndedSession). In its own transaction,
+ * because the sign-in locks the customer and checkouts and orders come first. The sign-in has happened, and the
+ * shopper gets the answer, with its cookie, only after this.
  */
 export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
-  if (signedIn.replacedCustomerId) await closeInPassing(signedIn.replacedCustomerId, browser, "replaced_account_not_closed", requestId);
+  if (signedIn.replaced) await closeInPassing(signedIn.replaced.customerId, browser, "replaced_account_not_closed", requestId);
 }
 
 /**
@@ -204,9 +216,25 @@ export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Pr
 export const closeEndedSession = (ended: EndedSession, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<boolean> =>
   closeInPassing(ended.customerId, browser, "ended_session_not_closed", requestId);
 
+/**
+ * A sign-out waits at most 5 seconds for a row that somebody else holds. It is then undone as a whole, so the
+ * shopper is certainly still signed in: they hear so (409) and try again.
+ */
+async function signingOut(work: (tx: Tx) => Promise<void>): Promise<void> {
+  try {
+    await transaction(async (tx) => {
+      await setCommandTimeouts(tx);
+      await work(tx);
+    });
+  } catch (error) {
+    if (!isCommandTimeout(error)) throw error;
+    throw new DomainError("CONFLICT", "One of your orders is being updated. Please try again in a moment.");
+  }
+}
+
 /** DELETE /account/session: ends this browser's session, its access to the account's orders and the details at checkout. */
 export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
-  await transaction(async (tx) => {
+  await signingOut(async (tx) => {
     const ordersClosed = await endSavedOrderAccess(tx, customer.customerId, browser); // locks checkouts and orders, so it comes first
     if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
     await audit(tx, {
@@ -223,7 +251,7 @@ export async function signOut(customer: CustomerContext, browser: BrowserAccess,
  */
 export async function signOutEverywhere(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   const { customerId } = customer;
-  await transaction(async (tx) => {
+  await signingOut(async (tx) => {
     const ordersClosed = await endSavedOrderAccess(tx, customerId, browser); // locks checkouts and orders, so it comes first
     // A sign-in opens its session under this lock too, so one is either ended here or began afterwards.
     if (!(await lockCustomer(tx, customerId))) return;
