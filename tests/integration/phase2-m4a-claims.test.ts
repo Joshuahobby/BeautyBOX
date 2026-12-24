@@ -928,6 +928,14 @@ describe("signing out of a shared browser", () => {
       expect((await signOut(await laptopOf(browser), "?everywhere=true")).status).toBe(204);
       expect(await whoAmI(browser)).toMatchObject({ status: 200, body: { customer: null } });
     }],
+    ["signing out everywhere from another browser before somebody else signs in", async ({ browser }) => {
+      expect((await signOut(await laptopOf(browser), "?everywhere=true")).status).toBe(204);
+      expect(await errorsLogged(() => signInHere(browser, shopperAddress("next")))).toEqual([]);
+    }],
+    ["deleting the account in another browser before somebody else signs in", async ({ browser, email }) => {
+      expect((await (await deletion(await laptopOf(browser), email))()).status).toBe(204);
+      expect(await errorsLogged(() => signInHere(browser, shopperAddress("next")))).toEqual([]);
+    }],
     ["deleting the account in another browser", async ({ browser, email }) => {
       expect((await (await deletion(await laptopOf(browser), email))()).status).toBe(204);
       expect(await db().customerSession.count()).toBe(0);
@@ -1013,6 +1021,86 @@ describe("signing out of a shared browser", () => {
     expect((await whoAmI(browser)).body).toEqual({ customer: null });
     expect(await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } })).toEqual(before);
     expect(await resolveCustomer(token)).toBeNull();
+  });
+
+  it.each(["signed out", "ran out"])("closes the account's orders when somebody else signs in after its session %s", async (how) => {
+    const { browser, customer, savedIds, unsavedId, checkoutId } = await signedOutElsewhere();
+    if (how === "ran out") {
+      await ownerQuery("UPDATE commerce.customer_sessions SET revoked_at = NULL, created_at = now() - interval '31 days', expires_at = now() - interval '1 day'");
+    }
+    const next = shopperAddress("next");
+    expect(await errorsLogged(() => signInHere(browser, next))).toEqual([]);
+    expect(await signedInAs(browser)).toBe(next);
+    for (const id of savedIds) expect((await open(browser, id)).status).toBe(404);
+    expect((await open(browser, unsavedId)).status).toBe(200);
+    await noDetailsLeft(browser, checkoutId, 2);
+    expect(ids((await history(await anotherSession(customer.customerId))).body.items).sort()).toEqual([...savedIds].sort());
+  });
+
+  it("closes and empties nothing when the same shopper signs in again after the session ended elsewhere", async () => {
+    const { browser, customer, savedIds, unsavedId, checkoutId } = await signedOutElsewhere();
+    const before = await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } });
+    expect(await errorsLogged(() => signInHere(browser, customer.email))).toEqual([]);
+    expect(await signedInAs(browser)).toBe(customer.email);
+    expect(await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } })).toEqual(before);
+    expect(await db().order.count({ where: { guestAccessRevokedAt: { not: null } } })).toBe(0);
+    expect(await db().orderSession.count({ where: { revokedAt: { not: null } } })).toBe(0);
+    for (const id of [...savedIds, unsavedId]) expect((await open(browser, id)).status).toBe(200);
+  });
+
+  it("does not keep a sign-in waiting for the orders of a session that ended elsewhere", async () => {
+    const { browser, savedIds } = await signedOutElsewhere();
+    const next = shopperAddress("next");
+    let took = Infinity;
+    const errors = await errorsLogged(() => transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${savedIds[0]}::uuid FOR UPDATE`;
+      took = await signInHere(browser, next);
+    }));
+    expect(took).toBeLessThan(4_000);
+    expect(errors).toEqual(["replaced_account_not_closed"]);
+    expect(await signedInAs(browser)).toBe(next);
+  });
+
+  it("reads no session and closes nothing on a sign-in without an earlier cookie", async () => {
+    const { browser } = await guestBrowser();
+    const email = shopperAddress();
+    const asked = await askCode(browser, email);
+    const code = await shopperCode(email);
+    const { queries, error } = await captureSql(async () => expect((await enterCode(browser, asked.body.codeId, code)).status).toBe(200));
+    expect(error).toBeUndefined();
+    const sql = queries.map(({ query }) => query);
+    expect(sql.filter((query) => query.includes("customer_sessions")).map((query) => query.slice(0, 6))).toEqual(["INSERT"]);
+    expect(sql.filter((query) => /guest_sessions|checkouts|order_claims|lock_timeout/.test(query))).toEqual([]);
+  });
+
+  it.each([["", "customer_sessions"], ["?everywhere=true", "orders"]])("answers a sign-out%s that a busy row of %s holds up in a few seconds, and the shopper can try again", async (query, table) => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { email, customer } = await account(browser);
+    const heldId = table === "orders" ? order.id : customer.sessionId;
+    expect((await claim(browser, order.id)).status).toBe(200);
+    await addToCart(guest, shop.cleanser.id, 2);
+    const ready = await readyCheckout(guest);
+    const row = () => db().checkout.findUniqueOrThrow({ where: { id: ready.checkout.id } });
+    const before = await row();
+    let took = Infinity;
+    const errors = await errorsLogged(() => transaction(async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM commerce.${table} WHERE id = $1::uuid FOR UPDATE`, heldId);
+      const started = performance.now();
+      const refused = await signOut(browser, query);
+      took = performance.now() - started;
+      expect(refused).toMatchObject({ status: 409, body: { code: "CONFLICT", message: "One of your orders is being updated. Please try again in a moment." } });
+      expect(refused.setCookies).toEqual([]);
+    }));
+    expect(took).toBeLessThan(8_000);
+    expect(errors).toEqual([]);
+    // Nothing has changed: still signed in, with the order and the details at checkout.
+    expect(await signedInAs(browser)).toBe(email);
+    expect((await open(browser, order.id)).status).toBe(200);
+    expect(await row()).toEqual(before);
+    expect((await signOut(browser, query)).status).toBe(204);
+    expect((await open(browser, order.id)).status).toBe(404);
+    await noDetailsLeft(browser, ready.checkout.id, 2);
   });
 
   it("leaves a payment being checked alone when the session ended elsewhere", async () => {

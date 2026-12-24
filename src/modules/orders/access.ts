@@ -70,11 +70,12 @@ export async function orderAccess(orderId: string, viewer: OrderViewer, client: 
 
 /**
  * Leaving an account on a shared phone (signing out, here or everywhere, signing in as somebody else, deleting
- * it, or coming back after its session ended elsewhere) leaves no personal details behind in this browser. Its open checkouts lose them, and every order saved in
- * the account, unpaid ones too, no longer opens here by the guest session or a link. The bag stays, and paying
- * it opens its order here again, for whoever pays (start-payment.ts). Other browsers keep their access, and so
- * does the account while it exists. Locks this browser's checkouts, then the orders, so call it before any
- * code, customer or session row is locked or changed (shared/locks.ts). Returns how many orders it locked.
+ * it, or coming back after its session ended elsewhere) leaves no personal details behind in this browser. Its
+ * open checkouts lose them, and every order saved in the account, unpaid ones too, no longer opens here by the
+ * guest session or a link. The bag stays, and paying it opens its order here again, for whoever pays
+ * (start-payment.ts). Other browsers keep their access, and so does the account while it exists. Locks
+ * this browser's checkouts, then the orders, so call it before any code, customer or session row is locked or
+ * changed (shared/locks.ts). Returns how many orders it locked.
  *
  * A deletion also locks the account's other unpaid orders (`alsoLockUnpaid`), because it ends what is going on in
  * those too (customers/deletion.ts). In the same statement, so that every order is locked in ascending id.

@@ -77,6 +77,10 @@ export async function transaction<T>(
   }
 }
 
+/** A lock or a statement took longer than the transaction allows (setCommandTimeouts): everything in it is undone. */
+export const isCommandTimeout = (error: unknown): boolean =>
+  error instanceof Error && /55P03|57014|due to (?:lock|statement) timeout/.test(`${error.message} ${JSON.stringify((error as { meta?: unknown }).meta ?? {})}`);
+
 export function isUniqueViolation(error: unknown, target?: string): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;
   if (!target) return true;

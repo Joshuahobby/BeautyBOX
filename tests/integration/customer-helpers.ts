@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { expect } from "vitest";
 import * as codesRoute from "@/app/api/v1/account/codes/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
+import { rateLimit } from "@/server/http/rate-limit";
 import { ownerQuery } from "./harness";
 
 // Shared by the shopper-account tests (Phase 2 M4a): a browser with its own cookies and network
@@ -63,6 +64,10 @@ export async function setShopperAccountsForTests(enabled: boolean, notifications
     [enabled, notificationsEnabled, JSON.stringify(also)],
   );
 }
+
+/** Counts so many requests at once, as if they had been made: far quicker than making them. */
+export const useUp = (bucket: Parameters<typeof rateLimit>[0], identifier: string, count: number) =>
+  Promise.all(Array.from({ length: count }, () => rateLimit(bucket, identifier)));
 
 /** Every e-mail the simulated mailbox accepted for an address, the newest first. */
 export async function shopperMail(recipient: string): Promise<{ subject: string; body: string }[]> {

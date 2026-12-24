@@ -33,7 +33,9 @@ export const LIMITS = {
   orderAction: { limit: 20, windowSeconds: 600 }, // cancellation requests, private-link creation
   siteAccess: { limit: 8, windowSeconds: 600 }, // access-code attempts per address (DR-044)
   customerCodeEmail: { limit: 3, windowSeconds: 900 }, // shopper codes per e-mail address (DR-199)
-  customerCodeAddress: { limit: 10, windowSeconds: 900 }, // shopper codes per network address
+  // Shopper codes per network address. Many shoppers of one mobile network can share an address; the security
+  // check and the 3 codes per e-mail address stay.
+  customerCodeAddress: { limit: 60, windowSeconds: 900 },
   customerCodeVerify: { limit: 15, windowSeconds: 3600 }, // guesses per address being proved, over all its codes
   account: { limit: 120, windowSeconds: 600 }, // other account requests, per shopper session or network address
   accountChange: { limit: 60, windowSeconds: 600 }, // changes to the profile, addresses and favourites, per shopper session
