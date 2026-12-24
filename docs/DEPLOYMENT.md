@@ -670,7 +670,7 @@ What the migration changes:
 
 **Before the hosted apply.** Do these in order. Stop at the first one that fails, and report it; do not edit rows by hand.
 
-1. **DR-037 compatibility of the live build. Passed on 24 December 2026 for `5371e00`** (the M3c code of `ade5391` with its documents): 76 of 76 browser tests and 306 of 306 integration tests on the migrated schema ([evidence](TEST-EVIDENCE.md#dr-037-live-5371e00-on-m4a-compatibility-check--24-december-2026)). Read `X-Beautybox-Revision` on both hosts first. If the live build has any other code change, repeat the check for that revision.
+1. **DR-037 compatibility of the live build. Passed on 24 December 2026 for `5371e00`** (the M3c code of `ade5391` with its documents): 76 of 76 browser tests and 306 of 306 integration tests on the migrated schema ([evidence](TEST-EVIDENCE.md#dr-037-live-5371e00-on-m4a-compatibility-check--24-december-2026)). One plain index on the new, empty `order_claims` table (`order_claims_order_id_revoked_at_idx`) was added to the file after that check; no build before M4a uses the table. Read `X-Beautybox-Revision` on both hosts first. If the live build has any other code change, repeat the check for that revision.
 2. **The database is in the state the migration expects.** Run this read-only query.
 
    ```sql
@@ -742,7 +742,12 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
 - **Everything is additive.** The M3c build ignores the new column and tables. The rollback floor does not change: it is still the M2a build (DR-180).
 - **An older build turns accounts off at its next settings save,** because it writes a new settings version without the column. An administrator turns them on again after rolling forward.
 - **Claims need a look before accounts go on again.** While accounts are off, or an older build is live, a support reissue on that older build, or a payment retried by somebody else, does not end an existing claim. Before switching accounts back on, find the orders whose access was reissued, or that were paid again, since the switch-off, and end their claims, with the founder's approval.
-- **Access closed by leaving an account stays closed** in that browser, also with accounts off, until the same bag is paid again there. For a paid order, support reissues the link. For an unpaid one, staff create a new checkout.
+- **Access closed by leaving an account stays closed** in that browser while the M4a build is live, also with accounts off, until the same bag is paid again there. For a paid order, support reissues the link. For an unpaid one, staff create a new checkout.
+- **Once accounts have been on, prefer switching them off over going back to the M3c build.** The M3c build ignores closed access at checkout:
+  - It shows the recipient's name, phone and e-mail again at checkout to whoever uses that browser next, when a payment was still being checked as the shopper signed out.
+  - A bag paid again there does not open its order: the payer needs a link reissued by support.
+  - Old codes and sessions, and the logins of deleted accounts, are not cleaned up until M4a is live again.
+- **If the M3c build must go live after accounts have been on,** first list the checkouts that this affects, read-only: an order with `guest_access_revoked_at` set, in state `AWAITING_PAYMENT`, whose checkout is `PAYMENT_PENDING`. Clearing their recipient details by SQL changes live data, so it needs the founder's approval. While accounts have never been on, no such checkout can exist and the rollback is safe as it is.
 
 ### Vercel settings
 
