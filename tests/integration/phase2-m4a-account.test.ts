@@ -29,6 +29,7 @@ import * as addressRoute from "@/app/api/v1/account/addresses/[addressId]/route"
 import * as favoritesRoute from "@/app/api/v1/account/favorites/route";
 import * as favoriteRoute from "@/app/api/v1/account/favorites/[productId]/route";
 import * as deletionCodeRoute from "@/app/api/v1/account/deletion-code/route";
+import { LIMITS, rateLimit } from "@/server/http/rate-limit";
 import * as deletionRoute from "@/app/api/v1/account/deletion/route";
 import * as sessionRoute from "@/app/api/v1/account/session/route";
 import * as jobsRoute from "@/app/api/v1/internal/jobs/run/route";
@@ -387,8 +388,30 @@ describe("two sessions of one shopper", () => {
     expect(await whoAmI(stranger.browser)).toMatchObject({ email: stranger.email });
     const audits = () => db().auditEvent.findMany({ where: { action: "CUSTOMER_SIGNED_OUT_EVERYWHERE" } });
     expect(await audits()).toMatchObject([{ entityId: owner.customer.customerId, afterSummary: { sessions: 2 } }]);
-    expect((await signOut(owner.browser, "?everywhere=true")).status).toBe(204);
     expect(await audits()).toHaveLength(1);
+  });
+
+  it("does not claim to have signed out everywhere without a live session", async () => {
+    const { owner, thief } = await twoBrowsers();
+    expect((await signOut(thief)).status).toBe(204);
+    for (const token of [null, "x".repeat(43)]) {
+      if (token) thief.cookies.set(ACCOUNT_COOKIE, token);
+      const refused = await signOut(thief, "?everywhere=true");
+      expect([refused.status, refused.body.code, refused.body.reason]).toEqual([401, "UNAUTHORIZED", "SESSION_ENDED"]);
+      expect(refused.headers.get("cache-control")).toMatch(/no-store/);
+      for (const cookie of [ACCOUNT_COOKIE, ACCOUNT_HINT_COOKIE]) expect(refused.setCookies.some((line) => line.startsWith(`${cookie}=;`))).toBe(true);
+    }
+    expect(await whoAmI(owner.browser)).toMatchObject({ email: owner.email });
+    expect((await signOut(thief)).status).toBe(204);
+  });
+
+  it("counts deletion codes against the network's limit too", async () => {
+    const { owner } = await twoBrowsers();
+    startFreshRateLimitWindow(3600);
+    for (let i = 0; i < LIMITS.customerCodeAddress.limit; i++) await rateLimit("customerCodeAddress", "ip:" + owner.browser.ip);
+    const refused = await owner.browser.call(deletionCodeRoute.POST, "POST", "/account/deletion-code");
+    expect([refused.status, refused.body.code]).toEqual([429, "RATE_LIMITED"]);
+    expect(await db().customerCode.count({ where: { purpose: "DELETE_ACCOUNT" } })).toBe(0);
   });
 });
 

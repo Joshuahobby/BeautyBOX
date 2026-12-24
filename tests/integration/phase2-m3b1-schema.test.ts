@@ -412,7 +412,7 @@ describe("order readers keep showing the primary trip", () => {
     const { orderId } = await seedOrder(2);
     await addFulfillment(orderId, 2, { state: "FAILED_ATTEMPT", rider: "RIDER-TWO" });
     const guestSession = await db().guestSession.findFirstOrThrow({ where: { orders: { some: { id: orderId } } } });
-    const viewer = { guestSession, orderSessionTokens: [] };
+    const viewer = { guestSession, orderSessionTokens: [], customer: null };
 
     // Only a second trip: no primary summary, never the second trip's.
     expect((await getCustomerOrderView(orderId, viewer)).fulfillment).toBeNull();

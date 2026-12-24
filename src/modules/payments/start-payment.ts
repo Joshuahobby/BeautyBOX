@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { DeliveryQuoteLeg } from "@/generated/prisma/client";
 import { transaction, type Tx } from "@/server/db";
 import { encryptField } from "@/server/crypto";
+import { logEvent } from "@/server/log";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, isDomainError } from "@/modules/shared/errors";
 import { sumRwf, toRwf } from "@/modules/shared/money";
@@ -17,6 +18,8 @@ import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
+import { claimAtCheckout } from "@/modules/customers/claims";
+import type { CustomerContext } from "@/modules/customers/identity";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
 import { enabledPaymentMethods } from "./methods";
@@ -28,7 +31,8 @@ import { paymentProviderCode } from "./provider";
 // any lock, by the durable outbox job created here.
 //
 // Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
-// attempt -> reservation -> lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
+// customer_profile -> order_claims (only for a signed-in shopper) -> attempt -> reservation ->
+// lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
 //
 // Phase 2 M3b-1 (DR-184): a quote taken while the marketplace is open has one delivery leg per
 // seller of the bag. Such a quote is paid only while the marketplace is still open and every
@@ -55,6 +59,8 @@ export async function startPayment(
   idempotencyKey: string,
   requestId: string | null,
   staffIntent?: { actor: Actor; orderId: string; expectedVersion: number } | { actor: Actor; newOrder: true },
+  /** Who is signed in. Asked only while shopper accounts are on, so checkout costs nothing more while they are off. */
+  signedInCustomer?: () => Promise<CustomerContext | null>,
 ): Promise<{ attemptId: string; replayed: boolean }> {
   const payer = normalizeRwandaMobile(body.payerPhone);
   if (!payer.ok) {
@@ -67,6 +73,10 @@ export async function startPayment(
   // of an accepted intent always replays it even if checkout was paused in between.
   const methods = await enabledPaymentMethods();
   const ctx = await operatingContext();
+  // Null while accounts are off and for a payment staff ask for: those leave the order's claim alone.
+  const saveFor = signedInCustomer && !staffIntent && ctx.settings.shopperAccountsEnabled
+    ? { customer: await customerOrGuest(signedInCustomer, requestId) }
+    : null;
 
   return transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
@@ -157,6 +167,9 @@ export async function startPayment(
       deliveryRwf,
       totalRwf,
       marketplace,
+      saveFor,
+      payingHere: !staffIntent,
+      requestId,
     });
 
     // 6. One attempt with a fresh provider deposit id, persisted before any provider call.
@@ -226,6 +239,16 @@ export async function startPayment(
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "payment_attempt", resourceId: attempt.id, responseStatus: 202 });
     return { attemptId: attempt.id, replayed: false };
   });
+}
+
+/** An account is optional at checkout, so a failed lookup never stops a payment: it goes on as a guest's. */
+async function customerOrGuest(signedInCustomer: () => Promise<CustomerContext | null>, requestId: string | null): Promise<CustomerContext | null> {
+  try {
+    return await signedInCustomer();
+  } catch (error) {
+    logEvent("warn", "checkout_account_lookup_failed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
+    return null;
+  }
 }
 
 const quoteChanged = () => new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
@@ -340,6 +363,10 @@ async function upsertOrderSnapshot(
     deliveryRwf: number;
     totalRwf: number;
     marketplace: MarketplaceSnapshot | null;
+    saveFor: { customer: CustomerContext | null } | null;
+    /** The shopper pays in the browser that holds the checkout; false when staff ask for the payment. */
+    payingHere: boolean;
+    requestId: string | null;
   },
 ) {
   const { checkout, quote, ctx, basket, marketplace } = input;
@@ -421,9 +448,12 @@ async function upsertOrderSnapshot(
     if (receipts > 0) throw new DomainError("ACTION_NOT_ALLOWED", "This order already has a payment. Contact support.");
     // A new revision replaces an earlier multi-origin revision's parts, also when it is a Phase 1 quote.
     const parts = deliveryParts ?? (existing.primaryDeliveryRwf !== null ? firstPartyOnly : {});
+    // Closed here by a sign-out while the last payment was being checked (endSavedOrderAccess): whoever pays
+    // now may follow the order. A support reissue is never undone: it needs a verified payment, refused above.
+    const reopened = input.payingHere && existing.guestAccessRevokedAt !== null ? { guestAccessRevokedAt: null } : {};
     order = await tx.order.update({
       where: { id: existing.id },
-      data: { ...snapshot, ...parts, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
+      data: { ...snapshot, ...parts, ...reopened, isDeliveryOverridden: overridden, dataOrigin, snapshotRevision: { increment: 1 }, version: { increment: 1 } },
     });
   }
 
@@ -453,6 +483,9 @@ async function upsertOrderSnapshot(
       ? { allowMultiSeller: true, legDeliveryRwf: new Map(marketplace.legs.map((leg) => [leg.sellerId, leg.legBandFeeRwf])) }
       : {}),
   });
+  // Phase 2 M4a (DR-200): an order placed while signed in is saved to that account, and a retry
+  // by somebody else ends the first account's claim. Never a reason to refuse payment.
+  if (input.saveFor) await claimAtCheckout(tx, order.id, input.saveFor.customer, input.requestId);
   return order;
 }
 

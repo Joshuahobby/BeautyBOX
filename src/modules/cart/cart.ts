@@ -77,7 +77,7 @@ export type CartView = {
   marketplace: CartMarketplaceView;
 };
 
-async function scopeFor(tx: Tx | ReturnType<typeof db>) {
+export async function scopeFor(tx: Tx | ReturnType<typeof db>) {
   const settings = await currentSettings(tx);
   return {
     marketplaceEnabled: settings.marketplaceEnabled,
@@ -102,7 +102,7 @@ export async function getCartView(session: GuestSession): Promise<CartView> {
   return buildView(client, cart.id);
 }
 
-async function buildView(
+export async function buildView(
   client: Tx | ReturnType<typeof db>,
   cartId: string,
 ): Promise<CartView> {
@@ -178,7 +178,7 @@ async function buildView(
   };
 }
 
-async function lockActiveCart(
+export async function lockActiveCart(
   tx: Tx,
   sessionId: string,
   expectedVersion: number,
@@ -218,7 +218,7 @@ async function lockActiveCart(
   return cart;
 }
 
-async function bumpCart(tx: Tx, cartId: string) {
+export async function bumpCart(tx: Tx, cartId: string) {
   await tx.cart.update({
     where: { id: cartId },
     data: { version: { increment: 1 }, updatedAt: now() },

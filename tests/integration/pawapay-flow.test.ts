@@ -188,7 +188,7 @@ describe("refund outcomes that need finance", () => {
     // A further refund within what is left goes ahead; the flagged one stays "under review" for the customer.
     const other = await requestRefund(finance, { orderId: order.id, receiptId: receipt.id, amountRwf: 1000, reason: "Goodwill" }, `test-${randomUUID()}`, null);
     await decideRefund(finance, other.id, { expectedVersion: other.version, decision: "APPROVE", reason: "ok" }, `test-${randomUUID()}`, null);
-    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] })).refunds.map((r) => r.state)).toEqual(["UNDER_REVIEW", "PENDING"]);
+    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null })).refunds.map((r) => r.state)).toEqual(["UNDER_REVIEW", "PENDING"]);
 
     // Finance finds 3,000 paid back in the dashboard and records exactly that, with the reference.
     const missingRef = await resolveRefundReview(finance, refund.id, { expectedVersion: flagged.version, outcome: "PAID_BY_PROVIDER", reason: "Dashboard shows it completed" }, `test-${randomUUID()}`, null).catch((e: unknown) => e);
@@ -269,7 +269,7 @@ describe("refund outcomes that need finance", () => {
     expect(staffView.exceptions).toContain("REFUND_NEEDS_REVIEW");
     expect(staffView.refunds[0]).toMatchObject({ providerRefundId: refund.providerRefundId, failureCode: "INVALID_STATE", resolutionReference: null });
     expect(staffView.receipts[0]!.providerPaymentId).toBe(depositId);
-    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] })).refunds.find((r) => r.id === refund.id)?.state).toBe("UNDER_REVIEW");
+    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null })).refunds.find((r) => r.id === refund.id)?.state).toBe("UNDER_REVIEW");
     const summary = await opsSummary();
     expect(summary.alerts).toContain("REFUNDS_NEED_REVIEW");
     expect(summary.refunds.needsReview).toBe(1);
@@ -290,7 +290,7 @@ describe("refund outcomes that need finance", () => {
     expect(resolved).toMatchObject({ state: "SUCCEEDED", verificationFlag: null, amountRwf: Number(receipt.verifiedAmountRwf) });
     expect((await db().order.findUniqueOrThrow({ where: { id: order.id } })).paymentState).toBe("REFUNDED");
     expect((await receiptView(receipt.id)).remainingRefundableRwf).toBe(0);
-    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] })).refunds.map((r) => r.state)).toEqual(["SUCCEEDED"]);
+    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null })).refunds.map((r) => r.state)).toEqual(["SUCCEEDED"]);
     expect((await getStaffOrder(finance, order.id)).exceptions).not.toContain("REFUND_NEEDS_REVIEW");
     expect((await opsSummary()).alerts).not.toContain("REFUNDS_NEED_REVIEW");
   });
@@ -372,7 +372,7 @@ describe("a refund while pawaPay is still processing another for the same paymen
     // Never a second refund id from the app.
     const ours = [...mock.refunds.values()].filter((r) => r.depositId === outside!.depositId && r.id !== outside!.id);
     expect(ours).toHaveLength(1);
-    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] })).refunds.map((r) => r.state)).toEqual(["SUCCEEDED"]);
+    expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null })).refunds.map((r) => r.state)).toEqual(["SUCCEEDED"]);
   });
 });
 

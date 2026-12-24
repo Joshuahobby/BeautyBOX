@@ -144,7 +144,7 @@ describe.skipIf(!enabled)("purchases and refunds against the real pawaPay sandbo
       const refund = await approve(order.id, 1000);
       await until(async () => final(await refundState(refund.id)));
       expect(await db().refund.findUniqueOrThrow({ where: { id: refund.id } })).toMatchObject({ state: "FAILED", failureCode: "INVALID_STATE", verificationFlag: "NEEDS_REVIEW" });
-      expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [] })).refunds.map((r) => r.state)).toEqual(["UNDER_REVIEW"]);
+      expect((await getCustomerOrderView(order.id, { guestSession: customer, orderSessionTokens: [], customer: null })).refunds.map((r) => r.state)).toEqual(["UNDER_REVIEW"]);
     },
     SLOW,
   );

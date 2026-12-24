@@ -22,6 +22,7 @@ import {
   GUEST_COOKIE,
   resolveGuestSession,
 } from "@/modules/session/guest-session";
+import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
 import { orderSessionTokensFrom } from "@/modules/orders/access";
 import {
   getCustomerOrderView,
@@ -119,8 +120,8 @@ function statusBadgeFor(order: CustomerOrderView): {
   };
 }
 
-// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session or an order-scoped
-// session can see an order; anything else gets the same generic message whether or not it exists.
+// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
+// session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
 export default async function OrderPage({
   params,
   searchParams,
@@ -138,6 +139,7 @@ export default async function OrderPage({
       order = await getCustomerOrderView(orderId, {
         guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
         orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
+        customer: await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value),
       });
     } catch (error) {
       if (!isDomainError(error)) throw error;

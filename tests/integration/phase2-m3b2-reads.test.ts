@@ -581,7 +581,7 @@ async function twoShopOrder() {
   const guestSession = await db().guestSession.findUniqueOrThrow({ where: { id: order.guestSessionId } });
   await db().seller.update({ where: { id: seeded.sellerIds[0]! }, data: { name: "Shop Alpha" } });
   await db().seller.update({ where: { id: seeded.sellerIds[1]! }, data: { name: "Shop Beta" } });
-  return { ...seeded, order, tripId: trip.id, viewer: { guestSession: guestSession as unknown as GuestSession, orderSessionTokens: [] } };
+  return { ...seeded, order, tripId: trip.id, viewer: { guestSession: guestSession as unknown as GuestSession, orderSessionTokens: [], customer: null } };
 }
 
 describe("order views", () => {
@@ -634,7 +634,7 @@ describe("order views", () => {
 
     // Somebody else's session sees none of it.
     const stranger = await newCustomer();
-    await expectDomainError(getCustomerOrderView(seeded.orderId, { guestSession: stranger, orderSessionTokens: [] }), "NOT_FOUND");
+    await expectDomainError(getCustomerOrderView(seeded.orderId, { guestSession: stranger, orderSessionTokens: [], customer: null }), "NOT_FOUND");
 
     // The customer order view scopes fulfillment_stops by orderId so fulfillment_stops_order_id_id_idx is used.
     const sqlRun = await captureSql(() => getCustomerOrderView(seeded.orderId, seeded.viewer));
@@ -654,7 +654,7 @@ describe("order views", () => {
     const quoted = await ready(session);
     const { attemptId } = await pay(session, quoted);
     const { orderId } = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
-    const view = await getCustomerOrderView(orderId, { guestSession: session, orderSessionTokens: [] });
+    const view = await getCustomerOrderView(orderId, { guestSession: session, orderSessionTokens: [], customer: null });
     expect(view).toMatchObject({ estimatedDeliveryWindow: null, fulfillments: [], shopperChoice: { state: "NONE", deadlineAt: null, cancelledShopNames: [] } });
     // BeautyBOX's own slice is still a slice of the order.
     expect(view.vendorSlices.map((slice) => slice.subtotalRwf)).toEqual([15_000]);

@@ -35,19 +35,29 @@ export async function issuePrivateLink(tx: Tx, orderId: string, input: { reason:
 
 /**
  * Support reissue: every outstanding link and order-scoped session for the order stops
- * working, and so does the browser session that placed it (it may be on a lost or shared
- * device). Only links and sessions issued afterwards grant access (RF-22).
+ * working, and so do the browser session that placed it (it may be on a lost or shared
+ * device), the account it is saved to and any claim code on its way (DR-034, DR-200). Only
+ * links and sessions issued afterwards grant access (RF-22), and a new link can claim again.
  */
-export async function revokeOrderAccess(tx: Tx, orderId: string): Promise<{ links: number; sessions: number; guestSession: boolean }> {
+export async function revokeOrderAccess(tx: Tx, orderId: string): Promise<{ links: number; sessions: number; guestSession: boolean; claims: number }> {
+  // Every claim is made under this lock, so none can slip past. A caller that holds it already loses nothing.
+  await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
   const at = now();
   const links = await tx.privateOrderLink.updateMany({ where: { orderId, consumedAt: null, revokedAt: null }, data: { revokedAt: at } });
   const sessions = await tx.orderSession.updateMany({ where: { orderId, revokedAt: null }, data: { revokedAt: at } });
   const guest = await tx.order.updateMany({ where: { id: orderId, guestAccessRevokedAt: null }, data: { guestAccessRevokedAt: at } });
+  // Lock order: order, then customer_codes, then order_claims (see lockCustomer).
+  await tx.customerCode.updateMany({
+    where: { orderId, purpose: "CLAIM_ORDER", consumedAt: null, expiresAt: { gt: at } }, data: { expiresAt: at },
+  });
+  const claims = await tx.orderClaim.updateMany({
+    where: { orderId, revokedAt: null }, data: { revokedAt: at, revokedReason: "ACCESS_REISSUED" },
+  });
   await tx.pushEnrollment.updateMany({
     where: { orderId },
     data: { subscription: null },
   });
-  return { links: links.count, sessions: sessions.count, guestSession: guest.count > 0 };
+  return { links: links.count, sessions: sessions.count, guestSession: guest.count > 0, claims: claims.count };
 }
 
 export type ExchangeResult =
@@ -111,6 +121,35 @@ export async function issueLinkForOwner(viewer: OrderViewer, orderId: string): P
 
 const ORDER_REFERENCE_PATTERN = /^BB-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$/;
 
+/** The order number as stored, however the shopper typed it. VALIDATION_ERROR when it cannot be one. */
+export function normalizeOrderReference(typed: string): string {
+  const compact = typed.trim().toUpperCase().replace(/\s+/g, "");
+  const normalized = /^BB[A-Z0-9]{8}$/.test(compact)
+    ? `BB-${compact.slice(2, 6)}-${compact.slice(6)}`
+    : compact;
+  if (!ORDER_REFERENCE_PATTERN.test(normalized)) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Check the order number — BeautyBOX order references look like BB-XXXX-XXXX.",
+      { fieldErrors: [{ field: "reference", message: "Use the format BB-XXXX-XXXX." }] },
+    );
+  }
+  return normalized;
+}
+
+/** Whether the phone is the recipient's or one that was asked to pay. */
+export function phoneMatchesOrder(phone: string, order: { recipientPhone: string; payerPhonesEncrypted: string[] }): boolean {
+  const recipientMatches = constantTimeEqual(order.recipientPhone, phone);
+  const payerMatches = order.payerPhonesEncrypted.some((encrypted) => {
+    try {
+      return constantTimeEqual(decryptField(encrypted), phone);
+    } catch {
+      return false;
+    }
+  });
+  return recipientMatches || payerMatches;
+}
+
 export type OrderLookupResult =
   | { status: "READY"; orderId: string }
   | { status: "LINK_SENT_IF_MATCH" };
@@ -127,18 +166,7 @@ export async function lookupOrderAccess(
   input: { reference: string; phone: string },
   viewer: OrderViewer,
 ): Promise<OrderLookupResult> {
-  const compact = input.reference.trim().toUpperCase().replace(/\s+/g, "");
-  const normalized = /^BB[A-Z0-9]{8}$/.test(compact)
-    ? `BB-${compact.slice(2, 6)}-${compact.slice(6)}`
-    : compact;
-  if (!ORDER_REFERENCE_PATTERN.test(normalized)) {
-    throw new DomainError(
-      "VALIDATION_ERROR",
-      "Check the order number — BeautyBOX order references look like BB-XXXX-XXXX.",
-      { fieldErrors: [{ field: "reference", message: "Use the format BB-XXXX-XXXX." }] },
-    );
-  }
-
+  const normalized = normalizeOrderReference(input.reference);
   const order = await db().order.findUnique({
     where: { reference: normalized },
     include: { attempts: { select: { payerPhoneEncrypted: true } } },
@@ -147,15 +175,8 @@ export async function lookupOrderAccess(
     return { status: "LINK_SENT_IF_MATCH" };
   }
 
-  const recipientMatches = constantTimeEqual(order.recipientPhone, input.phone);
-  const payerMatches = order.attempts.some((attempt) => {
-    try {
-      return constantTimeEqual(decryptField(attempt.payerPhoneEncrypted), input.phone);
-    } catch {
-      return false;
-    }
-  });
-  if (!recipientMatches && !payerMatches) {
+  const payerPhonesEncrypted = order.attempts.map((attempt) => attempt.payerPhoneEncrypted);
+  if (!phoneMatchesOrder(input.phone, { recipientPhone: order.recipientPhone, payerPhonesEncrypted })) {
     return { status: "LINK_SENT_IF_MATCH" };
   }
 

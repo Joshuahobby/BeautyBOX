@@ -1,11 +1,13 @@
 import "server-only";
 import { audit } from "@/modules/audit/audit";
+import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access";
 import { currentSettings } from "@/modules/settings/settings";
 import { addSeconds, now } from "@/modules/shared/clock";
-import { DomainError, notFound } from "@/modules/shared/errors";
+import { DomainError, isDomainError, notFound } from "@/modules/shared/errors";
 import { lockPersonaGrants, sameEmail } from "@/modules/shared/personas";
 import { hashToken, newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
+import { logEvent } from "@/server/log";
 import { consumeCode, verifyCode } from "./codes";
 import { cleanText } from "./text";
 
@@ -19,7 +21,11 @@ const SESSION_SECONDS = 30 * 24 * 60 * 60; // fixed: use never extends it
 
 export type CustomerContext = Readonly<{ customerId: string; sessionId: string; email: string; displayName: string | null }>;
 export type SignInMethod = "EMAIL_CODE" | "GOOGLE";
-export type SignedIn = { customer: { email: string; displayName: string | null }; token: string; expiresAt: Date };
+export type SignedIn = {
+  customer: { email: string; displayName: string | null }; token: string; expiresAt: Date;
+  /** Somebody else whose live session this browser held until now (closeReplacedAccount). */
+  replacedCustomerId: string | null;
+};
 
 export async function assertShopperAccountsOn(): Promise<void> {
   if (!(await currentSettings()).shopperAccountsEnabled) throw notFound();
@@ -57,9 +63,9 @@ export async function endCustomerSessions(tx: Tx, customerId: string, only?: { s
 }
 
 /**
- * Locks an active customer. Lock order (shared/locks.ts): the persona lock, then the account's code lock,
- * then customer_codes and the order, both before customer_profile, then order_claims. So spend a code
- * before calling this. Null when deleted.
+ * Locks an active customer. Lock order (shared/locks.ts): the persona lock and the code locks, then the
+ * order, then customer_codes, then customer_profile, then sessions and order_claims. So lock the order
+ * first, then spend a code, then call this. Null when deleted.
  */
 export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
   const [row] = await tx.$queryRaw<{ id: string; email: string }[]>`
@@ -96,15 +102,18 @@ export async function startSignedInSession(
   tx: Tx, customer: { id: string; email: string; displayName: string | null }, method: SignInMethod,
   meta: { previousToken?: string | null; requestId: string | null },
 ): Promise<SignedIn> {
-  if (meta.previousToken) {
-    await tx.customerSession.updateMany({ where: { tokenHash: hashToken(meta.previousToken), revokedAt: null }, data: { revokedAt: now() } });
-  }
+  const [previous] = meta.previousToken
+    ? await tx.customerSession.updateManyAndReturn({
+      where: { tokenHash: hashToken(meta.previousToken), revokedAt: null }, data: { revokedAt: now() }, select: { customerId: true, expiresAt: true },
+    })
+    : [];
+  const replacedCustomerId = previous && previous.expiresAt > now() && previous.customerId !== customer.id ? previous.customerId : null;
   const session = await openCustomerSession(tx, customer.id, method);
   await audit(tx, {
     actor: { type: "CUSTOMER", id: customer.id }, entityType: "customer_profile", entityId: customer.id,
     action: "CUSTOMER_SIGNED_IN", after: { method }, requestId: meta.requestId,
   });
-  return { customer: { email: customer.email, displayName: customer.displayName }, ...session };
+  return { customer: { email: customer.email, displayName: customer.displayName }, ...session, replacedCustomerId };
 }
 
 export async function auditAccountCreated(tx: Tx, customerId: string, method: SignInMethod, requestId: string | null) {
@@ -144,28 +153,49 @@ export async function signInWithCode(
   return signedIn;
 }
 
-/** DELETE /account/session: ends this browser's session only. */
-export async function signOut(customer: CustomerContext, requestId: string | null): Promise<void> {
+/**
+ * After signing in as somebody else without signing out: this browser no longer opens the previous account's
+ * orders, as after a sign-out. In its own transaction, because the sign-in locks the customer and orders come
+ * first. The sign-in has happened, so a failure is only logged.
+ */
+export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
+  const { replacedCustomerId } = signedIn;
+  if (!replacedCustomerId) return;
+  try {
+    const presented = await browser();
+    await transaction((tx) => endSavedOrderAccess(tx, replacedCustomerId, presented));
+  } catch (error) {
+    logEvent("error", "replaced_account_not_closed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
+  }
+}
+
+/** DELETE /account/session: ends this browser's session, and its own access to the orders in the account. */
+export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   await transaction(async (tx) => {
+    const ordersClosed = await endSavedOrderAccess(tx, customer.customerId, browser); // locks orders, so it comes first
     if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
     await audit(tx, {
       actor: { type: "CUSTOMER", id: customer.customerId }, entityType: "customer_profile", entityId: customer.customerId,
-      action: "CUSTOMER_SIGNED_OUT", requestId,
+      action: "CUSTOMER_SIGNED_OUT", after: { ordersClosed }, requestId,
     });
   });
 }
 
-/** DELETE /account/session?everywhere=true: ends every session of the shopper, this one included. */
-export async function signOutEverywhere(customer: CustomerContext, requestId: string | null): Promise<void> {
+/**
+ * DELETE /account/session?everywhere=true: ends every session of the shopper, this one included. Only this
+ * browser's own access to the account's orders ends with it: no other browser presents its guest session here.
+ */
+export async function signOutEverywhere(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   const { customerId } = customer;
   await transaction(async (tx) => {
+    const ordersClosed = await endSavedOrderAccess(tx, customerId, browser); // locks orders, so it comes first
     // A sign-in opens its session under this lock too, so one is either ended here or began afterwards.
     if (!(await lockCustomer(tx, customerId))) return;
     const sessions = await endCustomerSessions(tx, customerId);
     if (sessions === 0) return;
     await audit(tx, {
       actor: { type: "CUSTOMER", id: customerId }, entityType: "customer_profile", entityId: customerId,
-      action: "CUSTOMER_SIGNED_OUT_EVERYWHERE", after: { sessions }, requestId,
+      action: "CUSTOMER_SIGNED_OUT_EVERYWHERE", after: { sessions, ordersClosed }, requestId,
     });
   });
 }

@@ -62,7 +62,7 @@ describe("a claim code is sent after the answer", () => {
     scope.on = true;
     const answers: IssuedCode[] = [];
     for (const issue of [issueCode, issueSilentCode]) {
-      answers.push(await issue({ purpose: "CLAIM_ORDER", email: address(), browserToken: newOpaqueToken(), customerId: await customer() }));
+      answers.push(await issue({ purpose: "CLAIM_ORDER", email: address(), browserToken: newOpaqueToken(), customerId: await customer(), sessionId: randomUUID() }));
     }
     expect(sendTransactional).not.toHaveBeenCalled();
     expect(Object.keys(answers[0]!).sort()).toEqual(Object.keys(answers[1]!).sort());
@@ -77,7 +77,7 @@ describe("a claim code is sent after the answer", () => {
 
   it("sends before returning when there is no request to answer, and sign-in codes always", async () => {
     const claimed = address("order");
-    await issueCode({ purpose: "CLAIM_ORDER", email: claimed, browserToken: newOpaqueToken(), customerId: await customer() });
+    await issueCode({ purpose: "CLAIM_ORDER", email: claimed, browserToken: newOpaqueToken(), customerId: await customer(), sessionId: randomUUID() });
     expect(await shopperMail(claimed)).toHaveLength(1);
     scope.on = true;
     const email = address();
@@ -243,9 +243,10 @@ it("stops claim guesses at 15 an hour for one order address across accounts, wit
   const email = address("order");
   const codeFor = async () => {
     const browserToken = newOpaqueToken();
-    const { codeId } = await issueCode({ purpose: "CLAIM_ORDER", email, browserToken, customerId: await customer() });
+    const sessionId = randomUUID();
+    const { codeId } = await issueCode({ purpose: "CLAIM_ORDER", email, browserToken, customerId: await customer(), sessionId });
     const code = await shopperCode(email);
-    return { code, guess: (value: string) => verifyCode({ codeId, code: value, purpose: "CLAIM_ORDER", browserToken }) };
+    return { code, guess: (value: string) => verifyCode({ codeId, code: value, purpose: "CLAIM_ORDER", browserToken, sessionId }) };
   };
   for (let account = 0; account < 3; account++) {
     const { code, guess } = await codeFor();

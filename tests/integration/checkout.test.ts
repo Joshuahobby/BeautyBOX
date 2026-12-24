@@ -114,10 +114,10 @@ describe("guest cart", () => {
     );
     await expectDomainError(pay(intruder, ready), "NOT_FOUND");
     const { attemptId } = await pay(owner, ready);
-    await expectDomainError(getPaymentAttemptView(attemptId, { guestSession: intruder, orderSessionTokens: [] }), "NOT_FOUND");
+    await expectDomainError(getPaymentAttemptView(attemptId, { guestSession: intruder, orderSessionTokens: [], customer: null }), "NOT_FOUND");
     const order = await db().order.findFirstOrThrow();
-    await expectDomainError(getCustomerOrderView(order.id, { guestSession: intruder, orderSessionTokens: [] }), "NOT_FOUND");
-    await expectDomainError(getCustomerOrderView(order.id, { guestSession: null, orderSessionTokens: ["guessed-token-value-guessed-token-value-guessed"] }), "NOT_FOUND");
+    await expectDomainError(getCustomerOrderView(order.id, { guestSession: intruder, orderSessionTokens: [], customer: null }), "NOT_FOUND");
+    await expectDomainError(getCustomerOrderView(order.id, { guestSession: null, orderSessionTokens: ["guessed-token-value-guessed-token-value-guessed"], customer: null }), "NOT_FOUND");
   });
 
   it("freezes the basket while a payment is unresolved", async () => {
