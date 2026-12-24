@@ -1,5 +1,30 @@
 # Test evidence
 
+## Phase 2 Milestone 4a: shopper accounts and seller statements — 24 December 2026
+
+The last full run ended on 25 December 2026. Source: branch `t3/phase2-m4`, cut from `origin/main` at `5371e001a36b06d7e79e1634b6ab165cd1c60c98`. Code head of the runs below: `39e0269dca3677c4e693f211249b793b1332d560`. Commits after it change documents and three waiting times in one browser test, which now use the usual 30 seconds; CI runs them. All runs were local on Windows with Node 22.23.1 and PostgreSQL 16, with synthetic data and simulated providers. **Nothing is merged or deployed, and `20261225000000_phase2_m4a_accounts` has not been applied to any hosted database.**
+
+| Check, all on that commit | Result |
+| --- | --- |
+| `npm run verify` (tokens, contract, images, types, lint, unit) | Passed: 104 files, 1,577 tests |
+| Test database rebuilt from the first migration to the last (28) | Passed |
+| Full integration suite, in four groups at the same time on databases of their own | Passed: 1,561 tests, 8 skipped |
+| Full browser suite (`playwright test`, one worker, production build) | Passed: 364 tests, 13 skipped, 50.5 minutes |
+| Distance-band and quote-isolation browser configurations | Passed: 24 and 1 tests |
+| Contract `1.2.20` compared with `1.2.21` | Paths 137 to 156, operations 159 to 184, schemas 181 to 203; nothing removed |
+
+**About the integration groups.** Two tests read source files by a relative path, and each group ran in a folder of its own, so these two failed there: "answers 404 on every account route while shopperAccountsEnabled is off" (`phase2-m4a-identity`) and "checks every seller route that needs a signed-in seller" (`phase2-m2b-google-identity`). Both files were run again from the repository root on the same commit and passed completely, 42 of 42 and 32 of 32. The count above takes them as passed.
+
+**Reviews.** Every task was reviewed by fresh Claude reviewers who had not written the code (the founder's choice of 24 December 2026, because the second model's quota was used up). Two final reviews of the whole branch found nothing Critical and no code to change before the merge with accounts off; one fix wave followed and was approved. **Two of its findings must be fixed before accounts go on** and are part of M4b: the message "Delivery details typed at checkout were cleared" can appear when nothing was cleared, and a page of the previous shopper can stay visible for up to 3 seconds while order alerts are being stopped.
+
+**Not run, and why:**
+
+- **The hosted migration, and its SQL checks on the hosted database.** They come after CI ([runbook](DEPLOYMENT.md#phase-2-milestone-4a-shopper-accounts-and-seller-statements-24-december-2026)).
+- **Real e-mail, a real Cloudflare Turnstile check and real Google sign-in.** Simulated. The first two are conditions for opening accounts, the third for Google.
+- **Physical phones and screen readers,** 200% zoom of the account screens, and 3G. Conditions for opening accounts.
+- **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`.** They need live sandbox and storage credentials.
+- **The skipped browser tests** need the settings of the two other browser configurations in the table, and ran there.
+
 ## DR-037 live 5371e00 on M4a compatibility check — 24 December 2026
 
 A separate agent ran this check (M4a Task 5B). It is recorded from its report; the author of this entry did not repeat it. Question: does the build that is live on 24 December 2026 keep working once `20261225000000_phase2_m4a_accounts` is applied, before M4a is merged? **Result: yes.** Local only, synthetic data, Node 22.23.1 and PostgreSQL 16.16. Live build: `5371e001a36b06d7e79e1634b6ab165cd1c60c98`, which differs from the M3c merge `ade5391` only in five documentation files. Migration from `e2a91f3`; it is unchanged at `ca3549d`.
