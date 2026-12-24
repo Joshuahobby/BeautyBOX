@@ -213,7 +213,7 @@ export async function getCustomerOrderView(orderId: string, viewer: OrderViewer)
       : null,
     cancellationRequest: request ? { operationId: request.id, state: request.state, outcome: request.outcome } : null,
     canRequestCancellation: beforeHandover && request?.state !== "PENDING",
-    canCreatePrivateLink: order.paidAt !== null && viewer.guestSession?.id === order.guestSessionId,
+    canCreatePrivateLink: order.paidAt !== null && viewer.guestSession?.id === order.guestSessionId && order.guestAccessRevokedAt === null,
     estimatedDeliveryWindow: order.estimatedDeliveryWindow,
     fulfillments: order.fulfillments.map((trip) => ({
       id: trip.id,

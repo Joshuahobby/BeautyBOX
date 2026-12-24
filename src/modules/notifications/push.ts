@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
-import { now } from "@/modules/shared/clock";
+import { addSeconds, now } from "@/modules/shared/clock";
 import { db, transaction, type Tx } from "@/server/db";
 import { encryptField, hashToken } from "@/server/crypto";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
+import { ORDER_SESSION_TTL_SECONDS } from "@/modules/orders/private-links";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { currentSettings } from "@/modules/settings/settings";
 import { vapid } from "@/modules/settings/mobile";
@@ -63,7 +64,10 @@ export async function enroll(
       );
     const data = {
       locale,
-      expiresAt: access.expiresAt,
+      // An account session lasts longer than a private link, but its alerts do not.
+      expiresAt: access.via === "ACCOUNT"
+        ? new Date(Math.min(access.expiresAt.getTime(), addSeconds(now(), ORDER_SESSION_TTL_SECONDS).getTime()))
+        : access.expiresAt,
       subscription: encryptField(JSON.stringify(subscription)),
     };
     const existing = await tx.pushEnrollment.findUnique({

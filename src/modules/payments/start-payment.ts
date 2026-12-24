@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { DeliveryQuoteLeg } from "@/generated/prisma/client";
 import { transaction, type Tx } from "@/server/db";
 import { encryptField } from "@/server/crypto";
+import { logEvent } from "@/server/log";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, isDomainError } from "@/modules/shared/errors";
 import { sumRwf, toRwf } from "@/modules/shared/money";
@@ -72,7 +73,10 @@ export async function startPayment(
   // of an accepted intent always replays it even if checkout was paused in between.
   const methods = await enabledPaymentMethods();
   const ctx = await operatingContext();
-  const customer = signedInCustomer && !staffIntent && ctx.settings.shopperAccountsEnabled ? await signedInCustomer() : null;
+  // Null while accounts are off and for a payment staff ask for: those leave the order's claim alone.
+  const saveFor = signedInCustomer && !staffIntent && ctx.settings.shopperAccountsEnabled
+    ? { customer: await customerOrGuest(signedInCustomer, requestId) }
+    : null;
 
   return transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
@@ -163,7 +167,7 @@ export async function startPayment(
       deliveryRwf,
       totalRwf,
       marketplace,
-      customer,
+      saveFor,
       requestId,
     });
 
@@ -234,6 +238,16 @@ export async function startPayment(
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "payment_attempt", resourceId: attempt.id, responseStatus: 202 });
     return { attemptId: attempt.id, replayed: false };
   });
+}
+
+/** An account is optional at checkout, so a failed lookup never stops a payment: it goes on as a guest's. */
+async function customerOrGuest(signedInCustomer: () => Promise<CustomerContext | null>, requestId: string | null): Promise<CustomerContext | null> {
+  try {
+    return await signedInCustomer();
+  } catch (error) {
+    logEvent("warn", "checkout_account_lookup_failed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
+    return null;
+  }
 }
 
 const quoteChanged = () => new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
@@ -348,7 +362,7 @@ async function upsertOrderSnapshot(
     deliveryRwf: number;
     totalRwf: number;
     marketplace: MarketplaceSnapshot | null;
-    customer: CustomerContext | null;
+    saveFor: { customer: CustomerContext | null } | null;
     requestId: string | null;
   },
 ) {
@@ -463,8 +477,9 @@ async function upsertOrderSnapshot(
       ? { allowMultiSeller: true, legDeliveryRwf: new Map(marketplace.legs.map((leg) => [leg.sellerId, leg.legBandFeeRwf])) }
       : {}),
   });
-  // Phase 2 M4a (DR-200): an order placed while signed in is saved to the account. Never a reason to refuse payment.
-  if (input.customer) await claimAtCheckout(tx, order.id, input.customer, input.requestId);
+  // Phase 2 M4a (DR-200): an order placed while signed in is saved to that account, and a retry
+  // by somebody else ends the first account's claim. Never a reason to refuse payment.
+  if (input.saveFor) await claimAtCheckout(tx, order.id, input.saveFor.customer, input.requestId);
   return order;
 }
 

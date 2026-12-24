@@ -9,9 +9,12 @@ import * as delivery from "@/adapters/push/web";
 import { mobileOff, type MobileFlags } from "@/pwa/config";
 import { getCartView, syncCartLine } from "@/modules/cart/cart";
 import { enroll, unsubscribe, queueAlerts } from "@/modules/notifications/push";
-import { revokeOrderAccess } from "@/modules/orders/private-links";
+import { ORDER_SESSION_TTL_SECONDS, revokeOrderAccess } from "@/modules/orders/private-links";
+import { now } from "@/modules/shared/clock";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { POST as recover } from "@/app/api/v1/mobile-app/payment/route";
+import { account } from "./account-order-helpers";
+import { setShopperAccountsForTests } from "./customer-helpers";
 import {
   addToCart,
   advanceSeconds,
@@ -281,6 +284,26 @@ describe("Shopper PWA settings, sync and recovery", () => {
   });
 });
 describe("Opt-in order alerts", () => {
+  it("ends alerts switched on through an account no later than those of a private link", async () => {
+    fakePush();
+    await configure({ pwaPush: true });
+    const { input } = await order();
+    await setShopperAccountsForTests(true);
+    const { customer } = await account();
+    await db().orderClaim.create({ data: { orderId: input.orderId, customerId: customer.customerId, proof: "CHECKOUT" } });
+    const viewer = { guestSession: null, orderSessionTokens: [], customer };
+    const limit = () => now().getTime() + ORDER_SESSION_TTL_SECONDS * 1000;
+    const from = limit();
+    await enroll(viewer, input);
+    const { expiresAt } = await db().pushEnrollment.findFirstOrThrow();
+    expect(expiresAt.getTime()).toBeGreaterThanOrEqual(from);
+    expect(expiresAt.getTime()).toBeLessThanOrEqual(limit());
+    // An account session that ends sooner ends them sooner.
+    const soon = new Date(now().getTime() + 60_000);
+    await db().customerSession.update({ where: { id: customer.sessionId }, data: { expiresAt: soon } });
+    await enroll(viewer, input);
+    expect((await db().pushEnrollment.findFirstOrThrow()).expiresAt).toEqual(soon);
+  });
   it("encrypts subscriptions, checks private access, and sends only the selected five event types", async () => {
     const send = fakePush();
     await configure({ pwaPush: true });

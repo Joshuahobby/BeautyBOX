@@ -3,6 +3,7 @@ import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
 import { normalizeOrderReference, phoneMatchesOrder } from "@/modules/orders/private-links";
+import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { hashToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
@@ -77,28 +78,42 @@ export async function claimOrder(
 }
 
 /**
- * An order placed while signed in. The order row is locked by the payment transaction. The first claim
- * stays through payment retries, and nothing here may stop a payment: an account deleted meanwhile just
- * leaves a guest order.
+ * An order belongs to whoever pays it now, whose details it carries. The payment transaction has locked its
+ * row. The payer's own claim stays through payment retries; a claim from an earlier try by somebody else on
+ * the same phone ends, also when nobody is signed in now. Nothing here may stop a payment: an account
+ * deleted meanwhile just leaves a guest order.
  */
-export async function claimAtCheckout(tx: Tx, orderId: string, customer: CustomerContext, requestId: string | null): Promise<void> {
-  await saveClaim(tx, orderId, customer.customerId, "CHECKOUT", requestId);
+export async function claimAtCheckout(tx: Tx, orderId: string, customer: CustomerContext | null, requestId: string | null): Promise<void> {
+  const earlier = await tx.orderClaim.findFirst({ where: { orderId, revokedAt: null }, select: { id: true, customerId: true } });
+  if (earlier && earlier.customerId === customer?.customerId) return;
+  // Locked before the earlier claim is touched (lockCustomer); saveClaim locks it again at no cost.
+  if (customer) await lockCustomer(tx, customer.customerId);
+  if (earlier) {
+    await tx.orderClaim.updateMany({ where: { id: earlier.id, revokedAt: null }, data: { revokedAt: now(), revokedReason: "CHECKOUT_RETRIED" } });
+    await audit(tx, {
+      actor: { type: "CUSTOMER", id: customer?.customerId ?? null }, entityType: "order", entityId: orderId,
+      action: "ORDER_CLAIM_ENDED", after: { reason: "CHECKOUT_RETRIED" }, requestId,
+    });
+  }
+  if (customer) await saveClaim(tx, orderId, customer.customerId, "CHECKOUT", requestId);
 }
 
 /**
  * POST /account/claim-codes. The number and phone only choose where a code goes: to the address on the order,
- * never one from the request. Matched or not, the answer, the limits and the work before the answer are the
- * same, so the caller learns nothing about the order.
+ * never one from the request, and only once a payment was verified, so nobody can have e-mail sent to a
+ * stranger by typing that address into a checkout. Matched or not, the answer, the limits and the work
+ * before the answer are the same, so the caller learns nothing about the order.
  */
 export async function requestClaimCode(
   customer: CustomerContext, input: { reference: string; phone: string }, browserToken: string,
 ): Promise<{ codeId: string; expiresAt: string; resendAfterSeconds: number }> {
   const reference = normalizeOrderReference(input.reference);
-  const [order] = await db().$queryRaw<{ id: string; recipientPhone: string; recipientEmail: string | null; payerPhonesEncrypted: string[] }[]>`
+  const [order] = await db().$queryRaw<{ id: string; recipientPhone: string; recipientEmail: string | null; payerPhonesEncrypted: string[]; paid: boolean }[]>`
     SELECT o.id, o.recipient_phone AS "recipientPhone", o.recipient_email AS "recipientEmail",
-           ARRAY(SELECT a.payer_phone_encrypted FROM commerce.payment_attempts a WHERE a.order_id = o.id) AS "payerPhonesEncrypted"
+           ARRAY(SELECT a.payer_phone_encrypted FROM commerce.payment_attempts a WHERE a.order_id = o.id) AS "payerPhonesEncrypted",
+           (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id)) AS paid
       FROM commerce.orders o WHERE o.reference = ${reference}`;
-  const email = order && phoneMatchesOrder(input.phone, order) ? order.recipientEmail?.trim() : null;
+  const email = order && phoneMatchesOrder(input.phone, order) && order.paid ? order.recipientEmail?.trim() : null;
   const code = { purpose: "CLAIM_ORDER" as const, browserToken, customerId: customer.customerId };
   const issued = order && email
     ? await issueCode({ ...code, email, orderId: order.id })

@@ -8,6 +8,7 @@ import {
   clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, KNOWN_BROWSER_COOKIE, rememberBrowser, setAccountCookie,
 } from "@/server/http/customer";
 import { rateLimit } from "@/server/http/rate-limit";
+import { viewerFrom } from "@/server/http/session";
 
 export const dynamic = "force-dynamic";
 
@@ -52,7 +53,8 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   return response;
 });
 
-// Signs out of this browser. The cart is a guest session of its own and stays. Repeating it changes nothing.
+// Signs out of this browser, which then no longer opens the paid orders in the account either. The cart is a
+// guest session of its own and stays, with an unpaid checkout. Repeating it changes nothing.
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
@@ -60,7 +62,7 @@ export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   // Counted per shopper, so a busy shared network cannot keep anybody signed in.
   const customer = await customerFrom(request);
   await rateLimit("account", customer ? "customer:" + customer.customerId : "ip:" + clientAddress(request));
-  if (customer) await signOut(customer, ctx.requestId);
+  if (customer) await signOut(customer, await viewerFrom(request, customer), ctx.requestId);
   const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
   clearAccountCookie(response);
   return response;

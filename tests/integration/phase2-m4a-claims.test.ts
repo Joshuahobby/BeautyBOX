@@ -13,7 +13,7 @@ import * as cancellationRoute from "@/app/api/v1/orders/[orderId]/cancellation-r
 import * as choiceRoute from "@/app/api/v1/orders/[orderId]/choice/route";
 import * as claimRoute from "@/app/api/v1/orders/[orderId]/claim/route";
 import * as reorderRoute from "@/app/api/v1/orders/[orderId]/reorder/route";
-import { ACCOUNT_COOKIE, lockCustomer, resolveCustomer } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, lockCustomer, openCustomerSession, resolveCustomer } from "@/modules/customers/identity";
 import { reissueOrderAccess } from "@/modules/orders/access-reissue";
 import { revokeOrderAccess } from "@/modules/orders/private-links";
 import { startPayment } from "@/modules/payments/start-payment";
@@ -61,7 +61,19 @@ const enterClaimCode = (browser: TestBrowser, codeId: string, code: string) =>
 const claims = (orderId: string) => db().orderClaim.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
 const withoutId = ({ requestId, ...body }: Record<string, unknown>) => (expect(requestId).toBeTruthy(), body);
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+/** Requests waiting for a row lock now. */
+const lockWaits = async () => (await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n as number;
+const untilWaiting = (count: number) => vi.waitFor(async () => expect(await lockWaits()).toBe(count), { timeout: 5_000, interval: 25 });
 const oneLine = () => [{ variantId: shop.cleanser.id, quantity: 1 }];
+
+async function payAt(browser: TestBrowser, ready: Awaited<ReturnType<typeof readyCheckout>>, payerPhone: string = PHONES.success) {
+  const paid = await browser.call(payRoute, "POST", `/checkouts/${ready.checkout.id}/payments`, {
+    params: { checkoutId: ready.checkout.id },
+    body: { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone },
+  });
+  expect(paid.status, JSON.stringify(paid.body)).toBe(202);
+  return paid.body.orderId as string;
+}
 
 async function reissue(orderId: string) {
   const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
@@ -167,7 +179,9 @@ describe("claiming with a code", () => {
   it("gives an unmatched number the same answer as a matched one, and sends nothing", async () => {
     const { guest } = await guestBrowser();
     const order = await placeOrder(guest, oneLine());
-    const [silentId] = await copyOrder(order.id, 1);
+    const [silentId, unpaidId] = await copyOrder(order.id, 2);
+    // Never paid: whoever typed its address was not checked, so nothing is sent there.
+    const unpaid = await db().order.update({ where: { id: unpaidId }, data: { paidAt: null } });
     const noEmail = await db().order.update({ where: { id: silentId }, data: { recipientEmail: null } });
     const mails = async () => (await ownerQuery("SELECT count(*)::int AS n FROM devsim.email_messages")).rows[0].n as number;
     const before = await mails();
@@ -182,7 +196,7 @@ describe("claiming with a code", () => {
     // The number that paid selects the order too.
     expect((await asked(order.reference, PHONES.success)).result.status).toBe(202);
     expect(scope.tasks).toHaveLength(2);
-    for (const [reference, phone] of [["BB-2345-6789", RECIPIENT_PHONE], [order.reference, "+250788999888"], [noEmail.reference, RECIPIENT_PHONE]] as const) {
+    for (const [reference, phone] of [["BB-2345-6789", RECIPIENT_PHONE], [order.reference, "+250788999888"], [noEmail.reference, RECIPIENT_PHONE], [unpaid.reference, RECIPIENT_PHONE]] as const) {
       const { browser, result, sql } = await asked(reference, phone);
       expect(result.status).toBe(matched.result.status);
       expect(Object.keys(result.body).sort()).toEqual(Object.keys(matched.result.body).sort());
@@ -199,6 +213,10 @@ describe("claiming with a code", () => {
     expect(await mails()).toBe(before);
     await scope.tasks[0]!();
     expect(await mails()).toBe(before + 1);
+    // Money that arrived for an order in another state is a verified payment too.
+    await db().order.update({ where: { id: order.id }, data: { paidAt: null } });
+    expect((await asked(order.reference, RECIPIENT_PHONE)).result.status).toBe(202);
+    expect(scope.tasks).toHaveLength(3);
   });
 
   it("limits a shopper alike whether or not the numbers match", async () => {
@@ -282,8 +300,7 @@ describe("claiming with a code", () => {
     await transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${order.id}::uuid FOR UPDATE`;
       resending = askClaimCode(browser, order.reference);
-      const waiting = async () => (await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n as number;
-      await vi.waitFor(async () => expect(await waiting()).toBe(1), { timeout: 5_000, interval: 25 });
+      await untilWaiting(1);
       await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
       await tx.customerCode.update({ where: { id: asked.body.codeId }, data: { consumedAt: now() } });
     });
@@ -311,6 +328,8 @@ describe("a support reissue", () => {
     expect((await enterClaimCode(other.browser, asked.body.codeId, code)).status).toBe(401);
 
     await openLink(browser, order.id);
+    // This browser placed the order, but a new link may no longer be made here, so none is offered.
+    expect((await open(browser, order.id)).body.canCreatePrivateLink).toBe(false);
     expect((await claim(browser, order.id)).status).toBe(200);
     expect(await claims(order.id)).toMatchObject([
       { revokedReason: "ACCESS_REISSUED" }, { customerId: customer.customerId, proof: "ORDER_SESSION", revokedAt: null },
@@ -322,25 +341,38 @@ describe("a support reissue", () => {
     const order = await placeOrder(guest, oneLine());
     const { browser } = await account();
     const support = await staffIdentity("SUPPORT");
-    const seen = new Set<number>();
-    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const cutOff = async (round: number) => {
+      if (round % 2 === 0) await reissueOrderAccess(support, order.id, { expectedVersion: order.version, verificationCaseReference: "CASE-1", reason: "Lost phone" }, key(), null);
+      else await transaction((tx) => revokeOrderAccess(tx, order.id));
+    };
+
+    // Each order once for certain: both wait for the order, and PostgreSQL lets them in as they came.
+    for (const [round, claimFirst] of [true, false].entries()) {
+      await openLink(browser, order.id);
+      let claimed!: ReturnType<typeof claim>;
+      let ended!: Promise<void>;
+      await transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${order.id}::uuid FOR UPDATE`;
+        if (claimFirst) claimed = claim(browser, order.id); else ended = cutOff(round);
+        await untilWaiting(1);
+        if (claimFirst) ended = cutOff(round); else claimed = claim(browser, order.id);
+        await untilWaiting(2);
+      });
+      expect((await claimed).status).toBe(claimFirst ? 200 : 404);
+      await ended;
+      expect(await db().orderClaim.count({ where: { orderId: order.id, revokedAt: null } })).toBe(0);
+      expect((await open(browser, order.id)).status).toBe(404);
+    }
+
+    // And freely, whichever comes first.
     for (let round = 0; round < 20; round++) {
       await openLink(browser, order.id);
-      const [claimed] = await Promise.all([
-        claim(browser, order.id),
-        // From well before the claim takes its lock to well after.
-        wait(round * 5).then(async () => {
-          if (round % 2 === 0) await reissueOrderAccess(support, order.id, { expectedVersion: order.version, verificationCaseReference: "CASE-1", reason: "Lost phone" }, key(), null);
-          else await transaction((tx) => revokeOrderAccess(tx, order.id));
-        }),
-      ]);
-      seen.add(claimed.status);
+      const [claimed] = await Promise.all([claim(browser, order.id), cutOff(round)]);
       expect([200, 404]).toContain(claimed.status);
       expect(await db().orderClaim.count({ where: { orderId: order.id, revokedAt: null } }), `round ${round}`).toBe(0);
       expect((await open(browser, order.id)).status).toBe(404);
       if (round % 8 === 7) startFreshRateLimitWindow(600);
     }
-    expect([...seen].sort()).toEqual([200, 404]);
   });
 });
 
@@ -382,9 +414,9 @@ describe("what a saved order allows", () => {
     const { customer } = await account(browser);
     const all = [order.id, ...(await copyOrder(order.id, 44))];
     // Three claims share each moment, so a page boundary falls inside a tie.
-    await db().orderClaim.createMany({
-      data: all.map((orderId, i) => ({ orderId, customerId: customer.customerId, proof: "CHECKOUT", createdAt: new Date(now().getTime() - Math.floor(i / 3) * 1000) })),
-    });
+    const at = now().getTime();
+    const saved = all.map((orderId, i) => ({ id: randomUUID(), orderId, customerId: customer.customerId, proof: "CHECKOUT", createdAt: new Date(at - Math.floor(i / 3) * 1000) }));
+    await db().orderClaim.createMany({ data: saved });
     const pages = [];
     let cursor: string | undefined;
     do {
@@ -396,7 +428,8 @@ describe("what a saved order allows", () => {
     expect(pages.map((page) => page.items.length)).toEqual([20, 20, 5]);
     const listed = pages.flatMap((page) => ids(page.items));
     expect(new Set(listed).size).toBe(45);
-    expect([...listed].sort()).toEqual([...all].sort());
+    const newestFirst = [...saved].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? -1 : 1));
+    expect(listed).toEqual(newestFirst.map((row) => row.orderId));
     expect(pages.map((page) => page.onThisBrowser)).toEqual([[], [], []]);
 
     const summary = pages.flatMap((page) => page.items).find((row) => row.id === order.id);
@@ -413,16 +446,68 @@ describe("what a saved order allows", () => {
   });
 });
 
-describe("checkout while signed in", () => {
-  const payAt = async (browser: TestBrowser, ready: Awaited<ReturnType<typeof readyCheckout>>, payerPhone: string = PHONES.success) => {
-    const paid = await browser.call(payRoute, "POST", `/checkouts/${ready.checkout.id}/payments`, {
-      params: { checkoutId: ready.checkout.id },
-      body: { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone },
-    });
-    expect(paid.status, JSON.stringify(paid.body)).toBe(202);
-    return paid.body.orderId as string;
-  };
+describe("signing out of a shared browser", () => {
+  const signOut = (browser: TestBrowser) => browser.call(sessionRoute.DELETE, "DELETE", "/account/session");
 
+  it("closes the paid orders of the account in this browser, and nothing else", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const [linkedId, unsavedId, cancelledId] = await copyOrder(order.id, 3) as [string, string, string];
+    await db().order.update({ where: { id: cancelledId }, data: { state: "CANCELLED", cancelledAt: now() } });
+    // One order came to this browser by a link only, and is open by a link elsewhere too.
+    const elsewhere = await guestBrowser();
+    await db().order.update({ where: { id: linkedId }, data: { guestSessionId: elsewhere.guest.id } });
+    await openLink(browser, linkedId);
+    await openLink(elsewhere.browser, linkedId);
+    const owner = await account(browser);
+    for (const id of [order.id, linkedId, cancelledId]) expect((await claim(browser, id)).status).toBe(200);
+    // An unpaid order, saved at checkout, whose payment failed.
+    await addToCart(guest, shop.cleanser.id, 1);
+    const unpaidId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await claims(unpaidId)).toHaveLength(1);
+
+    expect((await signOut(browser)).status).toBe(204);
+    for (const id of [order.id, linkedId, cancelledId]) expect((await open(browser, id)).status, id).toBe(404);
+    expect((await open(browser, unsavedId)).status).toBe(200);
+    expect((await open(elsewhere.browser, linkedId)).status).toBe(200);
+
+    const next = await account(browser);
+    expect(ids((await history(browser)).body.onThisBrowser)).toEqual([unsavedId]);
+    for (const id of [order.id, linkedId, cancelledId]) expect((await open(browser, id)).status, id).toBe(404);
+    expect((await claim(browser, order.id)).status).toBe(404);
+
+    // The checkout left open here can still be paid, and is then the new shopper's.
+    expect((await open(browser, unpaidId)).status).toBe(200);
+    expect(await payAt(browser, await readyCheckout(guest))).toBe(unpaidId);
+    await drainJobs();
+    await settleAndDrain();
+    expect((await db().order.findUniqueOrThrow({ where: { id: unpaidId } })).state).toBe("PAID");
+    expect(ids((await history(browser)).body.items)).toEqual([unpaidId]);
+    expect(await claims(unpaidId)).toMatchObject([{ customerId: owner.customer.customerId }, { customerId: next.customer.customerId, revokedAt: null }]);
+
+    // The first shopper signs in here again and still has every order.
+    await signOut(browser);
+    const { token } = await transaction((tx) => openCustomerSession(tx, owner.customer.customerId, "EMAIL_CODE"));
+    browser.cookies.set(ACCOUNT_COOKIE, token);
+    expect(ids((await history(browser)).body.items).sort()).toEqual([order.id, linkedId, cancelledId].sort());
+    for (const id of [order.id, linkedId, cancelledId]) expect((await open(browser, id)).status, id).toBe(200);
+  });
+
+  it("never offers an order that is saved to somebody", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    await account(browser);
+    expect(ids((await history(browser)).body.onThisBrowser)).toEqual([order.id]);
+    const friend = await account();
+    await openLink(friend.browser, order.id);
+    expect((await claim(friend.browser, order.id)).status).toBe(200);
+    expect((await history(browser)).body).toEqual({ items: [], nextCursor: null, onThisBrowser: [] });
+  });
+});
+
+describe("checkout while signed in", () => {
   it("saves an order placed while signed in, once across payment retries", async () => {
     const { browser, guest } = await guestBrowser();
     const { customer } = await account(browser);
@@ -434,15 +519,48 @@ describe("checkout while signed in", () => {
     expect(await payAt(browser, await readyCheckout(guest), PHONES.fail)).toBe(orderId);
     await drainJobs();
     await settleAndDrain();
-    // Somebody else signs in here for the last try: the first claim stays, and the payment goes on.
-    const second = await account(browser);
     expect(await payAt(browser, await readyCheckout(guest))).toBe(orderId);
     await drainJobs();
     await settleAndDrain();
     expect((await db().order.findUniqueOrThrow({ where: { id: orderId } })).state).toBe("PAID");
-    expect(await claims(orderId)).toMatchObject([{ customerId: customer.customerId }]);
-    expect(await db().orderClaim.count({ where: { customerId: second.customer.customerId } })).toBe(0);
+    expect(await claims(orderId)).toMatchObject([{ customerId: customer.customerId, revokedAt: null }]);
     expect(await db().auditEvent.count({ where: { action: "ORDER_CLAIMED", entityId: orderId } })).toBe(1);
+  });
+
+  it.each(["another account", "a guest"])("ends the first account's claim when %s pays the order on the same phone", async (who) => {
+    const { browser, guest } = await guestBrowser();
+    const first = await account(browser);
+    const firstPhone = new TestBrowser();
+    firstPhone.cookies.set(ACCOUNT_COOKIE, browser.cookies.get(ACCOUNT_COOKIE)!);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    expect((await open(firstPhone, orderId)).status).toBe(200);
+
+    const second = who === "a guest" ? null : await account(browser);
+    if (!second) browser.cookies.delete(ACCOUNT_COOKIE);
+    const theirs = { name: "Second Shopper", phone: "+250788555222", email: "second@example.com", landmark: "Green gate" };
+    expect(await payAt(browser, await readyCheckout(guest, undefined, theirs))).toBe(orderId);
+    expect((await open(firstPhone, orderId)).status).toBe(404);
+    expect((await history(firstPhone)).body).toEqual({ items: [], nextCursor: null, onThisBrowser: [] });
+    expect(await claims(orderId)).toMatchObject([
+      { customerId: first.customer.customerId, revokedReason: "CHECKOUT_RETRIED", revokedAt: expect.any(Date) },
+      ...(second ? [{ customerId: second.customer.customerId, proof: "CHECKOUT", revokedAt: null }] : []),
+    ]);
+    expect((await open(browser, orderId)).body.recipient.name).toBe("Second Shopper");
+    expect(await db().auditEvent.count({ where: { action: "ORDER_CLAIM_ENDED", entityId: orderId } })).toBe(1);
+  });
+
+  it("takes the payment as a guest's when the account cannot be read", async () => {
+    const { guest } = await guestBrowser();
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    const { attemptId } = await startPayment(guest, ready.checkout.id, {
+      expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone: PHONES.success,
+    }, key(), null, undefined, () => Promise.reject(new Error("The session store is down")));
+    expect((await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } })).state).toBe("CREATED");
+    expect(await db().orderClaim.count()).toBe(0);
   });
 
   it("leaves a guest's order unsaved", async () => {

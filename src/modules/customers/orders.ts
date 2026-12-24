@@ -33,18 +33,30 @@ function summary(order: Prisma.OrderGetPayload<{ select: typeof summarySelect }>
   };
 }
 
-/** Orders this browser can open by itself and that are not in the account yet: the newest 20. */
-async function ordersOnThisBrowser(customerId: string, viewer: OrderViewer): Promise<OrderSummary[]> {
-  const ways: Prisma.OrderWhereInput[] = [
-    ...(viewer.guestSession ? [{ guestSessionId: viewer.guestSession.id, guestAccessRevokedAt: null }] : []),
-    ...(viewer.orderSessionTokens.length > 0
-      ? [{ orderSessions: { some: { sessionHash: { in: viewer.orderSessionTokens.map(hashToken) }, revokedAt: null, expiresAt: { gt: now() } } } }]
-      : []),
-  ];
-  if (ways.length === 0) return [];
+/**
+ * Orders this browser can open by itself and that nobody has saved yet: the newest 20. An order somebody
+ * saved is left out whoever that is, so a shared phone does not show it to the next person. The orders are
+ * reached through the session's carts and checkouts, because orders has no index on the guest session.
+ */
+async function ordersOnThisBrowser(viewer: OrderViewer): Promise<OrderSummary[]> {
+  const links = viewer.orderSessionTokens.length === 0 ? [] : await db().orderSession.findMany({
+    where: { sessionHash: { in: viewer.orderSessionTokens.map(hashToken) }, revokedAt: null, expiresAt: { gt: now() } }, select: { orderId: true },
+  });
+  if (!viewer.guestSession && links.length === 0) return [];
+  const guestSessionId = viewer.guestSession?.id ?? null;
+  const found = await db().$queryRaw<{ id: string }[]>`
+    SELECT o.id FROM (
+      SELECT o.id, o.created_at FROM commerce.carts c
+        JOIN commerce.checkouts k ON k.cart_id = c.id JOIN commerce.orders o ON o.checkout_id = k.id
+       WHERE c.guest_session_id = ${guestSessionId}::uuid AND o.guest_session_id = c.guest_session_id AND o.guest_access_revoked_at IS NULL
+      UNION
+      SELECT o.id, o.created_at FROM commerce.orders o WHERE o.id = ANY(${links.map((link) => link.orderId)}::uuid[])
+    ) o
+     WHERE NOT EXISTS (SELECT 1 FROM commerce.order_claims a WHERE a.order_id = o.id AND a.revoked_at IS NULL)
+     ORDER BY o.created_at DESC, o.id LIMIT ${ORDERS_PER_PAGE}`;
+  if (found.length === 0) return [];
   const orders = await db().order.findMany({
-    where: { OR: ways, claims: { none: { customerId, revokedAt: null } } },
-    orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: ORDERS_PER_PAGE, select: summarySelect,
+    where: { id: { in: found.map((order) => order.id) } }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], select: summarySelect,
   });
   return orders.map(summary);
 }
@@ -72,6 +84,6 @@ export async function listCustomerOrders(
   return {
     items: page.map((claim) => summary(claim.order)),
     nextCursor: claims.length > ORDERS_PER_PAGE ? page.at(-1)!.id : null,
-    onThisBrowser: cursor === null ? await ordersOnThisBrowser(customerId, viewer) : [],
+    onThisBrowser: cursor === null ? await ordersOnThisBrowser(viewer) : [],
   };
 }

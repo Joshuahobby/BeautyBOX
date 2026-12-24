@@ -5,7 +5,7 @@ import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modu
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { now } from "@/modules/shared/clock";
-import { notFound } from "@/modules/shared/errors";
+import { DomainError, notFound } from "@/modules/shared/errors";
 import { toRwf } from "@/modules/shared/money";
 import { db, transaction } from "@/server/db";
 import { evaluateBasket } from "./basket";
@@ -20,6 +20,8 @@ export type ReorderLine = {
   /** Added now; 0 when the cart already held all there is. */
   quantity: number;
   orderedQuantity: number; unitPriceRwf: number; orderedUnitPriceRwf: number;
+  /** The bundle saving (DR-075) on the whole cart line now, and on the order's line. Less than then is PRICE_CHANGED. */
+  bundleSavingRwf: number; orderedBundleSavingRwf: number;
 };
 type ReorderChanges = {
   added: ReorderLine[];
@@ -38,6 +40,13 @@ export async function reorder(
   const { cartId, changes } = await transaction(async (tx) => {
     // Before the idempotency key, so somebody who lost access cannot replay an answer either.
     if (!(await orderAccess(orderId, viewer, tx))) throw notFound();
+    const order = await tx.order.findUniqueOrThrow({
+      where: { id: orderId }, select: { state: true, snapshotRevision: true, lines: { orderBy: [{ title: "asc" }, { id: "asc" }] } },
+    });
+    if (order.state === "AWAITING_PAYMENT") {
+      // Its items are still in the cart, so adding them again would double it.
+      throw new DomainError("ACTION_NOT_ALLOWED", "This order is not paid yet, so it cannot be ordered again.");
+    }
     const claim = await claimIdempotencyKey(tx, {
       scope: `guest:${session.id}:reorder:${orderId}`, key, requestHash: requestHash("reorder", { orderId, ...input }),
     });
@@ -50,9 +59,6 @@ export async function reorder(
     }
 
     const cart = await lockActiveCart(tx, session.id, input.expectedVersion);
-    const order = await tx.order.findUniqueOrThrow({
-      where: { id: orderId }, select: { snapshotRevision: true, lines: { orderBy: [{ title: "asc" }, { id: "asc" }] } },
-    });
     const ordered = order.lines.filter((line) => line.snapshotRevision === order.snapshotRevision);
     const before = await tx.cartLine.findMany({ where: { cartId: cart.id, variantId: { in: ordered.map((line) => line.variantId) } } });
     const held = new Map(before.map((line) => [line.variantId, line.quantity]));
@@ -64,6 +70,8 @@ export async function reorder(
         addedAt: new Date(at.getTime() + i), // keeps their order in the cart
       })),
     });
+    // One limit: the bundle savings read here still count an item that needs special delivery, which is taken
+    // out below, so the order's other lines do not report a saving that ends with it. The cart does.
     const basket = await evaluateBasket(tx, cart.id, await scopeFor(tx));
 
     const changes: ReorderChanges = { added: [], adjusted: [], skipped: [] };
@@ -93,9 +101,10 @@ export async function reorder(
       const result: ReorderLine = {
         variantId: line.variantId, title: today.title, attributes: today.attributes,
         quantity, orderedQuantity: line.quantity, unitPriceRwf: today.unitPriceRwf, orderedUnitPriceRwf,
+        bundleSavingRwf: today.bundleSavingRwf, orderedBundleSavingRwf: toRwf(line.bundleSavingRwf),
       };
       if (quantity < line.quantity) changes.adjusted.push({ ...result, reason: "FEWER_LEFT" });
-      else if (today.unitPriceRwf !== orderedUnitPriceRwf) changes.adjusted.push({ ...result, reason: "PRICE_CHANGED" });
+      else if (today.unitPriceRwf !== orderedUnitPriceRwf || result.bundleSavingRwf < result.orderedBundleSavingRwf) changes.adjusted.push({ ...result, reason: "PRICE_CHANGED" });
       else changes.added.push(result);
     }
     if (changed) await bumpCart(tx, cart.id);

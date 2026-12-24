@@ -21,10 +21,9 @@ const shopperChoiceInput = z.strictObject({
 // to have the rest delivered or to cancel it all. Whoever may see the order privately may answer:
 // the guest session that placed it, an order session from a private tracking link (RF-22), or the
 // account it is saved to. So may staff with orders.cancel, for the shopper. A signed-in staff member
-// is always treated as
-// staff (a role without orders.cancel is refused with 403, and the refusal is audited). Anyone else
-// with none of these is 401. Another shopper's order, and an order whose access was revoked by a
-// support reissue, is 404, like one that does not exist.
+// is always treated as staff (a role without orders.cancel is refused with 403, and the refusal is
+// audited). Anyone else with none of these is 401. Another shopper's order, and an order whose access
+// was revoked by a support reissue, is 404, like one that does not exist.
 export const POST = withApi<{ orderId: string }>(async (request: NextRequest, { orderId }, ctx) => {
   assertSameOrigin(request);
   if (!z.uuid().safeParse(orderId).success) throw notFound();

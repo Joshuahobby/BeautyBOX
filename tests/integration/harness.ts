@@ -133,7 +133,9 @@ export async function addToCart(session: GuestSession, variantId: string, quanti
   return setCartLine(session, { variantId, quantity, expectedVersion: cart.version }, key());
 }
 
-export async function readyCheckout(session: GuestSession, destination = DEST_5KM) {
+const RECIPIENT = { name: "Test Recipient", phone: "+250788555111", email: "buyer@example.com", landmark: "Blue gate" };
+
+export async function readyCheckout(session: GuestSession, destination = DEST_5KM, recipient = RECIPIENT) {
   const cart = await getCartView(session);
   let checkout = await createOrReuseCheckout(session, { cartId: cart.id, expectedCartVersion: cart.version }, key());
   checkout = await updateCheckout(
@@ -141,7 +143,7 @@ export async function readyCheckout(session: GuestSession, destination = DEST_5K
     checkout.id,
     {
       expectedRevision: checkout.revision,
-      recipient: { name: "Test Recipient", phone: "+250788555111", email: "buyer@example.com", landmark: "Blue gate" },
+      recipient,
       destination,
       destinationConfirmed: "CUSTOMER_CONFIRMED",
     },

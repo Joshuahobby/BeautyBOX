@@ -21,6 +21,8 @@ const MAX_ORDER_SESSIONS = 20;
 export const orderCookieName = (orderId: string) => `${ORDER_COOKIE_PREFIX}${orderId.replace(/-/g, "")}`;
 
 export type OrderViewer = { guestSession: GuestSession | null; orderSessionTokens: string[]; customer: CustomerContext | null };
+/** What a browser itself holds, whoever is signed in. */
+export type BrowserAccess = Pick<OrderViewer, "guestSession" | "orderSessionTokens">;
 export type OrderAccess = { via: "GUEST" | "ORDER_SESSION" | "ACCOUNT"; expiresAt: Date };
 
 /** Order-session tokens a browser presents (bounded; values are opaque bearer tokens). */
@@ -63,6 +65,32 @@ export async function orderAccess(orderId: string, viewer: OrderViewer, client: 
     if (session) return { via: "ACCOUNT", expiresAt: session.expiresAt };
   }
   return null;
+}
+
+/**
+ * Signing out on a shared phone: the paid orders saved in the account no longer open in this browser by its
+ * guest session or its links, so the next person cannot read them. The account keeps them, other browsers
+ * keep their access, and an unpaid checkout stays with the cart. For every way of signing out. Call it
+ * before the customer or the sessions are locked or changed (lock order at lockCustomer).
+ */
+export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: BrowserAccess): Promise<void> {
+  const guestSessionId = browser.guestSession?.id ?? null;
+  const sessionHashes = browser.orderSessionTokens.map(hashToken);
+  if (!guestSessionId && sessionHashes.length === 0) return;
+  const orders = await tx.$queryRaw<{ id: string }[]>`
+    SELECT o.id FROM commerce.order_claims c JOIN commerce.orders o ON o.id = c.order_id
+     WHERE c.customer_id = ${customerId}::uuid AND c.revoked_at IS NULL
+       AND (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id))
+       AND ((o.guest_session_id = ${guestSessionId}::uuid AND o.guest_access_revoked_at IS NULL)
+         OR o.id IN (SELECT s.order_id FROM commerce.order_sessions s WHERE s.session_hash = ANY(${sessionHashes}) AND s.revoked_at IS NULL))
+     ORDER BY o.id FOR UPDATE OF o`;
+  if (orders.length === 0) return;
+  const at = now();
+  const ids = orders.map((order) => order.id);
+  if (guestSessionId) {
+    await tx.order.updateMany({ where: { id: { in: ids }, guestSessionId, guestAccessRevokedAt: null }, data: { guestAccessRevokedAt: at } });
+  }
+  await tx.orderSession.updateMany({ where: { orderId: { in: ids }, sessionHash: { in: sessionHashes }, revokedAt: null }, data: { revokedAt: at } });
 }
 
 export async function canViewOrder(orderId: string, viewer: OrderViewer): Promise<boolean> {

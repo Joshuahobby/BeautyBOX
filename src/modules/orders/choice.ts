@@ -125,10 +125,9 @@ export type ShopperChoiceResult = {
  * The shopper's answer to an open choice. Whoever may see the order privately may answer: the guest
  * session that placed it, until a support reissue cuts it off, an order session from a private
  * tracking link, or the account the order is saved to (orderAccess, RF-22, DR-200). Staff with
- * orders.cancel may answer for the shopper. Anyone
- * else gets NOT_FOUND, like an order that does not exist. The shopper's access is checked before
- * any lock and again under the order lock, which a reissue also takes, so an answer racing a
- * reissue is refused once the reissue has committed.
+ * orders.cancel may answer for the shopper. Anyone else gets NOT_FOUND, like an order that does not
+ * exist. The shopper's access is checked before any lock and again under the order lock, which a
+ * reissue also takes, so an answer racing a reissue is refused once the reissue has committed.
  *
  * DELIVER_REMAINING lets the remaining items be handed to the rider. CANCEL_REST cancels every
  * remaining slice and the order in this transaction; each slice gets its refund obligation, so the

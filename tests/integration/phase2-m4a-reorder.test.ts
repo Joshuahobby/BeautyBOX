@@ -4,15 +4,17 @@ import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import * as claimRoute from "@/app/api/v1/orders/[orderId]/claim/route";
 import * as reorderRoute from "@/app/api/v1/orders/[orderId]/reorder/route";
-import { getCartView } from "@/modules/cart/cart";
+import { clearCart, getCartView } from "@/modules/cart/cart";
+import { createBundle, endBundle, updateBundle } from "@/modules/catalog/bundles";
 import { createProduct } from "@/modules/dev/fixtures";
 import type { GuestSession } from "@/modules/session/guest-session";
 import { ACCOUNT_COOKIE } from "@/modules/customers/identity";
+import { now } from "@/modules/shared/clock";
 import { db } from "@/server/db";
 import { account, guestBrowser, placeOrder } from "./account-order-helpers";
 import { setShopperAccountsForTests, type TestBrowser } from "./customer-helpers";
-import { addToCart, key, pay, readyCheckout, resetDatabase, seedShop, type Shop } from "./harness";
-import { approvedVendor, setMarketplaceForTests, vendorStockProduct } from "./vendor-helpers";
+import { addToCart, drainJobs, key, pay, PHONES, readyCheckout, resetDatabase, seedShop, settleAndDrain, type Shop } from "./harness";
+import { approvedVendor, setMarketplaceForTests, staffIdentity, vendorStockProduct } from "./vendor-helpers";
 
 // Phase 2 M4a Task 2, DR-201: reorder adds what can be bought now, at today's price, and says what changed.
 
@@ -39,6 +41,7 @@ async function product(slug: string, title: string, priceRwf: number, quantity: 
 }
 const setStock = (variantId: string, quantityOnHand: number) =>
   db().$executeRaw`UPDATE commerce.inventory_lots SET quantity_on_hand = ${quantityOnHand} + reserved_qty + committed_qty WHERE variant_id = ${variantId}::uuid`;
+const noSaving = { bundleSavingRwf: 0, orderedBundleSavingRwf: 0 };
 const line = (variantId: string, quantity: number) => ({ variantId, quantity });
 
 it("reorders at today's price and reports changed, fewer and missing items", async () => {
@@ -57,12 +60,12 @@ it("reorders at today's price and reports changed, fewer and missing items", asy
   const { status, body } = await reorder(browser, guest, order.id, { key: once });
   expect(status, JSON.stringify(body)).toBe(200);
   expect(body.added).toEqual([
-    { variantId: toner.variantId, title: "Toner", attributes: {}, quantity: 2, orderedQuantity: 2, unitPriceRwf: 7000, orderedUnitPriceRwf: 7000 },
+    { variantId: toner.variantId, title: "Toner", attributes: {}, quantity: 2, orderedQuantity: 2, unitPriceRwf: 7000, orderedUnitPriceRwf: 7000, ...noSaving },
   ]);
   expect(body.adjusted).toHaveLength(2);
   expect(body.adjusted).toEqual(expect.arrayContaining([
-    { variantId: shop.cleanser.id, title: "Test Cleanser", attributes: {}, quantity: 1, orderedQuantity: 1, unitPriceRwf: 16000, orderedUnitPriceRwf: 15000, reason: "PRICE_CHANGED" },
-    { variantId: shop.lipBrownie.id, title: "Test Lip", attributes: { shade: "Brownie" }, quantity: 1, orderedQuantity: 2, unitPriceRwf: 12000, orderedUnitPriceRwf: 12000, reason: "FEWER_LEFT" },
+    { variantId: shop.cleanser.id, title: "Test Cleanser", attributes: {}, quantity: 1, orderedQuantity: 1, unitPriceRwf: 16000, orderedUnitPriceRwf: 15000, ...noSaving, reason: "PRICE_CHANGED" },
+    { variantId: shop.lipBrownie.id, title: "Test Lip", attributes: { shade: "Brownie" }, quantity: 1, orderedQuantity: 2, unitPriceRwf: 12000, orderedUnitPriceRwf: 12000, ...noSaving, reason: "FEWER_LEFT" },
   ]));
   expect(body.skipped).toHaveLength(2);
   expect(body.skipped).toEqual(expect.arrayContaining([{ title: "Last Unit Serum", reason: "SOLD_OUT" }, { title: "Mist", reason: "NO_LONGER_SOLD" }]));
@@ -169,6 +172,46 @@ it("reorders only an order this browser or account may open, into this browser's
   expect((await reorder(phone.browser, phone.guest, order.id)).status).toBe(200);
   expect((await getCartView(phone.guest)).lines).toMatchObject([{ variantId: shop.cleanser.id, quantity: 1 }]);
   expect((await getCartView(guest)).lines).toEqual([]);
+});
+
+it("does not reorder an order that is not paid, whose items are still in the cart", async () => {
+  const { browser, guest } = await guestBrowser();
+  await addToCart(guest, shop.cleanser.id, 2);
+  const { attemptId } = await pay(guest, await readyCheckout(guest), { phone: PHONES.fail });
+  await drainJobs();
+  await settleAndDrain();
+  const { orderId } = await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } });
+  const before = await getCartView(guest);
+  expect(before.lines).toMatchObject([{ variantId: shop.cleanser.id, quantity: 2 }]);
+  const refused = await reorder(browser, guest, orderId);
+  expect([refused.status, refused.body.code]).toEqual([409, "ACTION_NOT_ALLOWED"]);
+  expect(await getCartView(guest)).toEqual(before);
+});
+
+it("reports a bundle saving that is still given as added, and one that ended or shrank as a changed price", async () => {
+  const { browser, guest } = await guestBrowser();
+  const staff = await staffIdentity("OPERATIONS");
+  const products = await db().product.findMany({ where: { slug: { in: ["test-cleanser", "test-lip"] } }, select: { id: true } });
+  const bundle = await createBundle(staff, {
+    name: "Test Set", percentOff: 10, productIds: products.map((p) => p.id), startsAt: new Date(now().getTime() - 60_000).toISOString(), endsAt: null,
+  }, key(), null);
+  const order = await placeOrder(guest, [line(shop.cleanser.id, 1), line(shop.lipBrownie.id, 1)]);
+  const savings = (rows: { title: string; bundleSavingRwf: number; orderedBundleSavingRwf: number }[]) =>
+    Object.fromEntries(rows.map((row) => [row.title, [row.bundleSavingRwf, row.orderedBundleSavingRwf]]));
+  const same = (await reorder(browser, guest, order.id)).body;
+  expect([savings(same.added), same.adjusted]).toEqual([{ "Test Cleanser": [1500, 1500], "Test Lip": [1200, 1200] }, []]);
+
+  // Bundle prices are rounded up to 100 RWF.
+  const lower = await updateBundle(staff, bundle.id, { expectedVersion: bundle.version, name: "Test Set", percentOff: 5, startsAt: bundle.startsAt, endsAt: null, reason: "Smaller saving" }, key(), null);
+  await clearCart(guest, { expectedVersion: same.cart.version }, key());
+  const less = (await reorder(browser, guest, order.id)).body;
+  expect([less.added, savings(less.adjusted)]).toEqual([[], { "Test Cleanser": [700, 1500], "Test Lip": [600, 1200] }]);
+
+  await endBundle(staff, bundle.id, { expectedVersion: lower.version, reason: "Supplier change" }, key(), null);
+  await clearCart(guest, { expectedVersion: less.cart.version }, key());
+  const ended = (await reorder(browser, guest, order.id)).body;
+  expect([ended.added, savings(ended.adjusted)]).toEqual([[], { "Test Cleanser": [0, 1500], "Test Lip": [0, 1200] }]);
+  expect(ended.adjusted.map((l: { reason: string }) => l.reason)).toEqual(["PRICE_CHANGED", "PRICE_CHANGED"]);
 });
 
 it("refuses a cart that changed or whose payment is being checked", async () => {

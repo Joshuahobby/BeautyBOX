@@ -1,5 +1,6 @@
 import "server-only";
 import { audit } from "@/modules/audit/audit";
+import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access";
 import { currentSettings } from "@/modules/settings/settings";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -134,9 +135,10 @@ export async function signInWithCode(
   return signedIn;
 }
 
-/** DELETE /account/session: ends this browser's session only. */
-export async function signOut(customer: CustomerContext, requestId: string | null): Promise<void> {
+/** DELETE /account/session: ends this browser's session, and its own access to the paid orders in the account. */
+export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   await transaction(async (tx) => {
+    await endSavedOrderAccess(tx, customer.customerId, browser); // locks orders, so it comes first
     if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
     await audit(tx, {
       actor: { type: "CUSTOMER", id: customer.customerId }, entityType: "customer_profile", entityId: customer.customerId,
