@@ -22,14 +22,16 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // Whoever ends them for the order holds the order, as enrolling does. A device that withdraws, a delivery
 // that is over and the expiry sweep change enrolments without it, and lock nothing of the order after that.
 // The enrolments of several orders have no fixed order against the sweep and `unsubscribe` (push.ts): a deadlock
-// there is tried again, or the sweep runs again on the next tick, and no payment is touched.
+// there is tried again, or the sweep runs again on the next tick. A payment that ends enrolments is tried again
+// too, before any money is requested.
 //
 // An account deletion goes nearly all the way: persona grants, the account's codes, this browser's open
 // checkouts (ASC id), the account's orders that close in it together with its other unpaid ones (ASC id, one
 // statement), then the rows of its codes, profile, claims and sessions, and last the enrolments and
-// cancellation requests of its unpaid orders. Signing out does the same from the checkouts to the sessions,
-// for the orders that close here only. A payment that somebody else than before makes ends the earlier claim
-// after the order, and the enrolments and the request after the lots (payments/start-payment.ts).
+// cancellation requests of its unpaid orders, unless a payment has no certain outcome yet. Signing out does
+// the same from the checkouts to the sessions, for the orders that close here only. A payment that somebody
+// else than before makes ends the earlier claim after the order, and the enrolments and the request after the
+// lots (payments/start-payment.ts).
 //
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.

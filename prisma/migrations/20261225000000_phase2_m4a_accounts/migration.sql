@@ -127,6 +127,8 @@ CREATE TABLE commerce.order_claims (
 CREATE UNIQUE INDEX order_claims_one_active_per_order_key ON commerce.order_claims (order_id) WHERE revoked_at IS NULL;
 -- Order history, the newest first.
 CREATE INDEX order_claims_customer_active_idx ON commerce.order_claims (customer_id, created_at DESC, id) WHERE revoked_at IS NULL;
+-- The active claim of an order, or else the one that ended last, whenever it is paid.
+CREATE INDEX order_claims_order_id_revoked_at_idx ON commerce.order_claims (order_id, revoked_at);
 
 -- ---------------------------------------------------------------- customer_addresses
 

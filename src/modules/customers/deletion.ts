@@ -19,9 +19,10 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 // addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must keep them,
 // and so does the record that this account once held them, revoked: they belong to no account now, and all of
 // them close in the browser that deletes the account. In an unpaid one the shopper's cancellation request and
-// alerts end too, wherever it was placed, so that nobody who pays it later gets them. The Supabase user
-// behind a Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and
-// seller memberships away from it, and one that already has a membership is kept.
+// alerts end too, wherever it was placed, so that nobody who pays it later gets them, unless a payment has no
+// certain outcome yet: then they stay, and the next payment ends them (claims.ts). The Supabase user behind a
+// Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller
+// memberships away from it, and one that already has a membership is kept.
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock

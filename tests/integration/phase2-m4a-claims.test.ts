@@ -1166,6 +1166,37 @@ describe("signing out of a shared browser", () => {
     expect(await db().checkout.count({ where: { revision: { gt: 1 } } })).toBe(2);
   });
 
+  it("finds an order's latest claim by index when it is paid again, also in a large table", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    // 3,000 more orders, each with two claims that ended and one that is active.
+    await ownerQuery(`
+      WITH n AS (SELECT g, gen_random_uuid() AS order_id, gen_random_uuid() AS checkout_id FROM generate_series(1, 3000) g),
+           c AS (INSERT INTO commerce.checkouts SELECT (jsonb_populate_record(NULL::commerce.checkouts, to_jsonb(t) || jsonb_build_object('id', n.checkout_id, 'state', 'CONVERTED'))).*
+                   FROM n, commerce.checkouts t JOIN commerce.orders o ON o.checkout_id = t.id WHERE o.id = $1::uuid)
+      INSERT INTO commerce.orders SELECT (jsonb_populate_record(NULL::commerce.orders,
+                    to_jsonb(o) || jsonb_build_object('id', n.order_id, 'checkout_id', n.checkout_id, 'reference', 'PLAN-' || n.g))).*
+        FROM n, commerce.orders o WHERE o.id = $1::uuid`, [orderId]);
+    await ownerQuery(`
+      INSERT INTO commerce.order_claims (order_id, customer_id, proof, revoked_at, revoked_reason)
+      SELECT o.id, $2::uuid, 'CHECKOUT', CASE WHEN k > 0 THEN now() - k * interval '1 hour' END, CASE WHEN k > 0 THEN 'ACCESS_REISSUED' END
+        FROM commerce.orders o CROSS JOIN generate_series(0, 2) k WHERE o.id <> $1::uuid`, [orderId, customer.customerId]);
+    await ownerQuery("ANALYZE commerce.order_claims");
+    const again = await readyCheckout(guest);
+    const { queries, error } = await captureSql(() => payAt(browser, again, PHONES.fail));
+    expect(error).toBeUndefined();
+    const lookup = queries.filter(({ query }) => /FROM "commerce"\."order_claims".*ORDER BY .*"revoked_at"\s*DESC NULLS FIRST/.test(query));
+    expect(lookup).toHaveLength(1);
+    const plan = await explainPlan(lookup[0]!);
+    expect(planReadsIndex(plan, "order_claims_order_id_revoked_at_idx"), plan.text).toBe(true);
+    // The index gives the order too, so nothing is sorted.
+    expect(plan.nodes.filter((node) => ["Seq Scan", "Sort", "Incremental Sort"].includes(node.type)), plan.text).toEqual([]);
+  });
+
   it("brings the checkout details back when a deletion is refused", async () => {
     const { browser, guest } = await guestBrowser();
     const paid = await placeOrder(guest, oneLine());

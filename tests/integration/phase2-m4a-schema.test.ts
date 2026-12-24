@@ -145,8 +145,17 @@ describe("order_claims", () => {
     await expect(ownerQuery("UPDATE commerce.order_claims SET revoked_at = now() WHERE id = $1", [claim])).rejects.toMatchObject(refusedBy("order_claims_revoked_check"));
     await ownerQuery("UPDATE commerce.order_claims SET revoked_at = now(), revoked_reason = 'ACCESS_REISSUED' WHERE id = $1", [claim]);
     await insert("order_claims", { order_id: orderId, customer_id: two, proof: "ORDER_SESSION" });
-    const { rows } = await ownerQuery(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'commerce' AND indexname = 'order_claims_customer_active_idx'`);
-    expect(rows[0].indexdef).toMatch(/\(customer_id, created_at DESC, id\) WHERE \(revoked_at IS NULL\)/);
+  });
+
+  it("has an index for the active claim, for the history and for the latest claim of an order", async () => {
+    const { rows } = await ownerQuery(`SELECT indexname, substring(indexdef FROM 'USING btree (.*)') AS keys FROM pg_indexes
+      WHERE schemaname = 'commerce' AND tablename = 'order_claims' ORDER BY indexname`);
+    expect(rows).toEqual([
+      { indexname: "order_claims_customer_active_idx", keys: "(customer_id, created_at DESC, id) WHERE (revoked_at IS NULL)" },
+      { indexname: "order_claims_one_active_per_order_key", keys: "(order_id) WHERE (revoked_at IS NULL)" },
+      { indexname: "order_claims_order_id_revoked_at_idx", keys: "(order_id, revoked_at)" },
+      { indexname: "order_claims_pkey", keys: "(id)" },
+    ]);
   });
 });
 
