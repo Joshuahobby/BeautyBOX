@@ -1,21 +1,24 @@
 import { randomUUID } from "node:crypto";
-import type { Request } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import {
-  accountCalls, address, BAG, baseline, button, buy, codeFor, COMB, confirmed, expectSound, field, finishSignIn, guard, heading, headerLink,
+  accountCalls, address, BAG, baseline, button, buy, codeFor, COMB, confirmed, expectSoundAt, field, finishSignIn, guard, heading, headerLink,
   link, otherCode, patchSettings, refused, setStock, signIn, sql, text, accountShop,
 } from "./account-helpers";
 import { expect, test } from "./fixtures";
 import { addSimpleToCart, adminHeader, appOrigin, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
 
 // Phase 2 M4a (DR-199 to DR-201): the shopper account screens, in a real browser against the production
-// build, each at 320, 390, 768 and 1440 px. What happens at the edges of these journeys (reloads, lost
-// answers, other tabs, sign-ins that end) is in phase2-m4a-account-edges.spec.ts.
+// build. Each journey runs on a phone (390 px) and on a desktop (1280 px), and every screen it stops at is
+// checked for layout and accessibility at 320, 390, 768 and 1440 px (expectSound): the phone journey checks
+// the first two, the desktop journey the other two and its own. What happens at the edges of these journeys
+// (reloads, lost answers, other tabs, sign-ins that end) is in phase2-m4a-account-edges.spec.ts.
 
 accountShop();
 
-for (const width of [320, 390, 768, 1440]) {
+for (const [width, checked] of [[390, [320, 390]], [1280, [768, 1280, 1440]]] as const) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: width < 700 ? 780 : 900 }, contextOptions: { reducedMotion: "reduce" } });
+    const expectSound = (page: Page, where: string) => expectSoundAt(page, where, checked);
 
     test("signing in with a code survives a wrong code and a reload", async ({ page, context }) => {
       const errors = guard(context);
@@ -99,6 +102,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(heading(page, "Your orders")).toBeVisible();
       await expect(heading(page, "On this device")).toBeVisible();
       await expect(link(page, order.reference)).toBeVisible();
+      await expect(text(page, "You can open these orders on this device. Sign in to keep them in an account.")).toBeVisible();
       await expect(link(page, "Find an order")).toHaveAttribute("href", "/order-access");
       await expect(page.locator("main").getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
       await expectSound(page, "orders, signed out");

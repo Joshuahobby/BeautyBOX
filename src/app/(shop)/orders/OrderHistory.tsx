@@ -137,8 +137,8 @@ export function OrderHistory({
             <>
               <p className={styles.lead}>
                 {signedIn
-                  ? "These orders were placed on this device. Save them to your account to find them on any device."
-                  : "These orders were placed on this device. Sign in to keep them in an account."}
+                  ? "You can open these orders on this device. Save them to your account to find them on any device."
+                  : "You can open these orders on this device. Sign in to keep them in an account."}
               </p>
               <ul className={styles.list}>
                 {local.map((order) => (

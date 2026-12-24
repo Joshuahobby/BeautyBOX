@@ -182,3 +182,42 @@ test("a shop reads, prints and downloads a monthly statement at 320 and 1440 px"
   await expect(heading(page, "Monthly statements")).toHaveCount(0);
   await expect(download(page)).toHaveCount(0);
 });
+
+test("refreshing Money shows what came, and says which part did not", async ({ page, context }) => {
+  const shop = await shopWithEntries();
+  await context.addCookies([{ name: "bb_test_vendor", value: shop.session, url: appOrigin(), httpOnly: true, sameSite: "Lax" }]);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/vendor/money");
+  const total = page.getByText("RWF 14,500", { exact: true }).filter({ visible: true });
+  await expect(total.first()).toBeVisible();
+  await sql(
+    `INSERT INTO commerce.vendor_ledger_entries (seller_id, type, amount_rwf, available_at, dedupe_key, created_at)
+     VALUES ($1, 'MANUAL_ADJUSTMENT', 1000, now(), $2, now())`,
+    [shop.sellerId, `adjustment:${randomUUID()}`],
+  );
+  const failWith = (url: string) => page.route(url, (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ code: "INTERNAL_ERROR", message: "Synthetic failure", fieldErrors: [], requestId: "test" }) }));
+  const statements = page.getByRole("region", { name: "Monthly statements" });
+  const alerts = page.locator("main").getByRole("alert").filter({ visible: true });
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true }).filter({ visible: true });
+
+  // The list of statements fails: the new balance is there, and the message is where the list is.
+  await failWith("**/api/v1/vendor/statements?*");
+  await refresh.click();
+  await expect(statements.getByRole("alert")).toContainText("We could not refresh your statements.");
+  await expect(alerts).toHaveCount(1);
+  await expect(text(page, "RWF 15,500").first()).toBeVisible();
+  await expect(statements.getByRole("link")).toHaveCount(3);
+  await expectNoHorizontalScroll(page);
+  await expectAccessible(page, "Money, statements not refreshed");
+  await page.unroute("**/api/v1/vendor/statements?*");
+
+  // The balance fails: the message is at the top, and the old balance keeps its time.
+  await failWith("**/api/v1/vendor/money?*");
+  await refresh.click();
+  await expect(statements.getByRole("alert")).toHaveCount(0);
+  await expect(alerts).toHaveCount(1);
+  await expect(text(page, "RWF 15,500").first()).toBeVisible();
+  await page.unroute("**/api/v1/vendor/money?*");
+  await refresh.click();
+  await expect(alerts).toHaveCount(0);
+});

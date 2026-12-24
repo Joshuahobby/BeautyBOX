@@ -25,6 +25,8 @@ export function TextField({
   const inputId = id ?? generated;
   const helpId = help ? `${inputId}-help` : undefined;
   const errorId = error ? `${inputId}-error` : undefined;
+  // Each once: some forms name the field's own error and help themselves.
+  const describing = new Set([errorId, ...(describedBy?.split(" ") ?? []), helpId].filter(Boolean));
   return (
     <div className={styles.field}>
       <label htmlFor={inputId} className={styles.label}>
@@ -34,7 +36,7 @@ export function TextField({
         id={inputId}
         className={styles.input}
         aria-invalid={error ? true : undefined}
-        aria-describedby={[errorId, describedBy, helpId].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[...describing].join(" ") || undefined}
         required={!optional}
         {...input}
       />

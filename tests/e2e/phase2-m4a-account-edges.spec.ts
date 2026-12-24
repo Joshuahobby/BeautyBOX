@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Locator, Page, Route } from "@playwright/test";
 import {
   accountShop, address, BAG, baseline, button, buy, codeFor, COMB, confirmed, expectSound, field, finishSignIn, guard, heading, headerLink,
-  link, otherCode, patchSettings, refused, signIn, sql, text,
+  holdRows, link, otherCode, patchSettings, refused, signIn, sql, text,
 } from "./account-helpers";
 import { expect, test } from "./fixtures";
 import { addSimpleToCart, appOrigin, checkoutToPayment, pay } from "./helpers";
@@ -35,6 +35,32 @@ async function loseOneAnswer(page: Page, url: string | RegExp, method = "POST") 
     await route.abort("connectionreset");
   });
 }
+/** What Chrome does when it restores a page from its memory. */
+const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+/** A device with order alerts: the browser's own subscription is imitated. Returns what the page asks of the server. */
+async function withOrderAlerts(page: Page) {
+  await page.addInitScript(() => {
+    const kept = { endpoint: "https://push.example.test/first", toJSON: () => ({ endpoint: "https://push.example.test/first", keys: { p256dh: "x", auth: "y" } }), unsubscribe: async () => true };
+    ServiceWorkerContainer.prototype.getRegistration = async () => ({ pushManager: { getSubscription: async () => kept } }) as never;
+  });
+  const asked: string[] = [];
+  await page.route("**/api/v1/mobile-app/alerts", (route) => {
+    asked.push(route.request().method());
+    return route.fulfill({ status: 204 });
+  });
+  return asked;
+}
+const HINT = "bb_account_hint";
+const hint = async (page: Page) => (await page.context().cookies()).some(({ name }) => name === HINT);
+/** What the server still holds for the checkout that is open in this browser. */
+async function heldDetails(page: Page) {
+  const read = async <T,>(path: string) => (await (await page.context().request.get(`/api/v1${path}`)).json()) as T;
+  const { checkoutId } = await read<{ checkoutId: string }>("/cart");
+  const { recipient, destination, quote } = await read<Record<"recipient" | "destination" | "quote", { name?: string } | null>>(`/checkouts/${checkoutId}`);
+  return { recipient: recipient?.name ?? null, destination: destination !== null, quote: quote !== null };
+}
+const EMPTIED = { recipient: null, destination: false, quote: false };
+const endSessions = async (email: string) => sql("UPDATE commerce.customer_sessions SET revoked_at = now() WHERE customer_id = $1", [await customerId(email)]);
 const openCheckout = async (page: Page) => {
   await page.goto("/cart");
   await button(page, "Continue to checkout").click();
@@ -68,6 +94,8 @@ test("the privacy text is today's while accounts are off, and says more while th
   await page.goto("/help/privacy");
   await expect(text(page, /Last updated: 24 December 2026/)).toBeVisible();
   await expect(text(page, /bb_account keeps you signed in for 30 days/)).toBeVisible();
+  await expect(text(page, /bb_account_hint also lasts 30 days and tells the page that it can ask who is signed in/)).toBeVisible();
+  await expect(text(page, /We have not set a date for deleting this record of account actions\./)).toBeVisible();
   await expect(text(page, /You can delete your account from your account page when your saved orders and any refunds are finished\./)).toBeVisible();
   await expectSound(page, "privacy with accounts on");
 });
@@ -269,6 +297,32 @@ test("a code for the deletion that could not be sent says so above its button, a
   await expect(dialog).toHaveCount(0);
 });
 
+test("a code for the deletion that arrives after the shopper went on does not open the dialog later", async ({ page }) => {
+  await signIn(page, address());
+  await page.goto("/shop");
+  await headerLink(page, "Your account").click();
+  await expect(heading(page, "Your account")).toBeVisible();
+  await button(page, "Delete my account").click();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/account/deletion-code", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const answered = page.waitForResponse("**/api/v1/account/deletion-code");
+  await button(page, "E-mail me a code to confirm").click();
+  await page.goBack();
+  await expect(page).toHaveURL(`${appOrigin()}/shop`);
+  await expect(heading(page, "Your account")).toHaveCount(0);
+  release();
+  expect((await answered).status()).toBe(202);
+  await page.waitForLoadState("networkidle");
+  expect(await page.evaluate(() => sessionStorage.getItem("bb_code_deletion"))).toBeNull();
+  await headerLink(page, "Your account").click();
+  await expect(button(page, "Delete my account")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Delete your account?" })).toHaveCount(0);
+});
+
 test("a saved name is no longer called saved while it is being changed", async ({ page }) => {
   await signIn(page, address());
   const name = page.getByLabel(/^Your name/).filter({ visible: true });
@@ -301,12 +355,9 @@ test("signing out is above the favourites, which show ten at first", async ({ pa
 });
 
 test("a failed sign-out says so, and a sign-in that had ended is not called a sign-out", async ({ page }) => {
+  const alertsOff = await withOrderAlerts(page);
   await signIn(page, address());
-  await page.route("**/api/v1/account/session*", (route) => (route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback()));
-  await button(page, "Sign out").click();
   const alert = page.locator("main").getByRole("alert").filter({ visible: true });
-  await expect(alert).toContainText("You may still be signed in on this device. Try again.");
-  await page.unroute("**/api/v1/account/session*");
   // The check before it fails too: the sign-out is sent all the same.
   const sent: string[] = [];
   await page.route("**/api/v1/account/session*", (route) => {
@@ -316,6 +367,13 @@ test("a failed sign-out says so, and a sign-in that had ended is not called a si
   await button(page, "Sign out").click();
   await expect.poll(() => sent).toContain("DELETE");
   await expect(alert).toContainText("You may still be signed in on this device. Try again.");
+  // Still signed in, as far as anybody knows: the alerts about their orders go on.
+  expect(alertsOff).toEqual([]);
+  await page.unroute("**/api/v1/account/session*");
+  await page.route("**/api/v1/account/session*", (route) => (route.request().method() === "DELETE" ? route.abort("internetdisconnected") : route.fallback()));
+  await button(page, "Sign out").click();
+  await expect(button(page, "Sign out")).toBeEnabled();
+  await expect(alert).toContainText("You may still be signed in on this device. Try again.");
   await page.unroute("**/api/v1/account/session*");
 
   await sql("UPDATE commerce.customer_sessions SET revoked_at = now(), created_at = created_at WHERE revoked_at IS NULL AND created_at > now() - interval '5 minutes'");
@@ -324,13 +382,72 @@ test("a failed sign-out says so, and a sign-in that had ended is not called a si
   await expect(text(page, "You are signed out.")).toHaveCount(0);
 });
 
+test("a sign-out that meets a busy order changes nothing, says so and works on the next press", async ({ page }) => {
+  const alertsOff = await withOrderAlerts(page);
+  await signIn(page, address());
+  await addSimpleToCart(page, COMB);
+  await checkoutToPayment(page);
+  await page.goto("/account");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  const { checkoutId } = (await (await page.context().request.get("/api/v1/cart")).json()) as { checkoutId: string };
+  for (const press of ["Sign out", "Sign out on all devices"]) {
+    const release = await holdRows("SELECT id FROM commerce.checkouts WHERE id = $1 FOR UPDATE", [checkoutId]);
+    try {
+      await button(page, press).click();
+      const alert = page.locator("main").getByRole("alert").filter({ visible: true });
+      await expect(alert).toContainText("One of your orders is being updated. Please try again in a moment.", { timeout: 15_000 });
+      await expect(alert).toContainText("You are still signed in on this device.");
+      await expect(button(page, press)).toBeEnabled();
+    } finally {
+      await release();
+    }
+    await expect(text(page, /were cleared|You are signed out|already signed out/)).toHaveCount(0);
+    expect(await hint(page)).toBe(true);
+    expect((await heldDetails(page)).recipient).toBe("Demo Recipient");
+    // They are still signed in, so the alerts about their orders go on.
+    expect(alertsOff).toEqual([]);
+  }
+  await button(page, "Sign out").click();
+  await expect(text(page, "You are signed out.")).toBeVisible();
+  await expect(text(page, /Delivery details at checkout were cleared\./)).toBeVisible();
+  expect(alertsOff).toContain("DELETE");
+  expect(await heldDetails(page)).toEqual(EMPTIED);
+});
+
 test("a sign-out does not wait for a check that never answers", async ({ page }) => {
+  const alertsOff = await withOrderAlerts(page);
   const email = address();
   await signIn(page, email);
   await page.route("**/api/v1/account/session*", (route) => (route.request().method() === "GET" ? new Promise(() => {}) : route.fallback()));
   await button(page, "Sign out").click();
   await expect(text(page, "You are signed out.")).toBeVisible({ timeout: 15_000 });
+  expect(alertsOff).toContain("DELETE");
   expect(await sql("SELECT id FROM commerce.customer_sessions WHERE customer_id = $1 AND revoked_at IS NULL", [await customerId(email)])).toHaveLength(0);
+});
+
+test("a sign-out says that checkout was cleared only when that is known", async ({ page, context }) => {
+  const CLEARED_TOO = /Delivery details at checkout were cleared/;
+  // The cookies ran out while the page stayed open: nobody told the server, and it still holds the details.
+  await signIn(page, address());
+  await addSimpleToCart(page, COMB);
+  await checkoutToPayment(page);
+  await page.goto("/account");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await context.clearCookies({ name: /^bb_account/ });
+  await button(page, "Sign out").click();
+  await expect(text(page, "You were already signed out on this device.")).toBeVisible();
+  await expect(text(page, CLEARED_TOO)).toHaveCount(0);
+  expect((await heldDetails(page)).recipient).toBe("Demo Recipient");
+
+  // Ended elsewhere: the check that comes first told the server, which emptied the checkout.
+  const email = address();
+  await signIn(page, email);
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await endSessions(email);
+  await button(page, "Sign out").click();
+  await expect(text(page, "You were already signed out on this device.")).toBeVisible();
+  await expect(text(page, CLEARED_TOO)).toBeVisible();
+  expect(await heldDetails(page)).toEqual(EMPTIED);
 });
 
 test("signing out on all devices ends the other device too", async ({ page, browser }) => {
@@ -401,7 +518,7 @@ test("saving an order shows where the outcome is, also when somebody else saved 
   const errors = guard(context);
   const mine = await buy(page);
   await signIn(page, address(), "/orders");
-  await expect(text(page, "These orders were placed on this device. Save them to your account to find them on any device.")).toBeVisible();
+  await expect(text(page, "You can open these orders on this device. Save them to your account to find them on any device.")).toBeVisible();
   // Busy until the list has been read again.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -637,6 +754,10 @@ test("a payment whose order no longer opens here sends a guest on without a wron
   );
   await expect(closed.getByRole("link", { name: "See your orders" })).toHaveAttribute("href", "/orders");
   await expect(closed.getByRole("link", { name: "Find an order" })).toHaveCount(0);
+  // The bag waits for that payment. It says so, and nothing about the order.
+  const PAYING = "A payment for this bag is still being checked. Please try again in a few minutes.";
+  await expect(closed).toContainText(PAYING);
+  await expect(closed).not.toContainText(/BB-|RWF/);
   await expectSound(page, "a closed order, signed in");
 
   // While the page still asks who is signed in, it says that it is loading.
@@ -646,11 +767,31 @@ test("a payment whose order no longer opens here sends a guest on without a wron
     await held;
     await route.fallback();
   });
+  const answered = page.waitForResponse(/\/api\/v1\/checkouts\//);
   await page.goto("/checkout");
-  await page.waitForResponse(/\/api\/v1\/checkouts\//);
-  await expect(page.locator("main").getByRole("status").filter({ hasText: "Loading" }).filter({ visible: true })).toBeVisible();
+  expect((await answered).status()).toBe(404);
+  // On the screen for a checkout that did not open (stack-4), not the line while the checkout loads (stack-3).
+  await expect(page.locator("main .stack-4 > [role=status]", { hasText: /^Loading$/ }).filter({ visible: true })).toBeVisible();
+  await expect(closed).toHaveCount(0);
   release();
   await expect(closed).toBeVisible();
+
+  // With accounts off the page has only its plain notice, which says the same.
+  await patchSettings({ shopper_accounts_enabled: false });
+  await page.goto("/checkout");
+  await expect(text(page, PAYING)).toBeVisible();
+  await expect(button(page, "Try again")).toBeVisible();
+});
+
+test("a checkout that is closed for another reason says nothing about a payment", async ({ page }) => {
+  await addSimpleToCart(page, COMB);
+  await openCheckout(page);
+  await page.route("**/api/v1/checkouts/*", (route) =>
+    route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "NOT_FOUND", message: "Not found.", fieldErrors: [], requestId: "test" }) }),
+  );
+  await page.reload();
+  await expect(text(page, "This order no longer opens on this device.")).toBeVisible();
+  await expect(text(page, /A payment for this bag/)).toHaveCount(0);
 });
 
 test("saved addresses at checkout: one place kept, no double, a way back, and five at most", async ({ page }) => {
@@ -740,6 +881,8 @@ test("addresses that are found late do not push the field, and ones that cannot 
   await page.route(session, (route) => route.abort("internetdisconnected"));
   await openCheckout(page);
   await expect(button(page, "Try again")).toBeVisible();
+  const found = page.getByRole("status").filter({ hasText: "You can now use a saved address." });
+  await expect(found).toHaveCount(0);
   const y = async (what: string) => (await field(page, what).boundingBox())!.y;
   await field(page, "Delivery phone").click();
   const before = [await y("Recipient name"), await y("Delivery phone")];
@@ -748,8 +891,15 @@ test("addresses that are found late do not push the field, and ones that cannot 
   await expect(button(page, "Home")).toBeVisible();
   expect([await y("Recipient name"), await y("Delivery phone")]).toEqual(before);
   await expect(field(page, "Delivery phone")).toBeFocused();
+  // Said to a screen reader, and shown after the note that names the account.
+  await expect(found).toHaveCount(1);
+  await expect(found).toHaveClass(/visually-hidden/);
+  const saved = page.getByRole("group", { name: "Your saved addresses" }).filter({ visible: true });
+  const note = text(page, "This order will be saved to s•••@example.test.");
+  expect((await saved.boundingBox())!.y).toBeGreaterThan((await note.boundingBox())!.y);
   await expectSound(page, "addresses found late");
   await button(page, "Home").click();
+  await expect(saved.getByRole("status")).toHaveText("Home is filled in. Check the details above, then continue.");
   await expect(field(page, "Recipient name")).toHaveValue("Synthetic Person");
 
   await page.route("**/api/v1/account/addresses", (route) => route.abort("internetdisconnected"));
@@ -767,7 +917,7 @@ test("a checkout that could not be opened opens on the next try", async ({ page 
   await expect(again).toBeVisible();
   await page.unroute("**/api/v1/checkouts/*");
   await again.click();
-  await expect(heading(page, "Your details")).toBeVisible();
+  await expect(heading(page, "Your details")).toBeFocused();
 });
 
 test("a new checkout in the same page keeps what the shopper typed", async ({ page, context }) => {
@@ -795,7 +945,8 @@ test("a new checkout in the same page keeps what the shopper typed", async ({ pa
 
 // ---- Leaving, in every way ------------------------------------------------------------------------------------
 
-const ENDED = "Your sign-in on this device ended, so we cleared your delivery details. Your cart is still here.";
+const ENDED = "Your sign-in on this device ended. Your cart is still here.";
+const CLEARED = "Your sign-in on this device ended. Delivery details typed at checkout were cleared. Your cart is still here.";
 
 test("a sign-in that ran out leaves nothing typed for the next person", async ({ page, context }) => {
   await signIn(page, address());
@@ -808,6 +959,7 @@ test("a sign-in that ran out leaves nothing typed for the next person", async ({
   await context.clearCookies({ name: /^bb_account/ });
   await page.reload();
   await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, "You are signed out.")).toBeVisible();
   await expect(field(page, "Recipient name")).toHaveValue("");
   expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toMatch(/Private Person|Private question/);
   // From now on it is a guest's own typing.
@@ -817,8 +969,68 @@ test("a sign-in that ran out leaves nothing typed for the next person", async ({
   await expect(text(page, ENDED)).toHaveCount(0);
 });
 
+test("details sent to the server are called cleared only when the server cleared them", async ({ page, context }) => {
+  const email = address();
+  await signIn(page, email);
+  await addSimpleToCart(page, COMB);
+  await checkoutToPayment(page);
+  expect(await heldDetails(page)).toEqual({ recipient: "Demo Recipient", destination: true, quote: true });
+
+  // Ended elsewhere, and this browser still has its cookie: the server empties the checkout.
+  await endSessions(email);
+  await page.reload();
+  await expect(text(page, CLEARED)).toBeVisible();
+  await expect(heading(page, "Your details")).toBeVisible();
+  await expect(field(page, "Recipient name")).toHaveValue("");
+  expect(await heldDetails(page)).toEqual(EMPTIED);
+  expect(await hint(page)).toBe(false);
+
+  // The cookies ran out: the server was never asked, so nobody says that it cleared anything.
+  await signIn(page, address());
+  await checkoutToPayment(page);
+  await context.clearCookies({ name: /^bb_account/ });
+  await page.evaluate(() => sessionStorage.setItem("bb-neza-chat-v1", "[]"));
+  await page.reload();
+  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, /were cleared|we cleared/)).toHaveCount(0);
+  expect((await heldDetails(page)).recipient).toBe("Demo Recipient");
+});
+
+test("a server too busy to close an ended sign-in keeps the cookies, and the next page finishes it", async ({ page }) => {
+  const email = address();
+  await signIn(page, email);
+  await addSimpleToCart(page, COMB);
+  await checkoutToPayment(page);
+  await page.goto("/shop");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("bb-neza-chat-v1", "[]"));
+  const { checkoutId } = (await (await page.context().request.get("/api/v1/cart")).json()) as { checkoutId: string };
+  await endSessions(email);
+  const release = await holdRows("SELECT id FROM commerce.checkouts WHERE id = $1 FOR UPDATE", [checkoutId]);
+  let asked = 0;
+  page.on("request", (request) => void (asked += request.url().endsWith("/account/session") ? 1 : 0));
+  try {
+    await page.reload();
+    await expect(text(page, ENDED)).toBeVisible({ timeout: 10_000 });
+    await expect(headerLink(page, "Sign in")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    // The hint stays with the other cookie, and the page does not load again and again.
+    expect(await hint(page)).toBe(true);
+    expect(asked).toBeLessThanOrEqual(2);
+  } finally {
+    await release();
+  }
+  expect((await heldDetails(page)).recipient).toBe("Demo Recipient");
+  await page.goto("/checkout");
+  await expect(text(page, CLEARED)).toBeVisible();
+  await expect(field(page, "Recipient name")).toHaveValue("");
+  expect(await heldDetails(page)).toEqual(EMPTIED);
+  expect(await hint(page)).toBe(false);
+});
+
 test("a tab that slept through another customer's sign-in holds nothing of the first one", async ({ page, context }) => {
   const [first, next] = [address("first"), address("next")];
+  const alertsOff = await withOrderAlerts(page);
   await signIn(page, first);
   await addSimpleToCart(page, COMB);
   await openCheckout(page);
@@ -835,10 +1047,62 @@ test("a tab that slept through another customer's sign-in holds nothing of the f
     sessionStorage.clear();
     for (const [key, value] of Object.entries(JSON.parse(entries) as Record<string, string>)) sessionStorage.setItem(key, value);
   }, slept);
+  alertsOff.length = 0;
   await page.goto("/shop");
   await expect(headerLink(page, "Your account")).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("Private Person");
+  // The alerts were about the first one's orders.
+  expect(alertsOff).toContain("DELETE");
   await expect(text(page, ENDED)).toHaveCount(0);
+});
+
+test("a restored page of one customer is never shown to the next one", async ({ page, context, browser }) => {
+  const [first, next] = [address("first"), address("next")];
+  const alertsOff = await withOrderAlerts(page);
+  await signIn(page, first);
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  // The next one signed in while this page was in the browser's memory, where no message reaches it.
+  const elsewhere = await browser.newContext({ baseURL: appOrigin() });
+  await signIn(await elsewhere.newPage(), next);
+  await context.addCookies((await elsewhere.cookies()).filter(({ name }) => /^bb_account/.test(name)));
+  await elsewhere.close();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/v1/account/session", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await comeBack(page);
+  await expect(text(page, CHECKING)).toBeVisible();
+  await expect(text(page, first)).toHaveCount(0);
+  release();
+  await expect(text(page, next)).toBeVisible();
+  await expect(text(page, first)).toHaveCount(0);
+  await expect(text(page, "You are signed out.")).toHaveCount(0);
+  expect(alertsOff).toContain("DELETE");
+});
+
+test("the same customer signing in again in another tab takes nothing from this one", async ({ page }) => {
+  await signIn(page, address());
+  await addSimpleToCart(page, COMB);
+  await openCheckout(page);
+  await typeDetails(page);
+  await expect(text(page, "This order will be saved to s•••@example.test.")).toBeVisible();
+  // What a new sign-in in another tab leaves in this browser.
+  await page.evaluate(() => {
+    localStorage.setItem("bb_account_visit", crypto.randomUUID());
+    document.body.dataset.same = "yes";
+  });
+  const answered = page.waitForResponse("**/api/v1/account/session");
+  await comeBack(page);
+  await answered;
+  await expect(heading(page, "Your details")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("body")).toHaveAttribute("data-same", "yes");
+  await expect(field(page, "Recipient name")).toHaveValue("Private Person");
+  // It is this sign-in's page now, also after the next load.
+  await page.reload();
+  await expect(field(page, "Recipient name")).toHaveValue("Private Person");
 });
 
 test("signing out in one tab clears the other tab's page and typed details", async ({ page, context }) => {
@@ -860,7 +1124,9 @@ test("signing out in one tab clears the other tab's page and typed details", asy
   await expect(heading(page, "Your details")).toBeVisible();
   await expect(field(page, "Recipient name")).toHaveValue("");
   await expect(field(page, "Delivery phone")).toHaveValue("");
-  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, CLEARED)).toBeVisible();
+  // The random mark of the sign-in is gone with it.
+  expect(await page.evaluate(() => localStorage.getItem("bb_account_visit"))).toBeNull();
   const kept = await page.evaluate(() => JSON.stringify({ ...sessionStorage }));
   expect(kept).not.toMatch(/Private Person|0788 555 333|Private question/);
 });
@@ -871,11 +1137,11 @@ test("a sign-in that ended by itself leaves nothing typed on the page", async ({
   await addSimpleToCart(page, COMB);
   await openCheckout(page);
   await typeDetails(page);
-  await sql("UPDATE commerce.customer_sessions SET revoked_at = now() WHERE customer_id = $1", [await customerId(email)]);
+  await endSessions(email);
   await page.reload();
   await expect(link(page, "Have an account? Sign in")).toBeVisible();
   await expect(text(page, "You are signed out.")).toBeVisible();
-  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, CLEARED)).toBeVisible();
   await expect(field(page, "Recipient name")).toHaveValue("");
   // A guest's own typing is kept from now on.
   await typeDetails(page, "Guest Person");
@@ -887,16 +1153,7 @@ test("another customer who signs in does not find the first one's details", asyn
   const [first, next] = [address("first"), address("next")];
   // The second tab shows the sign-in page already when the first person signs in.
   const second = await context.newPage();
-  // A device with order alerts: the browser's own subscription is imitated.
-  await second.addInitScript(() => {
-    const kept = { endpoint: "https://push.example.test/first", toJSON: () => ({ endpoint: "https://push.example.test/first", keys: { p256dh: "x", auth: "y" } }), unsubscribe: async () => true };
-    ServiceWorkerContainer.prototype.getRegistration = async () => ({ pushManager: { getSubscription: async () => kept } }) as never;
-  });
-  const alertsOff: string[] = [];
-  await second.route("**/api/v1/mobile-app/alerts", (route) => {
-    alertsOff.push(route.request().method());
-    return route.fulfill({ status: 204 });
-  });
+  const alertsOff = await withOrderAlerts(second);
   await second.goto("/login");
   await signIn(page, first);
   await addSimpleToCart(page, COMB);
@@ -912,10 +1169,11 @@ test("another customer who signs in does not find the first one's details", asyn
   await expect(text(second, next)).toBeVisible();
   expect(alertsOff).toContain("DELETE");
   expect(await second.evaluate(() => JSON.stringify({ ...sessionStorage }))).not.toContain("Private Person");
+  expect(await second.evaluate(() => localStorage.getItem("bb_account_visit"))).toBeTruthy();
   await expect(text(page, "This order will be saved to n•••@example.test.")).toBeVisible();
   await expect(field(page, "Recipient name")).toHaveValue("");
   // Somebody is signed in, so nobody is told that they are signed out.
-  await expect(text(page, ENDED)).toHaveCount(0);
+  await expect(text(page, "You are signed out.")).toHaveCount(0);
 });
 
 test("the next person's checkout is empty after a sign-out", async ({ page }) => {
@@ -973,11 +1231,10 @@ test("payment recovery does not follow the next person", async ({ page, context 
   }
 });
 
-/** What Chrome does when it restores a page from its memory. */
-const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
 const CHECKING = "Checking that you are still signed in";
 const SLOW = "This takes longer than usual. Check your connection.";
 const FAILED = "We could not check whether you are signed in.";
+const FAILED_HELP = "Check your connection, then try again. Your page is still here.";
 
 test("a page the Back button brings back stays hidden until the sign-in is confirmed", async ({ page }) => {
   await signIn(page, address());
@@ -997,6 +1254,8 @@ test("a page the Back button brings back stays hidden until the sign-in is confi
   // Not a blank page: one line says why, and the page keeps its place under it.
   const line = page.getByRole("status").filter({ hasText: CHECKING }).filter({ visible: true });
   await expect(line).toBeInViewport();
+  // A screen reader hears a line only when the focus goes to it: it was not there before.
+  await expect(page.locator(":focus")).toContainText(CHECKING);
   await expect(heading(page, "Your account")).toHaveCount(0);
   await expect(button(page, "Sign out")).toHaveCount(0);
   expect(await place()).toEqual(before);
@@ -1018,8 +1277,16 @@ test("a restored page is not shown when the check fails, also when it never knew
   await page.route(session, (route) => route.abort("internetdisconnected"));
   await comeBack(page);
   await expect(text(page, FAILED)).toBeVisible();
+  await expect(text(page, FAILED_HELP)).toBeVisible();
+  await expect(page.locator(":focus")).toContainText(FAILED);
   await expect(text(page, email)).toHaveCount(0);
   await expectSound(page, "back, not checked");
+  // On a very low screen it starts at the top and scrolls, and the button can be reached.
+  await page.setViewportSize({ width: 320, height: 130 });
+  expect((await text(page, FAILED).boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await button(page, "Try again").scrollIntoViewIfNeeded();
+  await expect(button(page, "Try again")).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 390, height: 780 });
   await button(page, "Try again").click();
   await expect(text(page, FAILED)).toBeVisible();
   await expect(text(page, email)).toHaveCount(0);
@@ -1041,6 +1308,37 @@ test("a restored page is not shown when the check fails, also when it never knew
   await page.unroute(session);
   await button(page, "Try again").click();
   await expect(page).toHaveURL(/\/login/);
+});
+
+test("a restored page that is not sure whose it is loads again once somebody is signed in", async ({ page }) => {
+  const email = address();
+  await signIn(page, email);
+  // Its own question is answered, so the failed one below is the next page's.
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  const session = "**/api/v1/account/session";
+  await page.route(session, (route) => route.abort("internetdisconnected"));
+  const asked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/account/session"));
+  await page.reload();
+  await asked;
+  await page.evaluate(() => void (document.body.dataset.old = "yes"));
+  await page.unroute(session);
+  await comeBack(page);
+  await expect(page.locator("body[data-old]")).toHaveCount(0);
+  await expect(text(page, email)).toBeVisible();
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await expect(text(page, CHECKING)).toHaveCount(0);
+});
+
+test("a restored page is shown again when accounts were switched off meanwhile", async ({ page }) => {
+  await signIn(page, address());
+  await page.goto("/shop");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await patchSettings({ shopper_accounts_enabled: false });
+  await comeBack(page);
+  await expect(headerLink(page, "Your account")).toHaveCount(0);
+  await expect(page.locator("main").getByRole("heading").filter({ visible: true }).first()).toBeVisible();
+  await expect(text(page, FAILED)).toHaveCount(0);
+  await expect(text(page, CHECKING)).toHaveCount(0);
 });
 
 test("an order saved on its own page says so, with the focus on the outcome", async ({ page }) => {

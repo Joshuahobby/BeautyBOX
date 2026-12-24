@@ -32,10 +32,12 @@ export function DeleteAccountDialog({ email }: { email: string }) {
   const [wait, startWait] = useWait("deletion");
   // An earlier try got no clear answer, so "signed out" now means that it did work.
   const unanswered = useRef(false);
+  const here = useRef(false);
 
   // A reload while the code is on its way, for example after reading the e-mail: go on where they were.
   useEffect(() => {
     let active = true;
+    here.current = true;
     void Promise.resolve().then(() => {
       const saved = active ? savedCode("deletion") : null;
       if (!saved) return;
@@ -45,6 +47,7 @@ export function DeleteAccountDialog({ email }: { email: string }) {
     });
     return () => {
       active = false;
+      here.current = false;
       // Gone to another page of the shop: the dialog does not open by itself on a later visit.
       if (window.location.pathname !== "/account") forgetCode("deletion");
     };
@@ -56,6 +59,7 @@ export function DeleteAccountDialog({ email }: { email: string }) {
     setCodeError(null);
     try {
       const sent = await api<SentCode>("/account/deletion-code", { method: "POST" });
+      if (!here.current) return; // They went on to another page before the answer came.
       keepCode("deletion", sent.codeId);
       setCodeId(sent.codeId);
       setAgain(codeId !== null);

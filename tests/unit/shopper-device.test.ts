@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import { DELIVERY_LOCATION_KEY } from "@/lib/delivery-location";
 import { createIntentKey } from "@/lib/intent-key";
-import { clearPrivate, clearPrivateAndLeave, markFits, markSignedIn, newSignIn, signedInHere } from "@/lib/shopper-device";
+import { clearPrivate, clearPrivateAndLeave, forgetSignIn, markFits, markSignedIn, newSignIn, signedInHere } from "@/lib/shopper-device";
 import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, keepWait, markTried, savedCode, waitLeft } from "@/lib/shopper-codes";
 
 // Phase 2 M4a: what a shopper leaves on a device, and what survives a reload. The browser is a small stand-in.
@@ -74,6 +74,19 @@ describe("the mark of a sign-in", () => {
     newSignIn();
     expect(markFits(true)).toBe(false);
     expect(JSON.stringify([{ ...page.sessionStorage }, { ...page.localStorage }])).not.toMatch(/@/);
+  });
+
+  it("leaves nothing in the browser after the sign-in, and a tab that slept still sees that it is over", () => {
+    newSignIn();
+    markSignedIn();
+    forgetSignIn();
+    expect({ ...page.localStorage }).not.toHaveProperty("bb_account_visit");
+    expect(markFits(true)).toBe(false);
+    // A sign-in that made no value of its own (Google) gets one with its first page.
+    page.sessionStorage.removeItem("bb_account_here");
+    markSignedIn();
+    expect(page.localStorage.getItem("bb_account_visit")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(markFits(true)).toBe(true);
   });
 
   it("goes with the private entries, and is not one of them", () => {

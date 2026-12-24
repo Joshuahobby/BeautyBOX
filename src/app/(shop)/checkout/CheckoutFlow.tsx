@@ -69,6 +69,7 @@ import {
 import { DeliveryZonePicker } from "./LocationControls";
 import { useAccount } from "@/components/account/AccountProvider";
 import {
+  BAG_PAYING,
   CheckoutAccountNote,
   CheckoutSignIn,
   ClosedOrder,
@@ -213,6 +214,9 @@ export function CheckoutFlow({
   const [loadError, setLoadError] = useState<string | null>(null);
   // M4a (DR-200): the checkout answers 404 when its order no longer opens in this browser.
   const [closed, setClosed] = useState(false);
+  // The cart, which this page reads anyway, says that a payment for the bag is still being checked.
+  const [bagPaying, setBagPaying] = useState(false);
+  const retried = useRef(false);
   const { status: accountStatus, askAgain } = useAccount();
   const guestWords = useGuestWords();
   const savedAddresses = useSavedAddresses();
@@ -315,6 +319,7 @@ export function CheckoutFlow({
         router.replace("/cart");
         return;
       }
+      setBagPaying(currentCart.paymentPending);
       const current = await api<Checkout>(
         `/checkouts/${currentCart.checkoutId}`,
       );
@@ -397,6 +402,18 @@ export function CheckoutFlow({
       active = false;
     };
   }, [load]);
+
+  /** After a failed start: the notice goes away with its button, so the focus goes to the form. */
+  function retry() {
+    retried.current = true;
+    void load();
+  }
+  const opened = checkout !== null && formOpen && !loadError;
+  useEffect(() => {
+    if (!opened || !retried.current) return;
+    retried.current = false;
+    headingRef.current?.focus();
+  }, [opened]);
 
   useEffect(() => {
     void askAgain();
@@ -992,15 +1009,19 @@ export function CheckoutFlow({
     return (
       <div className="stack-4">
         <h1 className="page-title">Checkout</h1>
-        {closed && accountStatus !== "off" ? <ClosedOrder /> : <Notice
-          tone="danger"
-          title={loadError}
-          actions={
-            <Button variant="secondary" onClick={() => void load()}>
-              {messages.catalog.retry}
-            </Button>
-          }
-        />}
+        {closed && accountStatus !== "off" ? (
+          <ClosedOrder paying={bagPaying} onRetry={retry} />
+        ) : (
+          <Notice
+            tone={closed && bagPaying ? "warning" : "danger"}
+            title={closed && bagPaying ? BAG_PAYING : loadError}
+            actions={
+              <Button variant="secondary" onClick={retry}>
+                {messages.catalog.retry}
+              </Button>
+            }
+          />
+        )}
       </div>
     );
   }
@@ -1163,8 +1184,8 @@ export function CheckoutFlow({
                   />
                 </details>
               )}
-              <SavedAddressChoices place="below" {...addressChoices} />
               <CheckoutAccountNote />
+              <SavedAddressChoices place="below" {...addressChoices} />
               {guestWords ? (
                 <p className="label-text muted">{messages.checkout.noAccount}</p>
               ) : null}

@@ -9,7 +9,8 @@ const PRIVATE = /^(bb_(checkout_draft_v1:|code_|favorite_)|bb-neza-chat-v1$)/;
 /**
  * This tab was used by somebody who was signed in. It names nobody: its value is a random one that changes
  * with every sign-in in this browser, so a tab that slept meanwhile sees that its own is not the last one.
- * It outlives the cookies of a sign-in, which end after 30 days without a word.
+ * This tab's copy (HERE) outlives the cookies of a sign-in, which end after 30 days without a word. The
+ * browser's own (VISIT) is removed as soon as a page learns that nobody is signed in.
  */
 const HERE = "bb_account_here";
 const VISIT = "bb_account_visit";
@@ -22,8 +23,17 @@ export function newSignIn() {
     // Without storage no tab keeps anything either.
   }
 }
+/** Nobody is signed in here any more. A tab that slept keeps its own copy, which then fits nothing. */
+export function forgetSignIn() {
+  try {
+    window.localStorage.removeItem(VISIT);
+  } catch {
+    // As above.
+  }
+}
 export function markSignedIn() {
   try {
+    if (!window.localStorage.getItem(VISIT)) newSignIn();
     window.sessionStorage.setItem(HERE, window.localStorage.getItem(VISIT) ?? "");
   } catch {
     // As above.

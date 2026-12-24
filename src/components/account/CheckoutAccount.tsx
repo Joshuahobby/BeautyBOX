@@ -131,8 +131,9 @@ export function useSavedAddresses() {
 /**
  * The saved addresses, at the top of the first step. When they are still on their way as the form appears,
  * their place is kept, so that nothing under it moves while the shopper is typing. When the page learns
- * only later that somebody is signed in, there is no such place: they then appear below the fields. The
- * form holds one of each, and the moment it opens decides which one speaks.
+ * only later that somebody is signed in, there is no such place: they then appear below the fields and the
+ * note that names the account, and a screen reader is told. The form holds one of each, and the moment it
+ * opens decides which one speaks.
  */
 export function SavedAddressChoices({
   place,
@@ -151,8 +152,10 @@ export function SavedAddressChoices({
   const [late] = useState(place === "top" && loading);
   const none = !addresses || addresses.length === 0;
   const [mine] = useState((place === "top") === (loading || failed || !none));
-  if (!mine || (none && place === "below") || (none && !late && !failed)) return null;
-  return (
+  const { status } = useAccount();
+  if (!mine) return null;
+  const below = place === "below";
+  const panel = none && (below || (!late && !failed)) ? null : (
     <div className={`${styles.panel} ${late ? styles.addressPanel : ""}`} role="group" aria-label="Your saved addresses">
       {none ? (
         <p role="status">{loading
@@ -180,11 +183,22 @@ export function SavedAddressChoices({
             ))}
           </div>
           <p role="status" className="label-text">
-            {picked ? `${picked} is filled in. Check the details, then continue.` : ""}
+            {picked ? `${picked} is filled in. Check the details${below ? " above" : ""}, then continue.` : ""}
           </p>
         </>
       )}
     </div>
+  );
+  if (!below) return panel;
+  if (status === "guest" || status === "off") return null;
+  return (
+    <>
+      {/* There before the addresses are, so that a screen reader hears of them. */}
+      <p role="status" className="visually-hidden">
+        {none ? "" : "You can now use a saved address."}
+      </p>
+      {panel}
+    </>
   );
 }
 
@@ -305,12 +319,15 @@ export function SaveThisAddress({ draft, addresses, onSaved }: { draft: AddressD
   );
 }
 
+/** A closed checkout whose bag is still waiting for a payment. */
+export const BAG_PAYING = "A payment for this bag is still being checked. Please try again in a few minutes.";
+
 /**
  * The order of an unfinished payment no longer opens in this browser: its account was signed out here,
  * support sent its owner a new link, or the guest session is gone. The page cannot know which, so it names
- * no reason and guesses no order.
+ * no reason and guesses no order. `paying`: the bag itself still waits for a payment, whoever made it.
  */
-export function ClosedOrder() {
+export function ClosedOrder({ paying = false, onRetry }: { paying?: boolean; onRetry?: () => void }) {
   const { status } = useAccount();
   if (status === "checking")
     return (
@@ -325,22 +342,30 @@ export function ClosedOrder() {
       role="alert"
       title="This order no longer opens on this device."
       actions={
-        signedIn ? (
-          <ButtonLink href="/orders" variant="secondary">
-            See your orders
-          </ButtonLink>
-        ) : (
-          <>
-            <ButtonLink href="/order-access" variant="secondary">
-              Find an order
+        <>
+          {paying && onRetry ? (
+            <Button variant="secondary" onClick={onRetry}>
+              {messages.catalog.retry}
+            </Button>
+          ) : null}
+          {signedIn ? (
+            <ButtonLink href="/orders" variant="secondary">
+              See your orders
             </ButtonLink>
-            <ButtonLink href={signInHref("/orders")} reload variant="secondary">
-              Sign in
-            </ButtonLink>
-          </>
-        )
+          ) : (
+            <>
+              <ButtonLink href="/order-access" variant="secondary">
+                Find an order
+              </ButtonLink>
+              <ButtonLink href={signInHref("/orders")} reload variant="secondary">
+                Sign in
+              </ButtonLink>
+            </>
+          )}
+        </>
       }
     >
+      {paying ? <p>{BAG_PAYING}</p> : null}
       <p>
         If you approved the payment on your phone, it still counts: do not pay again.{" "}
         {signedIn

@@ -29,8 +29,8 @@ describe("the privacy text", () => {
       expect(on, said).toContain(said);
     for (const said of [
       "we keep that address until about a day after the code has expired, even if you never create an account",
-      "bb_account_hint tells the page, for the same 30 days,",
-      "The record of account actions has no fixed end date.",
+      "bb_account_hint also lasts 30 days and tells the page that it can ask who is signed in",
+      "We have not set a date for deleting this record of account actions.",
       "You can delete your account from your account page when your saved orders and any refunds are finished.",
     ])
       expect(on, said).toContain(said);

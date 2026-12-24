@@ -240,7 +240,8 @@
   inset: 0;
   z-index: 60;
   display: grid;
-  place-content: center;
+  overflow-y: auto;
+  place-content: safe center;
   justify-items: center;
   padding: var(--space-5);
   background: var(--color-canvas);
@@ -248,7 +249,7 @@
   text-align: center;
 }
 
-.gate .outcome {
+.gate [role="alert"] {
   text-align: start;
 }
 

@@ -26,6 +26,19 @@ export async function sql<T extends pg.QueryResultRow>(text: string, values: unk
   }
 }
 
+/** Keeps the rows locked, as a slow change by somebody else does, until the returned function is called. */
+export async function holdRows(text: string, values: unknown[]): Promise<() => Promise<void>> {
+  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test")) throw new Error("TEST target only");
+  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
+  await client.connect();
+  await client.query("BEGIN");
+  await client.query(text, values as never);
+  return async () => {
+    await client.query("ROLLBACK");
+    await client.end();
+  };
+}
+
 // ---- Settings and stock, put back as they were -----------------------------------------------------------
 
 const SETTINGS = ["shopper_accounts_enabled", "notifications_enabled", "pwa_browse", "pwa_cart", "pwa_recovery"];
@@ -123,6 +136,15 @@ export async function expectSound(page: Page, where: string) {
       .filter((el) => el.height > 0 && el.height < 44),
   );
   if (/login|orders|account/.test(new URL(page.url()).pathname) && !/\/orders\/./.test(page.url())) expect(small, `${where}: targets under 44 px`).toEqual([]);
+}
+
+/** expectSound at several widths of the page as it stands, which then gets its own width back. */
+export async function expectSoundAt(page: Page, where: string, widths: readonly number[]) {
+  const own = page.viewportSize()!;
+  for (const width of [...widths.filter((other) => other !== own.width), own.width]) {
+    await page.setViewportSize({ width, height: own.height });
+    await expectSound(page, `${where} at ${width} px`);
+  }
 }
 
 export const address = (name = "shopper") => `${name}-${randomUUID().slice(0, 8)}@example.test`;

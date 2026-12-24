@@ -192,6 +192,7 @@ export function LoginForm({
       if (replaces) {
         await stopOrderAlerts();
         forgetShopper();
+        newSignIn(); // Leaving the earlier sign-in took this one's mark along.
       }
       // A full page load, so every part of the shop starts signed in.
       window.location.replace(next);

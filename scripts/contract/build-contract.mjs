@@ -4452,19 +4452,19 @@ Object.assign(contract.paths, {
     get: vendorOperation({
       operationId: "getShopperSession",
       summary: "CC-57: who is signed in as a shopper in this browser",
-      description: "customer is null for a guest. The page asks only when the readable cookie bb_account_hint is there, so a guest causes no request." + accountOff,
+      description: "customer is null for a guest. The page asks only when the readable cookie bb_account_hint is there, so a guest causes no request. When the session of the cookie ended elsewhere (signed out everywhere, or the account deleted), customer is null and this browser leaves the account as with DELETE: it no longer opens orders that are saved to the account, and its open checkout loses the recipient, the destination and the quote. After a deletion only the checkout is emptied. The cart stays, and a payment being checked is not changed. The cookies are then cleared; if the server was too busy to do this they stay, and the next request tries again." + accountOff,
       security: [{}, { AccountSession: [] }], response: vendorRef("ShopperSession"),
     }),
     post: vendorOperation({
       operationId: "signInShopper",
       summary: "CC-57: sign in with an e-mailed code",
-      description: "Creates the account at the first sign-in. A staff address is 403." + accountProofNotes + " Repeating a request never opens a second session: a used code is 401. Sets bb_account (HttpOnly, 30 days), bb_account_hint (readable, proves nothing) and bb_known (HttpOnly, 180 days: gives this browser sign-in limits of its own). The guest cart stays." + accountOff,
+      description: "Creates the account at the first sign-in. A staff address is 403." + accountProofNotes + " Repeating a request never opens a second session: a used code is 401. Sets bb_account (HttpOnly, 30 days), bb_account_hint (readable, proves nothing) and bb_known (HttpOnly, 180 days: gives this browser sign-in limits of its own). The guest cart stays. When somebody else was signed in on this browser before, also when that session has already ended, this browser no longer opens the orders saved to the earlier account and its open checkout loses the recipient, the destination and the quote. If the earlier account no longer exists, only the checkout is emptied. The same shopper signing in again changes nothing." + accountOff,
       security: [], parameters: [...vendorIdempotency], body: vendorRef("ShopperSignInInput"), response: vendorRef("ShopperSession"),
     }),
     delete: accountNoContent({
       operationId: "signOutShopper",
       summary: "CC-57: sign out of this browser, or of every browser",
-      description: "This browser then no longer opens orders that are saved to the account, paid or not, and its open checkout loses the recipient, the destination and the quote. The cart stays. The same happens when another customer signs in here, and when the account is deleted. Signing out twice is fine. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. Any other query is 422." + accountOff,
+      description: "This browser then no longer opens orders that are saved to the account, paid or not, and its open checkout loses the recipient, the destination and the quote. The cart stays. The same happens when another customer signs in here, and when the account is deleted. Signing out twice is fine. With the cookie of a session that ended elsewhere it does the same for this browser as GET. If the server was too busy to do that, the answer is the same but the cookies stay, and the next request tries again. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. If a row it needs, such as one of the shopper's orders, is being changed at that moment, the answer is 409 CONFLICT after a few seconds. Nothing has changed: the shopper is still signed in and can try again. Any other query is 422." + accountOff,
       security: [{}, { AccountSession: [] }],
       parameters: [{ name: "everywhere", in: "query", required: false, schema: { type: "string", enum: ["true"] } }, ...vendorIdempotency],
       responseDescription: "Signed out. No body.",

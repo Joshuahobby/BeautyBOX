@@ -64,6 +64,7 @@ export const MONEY_COPY = {
   payoutFinished: (when: string) => `Finished ${when}`,
   payoutReference: (reference: string) => `Payment reference: ${reference}`,
   payoutFailure: (note: string) => `What went wrong: ${note}`,
+  statementsProblem: "We could not refresh your statements.",
   stoppedTitle: "This screen has stopped",
   reload: "Reload the page",
 } as const;
