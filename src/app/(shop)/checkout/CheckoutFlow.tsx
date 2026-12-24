@@ -220,9 +220,10 @@ export function CheckoutFlow({
   // types. After that it opens without them and keeps their place.
   const [waited, setWaited] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
-  // The server holds delivery details for this checkout. When they are gone the next time the page asks,
-  // the account they belonged to has left this browser, perhaps in another tab.
-  const detailsKept = useRef(false);
+  // The checkout for which the server holds delivery details. When they are gone the next time the page
+  // asks, the account they belonged to has left this browser, perhaps in another tab. A new checkout has
+  // none yet, and that says nothing.
+  const detailsKept = useRef<string | null>(null);
   const [step, setStep] = useState<StepKey>("details");
   const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -288,7 +289,7 @@ export function CheckoutFlow({
 
   /** Removes everything this page holds about the delivery, and starts at the first step. */
   const startAgain = useCallback(() => {
-    detailsKept.current = false;
+    detailsKept.current = null;
     pinIntent.current++;
     payKey.current = null;
     for (const clear of [setName, setPhone, setEmail, setLandmark, setInstructions, setQuery, setPayerPhone])
@@ -325,11 +326,13 @@ export function CheckoutFlow({
         router.replace(`/orders/${current.orderId}`);
         return;
       }
-      const leftBehind = detailsKept.current && !current.recipient;
+      const leftBehind = detailsKept.current === current.id && !current.recipient;
       if (leftBehind) startAgain();
       setCheckout(current);
+      setLoadError(null);
+      setClosed(false);
       if (current.recipient) {
-        detailsKept.current = true;
+        detailsKept.current = current.id;
         setName(current.recipient.name);
         setPhone(displayRwandaPhone(current.recipient.phone));
         setEmail(current.recipient.email ?? "");
@@ -770,7 +773,7 @@ export function CheckoutFlow({
       // The save has committed even if quoting or the final read fails. Keep its
       // revision so one retry does not resubmit an obsolete expectedRevision.
       setCheckout(updated);
-      detailsKept.current = true;
+      detailsKept.current = updated.id;
       // PATCH supersedes any previous quote, even when only contact details
       // changed. Never let a failed refresh reuse that obsolete client quote.
       setQuote(null);
@@ -819,7 +822,7 @@ export function CheckoutFlow({
     setProblem(null);
     try {
       const latest = await api<Checkout>(`/checkouts/${checkout.id}`);
-      if (detailsKept.current && !latest.recipient) return await load();
+      if (detailsKept.current === latest.id && !latest.recipient) return await load();
       const fresh = await api<Quote>(`/checkouts/${latest.id}/quotes`, {
         method: "POST",
         body: { expectedRevision: latest.revision },
@@ -1027,6 +1030,12 @@ export function CheckoutFlow({
       : null);
   const total = checkout.totalRwf;
   const activeZoneId = matchingZoneId(destination);
+  const addressChoices = {
+    addresses: savedAddresses.addresses,
+    loading: savedAddresses.loading,
+    failed: savedAddresses.failed,
+    onPick: pickSavedAddress,
+  };
   const fromAccount = savedAddressOf(savedAddresses.addresses, checkout);
   // M3b-2: both are false for every order without a marketplace shop's goods.
   const emailRequired = needsRecipientEmail(checkout, cart);
@@ -1074,11 +1083,7 @@ export function CheckoutFlow({
                 Who should we contact about this delivery?
               </p>
               <ErrorSummary ref={summaryRef} issues={detailsIssues} />
-              <SavedAddressChoices
-                addresses={savedAddresses.addresses}
-                loading={savedAddresses.loading}
-                onPick={pickSavedAddress}
-              />
+              <SavedAddressChoices place="top" {...addressChoices} />
               <TextField
                 id="recipient-name"
                 label={messages.checkout.recipientName}
@@ -1158,6 +1163,7 @@ export function CheckoutFlow({
                   />
                 </details>
               )}
+              <SavedAddressChoices place="below" {...addressChoices} />
               <CheckoutAccountNote />
               {guestWords ? (
                 <p className="label-text muted">{messages.checkout.noAccount}</p>

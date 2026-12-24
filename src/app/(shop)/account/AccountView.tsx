@@ -87,7 +87,13 @@ function Details({ profile, google }: { profile: Profile; google: boolean }) {
         <p>You sign in with this address{google && profile.googleConnected ? ", or with Google" : ""}. It cannot be changed here.</p>
       </div>
       <form className={styles.form} onSubmit={save} noValidate>
-        <TextField id="account-name" label="Your name" optional autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} error={nameError} />
+        <TextField
+          id="account-name" label="Your name" optional autoComplete="name" maxLength={80} value={name} error={nameError}
+          onChange={(event) => {
+            setName(event.target.value);
+            setSaves(0);
+          }}
+        />
         {saves > 0 && !busy && !error && !nameError ? (
           <Outcome key={saves}>
             <p role="status" className="label-text">

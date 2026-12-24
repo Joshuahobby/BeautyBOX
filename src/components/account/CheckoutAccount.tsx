@@ -71,6 +71,9 @@ export function CheckoutAccountNote() {
           <p role="status">
             We could not check whether you are signed in. This order may be saved to the account open on this device.
           </p>
+          <p role="status" className={asked ? undefined : "visually-hidden"}>
+            {asked ? "We still could not check. You can continue and pay." : ""}
+          </p>
           <div className={`${styles.addressChoices} ${styles.apart}`}>
             <button type="button" className={styles.textButton} disabled={busy !== null} onClick={() => void run("ask")}>
               {busy === "ask" ? "Checking" : "Try again"}
@@ -119,6 +122,7 @@ export function useSavedAddresses() {
   }, [status]);
   return {
     addresses,
+    failed,
     loading: status === "checking" || (status === "signed-in" && addresses === null && !failed),
     add: (address: SavedAddress) => setAddresses((now) => [...(now ?? []), address]),
   };
@@ -126,25 +130,36 @@ export function useSavedAddresses() {
 
 /**
  * The saved addresses, at the top of the first step. When they are still on their way as the form appears,
- * their place is kept, so that nothing under it moves while the shopper is typing.
+ * their place is kept, so that nothing under it moves while the shopper is typing. When the page learns
+ * only later that somebody is signed in, there is no such place: they then appear below the fields. The
+ * form holds one of each, and the moment it opens decides which one speaks.
  */
 export function SavedAddressChoices({
+  place,
   addresses,
   loading,
+  failed,
   onPick,
 }: {
+  place: "top" | "below";
   addresses: SavedAddress[] | null;
   loading: boolean;
+  failed: boolean;
   onPick: (address: SavedAddress) => void;
 }) {
   const [picked, setPicked] = useState<string | null>(null);
-  const [late] = useState(loading);
+  const [late] = useState(place === "top" && loading);
   const none = !addresses || addresses.length === 0;
-  if (none && !late) return null;
+  const [mine] = useState((place === "top") === (loading || failed || !none));
+  if (!mine || (none && place === "below") || (none && !late && !failed)) return null;
   return (
     <div className={`${styles.panel} ${late ? styles.addressPanel : ""}`} role="group" aria-label="Your saved addresses">
       {none ? (
-        <p role="status">{loading ? "Loading your saved addresses" : "Fill in the details below."}</p>
+        <p role="status">{loading
+            ? "Loading your saved addresses"
+            : failed
+              ? "We could not load your saved addresses. Fill in the details below."
+              : "Fill in the details below."}</p>
       ) : (
         <>
           <p>
@@ -297,7 +312,12 @@ export function SaveThisAddress({ draft, addresses, onSaved }: { draft: AddressD
  */
 export function ClosedOrder() {
   const { status } = useAccount();
-  if (status === "checking") return null;
+  if (status === "checking")
+    return (
+      <p role="status" className="muted">
+        {messages.a11y.loading}
+      </p>
+    );
   const signedIn = status === "signed-in";
   return (
     <Notice
@@ -324,7 +344,7 @@ export function ClosedOrder() {
       <p>
         If you approved the payment on your phone, it still counts: do not pay again.{" "}
         {signedIn
-          ? "If the order is saved to your account, you find it with your orders. If another account placed it, sign in with that one."
+          ? "If the order is saved to your account, you will find it in your orders. If it is saved to another account, sign out, then sign in to that account."
           : "If you saved the order to an account, sign in to see it. If not, find it with your order number and phone."}
       </p>
     </Notice>

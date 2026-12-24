@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api-client";
 
 // What this tab keeps about an e-mailed code, so that a reload does not lose the step: the code's id, when
-// it ends and when another may be asked for. Never the address or the code itself. The names start with
+// it ends, when another may be asked for and whether a try with it got no answer. Never the address or the code itself. The names start with
 // bb_code_, which src/lib/shopper-device.ts removes when a shopper leaves.
 
 export type CodeUse = "login" | "connect" | "claim" | "deletion";
@@ -34,14 +34,25 @@ export function keepCode(use: CodeUse, codeId: string) {
 }
 export const forgetCode = (use: CodeUse) => write(codeKey(use), null);
 
-export function savedCode(use: CodeUse): { codeId: string; expired: boolean } | null {
+type Kept = { codeId: string; expiresAt?: unknown; tried?: unknown };
+function kept(use: CodeUse): Kept | null {
   try {
-    const saved = JSON.parse(read(codeKey(use)) ?? "null") as { codeId?: unknown; expiresAt?: unknown } | null;
-    if (!saved || typeof saved.codeId !== "string") return null;
-    return { codeId: saved.codeId, expired: !(Date.parse(String(saved.expiresAt)) > Date.now()) };
+    const saved = JSON.parse(read(codeKey(use)) ?? "null") as { codeId?: unknown } | null;
+    return saved && typeof saved.codeId === "string" ? (saved as Kept) : null;
   } catch {
     return null;
   }
+}
+
+/** `tried`: the code was sent once and no answer came, so it may have worked. */
+export function savedCode(use: CodeUse): { codeId: string; expired: boolean; tried: boolean } | null {
+  const saved = kept(use);
+  return saved && { codeId: saved.codeId, expired: !(Date.parse(String(saved.expiresAt)) > Date.now()), tried: saved.tried === true };
+}
+/** Set it before a try, and take it back when a clear answer has come. */
+export function markTried(use: CodeUse, tried: boolean) {
+  const saved = kept(use);
+  if (saved) write(codeKey(use), JSON.stringify({ ...saved, tried }));
 }
 
 /** What to say under the code field when the server refused the code; null when it refused something else. */

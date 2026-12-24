@@ -10,6 +10,7 @@ import { codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-code
 import { AccountError, ContactShop } from "./AccountError";
 import { forgetShopper } from "./AccountProvider";
 import { CODE_REQUIRED, CodeField, codeSent, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
+import { Outcome } from "./Outcome";
 import { sessionOver } from "./session-over";
 import styles from "./Account.module.css";
 
@@ -25,7 +26,8 @@ export function DeleteAccountDialog({ email }: { email: string }) {
   const [codeError, setCodeError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState("");
   const [confirmError, setConfirmError] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
+  // Said right above the button that was pressed: the dialog is longer than a phone's screen.
+  const [failure, setFailure] = useState<{ of: "send" | "delete"; error: unknown } | null>(null);
   const [busy, setBusy] = useState<"send" | "delete" | null>(null);
   const [wait, startWait] = useWait("deletion");
   // An earlier try got no clear answer, so "signed out" now means that it did work.
@@ -43,12 +45,14 @@ export function DeleteAccountDialog({ email }: { email: string }) {
     });
     return () => {
       active = false;
+      // Gone to another page of the shop: the dialog does not open by itself on a later visit.
+      if (window.location.pathname !== "/account") forgetCode("deletion");
     };
   }, []);
 
   async function send() {
     setBusy("send");
-    setError(null);
+    setFailure(null);
     setCodeError(null);
     try {
       const sent = await api<SentCode>("/account/deletion-code", { method: "POST" });
@@ -60,7 +64,7 @@ export function DeleteAccountDialog({ email }: { email: string }) {
       focusSoon("delete-code");
     } catch (e) {
       if (e instanceof ApiError && e.retryAfterSeconds) startWait(e.retryAfterSeconds);
-      setError(e);
+      setFailure({ of: "send", error: e });
     } finally {
       setBusy(null);
     }
@@ -80,7 +84,7 @@ export function DeleteAccountDialog({ email }: { email: string }) {
     setConfirmError(typed === CONFIRM ? null : CONFIRM_REQUIRED);
     if (codeMissing || typed !== CONFIRM) return focusSoon(codeMissing ? "delete-code" : "delete-confirm");
     setBusy("delete");
-    setError(null);
+    setFailure(null);
     try {
       await api("/account/deletion", { method: "POST", body: { codeId, code, confirm: typed } });
       await gone();
@@ -94,12 +98,24 @@ export function DeleteAccountDialog({ email }: { email: string }) {
       } else if (e instanceof ApiError && e.fieldErrors.some((f) => f.field === "confirm")) {
         setConfirmError(CONFIRM_REQUIRED);
         focusSoon("delete-confirm");
-      } else setError(e);
+      } else setFailure({ of: "delete", error: e });
       setBusy(null);
     }
   }
 
-  const refused = error instanceof ApiError && error.code === "ACTION_NOT_ALLOWED";
+  const failed = (of: "send" | "delete") => {
+    if (failure?.of !== of) return null;
+    const { error } = failure;
+    return (
+      <Outcome>
+        <AccountError error={error} next="/account">
+          {error instanceof ApiError && error.code === "ACTION_NOT_ALLOWED" ? (
+            <ContactShop about={`Hello BeautyBOX, I want to delete my account. The answer was: ${error.message}`} />
+          ) : null}
+        </AccountError>
+      </Outcome>
+    );
+  };
   return (
     <Dialog.Root
       open={open}
@@ -107,7 +123,7 @@ export function DeleteAccountDialog({ email }: { email: string }) {
         if (busy) return;
         setOpen(next);
         if (!next) {
-          setError(null);
+          setFailure(null);
           setCode("");
           setCodeError(null);
           setConfirm("");
@@ -137,7 +153,9 @@ export function DeleteAccountDialog({ email }: { email: string }) {
           </div>
           {codeId ? (
             <form className={styles.form} onSubmit={remove} noValidate>
-              <p role="status">{codeSent(email, again)}</p>
+              <p id="delete-code-sent" role="status">
+                {codeSent(email, again)}
+              </p>
               <CodeField
                 id="delete-code"
                 value={code}
@@ -161,19 +179,21 @@ export function DeleteAccountDialog({ email }: { email: string }) {
                 }}
                 error={confirmError}
               />
+              {failed("delete")}
               <Button type="submit" full busy={busy === "delete"} disabled={busy !== null} busyLabel="Deleting your account">
                 Delete my account for good
               </Button>
+              {failed("send")}
               <ResendButton wait={wait} busy={busy === "send"} onClick={() => void send()} />
             </form>
           ) : (
-            <Button full busy={busy === "send"} disabled={wait > 0} busyLabel="Sending the code" onClick={() => void send()}>
-              {waitOr(wait, "E-mail me a code to confirm")}
-            </Button>
+            <>
+              {failed("send")}
+              <Button full busy={busy === "send"} disabled={wait > 0} busyLabel="Sending the code" onClick={() => void send()}>
+                {waitOr(wait, "E-mail me a code to confirm")}
+              </Button>
+            </>
           )}
-          <AccountError error={error} next="/account">
-            {refused ? <ContactShop about={`Hello BeautyBOX, I want to delete my account. The answer was: ${error.message}`} /> : null}
-          </AccountError>
           <Dialog.Close asChild>
             <Button variant="secondary" disabled={busy !== null}>
               Keep my account

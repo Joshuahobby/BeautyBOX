@@ -1,12 +1,15 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { stopOrderAlerts } from "@/components/pwa/OrderAlerts";
+import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { api, isDefiniteRejection } from "@/lib/api-client";
 import { signInHref } from "@/lib/shopper-account";
-import { clearPrivate, clearPrivateAndLeave } from "@/lib/shopper-device";
+import { clearPrivate, clearPrivateAndLeave, markFits, markSignedIn, signedInHere } from "@/lib/shopper-device";
+import type { Cart } from "@/lib/types";
 import { fingerprint, stopRecovery } from "@/pwa/payment";
+import { Outcome } from "./Outcome";
 import { sessionOver } from "./session-over";
 import styles from "./Account.module.css";
 
@@ -15,6 +18,11 @@ import styles from "./Account.module.css";
 // cookie proves nothing; the server decides from bb_account, which no script can read. Nothing about the
 // account is kept in browser storage. However a shopper leaves (sign-out here or in another tab, deletion,
 // a sign-in that ended, another customer signing in), the page removes what it holds and loads again.
+
+/** While it stands on <html>, only the gate below is visible (src/app/globals.css). */
+const GATE = "data-account-check";
+type Gate = "checking" | "slow" | "failed";
+type Answer = "answered" | "failed" | "loading again";
 
 export type SignedInCustomer = { email: string; displayName: string | null };
 /** "unknown": the session could not be read, for example without a connection. */
@@ -34,7 +42,7 @@ export const useAccount = () => useContext(AccountContext);
 
 export const hinted = () => document.cookie.split("; ").includes("bb_account_hint=1");
 
-/** What the next page says once, after the reload that ends every sign-out. */
+/** What the next page says once, after the reload that ends every sign-in. */
 const NOTE = "bb_account_note";
 const CART_STAYS = "Your cart stays on this device.";
 const ORDERS_CLOSED = `${CART_STAYS} Orders in your account no longer open here until you sign in again.`;
@@ -47,15 +55,34 @@ const NOTES = {
     body: "To sign out on all devices, sign in again first, then choose it on your account page.",
   },
   deleted: { title: "Your account is deleted.", body: `You can still shop as a guest. ${CART_STAYS}` },
+  ended: {
+    title: "You are signed out.",
+    body: "Your sign-in on this device ended, so we cleared your delivery details. Your cart is still here.",
+  },
 } as const;
+const TONES: Partial<Record<AccountNote, "info" | "warning">> = { again: "warning", ended: "info" };
 type AccountNote = keyof typeof NOTES;
+/** Added to a sign-out's note when a checkout was open. */
+const CHECKOUT = "+checkout";
+const CHECKOUT_CLEARED = "Delivery details at checkout were cleared.";
 
-/** Tells the other tabs of this browser that the shopper has left, so that they do not wait to be looked at. */
+function keepNote(note: string) {
+  try {
+    window.sessionStorage.setItem(NOTE, note);
+  } catch {
+    // Without storage only the note is missing.
+  }
+}
+
+/**
+ * Tells the other tabs of this browser that the shopper has left, so that they do not wait to be looked at.
+ * "replaced": by another customer, so those tabs have no sign-in that ended to tell of.
+ */
 const CHANNEL = "bb-account";
-function tellOtherTabs() {
+function tellOtherTabs(how: "left" | "replaced") {
   try {
     const channel = new BroadcastChannel(CHANNEL);
-    channel.postMessage("left");
+    channel.postMessage(how);
     channel.close();
   } catch {
     // An older browser: the other tabs find out when they are shown again.
@@ -70,18 +97,22 @@ let leaving = false;
  * a full page load. The payment recovery marker goes too: its order no longer opens here, and the next
  * person could not pay while it is there. The server still refuses a second payment for one order.
  */
-export function forgetShopper(note?: AccountNote) {
+export function forgetShopper(note?: AccountNote, checkoutOpen = false) {
   leaving = true;
   stopRecovery(fingerprint());
   clearPrivateAndLeave();
-  tellOtherTabs();
-  if (!note) return;
-  try {
-    window.sessionStorage.setItem(NOTE, note);
-  } catch {
-    // Without storage only the note is missing.
-  }
+  tellOtherTabs(note ? "left" : "replaced");
+  if (note) keepNote(checkoutOpen ? note + CHECKOUT : note);
 }
+
+/** Did this browser have a checkout open? Only for the words after a sign-out, so it never holds one up. */
+const checkoutOpen = () =>
+  api<Cart>("/cart", { signal: AbortSignal.timeout(CHECK_MS) }).then(
+    (cart) => cart.checkoutId !== null && !cart.paymentPending,
+    () => window.location.pathname === "/checkout",
+  );
+/** How long a sign-out waits for what it asks first. */
+const CHECK_MS = 4_000;
 
 /** Why a sign-out did not work, and what that means for this device. */
 export class SignOutFailed extends Error {
@@ -96,44 +127,58 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
     status: enabled ? "checking" : "off",
     customer: null,
   });
-  const seen = useRef<{ email: string | null; at: number }>({ email: null, at: 0 });
-  const asking = useRef<Promise<boolean> | null>(null);
+  /** `doubt`: the page was made for somebody, and has not learned who that is. */
+  const seen = useRef<{ email: string | null; at: number; doubt: boolean }>({ email: null, at: 0, doubt: false });
+  const asking = useRef<Promise<Answer> | null>(null);
 
   /** The person this page was made for is no longer the one signed in here. */
-  const leave = useCallback(() => {
+  const leave = useCallback((note?: "ended"): Answer => {
     leaving = true;
     clearPrivateAndLeave();
-    window.location.reload();
-    return true;
+    if (note) keepNote(note);
+    // The account page only sends a guest on to sign in, and the note would be lost on the way.
+    if (note && window.location.pathname === "/account") window.location.replace(signInHref("/account"));
+    else window.location.reload();
+    return "loading again";
   }, []);
 
-  /** Resolves to true when the page is loading again. */
-  const ask = useCallback((): Promise<boolean> => {
-    async function run() {
+  const ask = useCallback((): Promise<Answer> => {
+    async function run(): Promise<Answer> {
       await Promise.resolve();
       if (!hinted()) {
         // Signed out in another tab: this page may still show private details.
-        if (seen.current.email) return leave();
+        if (seen.current.email || seen.current.doubt) return leave("ended");
+        // The cookies ran out while the tab stayed: what it keeps is not a guest's.
+        if (!markFits(false) && clearPrivate()) return leave("ended");
         setState({ status: "guest", customer: null });
-        return false;
+        return "answered";
       }
+      if (!seen.current.email) seen.current.doubt = true;
       try {
         const { customer } = await api<{ customer: SignedInCustomer | null }>("/account/session", { signal: AbortSignal.timeout(10_000) });
         if (seen.current.email && seen.current.email !== customer?.email) {
           // Somebody else signed in: the server closed the orders of the first one here.
           if (customer) stopRecovery(fingerprint());
-          return leave();
+          else document.cookie = "bb_account_hint=; Max-Age=0; Path=/; SameSite=Lax";
+          return leave(customer ? undefined : "ended");
         }
-        // Nobody is signed in: the cookie that made the page ask has done its work.
-        if (!customer) document.cookie = "bb_account_hint=; Max-Age=0; Path=/; SameSite=Lax";
-        // The sign-in ended while the shop was closed: a page opened again may hold what they typed.
-        if (!customer && clearPrivate()) return leave();
-        seen.current = { email: customer?.email ?? null, at: Date.now() };
+        if (!customer) {
+          // Nobody is signed in: the cookie that made the page ask has done its work.
+          document.cookie = "bb_account_hint=; Max-Age=0; Path=/; SameSite=Lax";
+          // The sign-in ended while the shop was closed: a page opened again may hold what they typed.
+          if (clearPrivate()) return leave("ended");
+        } else {
+          // Another customer signed in while this tab slept: what it keeps is the first one's.
+          if (!markFits(true) && clearPrivate()) return leave();
+          markSignedIn();
+        }
+        seen.current = { email: customer?.email ?? null, at: Date.now(), doubt: false };
         setState({ status: customer ? "signed-in" : "guest", customer });
+        return "answered";
       } catch {
         setState((now) => (now.status === "signed-in" ? now : { status: "unknown", customer: null }));
+        return "failed";
       }
-      return false;
     }
     asking.current ??= run().finally(() => {
       asking.current = null;
@@ -144,24 +189,65 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
   /** Worth asking: the cookie and the page disagree, or the answer is not new any more. */
   const askAgain = useCallback(async () => {
     if (!enabled) return;
-    const { email, at } = seen.current;
-    if (hinted() ? !email || Date.now() - at > 60_000 : email) await ask();
+    const { email, at, doubt } = seen.current;
+    if (hinted() ? !email || Date.now() - at > 60_000 : email || doubt || signedInHere()) await ask();
   }, [enabled, ask]);
+
+  // The Back button brought back a page made for a signed-in shopper: show it only if that is still so.
+  const [gate, setGate] = useState<Gate | null>(null);
+  const checking = useRef(false);
+  const focused = useRef<HTMLElement | null>(null);
+  const check = useCallback(async () => {
+    if (checking.current) return;
+    checking.current = true;
+    const { doubt } = seen.current;
+    setGate("checking");
+    // An answer from before the page went away says nothing about now.
+    if (asking.current) await asking.current;
+    const answer = await ask();
+    if (answer === "loading again") return;
+    checking.current = false;
+    if (answer === "failed") return setGate("failed");
+    if (doubt) {
+      // Somebody is signed in, but perhaps not the one this page was made for.
+      leaving = true;
+      return window.location.reload();
+    }
+    setGate(null);
+  }, [ask]);
+  const hidden = gate !== null;
+  useLayoutEffect(() => {
+    if (!hidden) return;
+    return () => document.documentElement.removeAttribute(GATE);
+  }, [hidden]);
+  useEffect(() => {
+    if (!hidden) return;
+    return () => {
+      // The page kept its place, and the focus goes back to where it was.
+      if (focused.current?.isConnected) focused.current.focus({ preventScroll: true });
+      focused.current = null;
+    };
+  }, [hidden]);
+  useEffect(() => {
+    if (gate !== "checking") return;
+    const timer = window.setTimeout(() => setGate((now) => (now === "checking" ? "slow" : now)), 3_000);
+    return () => window.clearTimeout(timer);
+  }, [gate]);
 
   useEffect(() => {
     if (!enabled) return;
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       leaving = false;
-      if (!seen.current.email) return void askAgain();
-      // The Back button brought back a page made for a signed-in shopper: show it only if that is still so.
-      document.body.hidden = true;
-      void ask().then((loadingAgain) => {
-        if (!loadingAgain) document.body.hidden = false;
-      });
+      if (!seen.current.email && !seen.current.doubt) return void askAgain();
+      const page = document.documentElement;
+      if (!page.hasAttribute(GATE)) focused.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Before the first paint, so that nothing private flashes up.
+      page.setAttribute(GATE, "");
+      void check();
     };
     const again = () => {
-      if (document.visibilityState === "visible") void askAgain();
+      if (document.visibilityState === "visible") void (document.documentElement.hasAttribute(GATE) ? check() : askAgain());
     };
     void ask();
     window.addEventListener("pageshow", restored);
@@ -172,7 +258,7 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
       window.removeEventListener("online", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [enabled, ask, askAgain]);
+  }, [enabled, ask, askAgain, check]);
 
   // Only while there is something to hide: an open channel keeps a page out of the Back button's memory.
   const listening = state.status === "signed-in" || state.status === "unknown";
@@ -184,8 +270,8 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
     } catch {
       return; // An older browser: see tellOtherTabs.
     }
-    channel.onmessage = () => {
-      if (!leaving) leave();
+    channel.onmessage = ({ data }) => {
+      if (!leaving) leave(data === "replaced" ? undefined : "ended");
     };
     return () => channel.close();
   }, [listening, leave]);
@@ -197,44 +283,80 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
         if (window.location.pathname === "/account") window.location.replace("/login");
         else window.location.reload();
       };
+      const open = checkoutOpen();
       const ended = async () => {
         await stopOrderAlerts();
-        forgetShopper(scope ? "again" : "already");
+        forgetShopper(scope ? "again" : "already", await open);
         if (scope) window.location.assign(signInHref("/account"));
         else onward();
       };
       const known = seen.current.email;
       const stillIn = known ? "You are still signed in on this device." : null;
-      let sent = false;
       try {
-        // Ask first, so that the next page says only what is true.
-        const { customer } = await api<{ customer: SignedInCustomer | null }>("/account/session");
-        if (!customer) return await ended();
-        if (known && customer.email !== known) {
+        // Ask first, so that the next page says only what is true. Without an answer the sign-out goes on.
+        const customer = await api<{ customer: SignedInCustomer | null }>("/account/session", { signal: AbortSignal.timeout(CHECK_MS) }).then(
+          (answer) => answer.customer,
+          () => undefined,
+        );
+        if (customer === null) return await ended();
+        if (known && customer && customer.email !== known) {
           // Somebody else has signed in since: that sign-in is not this page's to end.
           leave();
           return;
         }
         await stopOrderAlerts();
-        sent = true;
-        await api(scope ? "/account/session?everywhere=true" : "/account/session", { method: "DELETE" });
+        // The server clears the open checkout with the sign-in, so this is asked before.
+        await open;
+        await api(scope ? "/account/session?everywhere=true" : "/account/session", { method: "DELETE", signal: AbortSignal.timeout(15_000) });
       } catch (error) {
         if (sessionOver(error)) return await ended();
-        throw new SignOutFailed(error, sent && !isDefiniteRejection(error) ? "You may still be signed in on this device. Try again." : stillIn);
+        throw new SignOutFailed(error, isDefiniteRejection(error) ? stillIn : "You may still be signed in on this device. Try again.");
       }
-      forgetShopper(scope ?? "signed-out");
+      forgetShopper(scope ?? "signed-out", await open);
       onward();
     },
     [leave],
   );
 
   const value = useMemo(() => ({ ...state, askAgain, signOut }), [state, askAgain, signOut]);
-  return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>;
+  return (
+    <AccountContext.Provider value={value}>
+      {children}
+      {gate ? <CheckingGate gate={gate} onRetry={() => void check()} /> : null}
+    </AccountContext.Provider>
+  );
 }
 
-/** Says once, on the page after a sign-out or a deletion, what happened. */
+/** All that shows of a restored page until its sign-in is confirmed. */
+function CheckingGate({ gate, onRetry }: { gate: Gate; onRetry: () => void }) {
+  return (
+    <div className={styles.gate}>
+      {gate === "failed" ? (
+        <Outcome>
+          <Notice
+            tone="warning"
+            title="We could not check whether you are signed in."
+            role="alert"
+            actions={
+              <Button variant="secondary" onClick={onRetry}>
+                Try again
+              </Button>
+            }
+          />
+        </Outcome>
+      ) : (
+        <div role="status" className="stack-3">
+          <p>Checking that you are still signed in</p>
+          {gate === "slow" ? <p>This takes longer than usual. Check your connection.</p> : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Says once, on the page after a sign-out, a deletion or a sign-in that ended, what happened. */
 export function SignedOutNote() {
-  const [note, setNote] = useState<AccountNote | null>(null);
+  const [note, setNote] = useState<{ kind: AccountNote; checkout: boolean } | null>(null);
   useEffect(() => {
     let active = true;
     void Promise.resolve().then(() => {
@@ -242,7 +364,8 @@ export function SignedOutNote() {
       try {
         const saved = window.sessionStorage.getItem(NOTE);
         window.sessionStorage.removeItem(NOTE);
-        if (saved && Object.hasOwn(NOTES, saved)) setNote(saved as AccountNote);
+        const kind = saved?.replace(CHECKOUT, "");
+        if (kind && Object.hasOwn(NOTES, kind)) setNote({ kind: kind as AccountNote, checkout: kind !== saved });
       } catch {
         // No storage, no note.
       }
@@ -254,8 +377,8 @@ export function SignedOutNote() {
   if (!note) return null;
   return (
     <div className={`container ${styles.note}`}>
-      <Notice tone={note === "again" ? "warning" : "success"} title={NOTES[note].title} role="status">
-        <p>{NOTES[note].body}</p>
+      <Notice tone={TONES[note.kind] ?? "success"} title={NOTES[note.kind].title} role="status">
+        <p>{note.checkout ? `${NOTES[note.kind].body} ${CHECKOUT_CLEARED}` : NOTES[note.kind].body}</p>
       </Notice>
     </div>
   );

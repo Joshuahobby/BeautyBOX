@@ -171,7 +171,7 @@ export default async function OrderPage({
           order.state as keyof typeof messages.order.states
         ];
   const steps = progress(order);
-  const badge = orderStatusPill(order.state as Parameters<typeof orderStatusPill>[0]);
+  const badge = orderStatusPill(order as Parameters<typeof orderStatusPill>[0]);
   // M3b-2 (DR-190): an order from one place has one trip and one part, and shows neither list.
   const trips = order.fulfillments.length > 1 ? order.fulfillments : [];
   const shopParts = order.vendorSlices.length > 1 ? order.vendorSlices : [];

@@ -25368,6 +25368,7 @@
           "reference",
           "createdAt",
           "state",
+          "paymentState",
           "totalRwf",
           "itemTitles",
           "moreItems"
@@ -25395,6 +25396,18 @@
               "DELIVERED",
               "CANCELLED"
             ]
+          },
+          "paymentState": {
+            "type": "string",
+            "enum": [
+              "UNPAID",
+              "PENDING",
+              "PAID",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED",
+              "EXCEPTION"
+            ],
+            "description": "An order in state PAID is confirmed only while its payment is PAID."
           },
           "totalRwf": {
             "type": "integer",

@@ -312,12 +312,15 @@ export type StatusIcon = "clock" | "package" | "truck" | "check" | "alert" | "x"
 export type StatusPill = { tone: StatusTone; icon: StatusIcon; label: string };
 
 /** Where the whole order stands, in the same words on /orders and on the order's own page. */
-export function orderStatusPill(state: OrderSummary["state"]): StatusPill {
+export function orderStatusPill({ state, paymentState }: { state: OrderSummary["state"]; paymentState: string }): StatusPill {
   switch (state) {
     case "AWAITING_PAYMENT":
       return { tone: "pending", icon: "clock", label: "Waiting for payment" };
     case "PAID":
-      return { tone: "delivered", icon: "check", label: "Order confirmed" };
+      // Refunded since, or an exception that staff looks at: not confirmed, and not waiting for money either.
+      return paymentState === "PAID"
+        ? { tone: "delivered", icon: "check", label: "Order confirmed" }
+        : { tone: "pending", icon: "clock", label: "Pending" };
     case "PREPARING":
       return { tone: "packed", icon: "package", label: "Packed" };
     case "ON_HOLD":

@@ -27,6 +27,14 @@ describe("the privacy text", () => {
       "exact place on the map", "landmark", "30 days", "a record of important account actions",
     ])
       expect(on, said).toContain(said);
+    for (const said of [
+      "we keep that address until about a day after the code has expired, even if you never create an account",
+      "bb_account_hint tells the page, for the same 30 days,",
+      "The record of account actions has no fixed end date.",
+      "You can delete your account from your account page when your saved orders and any refunds are finished.",
+    ])
+      expect(on, said).toContain(said);
+    expect(on).not.toContain("at any time from your account page");
     expect(on).not.toContain("13 December 2026");
     const before = policyFor("privacy")!.sections;
     const after = policyFor("privacy", { accounts: true })!.sections;

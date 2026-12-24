@@ -43,7 +43,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(heading(page, "Enter your code")).toBeVisible();
       await expect(text(page, `Check the inbox of ${email} for a 6-digit code. It works for 10 minutes.`)).toBeVisible();
       await expect(text(page, "Can't find it? Check Spam or Promotions.")).toBeVisible();
-      await expect(button(page, /^Send another code in \d+ seconds?$/)).toBeDisabled();
+      await expect(button(page, /^New code in \d+ seconds?$/)).toBeDisabled();
       await expect(field(page, "6-digit code")).toHaveAttribute("inputmode", "numeric");
       await expect(field(page, "6-digit code")).toHaveAttribute("autocomplete", "one-time-code");
       await expectSound(page, "code step");

@@ -563,8 +563,8 @@ describe("what a saved order allows", () => {
 
     const summary = pages.flatMap((page) => page.items).find((row) => row.id === order.id);
     expect(summary).toEqual({
-      id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: "PAID", totalRwf: Number(order.totalRwf),
-      itemTitles: ["Test Cleanser", "Test Lip"], moreItems: 0,
+      id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: "PAID", paymentState: "PAID",
+      totalRwf: Number(order.totalRwf), itemTitles: ["Test Cleanser", "Test Lip"], moreItems: 0,
     });
     expect(JSON.stringify(pages)).not.toMatch(/@|\+250|Test Recipient|Blue gate/);
 

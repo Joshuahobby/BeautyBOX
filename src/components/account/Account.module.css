@@ -232,6 +232,26 @@
   gap: 4px;
 }
 
+/* Over a restored page that is hidden while its sign-in is checked, also over an open dialog of it. */
+.gate {
+  visibility: visible;
+  pointer-events: auto;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: var(--space-5);
+  background: var(--color-canvas);
+  color: var(--color-text);
+  text-align: center;
+}
+
+.gate .outcome {
+  text-align: start;
+}
+
 .dialogOverlay {
   position: fixed;
   inset: 0;
@@ -257,6 +277,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+}
+
+/* A refusal comes into view together with the top of the button it belongs to. */
+.dialog .outcome {
+  scroll-margin-block: var(--space-6);
 }
 
 @media (pointer: coarse) {

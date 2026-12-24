@@ -8,12 +8,12 @@ import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection } from "@/lib/api-client";
 import { toCanonicalRwandaPhone } from "@/lib/phone-input";
-import { signInHref } from "@/lib/shopper-account";
-import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
+import { orderNumber, signInHref } from "@/lib/shopper-account";
+import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, markTried, savedCode } from "@/lib/shopper-codes";
 import type { OrderSummary } from "@/modules/customers/orders";
 import { useAccount } from "./AccountProvider";
 import { AccountError, ContactShop } from "./AccountError";
-import { CODE_REQUIRED, CodeField, codeSent, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
+import { CODE_REQUIRED, CodeField, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
 import { Outcome } from "./Outcome";
 import styles from "./Account.module.css";
 
@@ -36,7 +36,8 @@ export function SaveOrderButton({
 }: {
   order: { id: string; reference: string };
   next: string;
-  onSaved: () => void;
+  /** The button stays busy until this has finished. */
+  onSaved: () => void | Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -45,7 +46,7 @@ export function SaveOrderButton({
     setError(null);
     try {
       await api(`/orders/${order.id}/claim`, { method: "POST" });
-      onSaved();
+      await onSaved();
     } catch (e) {
       setError(e);
     } finally {
@@ -94,6 +95,11 @@ export function OrderPageClaim({ order, savedTo }: { order: { id: string; refere
   );
 }
 
+const AFTER_RELOAD =
+  "If your details matched an order with an e-mail address, we sent a 6-digit code to that address. It works for 10 minutes.";
+const SENT_AGAIN = "If these details match an order with an e-mail address, we sent a new 6-digit code to that address.";
+const MAY_BE_SAVED = "This order may already be saved. Check your orders before you ask for another code.";
+
 /**
  * Adds an order placed on another device, with a code sent to the address on that order. `known` are the
  * orders the page already lists as saved.
@@ -105,14 +111,14 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
   const [codeId, setCodeId] = useState<string | null>(null);
   // After a reload the page no longer knows the order: a new code needs it again, and the old one still works.
   const [askingAgain, setAskingAgain] = useState(false);
-  const [message, setMessage] = useState(codeSent(null, false));
+  const [message, setMessage] = useState(AFTER_RELOAD);
   const [code, setCode] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState<"send" | "verify" | null>(null);
   const [wait, startWait] = useWait("claim");
   const lock = useRef(false);
-  // An earlier try with this code got no answer, or the page was loaded again since: it may have worked.
+  // An earlier try with this code got no answer, also before a reload: it may have worked.
   const unsure = useRef(false);
   const clear = (field: keyof typeof errors) => setErrors((before) => ({ ...before, [field]: undefined }));
 
@@ -126,7 +132,7 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
         setExpired(true);
         return;
       }
-      unsure.current = true;
+      unsure.current = saved.tried;
       setCodeId(saved.codeId);
     });
     return () => {
@@ -154,7 +160,7 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
       unsure.current = false;
       setCodeId(sent.codeId);
       setAskingAgain(false);
-      setMessage(sent.message);
+      setMessage(codeId ? SENT_AGAIN : sent.message);
       setCode("");
       startWait(sent.resendAfterSeconds);
       focusSoon("claim-code");
@@ -180,14 +186,18 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
     onSaved();
   }
 
-  /** The account shows this order now, or a saved order this page did not know: the lost try had worked. */
-  async function savedAfterAll(): Promise<boolean> {
-    const typed = reference.trim().toUpperCase();
+  /**
+   * Did the lost try work? Yes when the account shows this order now, or a saved order this page did not
+   * know. "maybe" when the page cannot tell: after a reload it knows no number, and lists the order already.
+   */
+  async function savedAfterAll(): Promise<"yes" | "no" | "maybe"> {
+    const typed = orderNumber(reference);
     try {
       const { items } = await api<{ items: OrderSummary[] }>("/account/orders");
-      return typed ? items.some((order) => order.reference === typed) : items.some((order) => !known.includes(order.id));
+      if (typed) return items.some((order) => order.reference === typed) ? "yes" : "no";
+      return items.some((order) => !known.includes(order.id)) ? "yes" : "maybe";
     } catch {
-      return false;
+      return "maybe";
     }
   }
 
@@ -202,19 +212,20 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
     setBusy("verify");
     setError(null);
     setErrors({});
+    markTried("claim", true);
     try {
       await api<{ orderId: string }>(`/account/claim-codes/${codeId}/verify`, { method: "POST", body: { code } });
       saved();
     } catch (e) {
+      if (!isDefiniteRejection(e)) unsure.current = true;
+      markTried("claim", unsure.current);
       const wrong = codeProblem("claim", e);
-      if (wrong && unsure.current && (await savedAfterAll())) return saved();
+      const lost = wrong && unsure.current ? await savedAfterAll() : "no";
+      if (lost === "yes") return saved();
       if (wrong) {
-        setErrors({ code: wrong });
+        setErrors({ code: lost === "maybe" ? MAY_BE_SAVED : wrong });
         focusSoon("claim-code");
-      } else {
-        if (!isDefiniteRejection(e)) unsure.current = true;
-        setError(e);
-      }
+      } else setError(e);
     } finally {
       lock.current = false;
       setBusy(null);
@@ -225,7 +236,9 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
   if (codeId && !askingAgain)
     return (
       <form className={styles.form} onSubmit={verify} noValidate>
-        <p role="status">{message}</p>
+        <p id="claim-code-sent" role="status">
+          {message}
+        </p>
         <CodeField id="claim-code" value={code} onChange={(value) => {
             setCode(value);
             clear("code");

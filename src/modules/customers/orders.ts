@@ -1,5 +1,5 @@
 import "server-only";
-import type { OrderState, Prisma } from "@/generated/prisma/client";
+import type { OrderPaymentState, OrderState, Prisma } from "@/generated/prisma/client";
 import type { OrderViewer } from "@/modules/orders/access";
 import { now } from "@/modules/shared/clock";
 import { notFound } from "@/modules/shared/errors";
@@ -20,18 +20,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * where, is only on the order's own page.
  */
 export type OrderSummary = {
-  id: string; reference: string; createdAt: string; state: OrderState; totalRwf: number; itemTitles: string[]; moreItems: number;
+  id: string; reference: string; createdAt: string; state: OrderState; paymentState: OrderPaymentState; totalRwf: number;
+  itemTitles: string[]; moreItems: number;
 };
 
 const summarySelect = {
-  id: true, reference: true, createdAt: true, state: true, totalRwf: true, snapshotRevision: true,
+  id: true, reference: true, createdAt: true, state: true, paymentState: true, totalRwf: true, snapshotRevision: true,
   lines: { select: { title: true, snapshotRevision: true }, orderBy: [{ title: "asc" }, { id: "asc" }] },
 } satisfies Prisma.OrderSelect;
 
 function summary(order: Prisma.OrderGetPayload<{ select: typeof summarySelect }>): OrderSummary {
   const titles = [...new Set(order.lines.filter((line) => line.snapshotRevision === order.snapshotRevision).map((line) => line.title))];
   return {
-    id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: order.state,
+    id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: order.state, paymentState: order.paymentState,
     totalRwf: toRwf(order.totalRwf), itemTitles: titles.slice(0, TITLES), moreItems: Math.max(0, titles.length - TITLES),
   };
 }

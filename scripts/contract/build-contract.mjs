@@ -4344,12 +4344,13 @@ Object.assign(schemas, {
   ShopperGoogleIntentInput: m3bObject(["turnstileToken"], { turnstileToken: accountTurnstile }),
   ShopperGoogleIntent: m3bObject(["status", "attempt"], { status: { type: "string", const: "READY" }, attempt: { type: "string", description: "Goes into the return address of the Google request; it must match the signed intent cookie." } }),
   ShopperOrderSummary: m3bObject(
-    ["id", "reference", "createdAt", "state", "totalRwf", "itemTitles", "moreItems"],
+    ["id", "reference", "createdAt", "state", "paymentState", "totalRwf", "itemTitles", "moreItems"],
     {
       id: m3bUuid,
       reference: { type: "string" },
       createdAt: m3bTime,
       state: { type: "string", enum: ["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD", "DISPATCHED", "DELIVERED", "CANCELLED"] },
+      paymentState: { type: "string", enum: ["UNPAID", "PENDING", "PAID", "PARTIALLY_REFUNDED", "REFUNDED", "EXCEPTION"], description: "An order in state PAID is confirmed only while its payment is PAID." },
       totalRwf: m3bRwf,
       itemTitles: { type: "array", maxItems: 3, items: { type: "string" }, description: "The first product names; a product is named once." },
       moreItems: { ...m3bInt(0), description: "How many products are not named in itemTitles." },

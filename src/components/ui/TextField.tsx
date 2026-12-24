@@ -18,6 +18,7 @@ export function TextField({
   optional,
   optionalText = "optional",
   id,
+  "aria-describedby": describedBy,
   ...input
 }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
   const generated = useId();
@@ -33,7 +34,7 @@ export function TextField({
         id={inputId}
         className={styles.input}
         aria-invalid={error ? true : undefined}
-        aria-describedby={[errorId, helpId].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[errorId, describedBy, helpId].filter(Boolean).join(" ") || undefined}
         required={!optional}
         {...input}
       />

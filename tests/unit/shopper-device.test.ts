@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api-client";
 import { DELIVERY_LOCATION_KEY } from "@/lib/delivery-location";
 import { createIntentKey } from "@/lib/intent-key";
-import { clearPrivate, clearPrivateAndLeave } from "@/lib/shopper-device";
-import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, keepWait, savedCode, waitLeft } from "@/lib/shopper-codes";
+import { clearPrivate, clearPrivateAndLeave, markFits, markSignedIn, newSignIn, signedInHere } from "@/lib/shopper-device";
+import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, keepWait, markTried, savedCode, waitLeft } from "@/lib/shopper-codes";
 
 // Phase 2 M4a: what a shopper leaves on a device, and what survives a reload. The browser is a small stand-in.
 
@@ -60,13 +60,51 @@ describe("leaving an account", () => {
   });
 });
 
+describe("the mark of a sign-in", () => {
+  it("fits only the sign-in it was made for, and names nobody", () => {
+    expect(markFits(true)).toBe(true);
+    expect(markFits(false)).toBe(true);
+    newSignIn();
+    markSignedIn();
+    expect(signedInHere()).toBe(true);
+    expect(markFits(true)).toBe(true);
+    // Nobody is signed in any more.
+    expect(markFits(false)).toBe(false);
+    // Somebody signed in again since.
+    newSignIn();
+    expect(markFits(true)).toBe(false);
+    expect(JSON.stringify([{ ...page.sessionStorage }, { ...page.localStorage }])).not.toMatch(/@/);
+  });
+
+  it("goes with the private entries, and is not one of them", () => {
+    markSignedIn();
+    expect(clearPrivate()).toBe(false);
+    expect(signedInHere()).toBe(false);
+    expect(kept()).toEqual([]);
+  });
+});
+
 describe("a code that was sent", () => {
+  it("remembers a try whose answer never came, and forgets it with an answer or a new code", () => {
+    keepCode("claim", "code-1");
+    markTried("claim", true);
+    expect(savedCode("claim")).toEqual({ codeId: "code-1", expired: false, tried: true });
+    markTried("claim", false);
+    expect(savedCode("claim")!.tried).toBe(false);
+    markTried("claim", true);
+    keepCode("claim", "code-2");
+    expect(savedCode("claim")).toEqual({ codeId: "code-2", expired: false, tried: false });
+    forgetCode("claim");
+    markTried("claim", true);
+    expect(savedCode("claim")).toBeNull();
+  });
+
   it("is kept by its id and end time only, for 10 minutes", () => {
     keepCode("claim", "code-1");
-    expect(savedCode("claim")).toEqual({ codeId: "code-1", expired: false });
+    expect(savedCode("claim")).toEqual({ codeId: "code-1", expired: false, tried: false });
     expect(Object.keys(JSON.parse(page.sessionStorage.getItem("bb_code_claim")!)).sort()).toEqual(["codeId", "expiresAt"]);
     vi.advanceTimersByTime(10 * 60_000);
-    expect(savedCode("claim")).toEqual({ codeId: "code-1", expired: true });
+    expect(savedCode("claim")).toEqual({ codeId: "code-1", expired: true, tried: false });
     forgetCode("claim");
     expect(savedCode("claim")).toBeNull();
     page.sessionStorage.setItem("bb_code_claim", "{broken");

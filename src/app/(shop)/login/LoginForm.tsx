@@ -5,14 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { forgetShopper, hinted } from "@/components/account/AccountProvider";
 import { CODE_REQUIRED, CodeField, codeSent, errorText, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "@/components/account/CodeField";
 import styles from "@/components/account/Account.module.css";
+import { stopOrderAlerts } from "@/components/pwa/OrderAlerts";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { GoogleSignInButton } from "@/components/vendor/GoogleSignInButton";
 import { TurnstileWidget } from "@/components/vendor/TurnstileWidget";
-import { api, ApiError } from "@/lib/api-client";
+import { api, ApiError, isDefiniteRejection } from "@/lib/api-client";
 import { signInHref } from "@/lib/shopper-account";
 import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
+import { newSignIn, signedInHere } from "@/lib/shopper-device";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CHECK_FIRST = "The security check is still loading. Wait a moment, then try again.";
@@ -181,15 +183,21 @@ export function LoginForm({
     setBusy(true);
     setError(null);
     setCodeError(null);
-    // Another customer signed in here in the meantime, in another tab: this sign-in replaces theirs.
-    const replaces = hinted();
+    // Somebody signed in here in another tab, or was signed in before: this sign-in replaces theirs.
+    const replaces = hinted() || signedInHere();
     try {
       await api("/account/session", { method: "POST", body: { codeId, code, purpose } });
+      newSignIn();
       forgetCode(use);
-      if (replaces) forgetShopper();
+      if (replaces) {
+        await stopOrderAlerts();
+        forgetShopper();
+      }
       // A full page load, so every part of the shop starts signed in.
       window.location.replace(next);
     } catch (e) {
+      // It may have worked: the next page then finds that what this tab keeps is older.
+      if (!isDefiniteRejection(e)) newSignIn();
       lock.current = false;
       setBusy(false);
       const wrong = codeProblem(use, e);
@@ -241,7 +249,7 @@ export function LoginForm({
     return (
       <div className={styles.card}>
         <h1 className={styles.title}>Enter your code</h1>
-        <p className={styles.desc} role="status">
+        <p id="sign-in-code-sent" className={styles.desc} role="status">
           {codeSent(connect ? null : email.trim() || null, again)}
         </p>
         <form className={styles.form} onSubmit={signIn} noValidate>

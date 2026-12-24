@@ -35,7 +35,10 @@ export const CODE_REQUIRED = "Enter the 6-digit code from the e-mail.";
 /** What the server said, or a plain sentence when it said nothing. */
 export const errorText = (error: unknown) => (error instanceof ApiError ? error.message : messages.errors.generic);
 
-/** One field for the 6-digit code, which a phone can fill in from the e-mail. Pasted spaces are dropped. */
+/**
+ * One field for the 6-digit code, which a phone can fill in from the e-mail. Pasted spaces are dropped. The
+ * sentence that says where the code went has the id `<id>-sent`, so that it is read with the field.
+ */
 export function CodeField({
   id,
   value,
@@ -55,6 +58,7 @@ export function CodeField({
       autoComplete="one-time-code"
       value={value}
       onChange={(event) => onChange(event.target.value.replace(/\D/g, "").slice(0, 6))}
+      aria-describedby={`${id}-sent`}
       help="Can't find it? Check Spam or Promotions."
       error={error}
     />
@@ -98,7 +102,7 @@ export const waitOr = (wait: number, words: string) => <span className="tabular"
 export function ResendButton({ wait, busy, onClick }: { wait: number; busy?: boolean; onClick: () => void }) {
   return (
     <Button variant="secondary" full disabled={wait > 0} busy={busy} busyLabel="Sending the code" onClick={onClick}>
-      <span className="tabular">{wait > 0 ? `Send another code in ${waitText(wait)}` : "Send another code"}</span>
+      <span className="tabular">{wait > 0 ? `New code in ${waitText(wait)}` : "Send another code"}</span>
     </Button>
   );
 }

@@ -27,7 +27,7 @@ function OrderRow({ order, action }: { order: OrderSummary; action?: React.React
           <Link id={`order-${order.id}`} href={`/orders/${order.id}`} className="tabular">
             {order.reference}
           </Link>
-          <ProgressPill status={orderStatusPill(order.state)} />
+          <ProgressPill status={orderStatusPill(order)} />
         </h3>
         <p>{order.itemTitles.join(", ") + (order.moreItems > 0 ? ` and ${order.moreItems} more` : "")}</p>
         <p className="tabular">
@@ -137,7 +137,7 @@ export function OrderHistory({
             <>
               <p className={styles.lead}>
                 {signedIn
-                  ? "These orders were placed on this device and are not saved to an account yet."
+                  ? "These orders were placed on this device. Save them to your account to find them on any device."
                   : "These orders were placed on this device. Sign in to keep them in an account."}
               </p>
               <ul className={styles.list}>
@@ -150,7 +150,7 @@ export function OrderHistory({
                         <SaveOrderButton
                           order={order}
                           next="/orders"
-                          onSaved={() => void readAgain(`Order ${order.reference} is saved to your account.`)}
+                          onSaved={() => readAgain(`Order ${order.reference} is saved to your account.`)}
                         />
                       ) : null
                     }

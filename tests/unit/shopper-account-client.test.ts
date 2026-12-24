@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { afterSignIn, maskEmail, signInHref, waitText } from "@/lib/shopper-account";
+import { afterSignIn, maskEmail, orderNumber, signInHref, waitText } from "@/lib/shopper-account";
+import { normalizeOrderReference } from "@/modules/orders/private-links";
 import { api, ApiError } from "@/lib/api-client";
 
 // Phase 2 M4a (DR-199): the small rules the account screens share.
@@ -25,6 +26,14 @@ describe("where a sign-in may lead", () => {
     expect(signInHref("/cart")).toBe("/login?next=%2Fcart");
     expect(signInHref("/shop")).toBe("/login");
     expect(signInHref()).toBe("/login");
+  });
+});
+
+describe("an order number", () => {
+  it("is read the way the server reads it", () => {
+    for (const typed of ["BB-P9J2-GX4B", "bb-p9j2-gx4b", " BBP9J2GX4B ", "bb p9j2 gx4b", "BB-P9J2 -GX4B"])
+      expect(orderNumber(typed), typed).toBe(normalizeOrderReference(typed));
+    expect(orderNumber("bbp9j2gx4b")).toBe("BB-P9J2-GX4B");
   });
 });
 

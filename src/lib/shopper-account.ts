@@ -17,6 +17,12 @@ export function signInHref(next?: string | null): string {
   return next && afterSignIn(next) === next ? `/login?next=${encodeURIComponent(next)}` : "/login";
 }
 
+/** An order number as the server reads it (normalizeOrderReference in src/modules/orders/private-links.ts). */
+export function orderNumber(typed: string): string {
+  const compact = typed.trim().toUpperCase().replace(/\s+/g, "");
+  return /^BB[A-Z0-9]{8}$/.test(compact) ? `BB-${compact.slice(2, 6)}-${compact.slice(6)}` : compact;
+}
+
 /** What the server allows (src/modules/customers/addresses.ts). */
 export const MAX_ADDRESSES = 5;
 
