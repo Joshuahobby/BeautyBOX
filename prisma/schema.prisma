@@ -597,6 +597,7 @@ model Seller {
   payouts             VendorPayout[]
   quoteLegs           DeliveryQuoteLeg[]
   mediaUploads        MediaUpload[]
+  shopReviews         VendorShopReview[]
   reviewedByStaff     StaffMember?           @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
   @@index([reviewedByStaffId])
@@ -853,6 +854,10 @@ model SettingsVersion {
   nezaMarketplaceEnabled Boolean         @default(false) @map("neza_marketplace_enabled")
   /// M4a (DR-199): optional shopper accounts. Off: no sign-in page, no account API, guest checkout as before.
   shopperAccountsEnabled Boolean         @default(false) @map("shopper_accounts_enabled")
+  /// M4b (DR-203): shoppers may ask for a return online. Off: the routes answer 404.
+  returnRequestsEnabled  Boolean         @default(false) @map("return_requests_enabled")
+  /// M4b (DR-204): verified reviews. Off: the routes answer 404.
+  reviewsEnabled         Boolean         @default(false) @map("reviews_enabled")
   quoteTtlSeconds        Int             @map("quote_ttl_seconds")
   reservationTtlSeconds  Int             @map("reservation_ttl_seconds")
   paymentMethodAllowlist PaymentMethod[] @map("payment_method_allowlist")
@@ -1046,6 +1051,7 @@ model Product {
   offers      Offer[]
   bundleItems BundleItem[]
   favoritedBy CustomerFavorite[]
+  reviews     ProductReview[]
 
   moderatedByStaff    StaffMember?      @relation(fields: [moderatedByStaffId], references: [id], onDelete: Restrict)
   createdByMembership SellerMembership? @relation(fields: [createdByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1392,6 +1398,7 @@ model Order {
   vendorOrders      VendorOrder[]
   refundObligations RefundObligation[]
   returnRecords     ReturnRecord[]
+  returnRequests    ReturnRequest[]
   claims            OrderClaim[]
   customerCodes     CustomerCode[]
 
@@ -1460,6 +1467,7 @@ model VendorOrder {
   returnLines       ReturnLine[]
   ledgerEntries     VendorLedgerEntry[]
   stops             FulfillmentStop[]
+  review            VendorShopReview?
 
   @@unique([orderId, snapshotRevision, sellerId])
   @@unique([orderId, snapshotRevision, sliceIndex])
@@ -1484,11 +1492,13 @@ model OrderLine {
   bundleSavingRwf  BigInt @default(0) @map("bundle_saving_rwf")
   lineTotalRwf     BigInt @map("line_total_rwf")
 
-  order            Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  variant          Variant           @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  order            Order               @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  variant          Variant             @relation(fields: [variantId], references: [id], onDelete: Restrict)
   allocations      Allocation[]
   reservationLines ReservationLine[]
   returnLines      ReturnLine[]
+  requestLines     ReturnRequestLine[]
+  review           ProductReview?
 
   @@unique([orderId, snapshotRevision, variantId])
   @@map("order_lines")
@@ -1731,11 +1741,14 @@ model ReturnRecord {
   refundRwf           BigInt            @map("refund_rwf")
   outsideWindowReason String?           @map("outside_window_reason")
   recordedByStaffId   String            @map("recorded_by_staff_id") @db.Uuid
+  /// The shopper's request this return answers (M4b), always one of the same order.
+  returnRequestId     String?           @map("return_request_id") @db.Uuid
   idempotencyKey      String            @unique @map("idempotency_key")
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
 
   order             Order               @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   receipt           PaymentReceipt      @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  returnRequest     ReturnRequest?      @relation(fields: [returnRequestId, orderId], references: [id, orderId], onDelete: Restrict, onUpdate: Restrict, map: "return_records_return_request_fkey")
   lines             ReturnLine[]
   refundObligations RefundObligation[]
   ledgerEntries     VendorLedgerEntry[]
@@ -1814,6 +1827,8 @@ model VendorPayout {
   providerReference            String?       @map("provider_reference")
   failureNote                  String?       @map("failure_note")
   resolvedAt                   DateTime?     @map("resolved_at") @db.Timestamptz(3)
+  /// Matured money this payout left behind, beside what waited for return requests (M4b). Null: reserved before M4b.
+  freeBalanceLeftRwf           BigInt?       @map("free_balance_left_rwf")
   version                      Int           @default(1)
   createdAt                    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -2337,6 +2352,9 @@ model CustomerProfile {
   addresses CustomerAddress[]
   favorites CustomerFavorite[]
 
+  productReviews ProductReview[]
+  shopReviews    VendorShopReview[]
+
   @@map("customer_profiles")
   @@schema("commerce")
 }
@@ -2457,5 +2475,130 @@ model IdentityDeletionReservation {
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("identity_deletion_reservations")
+  @@schema("commerce")
+}
+
+// ---------------------------------------------------------------- return requests and reviews (Phase 2 M4b)
+
+/// A shopper asks for a return (DR-203). It moves no money: only a ReturnRecord does. The 7-day window is
+/// measured at createdAt. details and staffMessage may hold personal data: never log, audit or e-mail them.
+model ReturnRequest {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId          String       @map("order_id") @db.Uuid
+  reason           ReturnReason
+  sealed           Boolean
+  details          String
+  /// REQUESTED, APPROVED, COMPLETED, DECLINED or CANCELLED.
+  state            String       @default("REQUESTED")
+  staffMessage     String?      @map("staff_message")
+  decidedByStaffId String?      @map("decided_by_staff_id") @db.Uuid
+  version          Int          @default(1)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order   Order               @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines   ReturnRequestLine[]
+  returns ReturnRecord[]
+
+  @@unique([id, orderId])
+  @@index([state, createdAt, id])
+  @@index([orderId])
+  @@map("return_requests")
+  @@schema("commerce")
+}
+
+model ReturnRequestLine {
+  id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestId   String @map("request_id") @db.Uuid
+  orderLineId String @map("order_line_id") @db.Uuid
+  quantity    Int
+
+  request   ReturnRequest @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  orderLine OrderLine     @relation(fields: [orderLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([requestId, orderLineId])
+  @@index([orderLineId])
+  @@map("return_request_lines")
+  @@schema("commerce")
+}
+
+/// One review per delivered order line (DR-204). Never deleted: the shopper's removal clears the words and the
+/// name and sets removedAt. The public-list and waiting-queue indexes are partial and live in SQL.
+model ProductReview {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderLineId String    @unique @map("order_line_id") @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  customerId  String    @map("customer_id") @db.Uuid
+  stars       Int
+  displayName String?   @map("display_name")
+  body        String?
+  /// COUNTED, HELD or HIDDEN.
+  ratingState String    @default("COUNTED") @map("rating_state")
+  /// NONE (no words), PENDING, PUBLISHED or HIDDEN.
+  textState   String    @default("NONE") @map("text_state")
+  flag        String?
+  removedAt   DateTime? @map("removed_at") @db.Timestamptz(3)
+  version     Int       @default(1)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  orderLine OrderLine       @relation(fields: [orderLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  customer  CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reports   ReviewReport[]
+
+  @@index([customerId])
+  @@index([productId, customerId, createdAt(sort: Desc), id(sort: Desc)], map: "product_reviews_product_customer_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@map("product_reviews")
+  @@schema("commerce")
+}
+
+/// One review per shop's part of an order. The same rules and states as ProductReview.
+model VendorShopReview {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  vendorOrderId String    @unique @map("vendor_order_id") @db.Uuid
+  sellerId      String    @map("seller_id") @db.Uuid
+  customerId    String    @map("customer_id") @db.Uuid
+  stars         Int
+  displayName   String?   @map("display_name")
+  body          String?
+  ratingState   String    @default("COUNTED") @map("rating_state")
+  textState     String    @default("NONE") @map("text_state")
+  flag          String?
+  removedAt     DateTime? @map("removed_at") @db.Timestamptz(3)
+  version       Int       @default(1)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  vendorOrder VendorOrder     @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  seller      Seller          @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  customer    CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reports     ReviewReport[]
+
+  @@index([customerId])
+  @@index([sellerId, customerId, createdAt(sort: Desc), id(sort: Desc)], map: "vendor_shop_reviews_seller_customer_idx")
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@map("vendor_shop_reviews")
+  @@schema("commerce")
+}
+
+/// A visitor's report about exactly one review. It hides nothing by itself; a staff decision sets resolvedAt.
+model ReviewReport {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  productReviewId String?   @map("product_review_id") @db.Uuid
+  shopReviewId    String?   @map("shop_review_id") @db.Uuid
+  /// NOT_ABOUT_PRODUCT, OFFENSIVE, PRIVATE_INFORMATION, LOOKS_FAKE or OTHER.
+  reason          String
+  reporterHash    String    @map("reporter_hash")
+  resolvedAt      DateTime? @map("resolved_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  productReview ProductReview?    @relation(fields: [productReviewId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  shopReview    VendorShopReview? @relation(fields: [shopReviewId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([productReviewId, reporterHash])
+  @@unique([shopReviewId, reporterHash])
+  @@map("review_reports")
   @@schema("commerce")
 }
