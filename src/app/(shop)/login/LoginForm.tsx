@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { CODE_REQUIRED, CODE_SENT, CODE_SENT_AGAIN, CodeField, errorText, focusSoon, ResendButton, useWait, type SentCode } from "@/components/account/CodeField";
+import { forgetShopper, hinted } from "@/components/account/AccountProvider";
+import { CODE_REQUIRED, CodeField, codeSent, errorText, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "@/components/account/CodeField";
 import styles from "@/components/account/Account.module.css";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -10,10 +11,11 @@ import { TextField } from "@/components/ui/TextField";
 import { GoogleSignInButton } from "@/components/vendor/GoogleSignInButton";
 import { TurnstileWidget } from "@/components/vendor/TurnstileWidget";
 import { api, ApiError } from "@/lib/api-client";
-import { waitText } from "@/lib/shopper-account";
+import { signInHref } from "@/lib/shopper-account";
+import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const CHECK_FIRST = "Complete the security check, then try again.";
+const CHECK_FIRST = "The security check is still loading. Wait a moment, then try again.";
 
 /** What a return from Google can say, each with a way on. The words come from here, never from the address. */
 const RETURNED: Record<string, { title: string; body: string }> = {
@@ -39,38 +41,35 @@ const RETURNED: Record<string, { title: string; body: string }> = {
   },
 };
 
-/** Survives a reload: the code's id and its expiry only, never the e-mail address or the code. */
-type Saved = { codeId: string; expiresAt: string };
-
-function readSaved(key: string): Saved | null {
-  try {
-    const saved = JSON.parse(window.sessionStorage.getItem(key) ?? "null") as Saved | null;
-    return saved && typeof saved.codeId === "string" && new Date(saved.expiresAt).getTime() > Date.now() ? saved : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSaved(key: string, saved: Saved | null) {
-  try {
-    if (saved) window.sessionStorage.setItem(key, JSON.stringify(saved));
-    else window.sessionStorage.removeItem(key);
-  } catch {
-    // The code still works; it only does not survive a reload.
-  }
-}
-
-function guestHref(next: string) {
+/** Back to where they came from, when a guest can open that page. */
+function guestHref(next: string, guestOpensOrder: boolean) {
   if (next === "/account") return "/shop";
-  return next.startsWith("/orders/") ? "/order-access" : next;
+  return next.startsWith("/orders/") && !guestOpensOrder ? "/order-access" : next;
 }
 
-export function LoginForm({ next, google, connect, returned }: { next: string; google: boolean; connect: boolean; returned: string | null }) {
+const sameAddress = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
+
+export function LoginForm({
+  next,
+  google,
+  connect,
+  returned,
+  guestOpensOrder,
+}: {
+  next: string;
+  google: boolean;
+  connect: boolean;
+  returned: string | null;
+  /** `next` is an order this browser opens without an account. */
+  guestOpensOrder: boolean;
+}) {
   const purpose = connect ? "CONNECT_GOOGLE" : "SIGN_IN";
-  const savedKey = connect ? "bb_code_connect" : "bb_code_login";
+  const use = connect ? "connect" : "login";
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [sent, setSent] = useState<Saved | null>(null);
+  const [codeId, setCodeId] = useState<string | null>(null);
+  // After a reload the page no longer knows the address: a new code needs it again, and the old one still works.
+  const [askingAgain, setAskingAgain] = useState(false);
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,8 +78,13 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
   const [resending, setResending] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [checks, setChecks] = useState(0);
-  const [wait, startWait] = useWait();
+  const [wait, startWait] = useWait(use);
+  // The minute between two codes belongs to one address, so a corrected one can be sent a code at once. A
+  // limit, and any wait found after a reload, holds for every address.
+  const [waitAddress, setWaitAddress] = useState<string | null>(null);
+  const [proofGone, setProofGone] = useState(false);
   const lock = useRef(false);
+  const resend = useRef<HTMLDivElement>(null);
   const [back] = useState(returned && Object.hasOwn(RETURNED, returned) ? RETURNED[returned]! : null);
 
   useEffect(() => {
@@ -99,13 +103,16 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
         url.searchParams.delete("error");
         window.history.replaceState(null, "", url.pathname + url.search);
       }
-      const saved = readSaved(savedKey);
-      if (saved) setSent(saved);
+      const saved = savedCode(use);
+      if (saved?.expired) {
+        forgetCode(use);
+        setError(CODE_EXPIRED);
+      } else if (saved) setCodeId(saved.codeId);
     });
     return () => {
       active = false;
     };
-  }, [returned, savedKey]);
+  }, [returned, use]);
 
   /** Asks for a code. The security check is single-use, so every answer needs a fresh one. */
   async function send(check: string) {
@@ -119,21 +126,26 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
         method: "POST",
         body: connect ? { purpose, turnstileToken: check } : { email: email.trim(), turnstileToken: check },
       });
-      const saved = { codeId: answer.codeId, expiresAt: answer.expiresAt };
-      writeSaved(savedKey, saved);
-      setSent(saved);
+      keepCode(use, answer.codeId);
+      setCodeId(answer.codeId);
+      setAskingAgain(false);
       setCode("");
       setCodeError(null);
-      setAgain(sent !== null);
+      setAgain(codeId !== null);
       startWait(answer.resendAfterSeconds);
+      setWaitAddress(connect ? null : email);
       focusSoon("sign-in-code");
     } catch (e) {
       const field = e instanceof ApiError ? e.fieldErrors.find((f) => f.field === "email") : undefined;
       if (field) {
         setEmailError(field.message);
         focusSoon("sign-in-email");
-      } else setError(errorText(e));
-      if (e instanceof ApiError && e.retryAfterSeconds) startWait(e.retryAfterSeconds);
+      } else if (connect && e instanceof ApiError && e.reason === "PROOF_REJECTED") setProofGone(true);
+      else setError(errorText(e));
+      if (e instanceof ApiError && e.retryAfterSeconds) {
+        startWait(e.retryAfterSeconds);
+        setWaitAddress(null);
+      }
     } finally {
       lock.current = false;
       setBusy(false);
@@ -159,7 +171,7 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
 
   async function signIn(event: React.FormEvent) {
     event.preventDefault();
-    if (!sent || lock.current) return;
+    if (!codeId || lock.current) return;
     if (code.length !== 6) {
       setCodeError(CODE_REQUIRED);
       focusSoon("sign-in-code");
@@ -169,24 +181,33 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
     setBusy(true);
     setError(null);
     setCodeError(null);
+    // Another customer signed in here in the meantime, in another tab: this sign-in replaces theirs.
+    const replaces = hinted();
     try {
-      await api("/account/session", { method: "POST", body: { codeId: sent.codeId, code, purpose } });
-      writeSaved(savedKey, null);
+      await api("/account/session", { method: "POST", body: { codeId, code, purpose } });
+      forgetCode(use);
+      if (replaces) forgetShopper();
       // A full page load, so every part of the shop starts signed in.
       window.location.replace(next);
     } catch (e) {
       lock.current = false;
       setBusy(false);
-      if (e instanceof ApiError && e.reason === "PROOF_REJECTED") {
-        setCodeError(e.message);
+      const wrong = codeProblem(use, e);
+      if (wrong) {
+        setCodeError(wrong);
         focusSoon("sign-in-code");
       } else setError(errorText(e));
     }
   }
 
+  function takeToken(value: string | null) {
+    setToken(value);
+    if (value) setError((now) => (now === CHECK_FIRST ? null : now));
+  }
+
   function startOver() {
-    writeSaved(savedKey, null);
-    setSent(null);
+    forgetCode(use);
+    setCodeId(null);
     setResending(false);
     setCode("");
     setCodeError(null);
@@ -196,17 +217,32 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
   }
 
   const guest = (
-    <ButtonLink href={guestHref(next)} variant="quiet" full>
+    <ButtonLink href={guestHref(next, guestOpensOrder)} variant="quiet" full>
       Continue as guest
     </ButtonLink>
   );
 
-  if (sent)
+  const problem = proofGone ? (
+    <Notice
+      tone="warning"
+      title={RETURNED.restart!.title}
+      role="alert"
+      actions={
+        <ButtonLink href={signInHref(next)} reload variant="secondary">
+          Use an e-mailed code
+        </ButtonLink>
+      }
+    />
+  ) : error ? (
+    <Notice tone="danger" title={error} role="alert" />
+  ) : null;
+
+  if (codeId && !askingAgain)
     return (
       <div className={styles.card}>
         <h1 className={styles.title}>Enter your code</h1>
         <p className={styles.desc} role="status">
-          {again ? CODE_SENT_AGAIN : CODE_SENT}
+          {codeSent(connect ? null : email.trim() || null, again)}
         </p>
         <form className={styles.form} onSubmit={signIn} noValidate>
           <CodeField
@@ -218,26 +254,34 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
             }}
             error={codeError}
           />
-          {error ? <Notice tone="danger" title={error} role="alert" /> : null}
+          {problem}
           <Button type="submit" full busy={busy && !resending} busyLabel="Signing you in">
             {connect ? "Connect Google and sign in" : "Sign in"}
           </Button>
         </form>
         <div className={styles.form}>
-          {resending ? (
-            // A completed check sends the new code by itself.
-            <TurnstileWidget action="shopper_login" onToken={(value) => (value ? void send(value) : undefined)} />
-          ) : (
-            <ResendButton
-              wait={wait}
-              busy={busy && resending}
-              onClick={() => {
-                // After a reload the page no longer knows the address: ask for it again.
-                if (connect || email) setResending(true);
-                else startOver();
-              }}
-            />
-          )}
+          <div ref={resend} tabIndex={-1} className={styles.outcome}>
+            {resending ? (
+              // A completed check sends the new code by itself.
+              <TurnstileWidget action="shopper_login" onToken={(value) => (value ? void send(value) : undefined)} />
+            ) : (
+              <ResendButton
+                wait={wait}
+                busy={busy && resending}
+                onClick={() => {
+                  if (connect || email) {
+                    // The security check takes this button's place, and the focus stays with it.
+                    setResending(true);
+                    resend.current?.focus();
+                    return;
+                  }
+                  setError(null);
+                  setAskingAgain(true);
+                  focusSoon("sign-in-email");
+                }}
+              />
+            )}
+          </div>
           {connect ? null : (
             <Button variant="quiet" full onClick={startOver}>
               Use another e-mail address
@@ -248,13 +292,16 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
       </div>
     );
 
+  const waiting = waitAddress === null || sameAddress(waitAddress, email) ? wait : 0;
   return (
     <div className={styles.card}>
       <h1 className={styles.title}>{connect ? "Connect Google to your account" : "Sign in or create an account"}</h1>
       <p className={styles.desc}>
         {connect
           ? "You already have an account with this e-mail address. To make sure that it is yours, we send one 6-digit code to the address. After that, Google signs you in directly."
-          : "Keep your orders, delivery addresses and favourites in one place. No password: we e-mail you a 6-digit code."}
+          : askingAgain
+            ? "Enter your e-mail address again to get a new code."
+            : "Keep your orders, delivery addresses and favourites in one place. No password: we e-mail you a 6-digit code."}
       </p>
       {back ? (
         <Notice tone="warning" title={back.title} role="status">
@@ -288,17 +335,28 @@ export function LoginForm({ next, google, connect, returned }: { next: string; g
             onChange={(event) => {
               setEmail(event.target.value);
               setEmailError(null);
-              // The wait belongs to the address before: a corrected one can be sent a code at once.
-              startWait(0);
             }}
             error={emailError}
           />
         )}
-        <TurnstileWidget action="shopper_login" onToken={setToken} resetSignal={checks} />
-        {error ? <Notice tone="danger" title={error} role="alert" /> : null}
-        <Button type="submit" full busy={busy} busyLabel="Sending the code" disabled={wait > 0}>
-          <span className="tabular">{wait > 0 ? `Try again in ${waitText(wait)}` : "E-mail me a code"}</span>
+        <TurnstileWidget action="shopper_login" onToken={takeToken} resetSignal={checks} />
+        {problem}
+        <Button type="submit" full busy={busy} busyLabel="Sending the code" disabled={waiting > 0}>
+          {waitOr(waiting, "E-mail me a code")}
         </Button>
+        {askingAgain ? (
+          <Button
+            variant="secondary"
+            full
+            onClick={() => {
+              setAskingAgain(false);
+              setError(null);
+              focusSoon("sign-in-code");
+            }}
+          >
+            Enter the code you have
+          </Button>
+        ) : null}
       </form>
       {guest}
       <p className="label-text muted">

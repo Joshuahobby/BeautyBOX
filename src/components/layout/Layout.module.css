@@ -282,6 +282,12 @@
   background: #ffffff;
   color: #24121a;
 }
+/* Signed in: a dot on the outline. The link's own name says it in words. */
+.accountDot {
+  fill: var(--color-success-text);
+  stroke: var(--color-surface);
+  stroke-width: 1.5;
+}
 @media (hover: hover) and (pointer: fine) {
   .account:hover {
     color: #24121a;

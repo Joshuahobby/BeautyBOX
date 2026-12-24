@@ -17,6 +17,9 @@ export function signInHref(next?: string | null): string {
   return next && afterSignIn(next) === next ? `/login?next=${encodeURIComponent(next)}` : "/login";
 }
 
+/** What the server allows (src/modules/customers/addresses.ts). */
+export const MAX_ADDRESSES = 5;
+
 /** "a•••@example.com": enough for the owner to recognise, not enough to copy from someone's screen. */
 export function maskEmail(email: string): string {
   const at = email.lastIndexOf("@");

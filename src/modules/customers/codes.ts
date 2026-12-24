@@ -38,7 +38,7 @@ const CODE_ID = z.uuid();
 
 export const SHOPPER_TURNSTILE_ACTION = "shopper_login";
 
-export const proofRejected = () => new DomainError("UNAUTHORIZED", "This code is invalid or has expired.", { reason: "PROOF_REJECTED" });
+export const proofRejected = () => new DomainError("UNAUTHORIZED", "This code is not right or has expired. Check the 6 digits, or ask for a new code.", { reason: "PROOF_REJECTED" });
 const browserHash = (browserToken: string) => hashToken(`bb-code-browser|v1|${browserToken}`);
 const codeMac = (id: string, purpose: CodePurpose, browser: string, secret: string) =>
   hashToken(`bb-customer-code|v1|${id}|${purpose}|${browser}|${secret}`);

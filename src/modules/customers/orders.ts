@@ -15,9 +15,12 @@ export const ORDERS_PER_PAGE = 20;
 const TITLES = 3;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Enough to recognise an order. Who receives it, and where, is only on the order's own page. */
+/**
+ * Enough to recognise an order: up to 3 product names, and how many more there are. Who receives it, and
+ * where, is only on the order's own page.
+ */
 export type OrderSummary = {
-  id: string; reference: string; createdAt: string; state: OrderState; totalRwf: number; itemTitles: string[];
+  id: string; reference: string; createdAt: string; state: OrderState; totalRwf: number; itemTitles: string[]; moreItems: number;
 };
 
 const summarySelect = {
@@ -26,10 +29,10 @@ const summarySelect = {
 } satisfies Prisma.OrderSelect;
 
 function summary(order: Prisma.OrderGetPayload<{ select: typeof summarySelect }>): OrderSummary {
-  const titles = order.lines.filter((line) => line.snapshotRevision === order.snapshotRevision).map((line) => line.title);
+  const titles = [...new Set(order.lines.filter((line) => line.snapshotRevision === order.snapshotRevision).map((line) => line.title))];
   return {
     id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: order.state,
-    totalRwf: toRwf(order.totalRwf), itemTitles: [...new Set(titles)].slice(0, TITLES),
+    totalRwf: toRwf(order.totalRwf), itemTitles: titles.slice(0, TITLES), moreItems: Math.max(0, titles.length - TITLES),
   };
 }
 

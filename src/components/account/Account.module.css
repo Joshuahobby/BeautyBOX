@@ -164,6 +164,13 @@
   color: var(--color-success-text);
 }
 
+/* An outcome that takes the focus: the ring of the order page's choice. */
+.outcome:focus-visible {
+  outline: 3px solid var(--color-text);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
 .inlineLink {
   display: inline-flex;
   align-items: center;
@@ -201,10 +208,21 @@
   gap: var(--space-3);
 }
 
+/* Held open while the saved addresses load, so that the fields under it do not move. */
+.addressPanel {
+  min-height: 154px;
+  align-content: start;
+}
+
 .addressChoices {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Text buttons side by side. */
+.apart {
+  column-gap: 24px;
 }
 
 .changes {

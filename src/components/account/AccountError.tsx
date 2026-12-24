@@ -4,12 +4,10 @@ import type { ReactNode } from "react";
 import { ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { businessContact } from "@/content/beautybox";
-import { ApiError } from "@/lib/api-client";
 import { signInHref } from "@/lib/shopper-account";
 import { errorText } from "./CodeField";
+import { sessionOver } from "./session-over";
 import styles from "./Account.module.css";
-
-export const sessionOver = (error: unknown) => error instanceof ApiError && error.reason === "SESSION_ENDED";
 
 /** WhatsApp with the question already written, and the phone number for everybody else. */
 export function ContactShop({ about }: { about: string }) {

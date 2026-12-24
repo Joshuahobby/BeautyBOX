@@ -4315,8 +4315,8 @@ const reorderedLine = {
   orderedQuantity: m3bInt(1),
   unitPriceRwf: { ...m3bRwf, description: "Today's price." },
   orderedUnitPriceRwf: m3bRwf,
-  bundleSavingRwf: { ...m3bRwf, description: "What the line saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed." },
-  orderedBundleSavingRwf: { ...m3bRwf, description: "What the added quantity saved through a bundle in the order." },
+  bundleSavingRwf: { ...m3bRwf, description: "What the ordered quantity (orderedQuantity) saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed." },
+  orderedBundleSavingRwf: { ...m3bRwf, description: "What the ordered quantity (orderedQuantity) saved through a bundle in the order." },
 };
 const reorderedLineRequired = Object.keys(reorderedLine);
 const statementTotals = ["openingRwf", "salesRwf", "feesRwf", "returnsRwf", "collectionFeesRwf", "deliveryRefundsRwf", "adjustmentsRwf", "payoutsRwf", "closingRwf"];
@@ -4344,14 +4344,15 @@ Object.assign(schemas, {
   ShopperGoogleIntentInput: m3bObject(["turnstileToken"], { turnstileToken: accountTurnstile }),
   ShopperGoogleIntent: m3bObject(["status", "attempt"], { status: { type: "string", const: "READY" }, attempt: { type: "string", description: "Goes into the return address of the Google request; it must match the signed intent cookie." } }),
   ShopperOrderSummary: m3bObject(
-    ["id", "reference", "createdAt", "state", "totalRwf", "itemTitles"],
+    ["id", "reference", "createdAt", "state", "totalRwf", "itemTitles", "moreItems"],
     {
       id: m3bUuid,
       reference: { type: "string" },
       createdAt: m3bTime,
       state: { type: "string", enum: ["AWAITING_PAYMENT", "PAID", "PREPARING", "ON_HOLD", "DISPATCHED", "DELIVERED", "CANCELLED"] },
       totalRwf: m3bRwf,
-      itemTitles: { type: "array", maxItems: 3, items: { type: "string" } },
+      itemTitles: { type: "array", maxItems: 3, items: { type: "string" }, description: "The first product names; a product is named once." },
+      moreItems: { ...m3bInt(0), description: "How many products are not named in itemTitles." },
     },
     "CC-57: enough to recognise an order. Who receives it, and where, is only on the order's own page.",
   ),
@@ -4462,7 +4463,7 @@ Object.assign(contract.paths, {
     delete: accountNoContent({
       operationId: "signOutShopper",
       summary: "CC-57: sign out of this browser, or of every browser",
-      description: "This browser then no longer opens orders that are saved to the account; the cart stays. Signing out twice is fine. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. Any other query is 422." + accountOff,
+      description: "This browser then no longer opens orders that are saved to the account, paid or not, and its open checkout loses the recipient, the destination and the quote. The cart stays. The same happens when another customer signs in here, and when the account is deleted. Signing out twice is fine. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. Any other query is 422." + accountOff,
       security: [{}, { AccountSession: [] }],
       parameters: [{ name: "everywhere", in: "query", required: false, schema: { type: "string", enum: ["true"] } }, ...vendorIdempotency],
       responseDescription: "Signed out. No body.",
@@ -4504,16 +4505,16 @@ Object.assign(contract.paths, {
     post: vendorOperation({
       operationId: "claimOrder",
       summary: "CC-57: save an order this browser can open to the account",
-      description: "An order this browser cannot open is 404, like one that does not exist. 409 CONFLICT when another account has saved it. Saving it again changes nothing." + accountWriteNotes,
-      security: accountSecurity, parameters: [vendorId("orderId"), ...vendorIdempotency], response: vendorRef("ShopperOrderClaim"),
+      description: "Besides the account, the browser must show that it can open the order by itself: with the guest session that placed it, or with the order session of its private link. An order this browser cannot open is 404, like one that does not exist. 409 CONFLICT when another account has saved it. Saving it again changes nothing." + accountWriteNotes,
+      security: [{ AccountSession: [], GuestSession: [] }, { AccountSession: [], OrderSession: [] }], parameters: [vendorId("orderId"), ...vendorIdempotency], response: vendorRef("ShopperOrderClaim"),
     }),
   },
   "/orders/{orderId}/reorder": {
     post: vendorOperation({
       operationId: "reorder",
       summary: "CC-57: put the items of an earlier order in the cart, at today's price",
-      description: "No account is needed: any session that may open the order can use it. An order still waiting for payment is 409 ACTION_NOT_ALLOWED. Adds up to what is in stock and never changes the lines already there. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a replay returns the first answer with the cart as it is now. Counts towards the cart limit. From this site only." + accountOff,
-      security: [{ GuestSession: [] }, { OrderSession: [] }, { AccountSession: [] }], parameters: [vendorId("orderId"), ...vendorIdempotency], body: vendorRef("ReorderInput"), response: vendorRef("ReorderResult"),
+      description: "No account is needed: any session that may open the order can use it. The items go into the cart of the guest session (POST /session), so that session is always needed; an order session or an account session comes with it when the guest session alone cannot open the order. An order still waiting for payment is 409 ACTION_NOT_ALLOWED. Adds up to what is in stock and never changes the lines already there. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a replay returns the first answer with the cart as it is now. Counts towards the cart limit. From this site only." + accountOff,
+      security: [{ GuestSession: [] }, { GuestSession: [], OrderSession: [] }, { GuestSession: [], AccountSession: [] }], parameters: [vendorId("orderId"), ...vendorIdempotency], body: vendorRef("ReorderInput"), response: vendorRef("ReorderResult"),
     }),
   },
   "/account/profile": {

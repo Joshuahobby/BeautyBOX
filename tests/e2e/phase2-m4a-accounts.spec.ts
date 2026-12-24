@@ -1,170 +1,17 @@
 import { randomUUID } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import type { BrowserContext, Page, Request } from "@playwright/test";
-import pg from "pg";
+import type { Request } from "@playwright/test";
+import {
+  accountCalls, address, BAG, baseline, button, buy, codeFor, COMB, confirmed, expectSound, field, finishSignIn, guard, heading, headerLink,
+  link, otherCode, patchSettings, refused, setStock, signIn, sql, text, accountShop,
+} from "./account-helpers";
 import { expect, test } from "./fixtures";
-import { addSimpleToCart, adminHeader, appOrigin, axeViolations, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
+import { addSimpleToCart, adminHeader, appOrigin, checkoutToPayment, expectNoHorizontalScroll, pay } from "./helpers";
 
 // Phase 2 M4a (DR-199 to DR-201): the shopper account screens, in a real browser against the production
-// build, each at 320, 390, 768 and 1440 px. Synthetic data on the local TEST database only; the e-mailed
-// codes are read from the simulated mailbox (devsim.email_messages).
+// build, each at 320, 390, 768 and 1440 px. What happens at the edges of these journeys (reloads, lost
+// answers, other tabs, sign-ins that end) is in phase2-m4a-account-edges.spec.ts.
 
-const env: Record<string, string> = {};
-for (const line of fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", ".env.test"), "utf8").split(/\r?\n/)) {
-  const i = line.indexOf("=");
-  if (i > 0 && !line.startsWith("#")) env[line.slice(0, i)] = line.slice(i + 1);
-}
-
-async function sql<T extends pg.QueryResultRow>(text: string, values: unknown[] = []): Promise<T[]> {
-  if (env.APP_ENV !== "test" || !new URL(env.MIGRATION_DATABASE_URL!).pathname.endsWith("beautybox_test")) throw new Error("TEST target only");
-  const client = new pg.Client({ connectionString: env.MIGRATION_DATABASE_URL });
-  await client.connect();
-  try {
-    return (await client.query<T>(text, values as never)).rows;
-  } finally {
-    await client.end();
-  }
-}
-
-// ---- Settings and stock, put back as they were -----------------------------------------------------------
-
-const SETTINGS = ["shopper_accounts_enabled", "notifications_enabled", "pwa_browse", "pwa_cart"];
-let baseline: Record<string, unknown> = {};
-
-/** Writes a new settings version that copies the latest one and changes only the given columns. */
-const patchSettings = (patch: Record<string, unknown>) =>
-  sql(
-    `INSERT INTO commerce.settings_versions
-     SELECT (jsonb_populate_record(NULL::commerce.settings_versions, to_jsonb(s) || jsonb_build_object(
-       'id', gen_random_uuid(), 'version', s.version + 1, 'created_at', now(), 'reason', 'M4a browser test') || $1::jsonb)).*
-     FROM commerce.settings_versions s ORDER BY s.version DESC LIMIT 1`,
-    [JSON.stringify(patch)],
-  );
-
-const COMB = "detangling-comb";
-const BAG = "makeup-bag";
-type Lot = { id: string; on_hand: number; held: number };
-const lotsOf = (slugs: string[]) =>
-  sql<Lot>(
-    `SELECT l.id, l.quantity_on_hand AS on_hand, l.reserved_qty + l.committed_qty AS held FROM commerce.inventory_lots l
-       JOIN commerce.variants v ON v.id = l.variant_id JOIN commerce.products p ON p.id = v.product_id WHERE p.slug = ANY($1)`,
-    [slugs],
-  );
-/** Leaves this many to sell in each lot. */
-const setStock = (slugs: string[], available: number) =>
-  sql(
-    `UPDATE commerce.inventory_lots l SET quantity_on_hand = l.reserved_qty + l.committed_qty + $2::int, version = l.version + 1
-       FROM commerce.variants v JOIN commerce.products p ON p.id = v.product_id WHERE v.id = l.variant_id AND p.slug = ANY($1)`,
-    [slugs, available],
-  );
-let stockBefore: Lot[] = [];
-
-test.beforeAll(async () => {
-  [baseline] = (await sql(`SELECT ${SETTINGS.join(", ")} FROM commerce.settings_versions ORDER BY version DESC LIMIT 1`)) as [Record<string, unknown>];
-  stockBefore = await lotsOf([COMB, BAG]);
-});
-test.beforeEach(async () => {
-  await patchSettings({ shopper_accounts_enabled: true, notifications_enabled: true });
-  await setStock([COMB, BAG], 20);
-});
-test.afterAll(async () => {
-  await patchSettings(baseline);
-  // What later specs can buy is again what this file found.
-  for (const lot of stockBefore)
-    await sql(`UPDATE commerce.inventory_lots SET quantity_on_hand = reserved_qty + committed_qty + $2::int, version = version + 1 WHERE id = $1`, [lot.id, lot.on_hand - lot.held]);
-});
-
-// ---- The browser -------------------------------------------------------------------------------------------
-
-/** Collects every console error and page error. A refused request the test expects is named by its status. */
-function guard(context: BrowserContext) {
-  const problems: string[] = [];
-  context.on("console", (message) => {
-    if (message.type() === "error") problems.push(`${message.text()} (${message.location().url})`);
-  });
-  context.on("weberror", (error) => problems.push(String(error.error())));
-  return {
-    expectClean(allowed: RegExp[] = []) {
-      expect(problems.filter((text) => !allowed.some((pattern) => pattern.test(text))), "console and page errors").toEqual([]);
-    },
-  };
-}
-/** Chrome's own line for a refused request to one address. */
-const refused = (status: number, where: string) => new RegExp(`status of ${status} .*${where}`);
-
-const accountCalls = (page: Page) => {
-  const seen: string[] = [];
-  page.on("request", (request: Request) => {
-    if (new URL(request.url()).pathname.startsWith("/api/v1/account")) seen.push(`${request.method()} ${new URL(request.url()).pathname}`);
-  });
-  return seen;
-};
-
-const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" }).filter({ visible: true });
-const link = (page: Page, name: string | RegExp) => page.getByRole("link", { name, exact: typeof name === "string" }).filter({ visible: true });
-const heading = (page: Page, name: string | RegExp) => page.getByRole("heading", { name, exact: typeof name === "string" }).filter({ visible: true });
-const text = (page: Page, value: string | RegExp) => page.getByText(value, { exact: typeof value === "string" }).filter({ visible: true });
-const field = (page: Page, label: string) => page.getByLabel(label, { exact: true }).filter({ visible: true });
-const headerLink = (page: Page, name: string) => page.locator("header").getByRole("link", { name, exact: true }).filter({ visible: true });
-
-/** No sideways scroll, no accessibility finding, and every control of the page itself at least 44 px high. */
-async function expectSound(page: Page, where: string) {
-  if (process.env.BB_M4A_EVIDENCE)
-    await page.screenshot({ path: path.join(process.env.BB_M4A_EVIDENCE, `${page.viewportSize()!.width}-${where.replace(/\W+/g, "-")}.png`), fullPage: true });
-  await expectNoHorizontalScroll(page);
-  expect((await axeViolations(page)).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), where).toEqual([]);
-  const small = await page.locator("main").evaluate((main) =>
-    [...main.querySelectorAll<HTMLElement>("button, input:not([type=hidden]), textarea")]
-      .filter((el) => el.checkVisibility() && !el.closest("[aria-hidden=true]"))
-      .map((el) => ({ name: (el.textContent || el.id).trim().slice(0, 40), height: el.getBoundingClientRect().height }))
-      .filter((el) => el.height > 0 && el.height < 44),
-  );
-  if (/login|orders|account/.test(new URL(page.url()).pathname) && !/\/orders\/./.test(page.url())) expect(small, `${where}: targets under 44 px`).toEqual([]);
-}
-
-const address = (name = "shopper") => `${name}-${randomUUID().slice(0, 8)}@example.test`;
-
-async function codeFor(recipient: string): Promise<string> {
-  let code: string | undefined;
-  await expect
-    .poll(async () => {
-      const [mail] = await sql<{ body: string }>("SELECT body FROM devsim.email_messages WHERE recipient = $1 AND body ~ '\\m[0-9]{6}\\M' ORDER BY created_at DESC, id DESC LIMIT 1", [recipient]);
-      code = /\b(\d{6})\b/.exec(mail?.body ?? "")?.[1];
-      return code;
-    }, { message: `a code e-mailed to ${recipient}`, timeout: 15_000 })
-    .toBeTruthy();
-  return code!;
-}
-const otherCode = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
-
-/** Fills in the sign-in form that is open now, and waits for the page it returns to. */
-async function finishSignIn(page: Page, email: string, lands: string | RegExp) {
-  await field(page, "E-mail address").fill(email);
-  await button(page, "E-mail me a code").click();
-  await expect(heading(page, "Enter your code")).toBeVisible();
-  await field(page, "6-digit code").fill(await codeFor(email));
-  await button(page, "Sign in").click();
-  await expect(page).toHaveURL(lands);
-}
-async function signIn(page: Page, email: string, next = "/account") {
-  await page.goto(`/login?next=${encodeURIComponent(next)}`);
-  await finishSignIn(page, email, `${appOrigin()}${next}`);
-}
-
-async function confirmed(page: Page): Promise<{ id: string; path: string; reference: string }> {
-  await expect(page).toHaveURL(/\/orders\/[0-9a-f-]{36}$/, { timeout: 90_000 });
-  await expect(heading(page, "Your order is confirmed")).toBeVisible();
-  const { pathname } = new URL(page.url());
-  const [order] = await sql<{ reference: string }>("SELECT reference FROM commerce.orders WHERE id = $1", [pathname.slice(8)]);
-  return { id: pathname.slice(8), path: pathname, reference: order!.reference };
-}
-async function buy(page: Page, slugs = [COMB]) {
-  for (const slug of slugs) await addSimpleToCart(page, slug);
-  await checkoutToPayment(page);
-  await pay(page, "+250788123000");
-  return confirmed(page);
-}
+accountShop();
 
 for (const width of [320, 390, 768, 1440]) {
   test.describe(`at ${width} px`, () => {
@@ -194,7 +41,7 @@ for (const width of [320, 390, 768, 1440]) {
       await field(page, "E-mail address").fill(email);
       await button(page, "E-mail me a code").click();
       await expect(heading(page, "Enter your code")).toBeVisible();
-      await expect(text(page, "Check your inbox for a 6-digit code. It works for 10 minutes.")).toBeVisible();
+      await expect(text(page, `Check the inbox of ${email} for a 6-digit code. It works for 10 minutes.`)).toBeVisible();
       await expect(text(page, "Can't find it? Check Spam or Promotions.")).toBeVisible();
       await expect(button(page, /^Send another code in \d+ seconds?$/)).toBeDisabled();
       await expect(field(page, "6-digit code")).toHaveAttribute("inputmode", "numeric");
@@ -203,6 +50,7 @@ for (const width of [320, 390, 768, 1440]) {
 
       await page.reload();
       await expect(heading(page, "Enter your code")).toBeVisible();
+      await expect(text(page, "Check your inbox for a 6-digit code. It works for 10 minutes.")).toBeVisible();
       const kept = await page.evaluate(() => JSON.stringify({ ...sessionStorage }) + JSON.stringify({ ...localStorage }));
       expect(kept).not.toContain(email);
       const code = await codeFor(email);
@@ -212,7 +60,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(text(page, "Enter the 6-digit code from the e-mail.")).toBeVisible();
       await field(page, "6-digit code").fill(otherCode(code));
       await button(page, "Sign in").click();
-      await expect(text(page, "This code is invalid or has expired.")).toBeVisible();
+      await expect(text(page, "This code is not right or has expired. Check the 6 digits, or ask for a new code.")).toBeVisible();
       await field(page, "6-digit code").fill(`${code.slice(0, 3)} ${code.slice(3)}`);
       await button(page, "Sign in").click();
 
@@ -249,7 +97,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expectSound(page, "order page");
       await page.goto("/orders");
       await expect(heading(page, "Your orders")).toBeVisible();
-      await expect(heading(page, "From this browser")).toBeVisible();
+      await expect(heading(page, "On this device")).toBeVisible();
       await expect(link(page, order.reference)).toBeVisible();
       await expect(link(page, "Find an order")).toHaveAttribute("href", "/order-access");
       await expect(page.locator("main").getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
@@ -266,7 +114,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expectSound(page, "orders before saving");
       await button(page, `Save to my account (order ${order.reference})`).click();
       await expect(text(page, `Order ${order.reference} is saved to your account.`)).toBeVisible();
-      await expect(heading(page, "From this browser")).toHaveCount(0);
+      await expect(heading(page, "On this device")).toHaveCount(0);
       const saved = page.getByRole("region", { name: "Saved to your account" });
       await expect(saved.getByRole("link", { name: order.reference })).toBeVisible();
       await expectSound(page, "orders after saving");
@@ -355,6 +203,7 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(field(page, "Recipient name")).toHaveValue("Demo Mother");
       const masked = `This order will be saved to s•••@example.test.`;
       await expect(text(page, masked)).toBeVisible();
+      await expect(text(page, /No account needed/)).toHaveCount(0);
       await expect(text(page, email)).toHaveCount(0);
       await expectSound(page, "checkout, signed in");
       await button(page, "Continue to delivery").click();
@@ -365,6 +214,8 @@ for (const width of [320, 390, 768, 1440]) {
       await button(page, "Continue to payment").click();
       await expect(heading(page, "Review and pay")).toBeVisible();
       await expect(text(page, masked)).toBeVisible();
+      await expect(text(page, "Mum (Remera)")).toBeVisible();
+      await expect(text(page, /No account needed/)).toHaveCount(0);
       await expectSound(page, "payment, signed in");
       await pay(page, "+250788123000");
       const order = await confirmed(page);
@@ -428,6 +279,13 @@ for (const width of [320, 390, 768, 1440]) {
       await expectSound(page, "delete dialog");
       await dialog.getByLabel("6-digit code", { exact: true }).fill(await codeFor(email));
       const remove = dialog.getByRole("button", { name: "Delete my account for good" });
+      // The word is typed out, exactly: the button stays active and says what is missing.
+      const word = dialog.getByLabel("Type DELETE to confirm", { exact: true });
+      await word.fill("delete");
+      await remove.click();
+      await expect(dialog.getByText("Type DELETE in capital letters to confirm.", { exact: true })).toBeVisible();
+      await expect(word).toBeFocused();
+      await word.fill("DELETE");
       await remove.click();
       await expect(dialog.getByText(`Order ${order.reference} is not finished yet.`, { exact: false })).toBeVisible();
       await expect(dialog.getByRole("link", { name: "Message us on WhatsApp" })).toBeVisible();
@@ -543,9 +401,12 @@ for (const width of [320, 390, 768, 1440]) {
       await expect(text(page, "You are signed out.")).toBeVisible();
       await page.goto("/cart");
       await page.locator("main").getByRole("button", { name: /payment/i }).filter({ visible: true }).first().click();
-      await expect(text(page, "This order was closed on this device when its account was signed out.")).toBeVisible();
+      const closed = page.getByRole("alert").filter({ hasText: "This order no longer opens on this device." }).filter({ visible: true });
+      await expect(closed).toHaveCount(1);
+      await expect(closed).toContainText("If you approved the payment on your phone, it still counts: do not pay again.");
+      await expect(closed.getByRole("link", { name: "Find an order" })).toHaveAttribute("href", "/order-access");
       await expectSound(page, "an order closed at sign-out");
-      await link(page, "Sign in to see the order").click();
+      await closed.getByRole("link", { name: "Sign in" }).click();
       await finishSignIn(page, email, `${appOrigin()}/orders`);
       await expect(text(page, "Waiting for payment")).toBeVisible();
       errors.expectClean([refused(404, "/checkouts/")]);

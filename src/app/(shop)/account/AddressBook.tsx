@@ -4,18 +4,20 @@ import { useRef, useState } from "react";
 import { LocateFixed, MapPin } from "lucide-react";
 import { AccountError } from "@/components/account/AccountError";
 import { focusSoon } from "@/components/account/CodeField";
+import { Outcome } from "@/components/account/Outcome";
 import styles from "@/components/account/Account.module.css";
 import { Button } from "@/components/ui/Button";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
-import { api, ApiError, newIdempotencyKey } from "@/lib/api-client";
+import { api, ApiError } from "@/lib/api-client";
+import { createIntentKey } from "@/lib/intent-key";
 import { KIGALI_ZONES } from "@/lib/kigali-zones";
 import { displayRwandaPhone, toCanonicalRwandaPhone } from "@/lib/phone-input";
 import type { Point } from "@/lib/types";
 import { messages } from "@/messages";
 import type { SavedAddress } from "@/modules/customers/addresses";
+import { MAX_ADDRESSES } from "@/lib/shopper-account";
 import { DeliveryZonePicker } from "../checkout/LocationControls";
 
-const MAX_ADDRESSES = 5;
 const zoneAt = (point: Point | null) =>
   point ? (KIGALI_ZONES.find((zone) => Math.abs(zone.point.lat - point.lat) < 1e-5 && Math.abs(zone.point.lng - point.lng) < 1e-5) ?? null) : null;
 
@@ -51,7 +53,7 @@ function AddressForm({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const key = useRef<string | null>(null);
+  const [intentKey] = useState(createIntentKey);
   const intent = useRef(0);
 
   function show(next: Record<string, string>) {
@@ -102,26 +104,27 @@ function AddressForm({
     if (show(missing)) return;
     setBusy(true);
     setError(null);
-    key.current ??= newIdempotencyKey();
+    const body = {
+      label: label.trim(),
+      recipient: {
+        name: name.trim(),
+        phone: canonical,
+        ...(landmark.trim() ? { landmark: landmark.trim() } : {}),
+        ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
+      },
+      destination: point,
+    };
     try {
       const saved = await api<SavedAddress>(address ? `/account/addresses/${address.id}` : "/account/addresses", {
         method: address ? "PUT" : "POST",
-        idempotencyKey: key.current,
-        body: {
-          label: label.trim(),
-          recipient: {
-            name: name.trim(),
-            phone: canonical,
-            ...(landmark.trim() ? { landmark: landmark.trim() } : {}),
-            ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-          },
-          destination: point,
-        },
+        // Pressed again after a lost answer, it is the same request: never a second address.
+        idempotencyKey: intentKey.keyFor(body),
+        body,
       });
+      intentKey.answered();
       onSaved(saved);
     } catch (e) {
-      // Keep the key only when the request may not have arrived, so a retry never saves it twice.
-      if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) key.current = null;
+      intentKey.answered(e);
       const fields =
         e instanceof ApiError
           ? Object.fromEntries(e.fieldErrors.map((f) => [FIELD_IDS[f.field.startsWith("destination") ? "destination" : f.field], f.message]).filter(([id]) => id))
@@ -182,8 +185,8 @@ export function AddressBook({ initial }: { initial: SavedAddress[] }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [status, setStatus] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
+  const [done, setDone] = useState<{ text: string; at: number } | null>(null);
+  const say = (text: string) => setDone((before) => ({ text, at: (before?.at ?? 0) + 1 }));
 
   async function readAgain() {
     setAddresses((await api<{ items: SavedAddress[] }>("/account/addresses")).items);
@@ -192,13 +195,12 @@ export function AddressBook({ initial }: { initial: SavedAddress[] }) {
   async function act(address: SavedAddress, run: () => Promise<string>) {
     setBusy(address.id);
     setError(null);
-    setStatus("");
+    setDone(null);
     try {
-      const done = await run();
+      const result = await run();
       await readAgain();
       setRemoving(null);
-      setStatus(done);
-      heading.current?.focus();
+      say(result);
     } catch (e) {
       setError(e);
     } finally {
@@ -248,8 +250,7 @@ export function AddressBook({ initial }: { initial: SavedAddress[] }) {
       }}
       onSaved={(saved) => {
         setEditing(null);
-        setStatus(`${saved.label} is saved.`);
-        heading.current?.focus();
+        say(`${saved.label} is saved.`);
         void readAgain().catch(setError);
       }}
     />
@@ -257,12 +258,16 @@ export function AddressBook({ initial }: { initial: SavedAddress[] }) {
 
   return (
     <section className={styles.section} aria-labelledby="account-addresses">
-      <h2 id="account-addresses" ref={heading} tabIndex={-1} className={styles.heading}>
+      <h2 id="account-addresses" className={styles.heading}>
         Delivery addresses
       </h2>
-      <p role="status" className={status ? "label-text" : "visually-hidden"}>
-        {status}
-      </p>
+      {done ? (
+        <Outcome key={done.at}>
+          <p role="status" className="label-text">
+            {done.text}
+          </p>
+        </Outcome>
+      ) : null}
       {addresses.length === 0 && editing === null ? (
         <p className={styles.lead}>No saved address yet. Save one to fill in checkout with one tap.</p>
       ) : null}

@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { AccountError } from "@/components/account/AccountError";
 import { ClaimByCode, SaveOrderButton } from "@/components/account/ClaimOrder";
+import { focusSoon } from "@/components/account/CodeField";
+import { Outcome } from "@/components/account/Outcome";
 import styles from "@/components/account/Account.module.css";
 import { ProgressPill } from "@/components/shop/ShopBits";
-import type { StatusPill } from "@/components/shop/marketplace";
+import { orderStatusPill } from "@/components/shop/marketplace";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
@@ -17,28 +19,17 @@ import type { OrderSummary } from "@/modules/customers/orders";
 
 type Page = { items: OrderSummary[]; nextCursor: string | null; onThisBrowser: OrderSummary[] };
 
-// The words of the order page's badge, with an icon beside them.
-const STATUS: Record<OrderSummary["state"], StatusPill> = {
-  AWAITING_PAYMENT: { tone: "pending", icon: "clock", label: "Waiting for payment" },
-  PAID: { tone: "delivered", icon: "check", label: "Order confirmed" },
-  PREPARING: { tone: "packed", icon: "package", label: "Packed" },
-  ON_HOLD: { tone: "pending", icon: "alert", label: "On hold" },
-  DISPATCHED: { tone: "onWay", icon: "truck", label: "On the way" },
-  DELIVERED: { tone: "delivered", icon: "check", label: "Delivered" },
-  CANCELLED: { tone: "pending", icon: "x", label: "Cancelled" },
-};
-
 function OrderRow({ order, action }: { order: OrderSummary; action?: React.ReactNode }) {
   return (
     <li className={styles.item}>
       <div className={styles.itemMain}>
         <h3 className={styles.itemTitle}>
-          <Link href={`/orders/${order.id}`} className="tabular">
+          <Link id={`order-${order.id}`} href={`/orders/${order.id}`} className="tabular">
             {order.reference}
           </Link>
-          <ProgressPill status={STATUS[order.state]} />
+          <ProgressPill status={orderStatusPill(order.state)} />
         </h3>
-        <p>{order.itemTitles.join(", ")}</p>
+        <p>{order.itemTitles.join(", ") + (order.moreItems > 0 ? ` and ${order.moreItems} more` : "")}</p>
         <p className="tabular">
           {formatKigaliDateTime(order.createdAt)} · <Money amount={order.totalRwf} />
         </p>
@@ -65,15 +56,19 @@ export function OrderHistory({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [status, setStatus] = useState("");
+  const [done, setDone] = useState<{ text: string; at: number } | null>(null);
 
   async function loadMore() {
     setBusy(true);
     setError(null);
     try {
       const page = await api<Page>(`/account/orders?cursor=${cursor}`);
-      setSaved((now) => [...now, ...page.items.filter((order) => !now.some((known) => known.id === order.id))]);
+      const more = page.items.filter((order) => !saved.some((known) => known.id === order.id));
+      setSaved([...saved, ...more]);
       setCursor(page.nextCursor);
-      setStatus(page.items.length === 1 ? "1 more order loaded." : `${page.items.length} more orders loaded.`);
+      setStatus(more.length === 1 ? "1 more order loaded." : `${more.length} more orders loaded.`);
+      // On to the first new order: the button may be gone.
+      focusSoon(more[0] ? `order-${more[0].id}` : "saved-orders");
     } catch (e) {
       setError(e);
     } finally {
@@ -83,7 +78,8 @@ export function OrderHistory({
 
   /** The newest saved order comes first, so reading the first page again shows it. */
   async function readAgain(message: string) {
-    setStatus(message);
+    setDone((before) => ({ text: message, at: (before?.at ?? 0) + 1 }));
+    setStatus("");
     try {
       const page = await api<Page>("/account/orders");
       setSaved(page.items);
@@ -97,15 +93,19 @@ export function OrderHistory({
   return (
     <div className={styles.stack}>
       <h1 className={styles.title}>Your orders</h1>
-      {status ? <Notice tone="success" title={status} role="status" /> : null}
+      {done ? (
+        <Outcome key={done.at}>
+          <Notice tone="success" title={done.text} role="status" />
+        </Outcome>
+      ) : null}
       {signedIn ? (
         <section className={styles.section} aria-labelledby="saved-orders">
-          <h2 id="saved-orders" className={styles.heading}>
+          <h2 id="saved-orders" tabIndex={-1} className={styles.heading}>
             Saved to your account
           </h2>
           {saved.length === 0 ? (
             <p className={styles.lead}>
-              No orders yet. An order that you pay for while signed in is saved here by itself.
+              No orders yet. An order that you pay for while signed in is saved here automatically.
             </p>
           ) : (
             <ul className={styles.list}>
@@ -114,6 +114,9 @@ export function OrderHistory({
               ))}
             </ul>
           )}
+          <p role="status" className={status ? "label-text" : "visually-hidden"}>
+            {status}
+          </p>
           <AccountError error={error} next="/orders" />
           {cursor ? (
             <Button variant="secondary" full busy={busy} busyLabel="Loading orders" onClick={() => void loadMore()}>
@@ -126,10 +129,10 @@ export function OrderHistory({
       {!signedIn || local.length > 0 ? (
         <section className={styles.section} aria-labelledby="browser-orders">
           <h2 id="browser-orders" className={styles.heading}>
-            From this browser
+            On this device
           </h2>
           {local.length === 0 ? (
-            <p className={styles.lead}>No order was placed in this browser, or it is saved to an account.</p>
+            <p className={styles.lead}>No orders to show here. If you saved an order to an account, sign in to see it.</p>
           ) : (
             <>
               <p className={styles.lead}>
@@ -164,7 +167,7 @@ export function OrderHistory({
           <h2 id="older-order" className={styles.heading}>
             Add an order from another device
           </h2>
-          <ClaimByCode onSaved={() => void readAgain("The order is saved to your account.")} />
+          <ClaimByCode known={saved.map((order) => order.id)} onSaved={() => void readAgain("The order is saved to your account.")} />
         </section>
       ) : (
         <div className={styles.actions}>

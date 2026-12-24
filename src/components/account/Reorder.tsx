@@ -1,15 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
-import { api, ApiError, ensureGuestSession } from "@/lib/api-client";
+import { api, ensureGuestSession, isDefiniteRejection } from "@/lib/api-client";
+import { createIntentKey } from "@/lib/intent-key";
 import type { Cart } from "@/lib/types";
 import type { ReorderLine, ReorderResult } from "@/modules/cart/reorder";
 import { formatRwf } from "@/modules/shared/money";
-import { errorText } from "./CodeField";
+import { errorText, focusSoon } from "./CodeField";
 import styles from "./Account.module.css";
 
 // "Order again" (Phase 2 M4a, DR-201). The server adds what can still be bought to this browser's cart at
@@ -23,6 +24,10 @@ export function ReorderButton({ orderId }: { orderId: string }) {
   const { refresh, pending } = useCart();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [intentKey] = useState(createIntentKey);
+  // The cart as it was at the first press. Kept with the key until there is a definite answer, so that a
+  // second press after a lost answer is the same request and never doubles the cart.
+  const cartVersion = useRef<number | null>(null);
 
   async function reorder() {
     if (pending) {
@@ -31,29 +36,36 @@ export function ReorderButton({ orderId }: { orderId: string }) {
     }
     setBusy(true);
     setError(null);
+    let sent = false;
     try {
       await ensureGuestSession();
-      const { version } = await api<Cart>("/cart");
+      cartVersion.current ??= (await api<Cart>("/cart")).version;
+      const body = { expectedVersion: cartVersion.current };
+      sent = true;
       const { added, adjusted, skipped } = await api<ReorderResult>(`/orders/${orderId}/reorder`, {
         method: "POST",
-        body: { expectedVersion: version },
+        idempotencyKey: intentKey.keyFor(body),
+        body,
       });
+      intentKey.answered();
+      cartVersion.current = null;
       result = { added, adjusted, skipped };
       await refresh();
       router.push("/cart");
     } catch (e) {
-      setError(
-        e instanceof ApiError && (e.code === "UNCERTAIN" || e.status === 0)
-          ? "We could not confirm whether that worked. Check your cart before trying again."
-          : errorText(e),
-      );
+      const lost = sent && !isDefiniteRejection(e);
+      if (!lost) {
+        intentKey.answered(e);
+        cartVersion.current = null;
+      }
+      setError(lost ? "We could not confirm whether that worked. Choose “Order again” once more: nothing is added twice." : errorText(e));
       setBusy(false);
     }
   }
 
   return (
     <>
-      <Button busy={busy} busyLabel="Adding to your cart" onClick={() => void reorder()}>
+      <Button variant="secondary" busy={busy} busyLabel="Adding to your cart" onClick={() => void reorder()}>
         Order again
       </Button>
       {error ? <Notice tone="danger" title={error} role="alert" /> : null}
@@ -107,6 +119,7 @@ export function ReorderBanner() {
           onClick={() => {
             result = null;
             setChanges(null);
+            focusSoon("cart-heading");
           }}
         >
           Close this message

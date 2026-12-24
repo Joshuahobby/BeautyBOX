@@ -12,6 +12,7 @@ import { ProgressPill } from "@/components/shop/ShopBits";
 import {
   HELD_AT_HUB,
   multiShopOrderCopy,
+  orderStatusPill,
   shopPartStatus,
   tripShopsLabel,
   tripStatus,
@@ -97,32 +98,13 @@ function progress(order: CustomerOrderView): Step[] {
   }));
 }
 
-function statusBadgeFor(order: CustomerOrderView): {
-  label: string;
-  toneClass: string;
-} {
-  if (order.state === "DELIVERED") {
-    return { label: "Delivered", toneClass: styles.badgeDelivered! };
-  }
-  if (order.state === "DISPATCHED") {
-    return { label: "On the way", toneClass: styles.badgeOnWay! };
-  }
-  if (order.state === "PREPARING") {
-    return { label: "Packed", toneClass: styles.badgePacked! };
-  }
-  if (order.state === "PAID" && order.paymentState === "PAID") {
-    return { label: "Order confirmed", toneClass: styles.badgeDelivered! };
-  }
-  return {
-    label:
-      order.state === "ON_HOLD"
-        ? "On hold"
-        : order.state === "CANCELLED"
-          ? "Cancelled"
-          : "Pending",
-    toneClass: styles.badgePending!,
-  };
-}
+/** The words of the list on /orders, in this page's colours. */
+const BADGE = {
+  pending: styles.badgePending,
+  packed: styles.badgePacked,
+  onWay: styles.badgeOnWay,
+  delivered: styles.badgeDelivered,
+};
 
 // U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
 // session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
@@ -189,7 +171,7 @@ export default async function OrderPage({
           order.state as keyof typeof messages.order.states
         ];
   const steps = progress(order);
-  const badge = statusBadgeFor(order);
+  const badge = orderStatusPill(order.state as Parameters<typeof orderStatusPill>[0]);
   // M3b-2 (DR-190): an order from one place has one trip and one part, and shows neither list.
   const trips = order.fulfillments.length > 1 ? order.fulfillments : [];
   const shopParts = order.vendorSlices.length > 1 ? order.vendorSlices : [];
@@ -205,7 +187,7 @@ export default async function OrderPage({
     <div className="container page">
       <header className={styles.headerBanner}>
         <div className={styles.headerMain}>
-          <span className={styles.statusBadge + " " + badge.toneClass}>
+          <span className={styles.statusBadge + " " + BADGE[badge.tone]}>
             {badge.label}
           </span>
           <h1 className={styles.headerTitle}>

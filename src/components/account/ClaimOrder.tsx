@@ -1,16 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Button, ButtonLink } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
-import { api, ApiError } from "@/lib/api-client";
+import { api, ApiError, isDefiniteRejection } from "@/lib/api-client";
 import { toCanonicalRwandaPhone } from "@/lib/phone-input";
 import { signInHref } from "@/lib/shopper-account";
+import { CODE_EXPIRED, codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
+import type { OrderSummary } from "@/modules/customers/orders";
 import { useAccount } from "./AccountProvider";
 import { AccountError, ContactShop } from "./AccountError";
-import { CODE_REQUIRED, CodeField, focusSoon, ResendButton, useWait, type SentCode } from "./CodeField";
+import { CODE_REQUIRED, CodeField, codeSent, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
+import { Outcome } from "./Outcome";
 import styles from "./Account.module.css";
 
 // Saving an order to the account (Phase 2 M4a, DR-200): one tap for an order this browser can open, and
@@ -44,6 +48,7 @@ export function SaveOrderButton({
       onSaved();
     } catch (e) {
       setError(e);
+    } finally {
       setBusy(false);
     }
   }
@@ -61,14 +66,15 @@ export function SaveOrderButton({
 export function OrderPageClaim({ order, savedTo }: { order: { id: string; reference: string }; savedTo: "me" | "another" | "none" }) {
   const { status } = useAccount();
   const router = useRouter();
-  const [saved, setSaved] = useState(savedTo === "me");
+  const [justSaved, setJustSaved] = useState(false);
   const page = `/orders/${order.id}`;
-  if (saved)
-    return (
-      <span className={styles.saved} role="status">
-        <CheckCircle2 size={20} aria-hidden="true" /> Saved to your account
-      </span>
-    );
+  const saved = (
+    <span className={styles.saved} role="status">
+      <CheckCircle2 size={20} aria-hidden="true" /> Saved to your account
+    </span>
+  );
+  if (justSaved) return <Outcome>{saved}</Outcome>;
+  if (savedTo === "me") return saved;
   if (savedTo === "another" || status === "off" || status === "checking") return null;
   if (status === "guest")
     return (
@@ -81,26 +87,52 @@ export function OrderPageClaim({ order, savedTo }: { order: { id: string; refere
       order={order}
       next={page}
       onSaved={() => {
-        setSaved(true);
+        setJustSaved(true);
         router.refresh();
       }}
     />
   );
 }
 
-/** Adds an order placed on another device, with a code sent to the address on that order. */
-export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void }) {
+/**
+ * Adds an order placed on another device, with a code sent to the address on that order. `known` are the
+ * orders the page already lists as saved.
+ */
+export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () => void }) {
   const [reference, setReference] = useState("");
   const [phone, setPhone] = useState("");
   const [errors, setErrors] = useState<{ reference?: string; phone?: string; code?: string }>({});
   const [codeId, setCodeId] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  // After a reload the page no longer knows the order: a new code needs it again, and the old one still works.
+  const [askingAgain, setAskingAgain] = useState(false);
+  const [message, setMessage] = useState(codeSent(null, false));
   const [code, setCode] = useState("");
   const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const [wait, startWait] = useWait();
+  const [expired, setExpired] = useState(false);
+  const [busy, setBusy] = useState<"send" | "verify" | null>(null);
+  const [wait, startWait] = useWait("claim");
   const lock = useRef(false);
+  // An earlier try with this code got no answer, or the page was loaded again since: it may have worked.
+  const unsure = useRef(false);
   const clear = (field: keyof typeof errors) => setErrors((before) => ({ ...before, [field]: undefined }));
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      const saved = active ? savedCode("claim") : null;
+      if (!saved) return;
+      if (saved.expired) {
+        forgetCode("claim");
+        setExpired(true);
+        return;
+      }
+      unsure.current = true;
+      setCodeId(saved.codeId);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function send(event?: React.FormEvent) {
     event?.preventDefault();
@@ -113,23 +145,49 @@ export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void })
     setErrors(next);
     if (next.reference || next.phone) return focusSoon(next.reference ? "claim-reference" : "claim-phone");
     lock.current = true;
-    setBusy(true);
+    setBusy("send");
     setError(null);
+    setExpired(false);
     try {
       const sent = await api<SentCode>("/account/claim-codes", { method: "POST", body: { reference: reference.trim(), phone: canonical } });
+      keepCode("claim", sent.codeId);
+      unsure.current = false;
       setCodeId(sent.codeId);
+      setAskingAgain(false);
       setMessage(sent.message);
       setCode("");
       startWait(sent.resendAfterSeconds);
       focusSoon("claim-code");
     } catch (e) {
       const field = (name: string) => (e instanceof ApiError ? e.fieldErrors.find((f) => f.field === name)?.message : undefined);
-      if (field("reference") || field("phone")) setErrors({ reference: field("reference"), phone: field("phone") });
-      else setError(e);
+      if (field("reference") || field("phone")) {
+        setErrors({ reference: field("reference"), phone: field("phone") });
+        focusSoon(field("reference") ? "claim-reference" : "claim-phone");
+      } else setError(e);
       if (e instanceof ApiError && e.retryAfterSeconds) startWait(e.retryAfterSeconds);
     } finally {
       lock.current = false;
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+
+  function saved() {
+    forgetCode("claim");
+    setCodeId(null);
+    setCode("");
+    setReference("");
+    setPhone("");
+    onSaved();
+  }
+
+  /** The account shows this order now, or a saved order this page did not know: the lost try had worked. */
+  async function savedAfterAll(): Promise<boolean> {
+    const typed = reference.trim().toUpperCase();
+    try {
+      const { items } = await api<{ items: OrderSummary[] }>("/account/orders");
+      return typed ? items.some((order) => order.reference === typed) : items.some((order) => !known.includes(order.id));
+    } catch {
+      return false;
     }
   }
 
@@ -141,28 +199,30 @@ export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void })
       return focusSoon("claim-code");
     }
     lock.current = true;
-    setBusy(true);
+    setBusy("verify");
     setError(null);
     setErrors({});
     try {
-      const { orderId } = await api<{ orderId: string }>(`/account/claim-codes/${codeId}/verify`, { method: "POST", body: { code } });
-      setCodeId(null);
-      setReference("");
-      setPhone("");
-      onSaved(orderId);
+      await api<{ orderId: string }>(`/account/claim-codes/${codeId}/verify`, { method: "POST", body: { code } });
+      saved();
     } catch (e) {
-      if (e instanceof ApiError && e.reason === "PROOF_REJECTED") {
-        setErrors({ code: e.message });
+      const wrong = codeProblem("claim", e);
+      if (wrong && unsure.current && (await savedAfterAll())) return saved();
+      if (wrong) {
+        setErrors({ code: wrong });
         focusSoon("claim-code");
-      } else setError(e);
+      } else {
+        if (!isDefiniteRejection(e)) unsure.current = true;
+        setError(e);
+      }
     } finally {
       lock.current = false;
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   const failure = <ClaimError error={error} next="/orders" reference={reference} />;
-  if (codeId)
+  if (codeId && !askingAgain)
     return (
       <form className={styles.form} onSubmit={verify} noValidate>
         <p role="status">{message}</p>
@@ -171,12 +231,23 @@ export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void })
             clear("code");
           }} error={errors.code} />
         {failure}
-        <Button type="submit" full busy={busy} busyLabel="Checking the code">
+        <Button type="submit" full busy={busy === "verify"} disabled={busy !== null} busyLabel="Checking the code">
           Add this order
         </Button>
-        <ResendButton wait={wait} onClick={() => void send()} />
-        <Button variant="quiet" full onClick={() => {
+        <ResendButton
+          wait={wait}
+          busy={busy === "send"}
+          onClick={() => {
+            if (reference) return void send();
+            setAskingAgain(true);
+            focusSoon("claim-reference");
+          }}
+        />
+        <Button variant="quiet" full disabled={busy !== null} onClick={() => {
+            forgetCode("claim");
             setCodeId(null);
+            setError(null);
+            setErrors({});
             focusSoon("claim-reference");
           }}>
           Change the order number or phone
@@ -185,6 +256,8 @@ export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void })
     );
   return (
     <form className={styles.form} onSubmit={send} noValidate>
+      {askingAgain ? <p>Enter the order number and phone again to get a new code.</p> : null}
+      {expired ? <Notice tone="warning" title={CODE_EXPIRED} role="status" /> : null}
       <TextField
         id="claim-reference"
         label="Order number"
@@ -210,12 +283,25 @@ export function ClaimByCode({ onSaved }: { onSaved: (orderId: string) => void })
           clear("phone");
         }}
         error={errors.phone}
-        help="We send a code to the e-mail address on the order. An order without one cannot be added this way: contact us and we will help."
+        help="We send a code to the e-mail address on the order."
       />
       {failure}
-      <Button type="submit" full busy={busy} busyLabel="Sending the code" disabled={wait > 0}>
-        E-mail me a code
+      <Button type="submit" full busy={busy === "send"} busyLabel="Sending the code" disabled={wait > 0}>
+        {waitOr(wait, "E-mail me a code")}
       </Button>
+      {askingAgain ? (
+        <Button variant="secondary" full disabled={busy !== null} onClick={() => {
+            setAskingAgain(false);
+            setErrors({});
+            focusSoon("claim-code");
+          }}>
+          Enter the code you have
+        </Button>
+      ) : null}
+      <div>
+        <p className={styles.lead}>An order without an e-mail address cannot be added this way: contact us and we will help.</p>
+        <ContactShop about="Hello BeautyBOX, I want to add an order to my account. The order has no e-mail address. Can you help?" />
+      </div>
     </form>
   );
 }

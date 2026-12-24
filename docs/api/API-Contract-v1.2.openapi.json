@@ -10707,7 +10707,7 @@
       "delete": {
         "operationId": "signOutShopper",
         "summary": "CC-57: sign out of this browser, or of every browser",
-        "description": "This browser then no longer opens orders that are saved to the account; the cart stays. Signing out twice is fine. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. Any other query is 422. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
+        "description": "This browser then no longer opens orders that are saved to the account, paid or not, and its open checkout loses the recipient, the destination and the quote. The cart stays. The same happens when another customer signs in here, and when the account is deleted. Signing out twice is fine. With everywhere=true a live session is needed: without one the answer is 401 SESSION_ENDED, because nothing could be ended. Any other query is 422. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
         "security": [
           {},
           {
@@ -10948,10 +10948,15 @@
       "post": {
         "operationId": "claimOrder",
         "summary": "CC-57: save an order this browser can open to the account",
-        "description": "An order this browser cannot open is 404, like one that does not exist. 409 CONFLICT when another account has saved it. Saving it again changes nothing. From this site only (403), with an Idempotency-Key. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 120 requests per session in 10 minutes. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
+        "description": "Besides the account, the browser must show that it can open the order by itself: with the guest session that placed it, or with the order session of its private link. An order this browser cannot open is 404, like one that does not exist. 409 CONFLICT when another account has saved it. Saving it again changes nothing. From this site only (403), with an Idempotency-Key. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 120 requests per session in 10 minutes. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
         "security": [
           {
-            "AccountSession": []
+            "AccountSession": [],
+            "GuestSession": []
+          },
+          {
+            "AccountSession": [],
+            "OrderSession": []
           }
         ],
         "parameters": [
@@ -10996,15 +11001,17 @@
       "post": {
         "operationId": "reorder",
         "summary": "CC-57: put the items of an earlier order in the cart, at today's price",
-        "description": "No account is needed: any session that may open the order can use it. An order still waiting for payment is 409 ACTION_NOT_ALLOWED. Adds up to what is in stock and never changes the lines already there. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a replay returns the first answer with the cart as it is now. Counts towards the cart limit. From this site only. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
+        "description": "No account is needed: any session that may open the order can use it. The items go into the cart of the guest session (POST /session), so that session is always needed; an order session or an account session comes with it when the guest session alone cannot open the order. An order still waiting for payment is 409 ACTION_NOT_ALLOWED. Adds up to what is in stock and never changes the lines already there. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a replay returns the first answer with the cart as it is now. Counts towards the cart limit. From this site only. 404 NOT_FOUND while shopperAccountsEnabled is off, before anything else is read. Never cached (private, no-store).",
         "security": [
           {
             "GuestSession": []
           },
           {
+            "GuestSession": [],
             "OrderSession": []
           },
           {
+            "GuestSession": [],
             "AccountSession": []
           }
         ],
@@ -25362,7 +25369,8 @@
           "createdAt",
           "state",
           "totalRwf",
-          "itemTitles"
+          "itemTitles",
+          "moreItems"
         ],
         "properties": {
           "id": {
@@ -25398,7 +25406,14 @@
             "maxItems": 3,
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The first product names; a product is named once."
+          },
+          "moreItems": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How many products are not named in itemTitles."
           }
         },
         "description": "CC-57: enough to recognise an order. Who receives it, and where, is only on the order's own page."
@@ -25553,13 +25568,13 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "What the line saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed."
+                  "description": "What the ordered quantity (orderedQuantity) saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed."
                 },
                 "orderedBundleSavingRwf": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "What the added quantity saved through a bundle in the order."
+                  "description": "What the ordered quantity (orderedQuantity) saved through a bundle in the order."
                 }
               }
             },
@@ -25622,13 +25637,13 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "What the line saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed."
+                  "description": "What the ordered quantity (orderedQuantity) saves today through a bundle. Less than orderedBundleSavingRwf means that the bundle has ended or changed."
                 },
                 "orderedBundleSavingRwf": {
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 9007199254740991,
-                  "description": "What the added quantity saved through a bundle in the order."
+                  "description": "What the ordered quantity (orderedQuantity) saved through a bundle in the order."
                 },
                 "reason": {
                   "type": "string",

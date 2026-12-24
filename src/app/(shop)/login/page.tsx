@@ -4,6 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { afterSignIn } from "@/lib/shopper-account";
 import { shopperGoogleSignInEnabled } from "@/modules/customers/google";
 import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
+import { orderAccess, orderSessionTokensFrom } from "@/modules/orders/access";
+import { GUEST_COOKIE, resolveGuestSession } from "@/modules/session/guest-session";
 import { currentSettings } from "@/modules/settings/settings";
 import { LoginForm } from "./LoginForm";
 
@@ -22,11 +24,20 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (!(await currentSettings()).shopperAccountsEnabled) notFound();
   const query = await searchParams;
   const next = afterSignIn(one(query.next));
-  if (await resolveCustomer((await cookies()).get(ACCOUNT_COOKIE)?.value)) redirect(next);
+  const jar = await cookies();
+  if (await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value)) redirect(next);
+  // "Continue as guest" goes back to the order they came from, when this browser opens it by itself.
+  const guestOpensOrder =
+    next.startsWith("/orders/") &&
+    (await orderAccess(next.slice("/orders/".length), {
+      guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
+      orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
+      customer: null,
+    })) !== null;
   const google = shopperGoogleSignInEnabled();
   return (
     <div className="container page u-max-608">
-      <LoginForm next={next} google={google} connect={google && one(query.connect) === "google"} returned={one(query.error)} />
+      <LoginForm next={next} google={google} connect={google && one(query.connect) === "google"} returned={one(query.error)} guestOpensOrder={guestOpensOrder} />
     </div>
   );
 }

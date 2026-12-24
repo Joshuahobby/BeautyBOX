@@ -2,17 +2,18 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { AccountError, sessionOver } from "@/components/account/AccountError";
-import { forgetShopper, useAccount } from "@/components/account/AccountProvider";
+import { AccountError } from "@/components/account/AccountError";
+import { useAccount } from "@/components/account/AccountProvider";
 import { focusSoon } from "@/components/account/CodeField";
 import { DeleteAccountDialog } from "@/components/account/DeleteAccountDialog";
+import { Outcome } from "@/components/account/Outcome";
+import { SignOutError } from "@/components/account/SignOutError";
 import styles from "@/components/account/Account.module.css";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError } from "@/lib/api-client";
 import { productImage } from "@/lib/product-imagery";
-import { signInHref } from "@/lib/shopper-account";
 import { messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
 import type { SavedAddress } from "@/modules/customers/addresses";
@@ -44,8 +45,8 @@ export function AccountView({
       </section>
       <Details profile={profile} google={google} />
       <AddressBook initial={addresses} />
+      <SignOut email={profile.email} />
       <Favorites initial={favorites} />
-      <SignOut />
     </div>
   );
 }
@@ -54,7 +55,7 @@ function Details({ profile, google }: { profile: Profile; google: boolean }) {
   const [name, setName] = useState(profile.displayName ?? "");
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [status, setStatus] = useState("");
+  const [saves, setSaves] = useState(0);
   const [busy, setBusy] = useState(false);
 
   async function save(event: React.FormEvent) {
@@ -63,11 +64,10 @@ function Details({ profile, google }: { profile: Profile; google: boolean }) {
     setBusy(true);
     setNameError(null);
     setError(null);
-    setStatus("");
     try {
       const saved = await api<Profile>("/account/profile", { method: "PATCH", body: { displayName: name.trim() || null } });
       setName(saved.displayName ?? "");
-      setStatus("Your name is saved.");
+      setSaves((n) => n + 1);
     } catch (e) {
       const field = e instanceof ApiError ? e.fieldErrors.find((f) => f.field === "displayName") : undefined;
       if (field) setNameError(field.message);
@@ -88,9 +88,13 @@ function Details({ profile, google }: { profile: Profile; google: boolean }) {
       </div>
       <form className={styles.form} onSubmit={save} noValidate>
         <TextField id="account-name" label="Your name" optional autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} error={nameError} />
-        <p role="status" className={status ? "label-text" : "visually-hidden"}>
-          {status}
-        </p>
+        {saves > 0 && !busy && !error && !nameError ? (
+          <Outcome key={saves}>
+            <p role="status" className="label-text">
+              Your name is saved.
+            </p>
+          </Outcome>
+        ) : null}
         <AccountError error={error} next="/account" />
         <div className={styles.actions}>
           <Button type="submit" variant="secondary" busy={busy} busyLabel="Saving">
@@ -102,8 +106,12 @@ function Details({ profile, google }: { profile: Profile; google: boolean }) {
   );
 }
 
+const FAVORITES_SHOWN = 10;
+
 function Favorites({ initial }: { initial: PublicProduct[] }) {
   const [products, setProducts] = useState(initial);
+  const [all, setAll] = useState(initial.length <= FAVORITES_SHOWN);
+  const shown = all ? products : products.slice(0, FAVORITES_SHOWN);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [status, setStatus] = useState("");
@@ -137,7 +145,7 @@ function Favorites({ initial }: { initial: PublicProduct[] }) {
         </p>
       ) : (
         <ul className={styles.list}>
-          {products.map((product) => {
+          {shown.map((product) => {
             const image = productImage(product);
             const prices = product.variants.map((variant) => variant.priceRwf);
             const lowest = Math.min(...prices);
@@ -146,7 +154,9 @@ function Favorites({ initial }: { initial: PublicProduct[] }) {
                 {image ? <img className={styles.thumb} src={image.url} alt="" width={64} height={64} loading="lazy" /> : null}
                 <div className={styles.itemMain}>
                   <h3 className={styles.itemTitle}>
-                    <Link href={`/products/${product.slug}`}>{product.title}</Link>
+                    <Link id={`favorite-${product.id}`} href={`/products/${product.slug}`}>
+                      {product.title}
+                    </Link>
                   </h3>
                   <p className="tabular">
                     {Math.max(...prices) === lowest ? null : "From "}
@@ -162,12 +172,24 @@ function Favorites({ initial }: { initial: PublicProduct[] }) {
           })}
         </ul>
       )}
+      {products.length > shown.length ? (
+        <Button
+          variant="secondary"
+          full
+          onClick={() => {
+            setAll(true);
+            focusSoon(`favorite-${products[FAVORITES_SHOWN]!.id}`);
+          }}
+        >
+          Show all favourites
+        </Button>
+      ) : null}
       <AccountError error={error} next="/account" />
     </section>
   );
 }
 
-function SignOut() {
+function SignOut({ email }: { email: string }) {
   const { signOut } = useAccount();
   const [busy, setBusy] = useState<"here" | "everywhere" | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -178,12 +200,6 @@ function SignOut() {
     try {
       await signOut(scope);
     } catch (e) {
-      if (scope && sessionOver(e)) {
-        // The sign-in had already ended here, so it could not end the others.
-        forgetShopper("again");
-        window.location.assign(signInHref("/account"));
-        return;
-      }
       setError(e);
       setBusy(null);
     }
@@ -195,7 +211,7 @@ function SignOut() {
         Sign out
       </h2>
       <p className={styles.lead}>
-        Your cart stays on this device. Paid orders in your account no longer open here until you sign in again, and order alerts on this
+        Your cart stays on this device. Orders in your account no longer open here until you sign in again, and order alerts on this
         device are turned off.
       </p>
       <div className={styles.actions}>
@@ -205,9 +221,9 @@ function SignOut() {
         <Button variant="secondary" busy={busy === "everywhere"} disabled={busy !== null} busyLabel="Signing out" onClick={() => void leave("everywhere")}>
           Sign out on all devices
         </Button>
-        <DeleteAccountDialog />
+        <DeleteAccountDialog email={email} />
       </div>
-      <AccountError error={error} next="/account" />
+      <SignOutError error={error} />
     </section>
   );
 }

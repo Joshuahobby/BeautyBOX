@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/TextField";
 import { ApiError } from "@/lib/api-client";
 import { waitText } from "@/lib/shopper-account";
+import { keepWait, waitLeft, type CodeUse } from "@/lib/shopper-codes";
 import { messages } from "@/messages";
 
 /** The answer to every request for an e-mailed code. */
@@ -13,9 +14,12 @@ export type SentCode = { codeId: string; expiresAt: string; resendAfterSeconds: 
 /** Moves the focus after the next paint, for a control that replaces the one just pressed. */
 export const focusSoon = (id: string) => window.requestAnimationFrame(() => document.getElementById(id)?.focus());
 
-/** Above the field. The field's own help says where to look when the e-mail is not there. */
-export const CODE_SENT = "Check your inbox for a 6-digit code. It works for 10 minutes.";
-export const CODE_SENT_AGAIN = "Check your inbox for a new 6-digit code. It works for 10 minutes.";
+/**
+ * Above the field. The address is named only while the page knows it: it is never stored, so after a reload
+ * the sentence does without it. The field's own help says where to look when the e-mail is not there.
+ */
+export const codeSent = (address: string | null, again: boolean) =>
+  `Check ${address ? `the inbox of ${address}` : "your inbox"} for a ${again ? "new " : ""}6-digit code. It works for 10 minutes.`;
 
 export const CODE_REQUIRED = "Enter the 6-digit code from the e-mail.";
 
@@ -48,25 +52,38 @@ export function CodeField({
   );
 }
 
-/** Seconds left before another code may be asked for. */
-export function useWait(): [number, (seconds: number) => void] {
-  const [until, setUntil] = useState(0);
-  const [now, setNow] = useState(0);
-  const left = Math.max(0, Math.ceil((until - now) / 1000));
+/** Seconds left before another code may be asked for. The end survives a reload. */
+export function useWait(use: CodeUse): [number, (seconds: number) => void] {
+  const [left, setLeft] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) setLeft(waitLeft(use));
+    });
+    return () => {
+      active = false;
+    };
+  }, [use]);
+  const ending = useRef(0);
   useEffect(() => {
     if (left === 0) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), 1000);
+    // Counted from the end, not in steps: a phone that slept shows the right time when it wakes.
+    if (ending.current <= Date.now()) ending.current = Date.now() + left * 1000;
+    const timer = window.setTimeout(() => setLeft(Math.max(0, Math.ceil((ending.current - Date.now()) / 1000))), 1000);
     return () => window.clearTimeout(timer);
-  }, [left, now]);
+  }, [left]);
   return [
     left,
     (seconds) => {
-      const start = Date.now();
-      setNow(start);
-      setUntil(start + seconds * 1000);
+      ending.current = Date.now() + seconds * 1000;
+      keepWait(use, seconds);
+      setLeft(seconds);
     },
   ];
 }
+
+/** On a button that has to wait: how long, instead of a grey button without a reason. */
+export const waitOr = (wait: number, words: string) => <span className="tabular">{wait > 0 ? `Try again in ${waitText(wait)}` : words}</span>;
 
 /** Inactive until the wait ends, because asking too early still counts towards the limit. */
 export function ResendButton({ wait, busy, onClick }: { wait: number; busy?: boolean; onClick: () => void }) {

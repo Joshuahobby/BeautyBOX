@@ -11,6 +11,7 @@
 
 import type { MarketNav } from "@/lib/market-nav";
 import type { Cart, CartLine, CartMarketplace, Checkout } from "@/lib/types";
+import type { OrderSummary } from "@/modules/customers/orders";
 
 const plural = new Intl.PluralRules("en");
 const listOf = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
@@ -309,6 +310,26 @@ export function bagProblemFrom(message: string): BagProblem | null {
 export type StatusTone = "pending" | "packed" | "onWay" | "delivered";
 export type StatusIcon = "clock" | "package" | "truck" | "check" | "alert" | "x";
 export type StatusPill = { tone: StatusTone; icon: StatusIcon; label: string };
+
+/** Where the whole order stands, in the same words on /orders and on the order's own page. */
+export function orderStatusPill(state: OrderSummary["state"]): StatusPill {
+  switch (state) {
+    case "AWAITING_PAYMENT":
+      return { tone: "pending", icon: "clock", label: "Waiting for payment" };
+    case "PAID":
+      return { tone: "delivered", icon: "check", label: "Order confirmed" };
+    case "PREPARING":
+      return { tone: "packed", icon: "package", label: "Packed" };
+    case "ON_HOLD":
+      return { tone: "pending", icon: "alert", label: "On hold" };
+    case "DISPATCHED":
+      return { tone: "onWay", icon: "truck", label: "On the way" };
+    case "DELIVERED":
+      return { tone: "delivered", icon: "check", label: "Delivered" };
+    case "CANCELLED":
+      return { tone: "pending", icon: "x", label: "Cancelled" };
+  }
+}
 
 /** Where one rider trip of the order stands. */
 export function tripStatus(trip: { state: string }): StatusPill {

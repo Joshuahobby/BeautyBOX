@@ -1,27 +1,50 @@
 "use client";
 
 import { Dialog } from "radix-ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { stopOrderAlerts } from "@/components/pwa/OrderAlerts";
 import { Button } from "@/components/ui/Button";
-import { api, ApiError } from "@/lib/api-client";
-import { AccountError, ContactShop, sessionOver } from "./AccountError";
+import { TextField } from "@/components/ui/TextField";
+import { api, ApiError, isDefiniteRejection } from "@/lib/api-client";
+import { codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
+import { AccountError, ContactShop } from "./AccountError";
 import { forgetShopper } from "./AccountProvider";
-import { CODE_REQUIRED, CODE_SENT, CODE_SENT_AGAIN, CodeField, ResendButton, useWait, type SentCode } from "./CodeField";
+import { CODE_REQUIRED, CodeField, codeSent, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
+import { sessionOver } from "./session-over";
 import styles from "./Account.module.css";
 
-/** Deletes the account after a code sent to its own address (DR-201). */
-export function DeleteAccountDialog() {
+const CONFIRM = "DELETE";
+const CONFIRM_REQUIRED = "Type DELETE in capital letters to confirm.";
+
+/** Deletes the account after a code sent to its own address, and the word typed out (DR-201). */
+export function DeleteAccountDialog({ email }: { email: string }) {
   const [open, setOpen] = useState(false);
   const [codeId, setCodeId] = useState<string | null>(null);
   const [again, setAgain] = useState(false);
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<"send" | "delete" | null>(null);
-  const [wait, startWait] = useWait();
+  const [wait, startWait] = useWait("deletion");
   // An earlier try got no clear answer, so "signed out" now means that it did work.
   const unanswered = useRef(false);
+
+  // A reload while the code is on its way, for example after reading the e-mail: go on where they were.
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      const saved = active ? savedCode("deletion") : null;
+      if (!saved) return;
+      if (saved.expired) return forgetCode("deletion");
+      setCodeId(saved.codeId);
+      setOpen(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function send() {
     setBusy("send");
@@ -29,11 +52,12 @@ export function DeleteAccountDialog() {
     setCodeError(null);
     try {
       const sent = await api<SentCode>("/account/deletion-code", { method: "POST" });
+      keepCode("deletion", sent.codeId);
       setCodeId(sent.codeId);
       setAgain(codeId !== null);
       setCode("");
       startWait(sent.resendAfterSeconds);
-      window.requestAnimationFrame(() => document.getElementById("delete-code")?.focus());
+      focusSoon("delete-code");
     } catch (e) {
       if (e instanceof ApiError && e.retryAfterSeconds) startWait(e.retryAfterSeconds);
       setError(e);
@@ -42,30 +66,35 @@ export function DeleteAccountDialog() {
     }
   }
 
-  function gone() {
+  async function gone() {
+    await stopOrderAlerts();
     forgetShopper("deleted");
     window.location.replace("/");
   }
 
   async function remove(event: React.FormEvent) {
     event.preventDefault();
-    if (code.length !== 6) {
-      setCodeError(CODE_REQUIRED);
-      document.getElementById("delete-code")?.focus();
-      return;
-    }
+    const typed = confirm.trim();
+    const codeMissing = code.length !== 6;
+    setCodeError(codeMissing ? CODE_REQUIRED : null);
+    setConfirmError(typed === CONFIRM ? null : CONFIRM_REQUIRED);
+    if (codeMissing || typed !== CONFIRM) return focusSoon(codeMissing ? "delete-code" : "delete-confirm");
     setBusy("delete");
     setError(null);
-    setCodeError(null);
     try {
-      await api("/account/deletion", { method: "POST", body: { codeId, code, confirm: "DELETE" } });
-      await stopOrderAlerts();
-      gone();
+      await api("/account/deletion", { method: "POST", body: { codeId, code, confirm: typed } });
+      await gone();
     } catch (e) {
-      if (unanswered.current && sessionOver(e)) return gone();
-      if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500) unanswered.current = true;
-      if (e instanceof ApiError && e.reason === "PROOF_REJECTED") setCodeError(e.message);
-      else setError(e);
+      if (unanswered.current && sessionOver(e)) return void gone();
+      if (!isDefiniteRejection(e)) unanswered.current = true;
+      const wrong = codeProblem("deletion", e);
+      if (wrong) {
+        setCodeError(wrong);
+        focusSoon("delete-code");
+      } else if (e instanceof ApiError && e.fieldErrors.some((f) => f.field === "confirm")) {
+        setConfirmError(CONFIRM_REQUIRED);
+        focusSoon("delete-confirm");
+      } else setError(e);
       setBusy(null);
     }
   }
@@ -81,6 +110,10 @@ export function DeleteAccountDialog() {
           setError(null);
           setCode("");
           setCodeError(null);
+          setConfirm("");
+          setConfirmError(null);
+          // Closed on purpose: a reload does not open it again. The code itself still works on this page.
+          forgetCode("deletion");
         }
       }}
     >
@@ -97,12 +130,14 @@ export function DeleteAccountDialog() {
               undone.
             </p>
             <p>
-              Your orders stay with BeautyBOX, because tax law requires us to keep sales records. They no longer open from an account.
+              Your orders stay with BeautyBOX, because tax law requires us to keep sales records. You will not be able to open them here
+              any more. Write down the order numbers if you may need help later.
             </p>
+            <p>If you also sell on BeautyBOX, your shop stays open.</p>
           </div>
           {codeId ? (
             <form className={styles.form} onSubmit={remove} noValidate>
-              <p role="status">{again ? CODE_SENT_AGAIN : CODE_SENT}</p>
+              <p role="status">{codeSent(email, again)}</p>
               <CodeField
                 id="delete-code"
                 value={code}
@@ -112,6 +147,20 @@ export function DeleteAccountDialog() {
                 }}
                 error={codeError}
               />
+              <TextField
+                id="delete-confirm"
+                label="Type DELETE to confirm"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                maxLength={20}
+                value={confirm}
+                onChange={(event) => {
+                  setConfirm(event.target.value);
+                  setConfirmError(null);
+                }}
+                error={confirmError}
+              />
               <Button type="submit" full busy={busy === "delete"} disabled={busy !== null} busyLabel="Deleting your account">
                 Delete my account for good
               </Button>
@@ -119,14 +168,14 @@ export function DeleteAccountDialog() {
             </form>
           ) : (
             <Button full busy={busy === "send"} disabled={wait > 0} busyLabel="Sending the code" onClick={() => void send()}>
-              E-mail me a code to confirm
+              {waitOr(wait, "E-mail me a code to confirm")}
             </Button>
           )}
           <AccountError error={error} next="/account">
             {refused ? <ContactShop about={`Hello BeautyBOX, I want to delete my account. The answer was: ${error.message}`} /> : null}
           </AccountError>
           <Dialog.Close asChild>
-            <Button variant="quiet" disabled={busy !== null}>
+            <Button variant="secondary" disabled={busy !== null}>
               Keep my account
             </Button>
           </Dialog.Close>

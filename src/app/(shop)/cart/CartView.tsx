@@ -18,7 +18,7 @@ import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
 import { useAccount } from "@/components/account/AccountProvider";
-import { ClosedAtSignOut } from "@/components/account/CheckoutAccount";
+import { ClosedOrder } from "@/components/account/CheckoutAccount";
 import { ReorderBanner } from "@/components/account/Reorder";
 import { SavedItems } from "@/components/shop/MarketplaceContext";
 import { ShopStatusPill } from "@/components/shop/ShopBits";
@@ -85,7 +85,7 @@ export function CartView({
   } | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The unfinished payment could not be opened: "closed" when its account was signed out here (DR-200).
+  // The unfinished payment could not be opened: "closed" when it no longer opens in this browser (DR-200).
   const accountsOn = useAccount().status !== "off";
   const [pendingProblem, setPendingProblem] = useState<string | null>(null);
   // Save shop for later (M3b-2): the shop being saved, what was just saved, and what went wrong.
@@ -268,7 +268,7 @@ export function CartView({
   if (cart.lines.length === 0) {
     return (
       <div className={styles.emptyState}>
-        <h1 className={styles.emptyTitle}>{messages.cart.heading}</h1>
+        <h1 id="cart-heading" tabIndex={-1} className={styles.emptyTitle}>{messages.cart.heading}</h1>
         <ReorderBanner />
         <p className={styles.emptyPrimary}>{messages.cart.empty}</p>
         <p className={styles.emptySub}>
@@ -539,7 +539,7 @@ export function CartView({
         </Notice>
       ) : null}
       {pendingProblem === "closed" ? (
-        <ClosedAtSignOut />
+        <ClosedOrder />
       ) : pendingProblem ? (
         <Notice tone="danger" title={pendingProblem} role="alert" />
       ) : null}
