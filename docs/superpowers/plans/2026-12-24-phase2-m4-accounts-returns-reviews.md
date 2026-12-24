@@ -388,7 +388,7 @@ it("does not change the product version or the shop's updated time when a rating
 
 - Wave D may start while Wave C is in review. Its branch is cut from `t3/phase2-m4` and brought up to `main` after M4a merges.
 - Each task has its own worktree, `LOCAL_PG_PORT` (54401–54408) and `E2E_PORT` (3201–3208). At most two heavy test runs at once on this computer.
-- Claude implements the identity, claim, money and review engines (Tasks 1, 2, 3, 6, 7); Claude or Antigravity builds Task 4 and the screens. The reviewer is always the other model family. Tasks 1, 2, 3 and 6 also get a security review against Global Constraints.
+- Claude implements the identity, claim, money and review engines (Tasks 1, 2, 3, 6, 7); Claude or Antigravity builds Task 4 and the screens. The reviewer is always the other model family. **Changed for M4a on 24 December 2026:** Antigravity's quota ran out until about 28 December, so the founder chose fresh Claude reviewers, who did not write the code, for every M4a review, including the final one. Tasks 1, 2, 3 and 6 also get a security review against Global Constraints.
 - The merge and hosted migration of each release wait for CI, as in M3.
 
 ## What only the founder can do
