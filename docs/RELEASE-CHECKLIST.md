@@ -127,7 +127,7 @@ As of 15 December 2026, marketplace access and Vendor signup flags are added off
 
 **M4a prerequisites (24 December 2026).** M4a merges with `shopperAccountsEnabled` off. Its seller statements have no switch.
 
-- **Before the merge.** The founder reads the statement wording in `src/modules/ledger/statement-wording.ts`: sellers see it as soon as M4a is live (DR-202).
+- **Before the merge.** ✅ The founder approved the statement wording in `src/modules/ledger/statement-wording.ts` on 24 December 2026. Sellers see it as soon as M4a is live (DR-202).
 - **Before `shopperAccountsEnabled` goes on.** The founder approves the privacy text and the new shopper wording; real customer e-mail and Cloudflare Turnstile keys are set (a hosted shop refuses the switch without them); the sign-in is checked on physical phones, including leaving the browser for the mail app and coming back.
 - **Before `SHOPPER_GOOGLE_SIGN_IN=on`.** All of these, checked on isolated staging:
   1. `/login/google/callback` is allow-listed in Supabase.
