@@ -67,6 +67,16 @@ import {
   type StepKey,
 } from "./parts";
 import { DeliveryZonePicker } from "./LocationControls";
+import { useAccount } from "@/components/account/AccountProvider";
+import {
+  CheckoutAccountNote,
+  CheckoutSignIn,
+  ClosedAtSignOut,
+  SavedAddressChoices,
+  SaveThisAddress,
+  useSavedAddresses,
+} from "@/components/account/CheckoutAccount";
+import type { SavedAddress } from "@/modules/customers/addresses";
 import styles from "./checkout.module.css";
 
 // A quick browser check; the server validates the address properly (DR-059). The field
@@ -198,6 +208,10 @@ export function CheckoutFlow({
   const [uncertain, setUncertain] = useState(false);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // M4a (DR-200): the checkout answers 404 after its account was signed out in this browser.
+  const [closed, setClosed] = useState(false);
+  const accountStatus = useAccount().status;
+  const savedAddresses = useSavedAddresses();
   const [step, setStep] = useState<StepKey>("details");
   const [stepAnnouncement, setStepAnnouncement] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -333,6 +347,7 @@ export function CheckoutFlow({
         setNotice(messages.payment.failedRecheck);
       }
     } catch (e) {
+      setClosed(e instanceof ApiError && e.status === 404);
       setLoadError(e instanceof ApiError ? e.message : messages.errors.generic);
     }
   }, [refreshCart, router, mobile]);
@@ -499,6 +514,24 @@ export function CheckoutFlow({
     setLocationMessage(
       `Area selected: ${zone.name}. This uses an approximate neighbourhood location. Add your building or gate landmark so our rider can find you.`,
     );
+  }
+
+  // A saved address only fills in the form: the server still checks the area and the fee. It is not
+  // written to this device's delivery location, because the address belongs to the account.
+  function pickSavedAddress({ recipient, destination: point, label }: SavedAddress) {
+    pinIntent.current++;
+    setResolvingPlace(false);
+    setLocating(false);
+    setName(recipient.name);
+    setPhone(displayRwandaPhone(recipient.phone));
+    setLandmark(recipient.landmark ?? "");
+    setInstructions(recipient.instructions ?? "");
+    setDestination(point);
+    setPlaceLabel(label);
+    setQuote(null);
+    setProblem(null);
+    setDetailsIssues([]);
+    setLocationMessage(`Delivery location: your saved address ${label}.`);
   }
 
   async function choosePlace(place: PlaceSuggestion) {
@@ -912,7 +945,7 @@ export function CheckoutFlow({
     return (
       <div className="stack-4">
         <h1 className="page-title">Checkout</h1>
-        <Notice
+        {closed && accountStatus !== "off" ? <ClosedAtSignOut /> : <Notice
           tone="danger"
           title={loadError}
           actions={
@@ -920,7 +953,7 @@ export function CheckoutFlow({
               {messages.catalog.retry}
             </Button>
           }
-        />
+        />}
       </div>
     );
   }
@@ -994,6 +1027,7 @@ export function CheckoutFlow({
                 Who should we contact about this delivery?
               </p>
               <ErrorSummary ref={summaryRef} issues={detailsIssues} />
+              <SavedAddressChoices addresses={savedAddresses.addresses} onPick={pickSavedAddress} />
               <TextField
                 id="recipient-name"
                 label={messages.checkout.recipientName}
@@ -1073,7 +1107,12 @@ export function CheckoutFlow({
                   />
                 </details>
               )}
-              <p className="label-text muted">{messages.checkout.noAccount}</p>
+              {accountStatus === "signed-in" ? (
+                <CheckoutAccountNote />
+              ) : (
+                <p className="label-text muted">{messages.checkout.noAccount}</p>
+              )}
+              <CheckoutSignIn />
               <Button type="submit" full>
                 Continue to delivery
               </Button>
@@ -1217,6 +1256,19 @@ export function CheckoutFlow({
                   maxLength={500}
                 />
               </details>
+              {destination ? (
+                <SaveThisAddress
+                  draft={{
+                    name,
+                    phone: toCanonicalRwandaPhone(phone),
+                    landmark,
+                    instructions,
+                    destination,
+                  }}
+                  addresses={savedAddresses.addresses}
+                  onSaved={savedAddresses.add}
+                />
+              ) : null}
               {quoteExpired ? (
                 <Notice tone="warning" title={messages.checkout.quoteExpired} />
               ) : null}
@@ -1255,6 +1307,7 @@ export function CheckoutFlow({
                 destination={checkout.destination}
                 placeLabel={placeLabel}
               />
+              <CheckoutAccountNote />
               {previousFee !== null ? (
                 <Notice
                   tone="warning"

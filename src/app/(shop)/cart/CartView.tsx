@@ -17,6 +17,9 @@ import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
+import { useAccount } from "@/components/account/AccountProvider";
+import { ClosedAtSignOut } from "@/components/account/CheckoutAccount";
+import { ReorderBanner } from "@/components/account/Reorder";
 import { SavedItems } from "@/components/shop/MarketplaceContext";
 import { ShopStatusPill } from "@/components/shop/ShopBits";
 import {
@@ -82,6 +85,9 @@ export function CartView({
   } | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The unfinished payment could not be opened: "closed" when its account was signed out here (DR-200).
+  const accountsOn = useAccount().status !== "off";
+  const [pendingProblem, setPendingProblem] = useState<string | null>(null);
   // Save shop for later (M3b-2): the shop being saved, what was just saved, and what went wrong.
   const [savingShop, setSavingShop] = useState<string | null>(null);
   const [savedShop, setSavedShop] = useState<string | null>(null);
@@ -204,11 +210,22 @@ export function CartView({
 
   async function openPendingPayment(current: Cart) {
     if (!current.checkoutId) return;
-    const checkout = await api<Checkout>(`/checkouts/${current.checkoutId}`);
-    if (checkout.activeAttemptId) {
-      runViewTransition(() => {
-        router.push(`/payment/${checkout.activeAttemptId}`);
-      });
+    setPendingProblem(null);
+    try {
+      const checkout = await api<Checkout>(`/checkouts/${current.checkoutId}`);
+      if (checkout.activeAttemptId) {
+        runViewTransition(() => {
+          router.push(`/payment/${checkout.activeAttemptId}`);
+        });
+      }
+    } catch (e) {
+      setPendingProblem(
+        accountsOn && e instanceof ApiError && e.status === 404
+          ? "closed"
+          : e instanceof ApiError
+            ? e.message
+            : messages.errors.generic,
+      );
     }
   }
 
@@ -252,6 +269,7 @@ export function CartView({
     return (
       <div className={styles.emptyState}>
         <h1 className={styles.emptyTitle}>{messages.cart.heading}</h1>
+        <ReorderBanner />
         <p className={styles.emptyPrimary}>{messages.cart.empty}</p>
         <p className={styles.emptySub}>
           Everything on the shelf is in our Kigali shop, ready to pack.
@@ -520,6 +538,13 @@ export function CartView({
           <p>{messages.cart.paymentPending}</p>
         </Notice>
       ) : null}
+      {pendingProblem === "closed" ? (
+        <ClosedAtSignOut />
+      ) : pendingProblem ? (
+        <Notice tone="danger" title={pendingProblem} role="alert" />
+      ) : null}
+
+      <ReorderBanner />
 
       <SavedItems lead={savedShop} onRestored={() => setSavedShop(null)} />
 

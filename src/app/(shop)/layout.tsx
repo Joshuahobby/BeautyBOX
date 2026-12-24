@@ -3,6 +3,7 @@ import { shopperConfig, disabledConfig } from "@/modules/settings/mobile";
 import { hasMobile } from "@/pwa/config";
 import { Recovery } from "@/components/pwa/Recovery";
 import { MobileProvider, MobileBanner } from "@/components/pwa/Mobile";
+import { AccountProvider, SignedOutNote } from "@/components/account/AccountProvider";
 import { CartProvider } from "@/components/cart/CartProvider";
 import { DeliveryPickerProvider } from "@/components/delivery/DeliveryPicker";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
@@ -52,6 +53,8 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
   // M3b-2: the "Shops" link and the shop-limit dialog exist only while the marketplace is open.
   // Settings that cannot be read count as off.
   const marketplaceEnabled = settings?.marketplaceEnabled === true;
+  // M4a (DR-199): with shopper accounts off, the pages carry no account link and ask for no session.
+  const accountsEnabled = settings?.shopperAccountsEnabled === true;
   const nav: MarketNav = buildNav(items, state);
   const footerDepts = activeDepartments(items);
   const hasLocal = items.some((i) => i.local);
@@ -63,6 +66,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
       className={theme.theme + (state.theme ? " " + theme[state.theme] : "")}
     >
       <MobileProvider config={mobile}>
+       <AccountProvider enabled={accountsEnabled}>
         <CartProvider>
          <MarketplaceProvider enabled={marketplaceEnabled}>
           <DeliveryPickerProvider placeSearch={placeSearch}>
@@ -76,10 +80,12 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
               topLong={state.topLong}
               topShort={state.topShort}
               marketplaceEnabled={marketplaceEnabled}
+              accountsEnabled={accountsEnabled}
             />
             <MobileBanner />
             <Recovery />
             <main id="main" tabIndex={-1}>
+              {accountsEnabled ? <SignedOutNote /> : null}
               {children}
             </main>
             <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
@@ -88,6 +94,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
           </DeliveryPickerProvider>
          </MarketplaceProvider>
         </CartProvider>
+       </AccountProvider>
       </MobileProvider>
     </div>
   );

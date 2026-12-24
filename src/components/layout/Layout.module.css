@@ -269,6 +269,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The account link (DR-199): the outline of "Deliver to", the size of the phone cart button. */
+.account {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid #d9c6be;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #24121a;
+}
+@media (hover: hover) and (pointer: fine) {
+  .account:hover {
+    color: #24121a;
+    border-color: #24121a;
+  }
+}
 .cart {
   font: inherit;
   display: flex;
@@ -871,6 +890,12 @@ a.featDeep {
     min-width: 0;
   }
 }
+/* The account link takes its room from the gaps, so "Search products" still fits in the field. */
+@media (min-width: 641px) and (max-width: 1023px) {
+  .hdr:has(.account) {
+    column-gap: 10px;
+  }
+}
 @media (min-width: 641px) and (max-width: 767px) {
   .search button {
     display: none;
@@ -929,6 +954,10 @@ a.featDeep {
   .cartText {
     display: none;
   }
+  .account {
+    width: 44px;
+    height: 44px;
+  }
   .foot {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -971,5 +1000,18 @@ a.featDeep {
 @media (max-width: 359px) {
   .deliverHint {
     display: none;
+  }
+  /* The account link makes this row wider: tighter gaps and a smaller wordmark keep it on one line. */
+  .hdr:has(.account) {
+    column-gap: 6px;
+  }
+  .hdr:has(.account) .logo {
+    gap: 5px;
+  }
+  .hdr:has(.account) .word {
+    font-size: 19px;
+  }
+  .hdr:has(.account) .actions {
+    gap: 6px;
   }
 }

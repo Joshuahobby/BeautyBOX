@@ -38,7 +38,7 @@ function summary(order: Prisma.OrderGetPayload<{ select: typeof summarySelect }>
  * saved is left out whoever that is, so a shared phone does not show it to the next person. The orders are
  * reached through the session's carts and checkouts, because orders has no index on the guest session.
  */
-async function ordersOnThisBrowser(viewer: OrderViewer): Promise<OrderSummary[]> {
+export async function ordersOnThisBrowser(viewer: OrderViewer): Promise<OrderSummary[]> {
   const links = viewer.orderSessionTokens.length === 0 ? [] : await db().orderSession.findMany({
     where: { sessionHash: { in: viewer.orderSessionTokens.map(hashToken) }, revokedAt: null, expiresAt: { gt: now() } }, select: { orderId: true },
   });
@@ -86,4 +86,11 @@ export async function listCustomerOrders(
     nextCursor: claims.length > ORDERS_PER_PAGE ? page.at(-1)!.id : null,
     onThisBrowser: cursor === null ? await ordersOnThisBrowser(viewer) : [],
   };
+}
+
+/** For the order's own page: saved to this shopper's account, to somebody's, or to none. */
+export async function orderSavedTo(orderId: string, customer: CustomerContext | null): Promise<"me" | "another" | "none"> {
+  const claim = await db().orderClaim.findFirst({ where: { orderId, revokedAt: null }, select: { customerId: true } });
+  if (!claim) return "none";
+  return claim.customerId === customer?.customerId ? "me" : "another";
 }

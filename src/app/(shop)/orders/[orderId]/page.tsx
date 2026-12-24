@@ -22,7 +22,11 @@ import {
   GUEST_COOKIE,
   resolveGuestSession,
 } from "@/modules/session/guest-session";
+import { OrderPageClaim } from "@/components/account/ClaimOrder";
+import { ReorderButton } from "@/components/account/Reorder";
 import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
+import { orderSavedTo } from "@/modules/customers/orders";
+import { currentSettings } from "@/modules/settings/settings";
 import { orderSessionTokensFrom } from "@/modules/orders/access";
 import {
   getCustomerOrderView,
@@ -133,13 +137,14 @@ export default async function OrderPage({
   const sp = await searchParams;
   const queryOrder = Array.isArray(sp.order) ? sp.order[0] : sp.order;
   const jar = await cookies();
+  const customer = await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value);
   let order: CustomerOrderView | null = null;
   if (z.uuid().safeParse(orderId).success) {
     try {
       order = await getCustomerOrderView(orderId, {
         guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
         orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
-        customer: await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value),
+        customer,
       });
     } catch (error) {
       if (!isDomainError(error)) throw error;
@@ -172,6 +177,9 @@ export default async function OrderPage({
     );
   }
 
+  // M4a (DR-200, DR-201): saving to an account and ordering again exist only while accounts are on.
+  const accountsOn = (await currentSettings().catch(() => null))?.shopperAccountsEnabled === true;
+  const savedTo = accountsOn ? await orderSavedTo(order.id, customer) : null;
   const confirmed = order.state === "PAID" && order.paymentState === "PAID";
   const onHold = order.state === "ON_HOLD";
   const stateMessage =
@@ -548,6 +556,10 @@ export default async function OrderPage({
           <p className="label-text muted">{messages.order.keepPrivate}</p>
 
           <div className="u-flex-wrap-3">
+            {accountsOn && order.paidAt !== null ? <ReorderButton orderId={order.id} /> : null}
+            {savedTo ? (
+              <OrderPageClaim order={{ id: order.id, reference: order.reference }} savedTo={savedTo} />
+            ) : null}
             {order.canRequestCancellation ? (
               <RequestCancellation orderId={order.id} version={order.version} />
             ) : null}

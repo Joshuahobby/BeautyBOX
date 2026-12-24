@@ -65,7 +65,19 @@ export function ButtonLink({
   children,
   className,
   onClick,
-}: Common & { href: string; onClick?: () => void }) {
+  reload = false,
+}: Common & {
+  href: string;
+  onClick?: () => void;
+  /** A full page load instead of a soft navigation (the sign-in page needs its own document). */
+  reload?: boolean;
+}) {
+  if (reload)
+    return (
+      <a href={href} className={classes({ variant, full, className })} onClick={onClick}>
+        {children}
+      </a>
+    );
   return (
     <Link
       href={href}

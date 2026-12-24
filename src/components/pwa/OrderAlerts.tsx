@@ -25,14 +25,42 @@ async function current() {
   const reg = await navigator.serviceWorker.getRegistration();
   return (await reg?.pushManager.getSubscription()) ?? null;
 }
-async function withdraw() {
+async function withdraw(signal?: AbortSignal) {
   const sub = await current();
   if (sub) {
-    await api(endpoint, { method: "DELETE", body: serialize(sub) });
+    await api(endpoint, { method: "DELETE", body: serialize(sub), signal });
     await sub.unsubscribe();
   }
   localStorage.removeItem(withdrawal);
   window.dispatchEvent(new Event("bb:unsubscribed"));
+}
+
+/**
+ * Shopper sign-out also turns off order alerts in this browser. Best effort: two seconds for the server
+ * and three in all, so it never holds up the sign-out. What did not finish is retried by WithdrawalRetry.
+ */
+export async function stopOrderAlerts(): Promise<void> {
+  const controller = new AbortController();
+  const abort = setTimeout(() => controller.abort(), 2000);
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const stop = async () => {
+      if (!(await current())) return;
+      localStorage.setItem(withdrawal, "1");
+      await withdraw(controller.signal);
+    };
+    await Promise.race([
+      stop(),
+      new Promise<void>((resolve) => {
+        deadline = setTimeout(resolve, 3000);
+      }),
+    ]);
+  } catch {
+    // The note left in this browser makes the next page try again.
+  } finally {
+    clearTimeout(abort);
+    clearTimeout(deadline);
+  }
 }
 
 export function WithdrawalRetry() {

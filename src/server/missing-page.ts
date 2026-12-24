@@ -1,6 +1,7 @@
 import "server-only";
 import { policyFor } from "@/content/policies";
 import { isPublicProductSlug } from "@/modules/catalog/catalog";
+import { currentSettings } from "@/modules/settings/settings";
 import { isPublicShopSlug } from "@/modules/shops/shops";
 import { logEvent } from "./log";
 
@@ -43,4 +44,25 @@ export async function isMissingShopItem(pathname: string): Promise<boolean> {
     });
     return false;
   }
+}
+
+const ACCOUNT_PAGE = /^\/(login|account|orders)\/?$/;
+
+/**
+ * Shopper account pages while accounts are switched off (DR-199): the sign-in and account pages do not
+ * exist, and /orders is the order lookup. Null means "leave it to the page", which is also the answer
+ * when the setting cannot be read: the page makes the same check itself.
+ */
+export async function accountPageWhileOff(pathname: string): Promise<"missing" | "order-access" | null> {
+  const match = ACCOUNT_PAGE.exec(pathname);
+  if (!match) return null;
+  try {
+    if ((await currentSettings()).shopperAccountsEnabled) return null;
+  } catch (error) {
+    logEvent("warn", "missing_page_check_failed", {
+      code: error instanceof Error ? error.name : "unknown",
+    });
+    return null;
+  }
+  return match[1] === "orders" ? "order-access" : "missing";
 }

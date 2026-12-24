@@ -6,7 +6,8 @@ import { loadTurnstileScript } from "@/lib/turnstile-script";
 import { mountTurnstile, observeWidth } from "@/lib/turnstile-widget";
 import styles from "./Vendor.module.css";
 
-// The "are you a person?" check that guards vendor sign-up, seller Google sign-in and the application's submission.
+// The "are you a person?" check that guards vendor sign-up, seller Google sign-in, the application's submission
+// and the shopper sign-in page.
 //
 // Real mode (NEXT_PUBLIC_TURNSTILE_SITE_KEY is set): loads Cloudflare's script and shows its
 // challenge. The page's Content-Security-Policy uses 'strict-dynamic', which makes browsers
@@ -23,7 +24,7 @@ import styles from "./Vendor.module.css";
 // check completes by itself with the fixed token the fake verifier accepts, and the buttons let
 // a person or a test complete it again or start over.
 
-export type TurnstileAction = "vendor_signup" | "vendor_onboarding" | "vendor_google";
+export type TurnstileAction = "vendor_signup" | "vendor_onboarding" | "vendor_google" | "shopper_login";
 
 const TEST_TOKEN = "test-pass";
 

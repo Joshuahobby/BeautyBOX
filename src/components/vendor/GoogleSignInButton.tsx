@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { api, ApiError } from "@/lib/api-client";
-import { vendorAuthClient } from "@/lib/supabase-browser";
-import { TurnstileWidget } from "./TurnstileWidget";
+import { shopperAuthClient, vendorAuthClient } from "@/lib/supabase-browser";
+import { TurnstileWidget, type TurnstileAction } from "./TurnstileWidget";
 import styles from "./GoogleSignInButton.module.css";
 
 // Seller Google sign-in (DR-162). Rendered only when the server says VENDOR_GOOGLE_SIGN_IN is on. Once
@@ -15,8 +15,18 @@ import styles from "./GoogleSignInButton.module.css";
 // The form around the button shows its errors in its own notice (one error notice per form):
 //   - sign-in: the button shows its own security check after the tap (the form has none);
 //   - sign-up (/sell): the button uses the form's check, so the form has one check.
+//
+// The shopper sign-in page (/login, DR-199) uses the same button with the form's check. It has its own
+// intent, its own way back (/login/google/callback) and no Supabase session: see FLOWS.
 
 type Stage = "idle" | "check" | "going";
+type Purpose = "signin" | "signup" | "shopper";
+
+const FLOWS: Record<Purpose, { intent: string; callback: string; action: TurnstileAction; client: typeof vendorAuthClient; or: string }> = {
+  signin: { intent: "/vendor/oauth/intent", callback: "/vendor/auth/callback", action: "vendor_google", client: vendorAuthClient, or: "or use your email" },
+  signup: { intent: "/vendor/oauth/intent", callback: "/vendor/auth/callback", action: "vendor_signup", client: vendorAuthClient, or: "or use your email" },
+  shopper: { intent: "/account/google/intent", callback: "/login/google/callback", action: "shopper_login", client: shopperAuthClient, or: "or sign in with email" },
+};
 
 const UNAVAILABLE = "Google sign-in is unavailable right now. Try again shortly.";
 
@@ -34,10 +44,11 @@ export function GoogleSignInButton({
   onError,
   sharedCheck,
 }: {
-  purpose: "signin" | "signup";
+  purpose: Purpose;
   onError: (message: string | null) => void;
   sharedCheck?: SharedCheck;
 }) {
+  const flow = FLOWS[purpose];
   const [stage, setStage] = useState<Stage>("idle");
   const current = useRef<Stage>("idle");
 
@@ -63,14 +74,18 @@ export function GoogleSignInButton({
     onError(null);
     let spent = false;
     try {
-      // Serialize the shared intent cookie and PKCE verifier across tabs.
+      // Serialize the shared intent cookie and PKCE verifier across tabs. Sellers and shoppers share the
+      // verifier's cookie, so they share this lock too.
       const start = async () => {
-        const { attempt } = await api<{ attempt: string }>("/vendor/oauth/intent", { method: "POST", body: { purpose, turnstileToken: token } });
+        const { attempt } = await api<{ attempt: string }>(flow.intent, {
+          method: "POST",
+          body: purpose === "shopper" ? { turnstileToken: token } : { purpose, turnstileToken: token },
+        });
         spent = true;
         sharedCheck?.onUsed();
-        const callback = new URL("/vendor/auth/callback", window.location.origin);
+        const callback = new URL(flow.callback, window.location.origin);
         callback.searchParams.set("attempt", attempt);
-        const { error } = await vendorAuthClient().auth.signInWithOAuth({
+        const { error } = await flow.client().auth.signInWithOAuth({
           provider: "google",
           options: { redirectTo: callback.href },
         });
@@ -109,13 +124,13 @@ export function GoogleSignInButton({
       </Button>
       {!sharedCheck && stage !== "idle" ? (
         <TurnstileWidget
-          action={purpose === "signup" ? "vendor_signup" : "vendor_google"}
+          action={flow.action}
           onToken={(token) => {
             if (token && current.current === "check") void continueWith(token);
           }}
         />
       ) : null}
-      <p className={`label-text muted ${styles.or}`}>or use your email</p>
+      <p className={`label-text muted ${styles.or}`}>{flow.or}</p>
     </>
   );
 }

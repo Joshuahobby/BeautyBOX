@@ -17,6 +17,8 @@ export class ApiError extends Error {
     readonly fieldErrors: FieldError[] = [],
     readonly requestId: string | null = null,
     readonly reason?: string,
+    /** How long the server asks to wait before the next try, when it says so. */
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -93,6 +95,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
       e.fieldErrors ?? [],
       e.requestId ?? null,
       e.reason,
+      Number(response.headers.get("Retry-After")) || undefined,
     );
   }
   return data as T;

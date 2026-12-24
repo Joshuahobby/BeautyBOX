@@ -125,7 +125,18 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         heading: "Information used to handle your order",
         paragraphs: [
           "BeautyBOX uses the information you provide to operate the shop and handle your purchases: recipient name, delivery phone, e-mail address if you choose to give one, delivery pin and instructions, products and options, order and payment references, paying phone where needed, and support or return information you choose to provide.",
-          "A guest session connects your browser with its cart, checkout and private order access. The site uses essential session cookies for these functions only; it does not use advertising or tracking cookies. This checkout does not require a customer account. BeautyBOX never collects your mobile-money PIN.",
+          "A guest session connects your browser with its cart, checkout and private order access. The site uses essential session cookies for these functions only; it does not use advertising or tracking cookies. Accounts are optional: you can always buy as a guest, without one. BeautyBOX never collects your mobile-money PIN.",
+        ],
+      },
+      // DRAFT for the founder (Phase 2 M4a, DR-199 to DR-201): review before shopper accounts are switched on.
+      {
+        heading: "Your account, if you create one",
+        paragraphs: [
+          "When shopper accounts are open, you can create one with your e-mail address and a 6-digit code we send to it. There is no password. An account holds your e-mail address, your name if you add one, up to 5 delivery addresses with the recipient's name and phone, your favourite products and which orders you saved to it. If you sign in with Google, it also holds the reference that connects your Google account; we do not receive your Google password.",
+          "We use this information only to give you the account you asked for: to sign you in, show your orders, fill in a saved address at checkout and keep your favourites. We do not use it for marketing.",
+          "You stay signed in for 30 days on each device, or until you sign out. You can sign out of all devices at once from your account page. A sign-in code works once and for 10 minutes.",
+          "Accounts use a few essential cookies: bb_account keeps you signed in for 30 days, bb_account_hint tells the page that it can ask who is signed in, bb_code ties a sign-in code to the browser that asked for it for 10 minutes, and bb_known remembers for 180 days that you have signed in on this browser before, so that other people's wrong tries do not lock you out. If you choose Google, two more cookies protect that sign-in while it is under way. None of them is used for advertising or tracking.",
+          "You can delete your account at any time from your account page, once your saved orders and any refunds are finished. We then delete your e-mail address from the account, your name, the Google connection, your saved addresses, your favourites and every sign-in. Your orders stay, with a record that each once belonged to an account that no longer exists, because tax law requires us to keep order records. An order keeps the delivery and contact details it was placed with for as long as the section on how long we keep information says.",
         ],
       },
       {
@@ -177,7 +188,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       {
         heading: "Who receives it",
         paragraphs: [
-          "Necessary information is handled by authorized BeautyBOX staff and by providers acting for us under their data-processing terms: pawaPay and your mobile-money network (MTN or Airtel) for payment, Vercel for website hosting, Supabase for the database and photo storage, Resend for order e-mails, Google for place search and routing when enabled, OpenRouter, Anthropic and Google for Neza chat messages, and our delivery rider for fulfilment. The rider receives only what is needed to deliver, not your payment or support history.",
+          "Necessary information is handled by authorized BeautyBOX staff and by providers acting for us under their data-processing terms: pawaPay and your mobile-money network (MTN or Airtel) for payment, Vercel for website hosting, Supabase for the database and photo storage, Resend for order e-mails and sign-in codes, Google for place search and routing when enabled and for Google sign-in if you choose it, Cloudflare for the security check when you sign in, OpenRouter, Anthropic and Google for Neza chat messages, and our delivery rider for fulfilment. The rider receives only what is needed to deliver, not your payment or support history.",
           "If you give an e-mail address at checkout, we e-mail your order confirmation, delivery and refund updates and private order links to it, through Resend. An e-mail address is optional: without one there is no e-mailed confirmation or private link, and you reopen the order from the browser where you placed it or with our help by phone. We do not use your e-mail address for marketing. Order updates are also shown on your private order page. We do not send SMS yet; this notice will name the SMS provider before any SMS is sent.",
           "We disclose information to public authorities only where the law requires it.",
         ],
@@ -185,13 +196,13 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       {
         heading: "Where it is stored",
         paragraphs: [
-          "Our database is hosted by Supabase in the European Union (Ireland), our website runs on Vercel servers in Ireland, and Resend sends our e-mail from its European Union (Ireland) region. Google may process location requests outside Rwanda. Neza chat messages are processed by OpenRouter, Anthropic and Google, mainly in the United States, without being kept. BeautyBOX stores and transfers personal information outside Rwanda only as Law No 058/2021 permits, including the authorization it requires, and only with providers bound to protect it.",
+          "Our database is hosted by Supabase in the European Union (Ireland), our website runs on Vercel servers in Ireland, and Resend sends our e-mail from its European Union (Ireland) region. Google may process location requests outside Rwanda. Neza chat messages are processed by OpenRouter, Anthropic and Google, mainly in the United States, without being kept. BeautyBOX stores and transfers personal information outside Rwanda only as Law No 058/2021 permits, including the authorization it requires, and only with providers bound to protect it. Account information is kept in the same database.",
         ],
       },
       {
         heading: "How long we keep it",
         paragraphs: [
-          "Order, payment and refund records are kept for as long as Rwandan tax and accounting law requires. Delivery details, support messages and return information are kept only as long as needed to complete the order and deal with any claim about it, then deleted or anonymised. A deletion request may require some records to be retained; BeautyBOX will explain the reason when responding.",
+          "Order, payment and refund records are kept for as long as Rwandan tax and accounting law requires. Account information is kept until you delete your account. Delivery details, support messages and return information are kept only as long as needed to complete the order and deal with any claim about it, then deleted or anonymised. A deletion request may require some records to be retained; BeautyBOX will explain the reason when responding.",
         ],
       },
       {
@@ -206,7 +217,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
         paragraphs: [
           "You can ask to see the personal information we hold about you, to correct it, to delete it, to restrict or object to its use, and to receive it in a form you can pass to someone else. You can also object to decisions made by automated means alone. Include your order reference where relevant; we may need to verify your connection to an order before disclosing or changing information.",
           `To use these rights, ${CONTACT}. We answer without charge. If you are not satisfied with our answer, you can complain to the National Cyber Security Authority (NCSA), Rwanda's data protection supervisory authority.`,
-          "This notice covers the shop's ordering experience. The opening-day notification list has its own privacy notice and consent flow. Joining that list is separate from buying products and is not a condition of checkout. We will update this notice when our processing changes and show the date of the latest version. Last updated: 13 December 2026.",
+          "This notice covers the shop's ordering experience. The opening-day notification list has its own privacy notice and consent flow. Joining that list is separate from buying products and is not a condition of checkout. We will update this notice when our processing changes and show the date of the latest version. Last updated: 24 December 2026.",
         ],
       },
     ],

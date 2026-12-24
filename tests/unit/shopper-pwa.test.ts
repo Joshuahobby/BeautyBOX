@@ -106,11 +106,34 @@ describe("Shopper app policy", () => {
       "/vendor/sw.js",
       "/api/v1/vendor/onboarding",
       "/sell",
+      // Shopper accounts (Phase 2 M4a, DR-199): nothing about an account is ever stored on the device.
+      "/login",
+      "/login/google/callback",
+      "/account",
+      "/orders",
+      "/api/v1/account/session",
+      "/api/v1/account/codes",
+      "/api/v1/account/profile",
+      "/api/v1/account/addresses",
+      "/api/v1/account/favorites",
+      "/api/v1/account/orders",
+      "/api/v1/account/claim-codes",
+      "/api/v1/account/deletion",
+      "/api/v1/orders/123/claim",
+      "/api/v1/orders/123/reorder",
     ]) {
-      expect(storefront(path)).toBe(false);
+      expect(storefront(path), path).toBe(false);
       expect(staticAsset(new URL(path, origin), origin)).toBe(false);
       expect(publicPhoto(new URL(path, origin), origin, media)).toBe(false);
     }
+    // Every account answer also says so itself, whatever address it came from.
+    expect(
+      shareable(
+        new Response("{}", {
+          headers: { "Cache-Control": "private, no-store, max-age=0" },
+        }),
+      ),
+    ).toBe(false);
     expect(storefront("/products/a-1")).toBe(true);
     // The shop directory and one shop's page (Phase 2 M3c), never anything below or beside them.
     expect(storefront("/shops")).toBe(true);

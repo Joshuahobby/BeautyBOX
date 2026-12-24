@@ -10,6 +10,7 @@ import {
   LocateFixed,
   MapPin,
 } from "lucide-react";
+import { FavoriteButton } from "@/components/account/FavoriteButton";
 import { ProductGallery } from "@/components/commerce/ProductGallery";
 import { ProductGrid } from "@/components/commerce/ProductCard";
 import { Notice } from "@/components/ui/Notice";
@@ -257,6 +258,8 @@ export function ProductExperience({
               </ButtonLink>
             </div>
           )}
+
+          <FavoriteButton productId={product.id} title={product.title} />
 
           <section
             className={styles.deliverySection}
