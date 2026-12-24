@@ -31,7 +31,7 @@ import * as onboardingRoute from "@/app/api/v1/vendor/onboarding/route";
 import * as ordersRoute from "@/app/api/v1/vendor/orders/route";
 import { advanceSeconds, expectDomainError, key, ownerQuery, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
 import { account, guestBrowser, placeOrder } from "./account-order-helpers";
-import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, signIn, TestBrowser, wrongCode } from "./customer-helpers";
+import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, signIn, TestBrowser, useUp, wrongCode } from "./customer-helpers";
 import { call, signUp, staffIdentity } from "./vendor-helpers";
 
 // Phase 2 M4a Task 1, DR-199: shopper sign-in owned by the app. A bb_account session is never a seller
@@ -226,7 +226,7 @@ describe("signing in with an e-mailed code", () => {
 });
 
 describe("limits and checks before a code is sent", () => {
-  it("limits codes to 3 per address and 10 per network address in 15 minutes", async () => {
+  it("limits codes to 3 per address and 60 per network address in 15 minutes", async () => {
     const email = address();
     for (let i = 0; i < 3; i++) expect((await askCode(new TestBrowser(), email)).status).toBe(202);
     const fourth = await askCode(new TestBrowser(), email.toUpperCase());
@@ -234,7 +234,10 @@ describe("limits and checks before a code is sent", () => {
     expect(Number(fourth.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(await shopperMail(email)).toHaveLength(3);
 
-    for (let i = 0; i < 10; i++) expect((await askCode(new TestBrowser("203.0.113.9"), address(`n${i}`))).status).toBe(202);
+    // The first and the last are real requests, so one request counts once.
+    expect((await askCode(new TestBrowser("203.0.113.9"), address("n1"))).status).toBe(202);
+    await useUp("customerCodeAddress", "ip:203.0.113.9", 58);
+    expect((await askCode(new TestBrowser("203.0.113.9"), address("n10"))).status).toBe(202);
     expect((await askCode(new TestBrowser("203.0.113.9"), address("n11"))).status).toBe(429);
     expect((await askCode(new TestBrowser("203.0.113.10"), address("n12"))).status).toBe(202);
     startFreshRateLimitWindow(900);
@@ -544,6 +547,29 @@ describe("continuing with Google", () => {
     expect((await continueWithGoogle(browser, { email: address("google") })).location).toBe("/account");
     expect((await open()).status).toBe(404);
     expect(await db().orderClaim.findFirstOrThrow()).toMatchObject({ customerId: customer.customerId, revokedAt: null });
+  });
+
+  it.each(["Google", "the connect code"])("closes them too when %s signs somebody else in after the session ended elsewhere", async (way) => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, [{ variantId: shop.cleanser.id, quantity: 1 }]);
+    const { customer } = await account(browser);
+    await db().orderClaim.create({ data: { orderId: order.id, customerId: customer.customerId, proof: "GUEST_SESSION" } });
+    await transaction((tx) => endCustomerSessions(tx, customer.customerId));
+    const open = () => browser.call(orderRoute.GET, "GET", `/orders/${order.id}`, { params: { orderId: order.id } });
+    expect((await open()).status).toBe(200);
+    const email = address("google");
+    if (way === "Google") {
+      expect((await continueWithGoogle(browser, { email })).location).toBe("/account");
+    } else {
+      await signIn(email);
+      expect((await continueWithGoogle(browser, { email })).location).toBe("/login?connect=google");
+      // Nobody has signed in yet.
+      expect((await open()).status).toBe(200);
+      const sent = await connect(browser);
+      expect((await enterCode(browser, sent.body.codeId, await shopperCode(email), { purpose: "CONNECT_GOOGLE" })).status).toBe(200);
+    }
+    expect((await open()).status).toBe(404);
+    expect((await whoAmI(browser)).body.customer).toMatchObject({ email });
   });
 
   it("asks for one code before connecting Google to an existing address", async () => {

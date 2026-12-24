@@ -735,7 +735,7 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
 
 **Turning shopper accounts on is a separate founder step, and not part of this runbook.** It changes only through Staff → Settings. The conditions are in [RELEASE-CHECKLIST](RELEASE-CHECKLIST.md), under "M4a prerequisites".
 
-**What to watch once accounts are on.** `replaced_account_not_closed`: somebody signed in over another account, and that account's saved orders could not be closed in the browser within about a second. `identity_deletion_failed` at error level: a deleted account's Supabase user could not be removed after 10 tries.
+**What to watch once accounts are on.** `replaced_account_not_closed`: somebody signed in over another account, and that account's saved orders could not be closed in the browser within about a second. `ended_session_not_closed`: the same, for a sign-in that had ended on another device; one is harmless, because the next page load tries again, but repeated ones mean that it keeps failing. `identity_deletion_failed` at error level: a deleted account's Supabase user could not be removed after 10 tries.
 
 **Rollback.** Leave the schema in place.
 

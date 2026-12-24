@@ -10,7 +10,7 @@ import { db } from "@/server/db";
 import { KNOWN_BROWSER_COOKIE } from "@/server/http/customer";
 import { LIMITS } from "@/server/http/rate-limit";
 import { advanceSeconds, expectDomainError, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
-import { askCode, enterCode, setShopperAccountsForTests, shopperAddress as address, shopperCode, shopperMail, signIn, TestBrowser, wrongCode } from "./customer-helpers";
+import { askCode, enterCode, setShopperAccountsForTests, shopperAddress as address, shopperCode, shopperMail, signIn, TestBrowser, useUp, wrongCode } from "./customer-helpers";
 
 // Phase 2 M4a Task 1, DR-199: who a limit on shopper codes counts against, and when a claim code is sent.
 
@@ -214,9 +214,11 @@ describe("what a request costs", () => {
     const ip = "203.0.113.20";
     const verify = vi.fn(async () => false);
     setAdaptersForTests({ email: new FakeEmailAdapter(), turnstile: { verify } });
-    for (let i = 0; i < LIMITS.customerCodeAddress.limit + 1; i++) expect((await askCode(new TestBrowser(ip), address())).status).toBe(403);
+    // One code is left. Failed checks do not take it.
+    await useUp("customerCodeAddress", "ip:" + ip, LIMITS.customerCodeAddress.limit - 1);
+    for (let i = 0; i < 3; i++) expect((await askCode(new TestBrowser(ip), address())).status).toBe(403);
     setAdaptersForTests({ email: new FakeEmailAdapter() });
-    for (let i = 0; i < LIMITS.customerCodeAddress.limit; i++) expect((await askCode(new TestBrowser(ip), address())).status).toBe(202);
+    expect((await askCode(new TestBrowser(ip), address())).status).toBe(202);
     expect((await askCode(new TestBrowser(ip), address())).status).toBe(429);
 
     startFreshRateLimitWindow(900);

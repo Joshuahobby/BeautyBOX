@@ -133,7 +133,7 @@ As of 15 December 2026, marketplace access and Vendor signup flags are added off
   1. `/login/google/callback` is allow-listed in Supabase.
   2. Supabase users left over from shopper Google sign-ins are removed, or proven harmless to a later password sign-up as a seller. Today only a deleted account's user is removed.
   3. `staff:grant` refuses or checks a login that was removed with a shopper account.
-  4. A Google sign-in over another account also closes that account's private-link access in the browser. Today that access can stay open for up to 7 days.
+  4. A Google sign-in over another account also closes that account's private-link access in the browser. Today that access can stay open for up to 7 days, because the browser does not send those cookies on the way back from Google.
   5. The Google return also clears what the previous shopper left in the browser tab (checkout draft, Neza chat, payment recovery marker, order alerts), as an e-mailed code already does. It also renews the browser's own marker for the visit (`bb_account_visit`), or the tab looks like the previous shopper's.
 
 **M2b external prerequisites (founder-held, 17 December 2026).** Neither blocks merging M2b, because both features stay off without them, but each blocks turning its feature on:
