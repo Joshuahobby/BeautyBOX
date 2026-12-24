@@ -320,9 +320,10 @@ describe("codes for other purposes", () => {
   it("carries the account through and is spent in the caller's own transaction", async () => {
     const email = address();
     const { id: customerId } = await db().customerProfile.create({ data: { email } });
-    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId });
+    const sessionId = randomUUID();
+    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId, sessionId });
     expect(issued.resendAfterSeconds).toBe(60);
-    const proof = await verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken });
+    const proof = await verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken, sessionId });
     // A change that rolls back leaves the proof unspent.
     await expect(transaction(async (tx) => { await consumeCode(tx, proof); throw new Error("rolled back"); })).rejects.toThrow("rolled back");
     expect(await transaction((tx) => consumeCode(tx, proof))).toEqual({ email, customerId, orderId: null });
@@ -710,7 +711,7 @@ describe("staff, sellers and shoppers stay apart", () => {
     const [leaving, leavingUser] = [address("leaving"), randomUUID()];
     const reservation = await db().identityDeletionReservation.create({ data: { supabaseUserId: leavingUser, emailHash: identityEmailHash(leaving) } });
     const seller = (over: { email?: string; authUserId?: string }) =>
-      registerGoogleVendorAccount({ authUserId: over.authUserId ?? randomUUID(), email: over.email ?? address(), displayName: "New Shop" }, { requestId: null });
+      registerGoogleVendorAccount({ authUserId: over.authUserId ?? randomUUID(), email: over.email ?? address(), displayName: "New Shop", provenAt: now() }, { requestId: null });
     // Staff read the reason; a person signing up as a seller hears only the general refusal.
     const GENERAL = "This account cannot be registered as a vendor.";
     for (const [attempt, message] of [
@@ -733,7 +734,7 @@ describe("staff, sellers and shoppers stay apart", () => {
     for (const [email, isStaff] of [[`a%-${tail}`, false], [`ACB-${tail}`, true]] as const) {
       expect(await transaction((tx) => isStaffIdentity(tx, { email }))).toBe(isStaff);
     }
-    const seller = (email: string) => registerGoogleVendorAccount({ authUserId: randomUUID(), email, displayName: "New Shop" }, { requestId: null });
+    const seller = (email: string) => registerGoogleVendorAccount({ authUserId: randomUUID(), email, displayName: "New Shop", provenAt: now() }, { requestId: null });
     expect(await seller(`a_b-${tail}`)).toBeTruthy();
     // The address itself still counts, in any case, also when the stored one has capitals.
     await expectDomainError(seller(`ACB-${tail}`), "ACTION_NOT_ALLOWED");

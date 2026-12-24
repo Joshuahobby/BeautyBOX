@@ -1,11 +1,13 @@
 import "server-only";
 import type { NextRequest, NextResponse } from "next/server";
 import { CODE_SECONDS } from "@/modules/customers/codes";
-import { ACCOUNT_COOKIE, assertShopperAccountsOn, resolveCustomer, type CustomerContext } from "@/modules/customers/identity";
-import { knownBrowserNonce, newKnownBrowser } from "@/modules/customers/limit-keys";
-import { DomainError } from "@/modules/shared/errors";
+import { ACCOUNT_COOKIE, assertShopperAccountsOn, resolveCustomer, sessionEnded, type CustomerContext } from "@/modules/customers/identity";
+import { KNOWN_BROWSER_SECONDS, knownBrowserNonce, newKnownBrowser, sessionSubject } from "@/modules/customers/limit-keys";
+import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { newOpaqueToken } from "@/server/crypto";
 import { serverEnv } from "@/server/env";
+import { assertSameOrigin, idempotencyKeyFrom } from "./api";
+import { rateLimit } from "./rate-limit";
 
 /** Ties an e-mailed code to the browser that asked for it. Only the account API ever receives it. */
 export const CODE_BROWSER_COOKIE = "bb_code";
@@ -25,8 +27,31 @@ export function customerFrom(request: NextRequest): Promise<CustomerContext | nu
 export async function requireCustomer(request: NextRequest): Promise<CustomerContext> {
   await assertShopperAccountsOn();
   const customer = await customerFrom(request);
-  if (!customer) throw new DomainError("UNAUTHORIZED", "Sign in to continue.", { reason: "SESSION_ENDED" });
+  if (!customer) throw sessionEnded();
   return customer;
+}
+
+/** For a GET under /account: requireCustomer, within this session's own request limit. */
+export async function customerReading(request: NextRequest): Promise<CustomerContext> {
+  const customer = await requireCustomer(request);
+  await rateLimit("account", sessionSubject(customer));
+  return customer;
+}
+
+/**
+ * For every change under /account: also from this site only and with an Idempotency-Key. Still 404 first
+ * while accounts are off. Profile, address and favourite changes name `accountChange`, a tighter limit of
+ * their own; using that up never stops the account's deletion, which counts as an ordinary request.
+ */
+export async function customerChanging(
+  request: NextRequest, limit: "account" | "accountChange" = "account",
+): Promise<{ customer: CustomerContext; idempotencyKey: string }> {
+  await assertShopperAccountsOn();
+  assertSameOrigin(request);
+  const idempotencyKey = validateIdempotencyKey(idempotencyKeyFrom(request));
+  const customer = await requireCustomer(request);
+  await rateLimit(limit, sessionSubject(customer));
+  return { customer, idempotencyKey };
 }
 
 export function setAccountCookie(response: NextResponse, token: string, expiresAt: Date) {
@@ -57,10 +82,15 @@ export function clearCodeBrowserCookie(response: NextResponse) {
   response.cookies.set(CODE_BROWSER_COOKIE, "", { httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: 0 });
 }
 
-/** After a sign-in: keeps this browser's cookie when it is for this address, else makes a new one (180 days). */
+/** After a sign-in: 180 days from now. A cookie that is already for this address keeps its nonce, so its limits go on. */
 export function rememberBrowser(request: NextRequest, response: NextResponse, email: string) {
-  if (knownBrowserNonce(request.cookies.get(KNOWN_BROWSER_COOKIE)?.value, email)) return;
-  response.cookies.set(KNOWN_BROWSER_COOKIE, newKnownBrowser(email), {
-    httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: 180 * 86_400,
+  const nonce = knownBrowserNonce(request.cookies.get(KNOWN_BROWSER_COOKIE)?.value, email);
+  response.cookies.set(KNOWN_BROWSER_COOKIE, newKnownBrowser(email, nonce ?? undefined), {
+    httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: KNOWN_BROWSER_SECONDS,
   });
+}
+
+/** After an account deletion: nothing in the browser says that it ever signed in. */
+export function clearKnownBrowser(response: NextResponse) {
+  response.cookies.set(KNOWN_BROWSER_COOKIE, "", { httpOnly: true, secure: secure(), sameSite: "lax", path: "/api/v1/account", maxAge: 0 });
 }

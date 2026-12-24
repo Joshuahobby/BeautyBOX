@@ -39,3 +39,14 @@ export async function hasPendingIdentityDeletion(tx: Tx, identity: PersonaIdenti
   });
   return pending !== null;
 }
+
+/**
+ * Whether the provider user behind this address was deleted at or after `provenAt`, so a sign-in proven
+ * before then names a user that no longer exists. Call after lockPersonaGrants.
+ */
+export async function identityDeletedSince(tx: Tx, email: string, provenAt: Date): Promise<boolean> {
+  const done = await tx.identityDeletionReservation.findFirst({
+    where: { state: "DONE", emailHash: identityEmailHash(email), updatedAt: { gte: provenAt } }, select: { id: true },
+  });
+  return done !== null;
+}

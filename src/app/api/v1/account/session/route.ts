@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { connectGoogleWithCode, assertShopperGoogleOn, GOOGLE_CONNECT_COOKIE, googleConnectCookieOptions } from "@/modules/customers/google";
-import { ACCOUNT_COOKIE, assertShopperAccountsOn, signInWithCode, signOut } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, assertShopperAccountsOn, signInWithCode, signOut, signOutEverywhere } from "@/modules/customers/identity";
+import { sessionSubject } from "@/modules/customers/limit-keys";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
+import { DomainError } from "@/modules/shared/errors";
 import { assertSameOrigin, clientAddress, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
 import {
   clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, KNOWN_BROWSER_COOKIE, rememberBrowser, setAccountCookie,
@@ -19,7 +21,7 @@ const input = z.strictObject({
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   const customer = await customerFrom(request);
-  await rateLimit("account", customer ? "customer:" + customer.customerId : "ip:" + clientAddress(request));
+  await rateLimit("account", customer ? sessionSubject(customer) : "ip:" + clientAddress(request));
   const response = jsonResponse(
     { customer: customer && { email: customer.email, displayName: customer.displayName } }, { requestId: ctx.requestId },
   );
@@ -52,15 +54,27 @@ export const POST = withApi(async (request: NextRequest, _params, ctx) => {
   return response;
 });
 
-// Signs out of this browser. The cart is a guest session of its own and stays. Repeating it changes nothing.
+/** Nothing, or exactly `everywhere=true`. A mistyped one must not end only this session without a word. */
+function wantsEverywhere(request: NextRequest): boolean {
+  const query = [...request.nextUrl.searchParams];
+  if (query.length === 0) return false;
+  if (query.length === 1 && query[0]![0] === "everywhere" && query[0]![1] === "true") return true;
+  throw new DomainError("VALIDATION_ERROR", "Check the highlighted details.", {
+    fieldErrors: [{ field: "everywhere", message: "Use everywhere=true, or leave it out." }],
+  });
+}
+
+// Signs out of this browser, or with ?everywhere=true of every browser. The cart is a guest
+// session of its own and stays. Repeating it changes nothing.
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
   validateIdempotencyKey(idempotencyKeyFrom(request));
-  // Counted per shopper, so a busy shared network cannot keep anybody signed in.
+  const everywhere = wantsEverywhere(request);
+  // Counted per session, so neither a busy shared network nor another session can keep anybody signed in.
   const customer = await customerFrom(request);
-  await rateLimit("account", customer ? "customer:" + customer.customerId : "ip:" + clientAddress(request));
-  if (customer) await signOut(customer, ctx.requestId);
+  await rateLimit("account", customer ? sessionSubject(customer) : "ip:" + clientAddress(request));
+  if (customer) await (everywhere ? signOutEverywhere : signOut)(customer, ctx.requestId);
   const response = new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
   clearAccountCookie(response);
   return response;
