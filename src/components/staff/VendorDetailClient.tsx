@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
@@ -10,6 +10,8 @@ import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api
 import { DOC_STATUS_LABEL, DOC_STATUS_TONE, DOC_TYPE_LABEL } from "@/components/vendor/labels";
 import { buildCommercialBody, commercialIsStale, openCommercialForm, type CommercialOpening } from "@/lib/vendor-commercial-dialog";
 import { kycSizeLabel } from "@/lib/vendor-review";
+import { STATEMENT_COPY, statementMonthLabel } from "@/modules/ledger/statement-wording";
+import type { StatementMonth } from "@/modules/ledger/statements";
 import { announceStaff } from "./StaffAnnouncer";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
@@ -323,5 +325,31 @@ export function VendorCommercialDialog({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** A shop's monthly statement as a CSV file, the same file the seller downloads. For payouts.read. */
+export function VendorStatementDownload({ sellerId, months }: { sellerId: string; months: { month: StatementMonth; isOpen: boolean }[] }) {
+  // Only the reader's own choice is kept, so the newest month shows once a refresh brings one.
+  const [chosen, setChosen] = useState<StatementMonth>();
+  const month = chosen ?? months[0]?.month;
+  const id = useId();
+  if (!month) return <p>This shop has no statements yet.</p>;
+  return (
+    <>
+      <div className={`${staff.stack} u-gap-4px`}>
+        <label className="label-text" htmlFor={id}>Month</label>
+        <select id={id} className={staff.selectCompact} value={month} onChange={(event) => setChosen(event.target.value as StatementMonth)}>
+          {months.map((option) => (
+            <option key={option.month} value={option.month}>
+              {statementMonthLabel(option.month)}{option.isOpen ? ` (${STATEMENT_COPY.open.toLowerCase()})` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      <a className={styles.back} href={`/api/v1/staff/vendors/${sellerId}/statements/${month}/csv`} download>
+        {STATEMENT_COPY.download}
+      </a>
+    </>
   );
 }

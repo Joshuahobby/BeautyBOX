@@ -1,9 +1,10 @@
 import { Ban, Bike, CheckCircle2, CircleDashed, Clock, Hourglass, PackageCheck, PackageOpen, PauseCircle, ShieldCheck, ThumbsUp, Truck, XCircle, type LucideIcon } from "lucide-react";
 import { ORDER_STATE_TONE, orderStateLabel, STOP_STATE_TONE, stopStateLabel } from "./order-labels";
 import { MONEY_COPY, PAYOUT_STATE_TONE, payoutStateLabel } from "./money-labels";
+import { STATEMENT_COPY } from "@/modules/ledger/statement-wording";
 import styles from "./Vendor.module.css";
 
-// Status pills for the seller's orders, pickups and payouts: an icon and words, never colour alone (spec 7.0).
+// Status pills for the seller's orders, pickups, payouts and statements: an icon and words, never colour alone (spec 7.0).
 
 type Tone = "ok" | "warn" | "danger" | "plain";
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
@@ -51,4 +52,9 @@ export function PayoutStatePill({ state }: { state: string }) {
 /** Whether BeautyBOX has checked the shop's payout account. */
 export function PayoutAccountPill({ verified }: { verified: boolean }) {
   return <Pill icon={verified ? ShieldCheck : Clock} tone={verified ? "ok" : "warn"}>{verified ? MONEY_COPY.verified : MONEY_COPY.unverified}</Pill>;
+}
+
+/** The running month's statement, which is still changing. */
+export function StatementOpenPill() {
+  return <Pill icon={Clock} tone="plain">{STATEMENT_COPY.open}</Pill>;
 }

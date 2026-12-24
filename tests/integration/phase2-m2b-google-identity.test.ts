@@ -44,6 +44,9 @@ import * as vendorOrderReadyRoute from "@/app/api/v1/vendor/orders/[vendorOrderI
 import * as vendorOrderPickupCodeRoute from "@/app/api/v1/vendor/orders/[vendorOrderId]/pickup-code/route";
 import * as vendorOrderCancelRoute from "@/app/api/v1/vendor/orders/[vendorOrderId]/cancel/route";
 import * as vendorMoneyRoute from "@/app/api/v1/vendor/money/route";
+import * as vendorStatementsRoute from "@/app/api/v1/vendor/statements/route";
+import * as vendorStatementRoute from "@/app/api/v1/vendor/statements/[month]/route";
+import * as vendorStatementCsvRoute from "@/app/api/v1/vendor/statements/[month]/csv/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -232,6 +235,9 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["orders/[vendorOrderId]/pickup-code/route.ts", vendorOrderPickupCodeRoute.POST, "POST", "/vendor/orders/x/pickup-code", { params: { vendorOrderId: id() }, body: { code: "0000" } }],
   ["orders/[vendorOrderId]/cancel/route.ts", vendorOrderCancelRoute.POST, "POST", "/vendor/orders/x/cancel", { params: { vendorOrderId: id() }, body: { expectedOrderVersion: 1, reason: "Out of stock" } }],
   ["money/route.ts", vendorMoneyRoute.GET, "GET", "/vendor/money"],
+  ["statements/route.ts", vendorStatementsRoute.GET, "GET", "/vendor/statements"],
+  ["statements/[month]/route.ts", vendorStatementRoute.GET, "GET", "/vendor/statements/2026-01", { params: { month: "2026-01" } }],
+  ["statements/[month]/csv/route.ts", vendorStatementCsvRoute.GET, "GET", "/vendor/statements/2026-01/csv", { params: { month: "2026-01" } }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];
