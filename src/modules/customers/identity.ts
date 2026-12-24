@@ -155,9 +155,10 @@ export async function signInWithCode(
 
 /**
  * After signing in as somebody else without signing out: this browser no longer opens the previous account's
- * orders, as after a sign-out. In its own transaction, because the sign-in locks the customer and orders come
- * first. The sign-in has happened, so a failure is only logged, and an order somebody else holds is not
- * waited for: the shopper gets the answer, with its cookie, only after this.
+ * orders or shows its details at checkout, as after a sign-out. In its own transaction, because the sign-in
+ * locks the customer and checkouts and orders come first. The sign-in has happened, so a failure is only
+ * logged, and a row somebody else holds is not waited for: the shopper gets the answer, with its cookie, only
+ * after this.
  */
 export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
   const { replacedCustomerId } = signedIn;
@@ -174,10 +175,10 @@ export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Pr
   }
 }
 
-/** DELETE /account/session: ends this browser's session, and its own access to the orders in the account. */
+/** DELETE /account/session: ends this browser's session, its access to the account's orders and the details at checkout. */
 export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   await transaction(async (tx) => {
-    const ordersClosed = await endSavedOrderAccess(tx, customer.customerId, browser); // locks orders, so it comes first
+    const ordersClosed = await endSavedOrderAccess(tx, customer.customerId, browser); // locks checkouts and orders, so it comes first
     if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
     await audit(tx, {
       actor: { type: "CUSTOMER", id: customer.customerId }, entityType: "customer_profile", entityId: customer.customerId,
@@ -188,12 +189,13 @@ export async function signOut(customer: CustomerContext, browser: BrowserAccess,
 
 /**
  * DELETE /account/session?everywhere=true: ends every session of the shopper, this one included. Only this
- * browser's own access to the account's orders ends with it: no other browser presents its guest session here.
+ * browser's own access to the account's orders, and its checkout details, end with it: no other browser presents
+ * its guest session here.
  */
 export async function signOutEverywhere(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   const { customerId } = customer;
   await transaction(async (tx) => {
-    const ordersClosed = await endSavedOrderAccess(tx, customerId, browser); // locks orders, so it comes first
+    const ordersClosed = await endSavedOrderAccess(tx, customerId, browser); // locks checkouts and orders, so it comes first
     // A sign-in opens its session under this lock too, so one is either ended here or began afterwards.
     if (!(await lockCustomer(tx, customerId))) return;
     const sessions = await endCustomerSessions(tx, customerId);

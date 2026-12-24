@@ -58,7 +58,7 @@ export async function startPayment(
   body: PayRequest,
   idempotencyKey: string,
   requestId: string | null,
-  staffIntent?: { actor: Actor; orderId: string; expectedVersion: number } | { actor: Actor; newOrder: true },
+  staffIntent?: { actor: Actor; orderId: string; expectedVersion: number; leftByShopper: boolean } | { actor: Actor; newOrder: true },
   /** Who is signed in. Asked only while shopper accounts are on, so checkout costs nothing more while they are off. */
   signedInCustomer?: () => Promise<CustomerContext | null>,
 ): Promise<{ attemptId: string; replayed: boolean }> {
@@ -116,6 +116,7 @@ export async function startPayment(
         if (existing) throw new DomainError("ACTION_NOT_ALLOWED", "This draft already has an order. Open that order to request another payment.");
       } else {
         if (!existing || existing.id !== staffIntent.orderId || existing.archived_at) throw new DomainError("ACTION_NOT_ALLOWED", "This order is unavailable for payment.");
+        if (staffIntent.leftByShopper) throw leftByShopper();
         if (existing.version !== staffIntent.expectedVersion) throw new DomainError("VERSION_CONFLICT", "This order changed. Reload before requesting payment.");
       }
     }
@@ -250,6 +251,13 @@ async function customerOrGuest(signedInCustomer: () => Promise<CustomerContext |
     return null;
   }
 }
+
+/**
+ * The shopper left their account in the browser that placed the order (orders/access.ts). Its checkout is the
+ * next person's now, so staff may not put their details or their total on this order.
+ */
+export const leftByShopper = () =>
+  new DomainError("ACTION_NOT_ALLOWED", "The customer has signed out where this order was placed, so it can no longer be paid from here. Create a new checkout before requesting payment.");
 
 const quoteChanged = () => new DomainError("QUOTE_INVALID", "Your delivery charge changed. Review the new total before paying.");
 
