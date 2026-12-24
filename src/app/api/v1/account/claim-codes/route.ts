@@ -1,9 +1,7 @@
 import type { NextRequest } from "next/server";
 import { requestClaimCode } from "@/modules/customers/claims";
-import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
-import { assertSameOrigin, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
-import { codeBrowserToken, requireCustomer, setCodeBrowserCookie } from "@/server/http/customer";
-import { rateLimit } from "@/server/http/rate-limit";
+import { jsonResponse, readJson, withApi } from "@/server/http/api";
+import { codeBrowserToken, customerChanging, setCodeBrowserCookie } from "@/server/http/customer";
 import { orderAccessLookupInput } from "@/server/http/schemas";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +12,7 @@ export const maxDuration = 30;
 // whether or not the number and phone belong to an order, and whether or not it has an address.
 // A repeat is held back by the one-minute wait, so the Idempotency-Key is required but not replayed.
 export const POST = withApi(async (request: NextRequest, _params, ctx) => {
-  const customer = await requireCustomer(request);
-  assertSameOrigin(request);
-  validateIdempotencyKey(idempotencyKeyFrom(request));
-  await rateLimit("account", "customer:" + customer.customerId);
+  const { customer } = await customerChanging(request);
   const body = await readJson(request, orderAccessLookupInput);
   const browserToken = codeBrowserToken(request);
   const issued = await requestClaimCode(customer, body, browserToken);

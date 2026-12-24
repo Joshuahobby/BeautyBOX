@@ -35,7 +35,8 @@ export const LIMITS = {
   customerCodeEmail: { limit: 3, windowSeconds: 900 }, // shopper codes per e-mail address (DR-199)
   customerCodeAddress: { limit: 10, windowSeconds: 900 }, // shopper codes per network address
   customerCodeVerify: { limit: 15, windowSeconds: 3600 }, // guesses per address being proved, over all its codes
-  account: { limit: 120, windowSeconds: 600 }, // other account requests, per customer or network address
+  account: { limit: 120, windowSeconds: 600 }, // other account requests, per shopper session or network address
+  accountChange: { limit: 60, windowSeconds: 600 }, // changes to the profile, addresses and favourites, per shopper session
   launchList: { limit: 10, windowSeconds: 600 }, // launch-list sign-ups per address (DR-045)
 } as const;
 

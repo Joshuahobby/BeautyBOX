@@ -314,15 +314,16 @@ describe("limits and checks before a code is sent", () => {
 
 describe("codes for other purposes", () => {
   const browserToken = newOpaqueToken();
-  const proveAndConsume = async (codeId: string, code: string, purpose: CodePurpose) =>
-    transaction(async (tx) => consumeCode(tx, await verifyCode({ codeId, code, purpose, browserToken })));
+  const proveAndConsume = async (codeId: string, code: string, purpose: CodePurpose, sessionId?: string) =>
+    transaction(async (tx) => consumeCode(tx, await verifyCode({ codeId, code, purpose, browserToken, sessionId })));
 
   it("carries the account through and is spent in the caller's own transaction", async () => {
     const email = address();
     const { id: customerId } = await db().customerProfile.create({ data: { email } });
-    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId });
+    const sessionId = randomUUID();
+    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId, sessionId });
     expect(issued.resendAfterSeconds).toBe(60);
-    const proof = await verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken });
+    const proof = await verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken, sessionId });
     // A change that rolls back leaves the proof unspent.
     await expect(transaction(async (tx) => { await consumeCode(tx, proof); throw new Error("rolled back"); })).rejects.toThrow("rolled back");
     expect(await transaction((tx) => consumeCode(tx, proof))).toEqual({ email, customerId, orderId: null });
@@ -334,16 +335,17 @@ describe("codes for other purposes", () => {
   it("answers a claim request the same whether or not anything was sent, and a silent code never verifies", async () => {
     const own = address("own");
     const { id: customerId } = await db().customerProfile.create({ data: { email: own } });
-    const silent = await issueSilentCode({ purpose: "CLAIM_ORDER", email: own, browserToken, customerId });
+    const sessionId = randomUUID();
+    const silent = await issueSilentCode({ purpose: "CLAIM_ORDER", email: own, browserToken, customerId, sessionId });
     expect(Object.keys(silent).sort()).toEqual(["codeId", "expiresAt", "resendAfterSeconds"]);
     expect(await shopperMail(own)).toEqual([]);
-    await expectDomainError(proveAndConsume(silent.codeId, "123456", "CLAIM_ORDER"), "UNAUTHORIZED");
+    await expectDomainError(proveAndConsume(silent.codeId, "123456", "CLAIM_ORDER", sessionId), "UNAUTHORIZED");
     // A failed delivery to the order's own address would reveal that the order was found.
     advanceSeconds(61);
-    const undeliverable = await issueCode({ purpose: "CLAIM_ORDER", email: "fail@example.test", browserToken, customerId });
+    const undeliverable = await issueCode({ purpose: "CLAIM_ORDER", email: "fail@example.test", browserToken, customerId, sessionId });
     expect(Object.keys(undeliverable).sort()).toEqual(Object.keys(silent).sort());
     // The wait and the limit follow the asking account, never the address behind the order.
-    await expectDomainError(issueCode({ purpose: "CLAIM_ORDER", email: address(), browserToken, customerId }), "RATE_LIMITED");
+    await expectDomainError(issueCode({ purpose: "CLAIM_ORDER", email: address(), browserToken, customerId, sessionId }), "RATE_LIMITED");
   });
 });
 
@@ -710,7 +712,7 @@ describe("staff, sellers and shoppers stay apart", () => {
     const [leaving, leavingUser] = [address("leaving"), randomUUID()];
     const reservation = await db().identityDeletionReservation.create({ data: { supabaseUserId: leavingUser, emailHash: identityEmailHash(leaving) } });
     const seller = (over: { email?: string; authUserId?: string }) =>
-      registerGoogleVendorAccount({ authUserId: over.authUserId ?? randomUUID(), email: over.email ?? address(), displayName: "New Shop" }, { requestId: null });
+      registerGoogleVendorAccount({ authUserId: over.authUserId ?? randomUUID(), email: over.email ?? address(), displayName: "New Shop", provenAt: now() }, { requestId: null });
     // Staff read the reason; a person signing up as a seller hears only the general refusal.
     const GENERAL = "This account cannot be registered as a vendor.";
     for (const [attempt, message] of [
@@ -733,7 +735,7 @@ describe("staff, sellers and shoppers stay apart", () => {
     for (const [email, isStaff] of [[`a%-${tail}`, false], [`ACB-${tail}`, true]] as const) {
       expect(await transaction((tx) => isStaffIdentity(tx, { email }))).toBe(isStaff);
     }
-    const seller = (email: string) => registerGoogleVendorAccount({ authUserId: randomUUID(), email, displayName: "New Shop" }, { requestId: null });
+    const seller = (email: string) => registerGoogleVendorAccount({ authUserId: randomUUID(), email, displayName: "New Shop", provenAt: now() }, { requestId: null });
     expect(await seller(`a_b-${tail}`)).toBeTruthy();
     // The address itself still counts, in any case, also when the stored one has capitals.
     await expectDomainError(seller(`ACB-${tail}`), "ACTION_NOT_ALLOWED");

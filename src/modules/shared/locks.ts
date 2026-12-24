@@ -11,6 +11,12 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 //   -> refund_cases -> refund_obligations -> refunds (ASC id) -> operations -> sellers (ASC id)
 //   -> vendor_payouts (ASC id)
 //
+// Shopper accounts (M4a) add three advisory locks, taken before any row, and then their own rows. These
+// come after the order (and its checkout, slices and cart, where a command locks those too):
+//
+//   persona grants (shared/personas.ts) -> the browser's codes -> the account's codes (both customers/codes.ts)
+//   -> checkout -> order -> customer_codes -> customer_profile -> customer_sessions -> order_claims
+//
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.
 

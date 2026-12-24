@@ -13,6 +13,7 @@ import * as cancellationRoute from "@/app/api/v1/orders/[orderId]/cancellation-r
 import * as choiceRoute from "@/app/api/v1/orders/[orderId]/choice/route";
 import * as claimRoute from "@/app/api/v1/orders/[orderId]/claim/route";
 import * as reorderRoute from "@/app/api/v1/orders/[orderId]/reorder/route";
+import { lockCustomerCodes } from "@/modules/customers/codes";
 import { ACCOUNT_COOKIE, lockCustomer, openCustomerSession, resolveCustomer } from "@/modules/customers/identity";
 import { reissueOrderAccess } from "@/modules/orders/access-reissue";
 import { revokeOrderAccess } from "@/modules/orders/private-links";
@@ -61,8 +62,10 @@ const enterClaimCode = (browser: TestBrowser, codeId: string, code: string) =>
 const claims = (orderId: string) => db().orderClaim.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
 const withoutId = ({ requestId, ...body }: Record<string, unknown>) => (expect(requestId).toBeTruthy(), body);
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
-/** Requests waiting for a row lock now. */
-const lockWaits = async () => (await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n as number;
+/** Requests waiting for a row lock now, in this database only. */
+const lockWaits = async () => (await ownerQuery(
+  "SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()",
+)).rows[0].n as number;
 const untilWaiting = (count: number) => vi.waitFor(async () => expect(await lockWaits()).toBe(count), { timeout: 5_000, interval: 25 });
 const oneLine = () => [{ variantId: shop.cleanser.id, quantity: 1 }];
 
@@ -236,6 +239,44 @@ describe("claiming with a code", () => {
     // Another account asking for the same order gets the usual answer, although the address had its three codes.
     for (let i = 0; i < 4; i++) expect((await askClaimCode((await account()).browser, order.reference)).status).toBe(202);
     expect(await shopperMail(order.recipientEmail!)).toHaveLength(6);
+  });
+
+  it("counts code requests and guesses per session, so a stolen one leaves the owner's own", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser: thief, customer } = await account();
+    const owner = new TestBrowser();
+    owner.cookies.set(ACCOUNT_COOKIE, (await transaction((tx) => openCustomerSession(tx, customer.customerId, "EMAIL_CODE"))).token);
+    for (let i = 0; i < 3; i++) {
+      const { codeId } = (await askClaimCode(thief, "BB-2345-6789")).body;
+      for (let n = 0; n < 5; n++) expect((await enterClaimCode(thief, codeId, "123456")).status).toBe(401);
+      advanceSeconds(61);
+    }
+    expect((await askClaimCode(thief, order.reference)).status).toBe(429);
+    let status = 0;
+    for (let i = 0; i < 125 && status !== 429; i++) status = (await history(thief)).status;
+    expect(status).toBe(429);
+
+    const asked = await askClaimCode(owner, order.reference);
+    expect(asked.status).toBe(202);
+    expect((await enterClaimCode(owner, asked.body.codeId, await shopperCode(order.recipientEmail!))).status).toBe(200);
+    expect(ids((await history(owner)).body.items)).toEqual([order.id]);
+  });
+
+  it("makes no code for an account that is being deleted", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser, customer } = await account();
+    let asking!: ReturnType<typeof askClaimCode>;
+    await transaction(async (tx) => {
+      await lockCustomerCodes(tx, customer.customerId);
+      asking = askClaimCode(browser, order.reference);
+      await untilWaiting(1);
+      await tx.customerProfile.update({ where: { id: customer.customerId }, data: { deletedAt: now(), email: null, displayName: null } });
+    });
+    const refused = await asking;
+    expect([refused.status, refused.body.reason]).toEqual([401, "SESSION_ENDED"]);
+    expect(await db().customerCode.count()).toBe(0);
   });
 
   it("does not let a code asked for in one account save the order to another", async () => {
@@ -447,7 +488,7 @@ describe("what a saved order allows", () => {
 });
 
 describe("signing out of a shared browser", () => {
-  const signOut = (browser: TestBrowser) => browser.call(sessionRoute.DELETE, "DELETE", "/account/session");
+  const signOut = (browser: TestBrowser, query = "") => browser.call(sessionRoute.DELETE, "DELETE", "/account/session" + query);
 
   it("closes the paid orders of the account in this browser, and nothing else", async () => {
     const { browser, guest } = await guestBrowser();
@@ -493,6 +534,19 @@ describe("signing out of a shared browser", () => {
     browser.cookies.set(ACCOUNT_COOKIE, token);
     expect(ids((await history(browser)).body.items).sort()).toEqual([order.id, linkedId, cancelledId].sort());
     for (const id of [order.id, linkedId, cancelledId]) expect((await open(browser, id)).status, id).toBe(200);
+  });
+
+  it("closes them here too when signing out of every browser", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { customer } = await account(browser);
+    expect((await claim(browser, order.id)).status).toBe(200);
+    const phone = new TestBrowser();
+    phone.cookies.set(ACCOUNT_COOKIE, (await transaction((tx) => openCustomerSession(tx, customer.customerId, "EMAIL_CODE"))).token);
+    expect((await open(phone, order.id)).status).toBe(200);
+    expect((await signOut(browser, "?everywhere=true")).status).toBe(204);
+    for (const each of [browser, phone]) expect((await open(each, order.id)).status).toBe(404);
+    expect(await claims(order.id)).toMatchObject([{ customerId: customer.customerId, revokedAt: null }]);
   });
 
   it("never offers an order that is saved to somebody", async () => {

@@ -62,7 +62,7 @@ describe("a claim code is sent after the answer", () => {
     scope.on = true;
     const answers: IssuedCode[] = [];
     for (const issue of [issueCode, issueSilentCode]) {
-      answers.push(await issue({ purpose: "CLAIM_ORDER", email: address(), browserToken: newOpaqueToken(), customerId: await customer() }));
+      answers.push(await issue({ purpose: "CLAIM_ORDER", email: address(), browserToken: newOpaqueToken(), customerId: await customer(), sessionId: randomUUID() }));
     }
     expect(sendTransactional).not.toHaveBeenCalled();
     expect(Object.keys(answers[0]!).sort()).toEqual(Object.keys(answers[1]!).sort());
@@ -77,7 +77,7 @@ describe("a claim code is sent after the answer", () => {
 
   it("sends before returning when there is no request to answer, and sign-in codes always", async () => {
     const claimed = address("order");
-    await issueCode({ purpose: "CLAIM_ORDER", email: claimed, browserToken: newOpaqueToken(), customerId: await customer() });
+    await issueCode({ purpose: "CLAIM_ORDER", email: claimed, browserToken: newOpaqueToken(), customerId: await customer(), sessionId: randomUUID() });
     expect(await shopperMail(claimed)).toHaveLength(1);
     scope.on = true;
     const email = address();
@@ -113,10 +113,37 @@ describe("a stranger cannot lock a shopper out", () => {
 
     startFreshRateLimitWindow(3600);
     await exhaust(email);
-    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE);
+    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
     const back = await signIn(email, browser);
     expect(back.done.status).toBe(200);
-    expect(browser.cookies.get(KNOWN_BROWSER_COOKIE)).toBe(known);
+    // Renewed for another 180 days, with the same nonce: signing in again never buys a fresh allowance.
+    const renewed = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
+    expect(renewed).not.toBe(known);
+    expect(renewed.split(".")[0]).toBe(known.split(".")[0]);
+    expect(back.done.setCookies.find((line) => line.startsWith(`${KNOWN_BROWSER_COOKIE}=`))).toContain(`Max-Age=${180 * 86_400}`);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(202);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(202);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(429);
+  });
+
+  it("does not know a browser whose cookie is older than 180 days, whatever the browser says", async () => {
+    const email = address();
+    const { browser } = await signIn(email);
+    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
+    const ask = async () => {
+      startFreshRateLimitWindow(3600);
+      await exhaust(email);
+      const holder = new TestBrowser();
+      holder.cookies.set(KNOWN_BROWSER_COOKIE, known);
+      return (await askCode(holder, email)).status;
+    };
+    advanceSeconds(179 * 86_400);
+    expect(await ask()).toBe(202);
+    advanceSeconds(2 * 86_400);
+    expect(await ask()).toBe(429);
   });
 
   it("ignores a cookie made for another address, and a changed one", async () => {
@@ -127,8 +154,11 @@ describe("a stranger cannot lock a shopper out", () => {
     await exhaust(two);
     expect((await askCode(browser, two)).status).toBe(429);
     await exhaust(one);
-    const [nonce, mac] = known.split(".");
-    for (const changed of ["", "x", nonce!, `${newOpaqueToken(16)}.${mac}`, `${nonce}.${"A".repeat(mac!.length)}`, `${known}.x`]) {
+    const [nonce, issued, mac] = known.split(".");
+    for (const changed of [
+      "", "x", nonce!, `${nonce}.${mac}`, `${newOpaqueToken(16)}.${issued}.${mac}`, `${nonce}.${issued}.${"A".repeat(mac!.length)}`,
+      `${nonce}.${Number(issued) + 1}.${mac}`, `${nonce}.0${issued}.${mac}`, `${nonce}.x.${mac}`, `${known}.x`,
+    ]) {
       const other = new TestBrowser();
       other.cookies.set(KNOWN_BROWSER_COOKIE, changed);
       expect((await askCode(other, one)).status, changed).toBe(429);
@@ -141,15 +171,17 @@ describe("a stranger cannot lock a shopper out", () => {
     expect(browser.cookies.get(KNOWN_BROWSER_COOKIE)).not.toBe(known);
   });
 
-  it("counts deletion codes and guesses against the account, not the address", async () => {
+  it("counts deletion codes and guesses against the session, not the address", async () => {
     const email = address();
     const customerId = await customer(email);
     await exhaust(email);
     const browserToken = newOpaqueToken();
-    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId });
-    await expect(verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken })).resolves.toBeTruthy();
-    for (let i = 0; i < 2; i++) await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId });
-    await expectDomainError(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId }), "RATE_LIMITED");
+    const sessionId = randomUUID();
+    const issued = await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken, customerId, sessionId });
+    await expect(verifyCode({ codeId: issued.codeId, code: await shopperCode(email), purpose: "DELETE_ACCOUNT", browserToken, sessionId })).resolves.toBeTruthy();
+    for (let i = 0; i < 2; i++) await issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId });
+    await expectDomainError(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId }), "RATE_LIMITED");
+    await expect(issueCode({ purpose: "DELETE_ACCOUNT", email, browserToken: newOpaqueToken(), customerId, sessionId: randomUUID() })).resolves.toBeTruthy();
   });
 });
 
@@ -211,9 +243,10 @@ it("stops claim guesses at 15 an hour for one order address across accounts, wit
   const email = address("order");
   const codeFor = async () => {
     const browserToken = newOpaqueToken();
-    const { codeId } = await issueCode({ purpose: "CLAIM_ORDER", email, browserToken, customerId: await customer() });
+    const sessionId = randomUUID();
+    const { codeId } = await issueCode({ purpose: "CLAIM_ORDER", email, browserToken, customerId: await customer(), sessionId });
     const code = await shopperCode(email);
-    return { code, guess: (value: string) => verifyCode({ codeId, code: value, purpose: "CLAIM_ORDER", browserToken }) };
+    return { code, guess: (value: string) => verifyCode({ codeId, code: value, purpose: "CLAIM_ORDER", browserToken, sessionId }) };
   };
   for (let account = 0; account < 3; account++) {
     const { code, guess } = await codeFor();

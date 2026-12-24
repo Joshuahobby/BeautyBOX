@@ -13,7 +13,8 @@ import { constantTimeEqual, hashToken, newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Db, type Tx } from "@/server/db";
 import { rateLimit, refundRateLimit, type RateLimitHit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
-import { knownBrowserNonce, limitAddress } from "./limit-keys";
+import { sessionEnded } from "./identity";
+import { knownBrowserNonce, limitAddress, sessionSubject } from "./limit-keys";
 
 // E-mailed 6-digit codes for shoppers (Phase 2 M4a, DR-199). A code lasts 10 minutes, allows 5 attempts,
 // works once, and is bound to one purpose and to the browser that asked (the bb_code cookie). Only a
@@ -23,6 +24,8 @@ import { knownBrowserNonce, limitAddress } from "./limit-keys";
 export type CodePurpose = "SIGN_IN" | "CLAIM_ORDER" | "DELETE_ACCOUNT" | "CONNECT_GOOGLE";
 export type IssueCodeInput = {
   purpose: CodePurpose; email: string; browserToken: string; customerId?: string; orderId?: string;
+  /** The asking session: required to delete an account or claim an order, whose limits count per session. */
+  sessionId?: string;
   /** The raw bb_known cookie. It only picks which limit counts (limit-keys.ts). */
   knownBrowser?: string;
 };
@@ -68,22 +71,28 @@ const unavailable = () =>
   new DomainError("PROVIDER_UNAVAILABLE", "We cannot e-mail you a code at the moment. Please try again later.");
 
 /**
- * Who a sign-in, Google or deletion code counts against. An account being deleted counts by itself, and a
- * browser that signed in to this address before has limits of its own, so a stranger cannot use them up.
+ * Who a code counts against. A deletion and a claim count per asking session, and a browser that signed in
+ * to this address before has limits of its own, so nobody else can use them up.
  */
-function limitSubject(purpose: CodePurpose, email: string, customerId: string | null | undefined, knownBrowser: string | undefined): string {
-  if (purpose === "DELETE_ACCOUNT") return "customer:" + customerId;
-  const nonce = knownBrowserNonce(knownBrowser, email);
+function limitSubject(
+  purpose: CodePurpose, email: string, asking: { customerId?: string | null; sessionId?: string; knownBrowser?: string },
+): string {
+  if (purpose === "DELETE_ACCOUNT" || purpose === "CLAIM_ORDER") {
+    if (!asking.customerId || !asking.sessionId) throw new Error("This code needs the asking session");
+    const session = sessionSubject({ customerId: asking.customerId, sessionId: asking.sessionId });
+    return purpose === "CLAIM_ORDER" ? "claim-" + session : session;
+  }
+  const nonce = knownBrowserNonce(asking.knownBrowser, email);
   return nonce ? `known:${nonce}:${email}` : "email:" + limitAddress(email);
 }
 
 async function limitIssue(input: IssueCodeInput, email: string): Promise<{ mayDeliver: boolean; hits: RateLimitHit[] }> {
   if (input.purpose !== "CLAIM_ORDER") {
-    return { mayDeliver: true, hits: [await rateLimit("customerCodeEmail", limitSubject(input.purpose, email, input.customerId, input.knownBrowser))] };
+    return { mayDeliver: true, hits: [await rateLimit("customerCodeEmail", limitSubject(input.purpose, email, input))] };
   }
-  // The address behind an order is not the asker's own, so its limit must not show: the asking account is
+  // The address behind an order is not the asker's own, so its limit must not show: the asking session is
   // limited openly, and an address that already had its three codes silently gets no more.
-  const asking = await rateLimit("customerCodeEmail", "claim-customer:" + input.customerId);
+  const asking = await rateLimit("customerCodeEmail", limitSubject(input.purpose, email, input));
   try {
     return { mayDeliver: true, hits: [asking, await rateLimit("customerCodeEmail", "claim-email:" + limitAddress(email))] };
   } catch (error) {
@@ -117,10 +126,18 @@ async function afterResponseOrNow(task: () => Promise<unknown>): Promise<void> {
   }
 }
 
+/**
+ * Held while a code is made for an account, and by the account's deletion before it deletes codes. A new
+ * row cannot be locked, so without this a code made at the same moment would keep the address behind.
+ */
+export async function lockCustomerCodes(tx: Tx, customerId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-codes-of:" + customerId}))`;
+}
+
 async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode> {
   const { purpose, customerId, orderId } = input;
   const email = input.email.trim().toLowerCase();
-  if ((purpose === "CLAIM_ORDER" || purpose === "DELETE_ACCOUNT") && !customerId) throw new Error("This code needs the asking customer");
+  if ((purpose === "CLAIM_ORDER" || purpose === "DELETE_ACCOUNT") && !(customerId && input.sessionId)) throw new Error("This code needs the asking session");
   // Refused before the limits and any write: a code that cannot be sent is never issued.
   if (await vendorEmailIsOff()) throw unavailable();
   const browser = browserHash(input.browserToken);
@@ -138,8 +155,14 @@ async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode
       // One browser asks for one code at a time.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-code:" + browser}))`;
       await assertWaited(tx, purpose, email, browser);
+      if (customerId) {
+        await lockCustomerCodes(tx, customerId);
+        if (!(await tx.customerProfile.findFirst({ where: { id: customerId, deletedAt: null }, select: { id: true } }))) {
+          throw sessionEnded();
+        }
+      }
       if (purpose === "CLAIM_ORDER") {
-        // The new row refers to the order, and an order is locked before its codes (see lockCustomer). An
+        // The new row refers to the order, and an order is locked before its codes (shared/locks.ts). An
         // unmatched request runs the same statement on an id no order has.
         await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId ?? id}::uuid FOR KEY SHARE`;
       }
@@ -222,7 +245,11 @@ const verified = Symbol("verified customer code");
 export type CodeProof = { readonly [verified]: string };
 
 /** Call BEFORE opening the mutation transaction. Even a rejected guess commits. */
-export async function verifyCode(input: { codeId: string; code: string; purpose: CodePurpose; browserToken: string; knownBrowser?: string }): Promise<CodeProof> {
+export async function verifyCode(input: {
+  codeId: string; code: string; purpose: CodePurpose; browserToken: string; knownBrowser?: string;
+  /** The asking session, as for issueCode. */
+  sessionId?: string;
+}): Promise<CodeProof> {
   if (!CODE_ID.safeParse(input.codeId).success) throw proofRejected();
   const browser = browserHash(input.browserToken);
   const open = Prisma.sql`id = ${input.codeId}::uuid AND purpose = ${input.purpose} AND browser_hash = ${browser}
@@ -230,15 +257,13 @@ export async function verifyCode(input: { codeId: string; code: string; purpose:
   const [target] = await db().$queryRaw<{ email: string; customerId: string | null }[]>`
     SELECT email, customer_id AS "customerId" FROM commerce.customer_codes WHERE ${open}`;
   if (!target) throw proofRejected();
-  // Counted against the address or account being proved, so new codes or browsers do not buy more guesses.
+  // Counted against the address (or, for a deletion or a claim, the session) being proved, so new codes or browsers do not buy more guesses.
+  await rateLimit("customerCodeVerify", limitSubject(input.purpose, target.email, { ...input, customerId: target.customerId }));
   if (input.purpose === "CLAIM_ORDER") {
-    await rateLimit("customerCodeVerify", "claim-customer:" + target.customerId);
     // Also over all accounts, but the asker does not know the address, so its limit must not show.
     await rateLimit("customerCodeVerify", "claim-email:" + limitAddress(target.email)).catch((error) => {
       throw error instanceof DomainError && error.code === "RATE_LIMITED" ? proofRejected() : error;
     });
-  } else {
-    await rateLimit("customerCodeVerify", limitSubject(input.purpose, target.email, target.customerId, input.knownBrowser));
   }
   const [row] = await db().$queryRaw<{ id: string; code_mac: string }[]>`
     UPDATE commerce.customer_codes SET attempts = attempts + 1 WHERE ${open} RETURNING id, code_mac`;

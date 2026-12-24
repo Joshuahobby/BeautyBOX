@@ -8,7 +8,7 @@ import { DomainError, notFound } from "@/modules/shared/errors";
 import { hashToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { consumeCode, issueCode, issueSilentCode, proofRejected, verifyCode } from "./codes";
-import { lockCustomer, type CustomerContext } from "./identity";
+import { lockCustomer, sessionEnded, type CustomerContext } from "./identity";
 
 // Order claims (Phase 2 M4a, DR-200): how an order joins an account. Only an explicit proof does it: live
 // access in this browser, a code e-mailed to the order's own address, or placing the order while signed in.
@@ -16,14 +16,13 @@ import { lockCustomer, type CustomerContext } from "./identity";
 // support reissue ends it (revokeOrderAccess).
 //
 // Every claim is written while the order row is locked, so a claim and a reissue, or two claims, take turns.
-// Lock order: orders → customer_codes → customer_profiles → order_claims (lockCustomer).
+// Lock order: order, customer_codes, customer_profile, order_claims (shared/locks.ts).
 
 export type ClaimProof = "GUEST_SESSION" | "ORDER_SESSION" | "EMAIL_CODE" | "CHECKOUT";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const alreadySaved = () => new DomainError("CONFLICT", "This order is already saved to another account.");
-const sessionEnded = () => new DomainError("UNAUTHORIZED", "Sign in to continue.", { reason: "SESSION_ENDED" });
 
 async function lockOrder(tx: Tx, orderId: string): Promise<{ recipientEmail: string | null } | null> {
   const [row] = await tx.$queryRaw<{ recipientEmail: string | null }[]>`
@@ -114,7 +113,7 @@ export async function requestClaimCode(
            (o.paid_at IS NOT NULL OR EXISTS (SELECT 1 FROM commerce.payment_receipts r WHERE r.order_id = o.id)) AS paid
       FROM commerce.orders o WHERE o.reference = ${reference}`;
   const email = order && phoneMatchesOrder(input.phone, order) && order.paid ? order.recipientEmail?.trim() : null;
-  const code = { purpose: "CLAIM_ORDER" as const, browserToken, customerId: customer.customerId };
+  const code = { purpose: "CLAIM_ORDER" as const, browserToken, customerId: customer.customerId, sessionId: customer.sessionId };
   const issued = order && email
     ? await issueCode({ ...code, email, orderId: order.id })
     // Made from what was typed only, so the row says nothing about an order either.
@@ -129,7 +128,7 @@ export async function requestClaimCode(
 export async function claimWithCode(
   customer: CustomerContext, input: { codeId: string; code: string }, browserToken: string, requestId: string | null = null,
 ): Promise<{ orderId: string }> {
-  const proof = await verifyCode({ ...input, purpose: "CLAIM_ORDER", browserToken });
+  const proof = await verifyCode({ ...input, purpose: "CLAIM_ORDER", browserToken, sessionId: customer.sessionId });
   const { orderId, result } = await transaction(async (tx) => {
     // The order a code is for never changes, so it is read first and locked before the code.
     const code = await tx.customerCode.findUnique({ where: { id: input.codeId }, select: { customerId: true, orderId: true } });

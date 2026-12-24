@@ -14,6 +14,11 @@ export interface AuthAdminAdapter {
    * Callers must first prove no vendor membership references it.
    */
   deleteUnregisteredUser(authUserId: string): Promise<void>;
+  /**
+   * Removes the provider user behind a deleted shopper account (DR-201); one that is already gone counts as
+   * done. Callers must hold a PENDING identity deletion reservation, made after no membership was found.
+   */
+  deleteShopperUser(authUserId: string): Promise<void>;
 }
 
 const unavailable = () => new DomainError("PROVIDER_UNAVAILABLE", "Account management is unavailable.");
@@ -51,9 +56,14 @@ export class SupabaseAuthAdminAdapter implements AuthAdminAdapter {
     if (error) throw unavailable();
   }
 
+  async deleteShopperUser(authUserId: string) {
+    await this.deleteUnregisteredUser(authUserId);
+  }
+
   async deleteUnregisteredUser(authUserId: string) {
     const { error } = await this.admin.deleteUser(authUserId);
-    if (error && error.status !== 404) throw unavailable();
+    // Only the auth service itself says that the user is gone; a gateway or a wrong address answers 404 too.
+    if (error && !(error.status === 404 && error.code === "user_not_found")) throw unavailable();
   }
 
   async revokeUserMfaAndSessions(userId: string) {
@@ -81,6 +91,7 @@ export class FakeAuthAdminAdapter implements AuthAdminAdapter {
   private readonly users = new Map<string, string>();
   readonly revoked = new Set<string>();
   readonly confirmationsSent: string[] = [];
+  readonly deletedShoppers: string[] = [];
   private issued = 0;
 
   async createVendorUser({ email }: Signup) {
@@ -97,6 +108,10 @@ export class FakeAuthAdminAdapter implements AuthAdminAdapter {
 
   async sendSignupConfirmation(email: string) {
     this.confirmationsSent.push(email.trim().toLowerCase());
+  }
+
+  async deleteShopperUser(authUserId: string) {
+    this.deletedShoppers.push(authUserId);
   }
 
   async deleteUnregisteredUser(authUserId: string) {
