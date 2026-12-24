@@ -18,7 +18,7 @@ import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
-import { claimAtCheckout, startAnewForNextPayer } from "@/modules/customers/claims";
+import { claimAtCheckout, endRequestAndAlerts } from "@/modules/customers/claims";
 import type { CustomerContext } from "@/modules/customers/identity";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
@@ -31,8 +31,10 @@ import { paymentProviderCode } from "./provider";
 // any lock, by the durable outbox job created here.
 //
 // Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
-// customer_profile -> order_claims (only for a signed-in shopper) -> attempt -> reservation ->
-// lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
+// customer_profile -> order_claims (only while accounts are on, or for an order that was closed
+// here) -> attempt -> reservation -> lots (ascending id) -> receipt -> push_enrollments ->
+// operations (these two only when somebody else than before pays the order). Keeping one order
+// avoids deadlocks; shared/locks.ts has the whole list.
 //
 // Phase 2 M3b-1 (DR-184): a quote taken while the marketplace is open has one delivery leg per
 // seller of the bag. Such a quote is paid only while the marketplace is still open and every
@@ -228,7 +230,8 @@ export async function startPayment(
     await tx.deliveryQuote.update({ where: { id: quote.id }, data: { state: "USED", usedAt: at } });
     await tx.checkout.update({ where: { id: checkout.id }, data: { state: "PAYMENT_PENDING" } });
     await tx.order.update({ where: { id: order.id }, data: { paymentState: "PENDING", version: { increment: 1 } } });
-    if (nextPayer) await startAnewForNextPayer(tx, order.id, saveFor?.customer?.customerId ?? null, requestId);
+    // Late, after the lots: alert enrolments and operations come at the end of the lock order.
+    if (nextPayer) await endRequestAndAlerts(tx, order.id, "PAID_BY_SOMEBODY_ELSE", saveFor?.customer?.customerId ?? null, requestId);
 
     await audit(tx, {
       actor,
@@ -253,7 +256,10 @@ async function customerOrGuest(signedInCustomer: () => Promise<CustomerContext |
   }
 }
 
-/** Staff read this on the order page, and as the answer to a request made from an older page. */
+/**
+ * Staff read this on the order page, and as the answer to "Get a new quote" from a page opened before the
+ * sign-out. "Request payment" from such a page gets VERSION_CONFLICT instead: the sign-out moved the checkout on.
+ */
 export const CUSTOMER_SIGNED_OUT =
   "The customer signed out on the device where this order was placed, so payment can no longer be requested here. Create a new checkout instead.";
 
@@ -497,8 +503,9 @@ async function upsertOrderSnapshot(
       : {}),
   });
   // Phase 2 M4a (DR-200): an order placed while signed in is saved to that account, and a retry
-  // by somebody else ends the first account's claim. Never a reason to refuse payment.
-  const claimOf = input.saveFor ? await claimAtCheckout(tx, order.id, input.saveFor.customer, input.requestId) : "NOBODY";
+  // by somebody else ends the first account's claim. Never a reason to refuse payment. An order that was closed
+  // here loses an earlier claim also while accounts are off: it would show the payer's details once they are on.
+  const claimOf = input.saveFor || reopened ? await claimAtCheckout(tx, order.id, input.saveFor?.customer ?? null, input.requestId) : "NOBODY";
   // Somebody else than before pays: an earlier claim ended, or the order was closed here and is not the payer's own.
   return { order, nextPayer: claimOf === "SOMEBODY_ELSE" || (reopened && claimOf !== "PAYER") };
 }

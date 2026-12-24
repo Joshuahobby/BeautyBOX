@@ -1,7 +1,7 @@
 import "server-only";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
-import { closeCancellationRequestForNextPayer } from "@/modules/operations/operations";
+import { closeCancellationRequest, type LeftByShopper } from "@/modules/operations/operations";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
 import { normalizeOrderReference, phoneMatchesOrder } from "@/modules/orders/private-links";
 import { now } from "@/modules/shared/clock";
@@ -102,19 +102,19 @@ export async function claimAtCheckout(
 }
 
 /**
- * Somebody else pays the order now. What the shopper before them set going on it ends: their request to cancel
- * it, and the order's alerts, as after a support reissue (revokeOrderAccess). The payer can start their own.
- * The payment transaction holds the order, which both need to be made, and calls this after its other locks,
- * because operations come late in the lock order (shared/locks.ts).
+ * An unpaid order goes on without the shopper it was, because somebody else pays it now or their account is
+ * deleted. What they set going on it ends: their request to cancel it, and the order's alerts, as after a support
+ * reissue (revokeOrderAccess). The next payer can start their own. The caller holds the order, which both need to
+ * be made, and calls this after its other locks, because these two come late in the lock order (shared/locks.ts).
  */
-export async function startAnewForNextPayer(tx: Tx, orderId: string, customerId: string | null, requestId: string | null): Promise<void> {
-  await tx.pushEnrollment.updateMany({ where: { orderId }, data: { subscription: null } });
-  const requests = await closeCancellationRequestForNextPayer(tx, orderId);
-  if (requests === 0) return;
-  await audit(tx, {
-    actor: { type: "CUSTOMER", id: customerId }, entityType: "order", entityId: orderId,
-    action: "CANCELLATION_REQUEST_CLOSED", after: { reason: "PAID_BY_SOMEBODY_ELSE", requests }, requestId,
-  });
+export async function endRequestAndAlerts(
+  tx: Tx, orderId: string, why: LeftByShopper, customerId: string | null, requestId: string | null,
+): Promise<void> {
+  const event = { actor: { type: "CUSTOMER" as const, id: customerId }, entityType: "order", entityId: orderId, requestId };
+  const devices = (await tx.pushEnrollment.updateMany({ where: { orderId, subscription: { not: null } }, data: { subscription: null } })).count;
+  const requests = await closeCancellationRequest(tx, orderId, why);
+  if (devices > 0) await audit(tx, { ...event, action: "ORDER_ALERTS_ENDED", after: { reason: why, devices } });
+  if (requests > 0) await audit(tx, { ...event, action: "CANCELLATION_REQUEST_CLOSED", after: { reason: why, requests } });
 }
 
 /**

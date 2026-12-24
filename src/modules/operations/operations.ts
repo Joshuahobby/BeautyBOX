@@ -138,17 +138,27 @@ export async function getStaffOperation(operationId: string): Promise<OperationV
   return operationView(op);
 }
 
-const PAID_BY_SOMEBODY_ELSE = "Somebody else paid for this order afterwards.";
+/**
+ * Why a shopper's cancellation request ends without an answer to it. These sentences are stored with the request
+ * and compared below, so never reword one in place: requests closed before keep the old words. To change what
+ * is written from now on, add the new sentence and keep comparing with the old one too.
+ */
+const LEFT_BY_SHOPPER = {
+  PAID_BY_SOMEBODY_ELSE: "Somebody else paid for this order afterwards.",
+  ACCOUNT_DELETED: "The shopper deleted their account before this order was paid.",
+} as const;
+export type LeftByShopper = keyof typeof LEFT_BY_SHOPPER;
 
 /**
- * The order goes on as another shopper's (claims.ts, startAnewForNextPayer): the request of the one before them
- * ends, so staff do not cancel the new payer's order on it. Returns how many. The caller holds the order.
+ * An unpaid order is no longer the shopper's who asked to cancel it (claims.ts, endRequestAndAlerts): their request
+ * ends, so staff do not cancel the next payer's order on it. Returns how many. The caller holds the order.
  */
-export const closeCancellationRequestForNextPayer = (tx: Tx, orderId: string) =>
-  resolveOperations(tx, { orderId, type: "CANCELLATION_REQUEST" }, "FAILED", PAID_BY_SOMEBODY_ELSE);
+export const closeCancellationRequest = (tx: Tx, orderId: string, why: LeftByShopper) =>
+  resolveOperations(tx, { orderId, type: "CANCELLATION_REQUEST" }, "FAILED", LEFT_BY_SHOPPER[why]);
 
-/** A request closed like that was never the new payer's, so their order page says nothing about it. */
-export const madeByEarlierPayer = (request: Pick<Operation, "outcome">) => request.outcome === PAID_BY_SOMEBODY_ELSE;
+/** A request closed like that was never the next payer's, so their order page says nothing about it. */
+export const madeByEarlierPayer = (request: Pick<Operation, "outcome">) =>
+  Object.values<string | null>(LEFT_BY_SHOPPER).includes(request.outcome);
 
 export async function pendingCancellationRequest(orderId: string) {
   return db().operation.findFirst({ where: { orderId, type: "CANCELLATION_REQUEST", state: "PENDING" } });
