@@ -13,7 +13,7 @@ import { lockOrderAggregate, setCommandTimeouts } from "@/modules/shared/locks";
 import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { orderAccess, viewerKey, type OrderViewer } from "./access";
+import { orderAccess, viewerKey, type OrderAccess, type OrderViewer } from "./access";
 import { clockMs, kigaliDayStart } from "./sla";
 import { PARTIAL_CANCEL_NEEDS_CHOICE, cancelRemainingSlices, type CancelledSlice } from "./slice-commands";
 
@@ -123,8 +123,9 @@ export type ShopperChoiceResult = {
 
 /**
  * The shopper's answer to an open choice. Whoever may see the order privately may answer: the guest
- * session that placed it, until a support reissue cuts it off, or an order session from a private
- * tracking link (orderAccess, RF-22). Staff with orders.cancel may answer for the shopper. Anyone
+ * session that placed it, until a support reissue cuts it off, an order session from a private
+ * tracking link, or the account the order is saved to (orderAccess, RF-22, DR-200). Staff with
+ * orders.cancel may answer for the shopper. Anyone
  * else gets NOT_FOUND, like an order that does not exist. The shopper's access is checked before
  * any lock and again under the order lock, which a reissue also takes, so an answer racing a
  * reissue is refused once the reissue has committed.
@@ -143,8 +144,10 @@ export async function respondToShopperChoice(
   const staff = "staffId" in actor ? actor : null;
   const viewer = "staffId" in actor ? null : actor;
   if (staff && !can(staff.role, "orders.cancel")) throw new DomainError("FORBIDDEN", "Your role does not allow this action.");
-  /** The shopper as an audit actor: the guest session when that is what grants access, else no id (never a token). */
-  const shopper = (via: "GUEST" | "ORDER_SESSION"): Actor => ({ type: "CUSTOMER", id: via === "GUEST" ? (viewer?.guestSession?.id ?? null) : null });
+  /** The shopper as an audit actor: the guest session or account that grants access, else no id (never a token). */
+  const shopper = (via: OrderAccess["via"]): Actor => ({
+    type: "CUSTOMER", id: (via === "GUEST" ? viewer?.guestSession?.id : via === "ACCOUNT" ? viewer?.customer?.customerId : null) ?? null,
+  });
   const reason = input.reason?.trim().slice(0, 500) || null;
   // An id that is not a UUID names no order: answered as NOT_FOUND, never as a database cast error.
   if (!UUID.test(input.orderId)) throw notFound();

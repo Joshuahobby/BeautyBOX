@@ -138,12 +138,17 @@ async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode
       // One browser asks for one code at a time.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-code:" + browser}))`;
       await assertWaited(tx, purpose, email, browser);
+      if (purpose === "CLAIM_ORDER") {
+        // The new row refers to the order, and an order is locked before its codes (see lockCustomer). An
+        // unmatched request runs the same statement on an id no order has.
+        await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${orderId ?? id}::uuid FOR KEY SHARE`;
+      }
       const at = now();
       // Only this browser's earlier codes: asking elsewhere cannot cancel someone else's sign-in.
       await tx.customerCode.updateMany({ where: { browserHash: browser, purpose, consumedAt: null, expiresAt: { gt: at } }, data: { expiresAt: at } });
       const until = addSeconds(at, CODE_SECONDS);
       await tx.customerCode.create({ data: {
-        id, purpose, email, browserHash: browser, customerId, orderId, createdAt: at, expiresAt: until,
+        id, purpose, email, browserHash: browser, customerId, orderId: orderId ?? null, createdAt: at, expiresAt: until,
         // A code that is not delivered is keyed to a random secret, so no six digits can ever match it.
         codeMac: codeMac(id, purpose, browser, deliver ? code : newOpaqueToken()),
       } });

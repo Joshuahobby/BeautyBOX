@@ -91,7 +91,7 @@ async function order() {
     subscription: sub,
     locale: "fr" as const,
   };
-  const viewer = { guestSession: guest, orderSessionTokens: [] };
+  const viewer = { guestSession: guest, orderSessionTokens: [], customer: null };
   return { guest, viewer, intent, attempt, input };
 }
 
@@ -287,7 +287,7 @@ describe("Opt-in order alerts", () => {
     const { viewer, input, attempt } = await order();
     await expectDomainError(
       enroll(
-        { guestSession: await newCustomer(), orderSessionTokens: [] },
+        { guestSession: await newCustomer(), orderSessionTokens: [], customer: null },
         input,
       ),
       "NOT_FOUND",

@@ -1,0 +1,132 @@
+import "server-only";
+import { audit } from "@/modules/audit/audit";
+import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
+import { orderAccess, type OrderViewer } from "@/modules/orders/access";
+import { normalizeOrderReference, phoneMatchesOrder } from "@/modules/orders/private-links";
+import { DomainError, notFound } from "@/modules/shared/errors";
+import { hashToken } from "@/server/crypto";
+import { db, transaction, type Tx } from "@/server/db";
+import { consumeCode, issueCode, issueSilentCode, proofRejected, verifyCode } from "./codes";
+import { lockCustomer, type CustomerContext } from "./identity";
+
+// Order claims (Phase 2 M4a, DR-200): how an order joins an account. Only an explicit proof does it: live
+// access in this browser, a code e-mailed to the order's own address, or placing the order while signed in.
+// An account address that equals an order's address proves nothing here. One active claim per order; a
+// support reissue ends it (revokeOrderAccess).
+//
+// Every claim is written while the order row is locked, so a claim and a reissue, or two claims, take turns.
+// Lock order: orders → customer_codes → customer_profiles → order_claims (lockCustomer).
+
+export type ClaimProof = "GUEST_SESSION" | "ORDER_SESSION" | "EMAIL_CODE" | "CHECKOUT";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const alreadySaved = () => new DomainError("CONFLICT", "This order is already saved to another account.");
+const sessionEnded = () => new DomainError("UNAUTHORIZED", "Sign in to continue.", { reason: "SESSION_ENDED" });
+
+async function lockOrder(tx: Tx, orderId: string): Promise<{ recipientEmail: string | null } | null> {
+  const [row] = await tx.$queryRaw<{ recipientEmail: string | null }[]>`
+    SELECT recipient_email AS "recipientEmail" FROM commerce.orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+  return row ?? null;
+}
+
+/** Saves an order whose row is locked. ACCOUNT_GONE when the account was deleted meanwhile. */
+async function saveClaim(
+  tx: Tx, orderId: string, customerId: string, proof: ClaimProof, requestId: string | null,
+): Promise<"SAVED" | "ALREADY_MINE" | "TAKEN" | "ACCOUNT_GONE"> {
+  if (!(await lockCustomer(tx, customerId))) return "ACCOUNT_GONE";
+  const active = await tx.orderClaim.findFirst({ where: { orderId, revokedAt: null }, select: { customerId: true } });
+  if (active) return active.customerId === customerId ? "ALREADY_MINE" : "TAKEN";
+  await tx.orderClaim.create({ data: { orderId, customerId, proof } });
+  await audit(tx, {
+    actor: { type: "CUSTOMER", id: customerId }, entityType: "order", entityId: orderId,
+    action: "ORDER_CLAIMED", after: { proof }, requestId,
+  });
+  return "SAVED";
+}
+
+/**
+ * POST /orders/{orderId}/claim: saves an order this browser can open by itself. An order it cannot open gets
+ * the answer of an order that does not exist, also when it is saved to somebody else.
+ */
+export async function claimOrder(
+  customer: CustomerContext, orderId: string, viewer: OrderViewer, key: string, requestId: string | null = null,
+): Promise<{ orderId: string }> {
+  if (!UUID.test(orderId)) throw notFound();
+  const { customerId } = customer;
+  return transaction(async (tx) => {
+    const record = await claimIdempotencyKey(tx, {
+      scope: `customer:${customerId}:claim-order:${orderId}`, key, requestHash: requestHash("claimOrder", { orderId }),
+    });
+    if (!(await lockOrder(tx, orderId))) throw notFound();
+    const mine = await tx.orderClaim.findFirst({ where: { orderId, customerId, revokedAt: null }, select: { id: true } });
+    // A claim that ended since the first answer is not brought back by repeating the request.
+    if (!mine && record.kind === "REPLAY") throw notFound();
+    if (!mine) {
+      const access = await orderAccess(orderId, { ...viewer, customer: null }, tx);
+      if (!access) throw notFound();
+      const result = await saveClaim(tx, orderId, customerId, access.via === "GUEST" ? "GUEST_SESSION" : "ORDER_SESSION", requestId);
+      if (result === "TAKEN") throw alreadySaved();
+      if (result === "ACCOUNT_GONE") throw sessionEnded();
+    }
+    if (record.kind === "NEW") {
+      await completeIdempotencyKey(tx, record.recordId, { resourceType: "order", resourceId: orderId, responseStatus: 200 });
+    }
+    return { orderId };
+  });
+}
+
+/**
+ * An order placed while signed in. The order row is locked by the payment transaction. The first claim
+ * stays through payment retries, and nothing here may stop a payment: an account deleted meanwhile just
+ * leaves a guest order.
+ */
+export async function claimAtCheckout(tx: Tx, orderId: string, customer: CustomerContext, requestId: string | null): Promise<void> {
+  await saveClaim(tx, orderId, customer.customerId, "CHECKOUT", requestId);
+}
+
+/**
+ * POST /account/claim-codes. The number and phone only choose where a code goes: to the address on the order,
+ * never one from the request. Matched or not, the answer, the limits and the work before the answer are the
+ * same, so the caller learns nothing about the order.
+ */
+export async function requestClaimCode(
+  customer: CustomerContext, input: { reference: string; phone: string }, browserToken: string,
+): Promise<{ codeId: string; expiresAt: string; resendAfterSeconds: number }> {
+  const reference = normalizeOrderReference(input.reference);
+  const [order] = await db().$queryRaw<{ id: string; recipientPhone: string; recipientEmail: string | null; payerPhonesEncrypted: string[] }[]>`
+    SELECT o.id, o.recipient_phone AS "recipientPhone", o.recipient_email AS "recipientEmail",
+           ARRAY(SELECT a.payer_phone_encrypted FROM commerce.payment_attempts a WHERE a.order_id = o.id) AS "payerPhonesEncrypted"
+      FROM commerce.orders o WHERE o.reference = ${reference}`;
+  const email = order && phoneMatchesOrder(input.phone, order) ? order.recipientEmail?.trim() : null;
+  const code = { purpose: "CLAIM_ORDER" as const, browserToken, customerId: customer.customerId };
+  const issued = order && email
+    ? await issueCode({ ...code, email, orderId: order.id })
+    // Made from what was typed only, so the row says nothing about an order either.
+    : await issueSilentCode({ ...code, email: `${hashToken(`claim-reference|${reference}`).slice(0, 32)}@claim.invalid` });
+  return { codeId: issued.codeId, expiresAt: issued.expiresAt.toISOString(), resendAfterSeconds: issued.resendAfterSeconds };
+}
+
+/**
+ * POST /account/claim-codes/{codeId}/verify. A right code counts only for the account that asked for it and
+ * while the order still has the address it was sent to. That the order is taken is said only after that.
+ */
+export async function claimWithCode(
+  customer: CustomerContext, input: { codeId: string; code: string }, browserToken: string, requestId: string | null = null,
+): Promise<{ orderId: string }> {
+  const proof = await verifyCode({ ...input, purpose: "CLAIM_ORDER", browserToken });
+  const { orderId, result } = await transaction(async (tx) => {
+    // The order a code is for never changes, so it is read first and locked before the code.
+    const code = await tx.customerCode.findUnique({ where: { id: input.codeId }, select: { customerId: true, orderId: true } });
+    if (!code?.orderId || code.customerId !== customer.customerId) throw proofRejected();
+    const order = await lockOrder(tx, code.orderId);
+    const spent = await consumeCode(tx, proof);
+    if (!order || spent.customerId !== customer.customerId || spent.orderId !== code.orderId
+      || order.recipientEmail?.trim().toLowerCase() !== spent.email) throw proofRejected();
+    return { orderId: code.orderId, result: await saveClaim(tx, code.orderId, customer.customerId, "EMAIL_CODE", requestId) };
+  });
+  // After the commit: a right code is spent whatever became of it.
+  if (result === "TAKEN") throw alreadySaved();
+  if (result === "ACCOUNT_GONE") throw sessionEnded();
+  return { orderId };
+}

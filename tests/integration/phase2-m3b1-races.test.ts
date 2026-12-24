@@ -466,7 +466,7 @@ describe("ORDER_CHOICE_DEADLINE racing respondToShopperChoice", () => {
       const asked = await orderOf(orderId);
       expect(asked.shopperChoiceState).toBe("PENDING");
       setNow(new Date(asked.shopperChoiceDeadlineAt!.getTime() + 1_000));
-      const guest = { guestSession: await db().guestSession.findUniqueOrThrow({ where: { id: asked.guestSessionId }, select: { id: true, expiresAt: true } }), orderSessionTokens: [] };
+      const guest = { guestSession: await db().guestSession.findUniqueOrThrow({ where: { id: asked.guestSessionId }, select: { id: true, expiresAt: true } }), orderSessionTokens: [], customer: null };
       // The shopper answers in most rounds, Operations answers for them in the others.
       const who = round % 3 === 2 ? ops : guest;
 

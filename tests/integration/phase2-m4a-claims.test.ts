@@ -1,0 +1,520 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeEmailAdapter } from "@/adapters/email/fake";
+import { setAdaptersForTests } from "@/adapters/registry";
+import * as claimCodesRoute from "@/app/api/v1/account/claim-codes/route";
+import * as verifyRoute from "@/app/api/v1/account/claim-codes/[codeId]/verify/route";
+import * as ordersRoute from "@/app/api/v1/account/orders/route";
+import * as sessionRoute from "@/app/api/v1/account/session/route";
+import { POST as payRoute } from "@/app/api/v1/checkouts/[checkoutId]/payments/route";
+import * as orderRoute from "@/app/api/v1/orders/[orderId]/route";
+import * as accessLinkRoute from "@/app/api/v1/orders/[orderId]/access-link/route";
+import * as cancellationRoute from "@/app/api/v1/orders/[orderId]/cancellation-requests/route";
+import * as choiceRoute from "@/app/api/v1/orders/[orderId]/choice/route";
+import * as claimRoute from "@/app/api/v1/orders/[orderId]/claim/route";
+import * as reorderRoute from "@/app/api/v1/orders/[orderId]/reorder/route";
+import { ACCOUNT_COOKIE, lockCustomer, resolveCustomer } from "@/modules/customers/identity";
+import { reissueOrderAccess } from "@/modules/orders/access-reissue";
+import { revokeOrderAccess } from "@/modules/orders/private-links";
+import { startPayment } from "@/modules/payments/start-payment";
+import { now } from "@/modules/shared/clock";
+import { db, transaction } from "@/server/db";
+import { account, copyOrder, guestBrowser, openLink, placeOrder, RECIPIENT_PHONE } from "./account-order-helpers";
+import { setShopperAccountsForTests, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
+import {
+  addToCart, advanceSeconds, drainJobs, key, ownerQuery, PHONES, readyCheckout, resetDatabase, seedShop, settleAndDrain,
+  startFreshRateLimitWindow, type Shop,
+} from "./harness";
+import { captureSql, staffIdentity } from "./vendor-helpers";
+
+// Phase 2 M4a Task 2, DR-200: an order joins an account only by an explicit claim, made with live access
+// in this browser or with a code e-mailed to the order's own address.
+
+// `after` works only inside a Next.js request. `scope.on` stands in for one and keeps the work for later.
+const scope = vi.hoisted(() => ({ on: false, tasks: [] as (() => Promise<unknown>)[] }));
+vi.mock("next/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("next/server")>();
+  return { ...actual, after: (task: () => Promise<unknown>) => (scope.on ? void scope.tasks.push(task) : actual.after(task)) };
+});
+
+let shop: Shop;
+beforeEach(async () => {
+  scope.on = false;
+  scope.tasks.length = 0;
+  await resetDatabase();
+  setAdaptersForTests({ email: new FakeEmailAdapter() });
+  shop = await seedShop();
+  startFreshRateLimitWindow(3600);
+  await setShopperAccountsForTests(true);
+});
+afterEach(() => setAdaptersForTests({}));
+
+const claim = (browser: TestBrowser, orderId: string, idempotencyKey?: string) =>
+  browser.call(claimRoute.POST, "POST", `/orders/${orderId}/claim`, { params: { orderId }, key: idempotencyKey });
+const history = (browser: TestBrowser, cursor?: string) =>
+  browser.call(ordersRoute.GET, "GET", `/account/orders${cursor === undefined ? "" : `?cursor=${encodeURIComponent(cursor)}`}`);
+const open = (browser: TestBrowser, orderId: string) => browser.call(orderRoute.GET, "GET", `/orders/${orderId}`, { params: { orderId } });
+const askClaimCode = (browser: TestBrowser, reference: string, phone = RECIPIENT_PHONE) =>
+  browser.call(claimCodesRoute.POST, "POST", "/account/claim-codes", { body: { reference, phone } });
+const enterClaimCode = (browser: TestBrowser, codeId: string, code: string) =>
+  browser.call(verifyRoute.POST, "POST", `/account/claim-codes/${codeId}/verify`, { params: { codeId }, body: { code } });
+const claims = (orderId: string) => db().orderClaim.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } });
+const withoutId = ({ requestId, ...body }: Record<string, unknown>) => (expect(requestId).toBeTruthy(), body);
+const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
+const oneLine = () => [{ variantId: shop.cleanser.id, quantity: 1 }];
+
+async function reissue(orderId: string) {
+  const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  await reissueOrderAccess(await staffIdentity("SUPPORT"), orderId, { expectedVersion: version, verificationCaseReference: "CASE-1", reason: "Lost phone" }, key(), null);
+}
+
+describe("claiming with live access in this browser", () => {
+  it("saves an order only with live access in this browser", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    expect((await claim(browser, order.id)).status).toBe(401);
+
+    const stranger = await account((await guestBrowser()).browser);
+    const refused = await claim(stranger.browser, order.id);
+    const unknown = await claim(stranger.browser, randomUUID());
+    expect([refused.status, unknown.status]).toEqual([404, 404]);
+    expect(withoutId(refused.body)).toEqual(withoutId(unknown.body));
+    expect(await claims(order.id)).toEqual([]);
+
+    const owner = await account(browser);
+    expect((await history(browser)).body).toMatchObject({ items: [], onThisBrowser: [{ id: order.id }] });
+    const once = key();
+    for (const idempotencyKey of [once, once, key()]) {
+      const saved = await claim(browser, order.id, idempotencyKey);
+      expect([saved.status, saved.body]).toEqual([200, { orderId: order.id }]);
+      expect(saved.headers.get("cache-control")).toContain("no-store");
+    }
+    expect(await claims(order.id)).toMatchObject([{ customerId: owner.customer.customerId, proof: "GUEST_SESSION", revokedAt: null }]);
+    const listed = (await history(browser)).body;
+    expect([ids(listed.items), listed.onThisBrowser]).toEqual([[order.id], []]);
+    expect(await db().auditEvent.findMany({ where: { action: "ORDER_CLAIMED" } })).toMatchObject([
+      { actorType: "CUSTOMER", actorId: owner.customer.customerId, entityType: "order", entityId: order.id, afterSummary: { proof: "GUEST_SESSION" } },
+    ]);
+    // Even once it is saved, a stranger's answer is the same as for an unknown order.
+    expect(withoutId((await claim(stranger.browser, order.id)).body)).toEqual(withoutId(unknown.body));
+  });
+
+  it("refuses another site, a request without a key and a browser whose link session ended", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser } = await account();
+    await openLink(browser, order.id);
+    const params = { orderId: order.id };
+    expect((await browser.call(claimRoute.POST, "POST", `/orders/${order.id}/claim`, { params, origin: "https://evil.example" })).status).toBe(403);
+    expect((await browser.call(claimRoute.POST, "POST", `/orders/${order.id}/claim`, { params, key: null })).status).toBe(400);
+    await db().orderSession.updateMany({ where: { orderId: order.id }, data: { expiresAt: now() } });
+    expect((await claim(browser, order.id)).status).toBe(404);
+    expect(await claims(order.id)).toEqual([]);
+  });
+
+  it("lets exactly one of two parallel claims win", async () => {
+    const { browser, guest } = await guestBrowser();
+    const first = await placeOrder(guest, oneLine());
+    const one = await account(browser);
+    const two = await account();
+    for (const orderId of [first.id, ...(await copyOrder(first.id, 4))]) {
+      await openLink(two.browser, orderId);
+      const results = await Promise.all([claim(one.browser, orderId), claim(two.browser, orderId)]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      const loser = results.find((r) => r.status === 409)!;
+      expect(loser.body).toMatchObject({ code: "CONFLICT", message: "This order is already saved to another account." });
+      expect(JSON.stringify(loser.body)).not.toMatch(/@|example\.test/);
+      expect(await claims(orderId)).toHaveLength(1);
+    }
+  });
+
+  it("never lists an order just because the account e-mail matches its address", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser } = await account(undefined, order.recipientEmail!);
+    expect((await history(browser)).body).toEqual({ items: [], nextCursor: null, onThisBrowser: [] });
+    expect((await open(browser, order.id)).status).toBe(404);
+    expect((await claim(browser, order.id)).status).toBe(404);
+  });
+});
+
+describe("claiming with a code", () => {
+  it("claims with the code sent to the order's address, never with number and phone alone", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser, customer, email } = await account();
+    const asked = await askClaimCode(browser, order.reference.toLowerCase().replaceAll("-", ""));
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    expect((await shopperMail(order.recipientEmail!))[0]!.subject).toBe("BeautyBOX - Your order code");
+    expect(await shopperMail(email)).toEqual([]);
+    // Number and phone were right, and still nothing is open.
+    expect((await open(browser, order.id)).status).toBe(404);
+    expect((await history(browser)).body.items).toEqual([]);
+
+    const code = await shopperCode(order.recipientEmail!);
+    const wrong = await enterClaimCode(browser, asked.body.codeId, wrongCode(code));
+    expect([wrong.status, wrong.body.reason]).toEqual([401, "PROOF_REJECTED"]);
+    const elsewhere = new TestBrowser();
+    elsewhere.cookies.set(ACCOUNT_COOKIE, browser.cookies.get(ACCOUNT_COOKIE)!);
+    expect((await enterClaimCode(elsewhere, asked.body.codeId, code)).status).toBe(401);
+    const saved = await enterClaimCode(browser, asked.body.codeId, code);
+    expect([saved.status, saved.body]).toEqual([200, { orderId: order.id }]);
+    expect(await claims(order.id)).toMatchObject([{ customerId: customer.customerId, proof: "EMAIL_CODE" }]);
+    expect((await open(browser, order.id)).status).toBe(200);
+    expect((await enterClaimCode(browser, asked.body.codeId, code)).status).toBe(401);
+  });
+
+  it("gives an unmatched number the same answer as a matched one, and sends nothing", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const [silentId] = await copyOrder(order.id, 1);
+    const noEmail = await db().order.update({ where: { id: silentId }, data: { recipientEmail: null } });
+    const mails = async () => (await ownerQuery("SELECT count(*)::int AS n FROM devsim.email_messages")).rows[0].n as number;
+    const before = await mails();
+    scope.on = true;
+    const asked = async (reference: string, phone: string) => {
+      const { browser } = await account();
+      let result!: Awaited<ReturnType<typeof askClaimCode>>;
+      const { queries } = await captureSql(async () => { result = await askClaimCode(browser, reference, phone); });
+      return { browser, result, sql: queries.map((q) => q.query) };
+    };
+    const matched = await asked(order.reference, RECIPIENT_PHONE);
+    // The number that paid selects the order too.
+    expect((await asked(order.reference, PHONES.success)).result.status).toBe(202);
+    expect(scope.tasks).toHaveLength(2);
+    for (const [reference, phone] of [["BB-2345-6789", RECIPIENT_PHONE], [order.reference, "+250788999888"], [noEmail.reference, RECIPIENT_PHONE]] as const) {
+      const { browser, result, sql } = await asked(reference, phone);
+      expect(result.status).toBe(matched.result.status);
+      expect(Object.keys(result.body).sort()).toEqual(Object.keys(matched.result.body).sort());
+      expect(result.body.message).toBe(matched.result.body.message);
+      expect(result.body.resendAfterSeconds).toBe(60);
+      // The same statements in the same order, so the time taken says nothing either.
+      expect(sql).toEqual(matched.sql);
+      const stored = await db().customerCode.findUniqueOrThrow({ where: { id: result.body.codeId } });
+      expect(stored).toMatchObject({ orderId: null, purpose: "CLAIM_ORDER" });
+      const refused = await enterClaimCode(browser, result.body.codeId, "123456");
+      expect([refused.status, refused.body.reason]).toEqual([401, "PROOF_REJECTED"]);
+    }
+    expect(scope.tasks).toHaveLength(2);
+    expect(await mails()).toBe(before);
+    await scope.tasks[0]!();
+    expect(await mails()).toBe(before + 1);
+  });
+
+  it("limits a shopper alike whether or not the numbers match", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    for (const reference of [order.reference, "BB-2345-6789"]) {
+      const { browser } = await account();
+      const statuses = [];
+      for (let i = 0; i < 4; i++) {
+        statuses.push((await askClaimCode(browser, reference)).status, (await askClaimCode(browser, reference)).status);
+        advanceSeconds(61);
+      }
+      // One minute between two codes, and three in fifteen minutes.
+      expect(statuses, reference).toEqual([202, 429, 202, 429, 202, 429, 429, 429]);
+      startFreshRateLimitWindow(3600);
+    }
+    // Another account asking for the same order gets the usual answer, although the address had its three codes.
+    for (let i = 0; i < 4; i++) expect((await askClaimCode((await account()).browser, order.reference)).status).toBe(202);
+    expect(await shopperMail(order.recipientEmail!)).toHaveLength(6);
+  });
+
+  it("does not let a code asked for in one account save the order to another", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser } = await account();
+    const asked = await askClaimCode(browser, order.reference);
+    const code = await shopperCode(order.recipientEmail!);
+    const first = browser.cookies.get(ACCOUNT_COOKIE)!;
+    await account(browser);
+    const refused = await enterClaimCode(browser, asked.body.codeId, code);
+    expect([refused.status, refused.body.code, refused.body.reason]).toEqual([401, "UNAUTHORIZED", "PROOF_REJECTED"]);
+    expect(await claims(order.id)).toEqual([]);
+    browser.cookies.set(ACCOUNT_COOKIE, first);
+    expect((await enterClaimCode(browser, asked.body.codeId, code)).status).toBe(200);
+  });
+
+  it("refuses a code once the order's address changed, and says the order is taken only after a right code", async () => {
+    const { browser: owner, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser } = await account();
+    let asked = await askClaimCode(browser, order.reference);
+    const code = await shopperCode(order.recipientEmail!);
+    await db().order.update({ where: { id: order.id }, data: { recipientEmail: "corrected@example.test" } });
+    expect((await enterClaimCode(browser, asked.body.codeId, code)).status).toBe(401);
+
+    await account(owner);
+    expect((await claim(owner, order.id)).status).toBe(200);
+    advanceSeconds(61);
+    asked = await askClaimCode(browser, order.reference);
+    expect(asked.status).toBe(202);
+    const right = await shopperCode("corrected@example.test");
+    expect((await enterClaimCode(browser, asked.body.codeId, wrongCode(right))).status).toBe(401);
+    const taken = await enterClaimCode(browser, asked.body.codeId, right);
+    expect([taken.status, taken.body.message]).toEqual([409, "This order is already saved to another account."]);
+    // The code is spent all the same.
+    expect((await enterClaimCode(browser, asked.body.codeId, right)).status).toBe(401);
+  });
+
+  it("lets a claim and a resend from the same browser run together without a deadlock", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    // The two really at once, a few times.
+    for (const orderId of await copyOrder(order.id, 4)) {
+      const { reference } = await db().order.update({ where: { id: orderId }, data: { recipientEmail: `${orderId}@example.test` } });
+      const { browser } = await account();
+      const asked = await askClaimCode(browser, reference);
+      const code = await shopperCode(`${orderId}@example.test`);
+      advanceSeconds(61);
+      const [claimed, resent] = await Promise.all([enterClaimCode(browser, asked.body.codeId, code), askClaimCode(browser, reference)]);
+      expect(resent.status).toBe(202);
+      expect([200, 401]).toContain(claimed.status); // 401 when the newer code replaced this one first
+      expect(await claims(orderId)).toHaveLength(claimed.status === 200 ? 1 : 0);
+    }
+
+    // And step by step: a claim holds the order when the resend arrives. The resend has to wait there without
+    // holding the old code, which the claim needs next.
+    const { browser } = await account();
+    const asked = await askClaimCode(browser, order.reference);
+    advanceSeconds(61);
+    let resending!: ReturnType<typeof askClaimCode>;
+    await transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM commerce.orders WHERE id = ${order.id}::uuid FOR UPDATE`;
+      resending = askClaimCode(browser, order.reference);
+      const waiting = async () => (await ownerQuery("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted")).rows[0].n as number;
+      await vi.waitFor(async () => expect(await waiting()).toBe(1), { timeout: 5_000, interval: 25 });
+      await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+      await tx.customerCode.update({ where: { id: asked.body.codeId }, data: { consumedAt: now() } });
+    });
+    expect((await resending).status).toBe(202);
+  });
+});
+
+describe("a support reissue", () => {
+  it("ends the claim, links and sessions together on a support reissue", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { customer } = await account(browser);
+    await openLink(browser, order.id);
+    expect((await claim(browser, order.id)).status).toBe(200);
+    const other = await account();
+    const asked = await askClaimCode(other.browser, order.reference);
+    const code = await shopperCode(order.recipientEmail!);
+
+    await reissue(order.id);
+    expect((await open(browser, order.id)).status).toBe(404);
+    expect((await history(browser)).body).toEqual({ items: [], nextCursor: null, onThisBrowser: [] });
+    expect((await claim(browser, order.id)).status).toBe(404);
+    expect(await claims(order.id)).toMatchObject([{ revokedReason: "ACCESS_REISSUED", revokedAt: expect.any(Date) }]);
+    // Only what is issued afterwards opens the order, so a code asked for before it is dead too.
+    expect((await enterClaimCode(other.browser, asked.body.codeId, code)).status).toBe(401);
+
+    await openLink(browser, order.id);
+    expect((await claim(browser, order.id)).status).toBe(200);
+    expect(await claims(order.id)).toMatchObject([
+      { revokedReason: "ACCESS_REISSUED" }, { customerId: customer.customerId, proof: "ORDER_SESSION", revokedAt: null },
+    ]);
+  });
+
+  it("does not let a claim slip past a reissue running at the same time", async () => {
+    const { guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { browser } = await account();
+    const support = await staffIdentity("SUPPORT");
+    const seen = new Set<number>();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    for (let round = 0; round < 20; round++) {
+      await openLink(browser, order.id);
+      const [claimed] = await Promise.all([
+        claim(browser, order.id),
+        // From well before the claim takes its lock to well after.
+        wait(round * 5).then(async () => {
+          if (round % 2 === 0) await reissueOrderAccess(support, order.id, { expectedVersion: order.version, verificationCaseReference: "CASE-1", reason: "Lost phone" }, key(), null);
+          else await transaction((tx) => revokeOrderAccess(tx, order.id));
+        }),
+      ]);
+      seen.add(claimed.status);
+      expect([200, 404]).toContain(claimed.status);
+      expect(await db().orderClaim.count({ where: { orderId: order.id, revokedAt: null } }), `round ${round}`).toBe(0);
+      expect((await open(browser, order.id)).status).toBe(404);
+      if (round % 8 === 7) startFreshRateLimitWindow(600);
+    }
+    expect([...seen].sort()).toEqual([200, 404]);
+  });
+});
+
+describe("what a saved order allows", () => {
+  it("opens the order like a private link does, without the right to make new links, until sign-out", async () => {
+    const { browser: placing, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const session = placing.cookies.get(ACCOUNT_COOKIE);
+    expect(session).toBeUndefined();
+    await account(placing);
+    expect((await claim(placing, order.id)).status).toBe(200);
+
+    // The same account on a new phone: no guest session and no link.
+    const phone = new TestBrowser();
+    phone.cookies.set(ACCOUNT_COOKIE, placing.cookies.get(ACCOUNT_COOKIE)!);
+    const seen = await open(phone, order.id);
+    expect(seen.status).toBe(200);
+    expect(seen.body.canCreatePrivateLink).toBe(false);
+    const params = { orderId: order.id };
+    expect((await phone.call(accessLinkRoute.POST, "POST", `/orders/${order.id}/access-link`, { params })).status).toBe(404);
+    // No choice is open, which only somebody who may see the order is told.
+    const choice = { params, body: { expectedVersion: seen.body.version, choice: "CANCEL_REST" } };
+    expect((await phone.call(choiceRoute.POST, "POST", `/orders/${order.id}/choice`, choice)).status).toBe(409);
+    expect((await (await account()).browser.call(choiceRoute.POST, "POST", `/orders/${order.id}/choice`, choice)).status).toBe(404);
+    expect((await new TestBrowser().call(choiceRoute.POST, "POST", `/orders/${order.id}/choice`, choice)).status).toBe(401);
+    const cancel = await phone.call(cancellationRoute.POST, "POST", `/orders/${order.id}/cancellation-requests`, { params, body: { expectedVersion: seen.body.version, reason: "Wrong size" } });
+    expect(cancel.status).toBe(202);
+
+    const kept = phone.cookies.get(ACCOUNT_COOKIE)!;
+    expect((await phone.call(sessionRoute.DELETE, "DELETE", "/account/session")).status).toBe(204);
+    expect((await open(phone, order.id)).status).toBe(404);
+    phone.cookies.set(ACCOUNT_COOKIE, kept);
+    expect((await open(phone, order.id)).status).toBe(404);
+  });
+
+  it("pages 45 orders as 20, 20, 5 without repeats", async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, [{ variantId: shop.cleanser.id, quantity: 1 }, { variantId: shop.lipBrownie.id, quantity: 1 }]);
+    const { customer } = await account(browser);
+    const all = [order.id, ...(await copyOrder(order.id, 44))];
+    // Three claims share each moment, so a page boundary falls inside a tie.
+    await db().orderClaim.createMany({
+      data: all.map((orderId, i) => ({ orderId, customerId: customer.customerId, proof: "CHECKOUT", createdAt: new Date(now().getTime() - Math.floor(i / 3) * 1000) })),
+    });
+    const pages = [];
+    let cursor: string | undefined;
+    do {
+      const { status, body } = await history(browser, cursor);
+      expect(status).toBe(200);
+      pages.push(body);
+      cursor = body.nextCursor ?? undefined;
+    } while (cursor);
+    expect(pages.map((page) => page.items.length)).toEqual([20, 20, 5]);
+    const listed = pages.flatMap((page) => ids(page.items));
+    expect(new Set(listed).size).toBe(45);
+    expect([...listed].sort()).toEqual([...all].sort());
+    expect(pages.map((page) => page.onThisBrowser)).toEqual([[], [], []]);
+
+    const summary = pages.flatMap((page) => page.items).find((row) => row.id === order.id);
+    expect(summary).toEqual({
+      id: order.id, reference: order.reference, createdAt: order.createdAt.toISOString(), state: "PAID", totalRwf: Number(order.totalRwf),
+      itemTitles: ["Test Cleanser", "Test Lip"],
+    });
+    expect(JSON.stringify(pages)).not.toMatch(/@|\+250|Test Recipient|Blue gate/);
+
+    // A place in somebody else's list is no place in this one.
+    const other = await account();
+    expect((await history(other.browser, pages[0]!.nextCursor)).status).toBe(404);
+    expect((await history(browser, "not-a-cursor")).status).toBe(404);
+  });
+});
+
+describe("checkout while signed in", () => {
+  const payAt = async (browser: TestBrowser, ready: Awaited<ReturnType<typeof readyCheckout>>, payerPhone: string = PHONES.success) => {
+    const paid = await browser.call(payRoute, "POST", `/checkouts/${ready.checkout.id}/payments`, {
+      params: { checkoutId: ready.checkout.id },
+      body: { expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA", payerPhone },
+    });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(202);
+    return paid.body.orderId as string;
+  };
+
+  it("saves an order placed while signed in, once across payment retries", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const orderId = await payAt(browser, await readyCheckout(guest), PHONES.fail);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await claims(orderId)).toMatchObject([{ customerId: customer.customerId, proof: "CHECKOUT", revokedAt: null }]);
+    expect(await payAt(browser, await readyCheckout(guest), PHONES.fail)).toBe(orderId);
+    await drainJobs();
+    await settleAndDrain();
+    // Somebody else signs in here for the last try: the first claim stays, and the payment goes on.
+    const second = await account(browser);
+    expect(await payAt(browser, await readyCheckout(guest))).toBe(orderId);
+    await drainJobs();
+    await settleAndDrain();
+    expect((await db().order.findUniqueOrThrow({ where: { id: orderId } })).state).toBe("PAID");
+    expect(await claims(orderId)).toMatchObject([{ customerId: customer.customerId }]);
+    expect(await db().orderClaim.count({ where: { customerId: second.customer.customerId } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: "ORDER_CLAIMED", entityId: orderId } })).toBe(1);
+  });
+
+  it("leaves a guest's order unsaved", async () => {
+    const { browser, guest } = await guestBrowser();
+    await addToCart(guest, shop.cleanser.id, 1);
+    expect(await claims(await payAt(browser, await readyCheckout(guest)))).toEqual([]);
+  });
+
+  it("still takes payment when the account was deleted during checkout", async () => {
+    const forget = { deletedAt: now(), email: null, displayName: null };
+    const request = (ready: Awaited<ReturnType<typeof readyCheckout>>) => ({
+      expectedRevision: ready.checkout.revision, quoteId: ready.quote.id, acceptedTotalRwf: ready.total, method: "MTN_MOMO_RWA" as const, payerPhone: PHONES.success,
+    });
+    // Deleted just before the payment transaction.
+    const first = await guestBrowser();
+    const one = await account(first.browser);
+    await addToCart(first.guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(first.guest);
+    const { attemptId } = await startPayment(first.guest, ready.checkout.id, request(ready), key(), null, undefined, async () => {
+      const customer = await resolveCustomer(first.browser.cookies.get(ACCOUNT_COOKIE));
+      expect(customer).not.toBeNull();
+      await db().customerProfile.update({ where: { id: one.customer.customerId }, data: forget });
+      return customer;
+    });
+    expect((await db().paymentAttempt.findUniqueOrThrow({ where: { id: attemptId } })).state).toBe("CREATED");
+
+    // The deletion holds the account while the payment waits for it.
+    const second = await guestBrowser();
+    const two = await account(second.browser);
+    await addToCart(second.guest, shop.cleanser.id, 1);
+    const later = await readyCheckout(second.guest);
+    let paying!: Promise<string>;
+    await transaction(async (tx) => {
+      await lockCustomer(tx, two.customer.customerId);
+      paying = payAt(second.browser, later);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await tx.customerProfile.update({ where: { id: two.customer.customerId }, data: forget });
+    });
+    expect(await claims(await paying)).toEqual([]);
+    expect(await db().orderClaim.count()).toBe(0);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await db().order.count({ where: { state: "PAID" } })).toBe(2);
+  });
+
+  it("runs the same checkout statements as before while accounts are off, and answers 404 everywhere", async () => {
+    const statements = async (signedIn: boolean) => {
+      const { browser, guest } = await guestBrowser();
+      if (signedIn) await account(browser);
+      await setShopperAccountsForTests(false);
+      await addToCart(guest, shop.cleanser.id, 1);
+      const ready = await readyCheckout(guest);
+      const { queries, error } = await captureSql(() => payAt(browser, ready));
+      expect(error).toBeUndefined();
+      return { sql: queries.map((q) => q.query), browser };
+    };
+    await statements(false); // warms the payment method cache
+    const guest = await statements(false);
+    expect(guest.sql.join("\n")).not.toMatch(/customer_(profiles|sessions|codes)|order_claims/);
+    await setShopperAccountsForTests(true);
+    const leftover = await statements(true);
+    expect(leftover.sql).toEqual(guest.sql);
+    expect(await db().orderClaim.count()).toBe(0);
+
+    const { browser } = leftover;
+    const { id: orderId } = await db().order.findFirstOrThrow({ orderBy: { createdAt: "desc" } });
+    expect((await open(browser, orderId)).status).toBe(200);
+    const codeId = randomUUID();
+    const answers = await Promise.all([
+      history(browser), claim(browser, orderId), askClaimCode(browser, "BB-2345-6789"), enterClaimCode(browser, codeId, "123456"),
+      browser.call(reorderRoute.POST, "POST", `/orders/${orderId}/reorder`, { params: { orderId }, body: { expectedVersion: 1 } }),
+    ]);
+    expect(answers.map((r) => r.status)).toEqual([404, 404, 404, 404, 404]);
+  });
+});

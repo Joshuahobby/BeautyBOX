@@ -19,10 +19,11 @@ const shopperChoiceInput = z.strictObject({
 
 // Contract respondToShopperChoice (CC-54): after part of an order was cancelled, the shopper chooses
 // to have the rest delivered or to cancel it all. Whoever may see the order privately may answer:
-// the guest session that placed it, or an order session from a private tracking link (RF-22). So
-// may staff with orders.cancel, for the shopper. A signed-in staff member is always treated as
+// the guest session that placed it, an order session from a private tracking link (RF-22), or the
+// account it is saved to. So may staff with orders.cancel, for the shopper. A signed-in staff member
+// is always treated as
 // staff (a role without orders.cancel is refused with 403, and the refusal is audited). Anyone else
-// with neither cookie is 401. Another shopper's order, and an order whose access was revoked by a
+// with none of these is 401. Another shopper's order, and an order whose access was revoked by a
 // support reissue, is 404, like one that does not exist.
 export const POST = withApi<{ orderId: string }>(async (request: NextRequest, { orderId }, ctx) => {
   assertSameOrigin(request);
@@ -37,7 +38,7 @@ export const POST = withApi<{ orderId: string }>(async (request: NextRequest, { 
   } else {
     await rateLimit("orderAction", clientAddress(request));
     const viewer = await viewerFrom(request);
-    if (!viewer.guestSession && viewer.orderSessionTokens.length === 0) {
+    if (!viewer.guestSession && viewer.orderSessionTokens.length === 0 && !viewer.customer) {
       throw new DomainError("UNAUTHORIZED", "Your session has expired. Refresh the page to continue.");
     }
     actor = viewer;

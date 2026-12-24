@@ -56,8 +56,9 @@ export async function endCustomerSessions(tx: Tx, customerId: string, only?: { s
 }
 
 /**
- * Locks an active customer. Lock order: order, then customer_profile, then order_claims; and
- * customer_codes → customer_profile, so spend a code before calling this. Null when deleted.
+ * Locks an active customer. Lock order everywhere: orders → customer_codes → customer_profiles →
+ * order_claims (checkout, cart and vendor_orders come before all of these where they are used). So lock
+ * the order first, then spend a code, then call this. Null when deleted.
  */
 export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string } | null> {
   const [row] = await tx.$queryRaw<{ id: string; email: string }[]>`

@@ -17,6 +17,8 @@ import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
+import { claimAtCheckout } from "@/modules/customers/claims";
+import type { CustomerContext } from "@/modules/customers/identity";
 import type { GuestSession } from "@/modules/session/guest-session";
 import type { PaymentMethodCode } from "@/adapters/payments/types";
 import { enabledPaymentMethods } from "./methods";
@@ -28,7 +30,8 @@ import { paymentProviderCode } from "./provider";
 // any lock, by the durable outbox job created here.
 //
 // Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
-// attempt -> reservation -> lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
+// customer_profile -> order_claims (only for a signed-in shopper) -> attempt -> reservation ->
+// lots (ascending id) -> receipt. Keeping one order avoids deadlocks.
 //
 // Phase 2 M3b-1 (DR-184): a quote taken while the marketplace is open has one delivery leg per
 // seller of the bag. Such a quote is paid only while the marketplace is still open and every
@@ -55,6 +58,8 @@ export async function startPayment(
   idempotencyKey: string,
   requestId: string | null,
   staffIntent?: { actor: Actor; orderId: string; expectedVersion: number } | { actor: Actor; newOrder: true },
+  /** Who is signed in. Asked only while shopper accounts are on, so checkout costs nothing more while they are off. */
+  signedInCustomer?: () => Promise<CustomerContext | null>,
 ): Promise<{ attemptId: string; replayed: boolean }> {
   const payer = normalizeRwandaMobile(body.payerPhone);
   if (!payer.ok) {
@@ -67,6 +72,7 @@ export async function startPayment(
   // of an accepted intent always replays it even if checkout was paused in between.
   const methods = await enabledPaymentMethods();
   const ctx = await operatingContext();
+  const customer = signedInCustomer && !staffIntent && ctx.settings.shopperAccountsEnabled ? await signedInCustomer() : null;
 
   return transaction(async (tx) => {
     const claim = await claimIdempotencyKey(tx, {
@@ -157,6 +163,8 @@ export async function startPayment(
       deliveryRwf,
       totalRwf,
       marketplace,
+      customer,
+      requestId,
     });
 
     // 6. One attempt with a fresh provider deposit id, persisted before any provider call.
@@ -340,6 +348,8 @@ async function upsertOrderSnapshot(
     deliveryRwf: number;
     totalRwf: number;
     marketplace: MarketplaceSnapshot | null;
+    customer: CustomerContext | null;
+    requestId: string | null;
   },
 ) {
   const { checkout, quote, ctx, basket, marketplace } = input;
@@ -453,6 +463,8 @@ async function upsertOrderSnapshot(
       ? { allowMultiSeller: true, legDeliveryRwf: new Map(marketplace.legs.map((leg) => [leg.sellerId, leg.legBandFeeRwf])) }
       : {}),
   });
+  // Phase 2 M4a (DR-200): an order placed while signed in is saved to the account. Never a reason to refuse payment.
+  if (input.customer) await claimAtCheckout(tx, order.id, input.customer, input.requestId);
   return order;
 }
 

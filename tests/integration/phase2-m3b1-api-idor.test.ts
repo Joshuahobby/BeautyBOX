@@ -754,7 +754,7 @@ describe("POST /orders/{orderId}/choice", () => {
     /** A private link exchanged in a browser with no guest session: its order-session cookie. */
     const linkCookie = async () => {
       const { token } = await transaction((tx) => issuePrivateLink(tx, orderId, { reason: "Support reissue" }));
-      const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [] });
+      const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [], customer: null });
       if (exchanged.kind !== "OK" || !exchanged.session) throw new Error("the link was not exchanged");
       return { cookie: `${orderCookieName(orderId)}=${exchanged.session.token}` };
     };

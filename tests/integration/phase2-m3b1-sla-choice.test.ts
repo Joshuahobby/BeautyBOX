@@ -168,7 +168,7 @@ const choiceJob = (orderId: string): ClaimedJob => ({
 /** The browser that placed the order, as the route sees it: its guest session and no private-link session. */
 const guestOf = async (orderId: string): Promise<OrderViewer> => {
   const order = await orderOf(orderId);
-  return { guestSession: await db().guestSession.findUniqueOrThrow({ where: { id: order.guestSessionId }, select: { id: true, expiresAt: true } }), orderSessionTokens: [] };
+  return { guestSession: await db().guestSession.findUniqueOrThrow({ where: { id: order.guestSessionId }, select: { id: true, expiresAt: true } }), orderSessionTokens: [], customer: null };
 };
 
 const respond = async (who: Parameters<typeof respondToShopperChoice>[0], orderId: string, choice: "DELIVER_REMAINING" | "CANCEL_REST", idempotencyKey = key()) =>
@@ -768,7 +768,7 @@ describe("shopper choice (F1, DR-149)", () => {
 
     // Only the order's own shopper, or staff who may cancel, can answer.
     const stranger = await db().guestSession.create({ data: { tokenHash: randomUUID(), expiresAt: plus(now(), 60) }, select: { id: true, expiresAt: true } });
-    await expectDomainError(respond({ guestSession: stranger, orderSessionTokens: [] }, orderId, "DELIVER_REMAINING"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: stranger, orderSessionTokens: [], customer: null }, orderId, "DELIVER_REMAINING"), "NOT_FOUND");
     await expectDomainError(respond(await staffIdentity("FINANCE"), orderId, "DELIVER_REMAINING"), "FORBIDDEN");
     const guest = await guestOf(orderId);
     const stale = (await orderOf(orderId)).version - 1;
@@ -1323,9 +1323,9 @@ describe("who may answer the shopper's choice (RF-22)", () => {
   /** A private tracking link exchanged in a browser that has no guest session: an order session only. */
   async function linkViewer(orderId: string): Promise<OrderViewer> {
     const { token } = await transaction((tx) => issuePrivateLink(tx, orderId, { reason: "Support reissue" }));
-    const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [] });
+    const exchanged = await exchangePrivateLink(token, { guestSession: null, orderSessionTokens: [], customer: null });
     if (exchanged.kind !== "OK" || !exchanged.session) throw new Error("the link was not exchanged");
-    return { guestSession: null, orderSessionTokens: [exchanged.session.token] };
+    return { guestSession: null, orderSessionTokens: [exchanged.session.token], customer: null };
   }
 
   it("a guest session cut off by a support reissue cannot answer; the new private-link session can", async () => {
@@ -1337,8 +1337,8 @@ describe("who may answer the shopper's choice (RF-22)", () => {
     const before = await everythingOf(orderId);
     await expectDomainError(respond(guest, orderId, "CANCEL_REST"), "NOT_FOUND");
     await expectDomainError(respond(oldLink, orderId, "CANCEL_REST"), "NOT_FOUND");
-    await expectDomainError(respond({ guestSession: null, orderSessionTokens: ["guessed-token-value-guessed-token-value-guessed"] }, orderId, "CANCEL_REST"), "NOT_FOUND");
-    await expectDomainError(respond({ guestSession: null, orderSessionTokens: [] }, orderId, "CANCEL_REST"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: null, orderSessionTokens: ["guessed-token-value-guessed-token-value-guessed"], customer: null }, orderId, "CANCEL_REST"), "NOT_FOUND");
+    await expectDomainError(respond({ guestSession: null, orderSessionTokens: [], customer: null }, orderId, "CANCEL_REST"), "NOT_FOUND");
     expect(await everythingOf(orderId)).toEqual(before);
 
     // The session from the reissued link answers, with no guest session at all.
