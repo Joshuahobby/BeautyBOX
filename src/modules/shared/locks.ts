@@ -31,7 +31,8 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // cancellation requests of its unpaid orders, unless a payment has no certain outcome yet. Signing out does
 // the same from the checkouts to the sessions, for the orders that close here only. A payment that somebody
 // else than before makes ends the earlier claim after the order, and the enrolments and the request after the
-// lots (payments/start-payment.ts).
+// lots (payments/start-payment.ts). A browser whose session ended elsewhere takes the checkouts and the orders
+// only (closeEndedSession, customers/identity.ts), and so does one in which somebody else signed in.
 //
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.

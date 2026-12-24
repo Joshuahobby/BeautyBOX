@@ -33,8 +33,9 @@ import { requestStaffPayment, requoteStaffOrder, staffPaymentReadiness } from "@
 import { startPayment } from "@/modules/payments/start-payment";
 import { getSettings, updateSettings } from "@/modules/settings/admin";
 import * as mobile from "@/modules/settings/mobile";
-import { now } from "@/modules/shared/clock";
+import { addSeconds, now } from "@/modules/shared/clock";
 import { db, setDbForTests, transaction } from "@/server/db";
+import { ACCOUNT_HINT_COOKIE } from "@/server/http/customer";
 import { account, copyOrder, guestBrowser, openLink, placeOrder, RECIPIENT_PHONE } from "./account-order-helpers";
 import { askCode, enterCode, setShopperAccountsForTests, shopperAddress, shopperCode, shopperMail, TestBrowser, wrongCode } from "./customer-helpers";
 import {
@@ -912,6 +913,10 @@ describe("signing out of a shared browser", () => {
     ]);
   });
 
+  const whoAmI = (browser: TestBrowser) => browser.call(sessionRoute.GET, "GET", "/account/session");
+  /** The shopper's laptop, signed in to the same account. */
+  const laptopOf = async (browser: TestBrowser) => anotherSession((await resolveCustomer(browser.cookies.get(ACCOUNT_COOKIE)))!.customerId);
+
   type Leaving = { browser: TestBrowser; email: string };
   const waysOut: [string, (here: Leaving) => Promise<unknown>][] = [
     ["signing out", async ({ browser }) => expect((await signOut(browser)).status).toBe(204)],
@@ -919,6 +924,15 @@ describe("signing out of a shared browser", () => {
     ["somebody else signing in", async ({ browser }) =>
       expect(await errorsLogged(() => signInHere(browser, shopperAddress("next")))).toEqual([])],
     ["deleting the account", async ({ browser, email }) => expect((await (await deletion(browser, email))()).status).toBe(204)],
+    ["signing out everywhere from another browser", async ({ browser }) => {
+      expect((await signOut(await laptopOf(browser), "?everywhere=true")).status).toBe(204);
+      expect(await whoAmI(browser)).toMatchObject({ status: 200, body: { customer: null } });
+    }],
+    ["deleting the account in another browser", async ({ browser, email }) => {
+      expect((await (await deletion(await laptopOf(browser), email))()).status).toBe(204);
+      expect(await db().customerSession.count()).toBe(0);
+      expect(await whoAmI(browser)).toMatchObject({ status: 200, body: { customer: null } });
+    }],
   ];
   it.each(waysOut)("leaves no personal details in the checkout after %s, and keeps the bag", async (_way, leave) => {
     const { browser, guest } = await guestBrowser();
@@ -948,6 +962,127 @@ describe("signing out of a shared browser", () => {
     const saved = await claims(orderId);
     expect(saved).toMatchObject([{ proof: "CHECKOUT", revokedAt: null }]);
     if (next) expect(saved[0]!.customerId).toBe(next.customer.customerId);
+  });
+
+  const signedInCookies = (browser: TestBrowser) => [ACCOUNT_COOKIE, ACCOUNT_HINT_COOKIE].filter((name) => browser.cookies.has(name));
+  /** A phone with a paid order, one that came by a link, a guest's own and a filled-in checkout, signed out from a laptop. */
+  const signedOutElsewhere = async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const [linkedId, unsavedId] = await copyOrder(order.id, 2) as [string, string];
+    const elsewhere = await guestBrowser();
+    await db().order.update({ where: { id: linkedId }, data: { guestSessionId: elsewhere.guest.id } });
+    await openLink(browser, linkedId);
+    const { customer } = await account(browser);
+    browser.cookies.set(ACCOUNT_HINT_COOKIE, "1");
+    for (const id of [order.id, linkedId]) expect((await claim(browser, id)).status).toBe(200);
+    await addToCart(guest, shop.cleanser.id, 2);
+    const ready = await readyCheckout(guest);
+    expect((await signOut(await laptopOf(browser), "?everywhere=true")).status).toBe(204);
+    // The laptop cannot reach this browser: until it asks, everything is as it was.
+    for (const id of [order.id, linkedId]) expect((await open(browser, id)).status).toBe(200);
+    return { browser, guest, customer, savedIds: [order.id, linkedId], unsavedId, checkoutId: ready.checkout.id };
+  };
+
+  it.each([
+    ["asking who is signed in", whoAmI, 200],
+    ["signing out", (browser: TestBrowser) => signOut(browser), 204],
+    ["signing out everywhere", (browser: TestBrowser) => signOut(browser, "?everywhere=true"), 401],
+  ] as const)("leaves the account here too when its session ended elsewhere, on %s", async (_what, ask, status) => {
+    const { browser, customer, savedIds, unsavedId, checkoutId } = await signedOutElsewhere();
+    const token = browser.cookies.get(ACCOUNT_COOKIE)!;
+    // Twice at the same time, as two tabs do.
+    const tab = new TestBrowser();
+    for (const [name, value] of browser.cookies) tab.cookies.set(name, value);
+    const errors = await errorsLogged(async () => {
+      for (const answer of await Promise.all([ask(browser), ask(tab)])) expect(answer.status).toBe(status);
+    });
+    expect(errors).toEqual([]);
+    for (const each of [browser, tab]) expect(signedInCookies(each)).toEqual([]);
+    for (const id of savedIds) expect((await open(browser, id)).status).toBe(404);
+    expect((await open(browser, unsavedId)).status).toBe(200);
+    await noDetailsLeft(browser, checkoutId, 2);
+    // The owner keeps the orders, and nothing more is said about signing out than the laptop did.
+    expect(ids((await history(await anotherSession(customer.customerId))).body.items).sort()).toEqual([...savedIds].sort());
+    expect(await signedOut()).toMatchObject([{ action: "CUSTOMER_SIGNED_OUT_EVERYWHERE" }]);
+
+    // The cookie has done its work: what a guest fills in now stays.
+    const { guestSessionId } = await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } });
+    await readyCheckout({ id: guestSessionId, expiresAt: addSeconds(now(), 3600) }, DEST_3KM, THEIRS);
+    const before = await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } });
+    expect((await whoAmI(browser)).body).toEqual({ customer: null });
+    expect(await db().checkout.findUniqueOrThrow({ where: { id: checkoutId } })).toEqual(before);
+    expect(await resolveCustomer(token)).toBeNull();
+  });
+
+  it("leaves a payment being checked alone when the session ended elsewhere", async () => {
+    const { browser, guest } = await guestBrowser();
+    const { customer } = await account(browser);
+    await addToCart(guest, shop.cleanser.id, 1);
+    const ready = await readyCheckout(guest);
+    const orderId = await payAt(browser, ready);
+    const rows = async () => [
+      await db().checkout.findUniqueOrThrow({ where: { id: ready.checkout.id } }), await db().paymentAttempt.findMany(), await db().reservation.findMany(), await claims(orderId),
+    ];
+    const before = await rows();
+    expect(before[0]).toMatchObject({ state: "PAYMENT_PENDING" });
+    await signOut(await laptopOf(browser), "?everywhere=true");
+    expect((await whoAmI(browser)).body).toEqual({ customer: null });
+    expect(await rows()).toEqual(before);
+    expect((await open(browser, orderId)).status).toBe(404);
+    await drainJobs();
+    await settleAndDrain();
+    expect(await db().order.findUniqueOrThrow({ where: { id: orderId } })).toMatchObject({ state: "PAID", recipientName: "Test Recipient" });
+    expect((await open(await anotherSession(customer.customerId), orderId)).status).toBe(200);
+  });
+
+  it("answers in time and tries again later when somebody else holds the order or the checkout", async () => {
+    const { browser, savedIds, checkoutId } = await signedOutElsewhere();
+    const row = () => db().checkout.findUniqueOrThrow({ where: { id: checkoutId } });
+    const before = await row();
+    for (const [table, id] of [["orders", savedIds[0]!], ["checkouts", checkoutId]]) {
+      for (const [ask, status] of [[whoAmI, 200], [signOut, 204]] as const) {
+        let took = Infinity;
+        const errors = await errorsLogged(() => transaction(async (tx) => {
+          await tx.$queryRawUnsafe(`SELECT id FROM commerce.${table} WHERE id = $1::uuid FOR UPDATE`, id);
+          const started = performance.now();
+          expect((await ask(browser)).status).toBe(status);
+          took = performance.now() - started;
+        }));
+        expect(took).toBeLessThan(4_000);
+        expect(errors).toEqual(["ended_session_not_closed"]);
+        expect(signedInCookies(browser)).toHaveLength(2);
+        expect(await row()).toEqual(before);
+      }
+    }
+    expect((await whoAmI(browser)).body).toEqual({ customer: null });
+    expect(signedInCookies(browser)).toEqual([]);
+    for (const id of savedIds) expect((await open(browser, id)).status).toBe(404);
+    await noDetailsLeft(browser, checkoutId, 2);
+  });
+
+  it("asks and changes nothing more for a guest, a live session, a malformed cookie or while accounts are off", async () => {
+    const { browser, guest } = await guestBrowser();
+    await addToCart(guest, shop.cleanser.id, 1);
+    await readyCheckout(guest);
+    /** The shopper's own tables that the answer reads or changes, and whether it opens a transaction. */
+    const touched = async (status: number) => {
+      const { queries, error } = await captureSql(async () => expect((await whoAmI(browser)).status).toBe(status));
+      expect(error).toBeUndefined();
+      return queries.flatMap(({ query }) => query.match(/customer_\w+|guest_sessions|order_\w+|checkouts|carts|^BEGIN|lock_timeout/g) ?? []);
+    };
+    expect(await touched(200)).toEqual([]);
+    browser.cookies.set(ACCOUNT_COOKIE, "short");
+    expect(await touched(200)).toEqual([]);
+    expect(signedInCookies(browser)).toEqual([]);
+    await account(browser);
+    const live = new Set(await touched(200));
+    expect([...live].sort()).toEqual(["customer_id", "customer_profiles", "customer_sessions"]);
+    await signOut(await laptopOf(browser), "?everywhere=true");
+    await setShopperAccountsForTests(false);
+    expect(await touched(404)).toEqual([]);
+    expect(browser.cookies.has(ACCOUNT_COOKIE)).toBe(true);
+    expect(await db().checkout.count({ where: { state: "REVIEWED", recipientName: "Test Recipient" } })).toBe(1);
   });
 
   it("gives nothing back when a request of the shopper who left arrives late or again", async () => {
