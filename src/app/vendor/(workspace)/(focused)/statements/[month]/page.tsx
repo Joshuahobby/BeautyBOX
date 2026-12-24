@@ -1,14 +1,21 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
 import { STATEMENT_COPY } from "@/modules/ledger/statement-wording";
 import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import { VendorStatement } from "@/components/vendor/VendorStatement";
 import styles from "@/components/vendor/Vendor.module.css";
-import { getStatement, type SellerStatement, type StatementMonth } from "@/modules/ledger/statements";
+import { getStatement, isStatementMonth, type SellerStatement, type StatementMonth } from "@/modules/ledger/statements";
 import { isDomainError } from "@/modules/shared/errors";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
+
+/** A printed or saved statement takes its file name from the title. Read from the address alone. */
+export async function generateMetadata({ params }: { params: Promise<{ month: string }> }): Promise<Metadata> {
+  const { month } = await params;
+  return isStatementMonth(month) ? { title: STATEMENT_COPY.title(month) } : {};
+}
 
 // One month of the shop's own statement, on a focused screen: a back bar in place of the five tabs.
 export default async function VendorStatementPage({ params }: { params: Promise<{ month: string }> }) {
@@ -26,7 +33,7 @@ export default async function VendorStatementPage({ params }: { params: Promise<
   return (
     <div className={styles.stack}>
       <VendorBackBar href="/vendor/money" label={STATEMENT_COPY.back} />
-      <VendorStatement statement={statement} />
+      <VendorStatement sellerId={access.vendor.sellerId} statement={statement} />
     </div>
   );
 }

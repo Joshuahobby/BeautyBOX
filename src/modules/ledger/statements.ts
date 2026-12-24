@@ -68,7 +68,15 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Kigali is UTC+2 all year. */
 const KIGALI_OFFSET_MS = 2 * 3_600_000;
 
-const kigaliMonthOf = (at: Date) => new Date(at.getTime() + KIGALI_OFFSET_MS).toISOString().slice(0, 7) as StatementMonth;
+/** A moment on the Kigali clock as "2026-12-31 23:59", which a spreadsheet can sort. */
+export const kigaliStamp = (at: Date) => new Date(at.getTime() + KIGALI_OFFSET_MS).toISOString().slice(0, 16).replace("T", " ");
+
+const kigaliMonthOf = (at: Date) => kigaliStamp(at).slice(0, 7) as StatementMonth;
+
+/** Whether the text names a Kigali month that has started. It does not say whether a shop has a statement for it. */
+export function isStatementMonth(value: string): value is StatementMonth {
+  return MONTH.test(value) && value <= kigaliMonthOf(now());
+}
 
 /** The moments a Kigali calendar month covers: from its first instant up to, not including, the next month's. */
 export function kigaliMonthRange(month: StatementMonth): { from: Date; to: Date } {
@@ -105,8 +113,8 @@ export async function listStatementMonths(sellerId: string): Promise<{ month: St
 
 /** One month of the shop's ledger. 404 for a month that has not started or lies before the first entry. */
 export async function getStatement(sellerId: string, month: StatementMonth): Promise<SellerStatement> {
+  if (!isStatementMonth(month)) throw notFound();
   const current = kigaliMonthOf(now());
-  if (!MONTH.test(month) || month > current) throw notFound();
   const shop = await statementShop(sellerId);
   const first = await firstMonth(sellerId);
   if (!first || month < first) throw notFound();

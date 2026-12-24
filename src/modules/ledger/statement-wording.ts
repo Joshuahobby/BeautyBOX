@@ -45,7 +45,7 @@ export function statementSummary(statement: SellerStatement): { label: string; a
     { label: "Opening balance", amountRwf: statement.openingRwf },
     { label: "Sales", amountRwf: statement.salesRwf },
     { label: "BeautyBOX fees", amountRwf: statement.feesRwf },
-    { label: "Returns", amountRwf: statement.returnsRwf },
+    { label: "Returns (after BeautyBOX fee)", amountRwf: statement.returnsRwf },
     { label: "Return collection fees", amountRwf: statement.collectionFeesRwf },
     { label: "Delivery fees refunded", amountRwf: statement.deliveryRefundsRwf },
     { label: "Adjustments", amountRwf: statement.adjustmentsRwf },

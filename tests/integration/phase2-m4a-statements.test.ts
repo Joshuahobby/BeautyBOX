@@ -302,6 +302,11 @@ describe("who may read a statement", () => {
     expect(text).toContain("So far this month");
     expect(text).toContain("Opening balance,0\r\n");
     expect(text).toContain("Closing balance,17750\r\n");
+    // A clawback is net of the fee BeautyBOX gives back, and the total says so.
+    expect(text).toContain("Returns (after BeautyBOX fee),0\r\n");
+    // A screen opened for another shop never downloads this one's file.
+    const elsewhere = await call(csvRoute.GET, "GET", `/vendor/statements/${month}/csv?expectedSellerId=${randomUUID()}`, { vendor: session, params: { month } });
+    expect(elsewhere.status).toBe(409);
     expect(text).toContain(`${vendorOrder.reference},,20000\r\n`);
     expect(text).toContain(`"'=cmd, ""quoted""",-250\r\n`);
 

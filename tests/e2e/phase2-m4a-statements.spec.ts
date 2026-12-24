@@ -68,6 +68,15 @@ async function shopWithEntries() {
   return { sellerId: seller!.id, slug, shopName, session: `${authUserId}:aal1` };
 }
 
+/** A synthetic staff member of one role, as the TEST-only staff header names them. */
+async function staffHeader(role: "OPERATIONS") {
+  const authUserId = randomUUID();
+  await sql("INSERT INTO commerce.staff_members (auth_user_id, email, display_name, role) VALUES ($1, $2, $3, $4)", [
+    authUserId, `statement-staff-${authUserId}@example.test`, "Synthetic Staff", role,
+  ]);
+  return `${authUserId}:aal2`;
+}
+
 const text = (page: Page, value: string) => page.getByText(value, { exact: true }).filter({ visible: true });
 const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true }).filter({ visible: true });
 const printButton = (page: Page) => page.getByRole("button", { name: "Print or save as PDF" }).filter({ visible: true });
@@ -102,6 +111,11 @@ test("a shop reads, prints and downloads a monthly statement at 320 and 1440 px"
     await page.getByRole("link", { name: current.label, exact: true }).filter({ visible: true }).click();
     await expect(page).toHaveURL(`/vendor/statements/${current.key}`);
     await expect(heading(page, `Statement for ${current.label}`)).toBeVisible();
+    // A saved PDF is named after the title.
+    await expect(page).toHaveTitle(new RegExp(`^Statement for ${current.label}`));
+    await expect(text(page, "Returns (after BeautyBOX fee)")).toBeVisible();
+    // The file asked for is this shop's, even if another account has signed in since.
+    await expect(download(page)).toHaveAttribute("href", `/api/v1/vendor/statements/${current.key}/csv?expectedSellerId=${shop.sellerId}`);
     await expect(text(page, shop.shopName)).toBeVisible();
     await expect(text(page, "So far this month")).toBeVisible();
     await expect(text(page, "This is a record of your BeautyBOX sales and payouts. It is not a tax invoice.")).toBeVisible();
@@ -159,4 +173,12 @@ test("a shop reads, prints and downloads a monthly statement at 320 and 1440 px"
   });
   expect(csv.status()).toBe(200);
   expect(await csv.text()).toContain("Closing balance,12000");
+
+  // Operations reads the shop but not its money: no statement section.
+  await page.setExtraHTTPHeaders({ "x-test-staff": await staffHeader("OPERATIONS") });
+  await page.goto(`/staff/vendors/${shop.sellerId}`);
+  await expect(heading(page, shop.shopName)).toBeVisible();
+  await expect(heading(page, "Decisions")).toBeVisible();
+  await expect(heading(page, "Monthly statements")).toHaveCount(0);
+  await expect(download(page)).toHaveCount(0);
 });

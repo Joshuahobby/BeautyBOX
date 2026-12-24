@@ -330,14 +330,16 @@ export function VendorCommercialDialog({
 
 /** A shop's monthly statement as a CSV file, the same file the seller downloads. For payouts.read. */
 export function VendorStatementDownload({ sellerId, months }: { sellerId: string; months: { month: StatementMonth; isOpen: boolean }[] }) {
-  const [month, setMonth] = useState(months[0]?.month);
+  // Only the reader's own choice is kept, so the newest month shows once a refresh brings one.
+  const [chosen, setChosen] = useState<StatementMonth>();
+  const month = chosen ?? months[0]?.month;
   const id = useId();
   if (!month) return <p>This shop has no statements yet.</p>;
   return (
     <>
       <div className={`${staff.stack} u-gap-4px`}>
         <label className="label-text" htmlFor={id}>Month</label>
-        <select id={id} className={staff.selectCompact} value={month} onChange={(event) => setMonth(event.target.value as StatementMonth)}>
+        <select id={id} className={staff.selectCompact} value={month} onChange={(event) => setChosen(event.target.value as StatementMonth)}>
           {months.map((option) => (
             <option key={option.month} value={option.month}>
               {statementMonthLabel(option.month)}{option.isOpen ? ` (${STATEMENT_COPY.open.toLowerCase()})` : ""}

@@ -13,9 +13,10 @@ import local from "./VendorStatement.module.css";
 /**
  * One month of the shop's statement: the totals from the opening to the closing balance, then what
  * moved it. It prints on A4 as it is (the print dialog can save it as a PDF), without the workspace
- * frame. Nothing about a shopper is shown.
+ * frame. Nothing about a shopper is shown. The download asks for the shop this screen was opened for
+ * (409 ACCOUNT_CHANGED if another account has signed in since).
  */
-export function VendorStatement({ statement }: { statement: SellerStatement }) {
+export function VendorStatement({ sellerId, statement }: { sellerId: string; statement: SellerStatement }) {
   const summary = statementSummary(statement);
   return (
     <div className={`${styles.stack} ${local.statement}`}>
@@ -29,7 +30,7 @@ export function VendorStatement({ statement }: { statement: SellerStatement }) {
       {statement.isOpen ? <p><StatementOpenPill /></p> : null}
       <p className={`label-text ${styles.lead}`}>{copy.notInvoice}</p>
       <p className={local.screenOnly}>
-        <a className={`${styles.actionLink} ${local.download}`} href={`/api/v1/vendor/statements/${statement.month}/csv`} download>
+        <a className={`${styles.actionLink} ${local.download}`} href={`/api/v1/vendor/statements/${statement.month}/csv?expectedSellerId=${encodeURIComponent(sellerId)}`} download>
           <Download size={18} aria-hidden="true" /> {copy.download}
         </a>
       </p>
