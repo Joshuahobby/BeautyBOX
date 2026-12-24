@@ -70,23 +70,32 @@ export async function orderAccess(orderId: string, viewer: OrderViewer, client: 
 
 /**
  * Leaving an account on a shared phone (signing out, here or everywhere, signing in as somebody else, deleting
- * it) leaves no personal details behind in this browser. Its open checkouts lose them, and every order saved in
+ * it, or coming back after its session ended elsewhere) leaves no personal details behind in this browser. Its open checkouts lose them, and every order saved in
  * the account, unpaid ones too, no longer opens here by the guest session or a link. The bag stays, and paying
  * it opens its order here again, for whoever pays (start-payment.ts). Other browsers keep their access, and so
  * does the account while it exists. Locks this browser's checkouts, then the orders, so call it before any
- * code, customer or session row is locked or changed (shared/locks.ts). Returns how many orders.
+ * code, customer or session row is locked or changed (shared/locks.ts). Returns how many orders it locked.
+ *
+ * A deletion also locks the account's other unpaid orders (`alsoLockUnpaid`), because it ends what is going on in
+ * those too (customers/deletion.ts). In the same statement, so that every order is locked in ascending id.
+ *
+ * Without a customer, because nobody knows any more whose the ended session was, only the checkouts are emptied.
  */
-export async function endSavedOrderAccess(tx: Tx, customerId: string, browser: BrowserAccess): Promise<number> {
+export async function endSavedOrderAccess(
+  tx: Tx, customerId: string | null, browser: BrowserAccess, { alsoLockUnpaid = false }: { alsoLockUnpaid?: boolean } = {},
+): Promise<number> {
   const guestSessionId = browser.guestSession?.id ?? null;
   const sessionHashes = browser.orderSessionTokens.map(hashToken);
-  if (!guestSessionId && sessionHashes.length === 0) return 0;
+  if (!guestSessionId && sessionHashes.length === 0 && !alsoLockUnpaid) return 0;
   // First, and in a statement of its own: an order whose payment starts right now is then committed and found below.
   if (guestSessionId) await clearOpenCheckouts(tx, guestSessionId);
+  if (!customerId) return 0;
   const orders = await tx.$queryRaw<{ id: string }[]>`
     SELECT o.id FROM commerce.order_claims c JOIN commerce.orders o ON o.id = c.order_id
      WHERE c.customer_id = ${customerId}::uuid AND c.revoked_at IS NULL
        AND ((o.guest_session_id = ${guestSessionId}::uuid AND o.guest_access_revoked_at IS NULL)
-         OR o.id IN (SELECT s.order_id FROM commerce.order_sessions s WHERE s.session_hash = ANY(${sessionHashes}) AND s.revoked_at IS NULL))
+         OR o.id IN (SELECT s.order_id FROM commerce.order_sessions s WHERE s.session_hash = ANY(${sessionHashes}) AND s.revoked_at IS NULL)
+         OR (${alsoLockUnpaid} AND o.state = 'AWAITING_PAYMENT'))
      ORDER BY o.id FOR UPDATE OF o`;
   if (orders.length === 0) return 0;
   const at = now();

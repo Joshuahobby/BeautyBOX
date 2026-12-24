@@ -11,15 +11,19 @@ import { identityEmailHash, lockPersonaGrants } from "@/modules/shared/personas"
 import { newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
+import { endRequestAndAlerts } from "./claims";
 import { consumeCode, lockCustomerCodes, proofRejected, verifyCode } from "./codes";
 import { lockActiveCustomer, type CustomerContext } from "./identity";
 
-// Deleting a shopper account (Phase 2 M4a, DR-201). In one transaction the address, name, Google link,
-// saved addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must
-// keep them, and so does the record that this account once held them, revoked: they belong to no account
-// now, and all of them close in the browser that deletes the account. The Supabase user behind a Google
-// sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and seller memberships
-// away from it, and one that already has a membership is kept.
+// Deleting a shopper account (Phase 2 M4a, DR-201). In one transaction the address, name, Google link, saved
+// addresses, favourites, sessions and codes go. The orders stay as they are, because the shop must keep them,
+// and so does the record that this account once held them, revoked: they belong to no account now, and all of
+// them close in the browser that deletes the account. In an unpaid one the shopper's cancellation request and
+// alerts end too, wherever it was placed, so that nobody who pays it later gets them, unless a payment has no
+// certain outcome yet: then they stay, and the next payment ends them (claims.ts). Another browser that was
+// signed in loses its checkout details when it next asks who is signed in (closeEndedSession). The Supabase
+// user behind a Google sign-in goes later, from housekeeping: until then a PENDING reservation keeps staff and
+// seller memberships away from it, and one that already has a membership is kept.
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
@@ -64,6 +68,27 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
   return claim?.order.reference ?? null;
 }
 
+/**
+ * The account's unpaid orders with a cancellation request or alerts still going. Somebody else may pay such an
+ * order later, on the phone it was placed on. Left out while a payment has no certain outcome yet: nobody else can
+ * pay the order then, and if the money still arrives, staff must see that the shopper asked to cancel. If it does
+ * not, the next payment by somebody else ends them (claimAtCheckout).
+ */
+async function unpaidWithRequestOrAlerts(tx: Tx, customerId: string): Promise<string[]> {
+  const orders = await tx.order.findMany({
+    where: {
+      state: "AWAITING_PAYMENT", claims: { some: { customerId, revokedAt: null } },
+      attempts: { none: { OR: [{ state: { in: ["CREATED", "PENDING"] } }, { verificationFlag: { not: null } }] } },
+      OR: [
+        { operations: { some: { type: "CANCELLATION_REQUEST", state: "PENDING" } } },
+        { pushEnrollments: { some: { subscription: { not: null } } } },
+      ],
+    },
+    orderBy: { id: "asc" }, select: { id: true },
+  });
+  return orders.map((order) => order.id);
+}
+
 /** POST /account/deletion. The code must have been made for this very account, not only in this browser. */
 export async function deleteAccount(
   customer: CustomerContext, input: { codeId: string; code: string; confirm: "DELETE" }, browserToken: string, browser: BrowserAccess,
@@ -81,7 +106,7 @@ export async function deleteAccount(
     // No code can be made for this account from here on, so the ones deleted below are all of them.
     await lockCustomerCodes(tx, customerId);
     // Checkouts and orders come before every row below. Undone with the rest when the deletion is refused or fails.
-    await endSavedOrderAccess(tx, customerId, browser);
+    await endSavedOrderAccess(tx, customerId, browser, { alsoLockUnpaid: true });
     if ((await consumeCode(tx, proof)).customerId !== customerId) throw proofRejected();
     // Lock order: customer_codes, then customer_profile.
     await tx.customerCode.deleteMany({ where: { OR: [{ customerId }, { email: customer.email, customerId: null }] } });
@@ -94,10 +119,13 @@ export async function deleteAccount(
     }
 
     const at = now();
+    // Read again under the customer lock: a payment that this waited for may have ended a claim.
+    const unpaid = await unpaidWithRequestOrAlerts(tx, customerId);
     await tx.orderClaim.updateMany({ where: { customerId, revokedAt: null }, data: { revokedAt: at, revokedReason: "ACCOUNT_DELETED" } });
     await tx.customerAddress.deleteMany({ where: { customerId } });
     await tx.customerFavorite.deleteMany({ where: { customerId } });
     await tx.customerSession.deleteMany({ where: { customerId } });
+    for (const orderId of unpaid) await endRequestAndAlerts(tx, orderId, "ACCOUNT_DELETED", customerId, requestId);
     const { supabaseUserId } = await tx.customerProfile.findUniqueOrThrow({ where: { id: customerId }, select: { supabaseUserId: true } });
     if (supabaseUserId) {
       // Only the hour, and due at once: the exact time would lead back to the deleted profile.

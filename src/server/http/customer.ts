@@ -1,7 +1,7 @@
 import "server-only";
 import type { NextRequest, NextResponse } from "next/server";
 import { CODE_SECONDS } from "@/modules/customers/codes";
-import { ACCOUNT_COOKIE, assertShopperAccountsOn, resolveCustomer, sessionEnded, type CustomerContext } from "@/modules/customers/identity";
+import { ACCOUNT_COOKIE, assertShopperAccountsOn, readSession, resolveCustomer, sessionEnded, type CustomerContext } from "@/modules/customers/identity";
 import { KNOWN_BROWSER_SECONDS, knownBrowserNonce, newKnownBrowser, sessionSubject } from "@/modules/customers/limit-keys";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { newOpaqueToken } from "@/server/crypto";
@@ -22,6 +22,9 @@ const secure = () => serverEnv().APP_ORIGIN.startsWith("https://");
 export function customerFrom(request: NextRequest): Promise<CustomerContext | null> {
   return resolveCustomer(request.cookies.get(ACCOUNT_COOKIE)?.value);
 }
+
+/** customerFrom, which also says when the cookie is of a session that is over. */
+export const sessionFrom = (request: NextRequest) => readSession(request.cookies.get(ACCOUNT_COOKIE)?.value);
 
 /** The signed-in shopper. 404 while shopper accounts are off, 401 SESSION_ENDED when nobody is signed in. */
 export async function requireCustomer(request: NextRequest): Promise<CustomerContext> {

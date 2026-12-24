@@ -127,13 +127,14 @@ As of 15 December 2026, marketplace access and Vendor signup flags are added off
 
 **M4a prerequisites (24 December 2026).** M4a merges with `shopperAccountsEnabled` off. Its seller statements have no switch.
 
-- **Before the merge.** The founder reads the statement wording in `src/modules/ledger/statement-wording.ts`: sellers see it as soon as M4a is live (DR-202).
-- **Before `shopperAccountsEnabled` goes on.** The founder approves the privacy text and the new shopper wording; real customer e-mail and Cloudflare Turnstile keys are set (a hosted shop refuses the switch without them); the sign-in is checked on physical phones, including leaving the browser for the mail app and coming back.
+- **Before the merge.** ✅ The founder approved the statement wording in `src/modules/ledger/statement-wording.ts` on 24 December 2026. Sellers see it as soon as M4a is live (DR-202).
+- **Before `shopperAccountsEnabled` goes on.** The founder approves the privacy text and the new shopper wording; real customer e-mail and Cloudflare Turnstile keys are set (a hosted shop refuses the switch without them); the sign-in is checked on physical phones, including leaving the browser for the mail app and coming back; the account screens are checked at 200% zoom; and an FAQ entry says what an account offers and how to delete it. The founder knows one limit: "Sign out on all devices" ends every sign-in at once, but another device closes the account's orders and clears its checkout only when it next opens the shop (DR-199).
 - **Before `SHOPPER_GOOGLE_SIGN_IN=on`.** All of these, checked on isolated staging:
   1. `/login/google/callback` is allow-listed in Supabase.
   2. Supabase users left over from shopper Google sign-ins are removed, or proven harmless to a later password sign-up as a seller. Today only a deleted account's user is removed.
   3. `staff:grant` refuses or checks a login that was removed with a shopper account.
   4. A Google sign-in over another account also closes that account's private-link access in the browser. Today that access can stay open for up to 7 days.
+  5. The Google return also clears what the previous shopper left in the browser tab (checkout draft, Neza chat, payment recovery marker, order alerts), as an e-mailed code already does. It also renews the browser's own marker for the visit (`bb_account_visit`), or the tab looks like the previous shopper's.
 
 **M2b external prerequisites (founder-held, 17 December 2026).** Neither blocks merging M2b, because both features stay off without them, but each blocks turning its feature on:
 

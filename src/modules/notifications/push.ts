@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { addSeconds, now } from "@/modules/shared/clock";
-import { db, transaction, type Tx } from "@/server/db";
+import { transaction, type Tx } from "@/server/db";
 import { encryptField, hashToken } from "@/server/crypto";
 import { orderAccess, type OrderViewer } from "@/modules/orders/access";
 import { ORDER_SESSION_TTL_SECONDS } from "@/modules/orders/private-links";
@@ -90,13 +90,14 @@ export async function enroll(
 }
 export async function unsubscribe(subscription: Subscription) {
   // Proof of the browser subscription allows withdrawal even after the guest expires.
-  await db().pushEnrollment.updateMany({
+  // In a transaction only because that runs again after a deadlock (shared/locks.ts).
+  await transaction((tx) => tx.pushEnrollment.updateMany({
     where: {
       deviceHash: deviceHash(subscription),
       subscription: { not: null },
     },
     data: { subscription: null },
-  });
+  }));
   return { enabled: false };
 }
 

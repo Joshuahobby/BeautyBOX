@@ -31,18 +31,28 @@ export async function assertShopperAccountsOn(): Promise<void> {
   if (!(await currentSettings()).shopperAccountsEnabled) throw notFound();
 }
 
+/** A session that is over: signed out or deleted elsewhere, or expired. Without its row nobody knows whose it was. */
+export type EndedSession = { customerId: string | null };
+
 /** Who the cookie belongs to. A missing or malformed cookie costs a guest no query. */
 export async function resolveCustomer(rawToken: string | null | undefined): Promise<CustomerContext | null> {
-  if (!rawToken || rawToken.length < 32 || rawToken.length > 128) return null;
-  if (!(await currentSettings()).shopperAccountsEnabled) return null;
+  return (await readSession(rawToken)).customer;
+}
+
+/** resolveCustomer, which also says when the cookie is of a session that is over (closeEndedSession). */
+export async function readSession(rawToken: string | null | undefined): Promise<{ customer: CustomerContext | null; ended: EndedSession | null }> {
+  if (!rawToken || rawToken.length < 32 || rawToken.length > 128) return { customer: null, ended: null };
+  if (!(await currentSettings()).shopperAccountsEnabled) return { customer: null, ended: null };
   const session = await db().customerSession.findUnique({
     where: { tokenHash: hashToken(rawToken) },
     select: { id: true, expiresAt: true, revokedAt: true, customer: { select: { id: true, email: true, displayName: true, deletedAt: true } } },
   });
-  if (!session || session.revokedAt || session.expiresAt <= now()) return null;
+  if (!session) return { customer: null, ended: { customerId: null } };
   const { customer } = session;
-  if (customer.deletedAt || !customer.email) return null;
-  return { customerId: customer.id, sessionId: session.id, email: customer.email, displayName: customer.displayName };
+  if (session.revokedAt || session.expiresAt <= now() || customer.deletedAt || !customer.email) {
+    return { customer: null, ended: { customerId: customer.id } };
+  }
+  return { customer: { customerId: customer.id, sessionId: session.id, email: customer.email, displayName: customer.displayName }, ended: null };
 }
 
 /** A new session with a token of its own; an existing token is never adopted. Lock the customer first. */
@@ -154,26 +164,45 @@ export async function signInWithCode(
 }
 
 /**
- * After signing in as somebody else without signing out: this browser no longer opens the previous account's
- * orders or shows its details at checkout, as after a sign-out. In its own transaction, because the sign-in
- * locks the customer and checkouts and orders come first. The sign-in has happened, so a failure is only
- * logged, and a row somebody else holds is not waited for: the shopper gets the answer, with its cookie, only
- * after this.
+ * What a sign-out closes in this browser, beside a request that must be answered in any case: a failure is
+ * only logged, and a row somebody else holds is not waited for. True when it is closed.
  */
-export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
-  const { replacedCustomerId } = signedIn;
-  if (!replacedCustomerId) return;
+async function closeInPassing(
+  customerId: string | null, browser: () => Promise<BrowserAccess>, failed: "replaced_account_not_closed" | "ended_session_not_closed", requestId: string | null,
+): Promise<boolean> {
   try {
     const presented = await browser();
     await transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
       await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
-      await endSavedOrderAccess(tx, replacedCustomerId, presented);
+      await endSavedOrderAccess(tx, customerId, presented);
     }, { attempts: 1, timeoutMs: 3_000 });
+    return true;
   } catch (error) {
-    logEvent("error", "replaced_account_not_closed", { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
+    logEvent("error", failed, { requestId, code: isDomainError(error) ? error.code : "UNEXPECTED" });
+    return false;
   }
 }
+
+/**
+ * After signing in as somebody else without signing out: this browser no longer opens the previous account's
+ * orders or shows its details at checkout, as after a sign-out. In its own transaction, because the sign-in
+ * locks the customer and checkouts and orders come first. The sign-in has happened, and the shopper gets the
+ * answer, with its cookie, only after this.
+ */
+export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<void> {
+  if (signedIn.replacedCustomerId) await closeInPassing(signedIn.replacedCustomerId, browser, "replaced_account_not_closed", requestId);
+}
+
+/**
+ * A session that ended elsewhere (signed out everywhere, or the account deleted) counts as leaving the account
+ * here too, once this browser presents its cookie. When the row is gone, only the checkout can be emptied: which
+ * orders were the account's is no longer known. That is so after a deletion. Housekeeping keeps the row for 30
+ * days after the end, and no cookie lasts longer than 30 days from the sign-in. False when it did not work: keep
+ * the cookie then, and the next request tries again. Repeating it is harmless.
+ */
+export const closeEndedSession = (ended: EndedSession, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<boolean> =>
+  closeInPassing(ended.customerId, browser, "ended_session_not_closed", requestId);
 
 /** DELETE /account/session: ends this browser's session, its access to the account's orders and the details at checkout. */
 export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
@@ -190,7 +219,7 @@ export async function signOut(customer: CustomerContext, browser: BrowserAccess,
 /**
  * DELETE /account/session?everywhere=true: ends every session of the shopper, this one included. Only this
  * browser's own access to the account's orders, and its checkout details, end with it: no other browser presents
- * its guest session here.
+ * its guest session here. Those end when that browser next asks who is signed in (closeEndedSession).
  */
 export async function signOutEverywhere(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   const { customerId } = customer;

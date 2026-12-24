@@ -1,13 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { connectGoogleWithCode, assertShopperGoogleOn, GOOGLE_CONNECT_COOKIE, googleConnectCookieOptions } from "@/modules/customers/google";
-import { ACCOUNT_COOKIE, assertShopperAccountsOn, closeReplacedAccount, sessionEnded, signInWithCode, signOut, signOutEverywhere } from "@/modules/customers/identity";
+import {
+  ACCOUNT_COOKIE, assertShopperAccountsOn, closeEndedSession, closeReplacedAccount, sessionEnded, signInWithCode, signOut, signOutEverywhere,
+} from "@/modules/customers/identity";
 import { sessionSubject } from "@/modules/customers/limit-keys";
 import { validateIdempotencyKey } from "@/modules/idempotency/idempotency";
 import { DomainError } from "@/modules/shared/errors";
 import { assertSameOrigin, clientAddress, errorResponse, idempotencyKeyFrom, jsonResponse, readJson, withApi } from "@/server/http/api";
 import {
-  clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, customerFrom, KNOWN_BROWSER_COOKIE, rememberBrowser, setAccountCookie,
+  clearAccountCookie, clearCodeBrowserCookie, CODE_BROWSER_COOKIE, KNOWN_BROWSER_COOKIE, rememberBrowser, sessionFrom, setAccountCookie,
 } from "@/server/http/customer";
 import { rateLimit } from "@/server/http/rate-limit";
 import { viewerFrom } from "@/server/http/session";
@@ -18,15 +20,18 @@ const input = z.strictObject({
   codeId: z.uuid(), code: z.string().regex(/^[0-9]{6}$/), purpose: z.enum(["SIGN_IN", "CONNECT_GOOGLE"]).default("SIGN_IN"),
 });
 
-// Who is signed in as a shopper in this browser; `customer: null` for a guest.
+// Who is signed in as a shopper in this browser; `customer: null` for a guest. When the session ended elsewhere,
+// this browser leaves the account now, as by signing out here. If a row is busy the answer still comes, but the
+// cookies stay, so that the next request tries again.
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
-  const customer = await customerFrom(request);
+  const { customer, ended } = await sessionFrom(request);
   await rateLimit("account", customer ? sessionSubject(customer) : "ip:" + clientAddress(request));
+  const closed = !ended || (await closeEndedSession(ended, () => viewerFrom(request, null), ctx.requestId));
   const response = jsonResponse(
     { customer: customer && { email: customer.email, displayName: customer.displayName } }, { requestId: ctx.requestId },
   );
-  if (!customer && request.cookies.has(ACCOUNT_COOKIE)) clearAccountCookie(response);
+  if (!customer && closed && request.cookies.has(ACCOUNT_COOKIE)) clearAccountCookie(response);
   return response;
 });
 
@@ -70,18 +75,20 @@ function wantsEverywhere(request: NextRequest): boolean {
 // the orders in the account either, and its checkout loses the personal details. The cart is a guest session
 // of its own and stays. Repeating it changes nothing, but ?everywhere=true needs a live session: without one
 // it could end nothing, so it answers 401 (and still clears the cookies) instead of claiming that it did.
+// With the cookie of a session that ended elsewhere, this browser leaves the account as in GET.
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
   validateIdempotencyKey(idempotencyKeyFrom(request));
   const everywhere = wantsEverywhere(request);
   // Counted per session, so neither a busy shared network nor another session can keep anybody signed in.
-  const customer = await customerFrom(request);
+  const { customer, ended } = await sessionFrom(request);
   await rateLimit("account", customer ? sessionSubject(customer) : "ip:" + clientAddress(request));
+  const closed = !ended || (await closeEndedSession(ended, () => viewerFrom(request, null), ctx.requestId));
   if (customer) await (everywhere ? signOutEverywhere : signOut)(customer, await viewerFrom(request, customer), ctx.requestId);
   const response = everywhere && !customer
     ? errorResponse(sessionEnded(), ctx.requestId)
     : new NextResponse(null, { status: 204, headers: { "Cache-Control": "private, no-store, max-age=0" } });
-  clearAccountCookie(response);
+  if (closed) clearAccountCookie(response);
   return response;
 });

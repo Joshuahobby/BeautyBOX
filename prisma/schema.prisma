@@ -2402,6 +2402,7 @@ model OrderClaim {
   order    Order           @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  @@index([orderId, revokedAt])
   @@map("order_claims")
   @@schema("commerce")
 }
