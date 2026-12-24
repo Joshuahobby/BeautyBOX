@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
 import { FakeEmailAdapter } from "@/adapters/email/fake";
+import { FakePaymentAdapter } from "@/adapters/payments/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { issueCode, verifyCode } from "@/modules/customers/codes";
 import { deleteAccount, runIdentityDeletions } from "@/modules/customers/deletion";
@@ -13,7 +14,8 @@ import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/comm
 import { runHousekeepingSafely, runIdentityDeletionsSafely } from "@/modules/ops/housekeeping";
 import { resolveStockHold } from "@/modules/orders/slice-commands";
 import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
-import { decideRefund } from "@/modules/refunds/refunds";
+import { resolveRefundMismatch } from "@/modules/refunds/mismatch";
+import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
 import { acceptReturn } from "@/modules/returns/returns";
 import { now } from "@/modules/shared/clock";
 import { identityEmailHash } from "@/modules/shared/personas";
@@ -122,6 +124,19 @@ async function claimedOrder(customer: CustomerContext, opts: { phone?: string } 
   const order = await db().order.findFirstOrThrow({ where: { guestSessionId: session.id } });
   await db().orderClaim.create({ data: { orderId: order.id, customerId: customer.customerId, proof: "GUEST_SESSION" } });
   return order;
+}
+
+type Staff = Awaited<ReturnType<typeof staffIdentity>>;
+async function command(staff: Staff, orderId: string, cmd: Record<string, unknown>) {
+  const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
+  return applyOrderCommand(staff, orderId, { reason: "Synthetic", ...cmd, expectedVersion: version } as OrderCommand, key(), null);
+}
+async function deliver(ops: Staff, orderId: string, onTheWay: () => Promise<void> = async () => undefined) {
+  await command(ops, orderId, { action: "START_PREPARATION" });
+  await command(ops, orderId, { action: "ASSIGN_RIDER", riderReference: "RIDER-7" });
+  await command(ops, orderId, { action: "HAND_OVER", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
+  await onTheWay();
+  await command(ops, orderId, { action: "CONFIRM_DELIVERY", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
 }
 
 describe("the profile", () => {
@@ -430,7 +445,8 @@ describe("deleting an account", () => {
       expect(refused.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
       expect(refused.body.message).toContain(order.reference);
     }
-    for (const [state, source] of [["CANCELLED", "CANCELLATION"], ["CANCELLED", "STOCK_HOLD"], ["DELIVERED", "RETURN"], ["DELIVERED", "STAFF_REQUEST"]] as const) {
+    for (const [state, source] of [["CANCELLED", "CANCELLATION"], ["CANCELLED", "STOCK_HOLD"], ["DELIVERED", "RETURN"],
+      ["DELIVERED", "PARTIAL_CANCEL"], ["DELIVERED", "OVERPAYMENT"], ["DELIVERED", "PAYMENT_REVIEW"]] as const) {
       await setOrder({ state });
       const open = await db().refundCase.create({ data: { orderId: order.id, source, reason: "Synthetic" } });
       const refused = await attempt();
@@ -449,10 +465,6 @@ describe("deleting an account", () => {
   async function deliveredAfterHold() {
     const who = await shopper();
     const ops = await staffIdentity("OPERATIONS");
-    const command = async (orderId: string, cmd: Record<string, unknown>) => {
-      const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
-      return applyOrderCommand(ops, orderId, { reason: "Synthetic", ...cmd, expectedVersion: version } as OrderCommand, key(), null);
-    };
     // The last unit: the slow payment's stock hold runs out, somebody else buys it, then the slow payment arrives.
     const slow = await newCustomer();
     await addToCart(slow, shop.last.id, 1);
@@ -484,14 +496,10 @@ describe("deleting an account", () => {
 
     // The other buyer cancels, so staff find the stock after all, and the order is delivered.
     const other = await db().order.findFirstOrThrow({ where: { guestSessionId: fast.id } });
-    await command(other.id, { action: "CANCEL" });
+    await command(ops, other.id, { action: "CANCEL" });
     const { version } = await db().order.findUniqueOrThrow({ where: { id: orderId } });
     expect(await resolveStockHold(ops, { orderId, expectedVersion: version, cancelVendorOrderIds: [], reason: "Stock found" }, key(), null)).toMatchObject({ allocated: true });
-    await command(orderId, { action: "START_PREPARATION" });
-    await command(orderId, { action: "ASSIGN_RIDER", riderReference: "RIDER-7" });
-    await command(orderId, { action: "HAND_OVER", riderReference: "RIDER-7", occurredAt: new Date().toISOString() });
-    await blocked();
-    await command(orderId, { action: "CONFIRM_DELIVERY", occurredAt: new Date().toISOString(), confirmationReference: "Signed" });
+    await deliver(ops, orderId, blocked);
     const hold = await db().refundCase.findFirstOrThrow({ where: { orderId } });
     expect(hold).toMatchObject({ source: "STOCK_HOLD", state: "OPEN" });
     return { who, ops, orderId, hold, attempt, blocked };
@@ -535,6 +543,54 @@ describe("deleting an account", () => {
     await blocked();
     await ownerQuery("UPDATE commerce.refunds SET state = 'REJECTED', verification_flag = NULL WHERE id = $1", [refund.id]);
     expect((await db().refundCase.findUniqueOrThrow({ where: { id: hold.id } })).state).toBe("OPEN");
+    expect((await attempt()).status).toBe(204);
+  });
+
+  /** A delivered order for which staff asked for a goodwill refund. */
+  async function goodwillRequested() {
+    const who = await shopper();
+    const { id: orderId, reference } = await claimedOrder(who.customer);
+    await deliver(await staffIdentity("OPERATIONS"), orderId);
+    const finance = await staffIdentity("FINANCE");
+    const receipt = await db().paymentReceipt.findFirstOrThrow({ where: { orderId } });
+    const requested = await requestRefund(finance, { orderId, receiptId: receipt.id, amountRwf: 2000, reason: "Late delivery" }, key(), null);
+    const decide = (decision: "APPROVE" | "REJECT") =>
+      decideRefund(finance, requested.id, { expectedVersion: requested.version, decision, reason: "Checked" }, key(), null);
+    const attempt = async () => {
+      startFreshRateLimitWindow(3600);
+      return deleteWithCode(who);
+    };
+    const blocked = async () => {
+      const refused = await attempt();
+      expect(refused.status).toBe(409);
+      expect(refused.body.message).toContain(reference);
+    };
+    const refundCase = () => db().refundCase.findFirstOrThrow({ where: { orderId }, include: { refunds: true } });
+    return { finance, decide, attempt, blocked, refundCase };
+  }
+
+  it("waits for a goodwill refund to be decided, and lets a customer go when it is refused", async () => {
+    const { decide, attempt, blocked, refundCase } = await goodwillRequested();
+    await blocked();
+    await decide("REJECT");
+    // Nothing is owed or on its way, though the case stays open.
+    expect(await refundCase()).toMatchObject({ source: "STAFF_REQUEST", state: "OPEN", refunds: [{ state: "REJECTED" }] });
+    expect((await attempt()).status).toBe(204);
+  });
+
+  it("waits until finance has settled a refund the provider paid with another amount", async () => {
+    const { finance, decide, attempt, blocked, refundCase } = await goodwillRequested();
+    vi.spyOn(FakePaymentAdapter.prototype, "getRefund").mockImplementation(async (ref) => ({
+      kind: "SUCCEEDED", providerStatus: "COMPLETED", currency: "RWF", amountRwf: 1500, evidence: { ref, observedAt: now().toISOString() },
+    }));
+    await decide("APPROVE");
+    await drainJobs();
+    await settleAndDrain(10);
+    const open = await refundCase();
+    expect(open).toMatchObject({ source: "STAFF_REQUEST", state: "OPEN", refunds: [{ state: "SUCCEEDED", verificationFlag: "MISMATCH" }] });
+    await blocked();
+    const { id, version } = open.refunds[0]!;
+    await resolveRefundMismatch(finance, id, { expectedVersion: version, resolution: "ACCEPT_PROVIDER_AMOUNT", reference: "statement-A", reason: "Checked" }, key(), null);
     expect((await attempt()).status).toBe(204);
   });
 

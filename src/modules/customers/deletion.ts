@@ -21,20 +21,23 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 // kept.
 
 /**
- * A case in which something is still to be paid back or decided. On a delivered order a stock hold's case
- * stays open for ever once the stock was found, so that one counts only with an amount owed or a live refund
- * in it. The source alone does not settle it: a later return is refunded through the same open case.
+ * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
+ * hold stays open for ever once the stock was found, and so does a staff request that finance refused, so
+ * these count only with an amount owed or a live refund in them. The source alone does not settle it: a
+ * later return is refunded through the same open case.
  */
 const UNFINISHED_CASE = {
   state: "OPEN",
   OR: [
     { order: { state: { not: "DELIVERED" } } },
     // An overpayment or a payment under review is owed before anybody asks for its refund.
-    { source: { not: "STOCK_HOLD" } },
+    { source: { notIn: ["STOCK_HOLD", "STAFF_REQUEST"] } },
     { obligations: { some: { source: { notIn: [...NOT_OWED_OBLIGATION_SOURCES] } } } },
     { refunds: { some: { OR: [
       { state: { in: ["REQUESTED", "APPROVED", "QUEUED", "SUBMITTED", "PENDING"] } },
       { state: "FAILED", verificationFlag: "NEEDS_REVIEW" },
+      // Paid with another amount than approved: finance still has to settle it.
+      { verificationFlag: "MISMATCH" },
     ] } } },
   ],
 } satisfies Prisma.RefundCaseWhereInput;
