@@ -851,6 +851,8 @@ model SettingsVersion {
   /// M3c: lets Neza talk about marketplace shops, bundles and delivery. Off by default, and
   /// independent of marketplaceEnabled: a shop shoppers cannot see stays hidden from Neza too.
   nezaMarketplaceEnabled Boolean         @default(false) @map("neza_marketplace_enabled")
+  /// M4a (DR-199): optional shopper accounts. Off: no sign-in page, no account API, guest checkout as before.
+  shopperAccountsEnabled Boolean         @default(false) @map("shopper_accounts_enabled")
   quoteTtlSeconds        Int             @map("quote_ttl_seconds")
   reservationTtlSeconds  Int             @map("reservation_ttl_seconds")
   paymentMethodAllowlist PaymentMethod[] @map("payment_method_allowlist")
@@ -1037,12 +1039,13 @@ model Product {
   createdAt              DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  seller      Seller         @relation(fields: [sellerId], references: [id], onDelete: Restrict)
-  category    Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  seller      Seller             @relation(fields: [sellerId], references: [id], onDelete: Restrict)
+  category    Category           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   variants    Variant[]
   media       ProductMedia[]
   offers      Offer[]
   bundleItems BundleItem[]
+  favoritedBy CustomerFavorite[]
 
   moderatedByStaff    StaffMember?      @relation(fields: [moderatedByStaffId], references: [id], onDelete: Restrict)
   createdByMembership SellerMembership? @relation(fields: [createdByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1389,6 +1392,8 @@ model Order {
   vendorOrders      VendorOrder[]
   refundObligations RefundObligation[]
   returnRecords     ReturnRecord[]
+  claims            OrderClaim[]
+  customerCodes     CustomerCode[]
 
   @@index([primarySellerId])
   @@index([state, createdAt])
@@ -2308,5 +2313,148 @@ model PushDelivery {
 
   @@unique([enrollmentId, event])
   @@map("push_deliveries")
+  @@schema("commerce")
+}
+
+// ---------------------------------------------------------------- shopper accounts (Phase 2 M4a, DR-199)
+
+/// One verified e-mail address is one account. The unique key on email covers active rows only
+/// (customer_profiles_active_email_key), and a CHECK keeps a deleted row free of personal fields; both live in SQL.
+model CustomerProfile {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email          String?
+  displayName    String?   @map("display_name")
+  googleSubject  String?   @unique @map("google_subject")
+  supabaseUserId String?   @map("supabase_user_id") @db.Uuid
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(3)
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions  CustomerSession[]
+  codes     CustomerCode[]
+  claims    OrderClaim[]
+  addresses CustomerAddress[]
+  favorites CustomerFavorite[]
+
+  @@map("customer_profiles")
+  @@schema("commerce")
+}
+
+/// Behind the bb_account cookie. Only the keyed hash of the token is stored; 30 days, never extended.
+/// The partial index over ended sessions (customer_sessions_revoked_at_idx) lives in SQL.
+model CustomerSession {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  /// EMAIL_CODE or GOOGLE.
+  method     String
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([customerId])
+  @@index([expiresAt])
+  @@map("customer_sessions")
+  @@schema("commerce")
+}
+
+/// An e-mailed 6-digit code, kept only as a keyed hash and bound to one purpose and one browser.
+model CustomerCode {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// SIGN_IN, CLAIM_ORDER, DELETE_ACCOUNT or CONNECT_GOOGLE.
+  purpose     String
+  email       String
+  browserHash String    @map("browser_hash")
+  customerId  String?   @map("customer_id") @db.Uuid
+  orderId     String?   @map("order_id") @db.Uuid
+  codeMac     String    @map("code_mac")
+  attempts    Int       @default(0)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt  DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer CustomerProfile? @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  order    Order?           @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([browserHash, purpose, createdAt(sort: Desc)], map: "customer_codes_browser_hash_purpose_idx")
+  @@index([customerId])
+  @@index([orderId])
+  @@index([expiresAt])
+  @@map("customer_codes")
+  @@schema("commerce")
+}
+
+/// How an order joins an account (DR-200). One active claim per order (order_claims_one_active_per_order_key)
+/// and the history index over active claims (order_claims_customer_active_idx) live in SQL.
+model OrderClaim {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId       String    @map("order_id") @db.Uuid
+  customerId    String    @map("customer_id") @db.Uuid
+  /// GUEST_SESSION, ORDER_SESSION, EMAIL_CODE or CHECKOUT.
+  proof         String
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedReason String?   @map("revoked_reason")
+
+  order    Order           @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("order_claims")
+  @@schema("commerce")
+}
+
+/// One default per customer (customer_addresses_one_default_key) lives in SQL.
+model CustomerAddress {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  label          String
+  recipientName  String   @map("recipient_name")
+  recipientPhone String   @map("recipient_phone")
+  lat            Decimal  @db.Decimal(9, 6)
+  lng            Decimal  @db.Decimal(9, 6)
+  landmark       String?
+  instructions   String?
+  isDefault      Boolean  @default(false) @map("is_default")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([customerId])
+  @@map("customer_addresses")
+  @@schema("commerce")
+}
+
+model CustomerFavorite {
+  customerId String   @map("customer_id") @db.Uuid
+  productId  String   @map("product_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  product  Product         @relation(fields: [productId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([customerId, productId])
+  @@index([productId])
+  @@map("customer_favorites")
+  @@schema("commerce")
+}
+
+/// A Supabase user waiting to be deleted with its shopper account (DR-201). While PENDING, no seller or
+/// staff membership may be granted to it. A closed row may keep only the keyed e-mail hash.
+model IdentityDeletionReservation {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  supabaseUserId String?  @unique @map("supabase_user_id") @db.Uuid
+  emailHash      String   @map("email_hash")
+  /// PENDING, DONE or KEPT_MEMBERSHIP.
+  state          String   @default("PENDING")
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("identity_deletion_reservations")
   @@schema("commerce")
 }

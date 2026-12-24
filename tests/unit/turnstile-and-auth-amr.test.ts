@@ -278,7 +278,7 @@ describe("Turnstile", () => {
       MEDIA_STORAGE: "supabase", NEXT_PUBLIC_SUPABASE_URL: "https://auth.example", SUPABASE_SECRET_KEY: "test-only",
     })) vi.stubEnv(key, value);
     expect(serverEnv().APP_ENV).toBe("production");
-    await expect(robots()).resolves.toMatchObject({ rules: { disallow: ["/staff", "/vendor", "/api/"] } });
+    await expect(robots()).resolves.toMatchObject({ rules: { disallow: ["/staff", "/vendor", "/api/", "/login", "/account", "/orders"] } });
     expect(turnstileAdapter).toThrow(/Turnstile/);
   });
 

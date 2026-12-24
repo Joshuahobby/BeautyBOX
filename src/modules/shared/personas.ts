@@ -1,4 +1,5 @@
 import "server-only";
+import { hashToken } from "@/server/crypto";
 import type { Tx } from "@/server/db";
 
 export type PersonaIdentity = { authUserId: string; email: string };
@@ -9,11 +10,32 @@ export async function lockPersonaGrants(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('beautybox:persona-grants'))`;
 }
 
+/**
+ * The same address in any case. Prisma compares with ILIKE here, where `_` and `%` are wildcards: they are
+ * escaped, so a_b@… never matches acb@…. Stored addresses may have capitals (Google sends them as they are).
+ */
+export const sameEmail = (email: string) => ({ equals: email.trim().toLowerCase().replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const });
+
 export function identityMatch(identity: PersonaIdentity) {
   return {
     OR: [
       { authUserId: identity.authUserId },
-      { email: { equals: identity.email.trim().toLowerCase(), mode: "insensitive" as const } },
+      { email: sameEmail(identity.email) },
     ],
   };
+}
+
+/** The keyed hash an identity deletion reservation keeps instead of the address (Phase 2 M4a, DR-201). */
+export const identityEmailHash = (email: string) => hashToken(`bb-identity-email|v1|${email.trim().toLowerCase()}`);
+
+/**
+ * A shopper deleted their account and the Supabase user behind it is about to be deleted, so no seller or
+ * staff membership may be granted to it now. Call after lockPersonaGrants, which the deletion also takes.
+ */
+export async function hasPendingIdentityDeletion(tx: Tx, identity: PersonaIdentity): Promise<boolean> {
+  const pending = await tx.identityDeletionReservation.findFirst({
+    where: { state: "PENDING", OR: [{ supabaseUserId: identity.authUserId }, { emailHash: identityEmailHash(identity.email) }] },
+    select: { id: true },
+  });
+  return pending !== null;
 }

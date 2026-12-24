@@ -1,5 +1,6 @@
 import "server-only";
 import { mobileFlags, type MobileFlags } from "@/pwa/config";
+import { emailAdapter } from "@/adapters/registry";
 import { Prisma } from "@/generated/prisma/client";
 import { db, transaction, type Tx } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -81,10 +82,12 @@ export type SettingsView = MobileFlags & {
   marketplaceEnabled: boolean;
   // CC-51 (Phase 2 M2b): seller app notifications. Off until the physical-phone check passes.
   vendorPushEnabled: boolean;
+  // Phase 2 M4a (DR-199): optional shopper accounts. Off until staff switch them on.
+  shopperAccountsEnabled: boolean;
 };
 
 type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros" | "nezaMarketplaceEnabled";
-type VendorField = "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled";
+type VendorField = "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled";
 
 export type SettingsInput = Omit<
   SettingsView,
@@ -236,6 +239,7 @@ export function settingsView(ctx: OperatingContext): SettingsView {
     vendorSignupEnabled: ctx.settings.vendorSignupEnabled,
     marketplaceEnabled: ctx.settings.marketplaceEnabled,
     vendorPushEnabled: ctx.settings.vendorPushEnabled,
+    shopperAccountsEnabled: ctx.settings.shopperAccountsEnabled,
   };
 }
 
@@ -286,6 +290,21 @@ function nezaErrors(
       field: "settings.nezaCurrency",
       message: `This profile is billed in ${profile.currency}.`,
     });
+  return errors;
+}
+
+/**
+ * DR-199: on a hosted shop, accounts open only when codes can really be e-mailed and the security check is
+ * the real one. Checked when the switch goes on; if e-mail is switched off later, asking for a code says so.
+ */
+function shopperAccountErrors(s: SettingsInput, before: SettingsView, hosted: boolean): { field: string; message: string }[] {
+  if (!hosted || !s.shopperAccountsEnabled || before.shopperAccountsEnabled) return [];
+  const field = "settings.shopperAccountsEnabled";
+  const errors: { field: string; message: string }[] = [];
+  if (emailAdapter().provider !== "RESEND" || !(s.notificationsEnabled ?? before.notificationsEnabled))
+    errors.push({ field, message: "Shopper accounts need customer e-mail to be on." });
+  if (serverEnv().TURNSTILE_PROVIDER !== "cloudflare")
+    errors.push({ field, message: "Shopper accounts need the Cloudflare security check." });
   return errors;
 }
 
@@ -405,10 +424,13 @@ export async function updateSettings(
     // release block would remain (the gates are evidence, not toggles).
     const production = await isProductionProfile(tx);
     const neza = nextNeza(s, before);
-    const nezaFieldErrors = nezaErrors(neza, before, production);
-    if (nezaFieldErrors.length)
+    const settingErrors = [
+      ...nezaErrors(neza, before, production),
+      ...shopperAccountErrors(s, before, production || ["staging", "production"].includes(serverEnv().APP_ENV)),
+    ];
+    if (settingErrors.length)
       throw new DomainError("VALIDATION_ERROR", "Check the highlighted settings.", {
-        fieldErrors: nezaFieldErrors,
+        fieldErrors: settingErrors,
       });
 
     // 1. Tariff + coverage: immutable rows, new version on any change.
@@ -519,6 +541,7 @@ export async function updateSettings(
         vendorSignupEnabled: s.vendorSignupEnabled ?? ctx.settings.vendorSignupEnabled,
         marketplaceEnabled: s.marketplaceEnabled ?? ctx.settings.marketplaceEnabled,
         vendorPushEnabled: s.vendorPushEnabled ?? ctx.settings.vendorPushEnabled,
+        shopperAccountsEnabled: s.shopperAccountsEnabled ?? ctx.settings.shopperAccountsEnabled,
         dataOrigin: "VERIFIED",
         reason,
         createdByStaffId: staff.staffId,

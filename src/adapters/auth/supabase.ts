@@ -88,7 +88,8 @@ function googleIdentity(user: User): GoogleIdentity | null {
   const email = typeof data.email === "string" ? data.email.trim() : "";
   if (!email || !user.email || email.toLowerCase() !== user.email.trim().toLowerCase()) return null;
   const name = [data.full_name, data.name].find((value) => typeof value === "string" && value.trim());
-  return { email, emailVerified: data.email_verified === true, name: typeof name === "string" ? name.trim() : null };
+  const subject = typeof data.sub === "string" ? data.sub.trim() : "";
+  return { subject, email, emailVerified: data.email_verified === true, name: typeof name === "string" ? name.trim() : null };
 }
 
 /** The seller Google callback's server-side PKCE exchange (`exchangeCodeForSession`). */

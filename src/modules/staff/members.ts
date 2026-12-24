@@ -1,6 +1,6 @@
 import "server-only";
 import { db, transaction, type Tx } from "@/server/db";
-import { identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
+import { hasPendingIdentityDeletion, identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
 import { DomainError, notFound } from "@/modules/shared/errors";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { audit } from "@/modules/audit/audit";
@@ -13,9 +13,19 @@ import type { StaffRole } from "./capabilities";
 
 export type StaffMemberView = { id: string; displayName: string; role: StaffRole; isActive: boolean; version: number };
 
-async function assertNotVendor(tx: Tx, identity: PersonaIdentity) {
+/** Call after lockPersonaGrants, so no seller, shopper or deletion can slip in before the grant commits. */
+async function assertStaffEligible(tx: Tx, identity: PersonaIdentity) {
   if (await tx.sellerMembership.findFirst({ where: identityMatch(identity), select: { id: true } })) {
     throw new DomainError("ACTION_NOT_ALLOWED", "A vendor account cannot be granted staff access.");
+  }
+  // DR-199: a staff member never holds a shopper account.
+  const shopper = await tx.customerProfile.findFirst({
+    where: { deletedAt: null, OR: [{ email: identity.email.trim().toLowerCase() }, { supabaseUserId: identity.authUserId }] },
+    select: { id: true },
+  });
+  if (shopper) throw new DomainError("ACTION_NOT_ALLOWED", "This address has a shopper account. Use another e-mail address for staff access.");
+  if (await hasPendingIdentityDeletion(tx, identity)) {
+    throw new DomainError("ACTION_NOT_ALLOWED", "This address is still being removed from an earlier account. Try again later.");
   }
 }
 
@@ -56,6 +66,7 @@ export async function setStaffRole(
       requestHash: requestHash("setStaffRole", input),
     });
     if (claim.kind === "REPLAY") return claim.resourceId;
+    if (input.isActive) await lockPersonaGrants(tx);
     // Serialize all membership changes so "last active admin" cannot race.
     await tx.$queryRaw`SELECT id FROM commerce.staff_members WHERE role = 'ADMIN' AND is_active ORDER BY id FOR UPDATE`;
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.staff_members WHERE id = ${memberId}::uuid FOR UPDATE`;
@@ -69,7 +80,7 @@ export async function setStaffRole(
       const activeAdmins = await tx.staffMember.count({ where: { role: "ADMIN", isActive: true } });
       if (activeAdmins <= 1) throw new DomainError("ACTION_NOT_ALLOWED", "There must always be at least one active administrator.");
     }
-    if (input.isActive) await assertNotVendor(tx, member);
+    if (input.isActive) await assertStaffEligible(tx, member);
     const reduced = member.role !== input.role || (member.isActive && !input.isActive);
     const updated = await tx.staffMember.update({
       where: { id: memberId },
@@ -102,10 +113,10 @@ export async function setStaffRole(
 export async function grantStaffMembership(input: { authUserId: string; email: string; displayName: string; role: StaffRole; reason: string }) {
   return transaction(async (tx) => {
     await lockPersonaGrants(tx);
-    await assertNotVendor(tx, input);
+    await assertStaffEligible(tx, input);
     const existing = await tx.staffMember.findUnique({ where: { authUserId: input.authUserId } });
     // Re-grants preserve the stored address even when the supplied one changed.
-    if (existing && existing.email !== input.email) await assertNotVendor(tx, existing);
+    if (existing && existing.email !== input.email) await assertStaffEligible(tx, existing);
     const member = existing
       ? await tx.staffMember.update({ where: { id: existing.id }, data: { role: input.role, isActive: true, version: { increment: 1 }, roleVersion: { increment: 1 } } })
       : await tx.staffMember.create({ data: { authUserId: input.authUserId, email: input.email.trim().toLowerCase(), displayName: input.displayName, role: input.role } });

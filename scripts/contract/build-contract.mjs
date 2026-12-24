@@ -4066,6 +4066,13 @@ schemas.Settings.properties.nezaMarketplaceEnabled = {
   description:
     "CC-56: let Neza talk about marketplace shops, bundles and delivery. Off by default, and independent of marketplaceEnabled: a shop or product shoppers cannot see stays hidden from Neza too. Optional on update; left out, the current value is kept.",
 };
+// Phase 2 M4a Task 1 (DR-199). The settings response is checked strictly, so the new switch is listed now;
+// the account routes, CC-57 and the version bump come with the M4a release.
+schemas.Settings.properties.shopperAccountsEnabled = {
+  type: "boolean",
+  description:
+    "Optional shopper accounts (Phase 2 M4a). Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept.",
+};
 const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
 const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];
 const nezaMetricEvents = [

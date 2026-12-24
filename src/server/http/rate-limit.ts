@@ -32,10 +32,17 @@ export const LIMITS = {
   callbackUnverified: { limit: 20, windowSeconds: 600 },
   orderAction: { limit: 20, windowSeconds: 600 }, // cancellation requests, private-link creation
   siteAccess: { limit: 8, windowSeconds: 600 }, // access-code attempts per address (DR-044)
+  customerCodeEmail: { limit: 3, windowSeconds: 900 }, // shopper codes per e-mail address (DR-199)
+  customerCodeAddress: { limit: 10, windowSeconds: 900 }, // shopper codes per network address
+  customerCodeVerify: { limit: 15, windowSeconds: 3600 }, // guesses per address being proved, over all its codes
+  account: { limit: 120, windowSeconds: 600 }, // other account requests, per customer or network address
   launchList: { limit: 10, windowSeconds: 600 }, // launch-list sign-ups per address (DR-045)
 } as const;
 
-export async function rateLimit(bucket: keyof typeof LIMITS, identifier: string): Promise<void> {
+/** One counted request, so that it can be given back. */
+export type RateLimitHit = { key: string; windowStart: Date };
+
+export async function rateLimit(bucket: keyof typeof LIMITS, identifier: string): Promise<RateLimitHit> {
   const { limit, windowSeconds } = LIMITS[bucket];
   const t = now();
   const windowStart = new Date(Math.floor(t.getTime() / (windowSeconds * 1000)) * windowSeconds * 1000);
@@ -52,4 +59,12 @@ export async function rateLimit(bucket: keyof typeof LIMITS, identifier: string)
     const retryAfter = Math.max(1, Math.ceil((windowStart.getTime() + windowSeconds * 1000 - t.getTime()) / 1000));
     throw new DomainError("RATE_LIMITED", "Too many attempts. Please wait a moment and try again.", { retryAfterSeconds: retryAfter });
   }
+  return { key, windowStart };
+}
+
+/** Gives back a request that led to nothing. Only within its own window; a later one started from zero. */
+export async function refundRateLimit({ key, windowStart }: RateLimitHit): Promise<void> {
+  await db().$executeRaw`
+    UPDATE commerce.rate_limit_buckets SET count = count - 1
+     WHERE key = ${key} AND window_start = ${windowStart} AND count > 0`;
 }
