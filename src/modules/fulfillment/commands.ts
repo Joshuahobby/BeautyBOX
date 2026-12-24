@@ -334,7 +334,8 @@ export async function applyOrderCommand(
           }
         }
         const checkout = await tx.checkout.findUniqueOrThrow({ where: { id: order.checkoutId } });
-        if (checkout.state === "EDITING" || checkout.state === "REVIEWED") {
+        // Closed in its browser (the shopper left their account there): the checkout is the next person's.
+        if (order.guestAccessRevokedAt === null && (checkout.state === "EDITING" || checkout.state === "REVIEWED")) {
           await tx.deliveryQuote.updateMany({ where: { checkoutId: checkout.id, state: "VALID" }, data: { state: "SUPERSEDED" } });
           await tx.checkout.update({ where: { id: checkout.id }, data: { recipientName: recipient.name, recipientPhone: recipient.phone, recipientEmail: recipient.email, landmark: recipient.landmark, instructions: recipient.instructions, currentQuoteId: null, state: "EDITING", revision: { increment: 1 } } });
         }
@@ -565,11 +566,12 @@ export async function applyOrderCommand(
 
         const checkout = await tx.checkout.findUnique({ where: { id: order.checkoutId } });
         if (!checkout) throw notFound();
-        await tx.deliveryQuote.updateMany({
-          where: { checkoutId: checkout.id, state: "VALID" },
-          data: { state: "SUPERSEDED" },
-        });
-        const current = checkout.currentQuoteId
+        // Closed in its browser (the shopper left their account there): the checkout is the next person's.
+        const checkoutIsTheirs = order.guestAccessRevokedAt === null;
+        if (checkoutIsTheirs) {
+          await tx.deliveryQuote.updateMany({ where: { checkoutId: checkout.id, state: "VALID" }, data: { state: "SUPERSEDED" } });
+        }
+        const current = checkoutIsTheirs && checkout.currentQuoteId
           ? await tx.deliveryQuote.findUnique({ where: { id: checkout.currentQuoteId } })
           : null;
         let replacementQuoteId: string | null = null;

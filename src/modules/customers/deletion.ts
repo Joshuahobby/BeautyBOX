@@ -80,8 +80,8 @@ export async function deleteAccount(
     await lockPersonaGrants(tx);
     // No code can be made for this account from here on, so the ones deleted below are all of them.
     await lockCustomerCodes(tx, customerId);
-    // Orders come before every row below. Undone with the rest when the deletion is refused or fails.
-    await endSavedOrderAccess(tx, customerId, browser, { unpaidToo: true });
+    // Checkouts and orders come before every row below. Undone with the rest when the deletion is refused or fails.
+    await endSavedOrderAccess(tx, customerId, browser);
     if ((await consumeCode(tx, proof)).customerId !== customerId) throw proofRejected();
     // Lock order: customer_codes, then customer_profile.
     await tx.customerCode.deleteMany({ where: { OR: [{ customerId }, { email: customer.email, customerId: null }] } });

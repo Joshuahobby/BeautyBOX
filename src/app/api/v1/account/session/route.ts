@@ -67,9 +67,9 @@ function wantsEverywhere(request: NextRequest): boolean {
 }
 
 // Signs out of this browser, or with ?everywhere=true of every browser. This browser then no longer opens
-// the orders in the account either. The cart is a guest session of its own and stays, with an unpaid
-// checkout. Repeating it changes nothing, but ?everywhere=true needs a live session: without one it could
-// end nothing, so it answers 401 (and still clears the cookies) instead of claiming that it did.
+// the orders in the account either, and its checkout loses the personal details. The cart is a guest session
+// of its own and stays. Repeating it changes nothing, but ?everywhere=true needs a live session: without one
+// it could end nothing, so it answers 401 (and still clears the cookies) instead of claiming that it did.
 export const DELETE = withApi(async (request: NextRequest, _params, ctx) => {
   await assertShopperAccountsOn();
   assertSameOrigin(request);
