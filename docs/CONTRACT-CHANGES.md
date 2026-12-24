@@ -490,3 +490,36 @@ Values used above:
   The request of `POST /neza/chat` is unchanged. With `nezaMarketplaceEnabled` off, a reply carries none of the new fields.
 
 **Conformance.** `tests/integration/contract.test.ts` has a CC-56 scenario ("Neza knowledge entries, their counters and the marketplace setting conform") that calls all six new operations through the real route handlers, saves settings with and without `nezaMarketplaceEnabled`, and checks every answer against the contract. `tests/integration/phase2-m3c-schema-knowledge.test.ts` covers the migration, the runtime role's privileges, the database checks, the role refusals, the lifecycle, replays, conflicts, the plain-words refusals, the audit rows and the index plan. `npm run contract:check` passes. Results and what was not run: [TEST-EVIDENCE.md](TEST-EVIDENCE.md#phase-2-milestone-3c-neza-20-mall-concierge--injection-hardening--23-december-2026).
+
+## CC-57 — Optional shopper accounts and monthly seller statements (Phase 2 Milestone 4a)
+
+Contract version 1.2.21, 24 December 2026 (DR-199 to DR-202). Strictly additive: 19 new paths with 25 operations, 22 new schemas, 1 extended schema and 1 new security scheme. The contract goes from 137 paths, 159 operations and 181 schemas to 156, 184 and 203. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. The migration behind it is `20261225000000_phase2_m4a_accounts`.
+
+**The switch.** `shopperAccountsEnabled` is off by default. While it is off, every `/account` route, `claim` and `reorder` answer 404 before anything else is read. The seller statements have no switch.
+
+**The session.** The new scheme `AccountSession` is the HttpOnly cookie `bb_account` (30 days). It never replaces the guest session, a private order link, a staff or a seller session, and no guest route needs it.
+
+Rules for the account routes:
+
+- **Never cached:** every answer is `private, no-store`.
+- **Writes** come from this site only (403 otherwise) with an `Idempotency-Key`. The routes that send or check a code do not replay: a used code is 401.
+- **Codes** are 6 digits, work once, for 10 minutes, only in the browser that asked. The answer to asking for one is the same 202 whether or not an e-mail was sent. A wrong, used or expired code is 401 with the reason `PROOF_REJECTED`, always in the same words. Without a live session the answer is 401 with the reason `SESSION_ENDED`.
+
+**New paths (19 paths, 25 operations).**
+
+| Paths | Operations |
+| --- | --- |
+| `/account/codes`, `/account/session`, `/account/google/intent` | Ask for a code; read who is signed in; sign in; sign out here or, with `everywhere=true`, on every device; start Google (404 while `SHOPPER_GOOGLE_SIGN_IN` is off) |
+| `/account/orders` | Orders saved to the account, 20 a page, and the unsaved ones this browser can open. A summary never says who receives the order or where |
+| `/account/claim-codes`, `/account/claim-codes/{codeId}/verify`, `/orders/{orderId}/claim` | Save an order to the account, with a code sent to the order's own address or with live access in this browser (DR-200) |
+| `/orders/{orderId}/reorder` | Put an earlier paid order in the cart at today's prices; the answer names what was added, changed and left out |
+| `/account/profile`, `/account/addresses`, `/account/addresses/{addressId}`, `/account/favorites`, `/account/favorites/{productId}` | Name, up to 5 saved addresses, up to 200 favourites |
+| `/account/deletion-code`, `/account/deletion` | Delete the account with a fresh code and the word `DELETE` (DR-201) |
+| `/vendor/statements`, `/vendor/statements/{month}`, `/vendor/statements/{month}/csv` | A shop's own monthly statement, as data and as a CSV file (DR-202) |
+| `/staff/vendors/{sellerId}/statements/{month}/csv` | The same file for Finance and administrators |
+
+**Extended schema (1).** `Settings` adds the optional `shopperAccountsEnabled`; left out of an update, the current value is kept, and a hosted shop refuses to switch it on without customer e-mail and Cloudflare Turnstile. The description of `Error` now names the two reasons above for shoppers too; its values are unchanged.
+
+**Signing out** closes the account's saved orders in this browser, paid or not, and takes the recipient, destination and quote out of its open checkout. The cart stays. The same happens when another customer signs in here and when the account is deleted.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.
