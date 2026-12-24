@@ -5,6 +5,7 @@ import { LIMITS } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
 import { now } from "@/modules/shared/clock";
 import { LAUNCH_RETENTION_DAYS, purgeLaunchList } from "@/modules/launch/launch-list";
+import { runIdentityDeletions } from "@/modules/customers/deletion";
 import { purgeSignInRecords } from "@/modules/customers/identity";
 import { clearSpentStagingUploads } from "@/modules/media/staging-cleanup";
 import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
@@ -75,6 +76,19 @@ export async function runHousekeepingSafely(): Promise<void> {
     if (kycRetired > 0) logEvent("info", "kyc_abandoned_retired", { count: kycRetired });
   } catch (error) {
     logEvent("warn", "kyc_abandoned_retire_failed", { error: error instanceof Error ? error.name : "unknown" });
+  }
+}
+
+/**
+ * The sign-in identity behind a deleted shopper account (Phase 2 M4a, DR-201): at most one a run, with five
+ * seconds for the provider. The job runner calls it after the jobs, so it never delays payment work.
+ */
+export async function runIdentityDeletionsSafely(): Promise<void> {
+  try {
+    const result = await runIdentityDeletions();
+    if (result.done > 0 || result.kept > 0) logEvent("info", "identity_deletions_done", result);
+  } catch (error) {
+    logEvent("warn", "identity_deletions_failed", { error: error instanceof Error ? error.name : "unknown" });
   }
 }
 

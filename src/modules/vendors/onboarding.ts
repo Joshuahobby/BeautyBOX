@@ -11,6 +11,7 @@ import { lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, type FieldError } from "@/modules/shared/errors";
+import { sameEmail } from "@/modules/shared/personas";
 import { maskPhone } from "@/modules/shared/phone";
 import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Db } from "@/server/db";
@@ -58,9 +59,8 @@ export async function registerVendorAccount(
   if (!human) throw new DomainError("FORBIDDEN", "We could not verify that you are not a robot. Please try again.");
 
   // Cheap refusal before a provider account exists. The authoritative check runs in the transaction.
-  const sameEmail = { email: { equals: input.email, mode: "insensitive" as const } };
-  if ((await db().staffMember.findFirst({ where: sameEmail, select: { id: true } })) ||
-      (await db().sellerMembership.findFirst({ where: sameEmail, select: { id: true } }))) {
+  const taken = { where: { email: sameEmail(input.email) }, select: { id: true } };
+  if ((await db().staffMember.findFirst(taken)) || (await db().sellerMembership.findFirst(taken))) {
     throw new DomainError("ACTION_NOT_ALLOWED", CANNOT_REGISTER);
   }
 
@@ -102,11 +102,11 @@ export async function registerVendorAccount(
  * overlap check. `signupMethod` records how the owner signs in from now on (DR-162: never linked).
  */
 async function createDraftShop(
-  owner: { authUserId: string; email: string; displayName: string; signupMethod: "PASSWORD" | "GOOGLE" },
+  owner: { authUserId: string; email: string; displayName: string; signupMethod: "PASSWORD" | "GOOGLE"; provenAt?: Date },
   meta: { requestId: string | null },
 ): Promise<string> {
   return transaction(async (tx) => {
-    await assertVendorIdentityAvailable(tx, { authUserId: owner.authUserId, email: owner.email });
+    await assertVendorIdentityAvailable(tx, { authUserId: owner.authUserId, email: owner.email, provenAt: owner.provenAt });
     const seller = await tx.seller.create({
       data: {
         name: owner.displayName, type: "THIRD_PARTY", status: "DRAFT", isActive: true, contactEmail: owner.email,
@@ -135,15 +135,16 @@ async function createDraftShop(
  * its Google e-mail is verified. Same rules as registerVendorAccount: applications must be open (checked
  * again here, as they may have closed since the intent), no staff member or seller may hold the account
  * or the e-mail, and the shop starts as a DRAFT. The security check ran when the intent was issued.
- * Returns null when applications are closed. Never moves or reuses an existing membership.
+ * `provenAt` is when Google said who this is: a sign-in from before that identity was deleted with a shopper
+ * account is refused. Returns null when applications are closed. Never moves or reuses an existing membership.
  */
 export async function registerGoogleVendorAccount(
-  owner: { authUserId: string; email: string; displayName: string },
+  { provenAt = now(), ...owner }: { authUserId: string; email: string; displayName: string; provenAt?: Date },
   meta: { requestId: string | null },
 ): Promise<{ sellerId: string } | null> {
   if (!(await currentSettings()).vendorSignupEnabled) return null;
   await rateLimit("vendorSignup", "email:" + owner.email.toLowerCase());
-  const sellerId = await createDraftShop({ ...owner, signupMethod: "GOOGLE" }, meta);
+  const sellerId = await createDraftShop({ ...owner, provenAt, signupMethod: "GOOGLE" }, meta);
   return { sellerId };
 }
 

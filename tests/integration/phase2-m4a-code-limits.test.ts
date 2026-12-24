@@ -113,10 +113,37 @@ describe("a stranger cannot lock a shopper out", () => {
 
     startFreshRateLimitWindow(3600);
     await exhaust(email);
-    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE);
+    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
     const back = await signIn(email, browser);
     expect(back.done.status).toBe(200);
-    expect(browser.cookies.get(KNOWN_BROWSER_COOKIE)).toBe(known);
+    // Renewed for another 180 days, with the same nonce: signing in again never buys a fresh allowance.
+    const renewed = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
+    expect(renewed).not.toBe(known);
+    expect(renewed.split(".")[0]).toBe(known.split(".")[0]);
+    expect(back.done.setCookies.find((line) => line.startsWith(`${KNOWN_BROWSER_COOKIE}=`))).toContain(`Max-Age=${180 * 86_400}`);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(202);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(202);
+    advanceSeconds(61);
+    expect((await askCode(browser, email)).status).toBe(429);
+  });
+
+  it("does not know a browser whose cookie is older than 180 days, whatever the browser says", async () => {
+    const email = address();
+    const { browser } = await signIn(email);
+    const known = browser.cookies.get(KNOWN_BROWSER_COOKIE)!;
+    const ask = async () => {
+      startFreshRateLimitWindow(3600);
+      await exhaust(email);
+      const holder = new TestBrowser();
+      holder.cookies.set(KNOWN_BROWSER_COOKIE, known);
+      return (await askCode(holder, email)).status;
+    };
+    advanceSeconds(179 * 86_400);
+    expect(await ask()).toBe(202);
+    advanceSeconds(2 * 86_400);
+    expect(await ask()).toBe(429);
   });
 
   it("ignores a cookie made for another address, and a changed one", async () => {
@@ -127,8 +154,11 @@ describe("a stranger cannot lock a shopper out", () => {
     await exhaust(two);
     expect((await askCode(browser, two)).status).toBe(429);
     await exhaust(one);
-    const [nonce, mac] = known.split(".");
-    for (const changed of ["", "x", nonce!, `${newOpaqueToken(16)}.${mac}`, `${nonce}.${"A".repeat(mac!.length)}`, `${known}.x`]) {
+    const [nonce, issued, mac] = known.split(".");
+    for (const changed of [
+      "", "x", nonce!, `${nonce}.${mac}`, `${newOpaqueToken(16)}.${issued}.${mac}`, `${nonce}.${issued}.${"A".repeat(mac!.length)}`,
+      `${nonce}.${Number(issued) + 1}.${mac}`, `${nonce}.0${issued}.${mac}`, `${nonce}.x.${mac}`, `${known}.x`,
+    ]) {
       const other = new TestBrowser();
       other.cookies.set(KNOWN_BROWSER_COOKIE, changed);
       expect((await askCode(other, one)).status, changed).toBe(429);

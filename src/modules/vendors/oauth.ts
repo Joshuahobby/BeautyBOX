@@ -146,7 +146,7 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
   if (purpose === "signin") return refuse(OAUTH_REDIRECTS.noAccount);
   try {
     const created = await registerGoogleVendorAccount(
-      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email) }, meta,
+      { authUserId: claims.authUserId, email: google.email, displayName: shopName(google.name, google.email), provenAt: claims.oauthVerifiedAt ?? new Date(0) }, meta,
     );
     // Applications closed since the intent: /sell says so.
     return created ? { redirectTo: OAUTH_REDIRECTS.apply, keepSession: true } : refuse(OAUTH_REDIRECTS.apply);

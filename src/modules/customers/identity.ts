@@ -65,6 +65,15 @@ export async function lockCustomer(tx: Tx, customerId: string): Promise<{ id: st
   return row ?? null;
 }
 
+export const sessionEnded = () => new DomainError("UNAUTHORIZED", "Sign in to continue.", { reason: "SESSION_ENDED" });
+
+/** lockCustomer for a signed-in request: an account deleted meanwhile answers like an ended session. */
+export async function lockActiveCustomer(tx: Tx, customerId: string): Promise<{ id: string; email: string }> {
+  const customer = await lockCustomer(tx, customerId);
+  if (!customer) throw sessionEnded();
+  return customer;
+}
+
 /** A staff member (active or not) never holds a shopper account. Call after lockPersonaGrants. */
 export async function isStaffIdentity(tx: Tx, identity: { email: string; authUserId?: string }): Promise<boolean> {
   const staff = await tx.staffMember.findFirst({
@@ -142,6 +151,36 @@ export async function signOut(customer: CustomerContext, requestId: string | nul
       action: "CUSTOMER_SIGNED_OUT", requestId,
     });
   });
+}
+
+export type Profile = { email: string; displayName: string | null; googleConnected: boolean };
+
+/** GET /account/profile. */
+export async function readProfile(customer: CustomerContext): Promise<Profile> {
+  const row = await db().customerProfile.findFirst({
+    where: { id: customer.customerId, deletedAt: null }, select: { email: true, displayName: true, googleSubject: true },
+  });
+  if (!row?.email) throw sessionEnded();
+  return { email: row.email, displayName: row.displayName, googleConnected: row.googleSubject !== null };
+}
+
+/** PATCH /account/profile: the name only, blank to clear it. The address is the account and never changes here. */
+export async function saveDisplayName(customer: CustomerContext, name: string | null, requestId: string | null): Promise<Profile> {
+  const displayName = name?.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim() || null;
+  if (displayName && displayName.length > 80) {
+    throw new DomainError("VALIDATION_ERROR", "Check the highlighted details.", {
+      fieldErrors: [{ field: "displayName", message: "Use 80 characters or fewer." }],
+    });
+  }
+  const { customerId } = customer;
+  await transaction(async (tx) => {
+    await lockActiveCustomer(tx, customerId);
+    await tx.customerProfile.update({ where: { id: customerId }, data: { displayName, updatedAt: now(), version: { increment: 1 } } });
+    await audit(tx, {
+      actor: { type: "CUSTOMER", id: customerId }, entityType: "customer_profile", entityId: customerId, action: "CUSTOMER_PROFILE_SAVED", requestId,
+    });
+  });
+  return readProfile(customer);
 }
 
 const DAY_SECONDS = 86_400;

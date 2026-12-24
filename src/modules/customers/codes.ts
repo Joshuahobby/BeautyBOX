@@ -117,6 +117,14 @@ async function afterResponseOrNow(task: () => Promise<unknown>): Promise<void> {
   }
 }
 
+/**
+ * Held while a code is made for an account, and by the account's deletion before it deletes codes. A new
+ * row cannot be locked, so without this a code made at the same moment would keep the address behind.
+ */
+export async function lockCustomerCodes(tx: Tx, customerId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-codes-of:" + customerId}))`;
+}
+
 async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode> {
   const { purpose, customerId, orderId } = input;
   const email = input.email.trim().toLowerCase();
@@ -138,6 +146,12 @@ async function issue(input: IssueCodeInput, wanted: boolean): Promise<IssuedCode
       // One browser asks for one code at a time.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"beautybox:customer-code:" + browser}))`;
       await assertWaited(tx, purpose, email, browser);
+      if (customerId) {
+        await lockCustomerCodes(tx, customerId);
+        if (!(await tx.customerProfile.findFirst({ where: { id: customerId, deletedAt: null }, select: { id: true } }))) {
+          throw new DomainError("UNAUTHORIZED", "Sign in to continue.", { reason: "SESSION_ENDED" });
+        }
+      }
       const at = now();
       // Only this browser's earlier codes: asking elsewhere cannot cancel someone else's sign-in.
       await tx.customerCode.updateMany({ where: { browserHash: browser, purpose, consumedAt: null, expiresAt: { gt: at } }, data: { expiresAt: at } });

@@ -287,6 +287,11 @@ export async function isPublicProductSlug(slug: string): Promise<boolean> {
   return (await visibleProductId(slug, await stockScope())) !== null;
 }
 
+/** The products among `ids` that the shop shows now, in the same order. For saved lists such as favourites. */
+export async function publicProductsByIds(ids: string[]): Promise<PublicProduct[]> {
+  return ids.length === 0 ? [] : loadProducts(ids, await stockScope());
+}
+
 async function availabilityByVariant(
   variantIds: string[],
   scope: CatalogScope,

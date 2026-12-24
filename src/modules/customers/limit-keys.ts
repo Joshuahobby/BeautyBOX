@@ -1,4 +1,5 @@
 import "server-only";
+import { now } from "@/modules/shared/clock";
 import { constantTimeEqual, hashToken, newOpaqueToken } from "@/server/crypto";
 
 // Whom a limit on shopper codes counts against (Phase 2 M4a, DR-199). Used only in rate-limit keys: an
@@ -13,19 +14,21 @@ export function limitAddress(email: string): string {
   return local ? `${local}@${domain}` : email;
 }
 
-// The bb_known cookie: a random nonce and a keyed hash over the address and the nonce, set after a
-// sign-in. It gives this browser limits of its own for that one address, so a stranger who uses up the
-// address's codes or guesses does not lock the shopper out.
-const knownMac = (email: string, nonce: string) => hashToken(`bb-known-browser|v1|${email}|${nonce}`);
+// The bb_known cookie: a random nonce, the time it was made and a keyed hash over the address and both,
+// set after a sign-in. It gives this browser limits of its own for that one address, so a stranger who
+// uses up the address's codes or guesses does not lock the shopper out.
+export const KNOWN_BROWSER_SECONDS = 180 * 86_400;
+const knownMac = (email: string, nonce: string, issued: string) => hashToken(`bb-known-browser|v2|${email}|${nonce}|${issued}`);
 
-export function newKnownBrowser(email: string): string {
-  const nonce = newOpaqueToken(16);
-  return `${nonce}.${knownMac(email, nonce)}`;
+/** A cookie made now. `nonce` renews an earlier one: the limits count by nonce, so it brings no fresh allowance. */
+export function newKnownBrowser(email: string, nonce: string = newOpaqueToken(16)): string {
+  const issued = String(Math.floor(now().getTime() / 1000));
+  return `${nonce}.${issued}.${knownMac(email, nonce, issued)}`;
 }
 
-/** The nonce when the cookie was made for exactly this address, else null. */
+/** The nonce when the cookie was made for exactly this address in the last 180 days, else null. */
 export function knownBrowserNonce(cookie: string | undefined, email: string): string | null {
-  const [nonce, mac, ...rest] = cookie?.split(".") ?? [];
-  if (!nonce || !mac || rest.length > 0 || !constantTimeEqual(mac, knownMac(email, nonce))) return null;
-  return nonce;
+  const [nonce, issued, mac, ...rest] = cookie?.split(".") ?? [];
+  if (!nonce || !issued || !mac || rest.length > 0 || !constantTimeEqual(mac, knownMac(email, nonce, issued))) return null;
+  return now().getTime() / 1000 - Number(issued) < KNOWN_BROWSER_SECONDS ? nonce : null;
 }

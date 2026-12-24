@@ -63,6 +63,14 @@ export const recipientSchema = z.strictObject({
   instructions: z.string().max(500).optional(),
 });
 
+/** A saved delivery address (Phase 2 M4a, DR-201): the checkout's own shape, without the e-mail address. */
+export const customerAddressInput = z.strictObject({
+  label: z.string().min(1).max(200),
+  recipient: recipientSchema.omit({ email: true }),
+  destination: pointSchema,
+  isDefault: z.boolean().optional(),
+});
+
 export const checkoutPatchInput = z.strictObject({
   expectedRevision: safeInt(1),
   recipient: recipientSchema,
