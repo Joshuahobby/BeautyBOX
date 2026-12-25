@@ -67,6 +67,7 @@ import {
   type StepKey,
 } from "./parts";
 import { DeliveryZonePicker } from "./LocationControls";
+import { isSavedRecipient } from "./recipient";
 import { useAccount } from "@/components/account/AccountProvider";
 import {
   BAG_PAYING,
@@ -764,11 +765,7 @@ export function CheckoutFlow({
     const unchanged =
       activeQuoteValid &&
       samePoint(destination, checkout.destination) &&
-      checkout.recipient?.name === name.trim().replace(/\s+/g, " ") &&
-      checkout.recipient?.phone === canonical &&
-      (checkout.recipient?.email ?? "") === email.trim().toLowerCase() &&
-      (checkout.recipient?.landmark ?? "") === landmark.trim() &&
-      (checkout.recipient?.instructions ?? "") === instructions.trim();
+      isSavedRecipient(checkout.recipient, { name, phone: canonical, email, landmark, instructions });
 
     if (unchanged) {
       goTo("payment");
