@@ -18,7 +18,7 @@ import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { deleteAccount } from "@/modules/customers/deletion";
 import { issueCode } from "@/modules/customers/codes";
 import type { CustomerContext } from "@/modules/customers/identity";
-import { heldForReturnRequests } from "@/modules/returns/holds";
+import { heldEarnings, heldForReturnRequests, type PayoutRecord } from "@/modules/returns/holds";
 import { getOrderReturns } from "@/modules/returns/read";
 import {
   cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, listReturnRequests, type ReturnRequestView,
@@ -34,6 +34,7 @@ import { createPrismaClient, db, isCommandTimeout, setDbForTests, transaction } 
 import { account, openLink } from "./account-order-helpers";
 import { setShopperAccountsForTests, shopperCode, TestBrowser } from "./customer-helpers";
 import { advanceSeconds, drainJobs, key, ownerQuery, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
+import { MoneyLeft, randomOf } from "../support/money-left";
 import { call, captureSql, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
 
 // Phase 2 M4b Task 6 (DR-203): a shopper asks for a return from the order page. A request moves no money: it
@@ -329,8 +330,26 @@ describe("asking for a return", () => {
       const body = asking([{ id: of.line.id }]);
       expect((await browser.call(requestsRoute.POST, "POST", "/orders/x/return-requests", { params: paramsOf(of), body })).status).toBe(404);
     }
-    // Strangers learn nothing from it.
-    expect((await new TestBrowser().call(requestsRoute.GET, "GET", "/orders/x/return-requests", { params: paramsOf(order) })).status).toBe(404);
+    // A stranger who knows the order's id learns nothing: every answer is the one for an order without a request, whatever
+    // the call lacks and however often it is made. The shopper's own calls are checked as always.
+    const stranger = new TestBrowser();
+    const cancelling = (who: TestBrowser, of: Delivered, over: Record<string, unknown>) =>
+      who.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...paramsOf(of), requestId: first.id }, ...over });
+    const buckets = await db().rateLimitBucket.findMany({ orderBy: [{ key: "asc" }] });
+    const answers = async (of: Delivered) => {
+      const all = [
+        await stranger.call(requestsRoute.GET, "GET", "/orders/x/return-requests", { params: paramsOf(of) }),
+        await cancelling(stranger, of, {}),
+        await cancelling(stranger, of, { key: null }),
+        await cancelling(stranger, of, { origin: "https://evil.example" }),
+      ];
+      return all.map(({ status, body }) => ({ status, error: { ...body.error, requestId: null } }));
+    };
+    const about = await answers(order);
+    expect(about.map((answer) => answer.status)).toEqual([404, 404, 404, 404]);
+    expect(about).toEqual(await answers(quiet));
+    expect(await db().rateLimitBucket.findMany({ orderBy: [{ key: "asc" }] })).toEqual(buckets);
+    expect([(await cancelling(browser, order, { key: null })).status, (await cancelling(browser, order, { origin: "https://evil.example" })).status]).toEqual([400, 403]);
 
     expect((await list()).body.items.map((item: { id: string }) => item.id)).toEqual([first.id, other.id]);
     expect(await decision(first, { decision: "APPROVE", expectedVersion: 1 })).toMatchObject({ status: 200, body: { state: "APPROVED" } });
@@ -654,14 +673,14 @@ describe("the shop's earnings while a request is open", () => {
     expect(await held(sellerId)).toBe(2_000n);
   });
 
-  /** One shop whose earnings can be paid out at once and whole: no hold, no commission. */
-  const shopOf = async (...prices: bigint[]) => {
-    await setShopperAccountsForTests(true, true, { return_requests_enabled: true, min_payout_rwf: 1_000, trusted_payout_hold_hours: 0 });
+  /** One shop whose earnings can be paid out whole, without commission, and at once unless its earnings have a hold. */
+  const shopOf = async (prices: bigint[], holdHours = 0) => {
+    await setShopperAccountsForTests(true, true, { return_requests_enabled: true, min_payout_rwf: 1_000, trusted_payout_hold_hours: holdHours });
     const free = { commissionBpsOverride: 0, fastPayoutEnabled: true };
     const orders = [await delivered([single(prices[0]!, free)])];
     const sellerId = orders[0]!.sellerIds[0]!;
     await giveDestination(sellerId);
-    const earn = async (price: bigint) => delivered([single(price, { ...free, sellerId })]);
+    const earn = async (price: bigint, faster = true) => delivered([single(price, { ...free, sellerId, fastPayoutEnabled: faster })]);
     for (const price of prices.slice(1)) orders.push(await earn(price));
     return { sellerId, orders, earn };
   };
@@ -671,7 +690,7 @@ describe("the shop's earnings while a request is open", () => {
   };
 
   it("keeps money held when a second request opens after partial payouts", async () => {
-    const { sellerId, orders: [x, b], earn } = await shopOf(10_000n, 10_000n);
+    const { sellerId, orders: [x, b], earn } = await shopOf([10_000n, 10_000n]);
     await finish(await reserve(sellerId, 10_000), "PAID");
     await ask(x!);
     expect(await held(sellerId)).toBe(10_000n);
@@ -684,8 +703,29 @@ describe("the shop's earnings while a request is open", () => {
     expect(await refused(reserve(sellerId))).toMatchObject({ payoutCode: "PAYOUT_BELOW_MINIMUM" });
   });
 
+  it.each([48, 168])("keeps the money that a return took before its own earning matured, with a hold of %i hours", async (hours) => {
+    const { sellerId, orders: [x], earn } = await shopOf([20_000n], 48);
+    advanceSeconds(49 * 3_600);
+    // Another order goes back before its earning matured. Its charge counts at once, so for now it comes out of the first order's money.
+    const w = await earn(10_000n, hours === 48);
+    await record(w.orderId, [{ id: w.line.id }], { reason: "CHANGE_OF_MIND", sealed: true });
+    expect(await matured(sellerId)).toBe(10_000n);
+    await finish(await reserve(sellerId), "PAID");
+    // The first order's 7 days end before 168 hours do, so then the shopper asks while nothing is on the balance.
+    if (hours === 48) advanceSeconds(49 * 3_600);
+    await ask(x!);
+    if (hours === 168) {
+      expect(await matured(sellerId)).toBe(0n);
+      advanceSeconds(169 * 3_600);
+    }
+    // The other earning has matured and gave the 10,000 back. All of it is the first order's.
+    expect([await matured(sellerId), await held(sellerId)]).toEqual([10_000n, 10_000n]);
+    expect(await getVendorMoney({ sellerId })).toMatchObject({ balances: { maturedRwf: 10_000 }, heldForReturnsRwf: 10_000 });
+    expect(await refused(reserve(sellerId))).toMatchObject({ payoutCode: "PAYOUT_BELOW_MINIMUM" });
+  });
+
   it("holds too much rather than too little after a payout of the build before M4b", async () => {
-    const { sellerId, orders: [x, b], earn } = await shopOf(10_000n, 10_000n);
+    const { sellerId, orders: [x, b], earn } = await shopOf([10_000n, 10_000n]);
     const paid = await reserve(sellerId, 15_000);
     await finish(paid, "PAID");
     // What that build leaves out.
@@ -701,7 +741,7 @@ describe("the shop's earnings while a request is open", () => {
   });
 
   it("frees a shop's earnings once its own items are recorded, while BeautyBOX's are still awaited", async () => {
-    await shopOf(1_000n);
+    await shopOf([1_000n]);
     const order = await delivered([single(15_000n, { firstParty: true }), { subtotalRwf: 20_000n, lines: [{ quantity: 2, unitPriceRwf: 10_000n }], commissionBpsOverride: 0, fastPayoutEnabled: true }]);
     const [own, shops] = order.lines;
     const sellerId = order.sellerIds[1]!;
@@ -728,41 +768,87 @@ describe("the shop's earnings while a request is open", () => {
     expect(await queries()).toBe(none + 2);
   });
 
-  // Seed 40 found the fault that this replaced: a second request that let go of held money.
-  it.each([1, 2, 3, 40])("never frees or pays held money over a random history (seed %i)", async (seed) => {
-    let state = seed * 2_654_435_761;
-    const next = () => {
-      state = (state + 0x6d2b79f5) | 0;
-      let t = Math.imul(state ^ (state >>> 15), 1 | state);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-    };
+  // Without a hold, where seed 40 once found a second request that let go of held money. And with holds of 48 and 168
+  // hours, where returns come before and after the earning matures: 9, 11, 13, 15 and 18 once found too little held.
+  it.each([
+    [1, "no"], [2, "no"], [3, "no"], [40, "no"], ...[1, 9, 11, 13, 15, 18].map((seed) => [seed, "48 and 168 hour"] as const),
+  ] as const)("never frees or pays held money over a random history (seed %i, %s holds)", async (seed, holds) => {
+    const next = randomOf(seed * 2_654_435_761);
+    const timed = holds !== "no";
     const pick = <T>(list: T[]): T | undefined => list[Math.floor(next() * list.length)];
-    const { sellerId, orders, earn } = await shopOf(10_000n, 7_000n);
+    const { sellerId, orders, earn } = await shopOf([10_000n, 7_000n], timed ? 48 : 0);
+    const deliveredAt = new Map(orders.map((order) => [order.orderId, now()]));
     const open = new Map<string, ReturnRequestView>();
     const returned = new Set<string>();
     let outstanding: Awaited<ReturnType<typeof reserve>> | null = null;
     const log: string[] = [];
+    // What is really left of each order, if the payouts took their money from orders at random. It follows the ledger.
+    const really = new MoneyLeft(randomOf(seed));
+    const followed = new Set<string>();
+    let known = true;
     /** What finance sees, checked against the ledger itself each time. */
     const look = async () => {
       const { balances, heldForReturnsRwf } = await getVendorMoney({ sellerId });
+      const at = now();
       const slices = orders.filter((order) => open.has(order.orderId)).map((order) => order.vendorOrderIds[0]!);
-      const { rows } = await ownerQuery(
-        `SELECT COALESCE(SUM(GREATEST(net, 0)), 0)::int AS earned FROM (SELECT SUM(amount_rwf) AS net FROM commerce.vendor_ledger_entries WHERE vendor_order_id = ANY($1::uuid[]) GROUP BY vendor_order_id) x`,
-        [slices],
-      );
-      expect(heldForReturnsRwf, log.join(", ")).toBeLessThanOrEqual(rows[0].earned as number);
-      expect(heldForReturnsRwf, log.join(", ")).toBeLessThanOrEqual(Math.max(0, balances.maturedRwf));
+      const ledger = await db().vendorLedgerEntry.findMany({ where: { sellerId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+      const matures = () => ledger.filter((e) => e.type === "EARNING" && e.availableAt <= at && really.pending.has(e.vendorOrderId!))
+        .forEach((e) => really.matures(e.vendorOrderId!));
+      const why = log.join(", ");
+      matures();
+      for (const entry of ledger.filter((e) => !followed.has(e.id))) {
+        followed.add(entry.id);
+        const amount = Math.abs(Number(entry.amountRwf));
+        if (entry.type === "EARNING") really.earns(entry.vendorOrderId!, amount);
+        else if (entry.type === "PAYOUT_DEBIT") {
+          const short = really.pays(amount, slices);
+          if (known) expect(short, `${why}, which needs held money`).toBe(0);
+        }
+        else if (entry.type === "PAYOUT_REVERSAL") known = really.fails() && known;
+        else really.charges(entry.vendorOrderId!, amount);
+      }
+      matures();
+      const earned: Record<string, number> = {};
+      for (const e of ledger) if (e.vendorOrderId && (e.amountRwf < 0n || e.availableAt <= at)) earned[e.vendorOrderId] = (earned[e.vendorOrderId] ?? 0) + Number(e.amountRwf);
+      expect(heldForReturnsRwf, why).toBeLessThanOrEqual(slices.reduce((sum, id) => sum + Math.max(0, earned[id] ?? 0), 0));
+      expect(heldForReturnsRwf, why).toBeLessThanOrEqual(Math.max(0, balances.maturedRwf));
+      // The whole record of every payout says the same as the part that is read.
+      const all = await db().vendorPayout.findMany({ where: { sellerId, state: { notIn: ["FAILED", "CANCELLED"] } }, orderBy: { payoutNumber: "asc" } });
+      const records = all.map((p): PayoutRecord => ({ balanceLeft: Number(p.balanceLeftRwf), earnings: p.earningsCounted as Record<string, number> }));
+      const inAll = Number(await held(sellerId));
+      expect(inAll, why).toBe(heldEarnings(records, earned, slices));
+      if (known) expect(inAll, why).toBeGreaterThanOrEqual(really.left(slices));
       return { matured: balances.maturedRwf, held: heldForReturnsRwf };
     };
+    const earnsNext = async () => {
+      const price = 1_000 * (1 + Math.floor(next() * 12));
+      const faster = !timed || next() < 0.5;
+      const order = await earn(BigInt(price), faster);
+      orders.push(order);
+      deliveredAt.set(order.orderId, now());
+      log.push(`${orders.length - 1} earns ${price}${faster ? "" : " on the long hold"}`);
+      return order;
+    };
+    if (timed) {
+      // The first two have matured when another one goes back before its own earning does. The rest is random.
+      advanceSeconds(49 * 3_600);
+      const early = await earnsNext();
+      await record(early.orderId, [{ id: early.line.id }], { reason: "CHANGE_OF_MIND", sealed: true });
+      returned.add(early.orderId);
+      log.push("which is returned");
+    }
     for (let step = 0; step < 22; step += 1) {
+      if (timed && next() < 0.2) {
+        const hours = 12 + Math.floor(next() * 60);
+        advanceSeconds(hours * 3_600);
+        log.push(`${hours} hours pass`);
+      }
       const before = await look();
       const action = next();
-      const quiet = orders.filter((order) => !open.has(order.orderId) && !returned.has(order.orderId));
+      const quiet = orders.filter((order) => !open.has(order.orderId) && !returned.has(order.orderId)
+        && now().getTime() - deliveredAt.get(order.orderId)!.getTime() < 167 * HOUR);
       if (action < 0.2) {
-        const price = 1_000 * (1 + Math.floor(next() * 12));
-        orders.push(await earn(BigInt(price)));
-        log.push(`earns ${price}`);
+        await earnsNext();
       } else if (action < 0.45) {
         const order = pick(quiet);
         if (!order) continue;

@@ -1828,7 +1828,8 @@ model VendorPayout {
   failureNote                  String?       @map("failure_note")
   resolvedAt                   DateTime?     @map("resolved_at") @db.Timestamptz(3)
   /// M4b, for the earnings that return requests hold back (returns/holds.ts): which payout of the shop this is, the
-  /// matured balance it left, and what each order had earned by then. All null on a payout of an earlier build.
+  /// most it can have left of the earnings it counted (the matured balance, plus what orders returned before their
+  /// earning matured will give back to it), and what each order had earned by then. All null on a payout of an earlier build.
   payoutNumber                 Int?          @map("payout_number")
   balanceLeftRwf               BigInt?       @map("balance_left_rwf")
   earningsCounted              Json?         @map("earnings_counted")

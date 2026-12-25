@@ -45,11 +45,17 @@ export const MAX_REQUESTS = 5;
 
 /**
  * While the switch is off nobody can ask, and each route answers 404 before it reads anything else. But whoever has
- * asked already is not left stranded: a route that `openOne` is given to goes on while such an open request exists.
+ * asked already is not left stranded: a route that says what it is for goes on while such a request is open. On one
+ * order, only for somebody who may see that order: to anyone else every answer is the same 404, so that nobody learns
+ * from another answer that there is a request.
  */
-export async function assertReturnRequestsOn(openOne?: { orderId?: string }): Promise<void> {
+export async function assertReturnRequestsOn(openOne?: "ANY" | { orderId: string; viewer: () => Promise<OrderViewer> }): Promise<void> {
   if ((await currentSettings()).returnRequestsEnabled) return;
-  const open = openOne && await db().returnRequest.findFirst({ where: { ...openOne, state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true } });
+  if (!openOne) throw notFound();
+  if (openOne !== "ANY" && !(await canViewOrder(openOne.orderId, await openOne.viewer()))) throw notFound();
+  const open = await db().returnRequest.findFirst({
+    where: { ...(openOne === "ANY" ? {} : { orderId: openOne.orderId }), state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true },
+  });
   if (!open) throw notFound();
 }
 
