@@ -9,11 +9,12 @@ import { notFound } from "@/modules/shared/errors";
 
 export const dynamic = "force-dynamic";
 
-// The shopper takes the request back, until a part of it has been recorded (Phase 2 M4b, DR-203).
+// The shopper takes the request back, until a part of it has been recorded (Phase 2 M4b, DR-203). Also while the switch is
+// off, if a request is open on this order.
 export const POST = withApi<{ orderId: string; requestId: string }>(async (request: NextRequest, { orderId, requestId }, ctx) => {
-  await assertReturnRequestsOn();
-  assertSameOrigin(request);
   if (!z.uuid().safeParse(orderId).success || !z.uuid().safeParse(requestId).success) throw notFound();
+  await assertReturnRequestsOn({ orderId });
+  assertSameOrigin(request);
   await rateLimit("orderAction", clientAddress(request));
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
   return jsonResponse(await cancelReturnRequest(await viewerFrom(request), orderId, requestId, key, ctx.requestId), { requestId: ctx.requestId });

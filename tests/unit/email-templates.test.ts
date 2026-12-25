@@ -25,6 +25,7 @@ describe("order e-mail wording (DR-059)", () => {
         "ORDER_ON_HOLD",
         "REFUND_CONFIRMED",
         "RETURN_APPROVED",
+        "RETURN_CLOSED",
         "RETURN_DECLINED",
         "RETURN_REQUESTED",
       ].sort(),
@@ -110,12 +111,14 @@ describe("order e-mail wording (DR-059)", () => {
     const received = renderEmail("RETURN_REQUESTED", { ...base, link: null })!;
     expect(received.text).toContain("We have received your return request for order BB-TEST-0001.");
     expect(received.text).not.toContain("order-access");
-    for (const event of ["RETURN_APPROVED", "RETURN_DECLINED"]) {
+    for (const event of ["RETURN_APPROVED", "RETURN_DECLINED", "RETURN_CLOSED"]) {
       expect(renderEmail(event, { ...base, link: null })).toBeNull();
       expect(renderEmail(event, base)!.text).toContain(base.link);
     }
     expect(renderEmail("RETURN_APPROVED", base)!.text).toContain("then confirm your refund");
     expect(renderEmail("RETURN_DECLINED", base)!.text).toContain("Open your order to read why.");
+    // Its items were approved and then not accepted, or never came: it is not said that we refused it.
+    expect(renderEmail("RETURN_CLOSED", base)!.text).toContain("We have closed your return request for order BB-TEST-0001. Open your order to read why.");
   });
 
   it.each(["ORDER_ON_HOLD", "DELIVERY_PROBLEM"])("%s points to the details below only when they are shown", (event) => {

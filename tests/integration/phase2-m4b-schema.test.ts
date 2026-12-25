@@ -107,8 +107,20 @@ describe("migration 20261228000000_phase2_m4b_returns_reviews", () => {
     const payout = await insert("vendor_payouts", {
       seller_id: order.sellerIds[0], amount_rwf: 5_000, destination_version: 1, destination_masked: "masked", destination_snapshot_encrypted: "x", created_by_staff_id: staff.staffId,
     });
-    expect(await db().vendorPayout.findUniqueOrThrow({ where: { id: payout } })).toMatchObject({ freeBalanceLeftRwf: null });
-    await expect(set("vendor_payouts", payout, "free_balance_left_rwf = -1")).rejects.toMatchObject(refusedBy("vendor_payouts_free_balance_left_nonnegative"));
+    expect(await db().vendorPayout.findUniqueOrThrow({ where: { id: payout } })).toMatchObject({ payoutNumber: null, balanceLeftRwf: null, earningsCounted: null });
+  });
+
+  it("keeps what a payout left behind whole: a number of its own, a balance of 0 or more and the earnings, or none of them", async () => {
+    const staff = await staffIdentity("ADMIN");
+    const reserve = (state: string, over: Record<string, unknown>) => insert("vendor_payouts", {
+      seller_id: order.sellerIds[0], state, amount_rwf: 5_000, destination_version: 1, destination_masked: "masked", destination_snapshot_encrypted: "x", created_by_staff_id: staff.staffId, ...over,
+    });
+    const first = await reserve("FAILED", { payout_number: 1, balance_left_rwf: 0, earnings_counted: "{}" });
+    for (const part of ["payout_number = NULL", "balance_left_rwf = NULL", "earnings_counted = NULL", "balance_left_rwf = -1", "earnings_counted = '[]'", "payout_number = 0"]) {
+      await expect(set("vendor_payouts", first, part), part).rejects.toMatchObject(refusedBy("vendor_payouts_left_behind_check"));
+    }
+    await expect(reserve("PAID", { payout_number: 1, balance_left_rwf: 0, earnings_counted: "{}" })).rejects.toMatchObject(uniqueOn("vendor_payouts_seller_id_payout_number_key"));
+    await reserve("PAID", { payout_number: 2, balance_left_rwf: 0, earnings_counted: "{}" });
   });
 });
 

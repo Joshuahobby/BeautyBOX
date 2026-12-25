@@ -16,7 +16,10 @@ import type { StaffIdentity } from "@/modules/staff/identity";
 import { hashToken } from "@/server/crypto";
 import { db, type Tx } from "@/server/db";
 import { canReturn, isOpenReturnRequest, OPEN_RETURN_REQUEST_STATES, returnDeadline, type ReturnRequestState } from "./policy";
-import { checkReturnLines, deliveryRefundOf, isCancelledSlice, NOT_SEALED_MESSAGE, orderReturnWindowStart, refundOwed, returnedUnits } from "./returns";
+import {
+  checkReturnLines, collectionFeeLeft, deliveryRefundOf, isCancelledSlice, NOT_SEALED_MESSAGE, orderReturnWindowStart, refundOwed, returnedUnits, unitsBack,
+  waitingUnits,
+} from "./returns";
 
 // Return requests (Phase 2 M4b, DR-203). Whoever can open a delivered order can ask to send items back within
 // the 7 days, and Operations approves, declines or closes the request. A request moves no money: the goods are
@@ -24,7 +27,7 @@ import { checkReturnLines, deliveryRefundOf, isCancelledSlice, NOT_SEALED_MESSAG
 //
 //  - keeps its units: requests and recorded returns together never exceed what was delivered;
 //  - keeps the 7 days, which are measured when the shopper asks, not when the rider has been;
-//  - holds back the matured earnings of the shops it names, from this order only (heldForReturnRequests).
+//  - holds back the matured earnings of the shops it names, from this order only (holds.ts).
 //
 // What the shopper writes, and the message to them, may be personal: they are shown on the order and to staff
 // who may read contacts, and are never in a log, an audit record, an e-mail or an answer to a seller.
@@ -37,9 +40,17 @@ import { checkReturnLines, deliveryRefundOf, isCancelledSlice, NOT_SEALED_MESSAG
 const MAX_DETAILS = 500;
 const MAX_MESSAGE = 300;
 
-/** While the switch is off every route answers 404 before it reads anything else. */
-export async function assertReturnRequestsOn(): Promise<void> {
-  if (!(await currentSettings()).returnRequestsEnabled) throw notFound();
+/** However it ended, so that nobody can ask and cancel without end: each request writes an e-mail and locks the shops. */
+const MAX_REQUESTS = 5;
+
+/**
+ * While the switch is off nobody can ask, and each route answers 404 before it reads anything else. But whoever has
+ * asked already is not left stranded: a route that `openOne` is given to goes on while such an open request exists.
+ */
+export async function assertReturnRequestsOn(openOne?: { orderId?: string }): Promise<void> {
+  if ((await currentSettings()).returnRequestsEnabled) return;
+  const open = openOne && await db().returnRequest.findFirst({ where: { ...openOne, state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true } });
+  if (!open) throw notFound();
 }
 
 export type ReturnEstimate = {
@@ -81,6 +92,7 @@ export type ReturnOptions = {
   maxCollectionFeeRwf: number;
   lines: {
     orderLineId: string; title: string; attributes: Record<string, string>; quantity: number;
+    /** 0 for every line when nothing can be asked any more. */
     requestableQuantity: number;
     /** The value of 1, 2, ... units back, up to requestableQuantity. */
     valueRwf: number[];
@@ -105,8 +117,6 @@ type OrderWithReturns = Prisma.OrderGetPayload<{ include: typeof ORDER }>;
 const readOrder = (client: Tx | ReturnType<typeof db>, orderId: string): Promise<OrderWithReturns> =>
   client.order.findUniqueOrThrow({ where: { id: orderId }, include: ORDER });
 
-const unitsBack = (records: { lines: { orderLineId: string; quantity: number }[] }[], orderLineId: string): number =>
-  records.flatMap((record) => record.lines).filter((line) => line.orderLineId === orderLineId).reduce((n, line) => n + line.quantity, 0);
 const sum = (values: bigint[]) => values.reduce((n, value) => n + value, 0n);
 
 /**
@@ -117,23 +127,26 @@ function describe(order: OrderWithReturns) {
   const lines = order.lines.filter((line) => line.snapshotRevision === order.snapshotRevision);
   const slices = order.vendorOrders.filter((slice) => slice.snapshotRevision === order.snapshotRevision && slice.supersededAt === null);
   const taken = new Map(lines.map((line) => [line.id, unitsBack(order.returnRecords, line.id)]));
+  const waitingFor = waitingUnits(order);
   let deliveryDue = order.returnRecords.every((record) => record.reason === "CHANGE_OF_MIND");
 
   const requests = order.returnRequests.map((request): ReturnRequestView => {
     const recorded = order.returnRecords.filter((record) => record.returnRequestId === request.id);
     const own = request.lines.map((line) => ({ ...line, recordedQuantity: unitsBack(recorded, line.orderLineId), orderLine: lines.find((l) => l.id === line.orderLineId)! }));
     let estimate: ReturnEstimate | null = null;
-    if (isOpenReturnRequest(request.state)) {
-      const items = sum(own.filter((line) => line.quantity > line.recordedQuantity).map((line) => {
-        const [already, waiting] = [taken.get(line.orderLineId)!, line.quantity - line.recordedQuantity];
+    const waitsFor = waitingFor.get(request.id);
+    if (waitsFor) {
+      const items = sum(own.filter((line) => waitsFor.has(line.orderLineId)).map((line) => {
+        const [already, waiting] = [taken.get(line.orderLineId)!, waitsFor.get(line.orderLineId)!];
         taken.set(line.orderLineId, already + waiting);
         return returnedUnits(line.orderLine.lineTotalRwf, already, waiting, line.orderLine.quantity).amount;
       }));
       const changeOfMind = request.reason === "CHANGE_OF_MIND";
-      const deliveryRefund = !changeOfMind && deliveryDue ? deliveryRefundOf(order) : 0n;
-      if (!changeOfMind) deliveryDue = false;
-      const charged = sum(recorded.filter((record) => record.reason === "CHANGE_OF_MIND").map((record) => record.collectionFeeRwf));
-      const maxFee = changeOfMind ? order.deliveryRwf - charged : 0n;
+      // A request that waits for nothing any more refunds nothing.
+      const refundsDelivery = !changeOfMind && deliveryDue && waitsFor.size > 0;
+      const deliveryRefund = refundsDelivery ? deliveryRefundOf(order) : 0n;
+      if (refundsDelivery) deliveryDue = false;
+      const maxFee = changeOfMind && waitsFor.size > 0 ? collectionFeeLeft(order, request.id) : 0n;
       const refund = (fee: bigint) => toRwf(refundOwed({ changeOfMind, net: items, fee, deliveryRefund }));
       estimate = {
         itemsRwf: toRwf(items), deliveryRefundRwf: toRwf(deliveryRefund), maxCollectionFeeRwf: toRwf(maxFee), minRefundRwf: refund(maxFee), maxRefundRwf: refund(0n),
@@ -172,18 +185,21 @@ export async function getReturnOptions(viewer: OrderViewer, orderId: string): Pr
   const order = await readOrder(db(), orderId);
   const start = await orderReturnWindowStart(db(), order);
   const { items, requests, deliveryRefund } = describe(order);
-  const inTime = canReturn({ reason: "FAULTY", sealed: true, deliveredConfirmedAt: start, at: now() }).ok;
+  const canAsk = (await currentSettings()).returnRequestsEnabled && requests.length < MAX_REQUESTS
+    && canReturn({ reason: "FAULTY", sealed: true, deliveredConfirmedAt: start, at: now() }).ok;
   return {
     orderId, currency: "RWF",
-    canAsk: inTime && items.some((item) => item.requestable > 0),
+    canAsk: canAsk && items.some((item) => item.requestable > 0),
     askBy: start ? returnDeadline(start).toISOString() : null,
     deliveryRefundRwf: toRwf(deliveryRefund),
     maxCollectionFeeRwf: toRwf(order.deliveryRwf),
-    lines: items.map(({ line, already, requestable }) => ({
-      orderLineId: line.id, title: line.title, attributes: line.attributes as Record<string, string>, quantity: line.quantity,
-      requestableQuantity: requestable,
-      valueRwf: Array.from({ length: requestable }, (_, i) => toRwf(returnedUnits(line.lineTotalRwf, already, i + 1, line.quantity).amount)),
-    })),
+    lines: items.map(({ line, already, requestable }) => {
+      const requestableQuantity = canAsk ? requestable : 0;
+      return {
+        orderLineId: line.id, title: line.title, attributes: line.attributes as Record<string, string>, quantity: line.quantity, requestableQuantity,
+        valueRwf: Array.from({ length: requestableQuantity }, (_, i) => toRwf(returnedUnits(line.lineTotalRwf, already, i + 1, line.quantity).amount)),
+      };
+    }),
     requests: requests.reverse(),
   };
 }
@@ -261,6 +277,9 @@ export async function createReturnRequest(
     checkReturnLines(input.lines);
     const order = await readOrder(tx, orderId);
     if (order.state !== "DELIVERED") throw notAllowed("You can ask for a return once the order has been delivered.");
+    if (order.returnRequests.length >= MAX_REQUESTS) {
+      throw notAllowed(`You have already asked for a return ${MAX_REQUESTS} times for this order. Please contact BeautyBOX if you still want to return something.`);
+    }
     const { items } = describe(order);
     for (const [index, wanted] of input.lines.entries()) {
       const item = items.find(({ line }) => line.id === wanted.orderLineId);
@@ -321,11 +340,11 @@ export async function cancelReturnRequest(
 
 export type ReturnDecision = { decision: "APPROVE" | "DECLINE" | "CLOSE"; message: string; expectedVersion: number };
 
-/** What each decision starts from and ends in. CLOSE ends an approved request whose items were not accepted. */
+/** What each decision starts from and ends in. CLOSE ends an approved request whose items were not accepted, or never came. */
 const DECISIONS = {
   APPROVE: { from: "REQUESTED", to: "APPROVED", event: "RETURN_APPROVED", audited: "RETURN_REQUEST_APPROVED" },
   DECLINE: { from: "REQUESTED", to: "DECLINED", event: "RETURN_DECLINED", audited: "RETURN_REQUEST_DECLINED" },
-  CLOSE: { from: "APPROVED", to: "DECLINED", event: "RETURN_DECLINED", audited: "RETURN_REQUEST_CLOSED" },
+  CLOSE: { from: "APPROVED", to: "DECLINED", event: "RETURN_CLOSED", audited: "RETURN_REQUEST_CLOSED" },
 } as const;
 
 /** POST /staff/return-requests/{requestId}/decision. The message is shown to the shopper on the order. */
@@ -373,78 +392,3 @@ export async function decideReturnRequest(
   }, "This order is being updated. Please try again in a moment.");
   return readRequest(orderId, id);
 }
-
-// ---- the shops' earnings -----------------------------------------------------------------------
-
-/**
- * What a shop has earned, and could be paid out, on orders with an open return request that names its items. Only
- * those orders' earnings are held: the rest of its balance can go out as before (payouts.ts). Call it with the
- * seller locked to decide on a payout.
- *
- * Money already paid out cannot be held, and must not be held back from other orders instead. A payout is not
- * tied to orders, so each one records what it left free (vendor_payouts.free_balance_left_rwf): after it, the
- * earnings that were not held then are at most that. A payout from before M4b did not record it. Then the whole
- * earning counts as still here, which can only hold back too much, and only until the request closes.
- */
-export async function heldForReturnRequests(tx: Tx, sellerId: string, at: Date = now()): Promise<bigint> {
-  const rows = await tx.$queryRaw<{ sliceId: string; state: string; createdAt: Date; updatedAt: Date }[]>`
-    WITH named AS (
-      SELECT DISTINCT v.id AS slice_id, r.id, r.state, r.created_at, r.updated_at
-        FROM commerce.return_requests r
-        JOIN commerce.return_request_lines l ON l.request_id = r.id
-        JOIN commerce.order_lines ol ON ol.id = l.order_line_id
-        JOIN commerce.variants va ON va.id = ol.variant_id
-        JOIN commerce.products p ON p.id = va.product_id
-        JOIN commerce.vendor_orders v ON v.order_id = r.order_id AND v.seller_id = p.seller_id AND v.snapshot_revision = ol.snapshot_revision AND v.superseded_at IS NULL
-       WHERE p.seller_id = ${sellerId}::uuid
-         AND r.order_id IN (SELECT open.order_id FROM commerce.return_requests open WHERE open.state IN ('REQUESTED', 'APPROVED'))
-    )
-    SELECT slice_id AS "sliceId", state, created_at AS "createdAt", updated_at AS "updatedAt" FROM named
-     WHERE slice_id IN (SELECT slice_id FROM named WHERE state IN ('REQUESTED', 'APPROVED'))`;
-  if (rows.length === 0) return 0n;
-  const sliceIds = [...new Set(rows.map((row) => row.sliceId))];
-  const entries = await tx.vendorLedgerEntry.findMany({
-    where: { sellerId, vendorOrderId: { in: sliceIds } }, select: { vendorOrderId: true, amountRwf: true, availableAt: true, createdAt: true },
-  });
-  const payouts = await tx.vendorPayout.findMany({
-    where: { sellerId, state: { notIn: ["FAILED", "CANCELLED"] }, freeBalanceLeftRwf: { not: null } }, select: { createdAt: true, freeBalanceLeftRwf: true },
-  });
-
-  // Everything that happened, in order: a debit counts at once, a credit once it is available (as in sellerBalances).
-  type Event = { time: number; sliceId: string; amount: bigint } | { time: number; left: bigint };
-  const events: Event[] = [
-    ...entries.map((entry) => ({
-      time: entry.amountRwf < 0n ? entry.createdAt.getTime() : Math.max(entry.createdAt.getTime(), entry.availableAt.getTime()),
-      sliceId: entry.vendorOrderId!, amount: entry.amountRwf,
-    })),
-    ...payouts.map((payout) => ({ time: payout.createdAt.getTime(), left: payout.freeBalanceLeftRwf! })),
-  ];
-  // At the same moment the payout comes last: it then counts what was there.
-  events.sort((a, b) => a.time - b.time || Number("left" in a) - Number("left" in b));
-  const heldAt = (sliceId: string, time: number) => rows.some((row) => row.sliceId === sliceId && row.createdAt.getTime() <= time
-    && (isOpenReturnRequest(row.state) || row.updatedAt.getTime() >= time));
-
-  // In the order in which they were earned: a payout pays the oldest earnings first.
-  const here = new Map<string, bigint>();
-  for (const event of events) {
-    if (!("left" in event)) {
-      if (event.time <= at.getTime() || event.amount < 0n) here.set(event.sliceId, (here.get(event.sliceId) ?? 0n) + event.amount);
-      continue;
-    }
-    const free = [...here].filter(([sliceId, amount]) => amount > 0n && !heldAt(sliceId, event.time));
-    let gone = sum(free.map(([, amount]) => amount)) - event.left;
-    for (const [sliceId, amount] of free) {
-      if (gone <= 0n) break;
-      const paid = amount < gone ? amount : gone;
-      here.set(sliceId, amount - paid);
-      gone -= paid;
-    }
-  }
-  return sum([...here.values()].filter((amount) => amount > 0n));
-}
-
-/** The part of the matured balance that open return requests keep from being paid out. */
-export const heldPart = (maturedRwf: bigint, held: bigint): bigint => (maturedRwf <= 0n ? 0n : held < maturedRwf ? held : maturedRwf);
-
-/** An order with a return request that is still going. */
-export const OPEN_RETURN_REQUEST = { returnRequests: { some: { state: { in: OPEN_RETURN_REQUEST_STATES } } } } satisfies Prisma.OrderWhereInput;

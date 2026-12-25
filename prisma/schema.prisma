@@ -1827,8 +1827,11 @@ model VendorPayout {
   providerReference            String?       @map("provider_reference")
   failureNote                  String?       @map("failure_note")
   resolvedAt                   DateTime?     @map("resolved_at") @db.Timestamptz(3)
-  /// Matured money this payout left behind, beside what waited for return requests (M4b). Null: reserved before M4b.
-  freeBalanceLeftRwf           BigInt?       @map("free_balance_left_rwf")
+  /// M4b, for the earnings that return requests hold back (returns/holds.ts): which payout of the shop this is, the
+  /// matured balance it left, and what each order had earned by then. All null on a payout of an earlier build.
+  payoutNumber                 Int?          @map("payout_number")
+  balanceLeftRwf               BigInt?       @map("balance_left_rwf")
+  earningsCounted              Json?         @map("earnings_counted")
   version                      Int           @default(1)
   createdAt                    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt                    DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1836,6 +1839,7 @@ model VendorPayout {
   seller        Seller              @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   ledgerEntries VendorLedgerEntry[]
 
+  @@unique([sellerId, payoutNumber])
   @@index([state, createdAt, id])
   @@index([sellerId, createdAt])
   @@map("vendor_payouts")

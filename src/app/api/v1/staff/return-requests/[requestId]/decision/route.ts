@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 // Approves, declines or closes a return request (Phase 2 M4b, DR-203; ADMIN, OPERATIONS). It moves no money:
 // what comes back is recorded with recordOrderReturn, which completes the request.
 export const POST = withApi<{ requestId: string }>(async (request: NextRequest, { requestId }, ctx) => {
-  await assertReturnRequestsOn();
+  // While the switch is off, for as long as any request is still open.
+  await assertReturnRequestsOn({});
   assertSameOrigin(request);
   if (!z.uuid().safeParse(requestId).success) throw notFound();
   const staff = await staffFrom(request, "fulfillment.write", ctx.requestId);

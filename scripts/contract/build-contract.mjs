@@ -3124,7 +3124,7 @@ Object.assign(schemas, {
   OrderReturns: {
     type: "object",
     additionalProperties: false,
-    required: ["orderId", "state", "currency", "deliveredConfirmedAt", "windowHours", "withinWindow", "deliveryRwf", "effectiveDeliveryRwf", "canRecord", "lines", "returns"],
+    required: ["orderId", "state", "currency", "deliveredConfirmedAt", "windowHours", "withinWindow", "deliveryRwf", "effectiveDeliveryRwf", "canRecord", "lines", "returns", "openRequests"],
     properties: {
       orderId: { type: "string", format: "uuid" },
       state: { type: "string" },
@@ -3134,9 +3134,44 @@ Object.assign(schemas, {
       withinWindow: { type: "boolean" },
       deliveryRwf: { ...returnRwf, description: "The order's delivery fee: the most a collection fee can be." },
       effectiveDeliveryRwf: { ...returnRwf, description: "What the shopper paid for delivery after any slice cancellation. Staff screens pre-fill the collection fee with it." },
-      canRecord: { type: "boolean", description: "True when the order is delivered and this staff role may record a return now: fulfillment.write and refunds.request, and after the window an ADMIN." },
+      canRecord: { type: "boolean", description: "True when the order is delivered and this staff role may record a return that answers no return request now: fulfillment.write and refunds.request, and after the window an ADMIN." },
       lines: { type: "array", items: vendorRef("ReturnableLine") },
       returns: { type: "array", items: vendorRef("RecordedReturn"), description: "Oldest first." },
+      openRequests: {
+        type: "array",
+        description: "The shopper's open return requests (DR-203), oldest first, without what the shopper or BeautyBOX wrote. Their units are not in returnableQuantity.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "state", "reason", "sealed", "createdAt", "canRecord", "maxCollectionFeeRwf", "lines"],
+          properties: {
+            id: { type: "string", format: "uuid" },
+            state: { type: "string", enum: ["REQUESTED", "APPROVED"] },
+            reason: returnReasonEnum,
+            sealed: { type: "boolean" },
+            createdAt: { type: "string", format: "date-time" },
+            canRecord: { type: "boolean", description: "True when this staff role may record a return for the request now, whatever the window. False when it waits for nothing any more." },
+            maxCollectionFeeRwf: { ...returnRwf, description: "For a change of mind: what is left of the request's one collection fee." },
+            lines: {
+              type: "array",
+              description: "The units still to be recorded for the request.",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["orderLineId", "title", "sku", "attributes", "quantity", "sellerType"],
+                properties: {
+                  orderLineId: { type: "string", format: "uuid" },
+                  title: { type: "string" },
+                  sku: { type: "string" },
+                  attributes: { type: "object", additionalProperties: { type: "string" } },
+                  quantity: { type: "integer", minimum: 1 },
+                  sellerType: { type: "string", enum: ["FIRST_PARTY", "THIRD_PARTY"] },
+                },
+              },
+            },
+          },
+        },
+      },
     },
   },
 });

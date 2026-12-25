@@ -2,7 +2,7 @@ import "server-only";
 import type { LedgerEntryType, PayoutState } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { FAST_PAYOUT_OWED_LIMIT_MS, sellerBalances } from "@/modules/ledger/ledger";
-import { heldForReturnRequests, heldPart } from "@/modules/returns/requests";
+import { heldForReturnRequests, heldPart } from "@/modules/returns/holds";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { toRwf, toSignedRwf } from "@/modules/shared/money";

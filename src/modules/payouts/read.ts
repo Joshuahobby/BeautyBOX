@@ -1,6 +1,6 @@
 import "server-only";
 import { Prisma, type PayoutState } from "@/generated/prisma/client";
-import { heldForReturnRequests, heldPart } from "@/modules/returns/requests";
+import { awaitedSlices, heldForReturnRequests, heldPart } from "@/modules/returns/holds";
 import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -140,16 +140,20 @@ export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<P
      WHERE s.type = 'THIRD_PARTY' AND s.status = 'APPROVED'
      ORDER BY COALESCE(b.matured, 0) DESC, lower(s.name) ASC, s.id ASC
      LIMIT ${MAX_ELIGIBLE_SELLERS}`;
-  // One after the other on one connection. A shop without an open request costs one short query.
+  // One query for the open requests of all shops, then only the shops that have one, one after the other.
+  const awaited = await awaitedSlices(db());
   const held = new Map<string, bigint>();
-  for (const row of rows) held.set(row.id, row.matured > 0n ? heldPart(row.matured, await heldForReturnRequests(db(), row.id, at)) : 0n);
+  for (const { id, matured } of rows) {
+    const slices = awaited.get(id);
+    if (slices && matured > 0n) held.set(id, heldPart(matured, await heldForReturnRequests(db(), id, at, slices)));
+  }
   return rows.map((row) => ({
     sellerId: row.id,
     sellerName: row.name,
     maturedRwf: toSignedRwf(row.matured),
     pendingRwf: toSignedRwf(row.total - row.matured),
     totalRwf: toSignedRwf(row.total),
-    heldForReturnsRwf: toRwf(held.get(row.id)!),
+    heldForReturnsRwf: toRwf(held.get(row.id) ?? 0n),
     payoutHoldActive: row.payout_hold_active,
     fastPayoutEnabled: row.fast_payout_enabled,
     negativeBalanceSince: row.negative_balance_since ? row.negative_balance_since.toISOString() : null,

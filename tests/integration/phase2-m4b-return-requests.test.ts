@@ -13,23 +13,27 @@ import { sellerBalances } from "@/modules/ledger/ledger";
 import { opsSummary } from "@/modules/ops/summary";
 import { approvePayout, reservePayout, resolvePayout } from "@/modules/payouts/payouts";
 import { listPayoutEligibleSellers } from "@/modules/payouts/read";
+import { applyOrderCommand } from "@/modules/fulfillment/commands";
 import { deleteAccount } from "@/modules/customers/deletion";
 import { issueCode } from "@/modules/customers/codes";
 import type { CustomerContext } from "@/modules/customers/identity";
+import { heldForReturnRequests } from "@/modules/returns/holds";
 import { getOrderReturns } from "@/modules/returns/read";
 import {
-  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, heldForReturnRequests, type ReturnRequestView,
+  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, type ReturnRequestView,
 } from "@/modules/returns/requests";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { now, setClockForTests } from "@/modules/shared/clock";
+import { DomainError } from "@/modules/shared/errors";
+import { commandTransaction } from "@/modules/shared/locks";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { getVendorMoney } from "@/modules/vendors/money";
 import { encryptField, newOpaqueToken } from "@/server/crypto";
-import { db, transaction } from "@/server/db";
+import { createPrismaClient, db, isCommandTimeout, setDbForTests, transaction } from "@/server/db";
 import { account, openLink } from "./account-order-helpers";
 import { setShopperAccountsForTests, shopperCode, TestBrowser } from "./customer-helpers";
 import { advanceSeconds, drainJobs, key, ownerQuery, resetDatabase, seedShop, startFreshRateLimitWindow } from "./harness";
-import { call, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
+import { call, captureSql, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
 
 // Phase 2 M4b Task 6 (DR-203): a shopper asks for a return from the order page. A request moves no money: it
 // keeps the 7 days, holds back that shop's earnings from that order, and is recorded by Operations with the
@@ -105,7 +109,7 @@ async function giveDestination(sellerId: string) {
     },
   });
 }
-const held = (sellerId: string) => transaction((tx) => heldForReturnRequests(tx, sellerId));
+const held = (sellerId: string) => transaction((tx) => heldForReturnRequests(tx, sellerId, now()));
 const matured = async (sellerId: string) => (await transaction((tx) => sellerBalances(tx, sellerId))).maturedRwf;
 const reserve = (sellerId: string, amountRwf?: number) => reservePayout(finance, { sellerId, ...(amountRwf === undefined ? {} : { amountRwf }) }, key(), null);
 /** The payout minimum of the test shop is above these small orders. */
@@ -128,7 +132,9 @@ describe("the return window", () => {
       expect(await ask(order)).toMatchObject({ state: "REQUESTED", createdAt: last.toISOString() });
       at = new Date(last.getTime() + 1_000);
       expect(await refused(ask(order))).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: expect.stringMatching(/7-day return window/) });
-      expect(await getReturnOptions(order.viewer, order.orderId)).toMatchObject({ canAsk: false, requests: [{ state: "REQUESTED" }] });
+      expect(await getReturnOptions(order.viewer, order.orderId)).toMatchObject({
+        canAsk: false, lines: [{ quantity: 3, requestableQuantity: 0, valueRwf: [] }], requests: [{ state: "REQUESTED" }],
+      });
       expect(await db().returnRequest.count()).toBe(1);
     } finally {
       restore();
@@ -145,6 +151,34 @@ describe("the return window", () => {
     expect(view).toMatchObject({ outsideWindowReason: null, refundRwf: 999 + 2_000 });
     expect(await db().returnRecord.findUniqueOrThrow({ where: { id: view.id! } })).toMatchObject({ returnRequestId: request.id, outsideWindowReason: null });
     expect(await stored(request.id)).toMatchObject({ state: "COMPLETED", version: request.version + 1 });
+  });
+
+  it("shows Operations on day 9 what each open request still waits for, whatever the window", async () => {
+    const order = await delivered([bundle(), single(15_000n, { firstParty: true })]);
+    const [shops, own] = order.lines;
+    advanceSeconds(7 * DAY_SECONDS - 60);
+    const request = await decide(await ask(order, asking([{ id: shops!.id, quantity: 3 }, { id: own!.id }], { reason: "CHANGE_OF_MIND", sealed: true, details: "Too dark" })), "APPROVE", "On Monday");
+    advanceSeconds(2 * DAY_SECONDS);
+    await record(order.orderId, [{ id: shops!.id }], { returnRequestId: request.id, reason: "CHANGE_OF_MIND", sealed: true, collectionFeeRwf: 500 });
+    const view = await getOrderReturns(ops, order.orderId);
+    // Without a request the fields keep their meaning: the window is over, and every unit is taken.
+    expect(view).toMatchObject({ withinWindow: false, canRecord: false });
+    expect(view.lines.map((line) => line.returnableQuantity)).toEqual([0, 0]);
+    expect(view.openRequests).toEqual([{
+      id: request.id, state: "APPROVED", reason: "CHANGE_OF_MIND", sealed: true, createdAt: request.createdAt, canRecord: true, maxCollectionFeeRwf: 1_500,
+      lines: expect.arrayContaining([
+        { orderLineId: shops!.id, title: shops!.title, sku: shops!.sku, attributes: {}, quantity: 2, sellerType: "THIRD_PARTY" },
+        { orderLineId: own!.id, title: own!.title, sku: own!.sku, attributes: {}, quantity: 1, sellerType: "FIRST_PARTY" },
+      ]),
+    }]);
+    // The shopper's words and our message are not needed to record a return, and Finance reads this too.
+    expect(JSON.stringify(view)).not.toMatch(/Too dark|On Monday/);
+    expect((await getOrderReturns(finance, order.orderId)).openRequests).toMatchObject([{ canRecord: false }]);
+    expect((await getOrderReturns(admin, order.orderId)).openRequests).toMatchObject([{ canRecord: true }]);
+    await record(order.orderId, [{ id: shops!.id, quantity: 2 }], { returnRequestId: request.id, reason: "CHANGE_OF_MIND", sealed: true });
+    expect((await getOrderReturns(ops, order.orderId)).openRequests).toMatchObject([{ lines: [{ orderLineId: own!.id }] }]);
+    await record(order.orderId, [{ id: own!.id }], { returnRequestId: request.id, reason: "CHANGE_OF_MIND", sealed: true });
+    expect((await getOrderReturns(ops, order.orderId)).openRequests).toEqual([]);
   });
 
   it("still needs an ADMIN reason on day 9 without a request", async () => {
@@ -253,9 +287,10 @@ describe("asking for a return", () => {
     expect(keys).not.toContain("0788");
   });
 
-  it("answers 404 on every route while return requests are off", async () => {
+  it("answers 404 on every route while return requests are off and none is open", async () => {
     const order = await delivered([bundle()]);
-    const request = await ask(order);
+    const closed = await ask(order);
+    await cancelReturnRequest(order.viewer, order.orderId, closed.id, key());
     await switchRequests(false);
     const params = { orderId: order.orderId };
     const browser = new TestBrowser();
@@ -265,14 +300,63 @@ describe("asking for a return", () => {
       await browser.call(requestsRoute.GET, "GET", "/orders/x/return-requests", { params }),
       // Before the origin, the key or the body is looked at.
       await browser.call(requestsRoute.POST, "POST", "/orders/x/return-requests", { params, origin: "https://evil.example", key: null, body: {} }),
-      await browser.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...params, requestId: request.id }, key: null }),
+      await browser.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...params, requestId: closed.id }, key: null }),
       await call(staffRequestsRoute.GET, "GET", "/staff/return-requests"),
-      await call(decisionRoute.POST, "POST", "/staff/return-requests/y/decision", { params: { requestId: request.id }, key: null }),
+      await call(decisionRoute.POST, "POST", "/staff/return-requests/y/decision", { params: { requestId: closed.id }, key: null }),
     ];
     expect(answers.map((answer) => answer.status)).toEqual([404, 404, 404, 404, 404]);
     expect(await db().rateLimitBucket.count()).toBe(before);
-    // The shop's money stays held, and Operations can still finish what was asked.
-    expect(await record(order.orderId, [{ id: order.line.id }], { returnRequestId: request.id })).toMatchObject({ dryRun: false });
+  });
+
+  it("leaves nobody stranded when return requests are switched off while some are open", async () => {
+    const [order, second, quiet] = [await delivered([bundle()]), await delivered([bundle()]), await delivered([bundle()])];
+    const [first, other] = [await ask(order), await ask(second)];
+    await switchRequests(false);
+    const staff = `${ops.authUserId}:aal2`;
+    const browser = new TestBrowser();
+    for (const { orderId } of [order, second, quiet]) await openLink(browser, orderId);
+    const paramsOf = (of: Delivered) => ({ orderId: of.orderId });
+    const read = (of: Delivered) => browser.call(requestsRoute.GET, "GET", "/orders/x/return-requests", { params: paramsOf(of) });
+    const list = () => call(staffRequestsRoute.GET, "GET", "/staff/return-requests", { staff });
+    const decision = (request: ReturnRequestView, body: Record<string, unknown>) =>
+      call(decisionRoute.POST, "POST", "/staff/return-requests/y/decision", { staff, params: { requestId: request.id }, body: { message: "", ...body } });
+
+    // The order with an open request shows it, and nothing new can be asked, there or anywhere else.
+    expect(await read(order)).toMatchObject({ status: 200, body: { canAsk: false, lines: [{ requestableQuantity: 0, valueRwf: [] }], requests: [{ id: first.id, state: "REQUESTED" }] } });
+    expect((await read(quiet)).status).toBe(404);
+    for (const of of [order, quiet]) {
+      const body = asking([{ id: of.line.id }]);
+      expect((await browser.call(requestsRoute.POST, "POST", "/orders/x/return-requests", { params: paramsOf(of), body })).status).toBe(404);
+    }
+    // Strangers learn nothing from it.
+    expect((await new TestBrowser().call(requestsRoute.GET, "GET", "/orders/x/return-requests", { params: paramsOf(order) })).status).toBe(404);
+
+    expect((await list()).body.items.map((item: { id: string }) => item.id)).toEqual([first.id, other.id]);
+    expect(await decision(first, { decision: "APPROVE", expectedVersion: 1 })).toMatchObject({ status: 200, body: { state: "APPROVED" } });
+    expect(await decision(first, { decision: "CLOSE", expectedVersion: 2, message: "The item was used." })).toMatchObject({ status: 200, body: { state: "DECLINED" } });
+    expect((await read(order)).status).toBe(404);
+    // One is still open: the list goes on, and its shopper can take it back.
+    expect((await list()).status).toBe(200);
+    expect(await browser.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...paramsOf(second), requestId: other.id } }))
+      .toMatchObject({ status: 200, body: { state: "CANCELLED" } });
+    expect([(await list()).status, (await read(second)).status]).toEqual([404, 404]);
+  });
+
+  it("takes at most 5 requests for an order, in whatever state they are, also when they come together", async () => {
+    const order = await delivered([bundle()]);
+    for (let round = 0; round < 3; round += 1) {
+      await cancelReturnRequest(order.viewer, order.orderId, (await ask(order)).id, key());
+    }
+    expect(await getReturnOptions(order.viewer, order.orderId)).toMatchObject({ canAsk: true });
+    // Three units are free, so only the limit stops the third of these.
+    const together = await Promise.allSettled([ask(order), ask(order), ask(order)]);
+    expect(together.filter((result) => result.status === "fulfilled")).toHaveLength(2);
+    expect(together.find((result): result is PromiseRejectedResult => result.status === "rejected")!.reason)
+      .toMatchObject({ code: "ACTION_NOT_ALLOWED", message: expect.stringMatching(/contact BeautyBOX/) });
+    expect(await getReturnOptions(order.viewer, order.orderId)).toMatchObject({ canAsk: false, lines: [{ requestableQuantity: 0, valueRwf: [] }] });
+    expect(await db().returnRequest.count({ where: { orderId: order.orderId } })).toBe(5);
+    // Another order is not affected.
+    expect(await ask(await delivered([bundle()]))).toMatchObject({ state: "REQUESTED" });
   });
 });
 
@@ -383,6 +467,57 @@ describe("Operations", () => {
       expect(await refused(decide(closed, decision, "Again"))).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
     }
     expect(await refused(record(order.orderId, [{ id: order.line.id }], { returnRequestId: request.id }))).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+  });
+
+  it("goes on when the build before M4b recorded units that a request waits for", async () => {
+    const order = await delivered([bundle()]);
+    const [first, second] = [await ask(order, asking([{ id: order.line.id, quantity: 2 }])), await ask(order)];
+    // What that build writes: a return that names no request, for 2 of the 3 units.
+    const recordWithout = (quantity: number, firstUnit: number) => db().returnRecord.create({ data: {
+      orderId: order.orderId, receiptId: order.receiptId!, reason: "CHANGE_OF_MIND", sealedAttested: true, disposition: "WRITE_OFF", collectionFeeRwf: 0n,
+      refundRwf: 0n, recordedByStaffId: ops.staffId, idempotencyKey: key(),
+      lines: { create: [{ orderLineId: order.line.id, vendorOrderId: order.vendorOrderIds[0]!, quantity, firstUnit, lastUnit: firstUnit + quantity - 1, netRwf: 0n, commissionRwf: 0n }] },
+    } });
+    await recordWithout(2, 2);
+    const list = async () => (await call(staffRequestsRoute.GET, "GET", "/staff/return-requests", { staff: `${ops.authUserId}:aal2` }));
+    // One unit is left, for the request that came first.
+    expect(await list()).toMatchObject({ status: 200, body: { items: [{ id: first.id, estimate: { itemsRwf: 1_000 } }, { id: second.id, estimate: { itemsRwf: 0, deliveryRefundRwf: 0, maxRefundRwf: 0 } }] } });
+    expect(await getReturnOptions(order.viewer, order.orderId)).toMatchObject({ canAsk: false, lines: [{ requestableQuantity: 0 }] });
+    expect(await getOrderReturns(ops, order.orderId)).toMatchObject({
+      lines: [{ returnedQuantity: 2, returnableQuantity: 0 }],
+      openRequests: [{ id: first.id, canRecord: true, lines: [{ quantity: 1 }] }, { id: second.id, canRecord: false, lines: [] }],
+    });
+    expect(await refused(record(order.orderId, [{ id: order.line.id }], { returnRequestId: second.id })))
+      .toMatchObject({ code: "VALIDATION_ERROR", message: "Nothing of this item is left to record for this return request." });
+    // The last unit completes the request that asked for two.
+    await record(order.orderId, [{ id: order.line.id }], { returnRequestId: first.id });
+    expect(await stored(first.id)).toMatchObject({ state: "COMPLETED" });
+    // The other one waits for nothing: Operations closes it.
+    expect(await decide(second, "DECLINE", "These items came back already.")).toMatchObject({ state: "DECLINED" });
+    expect((await list()).status).toBe(200);
+  });
+
+  it("says plainly when every unit left is in an open request", async () => {
+    const order = await delivered([bundle()]);
+    const request = await ask(order, asking([{ id: order.line.id, quantity: 3 }]));
+    expect(await refused(record(order.orderId, [{ id: order.line.id }]))).toMatchObject({
+      code: "VALIDATION_ERROR", message: "All that is left of this item is in an open return request. Record it for that request.",
+    });
+    await record(order.orderId, [{ id: order.line.id, quantity: 3 }], { returnRequestId: request.id });
+    expect(await refused(record(order.orderId, [{ id: order.line.id }]))).toMatchObject({ code: "VALIDATION_ERROR", message: "All of this item has already been returned." });
+  });
+
+  it("cannot remove an order from the queue while a request is open", async () => {
+    const order = await delivered([bundle()]);
+    const request = await ask(order);
+    const remove = async () => {
+      const { version } = await db().order.findUniqueOrThrow({ where: { id: order.orderId } });
+      return applyOrderCommand(admin, order.orderId, { action: "DELETE_ORDER", expectedVersion: version, reason: "Clean up queue" }, key(), null);
+    };
+    expect(await refused(remove())).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: "This order has an open return request. Finish or close it before removing this order." });
+    await decide(request, "DECLINE", "The item was used.");
+    await remove();
+    expect((await db().order.findUniqueOrThrow({ where: { id: order.orderId } })).archivedAt).not.toBeNull();
   });
 
   it("lists the requests to staff who may read contacts, and records one through the staff route", async () => {
@@ -500,20 +635,182 @@ describe("the shop's earnings while a request is open", () => {
     expect(await held(sellerId)).toBe(2_000n);
   });
 
+  /** One shop whose earnings can be paid out at once and whole: no hold, no commission. */
+  const shopOf = async (...prices: bigint[]) => {
+    await setShopperAccountsForTests(true, true, { return_requests_enabled: true, min_payout_rwf: 1_000, trusted_payout_hold_hours: 0 });
+    const free = { commissionBpsOverride: 0, fastPayoutEnabled: true };
+    const orders = [await delivered([single(prices[0]!, free)])];
+    const sellerId = orders[0]!.sellerIds[0]!;
+    await giveDestination(sellerId);
+    const earn = async (price: bigint) => delivered([single(price, { ...free, sellerId })]);
+    for (const price of prices.slice(1)) orders.push(await earn(price));
+    return { sellerId, orders, earn };
+  };
+  const finish = async (payout: Awaited<ReturnType<typeof reserve>>, outcome: "PAID" | "FAILED") => {
+    const approved = await approvePayout(admin, payout.id, { expectedVersion: payout.version }, key(), null);
+    await resolvePayout(finance, payout.id, { expectedVersion: approved.version, outcome, note: "Checked", ...(outcome === "PAID" ? { providerReference: key() } : {}) }, key(), null);
+  };
+
+  it("keeps money held when a second request opens after partial payouts", async () => {
+    const { sellerId, orders: [x, b], earn } = await shopOf(10_000n, 10_000n);
+    await finish(await reserve(sellerId, 10_000), "PAID");
+    await ask(x!);
+    expect(await held(sellerId)).toBe(10_000n);
+    expect(await refused(reserve(sellerId))).toMatchObject({ payoutCode: "PAYOUT_BELOW_MINIMUM" });
+    await earn(5_000n);
+    await finish(await reserve(sellerId), "PAID");
+    expect([await matured(sellerId), await held(sellerId)]).toEqual([10_000n, 10_000n]);
+    await ask(b!);
+    expect([await matured(sellerId), await held(sellerId)]).toEqual([10_000n, 10_000n]);
+    expect(await refused(reserve(sellerId))).toMatchObject({ payoutCode: "PAYOUT_BELOW_MINIMUM" });
+  });
+
+  it("holds too much rather than too little after a payout of the build before M4b", async () => {
+    const { sellerId, orders: [x, b], earn } = await shopOf(10_000n, 10_000n);
+    const paid = await reserve(sellerId, 15_000);
+    await finish(paid, "PAID");
+    // What that build leaves out.
+    await ownerQuery("UPDATE commerce.vendor_payouts SET payout_number = NULL, balance_left_rwf = NULL, earnings_counted = NULL WHERE id = $1", [paid.id]);
+    await ask(x!);
+    // Up to the whole earning, never more than there is.
+    expect(await held(sellerId)).toBe(10_000n);
+    expect(await getVendorMoney({ sellerId })).toMatchObject({ balances: { maturedRwf: 5_000 }, heldForReturnsRwf: 5_000 });
+    await earn(8_000n);
+    expect((await reserve(sellerId)).amountRwf).toBe(3_000n);
+    await ask(b!);
+    expect(await getVendorMoney({ sellerId })).toMatchObject({ balances: { maturedRwf: 10_000 }, heldForReturnsRwf: 10_000 });
+  });
+
+  it("frees a shop's earnings once its own items are recorded, while BeautyBOX's are still awaited", async () => {
+    await shopOf(1_000n);
+    const order = await delivered([single(15_000n, { firstParty: true }), { subtotalRwf: 20_000n, lines: [{ quantity: 2, unitPriceRwf: 10_000n }], commissionBpsOverride: 0, fastPayoutEnabled: true }]);
+    const [own, shops] = order.lines;
+    const sellerId = order.sellerIds[1]!;
+    const request = await ask(order, asking([{ id: own!.id }, { id: shops!.id }], { reason: "CHANGE_OF_MIND", sealed: true }));
+    expect(await held(sellerId)).toBe(20_000n);
+    await record(order.orderId, [{ id: shops!.id }], { returnRequestId: request.id, reason: "CHANGE_OF_MIND", sealed: true, disposition: "RETURN_TO_SELLER" });
+    expect(await stored(request.id)).toMatchObject({ state: "APPROVED" });
+    // The unit that was kept.
+    expect([await matured(sellerId), await held(sellerId)]).toEqual([10_000n, 0n]);
+    expect((await listPayoutEligibleSellers(finance)).find((s) => s.sellerId === sellerId)).toMatchObject({ maturedRwf: 10_000, heldForReturnsRwf: 0 });
+  });
+
+  it("finds the shops with an open request in one query for the payout list", async () => {
+    const order = await delivered([single(20_000n, FAST), single(30_000n, FAST), single(5_000n, FAST), single(6_000n, FAST)]);
+    advanceSeconds(49 * 3_600);
+    const queries = async () => (await captureSql(() => listPayoutEligibleSellers(finance))).queries.length;
+    const none = await queries();
+    // The balances, and the open requests of all shops.
+    expect(none).toBe(2);
+    await ask(order);
+    const list = await listPayoutEligibleSellers(finance);
+    expect(list.filter((shop) => shop.heldForReturnsRwf > 0)).toMatchObject([{ sellerId: order.sellerIds[0], heldForReturnsRwf: 18_000 }]);
+    // Only that shop is looked at further.
+    expect(await queries()).toBe(none + 2);
+  });
+
+  // Seed 40 found the fault that this replaced: a second request that let go of held money.
+  it.each([1, 2, 3, 40])("never frees or pays held money over a random history (seed %i)", async (seed) => {
+    let state = seed * 2_654_435_761;
+    const next = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    const pick = <T>(list: T[]): T | undefined => list[Math.floor(next() * list.length)];
+    const { sellerId, orders, earn } = await shopOf(10_000n, 7_000n);
+    const open = new Map<string, ReturnRequestView>();
+    const returned = new Set<string>();
+    let outstanding: Awaited<ReturnType<typeof reserve>> | null = null;
+    const log: string[] = [];
+    /** What finance sees, checked against the ledger itself each time. */
+    const look = async () => {
+      const { balances, heldForReturnsRwf } = await getVendorMoney({ sellerId });
+      const slices = orders.filter((order) => open.has(order.orderId)).map((order) => order.vendorOrderIds[0]!);
+      const { rows } = await ownerQuery(
+        `SELECT COALESCE(SUM(GREATEST(net, 0)), 0)::int AS earned FROM (SELECT SUM(amount_rwf) AS net FROM commerce.vendor_ledger_entries WHERE vendor_order_id = ANY($1::uuid[]) GROUP BY vendor_order_id) x`,
+        [slices],
+      );
+      expect(heldForReturnsRwf, log.join(", ")).toBeLessThanOrEqual(rows[0].earned as number);
+      expect(heldForReturnsRwf, log.join(", ")).toBeLessThanOrEqual(Math.max(0, balances.maturedRwf));
+      return { matured: balances.maturedRwf, held: heldForReturnsRwf };
+    };
+    for (let step = 0; step < 22; step += 1) {
+      const before = await look();
+      const action = next();
+      const quiet = orders.filter((order) => !open.has(order.orderId) && !returned.has(order.orderId));
+      if (action < 0.2) {
+        const price = 1_000 * (1 + Math.floor(next() * 12));
+        orders.push(await earn(BigInt(price)));
+        log.push(`earns ${price}`);
+      } else if (action < 0.45) {
+        const order = pick(quiet);
+        if (!order) continue;
+        log.push(`${orders.indexOf(order)} opens`);
+        open.set(order.orderId, await ask(order));
+        expect((await look()).held, log.join(", ")).toBeGreaterThanOrEqual(before.held);
+      } else if (action < 0.58) {
+        const order = pick(orders.filter((o) => open.has(o.orderId)));
+        if (!order) continue;
+        const request = open.get(order.orderId)!;
+        const how = pick(["cancelled", "declined", "recorded"])!;
+        log.push(`${orders.indexOf(order)} ${how}`);
+        if (how === "cancelled") await cancelReturnRequest(order.viewer, order.orderId, request.id, key());
+        else if (how === "declined") await decide(request, "DECLINE", "The item was used.");
+        else {
+          await record(order.orderId, [{ id: order.line.id }], { returnRequestId: request.id });
+          returned.add(order.orderId);
+        }
+        open.delete(order.orderId);
+      } else if (action < 0.65) {
+        // A clawback that no request asked for.
+        const order = pick(quiet);
+        if (!order) continue;
+        log.push(`${orders.indexOf(order)} is returned`);
+        await record(order.orderId, [{ id: order.line.id }]);
+        returned.add(order.orderId);
+      } else if (outstanding) {
+        const how = pick(["PAID", "FAILED", "CANCELLED"] as const)!;
+        log.push(`the payout is ${how}`);
+        if (how === "CANCELLED") await resolvePayout(finance, outstanding.id, { expectedVersion: outstanding.version, outcome: how, note: "Not now" }, key(), null);
+        else await finish(outstanding, how);
+        outstanding = null;
+      } else {
+        const payable = before.matured - before.held;
+        if (payable < 1_000) {
+          expect(await refused(reserve(sellerId, 1_000)), log.join(", ")).toMatchObject({ payoutCode: "PAYOUT_BELOW_MINIMUM" });
+          continue;
+        }
+        expect(await refused(reserve(sellerId, payable + 1)), log.join(", ")).toMatchObject({ payoutCode: "PAYOUT_OVER_BALANCE" });
+        const amount = next() < 0.5 ? payable : 1_000 + Math.floor(next() * (payable - 999));
+        log.push(`pays ${amount}`);
+        outstanding = await reserve(sellerId, amount);
+        expect(await look(), log.join(", ")).toEqual({ matured: before.matured - amount, held: before.held });
+      }
+    }
+    await look();
+  });
+
   it("waits for the shop's row in every step that starts, ends or reads a hold, so that none falls inside a payout", async () => {
     await lowMinimum();
-    const order = await delivered([single(20_000n, FAST)]);
+    // Another shop's item is in the same order: recording it can be what completes a request.
+    const order = await delivered([single(20_000n, FAST), { subtotalRwf: 12_000n, lines: [{ quantity: 2, unitPriceRwf: 6_000n }], ...FAST }]);
+    const [mine, theirs] = order.lines;
     const sellerId = order.sellerIds[0]!;
     await giveDestination(sellerId);
     advanceSeconds(49 * 3_600);
     let request!: ReturnRequestView;
     const again = async () => { request = await ask(order); };
+    const recordLine = (line: { id: string }) => record(order.orderId, [{ id: line.id }], { returnRequestId: request.id, disposition: "RETURN_TO_SELLER" });
     const steps: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
       ["ask", async () => undefined, again],
       ["cancel", async () => undefined, () => cancelReturnRequest(order.viewer, order.orderId, request.id, key())],
       ["decline", again, () => decide(request, "DECLINE", "Not faulty")],
       ["close", async () => { await again(); request = await decide(request, "APPROVE"); }, () => decide(request, "CLOSE", "Not faulty")],
       ["reserve a payout", async () => undefined, () => reserve(sellerId)],
+      ["record this shop's part, which the request does not end with", async () => { request = await ask(order, asking([{ id: mine!.id }, { id: theirs!.id }])); }, () => recordLine(mine!)],
+      ["complete it with the other shop's part", async () => undefined, () => recordLine(theirs!)],
     ];
     for (const [name, prepare, step] of steps) {
       await prepare();
@@ -579,7 +876,7 @@ describe("e-mail and account", () => {
     expect(email.sent).toHaveLength(6);
 
     const events = (await db().notification.findMany({ where: { event: { startsWith: "RETURN_" } }, orderBy: [{ createdAt: "asc" }] })).map((n) => [n.event, n.state]);
-    expect(events).toEqual(["RETURN_REQUESTED", "RETURN_APPROVED", "RETURN_DECLINED", "RETURN_REQUESTED", "RETURN_DECLINED", "RETURN_REQUESTED"].map((event) => [event, "ACCEPTED"]));
+    expect(events).toEqual(["RETURN_REQUESTED", "RETURN_APPROVED", "RETURN_CLOSED", "RETURN_REQUESTED", "RETURN_DECLINED", "RETURN_REQUESTED"].map((event) => [event, "ACCEPTED"]));
     for (const message of email.sent) {
       expect(message.to).toBe("buyer@example.com");
       expect(message.subject).toContain(order.order.reference);
@@ -594,7 +891,7 @@ describe("e-mail and account", () => {
     await db().orderClaim.create({ data: { orderId: order.orderId, customerId: customer.customerId, proof: "GUEST_SESSION" } });
     const viewer: OrderViewer = { guestSession: null, orderSessionTokens: [], customer };
     const request = await ask(order, undefined, viewer);
-    expect(await refused(deletion(customer))).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: expect.stringContaining(order.order.reference) });
+    expect(await refused(deletion(customer))).toMatchObject({ code: "ACTION_NOT_ALLOWED", message: `Order ${order.order.reference} has an open return request. You can delete your account when that request is finished.` });
     const approved = await decide(request, "APPROVE");
     expect(await refused(deletion(customer))).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
     await decide(approved, "CLOSE", "The item was used.");
@@ -612,6 +909,36 @@ describe("e-mail and account", () => {
       const viewer: OrderViewer = { guestSession: null, orderSessionTokens: [], customer };
       const [asked, deleted] = await Promise.allSettled([ask(order, undefined, viewer), deletion(customer)]);
       expect([asked.status, deleted.status].sort()).toEqual(["fulfilled", "rejected"]);
+    }
+  });
+});
+
+describe("a command that cannot finish", () => {
+  it("says that an order is busy only when it had started, not when the database had no connection for it", async () => {
+    const original = db();
+    const one = createPrismaClient(process.env.DATABASE_URL!, 1);
+    setDbForTests(one);
+    try {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      let started!: () => void;
+      const holding = new Promise<void>((resolve) => { started = resolve; });
+      const holder = one.$transaction(async () => { started(); await released; }, { timeout: 30_000 });
+      await holding;
+      // The only connection is taken: an error that is reported and logged, not a 409 about somebody's order.
+      const error = await refused(commandTransaction(async () => undefined));
+      release();
+      await holder;
+      expect(error).toMatchObject({ code: "P2028", message: expect.stringContaining("Unable to start a transaction") });
+      expect(error).not.toBeInstanceOf(DomainError);
+      // It had begun and took too long: everything is undone, and the person tries again.
+      expect(isCommandTimeout(await refused(one.$transaction(async (tx) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await tx.order.count();
+      }, { timeout: 100 })))).toBe(true);
+    } finally {
+      setDbForTests(original);
+      await one.$disconnect();
     }
   });
 });

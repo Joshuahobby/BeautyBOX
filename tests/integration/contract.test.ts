@@ -2031,6 +2031,11 @@ describe("API contract conformance (v1.1)", () => {
     const path = `/staff/orders/${orderId}/returns`;
     const listed = await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
     const line = (listed.body.lines as Json[])[0]!;
+    // With a shopper's open return request as well.
+    const { id } = await db().returnRequest.create({ data: { orderId, reason: "FAULTY", sealed: false, details: "", lines: { create: [{ orderLineId: line.orderLineId as string, quantity: 1 }] } } });
+    const asked = await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
+    expect(asked.body.openRequests).toMatchObject([{ id, canRecord: true, lines: [{ quantity: 1 }] }]);
+    await db().returnRequest.update({ where: { id }, data: { state: "CANCELLED" } });
     const body = {
       lines: [{ orderLineId: line.orderLineId, quantity: 1 }],
       reason: "FAULTY", sealed: false, disposition: "WRITE_OFF", collectionFeeRwf: 0, note: "Pump broken on arrival",

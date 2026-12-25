@@ -130,6 +130,17 @@ export const EMAIL_TEMPLATES: Record<
       linkLabel: "Open your order to read our message",
     }),
   },
+  RETURN_CLOSED: {
+    needsLink: true,
+    render: (v) => ({
+      subject: `Your return for BeautyBOX order ${v.reference} is closed`,
+      paragraphs: [
+        `Hello ${v.recipientName},`,
+        `We have closed your return request for order ${v.reference}. Open your order to read why. ${contactUs(v)}`,
+      ],
+      linkLabel: "Open your order to read our message",
+    }),
+  },
   ACCESS_LINK: {
     needsLink: true,
     render: (v) => {

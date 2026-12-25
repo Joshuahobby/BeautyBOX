@@ -4,7 +4,7 @@ import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { postLedgerEntry, sellerBalances } from "@/modules/ledger/ledger";
 import { enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
-import { heldForReturnRequests, heldPart } from "@/modules/returns/requests";
+import { heldForReturnRequests, heldPart, payoutRecord } from "@/modules/returns/holds";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type ErrorCode } from "@/modules/shared/errors";
@@ -209,7 +209,7 @@ export async function reservePayout(
         state: "DRAFT",
         adapter: "MANUAL_FINANCE",
         amountRwf: amount,
-        freeBalanceLeftRwf: payable - amount,
+        ...(await payoutRecord(tx, seller.id, at, maturedRwf - amount)),
         destinationVersion: seller.payoutDestinationVersion,
         destinationMasked: seller.payoutDestinationMasked,
         destinationSnapshotEncrypted: encryptField(JSON.stringify(destinationSnapshot(seller))),

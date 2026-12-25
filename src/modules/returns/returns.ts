@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Order, ReturnDisposition, ReturnReason, ReturnRequest, VendorOrder } from "@/generated/prisma/client";
+import type { Order, Prisma, ReturnDisposition, ReturnReason, ReturnRequest, VendorOrder } from "@/generated/prisma/client";
 import { db, transaction, type Tx } from "@/server/db";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
@@ -16,7 +16,7 @@ import { formatRwf, toRwf } from "@/modules/shared/money";
 import { PRIMARY_FULFILLMENT_SEQUENCE, findPrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { canReturn, isOpenReturnRequest, OPEN_RETURN_REQUEST_STATES, returnWindowStart } from "./policy";
+import { canReturn, isOpenReturnRequest, returnWindowStart } from "./policy";
 
 // Unit-level returns (Phase 2 M3a, spec §3.3 acceptReturn and §4.3.E). Staff record a return
 // after a rider collected the goods and Ops inspected them. One command, one transaction:
@@ -180,35 +180,46 @@ export function refundOwed(input: { changeOfMind: boolean; net: bigint; fee: big
 /** The delivery fee that the order's first return which is not a change of mind gives back. */
 export const deliveryRefundOf = (order: Pick<Order, "effectiveDeliveryRwf" | "deliveryRwf">): bigint => order.effectiveDeliveryRwf ?? order.deliveryRwf;
 
+/** One collection was agreed for a request, however many returns it is recorded in: what is left of its fee, for a change of mind. */
+export const collectionFeeLeft = (
+  order: Pick<Order, "deliveryRwf"> & { returnRecords: { returnRequestId: string | null; reason: ReturnReason; collectionFeeRwf: bigint }[] }, requestId: string,
+): bigint =>
+  order.deliveryRwf - sum(order.returnRecords.filter((r) => r.returnRequestId === requestId && r.reason === "CHANGE_OF_MIND").map((r) => r.collectionFeeRwf));
+
 /** A shop's items that were cancelled before delivery never reached the shopper. */
 export const isCancelledSlice = (slice: Pick<VendorOrder, "cancelledAt" | "state">): boolean =>
   slice.cancelledAt !== null || slice.state === "CANCELLED_BEFORE_PICKUP";
 
-export type RequestUnits = { id: string; units: Map<string, { asked: number; recorded: number }> };
+/** Units of a line that came back in these returns. */
+export const unitsBack = (records: { lines: { orderLineId: string; quantity: number }[] }[], orderLineId: string): number =>
+  records.flatMap((record) => record.lines).filter((line) => line.orderLineId === orderLineId).reduce((n, line) => n + line.quantity, 0);
 
-/** The open return requests of an order, with the units each asked for and those recorded for it so far. Call it with the order locked to decide. */
-export async function openRequestUnits(client: Tx | ReturnType<typeof db>, orderId: string): Promise<RequestUnits[]> {
-  const requests = await client.returnRequest.findMany({
-    where: { orderId, state: { in: OPEN_RETURN_REQUEST_STATES } },
-    select: {
-      id: true, lines: { select: { orderLineId: true, quantity: true } },
-      returns: { select: { lines: { select: { orderLineId: true, quantity: true } } } },
-    },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-  return requests.map((request) => {
-    const units = new Map(request.lines.map((line) => [line.orderLineId, { asked: line.quantity, recorded: 0 }]));
-    for (const line of request.returns.flatMap((record) => record.lines)) units.get(line.orderLineId)!.recorded += line.quantity;
-    return { id: request.id, units };
-  });
+/** What waitingUnits needs of an order, its requests oldest first. */
+export const RETURN_UNITS = {
+  lines: { select: { id: true, quantity: true } },
+  returnRecords: { select: { returnRequestId: true, reason: true, collectionFeeRwf: true, lines: { select: { orderLineId: true, quantity: true } } } },
+  returnRequests: { select: { id: true, state: true, lines: { select: { orderLineId: true, quantity: true } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+} satisfies Prisma.OrderSelect;
+
+/**
+ * The units each open return request of an order still waits for, by request and order line, without lines it waits
+ * no more for. Never more than the line still has: the build before M4b, back after a rollback, can record units that
+ * a request waits for, and then the oldest request comes first. Read it with the order locked to decide.
+ */
+export function waitingUnits(order: Prisma.OrderGetPayload<{ select: typeof RETURN_UNITS }>): Map<string, Map<string, number>> {
+  const left = new Map(order.lines.map((line) => [line.id, line.quantity - unitsBack(order.returnRecords, line.id)]));
+  return new Map(order.returnRequests.filter((request) => isOpenReturnRequest(request.state)).map((request) => {
+    const recorded = order.returnRecords.filter((record) => record.returnRequestId === request.id);
+    const waiting = new Map<string, number>();
+    for (const { orderLineId, quantity } of request.lines) {
+      const units = Math.min(quantity - unitsBack(recorded, orderLineId), left.get(orderLineId)!);
+      if (units <= 0) continue;
+      waiting.set(orderLineId, units);
+      left.set(orderLineId, left.get(orderLineId)! - units);
+    }
+    return [request.id, waiting];
+  }));
 }
-
-/** Units of a line that open requests still wait for. */
-export const waitingUnits = (requests: RequestUnits[], orderLineId: string): number =>
-  requests.reduce((n, request) => {
-    const line = request.units.get(orderLineId);
-    return n + (line ? line.asked - line.recorded : 0);
-  }, 0);
 
 /** The return policy, with the ADMIN override for the window only (never for an unsealed change of mind). */
 function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null, at: Date, outsideWindowReason: string | null): boolean {
@@ -283,17 +294,21 @@ async function recordReturn(
   const order: Order = await lockOrderAggregate(tx, input.orderId);
   if (order.state !== "DELIVERED") throw notAllowed("Only a delivered order can have a return.");
   const at = now();
-  let returnRequest: ReturnRequest | null = null;
+  let returnRequest: (ReturnRequest & { lines: { orderLineId: string }[] }) | null = null;
   if (input.returnRequestId !== undefined) {
-    returnRequest = await tx.returnRequest.findFirst({ where: { id: input.returnRequestId, orderId: order.id } });
+    returnRequest = await tx.returnRequest.findFirst({
+      where: { id: input.returnRequestId, orderId: order.id }, include: { lines: { select: { orderLineId: true } } },
+    });
     if (!returnRequest) throw notFound();
     if (!isOpenReturnRequest(returnRequest.state)) throw notAllowed("This return request is closed, so nothing more can be recorded for it.");
   }
   // The shopper asked in time when the request was made in time, however long the collection took.
   const outsideWindow = checkPolicy(input, await orderReturnWindowStart(tx, order), returnRequest?.createdAt ?? at, checked.outsideWindowReason);
-  const openRequests = await openRequestUnits(tx, order.id);
-  const answered = openRequests.find((r) => r.id === returnRequest?.id);
-  const otherRequests = openRequests.filter((r) => r !== answered);
+  const units = await tx.order.findUniqueOrThrow({ where: { id: order.id }, select: RETURN_UNITS });
+  const waiting = waitingUnits(units);
+  const answered = returnRequest ? waiting.get(returnRequest.id)! : null;
+  const asked = new Set(returnRequest?.lines.map((line) => line.orderLineId));
+  const others = [...waiting.values()].filter((units) => units !== answered);
 
   const orderLines = await tx.orderLine.findMany({
     where: { orderId: order.id, snapshotRevision: order.snapshotRevision },
@@ -311,9 +326,7 @@ async function recordReturn(
   }
 
   if (returnRequest && input.reason === "CHANGE_OF_MIND") {
-    // One collection was agreed for the request, however many returns it is recorded in.
-    const { _sum } = await tx.returnRecord.aggregate({ where: { returnRequestId: returnRequest.id, reason: "CHANGE_OF_MIND" }, _sum: { collectionFeeRwf: true } });
-    const feeLeft = order.deliveryRwf - (_sum.collectionFeeRwf ?? 0n);
+    const feeLeft = collectionFeeLeft({ deliveryRwf: order.deliveryRwf, returnRecords: units.returnRecords }, returnRequest.id);
     if (fee > feeLeft) {
       throw invalid(`At most ${formatRwf(toRwf(feeLeft))} of the collection fee is left for this request.`, [{ field: "collectionFeeRwf", message: "Too high." }]);
     }
@@ -334,21 +347,23 @@ async function recordReturn(
     const previous = earlier.filter((r) => r.orderLineId === line.id);
     const already = previous.reduce((n, r) => n + r.quantity, 0);
     if (already + requested.quantity > line.quantity) {
-      throw invalid(`Only ${line.quantity - already} of this item can still be returned.`, [{ field: `${field}.quantity`, message: "More than was delivered." }]);
+      const message = already === line.quantity ? "All of this item has already been returned." : `Only ${line.quantity - already} of this item can still be returned.`;
+      throw invalid(message, [{ field: `${field}.quantity`, message: "More than was delivered." }]);
     }
     if (answered) {
-      const units = answered.units.get(line.id);
-      if (!units) throw invalid("This item is not part of the return request.", [{ field: `${field}.orderLineId`, message: "Not in this request." }]);
-      const left = units.asked - units.recorded;
+      if (!asked.has(line.id)) throw invalid("This item is not part of the return request.", [{ field: `${field}.orderLineId`, message: "Not in this request." }]);
+      const left = answered.get(line.id) ?? 0;
       if (requested.quantity > left) {
-        throw invalid(`The return request has ${left} of this item left to record.`, [{ field: `${field}.quantity`, message: "More than was asked for." }]);
+        const message = left === 0 ? "Nothing of this item is left to record for this return request." : `The return request has ${left} of this item left to record.`;
+        throw invalid(message, [{ field: `${field}.quantity`, message: "More than was asked for." }]);
       }
     }
-    const free = line.quantity - already - waitingUnits(otherRequests, line.id);
+    const free = line.quantity - already - others.reduce((n, units) => n + (units.get(line.id) ?? 0), 0);
     if (requested.quantity > free) {
-      throw invalid(`Only ${free} of this item can be returned here: the others are in an open return request. Record them for that request.`, [
-        { field: `${field}.quantity`, message: "In an open return request." },
-      ]);
+      const message = free === 0
+        ? "All that is left of this item is in an open return request. Record it for that request."
+        : `Only ${free} of this item can be returned here: the others are in an open return request. Record them for that request.`;
+      throw invalid(message, [{ field: `${field}.quantity`, message: "In an open return request." }]);
     }
     if (input.disposition === "RESTOCK" && slice.sellerType !== "FIRST_PARTY") {
       throw invalid("Only BeautyBOX's own products can be put back in stock.", [{ field: "disposition", message: "Not for a shop's product." }]);
@@ -490,9 +505,9 @@ async function recordReturn(
   }
 
   // Sellers last (DR-011: ASC id), then their entries; postLedgerEntry skips a zero amount.
-  // The shops of a request this may close too, because closing it frees their earnings for a payout.
-  const requestSellers = answered
-    ? orderLines.filter((l) => answered.units.has(l.id)).map((l) => l.variant.product.sellerId)
+  // The shops of the request too: recording a shop's last part, or what completes the request, frees earnings for a payout.
+  const requestSellers = returnRequest
+    ? orderLines.filter((l) => asked.has(l.id)).map((l) => l.variant.product.sellerId)
       .filter((id) => slices.some((s) => s.sellerId === id && s.sellerType === "THIRD_PARTY"))
     : [];
   await lockSellers(tx, [...charges.map((c) => c.slice.sellerId), ...requestSellers]);
@@ -512,8 +527,7 @@ async function recordReturn(
   }
 
   if (returnRequest && answered) {
-    for (const p of planned) answered.units.get(p.orderLineId)!.recorded += p.quantity;
-    const completed = [...answered.units.values()].every((line) => line.recorded === line.asked);
+    const completed = [...answered].every(([orderLineId, units]) => planned.some((p) => p.orderLineId === orderLineId && p.quantity === units));
     // Taking the items back approves a request nobody decided on yet.
     const state = completed ? "COMPLETED" : "APPROVED";
     await tx.returnRequest.update({
