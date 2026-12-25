@@ -12091,6 +12091,20 @@
               }
             },
             "description": "CC-55: who sells the product. slug is the shop page's address (GET /shops/{slug}), or null when the seller has no shop page."
+          },
+          "ratingCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Customers whose review of this product counts. 0 while reviews are switched off."
+          },
+          "ratingAverage": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 5,
+            "description": "One decimal place; null until the product has a rating, and while reviews are switched off."
           }
         },
         "required": [
@@ -15495,6 +15509,10 @@
           "shopperAccountsEnabled": {
             "type": "boolean",
             "description": "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept."
+          },
+          "reviewsEnabled": {
+            "type": "boolean",
+            "description": "Verified reviews by shoppers with an account. Off by default; writing one also needs shopperAccountsEnabled. Optional on update; left out, the current value is kept."
           }
         },
         "required": [

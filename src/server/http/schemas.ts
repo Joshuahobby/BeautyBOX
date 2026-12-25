@@ -74,6 +74,17 @@ export const customerAddressInput = z.strictObject({
   isDefault: z.boolean().optional(),
 });
 
+/** A review of a delivered product or shop (Phase 2 M4b, DR-204). The words are measured once cleaned (reviews/text.ts). */
+export const reviewInput = z.strictObject({
+  stars: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  body: z.string().max(4000).optional(),
+  displayName: z.string().max(200).optional(),
+  expectedVersion: safeInt(1).nullable(),
+});
+export const reviewReportInput = z.strictObject({
+  reason: z.enum(["NOT_ABOUT_PRODUCT", "OFFENSIVE", "PRIVATE_INFORMATION", "LOOKS_FAKE", "OTHER"]),
+});
+
 export const checkoutPatchInput = z.strictObject({
   expectedRevision: safeInt(1),
   recipient: recipientSchema,

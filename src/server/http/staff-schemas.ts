@@ -350,6 +350,8 @@ export const settingsInput = z.strictObject({
   vendorPushEnabled: z.boolean().optional(),
   // Phase 2 M4a: optional shopper accounts. Left out, the current value is kept.
   shopperAccountsEnabled: z.boolean().optional(),
+  // Phase 2 M4b: verified reviews. Left out, the current value is kept.
+  reviewsEnabled: z.boolean().optional(),
 });
 
 export const settingsUpdateInput = z.strictObject({
@@ -464,6 +466,18 @@ export const staffModerationDecisionInput = z
     }
   });
 export type StaffModerationDecisionInput = z.infer<typeof staffModerationDecisionInput>;
+
+/** GET /staff/reviews and POST /staff/reviews/{reviewId}/decision (Phase 2 M4b, DR-204). */
+export const staffReviewQuery = z.strictObject({
+  filter: z.enum(["WAITING", "REPORTED", "ALL"]).optional(),
+  cursor: z.string().max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+export const staffReviewDecisionInput = z.strictObject({
+  decision: z.enum(["PUBLISH_TEXT", "HIDE_TEXT", "HIDE_REVIEW", "RESTORE"]),
+  reason: z.string().max(500),
+  expectedVersion: safeInt(1),
+});
 
 // ---- Marketplace engine: payouts, pickups, split trips and holds (Phase 2 M3b-1, CC-54) --------
 //

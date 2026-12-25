@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access";
 import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
+import { clearReviewWords } from "@/modules/reviews/reviews";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
 import { setCommandTimeouts } from "@/modules/shared/locks";
@@ -125,6 +126,8 @@ export async function deleteAccount(
     await tx.customerAddress.deleteMany({ where: { customerId } });
     await tx.customerFavorite.deleteMany({ where: { customerId } });
     await tx.customerSession.deleteMany({ where: { customerId } });
+    // DR-204: the stars of their reviews go on counting, without the words and the name.
+    await clearReviewWords(tx, customerId, at);
     for (const orderId of unpaid) await endRequestAndAlerts(tx, orderId, "ACCOUNT_DELETED", customerId, requestId);
     const { supabaseUserId } = await tx.customerProfile.findUniqueOrThrow({ where: { id: customerId }, select: { supabaseUserId: true } });
     if (supabaseUserId) {

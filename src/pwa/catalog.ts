@@ -32,7 +32,7 @@ function snapshot(
   p: PublicProduct,
   origin: string,
   base: string,
-): PublicProduct {
+): Omit<PublicProduct, "ratingCount" | "ratingAverage"> {
   if (
     typeof p.slug !== "string" ||
     !Array.isArray(p.variants) ||

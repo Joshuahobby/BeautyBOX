@@ -4072,6 +4072,18 @@ schemas.Settings.properties.shopperAccountsEnabled = {
   description:
     "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept.",
 };
+// Phase 2 M4b, DR-204: the switch for verified reviews, and the rating a product shows.
+schemas.Settings.properties.reviewsEnabled = {
+  type: "boolean",
+  description:
+    "Verified reviews by shoppers with an account. Off by default; writing one also needs shopperAccountsEnabled. Optional on update; left out, the current value is kept.",
+};
+schemas.Product.properties.ratingCount = {
+  type: "integer", minimum: 0, description: "Customers whose review of this product counts. 0 while reviews are switched off.",
+};
+schemas.Product.properties.ratingAverage = {
+  type: ["number", "null"], minimum: 1, maximum: 5, description: "One decimal place; null until the product has a rating, and while reviews are switched off.",
+};
 const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
 const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];
 const nezaMetricEvents = [

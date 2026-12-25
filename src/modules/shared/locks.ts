@@ -34,6 +34,11 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // lots (payments/start-payment.ts). A browser whose session ended elsewhere takes the checkouts and the orders
 // only (closeEndedSession, customers/identity.ts), and so does one in which somebody else signed in.
 //
+// Verified reviews (M4b): for a shop review its vendor_order (KEY SHARE, as the foreign key takes) ->
+// customer_profile -> order_claims -> the one product or the one seller -> the review.
+// Never both a product and a seller, because a seller's own commands lock the seller before the product. A staff
+// decision starts at the product or seller. An account deletion clears the words of its reviews without either.
+//
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.
 

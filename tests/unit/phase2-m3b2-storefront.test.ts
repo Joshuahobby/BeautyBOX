@@ -153,6 +153,8 @@ function product(seller?: PublicProduct["seller"]): PublicProduct {
     images: [],
     variants: [{ id: "00000000-0000-4000-8000-0000000000ab", priceRwf: 12000, regularPriceRwf: null, isAvailable: true }] as unknown as PublicProduct["variants"],
     offer: null,
+    ratingCount: 0,
+    ratingAverage: null,
     ...(seller ? { seller } : {}),
   };
 }
