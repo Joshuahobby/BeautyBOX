@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reviewChoices, reviewWordsLabel } from "@/components/staff/review-choices";
+import { reviewChoices, reviewHasChanged, reviewWordsLabel } from "@/components/staff/review-choices";
 import { decisionsFor, REVIEW_DECISIONS } from "@/modules/reviews/decisions";
 
 // Phase 2 M4b Task 8A, DR-204: what staff are told before and after a decision is true in every state.
@@ -12,6 +12,15 @@ const choicesOf = (state: State, openReports = 0) =>
   reviewChoices({ ...state, decisions: decisionsFor({ ...state, removedAt: null }, openReports) });
 const choice = (state: State, decision: (typeof REVIEW_DECISIONS)[number], openReports = 0) =>
   choicesOf(state, openReports).find((one) => one.decision === decision)!;
+
+describe("a decision that is refused", () => {
+  it("says that the review changed only when it did, not when its product or shop was busy", () => {
+    const changed = (code: string, status = 409) => reviewHasChanged({ status, code });
+    expect([changed("VERSION_CONFLICT"), changed("ACTION_NOT_ALLOWED")]).toEqual([true, true]);
+    expect(changed("CONFLICT")).toBe(false);
+    expect([changed("IDEMPOTENCY_CONFLICT"), changed("VALIDATION_ERROR", 422)]).toEqual([false, false]);
+  });
+});
 
 describe("what staff read about a decision on a review", () => {
   it("says that words are public only for a review that is shown", () => {

@@ -127,7 +127,7 @@ export function ReviewForm({
   draft: Draft;
   onChange: (draft: Draft) => void;
   onSaved: (review: ReviewView) => void;
-  /** Reads the order's reviews again, and the version that the next save has to name. */
+  /** Reads the order's reviews again, and the version that the next save has to name. Throws when it cannot. */
   onReload: () => Promise<unknown>;
   /** Being sent. The caller holds it, because nothing may close or skip the form meanwhile. */
   busy: boolean;
@@ -175,8 +175,13 @@ export function ReviewForm({
     } catch (e) {
       if (isDefiniteRejection(e)) onChange({ ...draft, sent: undefined });
       if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
-        await onReload();
-        setNotice("changed");
+        // Without the new version the next save is refused again, so the shopper is not told to send it.
+        try {
+          await onReload();
+          setNotice("changed");
+        } catch (failed) {
+          setError(failed);
+        }
       } else if (e instanceof ApiError && e.status === 404) setNotice("gone");
       else if (!(e instanceof ApiError) || !show(Object.fromEntries(e.fieldErrors.map(({ field, message }) => [field, message])))) setError(e);
     } finally {

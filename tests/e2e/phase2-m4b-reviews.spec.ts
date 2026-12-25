@@ -294,6 +294,12 @@ test("an edit goes back to the check, and a review that changed elsewhere keeps 
   await expect(drawer(page).getByRole("button", { name: "Skip" })).toHaveCount(0);
   await star(page, "2 stars, bad").check();
   await field(page, "Your words (optional)").fill("It melted in the sun.");
+  // Reading it again fails too: sending it now would only be refused again, so the shopper hears what went wrong.
+  await page.route(new RegExp(`/api/v1/orders/${orderId}/reviews$`), (route) => route.abort(), { times: 1 });
+  await press(drawer(page), "Send review");
+  await expect(drawer(page).getByRole("alert").filter({ visible: true })).toContainText("We couldn't reach BeautyBOX");
+  await expect(inside(drawer(page), "This review changed since you opened it.")).toHaveCount(0);
+  await expect(field(page, "Your words (optional)")).toHaveValue("It melted in the sun.");
   await press(drawer(page), "Send review");
   await expect(inside(drawer(page), "This review changed since you opened it.")).toBeVisible();
   await expectSound(page, "review changed elsewhere");
@@ -304,7 +310,7 @@ test("an edit goes back to the check, and a review that changed elsewhere keeps 
   await expect(inside(card(page), "Thank you for your review.")).toBeVisible();
   await expect(inside(card(page), PENDING)).toBeVisible();
   expect(await productReview(orderId, shop.productTitle)).toMatchObject({ stars: 2, body: "It melted in the sun.", text_state: "PENDING", version: 3 });
-  errors.expectClean([refused(409, "/reviews/products/")]);
+  errors.expectClean([refused(409, "/reviews/products/"), /ERR_FAILED.*\/reviews/]);
 });
 
 test("typed words survive a failed save and a closed drawer, and nothing of them stays after a sign-out", async ({ page, context }) => {

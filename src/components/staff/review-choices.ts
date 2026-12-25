@@ -57,3 +57,10 @@ export function reviewChoices(review: State & Pick<StaffReview, "decisions">): (
     ...(keep ? [{ ...KEEP, decision: keep }] : []),
   ];
 }
+
+/**
+ * Whether a refused decision means that the review is no longer as it was read. Not when the product or shop was
+ * only busy (CONFLICT): then nothing has changed, and the same decision can be sent again.
+ */
+export const reviewHasChanged = ({ status, code }: { status: number; code: string }): boolean =>
+  status === 409 && code !== "IDEMPOTENCY_CONFLICT" && code !== "CONFLICT";

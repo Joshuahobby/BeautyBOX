@@ -4,10 +4,11 @@ import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
+import { commandTransaction } from "@/modules/shared/locks";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { db, transaction, type Tx } from "@/server/db";
+import { db, type Tx } from "@/server/db";
 import { afterDecision, changesReview, decisionsFor, type ReviewDecision } from "./decisions";
 import { lockRated, recomputeRating } from "./ratings";
 import { findReview, isUuid, lockReview, reviewColumns, TABLE, type RatingState, type ReviewKind, type ReviewRow, type TextState } from "./rows";
@@ -113,7 +114,7 @@ export async function decideReview(
   const reason = input.reason.trim();
   if (!reason) throw new DomainError("VALIDATION_ERROR", "Give a reason.", { fieldErrors: [{ field: "reason", message: "Required." }] });
   assertSafeStaffReason(reason);
-  return transaction(async (tx) => {
+  return commandTransaction(async (tx) => {
     const found = await findReview(tx, reviewId);
     if (!found) throw notFound();
     const { kind, subjectId } = found;
@@ -148,5 +149,5 @@ export async function decideReview(
     });
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: TABLE[kind].entityType, resourceId: reviewId, responseStatus: 200 });
     return decided(kind, row);
-  });
+  }, "The product or shop of this review is being updated. Please try again in a moment.");
 }

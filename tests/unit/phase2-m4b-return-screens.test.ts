@@ -31,6 +31,11 @@ describe("what a return would give back", () => {
   it("is written as one amount, or as a range", () => {
     expect(estimateText({ minRefundRwf: 5_000, maxRefundRwf: 5_000 })).toBe("Estimated refund RWF 5,000");
     expect(estimateText({ minRefundRwf: 3_000, maxRefundRwf: 5_000 })).toBe("Estimated refund RWF 3,000 to RWF 5,000");
+    expect(estimateText({ minRefundRwf: 0, maxRefundRwf: 5_000 })).toBe("Estimated refund RWF 0 to RWF 5,000");
+  });
+
+  it("is not told when there would be nothing to give back", () => {
+    expect(estimateText({ minRefundRwf: 0, maxRefundRwf: 0 })).toBeNull();
   });
 });
 
@@ -51,17 +56,21 @@ describe("a request in plain words", () => {
   const NO_REFUND = { checking: false, approved: false, direct: false };
   const said = (state: Parameters<typeof requestText>[0], news: Partial<typeof NO_REFUND> = {}) => requestText(state, { ...NO_REFUND, ...news });
 
+  /** How many of each line came back. */
+  const received = (...counts: number[]) => counts.map((recordedQuantity) => ({ recordedQuantity }));
+
   it("has a label with an icon and a sentence for every state", () => {
-    expect(requestPill({ state: "REQUESTED", recordedRefundRwf: 0 })).toMatchObject({ label: "Waiting for our answer" });
+    expect(requestPill({ state: "REQUESTED", lines: received(0) })).toMatchObject({ label: "Waiting for our answer" });
     expect(said("REQUESTED")).toBe(RETURN_COPY.asked);
-    expect(requestPill({ state: "APPROVED", recordedRefundRwf: 0 })).toMatchObject({ label: "Approved" });
+    expect(requestPill({ state: "APPROVED", lines: received(0) })).toMatchObject({ label: "Approved" });
     expect(said("APPROVED")).toBe(RETURN_COPY.asked);
-    expect(requestPill({ state: "COMPLETED", recordedRefundRwf: 5_000 })).toMatchObject({ label: "Finished" });
+    expect(requestPill({ state: "COMPLETED", lines: received(1) })).toMatchObject({ label: "Finished" });
     expect(said("COMPLETED")).toBe("We have received your return. There is no refund for it.");
-    expect(requestPill({ state: "DECLINED", recordedRefundRwf: 0 })).toMatchObject({ label: "Not accepted" });
+    expect(requestPill({ state: "DECLINED", lines: received(0) })).toMatchObject({ label: "Not accepted" });
     expect(said("DECLINED")).toBeNull();
-    expect(requestPill({ state: "DECLINED", recordedRefundRwf: 5_000 })).toMatchObject({ label: "Closed" });
-    expect(requestPill({ state: "CANCELLED", recordedRefundRwf: 0 })).toMatchObject({ label: "Cancelled" });
+    // We received a part of it, whatever that part gives back.
+    expect(requestPill({ state: "DECLINED", lines: received(0, 1) })).toMatchObject({ label: "Closed" });
+    expect(requestPill({ state: "CANCELLED", lines: received(0) })).toMatchObject({ label: "Cancelled" });
     expect(said("CANCELLED")).toBe("You cancelled this request.");
   });
 

@@ -117,14 +117,8 @@ export function OrderReviews({
   const current = asking ? parts.find((part) => part.id === asking.ids[asking.at]) : undefined;
   const say = (text: string) => setDone((before) => ({ text, times: (before?.times ?? 0) + 1 }));
 
-  async function load(): Promise<boolean> {
-    try {
-      setNewer(await api<ReviewableOrder>(`/orders/${order.id}/reviews`));
-      return true;
-    } catch {
-      return false;
-    }
-  }
+  const reload = async () => setNewer(await api<ReviewableOrder>(`/orders/${order.id}/reviews`));
+  const load = () => reload().then(() => true, () => false);
 
   function open(part: ReviewPart) {
     const others = part.review ? [] : parts.filter((other) => other.id !== part.id && other.canReview && !other.review);
@@ -289,7 +283,7 @@ export function OrderReviews({
               setDrafts((before) => without(before, current.id));
               next(true);
             }}
-            onReload={load}
+            onReload={reload}
             busy={sending}
             onBusy={setSending}
             cancel={

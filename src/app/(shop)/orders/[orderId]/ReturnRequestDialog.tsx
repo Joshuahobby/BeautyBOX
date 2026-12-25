@@ -111,7 +111,9 @@ export function ReturnRequestDialog({ options, canAsk, onOpenChange, onReread }:
         go("items");
         setProblem(field.message);
         // The limits beside the items are the old ones: this step shows them, so they are read again now.
+        // The window may be closed before they arrive, and its button may then be gone.
         stale.current = false;
+        onReread(null);
         router.refresh();
       } else if (field?.field === "details") {
         go("details");
@@ -254,10 +256,12 @@ export function ReturnRequestDialog({ options, canAsk, onOpenChange, onReread }:
                     {estimate.maxCollectionFeeRwf > 0 ? <div><dt>Collection fee, which you pay</dt><dd className="tabular">up to {formatRwf(estimate.maxCollectionFeeRwf)}</dd></div> : null}
                   </dl>
                   {details.trim() ? <p className={styles.words}>{details.trim()}</p> : null}
-                  <div>
-                    <p className={styles.estimate + " tabular"}>{estimateText(estimate)}</p>
-                    <p className={styles.intro}>{copy.confirmLater}</p>
-                  </div>
+                  {estimateText(estimate) ? (
+                    <div>
+                      <p className={styles.estimate + " tabular"}>{estimateText(estimate)}</p>
+                      <p className={styles.intro}>{copy.confirmLater}</p>
+                    </div>
+                  ) : null}
                 </>
               ) : null}
 

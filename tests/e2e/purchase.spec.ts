@@ -94,6 +94,33 @@ test("a verified failure releases the way to a fresh review, never an automatic 
   ).toBeVisible();
 });
 
+test("going back and on again with the same details neither saves nor quotes them again", async ({ page }) => {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (/\/api\/v1\/checkouts\/[^/]+(\/quotes)?$/.test(request.url()) && request.method() !== "GET") sent.push(request.method());
+  });
+  const review = page.getByRole("heading", { name: "Review and pay" }).filter({ visible: true });
+  const onward = page.getByRole("button", { name: "Continue to payment" }).filter({ visible: true });
+  const back = page.getByRole("button", { name: "Change location", exact: true }).filter({ visible: true });
+  await addSimpleToCart(page, "mascara-twinkle-lengthen");
+  await checkoutToPayment(page);
+  await back.click();
+  await page.getByText("Add landmark or delivery instructions (optional)").filter({ visible: true }).click();
+  // Two spaces: the shop keeps one.
+  await page.getByLabel("Landmark", { exact: false }).fill("Blue  gate");
+  await page.getByLabel("Delivery instructions", { exact: false }).fill("Call first. \nThen  ring.");
+  sent.length = 0;
+  await onward.click();
+  await expect(review).toBeVisible();
+  expect(sent).toEqual(["PATCH", "POST"]);
+
+  await back.click();
+  await expect(page.getByLabel("Landmark", { exact: false })).toHaveValue("Blue  gate");
+  await onward.click();
+  await expect(review).toBeVisible();
+  expect(sent).toEqual(["PATCH", "POST"]);
+});
+
 test("variant choice is required and unavailable shades cannot be chosen", async ({
   page,
 }) => {

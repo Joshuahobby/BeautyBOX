@@ -9,6 +9,7 @@ import { FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import { FakeSmsAdapter } from "@/adapters/sms/fake";
 import type { OrderViewer } from "@/modules/orders/access";
+import { getCustomerOrderView } from "@/modules/orders/customer-views";
 import { sellerBalances } from "@/modules/ledger/ledger";
 import { opsSummary } from "@/modules/ops/summary";
 import { attentionCounts } from "@/modules/staff/overview";
@@ -422,9 +423,13 @@ describe("the estimate", () => {
     expect(returned.refundRwf).toBe(first.estimate!.maxRefundRwf);
     const next = await record(order.orderId, [{ id: order.line.id }], { returnRequestId: second.id });
     expect(next.refundRwf).toBe(second.estimate!.maxRefundRwf);
-    expect((await getReturnOptions(order.viewer, order.orderId)).requests.map((r) => [r.state, r.estimate, r.recordedRefundRwf]).sort()).toEqual([
+    expect((await listReturnRequests(ops, { orderId: order.orderId })).items.map((r) => [r.state, r.estimate, r.recordedRefundRwf]).sort()).toEqual([
       ["COMPLETED", null, 1_000], ["COMPLETED", null, 2_999],
     ]);
+    // The shopper is told no amount that Finance has not approved (RF-17).
+    const told = (await getReturnOptions(order.viewer, order.orderId)).requests;
+    expect(told).toHaveLength(2);
+    for (const one of told) expect(one).not.toHaveProperty("recordedRefundRwf");
   });
 
   it("shows a change of mind as the items' value less a collection fee of up to the delivery fee", async () => {
@@ -689,6 +694,27 @@ describe("what the shopper is told about a refund", () => {
     await record(next.orderId, [{ id: next.line.id }], { returnRequestId: second.id });
     await decideOn(next.orderId, "REJECT");
     expect(await newsOf(second.id)).toEqual({ ...NONE, checking: true });
+  });
+
+  it("never points at a refund that the order page does not show: one that failed before a newer one from the same payment", async () => {
+    const order = await delivered([single(5_000n), single(6_000n)]);
+    const [first, second] = [await ask(order, asking([{ id: order.lines[0]!.id }])), await ask(order, asking([{ id: order.lines[1]!.id }]))];
+    /** The refund for the return of this line is approved, and ends so. */
+    const refund = async (line: string, request: string, state: "FAILED" | "SUCCEEDED") => {
+      await record(order.orderId, [{ id: line }], { returnRequestId: request });
+      const { id } = await db().refund.findFirstOrThrow({ where: { state: "REQUESTED", refundCase: { orderId: order.orderId } } });
+      await decideOn(order.orderId, "APPROVE");
+      await ownerQuery("UPDATE commerce.refunds SET state = $2::commerce.\"RefundState\" WHERE id = $1", [id, state]);
+      return id;
+    };
+    const shown = async () => (await getCustomerOrderView(order.orderId, order.viewer)).refunds.map((r) => [r.id, r.state]);
+    const failed = await refund(order.lines[0]!.id, first.id, "FAILED");
+    expect(await shown()).toEqual([[failed, "FAILED"]]);
+    expect(await newsOf(first.id)).toEqual({ ...NONE, approved: true });
+
+    const paid = await refund(order.lines[1]!.id, second.id, "SUCCEEDED");
+    expect(await shown()).toEqual([[paid, "SUCCEEDED"]]);
+    expect([await newsOf(first.id), await newsOf(second.id)]).toEqual([{ ...NONE, checking: true }, { ...NONE, approved: true }]);
   });
 
   it("tells apart the two returns of one request", async () => {

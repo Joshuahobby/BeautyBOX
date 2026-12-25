@@ -88,6 +88,7 @@ function CancelRequest({ request, onReread }: { request: ReturnRequestView; onRe
 
 function Request({ request, refund, onReread }: { request: ReturnRequestView; refund?: RefundNews; onReread: Reread }) {
   const text = requestText(request.state, refund);
+  const estimate = request.estimate && estimateText(request.estimate);
   return (
     <li className={order.trip}>
       <div className={order.tripHead} data-request>
@@ -110,9 +111,9 @@ function Request({ request, refund, onReread }: { request: ReturnRequestView; re
           <p className={styles.words}>{request.staffMessage}</p>
         </div>
       ) : null}
-      {request.estimate ? (
+      {estimate ? (
         <div>
-          <p className={styles.estimate + " tabular"}>{estimateText(request.estimate)}</p>
+          <p className={styles.estimate + " tabular"}>{estimate}</p>
           <p className={styles.intro}>{copy.confirmLater}</p>
         </div>
       ) : null}

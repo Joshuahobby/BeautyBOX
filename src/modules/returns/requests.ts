@@ -7,7 +7,7 @@ import { cleanText } from "@/modules/customers/text";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { canViewOrder, orderAccess, viewerKey, type OrderViewer } from "@/modules/orders/access";
-import { isRefundShown } from "@/modules/orders/customer-views";
+import { shownRefunds } from "@/modules/orders/customer-views";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -95,15 +95,13 @@ export type ReturnRequestView = {
   lines: { orderLineId: string; title: string; attributes: Record<string, string>; quantity: number; recordedQuantity: number }[];
   /** What the units still to be recorded would give back, for the reason the shopper gave. null once the request is closed. */
   estimate: ReturnEstimate | null;
-  /** The refunds of the returns recorded for this request so far. */
-  recordedRefundRwf: number;
 };
 /**
  * What the shopper may know about the refunds of what we received for a request: never an amount, because a recorded return
  * only asks Finance for the refund (RF-17). All false: there is no refund.
  */
 export type RefundNews = {
-  /** A refund waits for Finance, and is not on the order page yet. */
+  /** A refund is owed, and the order page shows none for it: it waits for Finance, or has to be made again. */
   checking: boolean;
   /** A refund is approved, so the order page shows it. */
   approved: boolean;
@@ -130,7 +128,13 @@ export type ReturnOptions = {
   /** The newest first. */
   requests: ReturnRequestView[];
 };
-export type StaffReturnRequest = ReturnRequestView & { orderReference: string; decidedByStaffId: string | null };
+/** For staff only: the shopper is never told an amount that Finance has not approved (RF-17). */
+export type StaffReturnRequest = ReturnRequestView & {
+  orderReference: string;
+  decidedByStaffId: string | null;
+  /** The refunds of the returns recorded for this request so far. */
+  recordedRefundRwf: number;
+};
 
 const invalid = (message: string, field: string, detail = message) => new DomainError("VALIDATION_ERROR", message, { fieldErrors: [{ field, message: detail }] });
 const notAllowed = (message: string) => new DomainError("ACTION_NOT_ALLOWED", message);
@@ -190,7 +194,6 @@ function describe(order: OrderWithReturns) {
         orderLineId, title: orderLine.title, attributes: orderLine.attributes as Record<string, string>, quantity, recordedQuantity,
       })),
       estimate,
-      recordedRefundRwf: toRwf(sum(recorded.map((record) => record.refundRwf))),
     };
   });
 
@@ -234,19 +237,27 @@ export async function getReturnOptions(viewer: OrderViewer, orderId: string): Pr
   };
 }
 
-/** For the order page, by request. The staff API carries the recorded amounts instead. */
+/** For the order page, by request. Only the staff list of requests carries the recorded amounts. */
 export async function refundNews(requestIds: string[]): Promise<Map<string, RefundNews>> {
   const records = await db().returnRecord.findMany({
     where: { returnRequestId: { in: requestIds }, refundRwf: { gt: 0n } },
-    select: { id: true, returnRequestId: true, refundRwf: true, refundObligations: { select: { allocations: { select: { refund: { select: { state: true } } } } } } },
+    select: { id: true, returnRequestId: true, refundRwf: true, refundObligations: { select: { allocations: { select: { refundId: true } } } } },
   });
-  const shortfalls = await db().refundObligation.findMany({
-    where: { dedupeKey: { in: records.map((record) => `return:${record.id}:shortfall`) } }, select: { dedupeKey: true, amountRwf: true },
-  });
+  const [shortfalls, refunds] = await Promise.all([
+    db().refundObligation.findMany({
+      where: { dedupeKey: { in: records.map((record) => `return:${record.id}:shortfall`) } }, select: { dedupeKey: true, amountRwf: true },
+    }),
+    // Every refund of the order: a later one can take the place of a failed one on the page.
+    db().refund.findMany({
+      where: { refundCase: { order: { returnRequests: { some: { id: { in: requestIds } } } } } },
+      select: { id: true, receiptId: true, state: true, verificationFlag: true, createdAt: true },
+    }),
+  ]);
+  const shown = new Set(shownRefunds(refunds).map((refund) => refund.id));
   const news = new Map<string, RefundNews>();
   for (const record of records) {
     const direct = shortfalls.find((o) => o.dedupeKey === `return:${record.id}:shortfall`)?.amountRwf ?? 0n;
-    const approved = record.refundObligations.some((o) => o.allocations.some(({ refund }) => isRefundShown(refund.state)));
+    const approved = record.refundObligations.some((o) => o.allocations.some(({ refundId }) => shown.has(refundId)));
     const so = news.get(record.returnRequestId!);
     news.set(record.returnRequestId!, {
       checking: so?.checking || (!approved && record.refundRwf > direct),
@@ -283,7 +294,11 @@ export async function listReturnRequests(
   const orders = await db().order.findMany({ where: { id: { in: [...new Set(page.map((row) => row.orderId))] } }, include: ORDER });
   const items = page.map((row) => {
     const order = orders.find((o) => o.id === row.orderId)!;
-    return { ...requestIn(order, row.id), orderReference: order.reference, decidedByStaffId: row.decidedByStaffId };
+    const recorded = order.returnRecords.filter((record) => record.returnRequestId === row.id);
+    return {
+      ...requestIn(order, row.id), orderReference: order.reference, decidedByStaffId: row.decidedByStaffId,
+      recordedRefundRwf: toRwf(sum(recorded.map((record) => record.refundRwf))),
+    };
   });
   return { items, nextCursor: rows.length > limit ? page.at(-1)!.id : null };
 }

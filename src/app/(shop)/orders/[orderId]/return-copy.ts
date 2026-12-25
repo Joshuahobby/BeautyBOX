@@ -51,8 +51,9 @@ export function estimateFor(
   return { itemsRwf, deliveryRefundRwf: options.deliveryRefundRwf, maxCollectionFeeRwf: 0, minRefundRwf: refund, maxRefundRwf: refund };
 }
 
-export const estimateText = ({ minRefundRwf, maxRefundRwf }: Pick<Estimate, "minRefundRwf" | "maxRefundRwf">): string =>
-  `Estimated refund ${minRefundRwf === maxRefundRwf ? "" : `${formatRwf(minRefundRwf)} to `}${formatRwf(maxRefundRwf)}`;
+/** null when there is nothing to give back: nobody is told of a refund of RWF 0. */
+export const estimateText = ({ minRefundRwf, maxRefundRwf }: Pick<Estimate, "minRefundRwf" | "maxRefundRwf">): string | null =>
+  maxRefundRwf === 0 ? null : `Estimated refund ${minRefundRwf === maxRefundRwf ? "" : `${formatRwf(minRefundRwf)} to `}${formatRwf(maxRefundRwf)}`;
 
 // ---- Whether the shopper can ask ----
 
@@ -69,12 +70,14 @@ export function askNotice(
 
 // ---- A request ----
 
-export function requestPill({ state, recordedRefundRwf }: Pick<ReturnRequestView, "state" | "recordedRefundRwf">): StatusPill {
+export function requestPill(
+  { state, lines }: Pick<ReturnRequestView, "state"> & { lines: Pick<ReturnRequestView["lines"][number], "recordedQuantity">[] },
+): StatusPill {
   switch (state) {
     case "REQUESTED": return { tone: "pending", icon: "clock", label: "Waiting for our answer" };
     case "APPROVED": return { tone: "packed", icon: "package", label: "Approved" };
     case "COMPLETED": return { tone: "delivered", icon: "check", label: "Finished" };
-    case "DECLINED": return { tone: "pending", icon: "alert", label: recordedRefundRwf > 0 ? "Closed" : "Not accepted" };
+    case "DECLINED": return { tone: "pending", icon: "alert", label: lines.some((line) => line.recordedQuantity > 0) ? "Closed" : "Not accepted" };
     case "CANCELLED": return { tone: "packed", icon: "x", label: "Cancelled" };
   }
 }
