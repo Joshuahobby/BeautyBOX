@@ -1,5 +1,17 @@
 # Test evidence
 
+## Reviews after a change-of-mind return (DR-207) — 26 December 2026
+
+The founder decided that a review keeps counting when the buyer later returns the item as a change of mind. The application already does this, so only a test was added, on branch `t3/phase2-m4-release-docs` on top of `b35e66a`, whose application code is that of `50b2abd`.
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run --project integration tests/integration/phase2-m4b-reviews.test.ts` (local PostgreSQL 16) | 32 passed, 1 of them new |
+| The new test with the rating changed on purpose to leave out returned items | Fails, as it should; the change was undone |
+| `npx tsc --noEmit`, and ESLint on the changed test | Passed |
+
+**Not run locally, and why:** the other tests and the browser tests, because no application code changed. GitHub Actions runs them all on the pull request.
+
 ## Phase 2 Milestone 4 approved texts deployed — 25 December 2026
 
 [PR #120](https://github.com/Joshuahobby/BeautyBOX/pull/120) was merged to `main` as `50b2abdff3455555daa4a750764f4906886596a8` on the founder's yes of 25 December 2026. The merged files are the same as at the branch head `0b7871a47cf125e848f98448c0249f4b6f2a13f7`. PR #119 (documents only) is part of it and shows as merged. The steps of the [runbook](DEPLOYMENT.md#phase-2-milestone-4-keeping-periods-25-december-2026) were followed in order.
@@ -33,7 +45,7 @@
 | `/login` and `/account` as a browser opens them; `GET /api/v1/account/session` and `/account/orders` | `404`, accounts stay off |
 | Vercel runtime errors, last hour | None |
 
-**Not run, and why:** the two clean-ups on hosted data (there is nothing to clean yet); signed-in staff and seller screens on the live site (no staff or seller session was used); a live purchase. CI on the merge commit (run `51852493500`) was still running when this entry was written.
+**Not run, and why:** the two clean-ups on hosted data (there is nothing to clean yet); signed-in staff and seller screens on the live site (no staff or seller session was used); a live purchase. CI on the merge commit (run `51852493500`) finished later and passed.
 
 ## Phase 2 Milestone 4: approved texts and keeping periods — 25 December 2026
 
