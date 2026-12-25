@@ -672,6 +672,8 @@ test("off, nothing of it shows; what was asked before stays for the shopper, and
   const last = staff.page.getByRole("dialog").filter({ visible: true });
   await act(staff.page, order.reference, "Decline", "Decline request", "We could not see the fault.");
   await expect(last).toHaveCount(0);
+  // It was the last open one, so the page reads itself again and is not found any more.
+  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
   await page.reload();
   const declined = page.getByRole("list", { name: "Your return requests" }).getByRole("listitem").filter({ hasText: "Not accepted" }).filter({ visible: true });
   await expect(declined).toContainText("Message from BeautyBOX");
@@ -687,7 +689,9 @@ test("off, nothing of it shows; what was asked before stays for the shopper, and
   // The page itself is drawn on the server: a browser asks only when a shopper presses something.
   expect(calls).toHaveLength(3);
   shopper.expectClean();
-  ops.expectClean();
+  // When a page that is open is no longer found, Next.js sometimes also reports that answer as an error it recovered
+  // from (its onRecoverableError lets a 404 through). What staff see then is checked above.
+  ops.expectClean([/Minified React error #441/]);
   await staff.context.close();
 });
 
