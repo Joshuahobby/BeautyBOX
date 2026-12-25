@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { forgetShopper, hinted } from "@/components/account/AccountProvider";
+import { forgetShopper, hinted, holdQuestions, useAccount } from "@/components/account/AccountProvider";
 import { CODE_REQUIRED, CodeField, codeSent, errorText, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "@/components/account/CodeField";
 import styles from "@/components/account/Account.module.css";
 import { stopOrderAlerts } from "@/components/pwa/OrderAlerts";
@@ -67,6 +67,7 @@ export function LoginForm({
 }) {
   const purpose = connect ? "CONNECT_GOOGLE" : "SIGN_IN";
   const use = connect ? "connect" : "login";
+  const { askAgain } = useAccount();
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
   const [codeId, setCodeId] = useState<string | null>(null);
@@ -185,6 +186,7 @@ export function LoginForm({
     setCodeError(null);
     // Somebody signed in here in another tab, or was signed in before: this sign-in replaces theirs.
     const replaces = hinted() || signedInHere();
+    const askOn = holdQuestions();
     try {
       await api("/account/session", { method: "POST", body: { codeId, code, purpose } });
       newSignIn();
@@ -199,6 +201,8 @@ export function LoginForm({
     } catch (e) {
       // It may have worked: the next page then finds that what this tab keeps is older.
       if (!isDefiniteRejection(e)) newSignIn();
+      askOn();
+      void askAgain();
       lock.current = false;
       setBusy(false);
       const wrong = codeProblem(use, e);

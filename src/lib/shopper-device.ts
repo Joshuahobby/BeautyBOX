@@ -56,19 +56,31 @@ export function markFits(signedIn: boolean): boolean {
   }
 }
 
-/** Removes this tab's private entries, and the mark above. True when there were any entries. */
-export function clearPrivate(): boolean {
-  let found = false;
+/** Nobody has been signed in in this tab, as far as the next page knows. */
+export function forgetHere() {
   try {
     window.sessionStorage.removeItem(HERE);
-    for (const key of Object.keys(window.sessionStorage))
-      if (PRIVATE.test(key)) {
-        window.sessionStorage.removeItem(key);
-        found = true;
-      }
   } catch {
-    // Without storage there is nothing to remove.
+    // As above.
   }
+}
+
+const privateKeys = () => Object.keys(window.sessionStorage).filter((key) => PRIVATE.test(key));
+
+/** Does this tab hold private entries? */
+export function holdsPrivate(): boolean {
+  try {
+    return privateKeys().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes this tab's private entries, and the mark above. True when there were any entries. */
+export function clearPrivate(): boolean {
+  const found = holdsPrivate();
+  forgetHere();
+  if (found) for (const key of privateKeys()) window.sessionStorage.removeItem(key);
   return found;
 }
 

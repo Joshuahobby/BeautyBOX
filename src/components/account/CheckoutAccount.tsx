@@ -321,13 +321,26 @@ export function SaveThisAddress({ draft, addresses, onSaved }: { draft: AddressD
 
 /** A closed checkout whose bag is still waiting for a payment. */
 export const BAG_PAYING = "A payment for this bag is still being checked. Please try again in a few minutes.";
+/** After "Try again", when nothing has changed. */
+export const STILL_PAYING = "Still being checked.";
+/** The id of the button "Try again", which gets the focus back. */
+export const TRY_AGAIN = "checkout-try-again";
 
 /**
  * The order of an unfinished payment no longer opens in this browser: its account was signed out here,
  * support sent its owner a new link, or the guest session is gone. The page cannot know which, so it names
  * no reason and guesses no order. `paying`: the bag itself still waits for a payment, whoever made it.
  */
-export function ClosedOrder({ paying = false, onRetry }: { paying?: boolean; onRetry?: () => void }) {
+export function ClosedOrder({
+  paying = false,
+  onRetry,
+  trying = null,
+}: {
+  paying?: boolean;
+  onRetry?: () => void;
+  /** The last "Try again" is under way, or it changed nothing. */
+  trying?: "busy" | "same" | null;
+}) {
   const { status } = useAccount();
   if (status === "checking")
     return (
@@ -344,7 +357,7 @@ export function ClosedOrder({ paying = false, onRetry }: { paying?: boolean; onR
       actions={
         <>
           {paying && onRetry ? (
-            <Button variant="secondary" onClick={onRetry}>
+            <Button id={TRY_AGAIN} variant="secondary" busy={trying === "busy"} busyLabel="Checking" onClick={onRetry}>
               {messages.catalog.retry}
             </Button>
           ) : null}
@@ -366,6 +379,7 @@ export function ClosedOrder({ paying = false, onRetry }: { paying?: boolean; onR
       }
     >
       {paying ? <p>{BAG_PAYING}</p> : null}
+      {paying && trying === "same" ? <p role="status">{STILL_PAYING}</p> : null}
       <p>
         If you approved the payment on your phone, it still counts: do not pay again.{" "}
         {signedIn

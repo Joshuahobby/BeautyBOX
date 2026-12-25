@@ -37,11 +37,14 @@ async function loseOneAnswer(page: Page, url: string | RegExp, method = "POST") 
 }
 /** What Chrome does when it restores a page from its memory. */
 const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-/** A device with order alerts: the browser's own subscription is imitated. Returns what the page asks of the server. */
+/**
+ * A device with order alerts: the browser's own subscription is imitated. Returns what the page asks of the server.
+ * While the browser keeps the entry `slowStop`, turning them off takes as long as the page allows (three seconds).
+ */
 async function withOrderAlerts(page: Page) {
   await page.addInitScript(() => {
     const kept = { endpoint: "https://push.example.test/first", toJSON: () => ({ endpoint: "https://push.example.test/first", keys: { p256dh: "x", auth: "y" } }), unsubscribe: async () => true };
-    ServiceWorkerContainer.prototype.getRegistration = async () => ({ pushManager: { getSubscription: async () => kept } }) as never;
+    ServiceWorkerContainer.prototype.getRegistration = async () => ({ pushManager: { getSubscription: async () => (localStorage.getItem("slowStop") ? new Promise(() => {}) : kept) } }) as never;
   });
   const asked: string[] = [];
   await page.route("**/api/v1/mobile-app/alerts", (route) => {
@@ -760,6 +763,22 @@ test("a payment whose order no longer opens here sends a guest on without a wron
   await expect(closed).not.toContainText(/BB-|RWF/);
   await expectSound(page, "a closed order, signed in");
 
+  // Asking again shows that something happens, and says when nothing has changed.
+  const STILL = "Still being checked.";
+  let answer = () => {};
+  const waiting = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/checkouts/*", async (route) => {
+    await waiting;
+    await route.fallback();
+  });
+  await expect(closed.getByRole("status").filter({ hasText: STILL })).toHaveCount(0);
+  await closed.getByRole("button", { name: "Try again" }).click();
+  await expect(closed.getByRole("button", { name: "Checking" })).toBeDisabled();
+  answer();
+  await expect(closed.getByRole("status").filter({ visible: true })).toHaveText(STILL);
+  await expect(closed.getByRole("button", { name: "Try again" })).toBeFocused();
+  await page.unroute("**/api/v1/checkouts/*");
+
   // While the page still asks who is signed in, it says that it is loading.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -1026,6 +1045,136 @@ test("a server too busy to close an ended sign-in keeps the cookies, and the nex
   await expect(field(page, "Recipient name")).toHaveValue("");
   expect(await heldDetails(page)).toEqual(EMPTIED);
   expect(await hint(page)).toBe(false);
+});
+
+test("a sign-in that ended says nothing about delivery details when no checkout was emptied", async ({ page }) => {
+  // No checkout at all.
+  const email = address();
+  await signIn(page, email);
+  await page.goto("/shop");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("bb-neza-chat-v1", "[]"));
+  await endSessions(email);
+  await page.reload();
+  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, /were cleared/)).toHaveCount(0);
+  expect(await hint(page)).toBe(false);
+
+  // A payment that is still being checked: the server changes nothing about it.
+  const other = address();
+  await signIn(page, other);
+  await addSimpleToCart(page, COMB);
+  await checkoutToPayment(page);
+  await pay(page, "+250788123002");
+  await expect(page).toHaveURL(/\/payment\//);
+  await page.goto("/shop");
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("bb-neza-chat-v1", "[]"));
+  await endSessions(other);
+  await page.reload();
+  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, /were cleared/)).toHaveCount(0);
+  expect(await hint(page)).toBe(false);
+});
+
+test("the page is hidden while the alerts of the one who left are turned off", async ({ page, context, browser }) => {
+  await withOrderAlerts(page);
+  const slowly = (on: boolean) => page.evaluate((slow) => (slow ? localStorage.setItem("slowStop", "yes") : localStorage.removeItem("slowStop")), on);
+  const hidden = async () => {
+    await expect(text(page, CHECKING)).toBeVisible({ timeout: 2_500 });
+    await expect(page.locator("main").filter({ visible: true })).toHaveCount(0);
+  };
+
+  // The cookies ran out while the page stayed open.
+  const first = address("first");
+  await signIn(page, first);
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  await slowly(true);
+  await context.clearCookies({ name: /^bb_account/ });
+  await page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+  await hidden();
+  await expect(text(page, ENDED)).toBeVisible();
+  await expect(text(page, first)).toHaveCount(0);
+
+  // The sign-in ended elsewhere, and the tab keeps what was typed.
+  await slowly(false);
+  const second = address("second");
+  await signIn(page, second);
+  await addSimpleToCart(page, COMB);
+  await openCheckout(page);
+  await typeDetails(page);
+  await expect(text(page, "This order will be saved to s•••@example.test.")).toBeVisible();
+  await slowly(true);
+  await endSessions(second);
+  let answered = page.waitForResponse("**/api/v1/account/session");
+  await page.reload({ waitUntil: "commit" });
+  await answered;
+  await hidden();
+  await expect(text(page, CLEARED)).toBeVisible();
+  await expect(field(page, "Recipient name")).toHaveValue("");
+
+  // Another customer signed in while the tab slept.
+  await slowly(false);
+  await signIn(page, address("third"));
+  await openCheckout(page);
+  await typeDetails(page);
+  await expect(text(page, "This order will be saved to t•••@example.test.")).toBeVisible();
+  const elsewhere = await browser.newContext({ baseURL: appOrigin() });
+  await signIn(await elsewhere.newPage(), address("next"));
+  await context.addCookies((await elsewhere.cookies()).filter(({ name }) => /^bb_account/.test(name)));
+  await elsewhere.close();
+  await page.evaluate(() => localStorage.setItem("bb_account_visit", crypto.randomUUID()));
+  await slowly(true);
+  answered = page.waitForResponse("**/api/v1/account/session");
+  await page.reload({ waitUntil: "commit" });
+  await answered;
+  await hidden();
+  await expect(text(page, "This order will be saved to n•••@example.test.")).toBeVisible();
+  await expect(field(page, "Recipient name")).toHaveValue("");
+  await expect(text(page, "You are signed out.")).toHaveCount(0);
+});
+
+test("a late answer about an ended sign-in does not undo a new one", async ({ page }) => {
+  await withOrderAlerts(page);
+  const [first, next] = [address("first"), address("next")];
+  await signIn(page, first);
+  await endSessions(first);
+  // The question goes out with the old cookie. Its answer takes the cookies away, and comes after the new sign-in.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let asked = () => {};
+  const asking = new Promise<void>((resolve) => (asked = resolve));
+  await page.route("**/api/v1/account/session", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    asked();
+    await held;
+    const gone = "Max-Age=0; Path=/; SameSite=Lax";
+    await route
+      .fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "Set-Cookie": [`bb_account=; HttpOnly; ${gone}`, `bb_account_hint=; ${gone}`].join("\n") },
+        body: JSON.stringify({ customer: null }),
+      })
+      .catch(() => {});
+  });
+  // The minute between two codes is over.
+  await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("bb_code_")).forEach((key) => sessionStorage.removeItem(key)));
+  await page.goto("/login?next=/account");
+  await asking;
+  await page.evaluate(() => localStorage.setItem("slowStop", "yes"));
+  await field(page, "E-mail address").fill(next);
+  await button(page, "E-mail me a code").click();
+  await field(page, "6-digit code").fill(await codeFor(next));
+  const signedIn = page.waitForResponse((response) => response.url().endsWith("/account/session") && response.request().method() === "POST");
+  await button(page, "Sign in").click();
+  expect((await signedIn).status()).toBe(200);
+  await page.unroute("**/api/v1/account/session", undefined).catch(() => {});
+  release();
+  await expect(page).toHaveURL(`${appOrigin()}/account`);
+  await expect(text(page, next)).toBeVisible();
+  await expect(headerLink(page, "Your account")).toBeVisible();
+  expect(await hint(page)).toBe(true);
 });
 
 test("a tab that slept through another customer's sign-in holds nothing of the first one", async ({ page, context }) => {
