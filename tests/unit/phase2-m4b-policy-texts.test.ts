@@ -57,12 +57,20 @@ describe("the drafts about returns and reviews", () => {
       expect(text).toContain(`Last updated: ${returnRequests || reviews ? "25" : accounts ? "24" : "13"} December 2026.`);
       expect(text.includes("delivery, return and refund updates")).toBe(returnRequests);
       expect(text.includes("when your saved orders, returns and any refunds are finished")).toBe(accounts && returnRequests);
+      // Nothing deletes a return request today, so the notice stops promising it and says where it stays.
+      expect(text.includes("support messages and return information are kept only as long as needed")).toBe(!returnRequests);
+      expect(text.includes("Delivery details and support messages are kept only as long as needed to complete the order and deal with any claim about it, then deleted or anonymised. A return request stays with the record of your order.")).toBe(returnRequests);
       // The French part about the app is not touched.
       expect(policyFor("privacy", on)!.sections.filter((s) => s.language === "fr")).toEqual(POLICIES.privacy.sections.filter((s) => s.language === "fr"));
     }
     const text = words("privacy", { returnRequests: true, reviews: true });
     for (const said of [
       "It does not see who asked, the reason or what you wrote",
+      // Only an answer carries a link: "we have received your request" does not.
+      "E-mails about the return do not repeat your words or our answer. When we answer, the e-mail has a link to your order page.",
+      "Your request stays with the record of your order. We have not set a date for deleting it.",
+      // What reviews/sellers.ts compares.
+      "we compare the e-mail address and any Google connection of your account, and the e-mail address and phone numbers of the order, with those of the shops on BeautyBOX",
       "Verified purchase",
       "we erase the words and the name of your reviews",
       "The stars stay and still count",

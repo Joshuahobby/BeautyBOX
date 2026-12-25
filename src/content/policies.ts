@@ -287,7 +287,8 @@ const RETURN_REQUEST_SECTION: Policy["sections"][number] = {
   heading: "If you ask for a return",
   paragraphs: [
     "When you ask for a return on your order page, we keep these details with the order: the items and how many, the reason, whether an item you no longer want is still sealed, what you write, our answer and the dates. Please write only what we need to know about the items.",
-    "We use them to answer you, collect the items and work out your refund. BeautyBOX staff who handle orders and support can read your request. While it is open, the shop that sold the item sees only an amount that waits for a return request. It does not see who asked, the reason or what you wrote. E-mails about the return do not repeat your words or our answer: they lead to your order page. Whoever can open that page can read the request, so keep its link private.",
+    "We use them to answer you, collect the items and work out your refund. BeautyBOX staff who handle orders and support can read your request. While it is open, the shop that sold the item sees only an amount that waits for a return request. It does not see who asked, the reason or what you wrote. E-mails about the return do not repeat your words or our answer. When we answer, the e-mail has a link to your order page. Whoever can open that page can read the request, so keep its link private.",
+    "Your request stays with the record of your order. We have not set a date for deleting it.",
   ],
 };
 
@@ -295,7 +296,7 @@ const REVIEW_SECTION: Policy["sections"][number] = {
   heading: "If you write or report a review",
   paragraphs: [
     "With an account, you can review a product or a shop after it is delivered. We publish a review only because you ask us to. Everybody can see its stars, the month you wrote it and the words Verified purchase. Your words, and a name if you choose one, show after our staff have read them. We never show your e-mail address, the name on your account or your order.",
-    "Our staff can see which order a review belongs to. We check the words for phone numbers, e-mail addresses, links and order numbers, because they do not belong in a review. We also check whether the account that writes a review belongs to a shop on BeautyBOX, to keep reviews honest.",
+    "Our staff can see which order a review belongs to. We check the words for phone numbers, e-mail addresses, links and order numbers, because they do not belong in a review. To keep reviews honest, we compare the e-mail address and any Google connection of your account, and the e-mail address and phone numbers of the order, with those of the shops on BeautyBOX.",
     "You can change a review for 90 days after delivery, and remove it on your order page also after that. When you remove it, we erase your words and the name, and the stars no longer count. We keep an empty record of it, so that a review our staff took away cannot come back.",
     "If you delete your account, we erase the words and the name of your reviews. The stars stay and still count in the rating of the product or the shop, without your name or your e-mail address.",
     "Anybody can report a review. We keep the reason, the date and a code worked out from your network address, so that one person's reports of a review count once. The code does not show the address. Only our staff see reports. We have not set a date for deleting them.",
@@ -309,6 +310,9 @@ function privacyWith(policy: Policy, { returnRequests, reviews }: { returnReques
     if (!returnRequests) return dated;
     return dated
       .replace("delivery and refund updates and private order links", "delivery, return and refund updates and private order links")
+      // Nothing deletes a return request, so the notice does not promise it.
+      .replace("Delivery details, support messages and return information are kept", "Delivery details and support messages are kept")
+      .replace("then deleted or anonymised.", "then deleted or anonymised. A return request stays with the record of your order.")
       .replace("when your saved orders and any refunds are finished.", "when your saved orders, returns and any refunds are finished.");
   };
   const added = [...(returnRequests ? [RETURN_REQUEST_SECTION] : []), ...(reviews ? [REVIEW_SECTION] : [])];
