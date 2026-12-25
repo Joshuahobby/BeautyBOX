@@ -16,11 +16,11 @@ export type OperatingContext = {
   location: DispatchLocation;
 };
 
-/** Without a client, once for a whole page: its layouts and parts share one read. Outside of a page React keeps nothing. */
+/** Read once for a whole page, whose layouts and parts share it. Outside of a page, and in a transaction, read every time. */
 export async function currentSettings(
-  client?: Db | Tx,
+  client: Db | Tx = db(),
 ): Promise<SettingsVersion> {
-  return client ? latestSettings(client) : settingsOfPage();
+  return client === db() ? settingsOfPage() : latestSettings(client);
 }
 const settingsOfPage = cache(() => latestSettings(db()));
 
@@ -37,16 +37,15 @@ async function latestSettings(client: Db | Tx): Promise<SettingsVersion> {
 }
 
 export async function operatingContext(
-  client?: Db | Tx,
+  client: Db | Tx = db(),
 ): Promise<OperatingContext> {
   // Sequential on purpose: a transaction client runs one query at a time (pg warns on
   // concurrent queries on one connection).
   const settings = await currentSettings(client);
-  const reader = client ?? db();
-  const tariff = await reader.tariff.findUniqueOrThrow({
+  const tariff = await client.tariff.findUniqueOrThrow({
     where: { id: settings.activeTariffId },
   });
-  const location = await reader.dispatchLocation.findUniqueOrThrow({
+  const location = await client.dispatchLocation.findUniqueOrThrow({
     where: { id: settings.activeLocationId },
   });
   return { settings, tariff, location };

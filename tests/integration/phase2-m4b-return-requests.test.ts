@@ -655,6 +655,9 @@ describe("the pages while return requests are off", () => {
     expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, false]);
     expect(await getReturnOptions(answered.viewer, answered.orderId)).toMatchObject({ canAsk: false, requests: [{ state: "DECLINED", staffMessage: "We could not see the fault." }] });
     expect([await lookups(() => showsReturns(answered.orderId)), await lookups(() => showsReturns())]).toEqual([1, 1]);
+    // The overview counts nothing either: it needs only the answer that the menu already has.
+    const counts = (await captureSql(() => attentionCounts(false, now()))).queries.filter(({ query }) => query.includes('"return_requests"'));
+    expect(counts.map(({ query }) => /COUNT\(/.test(query))).toEqual([false]);
   });
 });
 
