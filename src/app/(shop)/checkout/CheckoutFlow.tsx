@@ -413,9 +413,10 @@ export function CheckoutFlow({
   async function retry() {
     retried.current = true;
     setTrying("busy");
-    if ((await load()) !== "failed") return; // The form opens, or another page.
-    setTrying("same");
-    focusSoon(TRY_AGAIN);
+    const failed = (await load()) === "failed";
+    // Over either way: the button is needed again when a later load fails.
+    setTrying(failed ? "same" : null);
+    if (failed) focusSoon(TRY_AGAIN); // Otherwise the form opens, or another page.
   }
   const opened = checkout !== null && formOpen && !loadError;
   useEffect(() => {

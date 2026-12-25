@@ -21,7 +21,7 @@ import styles from "./Account.module.css";
 
 /** While it stands on <html>, only the gate below is visible (src/app/globals.css). */
 const GATE = "data-account-check";
-type Gate = "checking" | "slow" | "failed";
+type Gate = "checking" | "slow" | "failed" | "leaving";
 /** "off": shopper accounts were switched off since this page was made. */
 type Answer = "answered" | "failed" | "off" | "loading again";
 
@@ -35,10 +35,14 @@ type AccountValue = {
   askAgain: () => Promise<void>;
   /** Ends this browser's sign-in with a full page load. Throws SignOutFailed when that did not work. */
   signOut: (scope?: "everywhere") => Promise<void>;
+  /** The server has ended the sign-in: shows nothing more of this page. Call forgetShopper and load a page next. */
+  hideToLeave: () => void;
 };
 
 const nothing = async () => {};
-const AccountContext = createContext<AccountValue>({ status: "off", customer: null, askAgain: nothing, signOut: nothing });
+const AccountContext = createContext<AccountValue>({
+  status: "off", customer: null, askAgain: nothing, signOut: nothing, hideToLeave: () => {},
+});
 export const useAccount = () => useContext(AccountContext);
 
 export const hinted = () => document.cookie.split("; ").includes("bb_account_hint=1");
@@ -167,10 +171,15 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
   const asking = useRef<Promise<Answer> | null>(null);
   const [gate, setGate] = useState<Gate | null>(null);
   /** Turning order alerts off can take seconds: the page shows nothing of the one who left meanwhile. */
-  const hide = useCallback(() => {
+  const hide = useCallback((why: "checking" | "leaving" = "checking") => {
     document.documentElement.setAttribute(GATE, "");
-    setGate("checking");
+    setGate(why);
   }, []);
+  const hideToLeave = useCallback(() => {
+    // Nothing else may show the page again, or load another one with its own note.
+    leaving = true;
+    hide("leaving");
+  }, [hide]);
 
   /** The person this page was made for is no longer the one signed in here. */
   const leave = useCallback((note?: "ended" | "ended-cleared"): Answer => {
@@ -205,6 +214,7 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
       if (!seen.current.email) seen.current.doubt = true;
       try {
         const customer = await whoIsSignedIn();
+        if (leaving) return "loading again"; // A sign-out went ahead of this answer.
         const known = seen.current.email;
         if (!customer) {
           // The sign-in ended elsewhere. The server closed it for this browser too and took both cookies away,
@@ -255,15 +265,14 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
   const checking = useRef(false);
   const focused = useRef<HTMLElement | null>(null);
   const check = useCallback(async () => {
-    if (checking.current) return;
+    if (checking.current || leaving) return;
     checking.current = true;
     const { doubt } = seen.current;
     setGate("checking");
     // An answer from before the page went away says nothing about now.
-    if (asking.current && (await asking.current) === "loading again") return;
-    const answer = await ask();
-    if (answer === "loading again") return;
+    const answer = asking.current && (await asking.current) === "loading again" ? "loading again" : await ask();
     checking.current = false;
+    if (answer === "loading again") return;
     if (answer === "failed") return setGate("failed");
     if (doubt || answer === "off") {
       // Somebody is signed in, but perhaps not the one this page was made for. Or there are no accounts any more.
@@ -297,8 +306,9 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
       if (!event.persisted) return;
       leaving = false;
       onHold = false;
-      if (!seen.current.email && !seen.current.doubt) return void askAgain();
       const page = document.documentElement;
+      // A page that was hidden as the shopper left has to ask, whatever it knows.
+      if (!seen.current.email && !seen.current.doubt && !page.hasAttribute(GATE)) return void askAgain();
       if (!page.hasAttribute(GATE)) focused.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       // Before the first paint, so that nothing private flashes up.
       page.setAttribute(GATE, "");
@@ -346,6 +356,7 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
       /** Known only when the server took the cookies away: it empties the checkout first, and keeps them if it could not. */
       const cleared = async () => (await open) && asked && !hinted();
       const ended = async () => {
+        hideToLeave();
         await stopOrderAlerts();
         forgetShopper(scope ? "again" : "already", await cleared());
         if (scope) window.location.assign(signInHref("/account"));
@@ -368,7 +379,9 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
         // The server clears the open checkout with the sign-in, so this is asked before.
         await open;
         await api(scope ? "/account/session?everywhere=true" : "/account/session", { method: "DELETE", signal: AbortSignal.timeout(15_000) });
-        // Only now: without a connection, or while an order is busy, they are still signed in and keep their alerts.
+        // Only now: without a connection, or while an order is busy, they are still signed in and keep their page
+        // and their alerts.
+        hideToLeave();
         await stopOrderAlerts();
       } catch (error) {
         if (sessionOver(error)) return await ended();
@@ -377,10 +390,10 @@ export function AccountProvider({ enabled, children }: { enabled: boolean; child
       forgetShopper(scope ?? "signed-out", await cleared());
       onward();
     },
-    [leave],
+    [leave, hideToLeave],
   );
 
-  const value = useMemo(() => ({ ...state, askAgain, signOut }), [state, askAgain, signOut]);
+  const value = useMemo(() => ({ ...state, askAgain, signOut, hideToLeave }), [state, askAgain, signOut, hideToLeave]);
   return (
     <AccountContext.Provider value={value}>
       {children}
@@ -411,7 +424,7 @@ function CheckingGate({ gate, onRetry }: { gate: Gate; onRetry: () => void }) {
       ) : (
         <Outcome key="checking">
           <div role="status" className="stack-3">
-            <p>Checking that you are still signed in</p>
+            <p>{gate === "leaving" ? "Signing you out" : "Checking that you are still signed in"}</p>
             {gate === "slow" ? <p>This takes longer than usual. Check your connection.</p> : null}
           </div>
         </Outcome>
