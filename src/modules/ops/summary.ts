@@ -29,6 +29,7 @@ export type OpsAlert =
   | "REFUNDS_AWAITING_DECISION"
   | "SMS_NOT_DELIVERED"
   | "CANCELLATION_REQUESTS_WAITING"
+  | "RETURN_REQUESTS_WAITING"
   | "VENDOR_EARNINGS_SKIPPED"
   | "UNSLICED_ORDER_REVISIONS";
 
@@ -74,6 +75,8 @@ export async function opsSummary() {
     )[0]!.n,
   );
   const cancellationRequests = await client.operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } });
+  // Phase 2 M4b: a shopper asked for a return and nobody has decided yet.
+  const returnRequests = await client.returnRequest.count({ where: { state: "REQUESTED" } });
   // Phase 2 M3a: every order revision has its seller slices; anything above 0 needs a person.
   const unslicedOrderRevisions = await countUnslicedRevisions(client);
   const vendorEarningsSkipped = await client.vendorOrder.count({ where: { earningsSkippedAt: { gte: recent } } });
@@ -93,6 +96,7 @@ export async function opsSummary() {
   if (refundsAwaiting > 0) alerts.push("REFUNDS_AWAITING_DECISION");
   if (smsFailed + smsUnknown > 0) alerts.push("SMS_NOT_DELIVERED");
   if (cancellationRequests > 0) alerts.push("CANCELLATION_REQUESTS_WAITING");
+  if (returnRequests > 0) alerts.push("RETURN_REQUESTS_WAITING");
   if (unslicedOrderRevisions > 0) alerts.push("UNSLICED_ORDER_REVISIONS");
   if (vendorEarningsSkipped > 0) alerts.push("VENDOR_EARNINGS_SKIPPED");
 
@@ -103,7 +107,7 @@ export async function opsSummary() {
     refunds: { awaitingDecision: refundsAwaiting, inFlight: refundsInFlight, stuckOverADay: refundsStuck, failed: refundsFailed, amountMismatch: refundMismatches, needsReview: refundReviews },
     stock: { ledgerDriftLots: ledgerDrift },
     notifications: { failed: smsFailed, outcomeUnknown: smsUnknown },
-    operations: { cancellationRequestsWaiting: cancellationRequests },
+    operations: { cancellationRequestsWaiting: cancellationRequests, returnRequestsWaiting: returnRequests },
     unslicedOrderRevisions,
     vendorEarningsSkipped,
     alerts,

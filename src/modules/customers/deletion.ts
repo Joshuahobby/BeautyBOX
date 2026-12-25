@@ -7,11 +7,12 @@ import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
 import { clearReviewWords } from "@/modules/reviews/reviews";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
-import { setCommandTimeouts } from "@/modules/shared/locks";
+import { commandTransaction, setCommandTimeouts } from "@/modules/shared/locks";
 import { identityEmailHash, lockPersonaGrants } from "@/modules/shared/personas";
 import { newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
+import { OPEN_RETURN_REQUEST_STATES } from "@/modules/returns/policy";
 import { endRequestAndAlerts } from "./claims";
 import { consumeCode, lockCustomerCodes, proofRejected, verifyCode } from "./codes";
 import { lockActiveCustomer, type CustomerContext } from "./identity";
@@ -49,24 +50,24 @@ const UNFINISHED_CASE = {
 } satisfies Prisma.RefundCaseWhereInput;
 
 /**
- * An order in the account that still needs something: paid and not delivered yet, a refund or return that
- * is not finished, or a payment being made right now. An abandoned order (unpaid, its stock hold over)
+ * Why the account cannot go yet, if an order in it still needs something: paid and not delivered yet, a refund or
+ * return that is not finished, or a payment being made right now. An abandoned order (unpaid, its stock hold over)
  * does not count. The caller holds the customer lock, which every claim also needs.
  */
 async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | null> {
-  const claim = await tx.orderClaim.findFirst({
-    where: {
-      customerId, revokedAt: null,
-      order: { OR: [
-        { state: { in: ["PAID", "PREPARING", "ON_HOLD", "DISPATCHED"] } },
-        // A return is refunded through a case too. A case closes only when all it owes has been paid back.
-        { refundCases: { some: UNFINISHED_CASE } },
-        { state: "AWAITING_PAYMENT", reservations: { some: { state: "ACTIVE", expiresAt: { gt: now() } } } },
-      ] },
-    },
-    orderBy: { createdAt: "asc" }, select: { order: { select: { reference: true } } },
-  });
-  return claim?.order.reference ?? null;
+  const referenceOf = async (reasons: Prisma.OrderWhereInput[]) => (await tx.orderClaim.findFirst({
+    where: { customerId, revokedAt: null, order: { OR: reasons } }, orderBy: { createdAt: "asc" }, select: { order: { select: { reference: true } } },
+  }))?.order.reference;
+  const unfinished = await referenceOf([
+    { state: { in: ["PAID", "PREPARING", "ON_HOLD", "DISPATCHED"] } },
+    // A return is refunded through a case too. A case closes only when all it owes has been paid back.
+    { refundCases: { some: UNFINISHED_CASE } },
+    { state: "AWAITING_PAYMENT", reservations: { some: { state: "ACTIVE", expiresAt: { gt: now() } } } },
+  ]);
+  if (unfinished) return `Order ${unfinished} is not finished yet. You can delete your account when it is delivered and any refund is complete.`;
+  // Asked for and not recorded, declined or cancelled yet. Asking also takes the customer lock.
+  const returning = await referenceOf([{ returnRequests: { some: { state: { in: OPEN_RETURN_REQUEST_STATES } } } }]);
+  return returning ? `Order ${returning} has an open return request. You can delete your account when that request is finished.` : null;
 }
 
 /**
@@ -100,8 +101,7 @@ export async function deleteAccount(
   }
   const proof = await verifyCode({ codeId: input.codeId, code: input.code, purpose: "DELETE_ACCOUNT", browserToken, sessionId: customer.sessionId });
   const { customerId } = customer;
-  await transaction(async (tx) => {
-    await setCommandTimeouts(tx);
+  await commandTransaction(async (tx) => {
     // Before any row: serializes with sign-ins and with staff and seller grants.
     await lockPersonaGrants(tx);
     // No code can be made for this account from here on, so the ones deleted below are all of them.
@@ -113,11 +113,9 @@ export async function deleteAccount(
     await tx.customerCode.deleteMany({ where: { OR: [{ customerId }, { email: customer.email, customerId: null }] } });
     const { email } = await lockActiveCustomer(tx, customerId);
 
-    const reference = await unfinishedOrder(tx, customerId);
-    if (reference) {
-      // Rolls everything back, so the code still works once the order is finished.
-      throw new DomainError("ACTION_NOT_ALLOWED", `Order ${reference} is not finished yet. You can delete your account when it is delivered and any refund is complete.`);
-    }
+    const unfinished = await unfinishedOrder(tx, customerId);
+    // Rolls everything back, so the code still works once the order is finished.
+    if (unfinished) throw new DomainError("ACTION_NOT_ALLOWED", unfinished);
 
     const at = now();
     // Read again under the customer lock: a payment that this waited for may have ended a claim.

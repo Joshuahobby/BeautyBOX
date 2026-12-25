@@ -3,7 +3,10 @@ import type { Tx } from "@/server/db";
 import { enqueueJob } from "@/modules/jobs/outbox";
 import { emailAdapter } from "@/adapters/registry";
 
-export type NotificationEvent = "ORDER_CONFIRMED" | "ORDER_ON_HOLD" | "ORDER_DISPATCHED" | "DELIVERY_PROBLEM" | "REFUND_CONFIRMED" | "ACCESS_LINK";
+export type NotificationEvent =
+  | "ORDER_CONFIRMED" | "ORDER_ON_HOLD" | "ORDER_DISPATCHED" | "DELIVERY_PROBLEM" | "REFUND_CONFIRMED" | "ACCESS_LINK"
+  // Phase 2 M4b (DR-203), by e-mail only: `intentKey` is the return request.
+  | "RETURN_REQUESTED" | "RETURN_APPROVED" | "RETURN_DECLINED" | "RETURN_CLOSED";
 
 export type NotificationChannel = "email" | "sms";
 

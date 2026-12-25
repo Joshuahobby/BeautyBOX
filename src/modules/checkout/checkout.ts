@@ -15,6 +15,7 @@ import {
   requestHash,
 } from "@/modules/idempotency/idempotency";
 import { assertBasketPurchasable, evaluateBasket } from "@/modules/cart/basket";
+import { cleanText } from "@/modules/customers/text";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import type { GuestSession } from "@/modules/session/guest-session";
 
@@ -375,7 +376,8 @@ export function validateRecipient(input: RecipientInput): {
   instructions: string | null;
 } {
   const fieldErrors: { field: string; message: string }[] = [];
-  const name = input.name.trim().replace(/\s+/g, " ");
+  // Staff and riders read these: nothing invisible, and nothing that turns the reading direction round, stays in them.
+  const name = cleanText(input.name);
   if (name.length < 1 || name.length > 120)
     fieldErrors.push({
       field: "recipient.name",
@@ -399,8 +401,8 @@ export function validateRecipient(input: RecipientInput): {
       });
     else email = rawEmail;
   }
-  const landmark = input.landmark?.trim() || null;
-  const instructions = input.instructions?.trim() || null;
+  const landmark = cleanText(input.landmark ?? "") || null;
+  const instructions = cleanText(input.instructions ?? "", { lines: true }) || null;
   if (landmark && landmark.length > 240)
     fieldErrors.push({
       field: "recipient.landmark",

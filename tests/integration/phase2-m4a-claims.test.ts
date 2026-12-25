@@ -99,6 +99,10 @@ const ids = (rows: { id: string }[]) => rows.map((row) => row.id);
 const lockWaits = async () => (await ownerQuery(
   "SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.datname = current_database()",
 )).rows[0].n as number;
+/** Transactions that hold rows of a table for update now. */
+const holds = async (table: string) => (await ownerQuery(
+  `SELECT count(*)::int AS n FROM pg_locks WHERE granted AND mode = 'RowShareLock' AND relation = 'commerce.${table}'::regclass`,
+)).rows[0].n as number;
 const untilWaiting = (count: number) => vi.waitFor(async () => expect(await lockWaits()).toBe(count), { timeout: 5_000, interval: 25 });
 /** How many deadlocks the database reported while `work` ran: transaction() tries again without a word. */
 async function deadlocksDuring(work: () => Promise<unknown>): Promise<number> {
@@ -1101,6 +1105,79 @@ describe("signing out of a shared browser", () => {
     expect((await signOut(browser, query)).status).toBe(204);
     expect((await open(browser, order.id)).status).toBe(404);
     await noDetailsLeft(browser, ready.checkout.id, 2);
+  });
+
+  const BUSY = { status: 409, body: { code: "CONFLICT", message: "One of your orders is being updated. Please try again in a moment." } };
+  /** A phone signed in to an account with a delivered order placed there and a filled-in checkout. */
+  const phoneWithOrder = async () => {
+    const { browser, guest } = await guestBrowser();
+    const order = await placeOrder(guest, oneLine());
+    const { email, customer } = await account(browser);
+    expect((await claim(browser, order.id)).status).toBe(200);
+    await db().order.update({ where: { id: order.id }, data: { state: "DELIVERED" } });
+    await addToCart(guest, shop.cleanser.id, 2);
+    const ready = await readyCheckout(guest);
+    /** With `codeUsed`, how they look after one use of the deletion code: each use counts, so that it cannot be guessed. */
+    const rows = async (codeUsed = false) => [
+      await db().checkout.findUniqueOrThrow({ where: { id: ready.checkout.id } }), await db().order.findUniqueOrThrow({ where: { id: order.id } }),
+      await claims(order.id), await db().customerProfile.findUniqueOrThrow({ where: { id: customer.customerId } }),
+      await db().customerSession.findMany({ where: { customerId: customer.customerId } }), (await db().customerCode.findMany({ where: { email }, orderBy: { id: "asc" } }))
+        .map((code) => (codeUsed && code.purpose === "DELETE_ACCOUNT" ? { ...code, attempts: code.attempts + 1 } : code)),
+    ];
+    return { browser, email, customer, order, checkoutId: ready.checkout.id, rows };
+  };
+  /** Holds a row for so many seconds, as another command would. */
+  const hold = (table: string, id: string, seconds: number) =>
+    ownerQuery(`SELECT id FROM commerce.${table} WHERE id = '${id}' FOR UPDATE; SELECT pg_sleep(${seconds})`);
+
+  it("keeps the orders open here after the account was deleted in another browser, because nobody knows any more whose they were", async () => {
+    const { browser, email, order, checkoutId } = await phoneWithOrder();
+    expect((await (await deletion(await laptopOf(browser), email))()).status).toBe(204);
+    expect(await whoAmI(browser)).toMatchObject({ status: 200, body: { customer: null } });
+    expect(signedInCookies(browser)).toEqual([]);
+    await noDetailsLeft(browser, checkoutId, 2);
+    // This phone placed the order, so it opens here as any guest's does, in no account.
+    expect((await open(browser, order.id)).status).toBe(200);
+    expect(await db().order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ guestAccessRevokedAt: null });
+    expect(await claims(order.id)).toMatchObject([{ revokedReason: "ACCOUNT_DELETED" }]);
+  });
+
+  it.each(["orders", "customer_profiles"])("answers a deletion that a busy row of %s holds up in a few seconds, and the shopper can try again", async (table) => {
+    const { browser, email, customer, order, checkoutId, rows } = await phoneWithOrder();
+    const remove = await deletion(browser, email);
+    const before = await rows(true);
+    const holding = hold(table, table === "orders" ? order.id : customer.customerId, 7);
+    await vi.waitFor(async () => expect(await holds(table)).toBeGreaterThan(0), { timeout: 5_000, interval: 25 });
+    const errors = await errorsLogged(async () => expect(await remove()).toMatchObject(BUSY));
+    expect(errors).toEqual([]);
+    expect(await rows()).toEqual(before);
+    await holding;
+    // The same code still works.
+    expect((await remove()).status).toBe(204);
+    expect((await open(browser, order.id)).status).toBe(404);
+    await noDetailsLeft(browser, checkoutId, 2);
+  });
+
+  it("answers a sign-out and a deletion that several busy rows hold up one after the other the same way", async () => {
+    const leaving = [await phoneWithOrder(), await phoneWithOrder()];
+    const [first, second] = leaving as [typeof leaving[0], typeof leaving[0]];
+    const remove = await deletion(second!.browser, second!.email);
+    const before = [await first!.rows(), await second!.rows(true)];
+    // Each row is let go before the 5 seconds for it are over, but all of them take longer than a transaction may.
+    const holding = leaving.flatMap(({ checkoutId, order, customer }) => [
+      hold("checkouts", checkoutId, 4.5), hold("orders", order.id, 9), hold("customer_profiles", customer.customerId, 13.4), hold("customer_sessions", customer.sessionId, 17.8),
+    ]);
+    await vi.waitFor(async () => expect(await holds("customer_sessions")).toBeGreaterThan(1), { timeout: 5_000, interval: 25 });
+    let answers: unknown[] = [];
+    const errors = await errorsLogged(async () => {
+      answers = await Promise.all([signOut(first!.browser, "?everywhere=true"), remove()]);
+    });
+    expect(answers).toMatchObject([BUSY, BUSY]);
+    expect(errors).toEqual([]);
+    await Promise.all(holding);
+    expect([await first!.rows(), await second!.rows()]).toEqual(before);
+    expect((await signOut(first!.browser, "?everywhere=true")).status).toBe(204);
+    expect((await remove()).status).toBe(204);
   });
 
   it("leaves a payment being checked alone when the session ended elsewhere", async () => {

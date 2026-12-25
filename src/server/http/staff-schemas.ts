@@ -1,5 +1,6 @@
 import { z } from "@/lib/validation";
 import { MODERATION_NOTE_MAX } from "@/modules/catalog/moderation-checks";
+import { RETURN_REQUEST_STATES } from "@/modules/returns/policy";
 import { hasSensitiveIdentifier, SENSITIVE_REASON_MESSAGE } from "@/modules/shared/sensitive-text";
 import { payRequestInput, recipientSchema, pointSchema } from "./schemas";
 
@@ -211,6 +212,23 @@ export const recordReturnInput = z.strictObject({
   note: reason,
   outsideWindowReason: reason.optional(),
   dryRun: z.boolean().optional(),
+  // Phase 2 M4b (DR-203): the shopper's open return request that this return answers.
+  returnRequestId: z.uuid().optional(),
+});
+
+/** GET /staff/return-requests (M4b). */
+export const staffReturnRequestQuery = z.strictObject({
+  state: z.enum(RETURN_REQUEST_STATES).optional(),
+  orderId: z.uuid().optional(),
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+/** POST /staff/return-requests/{requestId}/decision (M4b). The module cleans the message, then limits it to 300 characters. */
+export const returnDecisionInput = z.strictObject({
+  decision: z.enum(["APPROVE", "DECLINE", "CLOSE"]),
+  message: z.string().max(1000),
+  expectedVersion: version,
 });
 
 export const refundDecisionInput = z.strictObject({
@@ -350,7 +368,8 @@ export const settingsInput = z.strictObject({
   vendorPushEnabled: z.boolean().optional(),
   // Phase 2 M4a: optional shopper accounts. Left out, the current value is kept.
   shopperAccountsEnabled: z.boolean().optional(),
-  // Phase 2 M4b: verified reviews. Left out, the current value is kept.
+  // Phase 2 M4b: return requests and verified reviews. Left out, the current values are kept.
+  returnRequestsEnabled: z.boolean().optional(),
   reviewsEnabled: z.boolean().optional(),
 });
 
