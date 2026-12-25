@@ -24495,7 +24495,7 @@
               "RECORD_EXTRA_SHORTFALL",
               "MARK_UNDER_REVIEW_COMPLETE"
             ],
-            "description": "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as paid by BeautyBOX directly. MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount."
+            "description": "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as owed by BeautyBOX directly, until its payment is recorded (recordDirectRefund). MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount."
           },
           "resolvedAmountRwf": {
             "type": "integer",

@@ -111,7 +111,7 @@ The seller product, stock, offer and bundle screens and the staff Moderation pag
 
 - Dialog: "Record a return", "Items returned", "Reason for the return", "What happens to the item". Reasons: "Change of mind (unopened and sealed)", "Faulty", "Damaged", "Wrong item", "Expired". "The item is unopened and sealed". What happens: "Put back on the shelf", "Write off", "Return to the shop". "Collection fee", with the help "Starts at the delivery fee. Lower it, or enter 0, if the rider's collection cost less." "Why this return is accepted late". "Note about the items", with the help "Recorded in the order history."
 - Introduction: "Order {reference}. Record what the rider collected and Ops inspected. The refund is worked out by the server and shown before anything is saved."
-- Preview: "Refund preview", "Refund to the customer" (always the full amount), "Delivery fee refunded". When an earlier goodwill refund used up the payment, two lines under the total: "Through pawaPay" and "Paid by BeautyBOX directly".
+- Preview: "Refund preview", "Refund to the customer" (always the full amount), "Delivery fee refunded". When an earlier goodwill refund used up the payment, two lines under the total: "Through pawaPay" and "BeautyBOX pays directly".
 - Buttons and result: "Review refund", "Record return", "Back"; "Return recorded"; the announcement "Return recorded. Refund to the customer: RWF X."
 - Order page: "Returns", "No returns recorded.", "Recorded returns", with the columns "Recorded", "Reason" and "Units".
 - Screen readers: "One more {product}", "One fewer {product}", "Units of {product} to return", "of {n} that can be returned", "delivered {n}", "already returned {n}".

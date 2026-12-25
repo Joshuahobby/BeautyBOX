@@ -495,7 +495,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                             <br />
                             <span className="label-text muted">Through pawaPay {formatRwf(r.refundRwf - r.shortfallRwf)}</span>
                             <br />
-                            <span className="label-text muted">Paid by BeautyBOX directly {formatRwf(r.shortfallRwf)}</span>
+                            <span className="label-text muted">BeautyBOX pays directly {formatRwf(r.shortfallRwf)}</span>
                           </>
                         ) : null}
                       </td>
@@ -638,11 +638,11 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
           ) : null}
 
           {directRefunds.length > 0 ? (
-            <div className={styles.tableRegion} role="region" aria-label="Paid by BeautyBOX directly" tabIndex={0}>
+            <div className={styles.tableRegion} role="region" aria-label="BeautyBOX pays directly" tabIndex={0}>
               <table className={styles.table}>
                 <thead>
                   <tr>
-                    <th scope="col">Paid by BeautyBOX directly</th>
+                    <th scope="col">BeautyBOX pays directly</th>
                     <th scope="col" className={styles.num}>
                       Amount
                     </th>

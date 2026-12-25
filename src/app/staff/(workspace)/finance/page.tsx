@@ -273,7 +273,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
             Refunds BeautyBOX pays directly ({directTotal})
           </h2>
           <p className="muted">
-            The payment could no longer refund these amounts through pawaPay. Contact the shopper and send the money, then open the order and choose Record payment.
+            The payment could no longer refund these amounts through pawaPay. Ask Operations or Support to call the shopper about how to pay, send the money, then open the order and choose Record payment.
             {directTotal > directRefunds.length ? ` The oldest ${directRefunds.length} are shown.` : ""}
           </p>
           <ul className="u-m-0 u-indent">

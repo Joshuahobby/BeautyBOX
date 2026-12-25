@@ -347,7 +347,7 @@ test("what the payment can no longer refund, BeautyBOX pays directly: Finance re
   const finance = await staffPage(browser, "FINANCE");
   const money = guard(finance.context);
   await finance.page.goto(`/staff/orders/${order.id}`);
-  await expect(finance.page.getByRole("region", { name: "Paid by BeautyBOX directly" })).toHaveCount(0);
+  await expect(finance.page.getByRole("region", { name: "BeautyBOX pays directly" })).toHaveCount(0);
   await button(finance.page, /^Request refund from the payment/).click();
   const ask = dialogOf(finance.page, "Request a refund");
   await ask.getByLabel("Reason").fill("Goodwill");
@@ -384,7 +384,7 @@ test("what the payment can no longer refund, BeautyBOX pays directly: Finance re
   await expectSoundAt(finance.page, "finance with a direct refund", WIDTHS);
   await finance.page.setViewportSize({ width: 1440, height: 900 });
   await owed.getByRole("link", { name: order.reference }).click();
-  const direct = finance.page.getByRole("region", { name: "Paid by BeautyBOX directly" });
+  const direct = finance.page.getByRole("region", { name: "BeautyBOX pays directly" });
   await expect(direct).toContainText("Not paid yet");
   await button(finance.page, `Record payment of ${amount} to the shopper`).click();
   const paid = finance.page.getByRole("alertdialog", { name: "Record a direct payment" });

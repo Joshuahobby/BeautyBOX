@@ -14,6 +14,7 @@ import { applyOrderCommand, type OrderCommand } from "@/modules/fulfillment/comm
 import { runHousekeepingSafely, runIdentityDeletionsSafely } from "@/modules/ops/housekeeping";
 import { resolveStockHold } from "@/modules/orders/slice-commands";
 import { applyVerifiedSuccess } from "@/modules/payments/outcomes";
+import { recordDirectRefund } from "@/modules/refunds/direct";
 import { resolveRefundMismatch } from "@/modules/refunds/mismatch";
 import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
 import { acceptReturn } from "@/modules/returns/returns";
@@ -599,6 +600,18 @@ describe("deleting an account", () => {
     await decide("REJECT");
     // Nothing is owed or on its way, so its case is closed.
     expect(await refundCase()).toMatchObject({ source: "STAFF_REQUEST", state: "CLOSED", refunds: [{ state: "REJECTED" }] });
+    expect((await attempt()).status).toBe(204);
+  });
+
+  it("waits until BeautyBOX has paid what it owes the shopper directly", async () => {
+    const { finance, decide, attempt, blocked, refundCase } = await goodwillRequested();
+    await decide("REJECT");
+    const { id: caseId, orderId, receiptId } = await refundCase();
+    const owed = await db().refundObligation.create({
+      data: { caseId, orderId, receiptId: receiptId!, source: "SHORTFALL_PLATFORM", amountRwf: 1500n, platformFundedRwf: 1500n, dedupeKey: `test:${orderId}:shortfall` },
+    });
+    await blocked();
+    await recordDirectRefund(finance, owed.id, { reference: "MOMO-778899", note: "Sent by MoMo" }, key(), null);
     expect((await attempt()).status).toBe(204);
   });
 

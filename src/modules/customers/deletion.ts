@@ -4,6 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access";
 import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
+import { UNPAID_DIRECT_REFUND } from "@/modules/refunds/direct";
 import { clearReviewWords } from "@/modules/reviews/reviews";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
@@ -29,8 +30,8 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
- * hold stays open for ever once the stock was found, and so does a staff request that finance refused before DR-208, so
- * these count only with an amount owed or a live refund in them. The source alone does not settle it: a
+ * hold stays open for ever once the stock was found, and so does a staff request that finance refused before
+ * DR-208, so these count only with an amount owed or a live refund in them. The source alone does not settle it: a
  * later return is refunded through the same open case.
  */
 const UNFINISHED_CASE = {
@@ -60,8 +61,10 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
   }))?.order.reference;
   const unfinished = await referenceOf([
     { state: { in: ["PAID", "PREPARING", "ON_HOLD", "DISPATCHED"] } },
-    // A return is refunded through a case too. A case closes only when all it owes has been paid back.
+    // A return is refunded through a case too. A case closes when all it owes has been paid back, or is left for
+    // BeautyBOX to pay directly.
     { refundCases: { some: UNFINISHED_CASE } },
+    { refundObligations: { some: UNPAID_DIRECT_REFUND } },
     { state: "AWAITING_PAYMENT", reservations: { some: { state: "ACTIVE", expiresAt: { gt: now() } } } },
   ]);
   if (unfinished) return `Order ${unfinished} is not finished yet. You can delete your account when it is delivered and any refund is complete.`;

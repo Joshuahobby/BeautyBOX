@@ -3407,7 +3407,7 @@ Object.assign(schemas, {
       type: "string",
       enum: ["ACCEPT_PROVIDER_AMOUNT", "RECORD_EXTRA_SHORTFALL", "MARK_UNDER_REVIEW_COMPLETE"],
       description:
-        "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as paid by BeautyBOX directly. MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount.",
+        "ACCEPT_PROVIDER_AMOUNT records the refund at the amount the provider paid. RECORD_EXTRA_SHORTFALL keeps the approved amount and records the unpaid difference as owed by BeautyBOX directly, until its payment is recorded (recordDirectRefund). MARK_UNDER_REVIEW_COMPLETE closes the review at the confirmed amount.",
     },
     resolvedAmountRwf: { ...m3bRwf, description: "The amount Finance confirmed was paid. Needed when the provider reported none; when it reported one, a different amount is 422." },
     reference: { type: "string", minLength: 1, maxLength: 120, description: "Where Finance checked it, such as a statement line. A phone number is 422." },

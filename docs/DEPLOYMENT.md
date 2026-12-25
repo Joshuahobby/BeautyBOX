@@ -893,7 +893,7 @@ Then the read-only plan must report `30 applied; 0 pending`. **After the merge,*
 
 ### Phase 2 Milestone 4: returns fixes (26 December 2026)
 
-One migration (DR-208): `20261230000000_phase2_m4_direct_refunds`. **Not released yet: the apply and the merge wait for the founder.** The new build reads the new table on the staff overview, the Finance page and order pages with a return, so apply the migration **before** the merge; without it those pages fail.
+One migration (DR-208): `20261230000000_phase2_m4_direct_refunds`. **Not released yet: the apply and the merge wait for the founder.** The new build reads the new table on the staff overview, the Finance page, every staff order page for Finance and administrators, the order page of a shopper whose return is recorded, and when an account is deleted, so apply the migration **before** the merge; without it those pages fail.
 
 What it changes: the new table `commerce.direct_refund_payments` with a guard trigger, an append-only trigger, and `SELECT` and `INSERT` for `beautybox_runtime`. It changes no existing table and no row. The foreign key takes a short lock on `refund_obligations`; after 5 seconds without it the migration stops, changes nothing and can be run again.
 

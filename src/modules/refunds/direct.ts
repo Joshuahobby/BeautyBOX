@@ -18,7 +18,7 @@ import { cleanReference } from "./mismatch";
 // amount. Recording moves no money and changes no refund, case or balance.
 
 const include = { refundCase: { select: { reason: true } }, order: { select: { reference: true } }, directPayment: true } as const;
-const UNPAID = { source: "SHORTFALL_PLATFORM", directPayment: null } satisfies Prisma.RefundObligationWhereInput;
+export const UNPAID_DIRECT_REFUND = { source: "SHORTFALL_PLATFORM", directPayment: null } satisfies Prisma.RefundObligationWhereInput;
 
 export type DirectRefundView = {
   /** The obligation. */
@@ -47,10 +47,10 @@ function requireRead(staff: StaffIdentity) {
 /** For the Finance page: the oldest that still have to be paid. */
 export async function listUnpaidDirectRefunds(staff: StaffIdentity, limit: number): Promise<DirectRefundView[]> {
   requireRead(staff);
-  return (await db().refundObligation.findMany({ where: UNPAID, include, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: limit })).map(viewOf);
+  return (await db().refundObligation.findMany({ where: UNPAID_DIRECT_REFUND, include, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: limit })).map(viewOf);
 }
 
-export const countUnpaidDirectRefunds = (): Promise<number> => db().refundObligation.count({ where: UNPAID });
+export const countUnpaidDirectRefunds = (): Promise<number> => db().refundObligation.count({ where: UNPAID_DIRECT_REFUND });
 
 /** For the order page: paid and unpaid. */
 export async function listOrderDirectRefunds(staff: StaffIdentity, orderId: string): Promise<DirectRefundView[]> {
