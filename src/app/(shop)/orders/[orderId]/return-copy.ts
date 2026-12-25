@@ -3,12 +3,13 @@ import { formatRwf } from "@/modules/shared/money";
 import type { RefundNews, ReturnOptions, ReturnRequestView } from "@/modules/returns/requests";
 
 // The words and the sums of a shopper's returns (Phase 2 M4b, DR-203). Every sentence here is in the text the
-// founder approves before return requests are switched on; change them together.
+// founder approved on 25 December 2026 (DR-206): ask before changing one.
 
 export const RETURN_COPY = {
   title: "Returns",
   ask: "Ask for a return",
-  asked: "We'll contact you to arrange collection. Please keep the item and its packaging.",
+  asked: "We'll review your request and write to you. Please keep the item and its packaging.",
+  approved: "We'll contact you to arrange collection. Please keep the item and its packaging.",
   received: "We have your request",
   cancelled: "You cancelled this request.",
   confirmLater: "We confirm the amount after we check the items.",
@@ -100,7 +101,8 @@ export function requestText(state: ReturnRequestView["state"], news: RefundNews 
   const [part, received] = ["the refund for that part", "the refund for the part we received"];
   switch (state) {
     case "REQUESTED":
-    case "APPROVED": return refunded ? `We have received a part of this return. ${refundText(news, part, `The refund for that part ${underRefunds}`)}` : RETURN_COPY.asked;
+    case "APPROVED": return refunded ? `We have received a part of this return. ${refundText(news, part, `The refund for that part ${underRefunds}`)}`
+      : state === "APPROVED" ? RETURN_COPY.approved : RETURN_COPY.asked;
     case "COMPLETED": return `We have received your return. ${refunded ? refundText(news, "your refund", `We are now checking your refund. It ${underRefunds}`) : "There is no refund for it."}`;
     case "DECLINED": return refunded ? `We have closed this return. ${refundText(news, received, `The refund for the part we received ${underRefunds}`)}` : null;
     case "CANCELLED": return RETURN_COPY.cancelled;

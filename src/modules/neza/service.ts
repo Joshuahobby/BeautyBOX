@@ -7,7 +7,7 @@ import { listCategories, listProducts, stockScope, type PublicProduct } from "@/
 import { bandForDistanceKm, DISPATCH_POINT, haversineMetres } from "@/modules/delivery/bands";
 import { estimateDeliveryWindow } from "@/modules/delivery/window";
 import { isSellerSellable } from "@/modules/inventory/eligibility";
-import { currentSettings } from "@/modules/settings/settings";
+import { currentSettings, policySwitches } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { listPublicShops } from "@/modules/shops/shops";
 import { nezaFixedWording } from "@/content/neza/messages";
@@ -65,7 +65,8 @@ export async function liveKnowledgeFacts(locale?: Locale): Promise<KnowledgeFact
     contact && typeof contact === "object" && !Array.isArray(contact)
       ? (contact as { phone?: string; email?: string; hours?: string })
       : null;
-  const [methods, location, categories, staffEntries] = await Promise.all([
+  const [switches, methods, location, categories, staffEntries] = await Promise.all([
+    policySwitches(settings),
     import("@/modules/payments/methods").then((m) => m.enabledPaymentMethods()).catch(() => null),
     settings
       ? db().dispatchLocation.findUnique({ where: { id: settings.activeLocationId }, select: { hours: true } }).catch(() => null)
@@ -92,9 +93,7 @@ export async function liveKnowledgeFacts(locale?: Locale): Promise<KnowledgeFact
     paymentMethods,
     dispatchHours,
     policiesPublished: settings?.policiesApproved === true || !production,
-    shopperAccounts: settings?.shopperAccountsEnabled === true,
-    returnRequests: settings?.returnRequestsEnabled === true,
-    reviews: settings?.reviewsEnabled === true,
+    switches,
     categories: categories.map((c) => ({ title: c.title, slug: c.slug })),
     staffEntries: staffEntries
       .filter((entry) => entry.locale === locale)

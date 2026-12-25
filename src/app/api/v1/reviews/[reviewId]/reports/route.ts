@@ -16,5 +16,5 @@ export const POST = withApi<{ reviewId: string }>(async (request: NextRequest, {
   const address = clientAddress(request);
   await rateLimit("reviewReport", address);
   const { reason } = await readJson(request, reviewReportInput);
-  return jsonResponse(await reportReview(reviewId, reason, reporterHash(address), key, ctx.requestId), { requestId: ctx.requestId });
+  return jsonResponse(await reportReview(reviewId, reason, reporterHash(address), key), { requestId: ctx.requestId });
 });

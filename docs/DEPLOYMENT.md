@@ -751,7 +751,7 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
 
 ### Phase 2 Milestone 4b: return requests and verified reviews (25 December 2026)
 
-M4b adds one migration (DR-203, DR-204, contract CC-58): `20261228000000_phase2_m4b_returns_reviews`. **It is not applied to any hosted database yet.** The M4b build reads the new settings columns on every settings read, so apply the migration **before** merging M4b to `main`. Both switches start `false`: applying the migration and deploying the build opens no return request and no review.
+M4b adds one migration (DR-203, DR-204, contract CC-58): `20261228000000_phase2_m4b_returns_reviews`. **It was applied to the hosted `PRODUCTION` database on 25 December 2026 at 13:58 UTC, before the merge** ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4b-deployed--25-december-2026)). The M4b build reads the new settings columns on every settings read, so apply the migration **before** merging M4b to `main`. Both switches start `false`: applying the migration and deploying the build opens no return request and no review.
 
 What the migration changes:
 
@@ -846,6 +846,50 @@ Then repeat the read-only plan: it must report `29 applied; 0 pending`.
 - **Once return requests have been on, finish the open ones before going back to an older build:** switch return requests off, then record, decline or close every open request in Staff → Returns. An older build does not show them and does not hold back their earnings from a payout.
 - **A payout made by an older build after M4b** has no record of what it left behind. A later request may then hold back more than needed for that shop, never less.
 - **Older builds show no ratings and no reviews.** Nothing is lost; they show again after rolling forward.
+
+### Phase 2 Milestone 4: keeping periods (25 December 2026)
+
+One small migration (DR-206): `20261229000000_phase2_m4_retention`. **PENDING_DEPLOY** The new build deletes handled review reports. Without the privilege that this migration gives, that clean-up fails, is logged as `review_reports_deleted_failed` and is tried again at the next run; nothing else stops. Apply the migration **before** the merge.
+
+What it changes: two partial indexes (`return_requests_words_idx`, `review_reports_resolved_idx`) and `DELETE` on `commerce.review_reports` for `beautybox_runtime`. It changes no table and no row. While it builds the indexes, writes to those two tables wait; both are empty until the switches go on.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** `caa1a01` (and `1ae43cc`'s documents on top of it) on the new schema ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4-approved-texts-and-keeping-periods--25-december-2026)). Read `X-Beautybox-Revision` on both hosts first.
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- neither index is there yet: must be 0
+   SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexname IN ('return_requests_words_idx', 'review_reports_resolved_idx');
+   -- the runtime group role exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   -- return requests and reports so far: expected 0 and 0, because both switches have been off
+   SELECT count(*) FROM commerce.return_requests;
+   SELECT count(*) FROM commerce.review_reports;
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** (the same commands as for M4b above). It must report `29 applied; 1 pending: 20261229000000_phase2_m4_retention` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+-- both indexes, valid: must be 2
+SELECT count(*) FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+ WHERE i.indisvalid AND c.relname IN ('return_requests_words_idx', 'review_reports_resolved_idx');
+-- the only one of the five tables with DELETE is review_reports: must be that one row
+SELECT t.name FROM (VALUES ('return_requests'), ('return_request_lines'), ('product_reviews'), ('vendor_shop_reviews'), ('review_reports')) AS t(name)
+ WHERE has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'DELETE');
+-- no TRUNCATE: must be false
+SELECT has_table_privilege('beautybox_runtime', 'commerce.review_reports', 'TRUNCATE');
+ROLLBACK;
+```
+
+Then the read-only plan must report `30 applied; 0 pending`. **After the merge,** confirm `X-Beautybox-Revision` on both hosts, and that `/help/delivery-returns` and the homepage answer on returns say "7 times 24 hours".
+
+**Rollback.** Leave the schema in place: the M4b build does not use the indexes or the privilege. Before going back to the M4b build with return requests or reviews on, know that it shows the older sentences and erases nothing.
 
 ### Vercel settings
 

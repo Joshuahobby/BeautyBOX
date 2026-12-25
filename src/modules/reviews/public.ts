@@ -1,6 +1,5 @@
 import "server-only";
 import { ratingAverage } from "@/lib/rating";
-import { audit } from "@/modules/audit/audit";
 import { stockScope, visibleProductId } from "@/modules/catalog/catalog";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { isSellerSellable, visibleProductCondition } from "@/modules/inventory/eligibility";
@@ -92,24 +91,22 @@ async function isPublicReview(kind: ReviewKind, reviewId: string, subjectId: str
 /**
  * POST /reviews/{reviewId}/reports. It puts the review in front of staff and changes nothing else. A visitor's
  * second report of the same review gets the same answer and is not kept, also after staff closed the first.
+ *
+ * reviews/retention.ts deletes a report, as the privacy policy promises, so nothing else may hold its reason or
+ * the visitor's code: there is no audit event, and the idempotency record keeps both only inside a keyed hash (DR-206).
  */
 export async function reportReview(
-  reviewId: string, reason: ReportReason, reporter: string, key: string, requestId: string | null = null,
+  reviewId: string, reason: ReportReason, reporter: string, key: string,
 ): Promise<{ reviewId: string; kind: ReviewKind; received: true }> {
   const found = await findReview(db(), reviewId);
   if (!found || !(await isPublicReview(found.kind, reviewId, found.subjectId))) throw notFound();
   const { kind } = found;
   await transaction(async (tx) => {
-    const claim = await claimIdempotencyKey(tx, { scope: `review-report:${reporter}:${reviewId}`, key, requestHash: requestHash("reportReview", { reviewId, reason }) });
+    const claim = await claimIdempotencyKey(tx, { scope: `review-report:${reviewId}`, key, requestHash: hashToken(requestHash("reportReview", { reviewId, reason, reporter })) });
     if (claim.kind === "REPLAY") return;
-    const added = await tx.$executeRaw`
+    await tx.$executeRaw`
       INSERT INTO commerce.review_reports (${TABLE[kind].reported}, reason, reporter_hash, created_at)
       VALUES (${reviewId}::uuid, ${reason}, ${reporter}, ${now()}) ON CONFLICT DO NOTHING`;
-    if (added > 0) {
-      await audit(tx, {
-        actor: { type: "CUSTOMER", id: null }, entityType: TABLE[kind].entityType, entityId: reviewId, action: "REVIEW_REPORTED", after: { reason }, requestId,
-      });
-    }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: TABLE[kind].entityType, resourceId: reviewId, responseStatus: 200 });
   });
   return { reviewId, kind, received: true };

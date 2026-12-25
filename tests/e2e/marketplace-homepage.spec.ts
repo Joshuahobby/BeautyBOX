@@ -398,5 +398,5 @@ test("the campaign offers band, gift boxes and FAQ work as in the design", async
   const returns = faq.getByRole("button", { name: /Can I return something\?/ });
   await returns.click();
   await expect(returns).toHaveAttribute("aria-expanded", "true");
-  await expect(faq.getByText(/seven calendar days/)).toBeVisible();
+  await expect(faq.getByText(/within seven days of delivery: 7 times 24 hours/)).toBeVisible();
 });

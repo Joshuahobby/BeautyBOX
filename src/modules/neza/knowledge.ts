@@ -1,6 +1,6 @@
 import { beautybox, helpTopics } from "@/content/beautybox";
-import { faqsWithPromise } from "@/content/help-faq";
-import { POLICIES, policyFor, type PolicyTopic } from "@/content/policies";
+import { currentFaqs } from "@/content/help-faq";
+import { POLICIES, policyFor, type PolicySwitches, type PolicyTopic } from "@/content/policies";
 
 /**
  * Neza's shop knowledge (DR-113): what the public storefront shows a shopper right now,
@@ -38,11 +38,8 @@ export type KnowledgeFacts = {
   dispatchHours: string | null;
   /** False in production until the policies are approved: the pages are then not published. */
   policiesPublished: boolean;
-  /** True while shopper accounts are on: the privacy policy then also explains them, as its page does. */
-  shopperAccounts?: boolean;
-  /** The same for return requests and for reviews (Phase 2 M4b). */
-  returnRequests?: boolean;
-  reviews?: boolean;
+  /** What the policies and the FAQ also explain, as their pages do: accounts, return requests and reviews. */
+  switches?: PolicySwitches;
   /** Published shop categories with products, as the navigation shows them. */
   categories?: readonly { title: string; slug: string }[];
   /**
@@ -150,7 +147,7 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
     });
   }
 
-  for (const faq of faqsWithPromise(facts.deliveryPromise)) {
+  for (const faq of currentFaqs(facts.deliveryPromise, facts.switches?.accounts)) {
     items.push({
       id: `faq:${faq.id}`,
       title: faq.question,
@@ -205,7 +202,7 @@ export function buildKnowledge(facts: KnowledgeFacts): KnowledgeItem[] {
 
   if (facts.policiesPublished) {
     for (const topic of Object.keys(POLICIES) as PolicyTopic[]) {
-      const policy = policyFor(topic, { accounts: facts.shopperAccounts, returnRequests: facts.returnRequests, reviews: facts.reviews })!;
+      const policy = policyFor(topic, facts.switches)!;
       for (const section of policy.sections) {
         items.push({
           id: `policy:${topic}:${slug(section.heading)}`,

@@ -17,16 +17,19 @@ type Policy = {
 /**
  * The policy for a /help/<topic> segment; inherited names such as "constructor" are not topics. Pass
  * `accounts`, `returnRequests` or `reviews` as true only while that switch is on: the policies then also
- * explain it. With all of them off this is the approved policy itself.
+ * explain it. `requestsKept` and `reviewsKept` say that the switch has been on before: the privacy policy goes on
+ * saying what we keep. With all of them off this is the approved policy itself.
  */
+export type PolicySwitches = { accounts?: boolean; returnRequests?: boolean; reviews?: boolean; requestsKept?: boolean; reviewsKept?: boolean };
 export function policyFor(
-  topic: string, { accounts = false, returnRequests = false, reviews = false }: { accounts?: boolean; returnRequests?: boolean; reviews?: boolean } = {},
+  topic: string, { accounts = false, returnRequests = false, reviews = false, requestsKept = false, reviewsKept = false }: PolicySwitches = {},
 ): Policy | null {
   if (!Object.hasOwn(POLICIES, topic)) return null;
   if (topic === "delivery-returns" && returnRequests) return RETURNS_WITH_REQUESTS;
   if (topic !== "privacy") return POLICIES[topic as PolicyTopic];
   const approved = accounts ? PRIVACY_WITH_ACCOUNTS : POLICIES.privacy;
-  return returnRequests || reviews ? privacyWith(approved, { returnRequests, reviews }) : approved;
+  const kept = { returnRequests: returnRequests || requestsKept, reviews: reviews || reviewsKept };
+  return kept.returnRequests || kept.reviews ? privacyWith(approved, kept) : approved;
 }
 
 export const POLICIES: Record<PolicyTopic, Policy> = {
@@ -65,7 +68,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
       {
         heading: "Change-of-mind returns",
         paragraphs: [
-          "For a change-of-mind return, contact us within seven calendar days of delivery. The item must be unused, unopened and in its original packaging with seals and labels intact. We will explain the return arrangement and any return-delivery cost before you decide whether to proceed.",
+          "For a change-of-mind return, contact us within seven days of delivery: 7 times 24 hours from the moment the delivery is confirmed. The item must be unused, unopened and in its original packaging with seals and labels intact. We will explain the return arrangement and any return-delivery cost before you decide whether to proceed.",
           "Opened cosmetics and other hygiene-sensitive products are not eligible for a change-of-mind return. This does not remove any rights that apply to damaged, incorrect or defective goods. These return arrangements remain subject to applicable consumer rights.",
         ],
       },
@@ -223,7 +226,7 @@ export const POLICIES: Record<PolicyTopic, Policy> = {
   },
 };
 
-// DRAFT for the founder (Phase 2 M4a, DR-199 to DR-202): review before shopper accounts are switched on.
+// Approved by the founder on 25 December 2026 (Phase 2 M4a, DR-199 to DR-202, DR-206).
 // The privacy policy above, with what an account adds. Nothing of this is shown while accounts are off.
 const ACCOUNT_SECTION: Policy["sections"][number] = {
   heading: "Your account, if you create one",
@@ -259,8 +262,9 @@ const PRIVACY_WITH_ACCOUNTS: Policy = {
   }),
 };
 
-// DRAFT for the founder (Phase 2 M4b, DR-203 and DR-204): review before return requests or reviews are switched on.
-// Each text is shown only while its switch is on. The rules of a return do not change; only where to ask does.
+// Approved by the founder on 25 December 2026 (Phase 2 M4b, DR-203, DR-204 and DR-206).
+// How to ask for a return is shown only while return requests are on. The privacy sections stay once their switch
+// has been on, because requests and reviews stay too. The rules of a return do not change; only where to ask does.
 const RETURNS_WITH_REQUESTS: Policy = {
   ...POLICIES["delivery-returns"],
   sections: POLICIES["delivery-returns"].sections.flatMap((section) => {
@@ -277,7 +281,7 @@ const RETURNS_WITH_REQUESTS: Policy = {
       },
       {
         ...section,
-        paragraphs: section.paragraphs.map((text) => text.replace("contact us within seven calendar days of delivery.", "ask on your order page or contact us within seven calendar days of delivery.")),
+        paragraphs: section.paragraphs.map((text) => text.replace("contact us within seven days of delivery", "ask on your order page or contact us within seven days of delivery")),
       },
     ];
   }),
@@ -288,7 +292,7 @@ const RETURN_REQUEST_SECTION: Policy["sections"][number] = {
   paragraphs: [
     "When you ask for a return on your order page, we keep these details with the order: the items and how many, the reason, whether an item you no longer want is still sealed, what you write, our answer and the dates. Please write only what we need to know about the items.",
     "We use them to answer you, collect the items and work out your refund. BeautyBOX staff who handle orders and support can read your request. While it is open, the shop that sold the item sees only an amount that waits for a return request. It does not see who asked, the reason or what you wrote. E-mails about the return do not repeat your words or our answer. When we answer, the e-mail has a link to your order page. Whoever can open that page can read the request, so keep its link private.",
-    "Your request stays with the record of your order. We have not set a date for deleting it.",
+    "Your request stays with the record of your order. We erase what you wrote, and our message to you, 12 months after the request is closed.",
   ],
 };
 
@@ -299,7 +303,7 @@ const REVIEW_SECTION: Policy["sections"][number] = {
     "Our staff can see which order a review belongs to. We check the words for phone numbers, e-mail addresses, links and order numbers, because they do not belong in a review. To keep reviews honest, we compare the e-mail address and any Google connection of your account, and the e-mail address and phone numbers of the order, with those of the shops on BeautyBOX.",
     "You can change a review for 90 days after delivery, and remove it on your order page also after that. When you remove it, we erase your words and the name, and the stars no longer count. We keep an empty record of it, so that a review our staff took away cannot come back.",
     "If you delete your account, we erase the words and the name of your reviews. The stars stay and still count in the rating of the product or the shop, without your name or your e-mail address.",
-    "Anybody can report a review. We keep the reason, the date and a code worked out from your network address, so that one person's reports of a review count once. The code does not show the address. Only our staff see reports. We have not set a date for deleting them.",
+    "Anybody can report a review. We keep the reason, the date and a code worked out from your network address, so that one person's reports of a review count once. The code does not show the address. Only our staff see reports. We delete a report 90 days after our staff have dealt with it, or after the review was removed.",
   ],
 };
 
@@ -310,7 +314,7 @@ function privacyWith(policy: Policy, { returnRequests, reviews }: { returnReques
     if (!returnRequests) return dated;
     return dated
       .replace("delivery and refund updates and private order links", "delivery, return and refund updates and private order links")
-      // Nothing deletes a return request, so the notice does not promise it.
+      // The request itself stays; its section says when the words go.
       .replace("Delivery details, support messages and return information are kept", "Delivery details and support messages are kept")
       .replace("then deleted or anonymised.", "then deleted or anonymised. A return request stays with the record of your order.")
       .replace("when your saved orders and any refunds are finished.", "when your saved orders, returns and any refunds are finished.");

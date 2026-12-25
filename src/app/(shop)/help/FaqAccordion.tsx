@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { faqsWithPromise, type FaqCategory as FaqTopic } from "@/content/help-faq";
+import { currentFaqs, type FaqCategory as FaqTopic } from "@/content/help-faq";
 
 type FaqCategory = FaqTopic | "all";
 import { runViewTransition } from "@/lib/view-transition";
@@ -19,10 +19,13 @@ const CATEGORIES: { id: FaqCategory; label: string }[] = [
 
 export function FaqAccordion({
   deliveryPromise = null,
+  accounts = false,
 }: {
   deliveryPromise?: string | null;
+  /** While shopper accounts are on, one question explains them. */
+  accounts?: boolean;
 }) {
-  const faqs = faqsWithPromise(deliveryPromise);
+  const faqs = currentFaqs(deliveryPromise, accounts);
   const baseId = useId();
   const [category, setCategory] = useState<FaqCategory>("all");
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({

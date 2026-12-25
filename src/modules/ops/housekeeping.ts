@@ -8,6 +8,8 @@ import { LAUNCH_RETENTION_DAYS, purgeLaunchList } from "@/modules/launch/launch-
 import { eraseIdentityHashes, runIdentityDeletions } from "@/modules/customers/deletion";
 import { purgeSignInRecords } from "@/modules/customers/identity";
 import { clearSpentStagingUploads } from "@/modules/media/staging-cleanup";
+import { eraseReturnWords } from "@/modules/returns/retention";
+import { purgeReviewReports } from "@/modules/reviews/retention";
 import { retireAbandonedKyc } from "@/modules/vendors/kyc-purge";
 
 // Clean-up behind promises made to visitors (DR-045): launch-list sign-ups go at the
@@ -75,6 +77,15 @@ export async function runHousekeepingSafely(): Promise<void> {
     if (erased > 0) logEvent("info", "identity_hashes_erased", { count: erased });
   } catch (error) {
     logEvent("warn", "identity_hashes_erase_failed", { error: error instanceof Error ? error.name : "unknown" });
+  }
+  // What the privacy policy says about return requests and reports of reviews (DR-206). Also while their switches are off.
+  for (const [task, run] of [["return_words_erased", eraseReturnWords], ["review_reports_deleted", purgeReviewReports]] as const) {
+    try {
+      const count = await run();
+      if (count > 0) logEvent("info", task, { count });
+    } catch (error) {
+      logEvent("warn", `${task}_failed`, { error: error instanceof Error ? error.name : "unknown" });
+    }
   }
   // Database work only (the purge job touches storage), so it belongs here. A failure here never blocks the run.
   try {

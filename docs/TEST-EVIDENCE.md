@@ -1,5 +1,63 @@
 # Test evidence
 
+## Phase 2 Milestone 4: approved texts and keeping periods — 25 December 2026
+
+Source: branch `t3/phase2-m4-approved-texts`, cut from `1ae43cc` (the code of the live build `caa1a01` with later documents). DR-206; one migration, `20261229000000_phase2_m4_retention`; no API change. Local, synthetic data only, Windows, PostgreSQL 16, Node 22.23.1.
+
+| Check | Source | Result |
+| --- | --- | --- |
+| `npm run verify` | the commit that adds this entry | 113 files, 1,788 unit tests passed; tokens, contract, images, types and lint pass |
+| Full integration suite, in four parts at the same time, each with its own database | `f1a0655` | 1,670 passed, 8 skipped, 0 failed |
+| Return and review integration files again, after the review fix | `7e41f43` | 86 passed |
+| Browser tests of the files that touch the changed texts and screens (returns, reviews, accounts, homepage, shop information, layout, Neza, CSP, not found, readiness) | `7e41f43` | 175 passed, 0 failed |
+| The approved policies | `f1a0655` | Only the sentence about the seven days differs from the text of 13 December 2026: putting the old sentence back gives the old SHA-256 |
+
+**What the new tests prove:** the words of a declined, a cancelled and a completed request are still there one second before 12 months and gone one second after, and nothing else in the row changes; words of an open request stay however old it is; a handled report goes after 90 days and an open one stays; a report of a review its writer removed goes 90 days after the removal; both clean-ups run in the job runner's housekeeping; a report leaves its reason and the visitor's code in no audit event, idempotency record or log; the privacy sections stay after a switch went off and are not there before its first use. Before the migration was applied, the tests of the report clean-up failed for the missing privilege, as they should.
+
+**DR-037, the live build on the new schema.** The integration files of M4b, account identity and the launch list from `caa1a01` ran with that build's own code against a database with the new migration: 155 of 156 passed. The one failure is expected: a test of that build asserts that the runtime role has no `DELETE` on `review_reports`, which is what the migration adds. The build itself never deletes a report, so 0 runtime incompatibilities. Not run: the live build's browser tests on the new schema (two indexes and one privilege change nothing it shows).
+
+**Review.** A second agent reviewed the change. It found that a copy of a report's reason and of the visitor's code would have stayed in the audit log and the idempotency records after the deletion; fixed in `7e41f43` before any report existed. Its smaller findings are fixed too.
+
+**CI on the documents of [PR #119](https://github.com/Joshuahobby/BeautyBOX/pull/119)** (`1ae43cc`, run `51796935967`): 1 browser test failed, 391 passed, 13 skipped, 2 did not run. The failing test (`phase2-m4b-returns.spec.ts`, "off, nothing of it shows") counted a browser console message as a fault. When staff finish the last open request while return requests are off, the page reads itself again and is, by design, not found; Next.js then sometimes also reports that answer as an error it recovered from (React error 441). Reproduced locally in 3 of 12 repeats, each time with the right "not found" screen and no server error. The test now checks that screen and accepts only that message: 12 of 12 repeats passed. That pull request was not run again; its commit is part of this branch.
+
+**Not run, and why:** the full browser suite locally (CI runs it on the pull request); real phones and 200% zoom by hand on a device (founder, before a switch goes on); the clean-ups on hosted data (there are no return requests and no reports yet).
+
+## Phase 2 Milestone 4b deployed — 25 December 2026
+
+[PR #118](https://github.com/Joshuahobby/BeautyBOX/pull/118) was merged to `main` as `caa1a018cd5cc0041048840667eaedfc2a0f1dcf`. The merged files are the same as at the branch head `b3473b35cd64c1fbbf2f9fc4a61d108134a2d349`. The steps of the [runbook](DEPLOYMENT.md#phase-2-milestone-4b-return-requests-and-verified-reviews-25-december-2026) were followed in order.
+
+**CI on `b3473b3`** (GitHub Actions run `51787786372`): 113 unit files and 1,787 tests passed; 94 integration files passed and 2 were skipped, with 1,665 tests passed and 8 skipped; 394 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed. The run before it on `27ab5a2` had failed on two browser tests; the entry below says why.
+
+**Hosted migration, 25 December 2026.** Run from a checkout of `b3473b3`. Both hosts served `3b1319f` until the merge, the build that passed the DR-037 check.
+
+| Step on hosted `PRODUCTION` | Result |
+| --- | --- |
+| Read-only plan | `28 applied; 1 pending: 20261228000000_phase2_m4b_returns_reviews` |
+| The runbook's checks before the apply | `0`, `0`, `1`, as required; no payout had been made before M4b (`0`) |
+| Apply, 13:58 UTC | Applied at the first attempt; the whole command took 5 seconds |
+| Settings columns | Both `boolean`, not null, default `false`; no settings version has either switch on, checked again after the merge |
+| Other new columns, new tables, guard triggers, unique indexes | 4, 5, 3 and 3, as required |
+| `beautybox_runtime` | `SELECT`, `INSERT`, `UPDATE` on all five tables; no `DELETE`, no `TRUNCATE` |
+| Read-only plan again | `29 applied; 0 pending` |
+| Home page, shop, cart and product list on both hosts, still the old build | `200` |
+
+**Live read-only checks** on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`, from 14:03 UTC. Both gave the same results:
+
+| Check | Result |
+| --- | --- |
+| `GET /` | `200`, `X-Beautybox-Revision: caa1a018cd5cc0041048840667eaedfc2a0f1dcf`; no sign-in link |
+| `/shop`, `/cart`, `/checkout`, `/order-access`, `/sell`, `/vendor/sign-in`, `/staff/sign-in`, a product page, a shop page, `GET /api/v1/catalog/products` | `200`; the product page shows nothing about reviews |
+| `GET` the reviews of a product and of a shop | `404` |
+| `GET` return requests and reviews of an order that does not exist, and the staff lists of both | `404` |
+| `/staff/returns` and `/staff/reviews` without a staff session | `307` to the staff sign-in |
+| `/login` and `/account` as a browser opens them; `GET /api/v1/account/session` and `/account/orders` | `404`, accounts stay off |
+| `/orders` as a browser opens it | `307` to `/order-access` |
+| `GET /api/v1/vendor/statements` and `/vendor/money` | `401` without a seller session |
+| `/help/privacy` | The text of 13 December 2026, without the account section |
+| Vercel runtime errors, last 2 hours | None |
+
+**Not run, and why:** signed-in staff and seller screens on the live site, so Staff → Returns, Staff → Reviews and the two new boxes in Staff → Settings were not opened there (no staff or seller session was used); the switches were read from the database; a live purchase.
+
 ## Phase 2 Milestone 4b: return requests and verified reviews — 25 December 2026
 
 Source: branch `t3/phase2-m4b`, cut from `origin/main` at `3b1319f1f05408728b5290fc61d1eef3c95c4c30`. Code head of the runs below: `27ab5a28b7d79ecff97ab6cdd3bce4063260629e`; commits after it change documents and three browser-test files only. All runs were local on Windows with Node 22.23.1 and PostgreSQL 16, with synthetic data and simulated providers. **Nothing is merged or deployed, and `20261228000000_phase2_m4b_returns_reviews` has not been applied to any hosted database.**

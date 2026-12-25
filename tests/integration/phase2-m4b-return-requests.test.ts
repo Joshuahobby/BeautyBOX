@@ -25,6 +25,8 @@ import { getOrderReturns } from "@/modules/returns/read";
 import {
   cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, listReturnRequests, refundNews, type ReturnRequestView, showsReturns,
 } from "@/modules/returns/requests";
+import { runHousekeepingSafely } from "@/modules/ops/housekeeping";
+import { eraseReturnWords } from "@/modules/returns/retention";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { now, setClockForTests } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
@@ -1198,6 +1200,51 @@ describe("a command that cannot finish", () => {
       setDbForTests(original);
       await one.$disconnect();
     }
+  });
+});
+
+// ---- how long the words are kept --------------------------------------------------------------
+
+describe("the words of a closed request (DR-206)", () => {
+  /** One second before, or after, twelve months from `from`. */
+  const twelveMonthsAfter = (from: Date, seconds: number) => {
+    const then = new Date(from);
+    then.setUTCFullYear(then.getUTCFullYear() + 1);
+    advanceSeconds((then.getTime() - now().getTime()) / 1000 + seconds);
+  };
+
+  it("go twelve months after it was closed, however it was closed, and nothing else changes", async () => {
+    // Away from a leap day, where JavaScript and PostgreSQL count a year differently.
+    advanceSeconds((Date.UTC(now().getUTCFullYear() + 1, 0, 10) - now().getTime()) / 1000);
+    const words = "It smells of <b>paint</b>";
+    const orders = await Promise.all([1, 2, 3].map(() => delivered([single(5_000n)])));
+    const [declined, cancelled, completed] = await Promise.all(orders.map((order) => ask(order, asking([{ id: order.line.id }], { details: words }))));
+    await decide(declined!, "DECLINE", "We cannot take it back.");
+    await cancelReturnRequest(orders[1]!.viewer, orders[1]!.orderId, cancelled!.id, key());
+    await decide(completed!, "APPROVE", "We come tomorrow.");
+    await record(orders[2]!.orderId, [{ id: orders[2]!.line.id }], { returnRequestId: completed!.id });
+    const ids = [declined!.id, cancelled!.id, completed!.id];
+    const before = await Promise.all(ids.map(stored));
+    expect(before.map((row) => [row.state, row.details, row.staffMessage])).toEqual([
+      ["DECLINED", words, "We cannot take it back."], ["CANCELLED", words, null], ["COMPLETED", words, "We come tomorrow."],
+    ]);
+    const times = before.map((row) => row.updatedAt.getTime());
+
+    twelveMonthsAfter(new Date(Math.min(...times)), -1);
+    expect(await eraseReturnWords()).toBe(0);
+    twelveMonthsAfter(new Date(Math.max(...times)), 1);
+    await runHousekeepingSafely();
+    expect(await Promise.all(ids.map(stored))).toEqual(before.map((row) => ({ ...row, details: "", staffMessage: null })));
+    expect(await eraseReturnWords()).toBe(0);
+  });
+
+  it("stay while the request is open, however old it is", async () => {
+    const [waiting, approved] = await Promise.all([1, 2].map(() => delivered([single(5_000n)])));
+    const [a, b] = [await ask(waiting!, asking([{ id: waiting!.line.id }], { details: "One" })), await ask(approved!, asking([{ id: approved!.line.id }], { details: "Two" }))];
+    await decide(b, "APPROVE", "We come tomorrow.");
+    advanceSeconds(800 * DAY_SECONDS);
+    expect(await eraseReturnWords()).toBe(0);
+    expect([(await stored(a.id)).details, (await stored(b.id)).details, (await stored(b.id)).staffMessage]).toEqual(["One", "Two", "We come tomorrow."]);
   });
 });
 

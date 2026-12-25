@@ -41,7 +41,7 @@ export default async function HelpPage() {
         </header>
 
         <InstallHelp />
-        <FaqAccordion deliveryPromise={settings?.deliveryPromise ?? null} />
+        <FaqAccordion deliveryPromise={settings?.deliveryPromise ?? null} accounts={settings?.shopperAccountsEnabled === true} />
 
         <section className="stack-3" aria-labelledby="topics">
           <h2 id="topics" className="section-title">
