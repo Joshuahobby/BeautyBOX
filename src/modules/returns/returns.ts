@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import type { Order, ReturnDisposition, ReturnReason, VendorOrder } from "@/generated/prisma/client";
+import type { Order, ReturnDisposition, ReturnReason, ReturnRequest, VendorOrder } from "@/generated/prisma/client";
 import { db, transaction, type Tx } from "@/server/db";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
@@ -9,14 +9,14 @@ import { postLedgerEntry } from "@/modules/ledger/ledger";
 import { closeCaseIfDone, openRefundCase } from "@/modules/refunds/cases";
 import { addObligationWithShortfall, allocateRefund } from "@/modules/refunds/obligations";
 import { now } from "@/modules/shared/clock";
-import { DomainError, type FieldError } from "@/modules/shared/errors";
+import { DomainError, notFound, type FieldError } from "@/modules/shared/errors";
 import { lockOrderAggregate, lockReceipt, lockRefundCase, lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { lineCommissions, splitLargestRemainder, sumUnits, takeUnits, unitAmounts } from "@/modules/shared/money-split";
 import { formatRwf, toRwf } from "@/modules/shared/money";
 import { PRIMARY_FULFILLMENT_SEQUENCE, findPrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { canReturn, returnWindowStart } from "./policy";
+import { canReturn, isOpenReturnRequest, OPEN_RETURN_REQUEST_STATES, returnWindowStart } from "./policy";
 
 // Unit-level returns (Phase 2 M3a, spec §3.3 acceptReturn and §4.3.E). Staff record a return
 // after a rider collected the goods and Ops inspected them. One command, one transaction:
@@ -40,6 +40,10 @@ import { canReturn, returnWindowStart } from "./policy";
 // - Stock moves only for RESTOCK (BeautyBOX's own goods): RETURN_ACCEPTED into the lots the line
 //   was allocated from, lowest lot id first, cumulatively across returns.
 //
+// - A return can answer a shopper's return request (M4b, DR-203): the 7 days are then measured when the
+//   shopper asked, and the request is COMPLETED once every unit it names is recorded. The units an open
+//   request names are kept for it: no other return can take them.
+//
 // Lock order (DR-011): order aggregate (before earlier returns are read, so the return-line
 // overlap guard is race-safe) -> inventory_lots (ASC) -> receipt -> refund case -> sellers (ASC).
 
@@ -53,6 +57,8 @@ export type AcceptReturnInput = {
   note: string;
   outsideWindowReason?: string;
   dryRun?: boolean;
+  /** The shopper's open return request that this return answers, wholly or in part (M4b). */
+  returnRequestId?: string;
 };
 
 export type ReturnLineView = {
@@ -121,6 +127,19 @@ function notAllowed(message: string): DomainError {
   return new DomainError("ACTION_NOT_ALLOWED", message);
 }
 
+/** At least one item, each once, with at least one unit. */
+export function checkReturnLines(lines: AcceptReturnInput["lines"]): void {
+  if (lines.length === 0) throw invalid("Choose at least one item to return.", [{ field: "lines", message: "Required." }]);
+  const seen = new Set<string>();
+  lines.forEach((line, index) => {
+    if (seen.has(line.orderLineId)) throw invalid("Each item can be listed once.", [{ field: `lines[${index}].orderLineId`, message: "Listed twice." }]);
+    seen.add(line.orderLineId);
+    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) {
+      throw invalid("Return at least one unit of each item.", [{ field: `lines[${index}].quantity`, message: "Must be 1 or more." }]);
+    }
+  });
+}
+
 /** Checks that need no database: capability, the ADMIN-only window override, the shape of the request. */
 function checkRequest(staff: StaffIdentity, input: AcceptReturnInput): { note: string; outsideWindowReason: string | null } {
   if (!can(staff.role, "fulfillment.write") || !can(staff.role, "refunds.request")) {
@@ -134,22 +153,62 @@ function checkRequest(staff: StaffIdentity, input: AcceptReturnInput): { note: s
   }
   const note = input.note.trim();
   if (!note) throw invalid("Add a note about the returned items.", [{ field: "note", message: "Required." }]);
-  if (input.lines.length === 0) throw invalid("Choose at least one item to return.", [{ field: "lines", message: "Required." }]);
-  const seen = new Set<string>();
-  input.lines.forEach((line, index) => {
-    if (seen.has(line.orderLineId)) throw invalid("Each item can be listed once.", [{ field: `lines[${index}].orderLineId`, message: "Listed twice." }]);
-    seen.add(line.orderLineId);
-    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) {
-      throw invalid("Return at least one unit of each item.", [{ field: `lines[${index}].quantity`, message: "Must be 1 or more." }]);
-    }
-  });
+  checkReturnLines(input.lines);
   if (!Number.isSafeInteger(input.collectionFeeRwf) || input.collectionFeeRwf < 0) {
     throw invalid("The collection fee must be 0 or more.", [{ field: "collectionFeeRwf", message: "Must be 0 or more." }]);
   }
   return { note, outsideWindowReason };
 }
 
-const NOT_SEALED_MESSAGE = "A change of mind return is accepted only for an unopened, sealed item.";
+export const NOT_SEALED_MESSAGE = "A change of mind return is accepted only for an unopened, sealed item.";
+
+/** The units that `quantity` more units back take when `already` were returned, and their part of `total` (a line's total or its commission). */
+export function returnedUnits(total: bigint, already: number, quantity: number, lineQuantity: number): { firstUnit: number; lastUnit: number; amount: bigint } {
+  const { firstUnit, lastUnit } = takeUnits(already, quantity, lineQuantity);
+  return { firstUnit, lastUnit, amount: sumUnits(unitAmounts(total, lineQuantity), firstUnit, lastUnit) };
+}
+
+/**
+ * What the shopper gets back: the items, less the collection fee for a change of mind (never below 0), plus the
+ * delivery fee on the order's first return that is not a change of mind.
+ */
+export function refundOwed(input: { changeOfMind: boolean; net: bigint; fee: bigint; deliveryRefund: bigint }): bigint {
+  const { changeOfMind, net, fee, deliveryRefund } = input;
+  return (changeOfMind ? (net > fee ? net - fee : 0n) : net) + deliveryRefund;
+}
+
+/** The delivery fee that the order's first return which is not a change of mind gives back. */
+export const deliveryRefundOf = (order: Pick<Order, "effectiveDeliveryRwf" | "deliveryRwf">): bigint => order.effectiveDeliveryRwf ?? order.deliveryRwf;
+
+/** A shop's items that were cancelled before delivery never reached the shopper. */
+export const isCancelledSlice = (slice: Pick<VendorOrder, "cancelledAt" | "state">): boolean =>
+  slice.cancelledAt !== null || slice.state === "CANCELLED_BEFORE_PICKUP";
+
+export type RequestUnits = { id: string; units: Map<string, { asked: number; recorded: number }> };
+
+/** The open return requests of an order, with the units each asked for and those recorded for it so far. Call it with the order locked to decide. */
+export async function openRequestUnits(client: Tx | ReturnType<typeof db>, orderId: string): Promise<RequestUnits[]> {
+  const requests = await client.returnRequest.findMany({
+    where: { orderId, state: { in: OPEN_RETURN_REQUEST_STATES } },
+    select: {
+      id: true, lines: { select: { orderLineId: true, quantity: true } },
+      returns: { select: { lines: { select: { orderLineId: true, quantity: true } } } },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  return requests.map((request) => {
+    const units = new Map(request.lines.map((line) => [line.orderLineId, { asked: line.quantity, recorded: 0 }]));
+    for (const line of request.returns.flatMap((record) => record.lines)) units.get(line.orderLineId)!.recorded += line.quantity;
+    return { id: request.id, units };
+  });
+}
+
+/** Units of a line that open requests still wait for. */
+export const waitingUnits = (requests: RequestUnits[], orderLineId: string): number =>
+  requests.reduce((n, request) => {
+    const line = request.units.get(orderLineId);
+    return n + (line ? line.asked - line.recorded : 0);
+  }, 0);
 
 /** The return policy, with the ADMIN override for the window only (never for an unsealed change of mind). */
 function checkPolicy(input: AcceptReturnInput, deliveredConfirmedAt: Date | null, at: Date, outsideWindowReason: string | null): boolean {
@@ -224,7 +283,17 @@ async function recordReturn(
   const order: Order = await lockOrderAggregate(tx, input.orderId);
   if (order.state !== "DELIVERED") throw notAllowed("Only a delivered order can have a return.");
   const at = now();
-  const outsideWindow = checkPolicy(input, await orderReturnWindowStart(tx, order), at, checked.outsideWindowReason);
+  let returnRequest: ReturnRequest | null = null;
+  if (input.returnRequestId !== undefined) {
+    returnRequest = await tx.returnRequest.findFirst({ where: { id: input.returnRequestId, orderId: order.id } });
+    if (!returnRequest) throw notFound();
+    if (!isOpenReturnRequest(returnRequest.state)) throw notAllowed("This return request is closed, so nothing more can be recorded for it.");
+  }
+  // The shopper asked in time when the request was made in time, however long the collection took.
+  const outsideWindow = checkPolicy(input, await orderReturnWindowStart(tx, order), returnRequest?.createdAt ?? at, checked.outsideWindowReason);
+  const openRequests = await openRequestUnits(tx, order.id);
+  const answered = openRequests.find((r) => r.id === returnRequest?.id);
+  const otherRequests = openRequests.filter((r) => r !== answered);
 
   const orderLines = await tx.orderLine.findMany({
     where: { orderId: order.id, snapshotRevision: order.snapshotRevision },
@@ -241,6 +310,15 @@ async function recordReturn(
     throw invalid(`The collection fee can be at most the order's delivery fee (${formatRwf(toRwf(order.deliveryRwf))}).`, [{ field: "collectionFeeRwf", message: "Too high." }]);
   }
 
+  if (returnRequest && input.reason === "CHANGE_OF_MIND") {
+    // One collection was agreed for the request, however many returns it is recorded in.
+    const { _sum } = await tx.returnRecord.aggregate({ where: { returnRequestId: returnRequest.id, reason: "CHANGE_OF_MIND" }, _sum: { collectionFeeRwf: true } });
+    const feeLeft = order.deliveryRwf - (_sum.collectionFeeRwf ?? 0n);
+    if (fee > feeLeft) {
+      throw invalid(`At most ${formatRwf(toRwf(feeLeft))} of the collection fee is left for this request.`, [{ field: "collectionFeeRwf", message: "Too high." }]);
+    }
+  }
+
   const commissionsBySlice = new Map<string, Map<string, bigint>>();
   const planned: PlannedLine[] = [];
   const restock = new Map<string, number>();
@@ -250,13 +328,27 @@ async function recordReturn(
     if (!line) throw invalid("This item is not part of the order.", [{ field: `${field}.orderLineId`, message: "Not in this order." }]);
     const slice = slices.find((s) => s.sellerId === line.variant.product.sellerId);
     if (!slice) throw new Error(`Order line ${line.id} has no seller slice.`);
-    if (slice.cancelledAt !== null || slice.state === "CANCELLED_BEFORE_PICKUP") {
+    if (isCancelledSlice(slice)) {
       throw invalid("This shop's items were cancelled before delivery, so they cannot be returned.", [{ field: `${field}.orderLineId`, message: "Cancelled." }]);
     }
     const previous = earlier.filter((r) => r.orderLineId === line.id);
     const already = previous.reduce((n, r) => n + r.quantity, 0);
     if (already + requested.quantity > line.quantity) {
       throw invalid(`Only ${line.quantity - already} of this item can still be returned.`, [{ field: `${field}.quantity`, message: "More than was delivered." }]);
+    }
+    if (answered) {
+      const units = answered.units.get(line.id);
+      if (!units) throw invalid("This item is not part of the return request.", [{ field: `${field}.orderLineId`, message: "Not in this request." }]);
+      const left = units.asked - units.recorded;
+      if (requested.quantity > left) {
+        throw invalid(`The return request has ${left} of this item left to record.`, [{ field: `${field}.quantity`, message: "More than was asked for." }]);
+      }
+    }
+    const free = line.quantity - already - waitingUnits(otherRequests, line.id);
+    if (requested.quantity > free) {
+      throw invalid(`Only ${free} of this item can be returned here: the others are in an open return request. Record them for that request.`, [
+        { field: `${field}.quantity`, message: "In an open return request." },
+      ]);
     }
     if (input.disposition === "RESTOCK" && slice.sellerType !== "FIRST_PARTY") {
       throw invalid("Only BeautyBOX's own products can be put back in stock.", [{ field: "disposition", message: "Not for a shop's product." }]);
@@ -270,9 +362,8 @@ async function recordReturn(
       commissions = lineCommissions(slice.commissionRwf ?? 0n, orderLines.filter((l) => l.variant.product.sellerId === slice.sellerId));
       commissionsBySlice.set(slice.id, commissions);
     }
-    const { firstUnit, lastUnit } = takeUnits(already, requested.quantity, line.quantity);
-    const net = sumUnits(unitAmounts(line.lineTotalRwf, line.quantity), firstUnit, lastUnit);
-    const commission = sumUnits(unitAmounts(commissions.get(line.id) ?? 0n, line.quantity), firstUnit, lastUnit);
+    const { firstUnit, lastUnit, amount: net } = returnedUnits(line.lineTotalRwf, already, requested.quantity, line.quantity);
+    const commission = returnedUnits(commissions.get(line.id) ?? 0n, already, requested.quantity, line.quantity).amount;
     planned.push({
       orderLineId: line.id, vendorOrderId: slice.id, quantity: requested.quantity, firstUnit, lastUnit,
       netRwf: toRwf(net), commissionRwf: toRwf(commission), slice, net, commission,
@@ -291,8 +382,8 @@ async function recordReturn(
   const changeOfMind = input.reason === "CHANGE_OF_MIND";
   const netTotal = sum(planned.map((p) => p.net));
   const earlierFault = await tx.returnRecord.count({ where: { orderId: order.id, reason: { not: "CHANGE_OF_MIND" } } });
-  const deliveryRefund = !changeOfMind && earlierFault === 0 ? (order.effectiveDeliveryRwf ?? order.deliveryRwf) : 0n;
-  const refundAmount = (changeOfMind ? (netTotal > fee ? netTotal - fee : 0n) : netTotal) + deliveryRefund;
+  const deliveryRefund = !changeOfMind && earlierFault === 0 ? deliveryRefundOf(order) : 0n;
+  const refundAmount = refundOwed({ changeOfMind, net: netTotal, fee, deliveryRefund });
 
   // Per slice of this return (ASC id): its net, the seller net of its units, and its shares of the
   // fee the shops pay (not for a change of mind) and of the delivery refund, by net.
@@ -362,6 +453,7 @@ async function recordReturn(
       id: returnId, orderId: order.id, receiptId: receipt.id, reason: input.reason, sealedAttested: input.sealed, disposition: input.disposition,
       collectionFeeRwf: fee, deliveryRefundRwf: deliveryRefund, refundRwf: refundAmount,
       outsideWindowReason: outsideWindow ? checked.outsideWindowReason : null, recordedByStaffId: staff.staffId, idempotencyKey: storedKey, createdAt: at,
+      returnRequestId: returnRequest?.id ?? null,
     },
     select: { id: true },
   });
@@ -398,7 +490,12 @@ async function recordReturn(
   }
 
   // Sellers last (DR-011: ASC id), then their entries; postLedgerEntry skips a zero amount.
-  await lockSellers(tx, charges.map((c) => c.slice.sellerId));
+  // The shops of a request this may close too, because closing it frees their earnings for a payout.
+  const requestSellers = answered
+    ? orderLines.filter((l) => answered.units.has(l.id)).map((l) => l.variant.product.sellerId)
+      .filter((id) => slices.some((s) => s.sellerId === id && s.sellerType === "THIRD_PARTY"))
+    : [];
+  await lockSellers(tx, [...charges.map((c) => c.slice.sellerId), ...requestSellers]);
   for (const c of charges) {
     const link = { sellerId: c.slice.sellerId, vendorOrderId: c.slice.id, returnRecordId: returnId, availableAt: at, createdByStaffId: staff.staffId };
     await postLedgerEntry(tx, { ...link, type: "RETURN_CLAWBACK", amountRwf: -c.clawback, dedupeKey: `clawback:${returnId}:${c.slice.id}` });
@@ -414,6 +511,23 @@ async function recordReturn(
     });
   }
 
+  if (returnRequest && answered) {
+    for (const p of planned) answered.units.get(p.orderLineId)!.recorded += p.quantity;
+    const completed = [...answered.units.values()].every((line) => line.recorded === line.asked);
+    // Taking the items back approves a request nobody decided on yet.
+    const state = completed ? "COMPLETED" : "APPROVED";
+    await tx.returnRequest.update({
+      where: { id: returnRequest.id },
+      data: { state, decidedByStaffId: returnRequest.decidedByStaffId ?? staff.staffId, version: { increment: 1 }, updatedAt: now() },
+    });
+    if (state !== returnRequest.state) {
+      await audit(tx, {
+        actor, entityType: "return_request", entityId: returnRequest.id, action: `RETURN_REQUEST_${state}`,
+        before: { state: returnRequest.state }, after: { orderId: order.id, state, returnRecordId: returnId }, requestId,
+      });
+    }
+  }
+
   await audit(tx, {
     actor, entityType: "return_record", entityId: returnId, action: "RETURN_ACCEPTED",
     after: {
@@ -421,6 +535,7 @@ async function recordReturn(
       lines: planned.map((p) => ({ orderLineId: p.orderLineId, quantity: p.quantity, firstUnit: p.firstUnit, lastUnit: p.lastUnit, netRwf: p.netRwf })),
       netRwf: toRwf(netTotal), collectionFeeRwf: toRwf(fee), deliveryRefundRwf: toRwf(deliveryRefund), refundRwf: toRwf(refundAmount),
       shortfallRwf: toRwf(shortfallRwf), caseId, refundId, outsideWindow, outsideWindowReason: outsideWindow ? checked.outsideWindowReason : null,
+      ...(returnRequest ? { returnRequestId: returnRequest.id } : {}),
     },
     reason: checked.note,
     requestId,
@@ -482,7 +597,7 @@ async function readReturnView(client: Tx | ReturnType<typeof db>, id: string): P
  * RETURN obligation and a REQUESTED refund allocated to it), the shops' ledger entries, the stock
  * disposition and the audit, in one transaction. Idempotent by key: a replay returns the first
  * return. Needs fulfillment.write and refunds.request; only an ADMIN may accept a return after the
- * 7-day window, with a reason.
+ * 7-day window, with a reason. With `returnRequestId` the window counts to the moment the shopper asked.
  *
  * With `dryRun`, every check runs and every amount is computed inside the transaction, which is
  * then rolled back: nothing is written, not even the idempotency claim or the audit.

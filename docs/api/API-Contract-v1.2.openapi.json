@@ -15495,6 +15495,14 @@
           "shopperAccountsEnabled": {
             "type": "boolean",
             "description": "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept."
+          },
+          "returnRequestsEnabled": {
+            "type": "boolean",
+            "description": "Let shoppers ask for a return from their order page. Off by default. Optional on update; left out, the current value is kept."
+          },
+          "reviewsEnabled": {
+            "type": "boolean",
+            "description": "Let shoppers review what was delivered to them, and show approved reviews. Off by default. Optional on update; left out, the current value is kept."
           }
         },
         "required": [
@@ -24443,6 +24451,7 @@
         "additionalProperties": false,
         "required": [
           "balances",
+          "heldForReturnsRwf",
           "payoutHoldActive",
           "fastPayoutEnabled",
           "holdHours",
@@ -24478,6 +24487,12 @@
               }
             },
             "description": "Whole RWF. Matured is what can be paid out now; pending is still inside its hold. A negative amount means the shop owes BeautyBOX."
+          },
+          "heldForReturnsRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The part of the matured balance that cannot be paid out yet, because a shopper's return request for that order is open. 0 when there is none."
           },
           "payoutHoldActive": {
             "type": "boolean",

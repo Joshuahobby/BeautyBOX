@@ -24,6 +24,9 @@ describe("order e-mail wording (DR-059)", () => {
         "ORDER_DISPATCHED",
         "ORDER_ON_HOLD",
         "REFUND_CONFIRMED",
+        "RETURN_APPROVED",
+        "RETURN_DECLINED",
+        "RETURN_REQUESTED",
       ].sort(),
     );
   });
@@ -101,6 +104,18 @@ describe("order e-mail wording (DR-059)", () => {
     expect(noContact.text).toContain("Didn't request this? Contact BeautyBOX support.");
     expect(noContact.text).not.toContain("details below");
     expect(noContact.text).not.toContain("Need help?");
+  });
+
+  it("tells the shopper about each step of a return request, with a link where there is something to read (DR-203)", () => {
+    const received = renderEmail("RETURN_REQUESTED", { ...base, link: null })!;
+    expect(received.text).toContain("We have received your return request for order BB-TEST-0001.");
+    expect(received.text).not.toContain("order-access");
+    for (const event of ["RETURN_APPROVED", "RETURN_DECLINED"]) {
+      expect(renderEmail(event, { ...base, link: null })).toBeNull();
+      expect(renderEmail(event, base)!.text).toContain(base.link);
+    }
+    expect(renderEmail("RETURN_APPROVED", base)!.text).toContain("then confirm your refund");
+    expect(renderEmail("RETURN_DECLINED", base)!.text).toContain("Open your order to read why.");
   });
 
   it.each(["ORDER_ON_HOLD", "DELIVERY_PROBLEM"])("%s points to the details below only when they are shown", (event) => {

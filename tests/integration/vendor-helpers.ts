@@ -321,6 +321,8 @@ export async function submitVendorProduct(
 // ---- Synthetic third-party orders (M3a) ---------------------------------------------------------
 
 export type ThirdPartySellerSeed = {
+  /** Another order of a shop that an earlier call made. A new shop without it. */
+  sellerId?: string;
   /** Must equal the sum of the line totals. */
   subtotalRwf: bigint;
   lines: { quantity: number; unitPriceRwf: bigint; bundleSavingRwf?: bigint }[];
@@ -395,7 +397,9 @@ export async function seedThirdPartyOrder(opts: {
       shops.push({ seed, seller, variants, lineTotals, bps: 0 });
       continue;
     }
-    const vendor = await approvedVendor();
+    const vendor = seed.sellerId
+      ? { sellerId: seed.sellerId, locationId: (await db().dispatchLocation.findFirstOrThrow({ where: { sellerId: seed.sellerId } })).id }
+      : await approvedVendor();
     const seller = await db().seller.update({
       where: { id: vendor.sellerId },
       data: { commissionBpsOverride: seed.commissionBpsOverride ?? null, fastPayoutEnabled: seed.fastPayoutEnabled ?? false },

@@ -77,8 +77,12 @@ export async function transaction<T>(
   }
 }
 
-/** A lock or a statement took longer than the transaction allows (setCommandTimeouts): everything in it is undone. */
+/**
+ * A lock or a statement took longer than the transaction allows (setCommandTimeouts), or all of them together longer
+ * than a transaction may last (Prisma's P2028): everything in it is undone.
+ */
 export const isCommandTimeout = (error: unknown): boolean =>
+  (error as { code?: unknown } | null)?.code === "P2028" ||
   error instanceof Error && /55P03|57014|due to (?:lock|statement) timeout/.test(`${error.message} ${JSON.stringify((error as { meta?: unknown }).meta ?? {})}`);
 
 export function isUniqueViolation(error: unknown, target?: string): boolean {

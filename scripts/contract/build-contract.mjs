@@ -3781,13 +3781,14 @@ Object.assign(schemas, {
     "CC-55: what the cart page needs to explain a bag from several shops. A line the shopper can no longer see is counted for nothing here.",
   ),
   VendorMoney: m3bObject(
-    ["balances", "payoutHoldActive", "fastPayoutEnabled", "holdHours", "negativeBalanceSince", "payoutDestination", "recentEntries", "recentPayouts"],
+    ["balances", "heldForReturnsRwf", "payoutHoldActive", "fastPayoutEnabled", "holdHours", "negativeBalanceSince", "payoutDestination", "recentEntries", "recentPayouts"],
     {
       balances: m3bObject(
         ["maturedRwf", "pendingRwf", "totalRwf"],
         { maturedRwf: m3b2Signed, pendingRwf: m3b2Signed, totalRwf: m3b2Signed },
         "Whole RWF. Matured is what can be paid out now; pending is still inside its hold. A negative amount means the shop owes BeautyBOX.",
       ),
+      heldForReturnsRwf: { ...m3bInt(0), description: "The part of the matured balance that cannot be paid out yet, because a shopper's return request for that order is open. 0 when there is none." },
       payoutHoldActive: { type: "boolean", description: "Finance has paused payouts to this shop." },
       fastPayoutEnabled: { type: "boolean" },
       holdHours: { ...m3bInt(0), description: "How long a new earning is held before it can be paid out." },
@@ -4071,6 +4072,15 @@ schemas.Settings.properties.shopperAccountsEnabled = {
   type: "boolean",
   description:
     "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept.",
+};
+// The switches for the return requests and verified reviews of Phase 2 M4b (DR-203).
+schemas.Settings.properties.returnRequestsEnabled = {
+  type: "boolean",
+  description: "Let shoppers ask for a return from their order page. Off by default. Optional on update; left out, the current value is kept.",
+};
+schemas.Settings.properties.reviewsEnabled = {
+  type: "boolean",
+  description: "Let shoppers review what was delivered to them, and show approved reviews. Off by default. Optional on update; left out, the current value is kept.",
 };
 const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
 const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];

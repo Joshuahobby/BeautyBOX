@@ -254,6 +254,28 @@ describe("delivery quote (DEL-01..07, AT04-AT06, T13, T14)", () => {
     await expectDomainError(quoteWithoutPin, "VALIDATION_ERROR");
   });
 
+  it("keeps invisible and direction-changing characters out of what the rider reads", async () => {
+    const customer = await newCustomer();
+    await addToCart(customer, shop.cleanser.id, 1);
+    const save = async (recipient: { name: string; landmark: string; instructions: string }) => {
+      const cart = await getCartView(customer);
+      const checkout = await createOrReuseCheckout(customer, { cartId: cart.id, expectedCartVersion: cart.version }, key());
+      const saved = await updateCheckout(customer, checkout.id, {
+        expectedRevision: checkout.revision, destination: DEST_5KM, destinationConfirmed: "CUSTOMER_CONFIRMED",
+        recipient: { ...recipient, phone: "+250788555111", email: "" },
+      }, key());
+      const { name, landmark, instructions } = saved.recipient!;
+      return { name, landmark, instructions };
+    };
+    expect(await save({ name: "Ami\u202ena\u200b Uwase", landmark: "Blue\u2066 gate\u2069", instructions: "Call\u202e first\r\nThen\u0007 knock" })).toEqual({
+      name: "Amina Uwase", landmark: "Blue gate", instructions: "Call first\nThen knock",
+    });
+    // What people really type stays as it is.
+    const typed = { name: "Umutoni N'Diaye-Kagabo \ud83d\udc69\ud83c\udffe\u200d\ud83e\uddb1", landmark: "K\u00e9za's shop, n\u00b0 12 (2nd floor)", instructions: "Appelez d'abord.\n\nMerci!" };
+    expect(await save(typed)).toEqual(typed);
+    await expectDomainError(save({ name: "\u202e\u200b", landmark: "", instructions: "" }), "VALIDATION_ERROR");
+  });
+
   it("closes the sale flow when checkout is paused, while reads keep working", async () => {
     const c = await newCustomer();
     await addToCart(c, shop.cleanser.id, 1);

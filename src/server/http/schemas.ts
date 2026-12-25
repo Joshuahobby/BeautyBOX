@@ -105,6 +105,14 @@ export const cancellationRequestInput = z.strictObject({
   reason: z.string().min(1).max(500),
 });
 
+/** POST /orders/{orderId}/return-requests (M4b). The module cleans the details, then limits them to 500 characters. */
+export const returnRequestInput = z.strictObject({
+  reason: z.enum(["CHANGE_OF_MIND", "FAULTY", "DAMAGED", "WRONG_ITEM", "EXPIRED"]),
+  sealed: z.boolean(),
+  lines: z.array(z.strictObject({ orderLineId: z.uuid(), quantity: safeInt(1) })).min(1).max(100),
+  details: z.string().max(2000),
+});
+
 export const runJobsInput = z.strictObject({
   batchSize: z.number().int().min(1).max(50),
   maxRuntimeSeconds: z.number().int().min(1).max(40),

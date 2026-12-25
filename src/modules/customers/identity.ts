@@ -4,10 +4,10 @@ import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access
 import { currentSettings } from "@/modules/settings/settings";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError, isDomainError, notFound } from "@/modules/shared/errors";
-import { setCommandTimeouts } from "@/modules/shared/locks";
+import { commandTransaction } from "@/modules/shared/locks";
 import { lockPersonaGrants, sameEmail } from "@/modules/shared/personas";
 import { hashToken, newOpaqueToken } from "@/server/crypto";
-import { db, isCommandTimeout, transaction, type Tx } from "@/server/db";
+import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
 import { consumeCode, verifyCode } from "./codes";
 import { cleanText } from "./text";
@@ -216,25 +216,9 @@ export async function closeReplacedAccount(signedIn: SignedIn, browser: () => Pr
 export const closeEndedSession = (ended: EndedSession, browser: () => Promise<BrowserAccess>, requestId: string | null): Promise<boolean> =>
   closeInPassing(ended.customerId, browser, "ended_session_not_closed", requestId);
 
-/**
- * A sign-out waits at most 5 seconds for a row that somebody else holds. It is then undone as a whole, so the
- * shopper is certainly still signed in: they hear so (409) and try again.
- */
-async function signingOut(work: (tx: Tx) => Promise<void>): Promise<void> {
-  try {
-    await transaction(async (tx) => {
-      await setCommandTimeouts(tx);
-      await work(tx);
-    });
-  } catch (error) {
-    if (!isCommandTimeout(error)) throw error;
-    throw new DomainError("CONFLICT", "One of your orders is being updated. Please try again in a moment.");
-  }
-}
-
 /** DELETE /account/session: ends this browser's session, its access to the account's orders and the details at checkout. */
 export async function signOut(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
-  await signingOut(async (tx) => {
+  await commandTransaction(async (tx) => {
     const ordersClosed = await endSavedOrderAccess(tx, customer.customerId, browser); // locks checkouts and orders, so it comes first
     if ((await endCustomerSessions(tx, customer.customerId, { sessionId: customer.sessionId })) === 0) return;
     await audit(tx, {
@@ -251,7 +235,7 @@ export async function signOut(customer: CustomerContext, browser: BrowserAccess,
  */
 export async function signOutEverywhere(customer: CustomerContext, browser: BrowserAccess, requestId: string | null): Promise<void> {
   const { customerId } = customer;
-  await signingOut(async (tx) => {
+  await commandTransaction(async (tx) => {
     const ordersClosed = await endSavedOrderAccess(tx, customerId, browser); // locks checkouts and orders, so it comes first
     // A sign-in opens its session under this lock too, so one is either ended here or began afterwards.
     if (!(await lockCustomer(tx, customerId))) return;

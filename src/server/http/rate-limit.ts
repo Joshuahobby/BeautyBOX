@@ -30,7 +30,8 @@ export const LIMITS = {
   orderLinkExchange: { limit: 10, windowSeconds: 600 },
   statusRead: { limit: 600, windowSeconds: 600 },
   callbackUnverified: { limit: 20, windowSeconds: 600 },
-  orderAction: { limit: 20, windowSeconds: 600 }, // cancellation requests, private-link creation
+  orderAction: { limit: 20, windowSeconds: 600 }, // cancellation and return requests, private-link creation
+  returnDecision: { limit: 60, windowSeconds: 600 }, // decisions on return requests, per staff member (DR-203)
   siteAccess: { limit: 8, windowSeconds: 600 }, // access-code attempts per address (DR-044)
   customerCodeEmail: { limit: 3, windowSeconds: 900 }, // shopper codes per e-mail address (DR-199)
   // Shopper codes per network address. Many shoppers of one mobile network can share an address; the security

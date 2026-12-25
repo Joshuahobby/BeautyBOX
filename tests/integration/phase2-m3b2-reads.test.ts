@@ -881,7 +881,7 @@ describe("payout-eligible sellers for Finance", () => {
     // BeautyBOX's own seller and the suspended shop are not listed. Matured balance first, then the name.
     expect(rows.map((row) => row.sellerName)).toEqual(["Large Shop", "Empty Shop", "Small Shop"]);
     expect(Object.keys(rows[0]!).sort()).toEqual([
-      "fastPayoutEnabled", "hasOutstandingPayout", "maturedRwf", "negativeBalanceSince", "payoutDestinationMasked", "payoutDestinationVerifiedAt", "payoutDestinationVersion",
+      "fastPayoutEnabled", "hasOutstandingPayout", "heldForReturnsRwf", "maturedRwf", "negativeBalanceSince", "payoutDestinationMasked", "payoutDestinationVerifiedAt", "payoutDestinationVersion",
       "payoutHoldActive", "payoutMethod", "pendingRwf", "sellerId", "sellerName", "totalRwf",
     ]);
     const largeNet = Number(large.slice.vendorNetRwf);

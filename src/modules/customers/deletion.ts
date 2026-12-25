@@ -6,11 +6,12 @@ import { endSavedOrderAccess, type BrowserAccess } from "@/modules/orders/access
 import { NOT_OWED_OBLIGATION_SOURCES } from "@/modules/refunds/cases";
 import { addSeconds, now } from "@/modules/shared/clock";
 import { DomainError } from "@/modules/shared/errors";
-import { setCommandTimeouts } from "@/modules/shared/locks";
+import { commandTransaction, setCommandTimeouts } from "@/modules/shared/locks";
 import { identityEmailHash, lockPersonaGrants } from "@/modules/shared/personas";
 import { newOpaqueToken } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { logEvent } from "@/server/log";
+import { OPEN_RETURN_REQUEST } from "@/modules/returns/requests";
 import { endRequestAndAlerts } from "./claims";
 import { consumeCode, lockCustomerCodes, proofRejected, verifyCode } from "./codes";
 import { lockActiveCustomer, type CustomerContext } from "./identity";
@@ -60,6 +61,8 @@ async function unfinishedOrder(tx: Tx, customerId: string): Promise<string | nul
         { state: { in: ["PAID", "PREPARING", "ON_HOLD", "DISPATCHED"] } },
         // A return is refunded through a case too. A case closes only when all it owes has been paid back.
         { refundCases: { some: UNFINISHED_CASE } },
+        // A return that was asked for and not recorded, declined or cancelled yet. Asking also takes the customer lock.
+        OPEN_RETURN_REQUEST,
         { state: "AWAITING_PAYMENT", reservations: { some: { state: "ACTIVE", expiresAt: { gt: now() } } } },
       ] },
     },
@@ -99,8 +102,7 @@ export async function deleteAccount(
   }
   const proof = await verifyCode({ codeId: input.codeId, code: input.code, purpose: "DELETE_ACCOUNT", browserToken, sessionId: customer.sessionId });
   const { customerId } = customer;
-  await transaction(async (tx) => {
-    await setCommandTimeouts(tx);
+  await commandTransaction(async (tx) => {
     // Before any row: serializes with sign-ins and with staff and seller grants.
     await lockPersonaGrants(tx);
     // No code can be made for this account from here on, so the ones deleted below are all of them.

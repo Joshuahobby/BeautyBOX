@@ -84,10 +84,14 @@ export type SettingsView = MobileFlags & {
   vendorPushEnabled: boolean;
   // Phase 2 M4a (DR-199): optional shopper accounts. Off until staff switch them on.
   shopperAccountsEnabled: boolean;
+  // Phase 2 M4b (DR-203, DR-204): return requests and verified reviews. Off until staff switch them on.
+  returnRequestsEnabled: boolean;
+  reviewsEnabled: boolean;
 };
 
 type NezaField = "nezaEnabled" | "nezaProfile" | "nezaCurrency" | "nezaAllowanceMicros" | "nezaMarketplaceEnabled";
-type VendorField = "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled";
+type VendorField =
+  | "vendorSignupEnabled" | "marketplaceEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled" | "returnRequestsEnabled" | "reviewsEnabled";
 
 export type SettingsInput = Omit<
   SettingsView,
@@ -240,6 +244,8 @@ export function settingsView(ctx: OperatingContext): SettingsView {
     marketplaceEnabled: ctx.settings.marketplaceEnabled,
     vendorPushEnabled: ctx.settings.vendorPushEnabled,
     shopperAccountsEnabled: ctx.settings.shopperAccountsEnabled,
+    returnRequestsEnabled: ctx.settings.returnRequestsEnabled,
+    reviewsEnabled: ctx.settings.reviewsEnabled,
   };
 }
 
@@ -542,6 +548,8 @@ export async function updateSettings(
         marketplaceEnabled: s.marketplaceEnabled ?? ctx.settings.marketplaceEnabled,
         vendorPushEnabled: s.vendorPushEnabled ?? ctx.settings.vendorPushEnabled,
         shopperAccountsEnabled: s.shopperAccountsEnabled ?? ctx.settings.shopperAccountsEnabled,
+        returnRequestsEnabled: s.returnRequestsEnabled ?? ctx.settings.returnRequestsEnabled,
+        reviewsEnabled: s.reviewsEnabled ?? ctx.settings.reviewsEnabled,
         dataOrigin: "VERIFIED",
         reason,
         createdByStaffId: staff.staffId,

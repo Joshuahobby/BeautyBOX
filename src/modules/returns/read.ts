@@ -7,7 +7,7 @@ import { toRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { canReturn, RETURN_WINDOW_HOURS } from "./policy";
-import { orderReturnWindowStart } from "./returns";
+import { isCancelledSlice, openRequestUnits, orderReturnWindowStart, waitingUnits } from "./returns";
 
 // What the staff "Record a return" dialog needs (Phase 2 M3a Task 10, CC-53 part 2): the units of
 // each line that can still be returned, the returns already recorded, the delivery fee that
@@ -24,7 +24,7 @@ export type ReturnableLineView = {
   lineTotalRwf: number;
   sellerType: SellerType;
   returnedQuantity: number;
-  /** 0 for a line whose shop's slice was cancelled before delivery. */
+  /** Without the units an open return request waits for. 0 for a line whose shop's slice was cancelled before delivery. */
   returnableQuantity: number;
 };
 
@@ -83,6 +83,7 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
     where: { dedupeKey: { in: order.returnRecords.map((r) => `return:${r.id}:shortfall`) } },
     select: { dedupeKey: true, amountRwf: true },
   });
+  const openRequests = await openRequestUnits(db(), order.id);
   const shortfallOf = new Map(shortfalls.map((o) => [o.dedupeKey, o.amountRwf]));
 
   const lines = order.lines.filter((l) => l.snapshotRevision === order.snapshotRevision);
@@ -111,7 +112,7 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
     lines: lines.map((l) => {
       const slice = slices.find((s) => s.sellerId === l.variant.product.sellerId);
       const returnedQuantity = returnedBy.get(l.id) ?? 0;
-      const cancelled = !slice || slice.cancelledAt !== null || slice.state === "CANCELLED_BEFORE_PICKUP";
+      const cancelled = !slice || isCancelledSlice(slice);
       return {
         orderLineId: l.id,
         title: l.title,
@@ -122,7 +123,7 @@ export async function getOrderReturns(staff: StaffIdentity, orderId: string): Pr
         lineTotalRwf: toRwf(l.lineTotalRwf),
         sellerType: slice?.sellerType ?? "FIRST_PARTY",
         returnedQuantity,
-        returnableQuantity: cancelled ? 0 : l.quantity - returnedQuantity,
+        returnableQuantity: cancelled ? 0 : l.quantity - returnedQuantity - waitingUnits(openRequests, l.id),
       };
     }),
     returns: order.returnRecords.map((r) => ({

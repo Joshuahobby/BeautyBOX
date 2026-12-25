@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma, type PayoutState } from "@/generated/prisma/client";
+import { heldForReturnRequests, heldPart } from "@/modules/returns/requests";
 import { db } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -94,6 +95,8 @@ export type PayoutEligibleSeller = {
   maturedRwf: number;
   pendingRwf: number;
   totalRwf: number;
+  /** The part of the matured balance that open return requests hold back (DR-203). */
+  heldForReturnsRwf: number;
   payoutHoldActive: boolean;
   fastPayoutEnabled: boolean;
   negativeBalanceSince: string | null;
@@ -137,12 +140,16 @@ export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<P
      WHERE s.type = 'THIRD_PARTY' AND s.status = 'APPROVED'
      ORDER BY COALESCE(b.matured, 0) DESC, lower(s.name) ASC, s.id ASC
      LIMIT ${MAX_ELIGIBLE_SELLERS}`;
+  // One after the other on one connection. A shop without an open request costs one short query.
+  const held = new Map<string, bigint>();
+  for (const row of rows) held.set(row.id, row.matured > 0n ? heldPart(row.matured, await heldForReturnRequests(db(), row.id, at)) : 0n);
   return rows.map((row) => ({
     sellerId: row.id,
     sellerName: row.name,
     maturedRwf: toSignedRwf(row.matured),
     pendingRwf: toSignedRwf(row.total - row.matured),
     totalRwf: toSignedRwf(row.total),
+    heldForReturnsRwf: toRwf(held.get(row.id)!),
     payoutHoldActive: row.payout_hold_active,
     fastPayoutEnabled: row.fast_payout_enabled,
     negativeBalanceSince: row.negative_balance_since ? row.negative_balance_since.toISOString() : null,
