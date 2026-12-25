@@ -93,6 +93,7 @@ export function SettingsEditor({
     vendorPushEnabled: settings.vendorPushEnabled ?? false,
     shopperAccountsEnabled: settings.shopperAccountsEnabled ?? false,
     returnRequestsEnabled: settings.returnRequestsEnabled ?? false,
+    reviewsEnabled: settings.reviewsEnabled ?? false,
     reason: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -151,6 +152,7 @@ export function SettingsEditor({
       vendorPushEnabled: f.vendorPushEnabled,
       shopperAccountsEnabled: f.shopperAccountsEnabled,
       returnRequestsEnabled: f.returnRequestsEnabled,
+      reviewsEnabled: f.reviewsEnabled,
       parcelLimits: { maxItems: num(f.maxItems), maxWeightGrams: f.maxWeightGrams ? num(f.maxWeightGrams) : null, allowedClasses: ["STANDARD"] },
       quoteTtlSeconds: num(f.quoteTtlSeconds),
       originApproved: f.originApproved,
@@ -194,7 +196,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "nezaMarketplaceEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled" | "returnRequestsEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "nezaMarketplaceEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled" | "returnRequestsEnabled" | "reviewsEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -262,6 +264,7 @@ export function SettingsEditor({
         {errors.shopperAccountsEnabled ? <p className="label-text" role="alert">{errors.shopperAccountsEnabled}</p> : null}
         {check("returnRequestsEnabled", "Return requests: shoppers ask for a return from their order page. Approve the returns text first. Switching off stops new requests; open ones stay until they are finished.")}
         {errors.returnRequestsEnabled ? <p className="label-text" role="alert">{errors.returnRequestsEnabled}</p> : null}
+        {check("reviewsEnabled", "Verified reviews: shoppers rate and review what was delivered to them. Also needs shopper accounts, and the wording must be approved first.")}
       </fieldset>
 
       <fieldset id="settings-mobile" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>

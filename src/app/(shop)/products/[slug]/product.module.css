@@ -684,6 +684,14 @@
   letter-spacing: -0.02em;
 }
 
+/* The rating under the title, which leads to the reviews. */
+.ratingLink {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-hit-target);
+}
+
 .seeAllLink {
   display: inline-flex;
   align-items: center;

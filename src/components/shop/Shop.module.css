@@ -438,6 +438,10 @@
   margin-top: var(--space-6);
 }
 
+.reviews {
+  margin-top: var(--space-7);
+}
+
 /* ---- Shop-limit dialog ---- */
 .dialogOverlay {
   position: fixed;

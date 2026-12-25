@@ -835,7 +835,7 @@ ROLLBACK;
 
 Then repeat the read-only plan: it must report `29 applied; 0 pending`.
 
-**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Check in Staff → Settings that return requests and reviews are off, that Staff → Returns and Staff → Reviews show "Page not found", and that the reviews of a product (`GET /api/v1/catalog/products/{slug}/reviews`) answer `404`. Judge the two staff pages by what they show: their HTTP status can be 200, as with other staff pages that load in steps.
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Check in Staff → Settings that return requests and reviews are off, that Staff → Returns shows "Page not found" and Staff → Reviews says "Verified reviews are off.", and that the reviews of a product (`GET /api/v1/catalog/products/{slug}/reviews`) answer `404`. Judge the Returns page by what it shows: its HTTP status can be 200, as with other staff pages that load in steps.
 
 **Turning on return requests or reviews is a separate founder step, and not part of this runbook.** Each changes only through Staff → Settings. The conditions are in [RELEASE-CHECKLIST](RELEASE-CHECKLIST.md), under "M4b prerequisites".
 

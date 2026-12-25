@@ -18,6 +18,7 @@ import {
   tripStatus,
 } from "@/components/shop/marketplace";
 import { businessContact } from "@/content/beautybox";
+import { REVIEW_DAYS } from "@/lib/review-words";
 import { format, formatKigaliDateTime, messages } from "@/messages";
 import {
   GUEST_COOKIE,
@@ -27,6 +28,7 @@ import { OrderPageClaim } from "@/components/account/ClaimOrder";
 import { ReorderButton } from "@/components/account/Reorder";
 import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
 import { orderSavedTo } from "@/modules/customers/orders";
+import { getOrderReviews } from "@/modules/reviews/reviews";
 import { currentSettings } from "@/modules/settings/settings";
 import { orderSessionTokensFrom, type OrderViewer } from "@/modules/orders/access";
 import {
@@ -42,6 +44,7 @@ import {
   RequestCancellation,
   ShopperChoice,
 } from "./OrderActions";
+import { OrderReviews } from "./OrderReviews";
 import { askNotice } from "./return-copy";
 import { ReturnRequests } from "./ReturnRequests";
 import styles from "./order.module.css";
@@ -132,6 +135,25 @@ const BADGE = {
 
 // U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
 // session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
+/**
+ * What the page says about reviews (M4b, DR-204), once something has arrived. Nothing for an order that is
+ * saved to somebody else's account. Before the shopper has signed in or saved the order, only while there is
+ * still time to write one.
+ */
+async function reviewsOf(
+  order: CustomerOrderView,
+  customer: Awaited<ReturnType<typeof resolveCustomer>>,
+  savedTo: "me" | "another" | "none" | null,
+) {
+  const delivered = order.fulfillments.flatMap((f) => (f.deliveredAt ? [Date.parse(f.deliveredAt)] : []));
+  if (delivered.length === 0) return null;
+  if (customer && savedTo === "me")
+    return { who: "mine" as const, initial: await getOrderReviews(customer, order.id).catch(() => null) };
+  if (customer && savedTo === "another") return null;
+  if (Math.max(...delivered) < now().getTime() - REVIEW_DAYS * 86_400_000) return null;
+  return { who: customer ? ("unsaved" as const) : ("guest" as const), initial: null };
+}
+
 export default async function OrderPage({
   params,
   searchParams,
@@ -185,9 +207,11 @@ export default async function OrderPage({
   }
 
   // M4a (DR-200, DR-201): saving to an account and ordering again exist only while accounts are on.
-  const accountsOn = (await currentSettings().catch(() => null))?.shopperAccountsEnabled === true;
+  const settings = await currentSettings().catch(() => null);
+  const accountsOn = settings?.shopperAccountsEnabled === true;
   const savedTo = accountsOn ? await orderSavedTo(order.id, customer) : null;
   const returns = order.state === "DELIVERED" ? await returnsOf(order.id, viewer) : null;
+  const reviews = accountsOn && settings?.reviewsEnabled ? await reviewsOf(order, customer, savedTo) : null;
   const confirmed = order.state === "PAID" && order.paymentState === "PAID";
   const onHold = order.state === "ON_HOLD";
   const stateMessage =
@@ -490,6 +514,7 @@ export default async function OrderPage({
           {returns ? (
             <ReturnRequests options={returns.options} notice={returns.notice} refunds={returns.refunds} reference={order.reference} />
           ) : null}
+          {reviews ? <OrderReviews order={{ id: order.id, reference: order.reference }} {...reviews} /> : null}
 
           {order.refunds.length > 0 ? (
             <section
@@ -569,7 +594,7 @@ export default async function OrderPage({
 
           <div className="u-flex-wrap-3">
             {accountsOn && order.paidAt !== null ? <ReorderButton orderId={order.id} /> : null}
-            {savedTo ? (
+            {savedTo && reviews?.who !== "unsaved" ? (
               <OrderPageClaim order={{ id: order.id, reference: order.reference }} savedTo={savedTo} />
             ) : null}
             {order.canRequestCancellation ? (

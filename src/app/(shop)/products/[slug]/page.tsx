@@ -9,6 +9,7 @@ import {
   listProducts,
   type PublicProduct,
 } from "@/modules/catalog/catalog";
+import { listProductReviews } from "@/modules/reviews/public";
 import { currentSettings } from "@/modules/settings/settings";
 import { ProductExperience } from "./ProductExperience";
 import styles from "./product.module.css";
@@ -72,6 +73,10 @@ export default async function ProductPage({
     loadRelatedProducts(product),
     currentSettings().catch(() => null),
   ]);
+  // M4b (DR-204). A list that cannot be read never breaks the page: the reviews say so and offer to try again.
+  const reviews = settings?.reviewsEnabled
+    ? { first: await listProductReviews(product.slug).catch(() => null) }
+    : null;
   const available = product.variants.some((v) => v.isAvailable);
 
   return (
@@ -118,6 +123,7 @@ export default async function ProductPage({
         product={product}
         linkedOptionId={linkedOptionId}
         related={related}
+        reviews={reviews}
         deliveryPromise={settings?.deliveryPromise ?? null}
       />
     </div>

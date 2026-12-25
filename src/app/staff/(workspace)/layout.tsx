@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { StaffShell } from "@/components/staff/StaffShell";
 import { SignOutButton } from "@/components/staff/StaffClient";
 import { showsReturns } from "@/modules/returns/requests";
+import { currentSettings } from "@/modules/settings/settings";
 import { can, capabilitiesOf } from "@/modules/staff/capabilities";
 import { currentStaffState } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
@@ -30,8 +31,10 @@ export default async function StaffWorkspaceLayout({ children }: { children: Rea
   const { role } = state.staff;
   // Returns is in the menu while shoppers can ask for one, and after that until the last open request is finished (DR-203).
   const returns = can(role, "orders.readContact") && (await showsReturns());
+  const reviews = can(role, "reviews.moderate") && (await currentSettings().catch(() => null))?.reviewsEnabled === true;
+  const hidden = [...(returns ? [] : ["/staff/returns"]), ...(reviews ? [] : ["/staff/reviews"])];
   return (
-    <StaffShell staff={state.staff} capabilities={capabilitiesOf(role)} hidden={returns ? [] : ["/staff/returns"]}>
+    <StaffShell staff={state.staff} capabilities={capabilitiesOf(role)} hidden={hidden}>
       {children}
     </StaffShell>
   );

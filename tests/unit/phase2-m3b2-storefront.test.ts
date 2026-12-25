@@ -6,7 +6,7 @@ import { ShopperChoice } from "@/app/(shop)/orders/[orderId]/OrderActions";
 import { CheckoutSummary, PickupLegs } from "@/app/(shop)/checkout/parts";
 import { ProductCard } from "@/components/commerce/ProductCard";
 import { SiteHeader } from "@/components/layout/SiteHeader";
-import { ProgressPill, ShopCard, ShopStatusPill, SoldBy } from "@/components/shop/ShopBits";
+import { ProgressPill, ShopCard, ShopRating, ShopStatusPill, SoldBy } from "@/components/shop/ShopBits";
 import {
   bagBlocksCheckout,
   bagLimitNotice,
@@ -31,7 +31,6 @@ import {
   needsRecipientEmail,
   pickupLegLabel,
   pickupLegs,
-  ratingLabel,
   recipientEmailIssue,
   shareShopHref,
   shopHref,
@@ -267,10 +266,13 @@ describe("shop facts", () => {
   });
 
   it('says "New shop" until there is a rating', () => {
-    expect(ratingLabel({ ratingCount: 0, ratingAverage: null })).toBe("New shop");
-    expect(ratingLabel({ ratingCount: 3, ratingAverage: null })).toBe("New shop");
-    expect(ratingLabel({ ratingCount: 1, ratingAverage: 5 })).toBe("5.0 · 1 rating");
-    expect(ratingLabel({ ratingCount: 12, ratingAverage: 4.6 })).toBe("4.6 · 12 ratings");
+    const rating = (ratingCount: number, ratingAverage: number | null) => html(createElement(ShopRating, { shop: { ratingCount, ratingAverage } }));
+    expect(textOf(rating(0, null))).toBe("New shop");
+    expect(textOf(rating(3, null))).toBe("New shop");
+    // On the screen "4.6 from 12 customers"; read aloud, the number says what it counts.
+    expect(textOf(rating(1, 5))).toBe("5.0 out of 5 stars from 1 customer");
+    expect(textOf(rating(12, 4.6))).toBe("4.6 out of 5 stars from 12 customers");
+    expect(rating(12, 4.6)).toContain('<span class="visually-hidden">out of 5 stars </span>');
   });
 
   it("builds the shop page address and the WhatsApp share link", () => {
@@ -358,7 +360,7 @@ describe("marketplace open: shops and attribution", () => {
     expect(page).toContain('href="/shops/inzozi-beauty"');
     expect(textOf(page)).toContain("Closed now");
     expect(textOf(page)).toContain("Opens tomorrow at 08:00");
-    expect(textOf(page)).toContain("4.6 · 12 ratings");
+    expect(textOf(page)).toContain("4.6 out of 5 stars from 12 customers");
     expect(textOf(page)).not.toContain("coming soon");
     expect((await shopsMetadata()).robots).toBeUndefined();
   });

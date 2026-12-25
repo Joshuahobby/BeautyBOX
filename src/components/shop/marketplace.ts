@@ -71,12 +71,6 @@ export function shopStatusText(status: ShopStatus): string {
   return status.note ? `${status.label} · ${status.note}` : status.label;
 }
 
-/** "New shop" until the shop has a rating; then "4.6 · 12 ratings". */
-export function ratingLabel(shop: { ratingCount: number; ratingAverage: number | null }): string {
-  if (shop.ratingCount <= 0 || shop.ratingAverage === null) return "New shop";
-  return `${shop.ratingAverage.toFixed(1)} · ${countLabel(shop.ratingCount, "rating", "ratings")}`;
-}
-
 /** The one-tap WhatsApp link that shares a shop's page. `url` is the page's full address. */
 export function shareShopHref(shopName: string, url: string): string {
   return `https://wa.me/?text=${encodeURIComponent(`${shopName} on BeautyBOX Kigali: ${url}`)}`;
