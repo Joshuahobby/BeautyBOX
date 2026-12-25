@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { Prisma, ReturnReason } from "@/generated/prisma/client";
 import { audit } from "@/modules/audit/audit";
 import { lockCustomer } from "@/modules/customers/identity";
@@ -6,6 +7,7 @@ import { cleanText } from "@/modules/customers/text";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { canViewOrder, orderAccess, viewerKey, type OrderViewer } from "@/modules/orders/access";
+import { isRefundShown } from "@/modules/orders/customer-views";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
@@ -59,6 +61,16 @@ export async function assertReturnRequestsOn(openOne?: "ANY" | { orderId: string
   if (!open) throw notFound();
 }
 
+/**
+ * Whether a page shows returns: always while the switch is on. While it is off, the order page still shows what was asked
+ * for that order, because our answer may be the last word on it, and the staff pages show returns until the last open
+ * request is finished. The layout and the page of one request share the answer. Settings that cannot be read count as off.
+ */
+export const showsReturns = cache(async (orderId?: string): Promise<boolean> => {
+  if ((await currentSettings().catch(() => null))?.returnRequestsEnabled) return true;
+  return (await db().returnRequest.findFirst({ where: orderId ? { orderId } : { state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true } })) !== null;
+});
+
 export type ReturnEstimate = {
   /** The items' share of what was paid, exactly as acceptReturn splits it. */
   itemsRwf: number;
@@ -85,6 +97,18 @@ export type ReturnRequestView = {
   estimate: ReturnEstimate | null;
   /** The refunds of the returns recorded for this request so far. */
   recordedRefundRwf: number;
+};
+/**
+ * What the shopper may know about the refunds of what we received for a request: never an amount, because a recorded return
+ * only asks Finance for the refund (RF-17). All false: there is no refund.
+ */
+export type RefundNews = {
+  /** A refund waits for Finance, and is not on the order page yet. */
+  checking: boolean;
+  /** A refund is approved, so the order page shows it. */
+  approved: boolean;
+  /** BeautyBOX pays the shopper itself what the payment can no longer pay: no refund will ever show for it. */
+  direct: boolean;
 };
 export type ReturnOptions = {
   orderId: string;
@@ -210,22 +234,50 @@ export async function getReturnOptions(viewer: OrderViewer, orderId: string): Pr
   };
 }
 
+/** For the order page, by request. The staff API carries the recorded amounts instead. */
+export async function refundNews(requestIds: string[]): Promise<Map<string, RefundNews>> {
+  const records = await db().returnRecord.findMany({
+    where: { returnRequestId: { in: requestIds }, refundRwf: { gt: 0n } },
+    select: { id: true, returnRequestId: true, refundRwf: true, refundObligations: { select: { allocations: { select: { refund: { select: { state: true } } } } } } },
+  });
+  const shortfalls = await db().refundObligation.findMany({
+    where: { dedupeKey: { in: records.map((record) => `return:${record.id}:shortfall`) } }, select: { dedupeKey: true, amountRwf: true },
+  });
+  const news = new Map<string, RefundNews>();
+  for (const record of records) {
+    const direct = shortfalls.find((o) => o.dedupeKey === `return:${record.id}:shortfall`)?.amountRwf ?? 0n;
+    const approved = record.refundObligations.some((o) => o.allocations.some(({ refund }) => isRefundShown(refund.state)));
+    const so = news.get(record.returnRequestId!);
+    news.set(record.returnRequestId!, {
+      checking: so?.checking || (!approved && record.refundRwf > direct),
+      approved: so?.approved || approved,
+      direct: so?.direct || direct > 0n,
+    });
+  }
+  return news;
+}
+
 const PAGE = 25;
 
-/** GET /staff/return-requests: the oldest first, so that nobody waits longest unseen. Needs orders.readContact, because of the shopper's words. */
+/**
+ * GET /staff/return-requests: the oldest first, so that nobody waits longest unseen; the closed ones, which are only looked
+ * up, the newest first. Needs orders.readContact, because of the shopper's words.
+ */
 export async function listReturnRequests(
   staff: StaffIdentity, query: { state?: ReturnRequestState | "OPEN"; orderId?: string; cursor?: string; limit?: number } = {},
 ): Promise<{ items: StaffReturnRequest[]; nextCursor: string | null }> {
   if (!can(staff.role, "orders.readContact")) throw new DomainError("FORBIDDEN", "Your role cannot view return requests.");
   const limit = query.limit ?? PAGE;
+  const newestFirst = query.state !== undefined && query.state !== "OPEN" && !isOpenReturnRequest(query.state);
+  const [direction, after] = newestFirst ? (["desc", "lt"] as const) : (["asc", "gt"] as const);
   const anchor = query.cursor ? await db().returnRequest.findUnique({ where: { id: query.cursor }, select: { id: true, createdAt: true } }) : null;
   if (query.cursor && !anchor) throw notFound();
   const rows = await db().returnRequest.findMany({
     where: {
       ...(query.state ? { state: query.state === "OPEN" ? { in: OPEN_RETURN_REQUEST_STATES } : query.state } : {}), ...(query.orderId ? { orderId: query.orderId } : {}),
-      ...(anchor ? { OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { gt: anchor.id } }] } : {}),
+      ...(anchor ? { OR: [{ createdAt: { [after]: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { [after]: anchor.id } }] } : {}),
     },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: limit + 1, select: { id: true, orderId: true, decidedByStaffId: true },
+    orderBy: [{ createdAt: direction }, { id: direction }], take: limit + 1, select: { id: true, orderId: true, decidedByStaffId: true },
   });
   const page = rows.slice(0, limit);
   const orders = await db().order.findMany({ where: { id: { in: [...new Set(page.map((row) => row.orderId))] } }, include: ORDER });
@@ -291,9 +343,10 @@ export async function createReturnRequest(
       const item = items.find(({ line }) => line.id === wanted.orderLineId);
       if (!item) throw invalid("This item is not part of the order.", `lines[${index}].orderLineId`, "Not in this order.");
       if (wanted.quantity > item.requestable) {
+        const name = [item.line.title, ...Object.values(item.line.attributes as Record<string, string>)].join(", ");
         const message = item.requestable === 0
-          ? "This item can no longer be returned, or a return was already asked for."
-          : `You can still return ${item.requestable} of this item.`;
+          ? `${name} can no longer be returned, or a return was already asked for.`
+          : `You can still return ${item.requestable} of ${name}.`;
         throw invalid(message, `lines[${index}].quantity`);
       }
     }

@@ -153,8 +153,12 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
   // True while the outcome of the confirmed request is unknown: its key and body are reused.
   const [uncertain, setUncertain] = useState(false);
   const intent = useRef<{ key: string; body: Body } | null>(null);
+  // Refused: the order is not what this page shows any more, and is read again when the dialog closes.
+  const stale = useRef(false);
 
-  const chosen = props.lines.filter((l) => (units[l.orderLineId] ?? 0) > 0);
+  // The page may have been read again since, with fewer units left.
+  const countOf = (l: (typeof props.lines)[number]) => Math.min(units[l.orderLineId] ?? 0, l.returnableQuantity);
+  const chosen = props.lines.filter((l) => countOf(l) > 0);
   const allFirstParty = chosen.every((l) => l.sellerType === "FIRST_PARTY");
   const allShop = chosen.length > 0 && chosen.every((l) => l.sellerType === "THIRD_PARTY");
   const dispositions: Disposition[] = allShop ? ["RETURN_TO_SELLER", "WRITE_OFF"] : allFirstParty ? ["RESTOCK", "WRITE_OFF"] : ["WRITE_OFF"];
@@ -211,7 +215,7 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
       return null;
     }
     return {
-      lines: chosen.map((l) => ({ orderLineId: l.orderLineId, quantity: units[l.orderLineId]! })),
+      lines: chosen.map((l) => ({ orderLineId: l.orderLineId, quantity: countOf(l) })),
       reason,
       sealed,
       disposition,
@@ -223,6 +227,7 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
   }
 
   function showError(e: unknown) {
+    if (isDefiniteRejection(e)) stale.current = true;
     if (e instanceof ApiError) {
       setError(e.message);
       if (e.fieldErrors.length > 0) {
@@ -294,9 +299,11 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
       // The page is refreshed only now, so the result stays on screen until it is closed.
       reset();
       router.refresh();
-    } else if (!next && !uncertain) {
-      setError(null);
+    } else if (!next) {
+      if (!uncertain) setError(null);
+      if (stale.current) router.refresh();
     }
+    if (!next) stale.current = false;
     setOpen(next);
   }
 
@@ -356,7 +363,7 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
                 <legend>Items returned</legend>
                 <ul className={local.itemList}>
                   {returnable.map((line) => {
-                    const count = units[line.orderLineId] ?? 0;
+                    const count = countOf(line);
                     const attributes = Object.values(line.attributes).join(", ");
                     // Two variants of one product must not share a name: the shade and size are part of it.
                     const itemLabel = attributes ? `${line.title}, ${attributes}` : line.title;

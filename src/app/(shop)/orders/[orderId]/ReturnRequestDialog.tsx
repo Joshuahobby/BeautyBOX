@@ -32,7 +32,10 @@ function Problem({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
+/** `canAsk` turns false under an open window when the page behind it is read again and nothing is left to ask for. */
+export function ReturnRequestDialog({ options, canAsk, onOpenChange, onReread }: {
+  options: ReturnOptions; canAsk: boolean; onOpenChange: (open: boolean) => void; onReread: (done: string | null) => void;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("items");
@@ -46,7 +49,7 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
   const [sent, setSent] = useState(false);
   // One key for one request: a send whose answer never came is repeated with it, unless the entries changed.
   const intent = useRef<{ key: string; body: string } | null>(null);
-  // The page behind is out of date: it is read again when the dialog closes, so that nothing moves under the shopper.
+  // The page behind may be out of date: it is read again when the dialog closes, so that nothing moves under the shopper.
   const stale = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -100,14 +103,16 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
       moved.current = true;
       setSent(true);
     } catch (e) {
-      if (isDefiniteRejection(e)) {
-        intent.current = null;
-        stale.current = true;
-      }
+      if (isDefiniteRejection(e)) intent.current = null;
+      // Also when no answer came: we may have the request.
+      stale.current = true;
       const field = e instanceof ApiError ? e.fieldErrors[0] : undefined;
       if (field?.field.startsWith("lines")) {
         go("items");
         setProblem(field.message);
+        // The limits beside the items are the old ones: this step shows them, so they are read again now.
+        stale.current = false;
+        router.refresh();
       } else if (field?.field === "details") {
         go("details");
         setProblem(field.message);
@@ -123,7 +128,14 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
     if (busy) return;
     moved.current = false;
     setOpen(next);
-    if (next) return;
+    onOpenChange(next);
+    if (next) {
+      // What was chosen may be in a request by now: then there is nothing to send, and the questions start again.
+      if (chosen.length === 0) go("items");
+      moved.current = false;
+      return;
+    }
+    if (stale.current) onReread(sent ? copy.received : null);
     if (sent) {
       setSent(false);
       setStep("items");
@@ -152,7 +164,7 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
           <Dialog.Title className="section-title">{copy.ask}</Dialog.Title>
           {sent ? (
             <>
-              <h3 ref={heading} tabIndex={-1} className={styles.stepTitle}>We have your request</h3>
+              <h3 ref={heading} tabIndex={-1} className={styles.stepTitle}>{copy.received}</h3>
               <p>{copy.asked}</p>
               <div className={order.actions}>
                 <Dialog.Close asChild>
@@ -167,7 +179,9 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
                 <h3 ref={heading} tabIndex={-1} id="return-step" className={styles.stepTitle}>{title}</h3>
               </div>
 
-              {step === "items" ? (
+              {!canAsk ? (
+                <p className={styles.intro}>{copy.nothingLeft}</p>
+              ) : step === "items" ? (
                 <ul className={order.lines}>
                   {lines.map((line) => {
                     const count = countOf(line);
@@ -251,8 +265,8 @@ export function ReturnRequestDialog({ options }: { options: ReturnOptions }) {
               {error ? <Notice tone="danger" title={error} role="alert" /> : null}
               <div className={order.actions}>
                 {at > 0 ? <Button variant="secondary" disabled={busy} onClick={() => go(steps[at - 1]!)}>Back</Button> : null}
-                {step === "summary" ? <Button busy={busy} onClick={() => void send()}>{copy.ask}</Button> : refused ? null : <Button onClick={forward}>Continue</Button>}
-                {at === 0 ? <Dialog.Close asChild><Button variant="secondary">Not now</Button></Dialog.Close> : null}
+                {step === "summary" ? <Button busy={busy} onClick={() => void send()}>{copy.ask}</Button> : refused || !canAsk ? null : <Button onClick={forward}>Continue</Button>}
+                {at === 0 ? <Dialog.Close asChild><Button variant="secondary">{canAsk ? "Not now" : "Close"}</Button></Dialog.Close> : null}
               </div>
             </>
           )}

@@ -4747,7 +4747,7 @@ Object.assign(schemas, {
     expectedVersion: m3bVersion,
   }),
   StaffReturnRequestPage: m3bObject(["items", "nextCursor"], {
-    items: { type: "array", maxItems: 50, items: vendorRef("StaffReturnRequest"), description: "The oldest first." },
+    items: { type: "array", maxItems: 50, items: vendorRef("StaffReturnRequest"), description: "The oldest first; with a closed state as the filter, the newest first." },
     nextCursor: m3bNullable(m3bUuid),
   }),
   Review: m3bObject(Object.keys(reviewProperties), reviewProperties, "CC-58: the shopper's own review."),
@@ -4856,8 +4856,8 @@ Object.assign(contract.paths, {
   "/staff/return-requests": {
     get: staffVendorOperation(["ADMIN", "OPERATIONS", "SUPPORT"], {
       operationId: "listReturnRequests",
-      summary: "CC-58: the shoppers' return requests, the oldest first",
-      description: "Needs orders.readContact, because the shopper's words may be personal (403 for other roles). 25 a page unless limit says otherwise. An unknown filter is 422; a cursor that names no request is 404. Never cached." + returnOffNotes + " on any order.",
+      summary: "CC-58: the shoppers' return requests, the oldest first and closed ones the newest first",
+      description: "Needs orders.readContact, because the shopper's words may be personal (403 for other roles). The oldest first; with state COMPLETED, DECLINED or CANCELLED the newest first. 25 a page unless limit says otherwise. An unknown filter is 422; a cursor that names no request is 404. Never cached." + returnOffNotes + " on any order.",
       parameters: [{ name: "state", in: "query", required: false, schema: { type: "string", enum: returnRequestStates } }, { name: "orderId", in: "query", required: false, schema: m3bUuid }, m3bCursor, m3bLimit],
       response: vendorRef("StaffReturnRequestPage"),
     }),

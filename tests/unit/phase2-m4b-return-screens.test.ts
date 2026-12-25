@@ -48,20 +48,61 @@ describe("whether a shopper can ask", () => {
 });
 
 describe("a request in plain words", () => {
+  const NO_REFUND = { checking: false, approved: false, direct: false };
+  const said = (state: Parameters<typeof requestText>[0], news: Partial<typeof NO_REFUND> = {}) => requestText(state, { ...NO_REFUND, ...news });
+
   it("has a label with an icon and a sentence for every state", () => {
     expect(requestPill({ state: "REQUESTED", recordedRefundRwf: 0 })).toMatchObject({ label: "Waiting for our answer" });
-    expect(requestText({ state: "REQUESTED", recordedRefundRwf: 0 })).toBe(RETURN_COPY.asked);
+    expect(said("REQUESTED")).toBe(RETURN_COPY.asked);
     expect(requestPill({ state: "APPROVED", recordedRefundRwf: 0 })).toMatchObject({ label: "Approved" });
-    expect(requestText({ state: "APPROVED", recordedRefundRwf: 0 })).toBe(RETURN_COPY.asked);
-    expect(requestText({ state: "APPROVED", recordedRefundRwf: 5_000 })).toBe("We have received a part of this return. Refund for that part: RWF 5,000.");
+    expect(said("APPROVED")).toBe(RETURN_COPY.asked);
     expect(requestPill({ state: "COMPLETED", recordedRefundRwf: 5_000 })).toMatchObject({ label: "Finished" });
-    expect(requestText({ state: "COMPLETED", recordedRefundRwf: 5_000 })).toBe("We have received your return. Your refund: RWF 5,000.");
-    expect(requestText({ state: "COMPLETED", recordedRefundRwf: 0 })).toBe("We have received your return. There is no refund for it.");
+    expect(said("COMPLETED")).toBe("We have received your return. There is no refund for it.");
     expect(requestPill({ state: "DECLINED", recordedRefundRwf: 0 })).toMatchObject({ label: "Not accepted" });
+    expect(said("DECLINED")).toBeNull();
     expect(requestPill({ state: "DECLINED", recordedRefundRwf: 5_000 })).toMatchObject({ label: "Closed" });
-    expect(requestText({ state: "DECLINED", recordedRefundRwf: 5_000 })).toBe("We have closed this return. Refund for the part we received: RWF 5,000.");
     expect(requestPill({ state: "CANCELLED", recordedRefundRwf: 0 })).toMatchObject({ label: "Cancelled" });
-    expect(requestText({ state: "CANCELLED", recordedRefundRwf: 0 })).toBe("You cancelled this request.");
+    expect(said("CANCELLED")).toBe("You cancelled this request.");
+  });
+
+  // RF-17: a recorded return only asks Finance for the refund, so no amount is told before the approval.
+  it("says that a refund is still checked, and where it will show", () => {
+    const checking = { checking: true };
+    expect(said("COMPLETED", checking)).toBe("We have received your return. We are now checking your refund. It shows under Refunds once it is approved.");
+    expect(said("APPROVED", checking)).toBe("We have received a part of this return. The refund for that part shows under Refunds once it is approved.");
+    expect(said("DECLINED", checking)).toBe("We have closed this return. The refund for the part we received shows under Refunds once it is approved.");
+  });
+  it("points at the refund once it is approved", () => {
+    const approved = { approved: true };
+    expect(said("COMPLETED", approved)).toBe("We have received your return. See your refund under Refunds.");
+    expect(said("APPROVED", approved)).toBe("We have received a part of this return. See the refund for that part under Refunds.");
+    expect(said("DECLINED", approved)).toBe("We have closed this return. See the refund for the part we received under Refunds.");
+  });
+  it("says so when one of two refunds is still checked", () => {
+    const both = { checking: true, approved: true };
+    const rest = "We are still checking a part of your refund. It shows under Refunds once it is approved.";
+    expect(said("COMPLETED", both)).toBe(`We have received your return. ${rest}`);
+    expect(said("APPROVED", both)).toBe(`We have received a part of this return. ${rest}`);
+    expect(said("DECLINED", both)).toBe(`We have closed this return. ${rest}`);
+  });
+  it("never lets the shopper wait under Refunds for what BeautyBOX pays directly", () => {
+    const direct = { direct: true };
+    expect(said("COMPLETED", direct)).toBe("We have received your return. We pay your refund to you directly, so it does not show under Refunds. We will contact you about it.");
+    expect(said("APPROVED", direct)).toBe("We have received a part of this return. We pay the refund for that part to you directly, so it does not show under Refunds. We will contact you about it.");
+    expect(said("DECLINED", direct)).toBe("We have closed this return. We pay the refund for the part we received to you directly, so it does not show under Refunds. We will contact you about it.");
+    expect(said("COMPLETED", { approved: true, direct: true })).toBe(
+      "We have received your return. See your refund under Refunds. We pay a part of it to you directly, and will contact you about that part.",
+    );
+    expect(said("COMPLETED", { checking: true, direct: true })).toBe(
+      "We have received your return. We are now checking your refund. It shows under Refunds once it is approved. We pay a part of it to you directly, and will contact you about that part.",
+    );
+  });
+  it("never names an amount", () => {
+    for (const state of ["REQUESTED", "APPROVED", "COMPLETED", "DECLINED", "CANCELLED"] as const) {
+      for (const checking of [false, true]) for (const approved of [false, true]) for (const direct of [false, true]) {
+        expect(requestText(state, { checking, approved, direct }) ?? "").not.toMatch(/RWF|\d/);
+      }
+    }
   });
   it("names every reason, and asks what is wrong only when something is", () => {
     expect(["CHANGE_OF_MIND", "FAULTY", "DAMAGED", "WRONG_ITEM", "EXPIRED"].map((reason) => reasonText(reason))).toEqual([

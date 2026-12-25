@@ -19,9 +19,10 @@ import { deleteAccount } from "@/modules/customers/deletion";
 import { issueCode } from "@/modules/customers/codes";
 import type { CustomerContext } from "@/modules/customers/identity";
 import { heldEarnings, heldForReturnRequests, type PayoutRecord } from "@/modules/returns/holds";
+import { decideRefund, requestRefund } from "@/modules/refunds/refunds";
 import { getOrderReturns } from "@/modules/returns/read";
 import {
-  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, listReturnRequests, type ReturnRequestView,
+  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, listReturnRequests, refundNews, type ReturnRequestView, showsReturns,
 } from "@/modules/returns/requests";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { now, setClockForTests } from "@/modules/shared/clock";
@@ -213,7 +214,10 @@ describe("asking for a return", () => {
     const two = asking([{ id: order.line.id, quantity: 2 }]);
     const both = await Promise.allSettled([ask(order, two), ask(order, two)]);
     expect(both.filter((result) => result.status === "fulfilled")).toHaveLength(1);
-    expect(both.find((result): result is PromiseRejectedResult => result.status === "rejected")!.reason).toMatchObject({ code: "VALIDATION_ERROR" });
+    // The refusal names the item: the shopper may have chosen several.
+    const left = `You can still return 1 of ${order.line.title}.`;
+    expect(both.find((result): result is PromiseRejectedResult => result.status === "rejected")!.reason)
+      .toMatchObject({ code: "VALIDATION_ERROR", message: left, fieldErrors: [{ field: "lines[0].quantity", message: left }] });
     const request = (both.find((result) => result.status === "fulfilled") as PromiseFulfilledResult<ReturnRequestView>).value;
 
     // One unit is left, for a request or for a return recorded without one.
@@ -221,7 +225,7 @@ describe("asking for a return", () => {
     expect((await getOrderReturns(ops, order.orderId)).lines).toMatchObject([{ returnedQuantity: 0, returnableQuantity: 1 }]);
     expect(await refused(record(order.orderId, [{ id: order.line.id, quantity: 2 }]))).toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringMatching(/return request/) });
     await record(order.orderId, [{ id: order.line.id }]);
-    expect(await refused(ask(order))).toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(await refused(ask(order))).toMatchObject({ code: "VALIDATION_ERROR", message: `${order.line.title} can no longer be returned, or a return was already asked for.` });
     // The request takes its own two units, never a third.
     expect(await refused(record(order.orderId, [{ id: order.line.id, quantity: 3 }], { returnRequestId: request.id }))).toMatchObject({ code: "VALIDATION_ERROR" });
     await record(order.orderId, [{ id: order.line.id, quantity: 2 }], { returnRequestId: request.id });
@@ -593,6 +597,126 @@ describe("what Staff → Returns shows first", () => {
     const second = await listReturnRequests(ops, { state: "OPEN", limit: 2, cursor: first.nextCursor! });
     expect(second).toMatchObject({ items: [{ id: requests[3]!.id }], nextCursor: null });
     expect((await attentionCounts(false, now())).returnRequests).toBe(2);
+  });
+});
+
+describe("the closed requests on Staff → Returns", () => {
+  it("are listed the newest first, over every page and with requests of the same moment", async () => {
+    const order = await delivered([bundle()]);
+    const other = await delivered([bundle()]);
+    const closed: string[] = [];
+    for (const from of [order, order, other, other, order]) {
+      const request = await ask(from);
+      await cancelReturnRequest(from.viewer, from.orderId, request.id, key());
+      closed.push(request.id);
+      advanceSeconds(60);
+    }
+    // The third and the fourth are from the same moment, on two pages when only the time is compared.
+    await ownerQuery("UPDATE commerce.return_requests SET created_at = (SELECT created_at FROM commerce.return_requests WHERE id = $1) WHERE id = $2", [closed[2], closed[3]]);
+    const same = closed.slice(2, 4).sort().reverse();
+    const newest = [closed[4]!, ...same, closed[1]!, closed[0]!];
+    const pages: string[][] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await listReturnRequests(ops, { state: "CANCELLED", limit: 2, cursor });
+      pages.push(page.items.map((item) => item.id));
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    expect(pages).toEqual([newest.slice(0, 2), newest.slice(2, 4), newest.slice(4)]);
+    expect(pages[0]![1]).toBe(same[0]);
+
+    // The other two ends as well; what is still open stays the oldest first.
+    const [declined, late, done, last] = [await ask(order), await ask(other), await ask(order), await ask(other)];
+    for (const request of [declined, late]) await decide(request, "DECLINE", "We could not see the fault.");
+    await record(order.orderId, [{ id: order.line.id }], { returnRequestId: done.id });
+    await record(other.orderId, [{ id: other.line.id }], { returnRequestId: last.id });
+    await ownerQuery("UPDATE commerce.return_requests SET created_at = created_at + interval '1 minute' WHERE id = ANY($1::uuid[])", [[late.id, last.id]]);
+    const ids = async (state: "DECLINED" | "COMPLETED") => (await listReturnRequests(ops, { state })).items.map((item) => item.id);
+    expect(await ids("DECLINED")).toEqual([late.id, declined.id]);
+    expect(await ids("COMPLETED")).toEqual([last.id, done.id]);
+  });
+});
+
+// ---- what a page shows ------------------------------------------------------------------------
+
+describe("the pages while return requests are off", () => {
+  const lookups = async (fn: () => Promise<unknown>) => (await captureSql(fn)).queries.filter(({ query }) => !query.includes("settings_versions")).length;
+
+  it("show an order the requests it has had, and staff the open ones, after one small lookup", async () => {
+    const [answered, quiet] = [await delivered([single(5_000n)]), await delivered([single(6_000n)])];
+    // On: everything shows, and nothing is looked up for it.
+    expect([await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, true]);
+    expect(await lookups(() => showsReturns(quiet.orderId))).toBe(0);
+    const request = await ask(answered);
+    await switchRequests(false);
+    expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, true]);
+    // Our answer stays readable when nothing is open any more, and nothing new can be asked.
+    await decide(request, "DECLINE", "We could not see the fault.");
+    expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, false]);
+    expect(await getReturnOptions(answered.viewer, answered.orderId)).toMatchObject({ canAsk: false, requests: [{ state: "DECLINED", staffMessage: "We could not see the fault." }] });
+    expect([await lookups(() => showsReturns(answered.orderId)), await lookups(() => showsReturns())]).toEqual([1, 1]);
+  });
+});
+
+describe("what the shopper is told about a refund", () => {
+  const NONE = { checking: false, approved: false, direct: false };
+  const newsOf = async (id: string) => (await refundNews([id])).get(id) ?? NONE;
+  const decideOn = async (orderId: string, decision: "APPROVE" | "REJECT") => {
+    const refund = await db().refund.findFirstOrThrow({ where: { state: "REQUESTED", refundCase: { orderId } } });
+    await decideRefund(finance, refund.id, { expectedVersion: refund.version, decision, reason: "Checked" }, key(), null);
+  };
+  /** Finance gave this much back before, so the payment can no longer pay all of a return. */
+  const goodwill = async (order: Delivered, amountRwf: number) => {
+    const receipt = await db().paymentReceipt.findFirstOrThrow({ where: { orderId: order.orderId } });
+    await requestRefund(finance, { orderId: order.orderId, receiptId: receipt.id, amountRwf, reason: "Goodwill" }, key(), null);
+    await decideOn(order.orderId, "APPROVE");
+  };
+
+  it("is that we are checking it until Finance approves it, also after a refusal (RF-17)", async () => {
+    const order = await delivered([single(5_000n)]);
+    const request = await ask(order);
+    expect(await newsOf(request.id)).toEqual(NONE);
+    await record(order.orderId, [{ id: order.line.id }], { returnRequestId: request.id });
+    expect(await newsOf(request.id)).toEqual({ ...NONE, checking: true });
+    await decideOn(order.orderId, "APPROVE");
+    expect(await newsOf(request.id)).toEqual({ ...NONE, approved: true });
+
+    const next = await delivered([single(5_000n)]);
+    const second = await ask(next);
+    await record(next.orderId, [{ id: next.line.id }], { returnRequestId: second.id });
+    await decideOn(next.orderId, "REJECT");
+    expect(await newsOf(second.id)).toEqual({ ...NONE, checking: true });
+  });
+
+  it("tells apart the two returns of one request", async () => {
+    const order = await delivered([single(5_000n), single(6_000n)]);
+    const request = await ask(order, asking(order.lines));
+    await record(order.orderId, [{ id: order.lines[0]!.id }], { returnRequestId: request.id });
+    await decideOn(order.orderId, "APPROVE");
+    await record(order.orderId, [{ id: order.lines[1]!.id }], { returnRequestId: request.id });
+    expect(await newsOf(request.id)).toEqual({ checking: true, approved: true, direct: false });
+  });
+
+  it("is that BeautyBOX pays what the payment no longer can, which has no refund to wait for", async () => {
+    // 5,000 and the delivery fee of 2,000 are owed.
+    const all = await delivered([single(5_000n)]);
+    const whole = await ask(all);
+    await goodwill(all, 7_000);
+    await record(all.orderId, [{ id: all.line.id }], { returnRequestId: whole.id });
+    expect(await newsOf(whole.id)).toEqual({ ...NONE, direct: true });
+
+    const some = await delivered([single(5_000n)]);
+    const part = await ask(some);
+    await goodwill(some, 4_000);
+    await record(some.orderId, [{ id: some.line.id }], { returnRequestId: part.id });
+    expect(await newsOf(part.id)).toEqual({ checking: true, approved: false, direct: true });
+  });
+
+  it("is nothing when the collection cost as much as the item", async () => {
+    const order = await delivered([single(1_500n)]);
+    const request = await ask(order, asking([{ id: order.line.id }], { reason: "CHANGE_OF_MIND", sealed: true }));
+    await record(order.orderId, [{ id: order.line.id }], { reason: "CHANGE_OF_MIND", sealed: true, collectionFeeRwf: 1_500, returnRequestId: request.id });
+    expect(await newsOf(request.id)).toEqual(NONE);
   });
 });
 

@@ -7,8 +7,9 @@ import { DomainError } from "@/modules/shared/errors";
 
 export const dynamic = "force-dynamic";
 
-// The shoppers' return requests, the oldest first (Phase 2 M4b, DR-203; ADMIN, OPERATIONS, SUPPORT). The details a
-// shopper wrote may be personal, so reading them needs the same capability as the contact details of an order.
+// The shoppers' return requests, the oldest first and closed ones the newest first (Phase 2 M4b, DR-203; ADMIN,
+// OPERATIONS, SUPPORT). The details a shopper wrote may be personal, so reading them needs the same capability as the
+// contact details of an order.
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
   // While the switch is off, for as long as any request is still open.
   await assertReturnRequestsOn("ANY");

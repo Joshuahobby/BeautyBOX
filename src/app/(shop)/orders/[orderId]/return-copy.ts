@@ -1,6 +1,6 @@
 import type { StatusPill } from "@/components/shop/marketplace";
 import { formatRwf } from "@/modules/shared/money";
-import type { ReturnOptions, ReturnRequestView } from "@/modules/returns/requests";
+import type { RefundNews, ReturnOptions, ReturnRequestView } from "@/modules/returns/requests";
 
 // The words and the sums of a shopper's returns (Phase 2 M4b, DR-203). Every sentence here is in the text the
 // founder approves before return requests are switched on; change them together.
@@ -9,6 +9,8 @@ export const RETURN_COPY = {
   title: "Returns",
   ask: "Ask for a return",
   asked: "We'll contact you to arrange collection. Please keep the item and its packaging.",
+  received: "We have your request",
+  cancelled: "You cancelled this request.",
   confirmLater: "We confirm the amount after we check the items.",
   opened: "After a change of mind we take back only an unopened, sealed item.",
   openedHelp: "If something is wrong with it, go back and choose that reason. If you are not sure, ask us.",
@@ -67,9 +69,7 @@ export function askNotice(
 
 // ---- A request ----
 
-type RequestState = Pick<ReturnRequestView, "state" | "recordedRefundRwf">;
-
-export function requestPill({ state, recordedRefundRwf }: RequestState): StatusPill {
+export function requestPill({ state, recordedRefundRwf }: Pick<ReturnRequestView, "state" | "recordedRefundRwf">): StatusPill {
   switch (state) {
     case "REQUESTED": return { tone: "pending", icon: "clock", label: "Waiting for our answer" };
     case "APPROVED": return { tone: "packed", icon: "package", label: "Approved" };
@@ -79,13 +79,27 @@ export function requestPill({ state, recordedRefundRwf }: RequestState): StatusP
   }
 }
 
+const NO_REFUND: RefundNews = { checking: false, approved: false, direct: false };
+const underRefunds = "shows under Refunds once it is approved.";
+
+/** About the refund of what we received: where to look for it, and never how much, which Finance decides (RF-17). */
+function refundText({ checking, approved, direct }: RefundNews, what: string, waiting: string): string {
+  if (!checking && !approved) return `We pay ${what} to you directly, so it does not show under Refunds. We will contact you about it.`;
+  const shown = checking && approved ? `We are still checking a part of your refund. It ${underRefunds}`
+    : checking ? waiting
+      : `See ${what} under Refunds.`;
+  return direct ? `${shown} We pay a part of it to you directly, and will contact you about that part.` : shown;
+}
+
 /** What happens next, or how it ended. null when our own message to the shopper says it. */
-export function requestText({ state, recordedRefundRwf: refund }: RequestState): string | null {
+export function requestText(state: ReturnRequestView["state"], news: RefundNews = NO_REFUND): string | null {
+  const refunded = news.checking || news.approved || news.direct;
+  const [part, received] = ["the refund for that part", "the refund for the part we received"];
   switch (state) {
     case "REQUESTED":
-    case "APPROVED": return refund > 0 ? `We have received a part of this return. Refund for that part: ${formatRwf(refund)}.` : RETURN_COPY.asked;
-    case "COMPLETED": return `We have received your return. ${refund > 0 ? `Your refund: ${formatRwf(refund)}.` : "There is no refund for it."}`;
-    case "DECLINED": return refund > 0 ? `We have closed this return. Refund for the part we received: ${formatRwf(refund)}.` : null;
-    case "CANCELLED": return "You cancelled this request.";
+    case "APPROVED": return refunded ? `We have received a part of this return. ${refundText(news, part, `The refund for that part ${underRefunds}`)}` : RETURN_COPY.asked;
+    case "COMPLETED": return `We have received your return. ${refunded ? refundText(news, "your refund", `We are now checking your refund. It ${underRefunds}`) : "There is no refund for it."}`;
+    case "DECLINED": return refunded ? `We have closed this return. ${refundText(news, received, `The refund for the part we received ${underRefunds}`)}` : null;
+    case "CANCELLED": return RETURN_COPY.cancelled;
   }
 }

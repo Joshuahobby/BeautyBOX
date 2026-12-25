@@ -33,7 +33,7 @@ import {
   getCustomerOrderView,
   type CustomerOrderView,
 } from "@/modules/orders/customer-views";
-import { assertReturnRequestsOn, getReturnOptions, MAX_REQUESTS } from "@/modules/returns/requests";
+import { getReturnOptions, MAX_REQUESTS, refundNews, showsReturns } from "@/modules/returns/requests";
 import { now } from "@/modules/shared/clock";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
@@ -103,15 +103,19 @@ function progress(order: CustomerOrderView): Step[] {
 }
 
 /**
- * M4b (DR-203): the returns of a delivered order while return requests are on, or while one of this order is open.
- * Read with the page, so that a browser never asks for something that is off.
+ * M4b (DR-203): the returns of a delivered order while return requests are on, and after that what this order was
+ * asked for, so that the shopper can always read our answer. Read with the page: a browser never asks for something
+ * that is off.
  */
 async function returnsOf(orderId: string, viewer: OrderViewer) {
+  if (!(await showsReturns(orderId))) return null;
   try {
-    await assertReturnRequestsOn({ orderId });
     const options = await getReturnOptions(viewer, orderId);
     const enabled = (await currentSettings()).returnRequestsEnabled;
-    return { options, notice: askNotice(options, { enabled, at: now(), maxRequests: MAX_REQUESTS }) };
+    return {
+      options, notice: askNotice(options, { enabled, at: now(), maxRequests: MAX_REQUESTS }),
+      refunds: Object.fromEntries(await refundNews(options.requests.map((request) => request.id))),
+    };
   } catch (error) {
     if (!isDomainError(error)) throw error;
     return null;
@@ -484,7 +488,7 @@ export default async function OrderPage({
           ) : null}
 
           {returns ? (
-            <ReturnRequests options={returns.options} notice={returns.notice} reference={order.reference} />
+            <ReturnRequests options={returns.options} notice={returns.notice} refunds={returns.refunds} reference={order.reference} />
           ) : null}
 
           {order.refunds.length > 0 ? (

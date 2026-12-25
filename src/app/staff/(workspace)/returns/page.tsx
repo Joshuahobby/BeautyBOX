@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ReturnRequestsPanel } from "@/components/staff/ReturnRequestsPanel";
 import { RETURN_TAB_EMPTY, RETURN_TAB_LABEL, RETURN_TABS, type ReturnTab } from "@/components/staff/return-requests";
 import { Notice } from "@/components/ui/Notice";
 import { getOrderReturns } from "@/modules/returns/read";
-import { listReturnRequests } from "@/modules/returns/requests";
+import { listReturnRequests, showsReturns } from "@/modules/returns/requests";
 import { currentSettings } from "@/modules/settings/settings";
 import { can } from "@/modules/staff/capabilities";
 import { staffPageAccess } from "@/server/staff-page";
@@ -20,11 +21,12 @@ const href = (tab: ReturnTab, cursor?: string) => {
 };
 
 // Staff → Returns (Phase 2 M4b, DR-203): what shoppers ask to send back, the one waiting longest first. Operations
-// approves, declines or closes a request, and records the return with the dialog of the order page. The page answers
-// also while return requests are off: what was asked before stays until it is finished.
+// approves, declines or closes a request, and records the return with the dialog of the order page. While
+// return requests are off, the page stays until the last open request is finished, and is then not found.
 export default async function ReturnsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await staffPageAccess("orders.readContact");
   if (access.kind === "NONE") return null;
+  if (!(await showsReturns())) notFound();
   if (access.kind === "FORBIDDEN") return <Notice tone="warning" title="Your role does not include return requests." />;
   const sp = await searchParams;
   const tab = RETURN_TABS.find((value) => value === sp.state) ?? "OPEN";

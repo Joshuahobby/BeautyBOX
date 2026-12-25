@@ -108,6 +108,9 @@ export type CustomerOrderView = {
   vendorSlices: { reference: string; shopName: string; state: string; subtotalRwf: number }[];
 };
 
+/** Whether the order page shows a refund in this state at all (RF-17): a request may still be rejected. */
+export const isRefundShown = (state: string) => state !== "REQUESTED" && state !== "REJECTED";
+
 /**
  * What the customer is told about refunds (RF-17): nothing until a refund is approved
  * (a request may still be rejected); a provider-confirmed refund with a different amount
@@ -115,7 +118,7 @@ export type CustomerOrderView = {
  * another refund from the same payment is no longer shown.
  */
 function customerRefunds(refunds: { id: string; receiptId: string; amountRwf: bigint; state: string; verificationFlag: string | null; createdAt: Date }[]) {
-  const visible = refunds.filter((r) => r.state !== "REQUESTED" && r.state !== "REJECTED");
+  const visible = refunds.filter((r) => isRefundShown(r.state));
   return visible
     // A failed refund still under finance review is never "replaced": its money may have left.
     .filter((r) => r.state !== "FAILED" || r.verificationFlag === "NEEDS_REVIEW" || !visible.some((o) => o.receiptId === r.receiptId && o.state !== "FAILED" && o.createdAt > r.createdAt))

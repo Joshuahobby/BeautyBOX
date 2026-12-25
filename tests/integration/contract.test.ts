@@ -192,7 +192,7 @@ import { encryptField } from "@/server/crypto";
 import { transaction } from "@/server/db";
 import { approvedVendor, seedThirdPartyOrder, setMarketplaceForTests, vendorCode, vendorStockProduct } from "./vendor-helpers";
 import { setShopperAccountsForTests, shopperAddress, shopperCode, TestBrowser, wrongCode } from "./customer-helpers";
-import { account, openLink } from "./account-order-helpers";
+import { account, guestBrowser, openLink } from "./account-order-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -2667,6 +2667,13 @@ describe("API contract conformance (v1.1)", () => {
     const { browser, customer } = await account();
     await db().orderClaim.create({ data: { orderId, customerId: customer.customerId, proof: "ORDER_SESSION" } });
     await asker(browser)(returnRequests.GET, "GET", path, { params });
+    // A guest: the browser the order was placed in, without a link or an account. It reads, asks and cancels.
+    const { browser: placed, guest } = await guestBrowser();
+    await db().order.update({ where: { id: orderId }, data: { guestSessionId: guest.id } });
+    const askGuest = asker(placed);
+    expect((await askGuest(returnRequests.GET, "GET", path, { params })).body).toMatchObject({ canAsk: true, requests: [] });
+    const own = await askGuest(returnRequests.POST, "POST", path, { params, body: { reason: "FAULTY", sealed: false, lines: [{ orderLineId: line.id, quantity: 1 }], details: "" }, status: 201 });
+    expect((await askGuest(returnRequestCancel.POST, "POST", `${path}/${String(own.body.id)}/cancel`, { params: { orderId, requestId: String(own.body.id) } })).body).toMatchObject({ state: "CANCELLED" });
     await visitor(returnRequests.GET, "GET", path, { params, status: 404 });
 
     // Asking.
@@ -2699,7 +2706,9 @@ describe("API contract conformance (v1.1)", () => {
     await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests?state=OPEN", { staff: support, status: 422 });
     await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?cursor=${randomUUID()}`, { staff: support, status: 404 });
     const listed = await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?orderId=${orderId}&limit=1`, { staff: support });
-    expect(listed.body).toMatchObject({ items: [{ id: first.body.id }], nextCursor: first.body.id });
+    expect(listed.body).toMatchObject({ items: [{ id: own.body.id }], nextCursor: own.body.id });
+    const closedOnes = await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?orderId=${orderId}&state=CANCELLED`, { staff: support });
+    expect((closedOnes.body.items as { id: string }[]).map((item) => item.id)).toEqual([first.body.id, own.body.id]);
     const decision = `/staff/return-requests/${second.body.id}/decision`;
     const decide = (input: Record<string, unknown>, opts: Ask = {}) =>
       visitor(returnRequestDecision.POST, "POST", decision, { staff: ops, params: { requestId: second.body.id }, body: { message: "", expectedVersion: 1, ...input }, ...opts });
@@ -2722,7 +2731,7 @@ describe("API contract conformance (v1.1)", () => {
     const closed = await decide({ decision: "CLOSE", message: "The second one was not there.", expectedVersion: (await db().returnRequest.findUniqueOrThrow({ where: { id: second.body.id } })).version });
     expect(closed.body).toMatchObject({ state: "DECLINED", estimate: null, lines: [{ quantity: 2, recordedQuantity: 1 }] });
     expect(closed.body.recordedRefundRwf).toBeGreaterThan(0);
-    expect((await ask(returnRequests.GET, "GET", path, { params })).body.requests).toHaveLength(2);
+    expect((await ask(returnRequests.GET, "GET", path, { params })).body.requests).toHaveLength(3);
     expect(vendorOrderIds).toHaveLength(1);
     expectConformance();
   });

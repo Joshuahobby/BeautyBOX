@@ -11926,8 +11926,8 @@
     "/staff/return-requests": {
       "get": {
         "operationId": "listReturnRequests",
-        "summary": "CC-58: the shoppers' return requests, the oldest first",
-        "description": "Needs orders.readContact, because the shopper's words may be personal (403 for other roles). 25 a page unless limit says otherwise. An unknown filter is 422; a cursor that names no request is 404. Never cached. While returnRequestsEnabled is off this is 404 NOT_FOUND, before anything else is read, unless a request is open on any order.",
+        "summary": "CC-58: the shoppers' return requests, the oldest first and closed ones the newest first",
+        "description": "Needs orders.readContact, because the shopper's words may be personal (403 for other roles). The oldest first; with state COMPLETED, DECLINED or CANCELLED the newest first. 25 a page unless limit says otherwise. An unknown filter is 422; a cursor that names no request is 404. Never cached. While returnRequestsEnabled is off this is 404 NOT_FOUND, before anything else is read, unless a request is open on any order.",
         "security": [
           {
             "StaffSession": []
@@ -27709,7 +27709,7 @@
             "items": {
               "$ref": "#/components/schemas/StaffReturnRequest"
             },
-            "description": "The oldest first."
+            "description": "The oldest first; with a closed state as the filter, the newest first."
           },
           "nextCursor": {
             "anyOf": [

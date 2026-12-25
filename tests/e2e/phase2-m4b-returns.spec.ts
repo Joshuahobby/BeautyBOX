@@ -16,6 +16,7 @@ const PHONE = { width: 390, height: 844 };
 const WIDTHS = [320, 390, 768, 1440];
 const LATE = /The last day to ask for a return of this order was \d{1,2} \w+ \d{4}/;
 const KEEP_ITEMS = "We'll contact you to arrange collection. Please keep the item and its packaging.";
+const NOT_FOUND = "Page not found";
 const LONG = "x".repeat(120);
 const rwf = (amount: number) => `RWF ${amount.toLocaleString("en-US")}`;
 
@@ -127,6 +128,22 @@ const shot = async (page: Page, name: string) => {
   if (process.env.BB_M4A_EVIDENCE) await page.screenshot({ path: path.join(process.env.BB_M4A_EVIDENCE, `dialog-${name.replace(/\W+/g, "-")}.png`) });
 };
 
+/** The key and the answer of every ask that leaves the page. */
+function asksOf(page: Page) {
+  const keys: string[] = [];
+  page.on("request", (sent) => { if (sent.method() === "POST" && /\/return-requests$/.test(sent.url())) keys.push(sent.headers()["idempotency-key"]!); });
+  return keys;
+}
+/** The next ask reaches the shop, and its answer never reaches the browser. */
+const loseAnswer = (page: Page) =>
+  page.route(/\/return-requests$/, async (route) => { expect((await route.fetch()).status()).toBe(201); await route.abort(); }, { times: 1 });
+/** Where the focus is after the button that had it is gone, and what a screen reader hears. */
+async function expectSaid(page: Page, words: string) {
+  const section = page.getByRole("region", { name: "Returns" });
+  await expect(section.getByRole("status")).toHaveText(words);
+  await expect(section.getByRole("heading", { name: "Returns" })).toBeFocused();
+}
+
 /** The staff queue, with the row or card of one order. */
 const inQueue = (page: Page, reference: string) => page.locator("[data-return-request]").filter({ hasText: reference }).filter({ visible: true });
 async function act(page: Page, reference: string, action: string, confirm: string, message?: string) {
@@ -225,14 +242,17 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   await expect(dialog.getByText("We confirm the amount after we check the items.")).toBeVisible();
   await dialogSound(page, "Ask for a return", "return-summary");
 
-  // A send that never arrives keeps everything, and the next one asks once.
-  await page.route("**/return-requests", (route) => route.abort());
+  // The request arrives and its answer does not. The next send has the same key, so the shop has one request.
+  const keys = asksOf(page);
+  await loseAnswer(page);
   await dialog.getByRole("button", { name: "Ask for a return", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("We couldn't reach BeautyBOX");
-  await page.unroute("**/return-requests");
+  expect(await requestsOf(order.id)).toHaveLength(1);
   await dialog.getByRole("button", { name: "Ask for a return", exact: true }).click();
   await expect(dialog.getByText(KEEP_ITEMS)).toBeVisible();
   await dialogSound(page, "Ask for a return", "return-sent");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
   await button(page, "Close").click();
   expect(await requestsOf(order.id)).toMatchObject([{ state: "REQUESTED", reason: "DAMAGED", sealed: false, details: `<b>Broken</b> tooth\n${LONG}` }]);
   await expect(request(page)).toContainText("Waiting for our answer");
@@ -241,6 +261,7 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   // The only unit is asked for, so there is nothing to ask for twice.
   await expect(button(page, "Ask for a return")).toHaveCount(0);
   await expect(text(page, "There is nothing else to return in this order.")).toBeVisible();
+  await expectSaid(page, "We have your request");
   await expectSoundAt(page, "order page with a request", WIDTHS);
 
   // Staff: the overview leads to the queue, which leads to the order.
@@ -288,8 +309,9 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
 
   await page.reload();
   await expect(request(page)).toContainText("Finished");
-  await expect(request(page)).toContainText(`We have received your return. Your refund: ${rwf(line.total + fee)}.`);
-  // A refund is shown on its own only once Finance has approved it (RF-17).
+  await expect(request(page)).toContainText("We have received your return. We are now checking your refund. It shows under Refunds once it is approved.");
+  // No refund and no amount is shown before Finance has approved it (RF-17).
+  await expect(request(page)).not.toContainText("RWF");
   await expect(heading(page, "Refunds")).toHaveCount(0);
   const finance = await staffPage(browser, "FINANCE");
   await finance.page.goto(`/staff/orders/${order.id}`);
@@ -301,6 +323,7 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   await finance.context.close();
   await page.reload();
   await expect(heading(page, "Refunds")).toBeVisible();
+  await expect(request(page)).toContainText("We have received your return. See your refund under Refunds.");
   await expect(text(page, new RegExp(`Your refund of ${rwf(line.total + fee)} (is being processed|has been confirmed)`)).first()).toBeVisible();
   expect((await sql<{ reason: string }>("SELECT r.reason FROM commerce.return_records r JOIN commerce.return_requests q ON q.id = r.return_request_id WHERE q.order_id = $1", [order.id])).map((r) => r.reason)).toEqual(["FAULTY"]);
   await expectSoundAt(page, "order page with a finished return", WIDTHS);
@@ -377,7 +400,8 @@ test("a change of mind asked on day 7 is recorded on day 9, and nothing more can
   await record.getByRole("button", { name: "Close" }).click();
   await expect(button(staff.page, "Record this return")).toHaveCount(0);
   await page.reload();
-  await expect(request(page)).toContainText(`Your refund: ${rwf(line.total - 500)}.`);
+  await expect(request(page)).toContainText("We are now checking your refund.");
+  expect((await sql<{ refund: string }>("SELECT refund_rwf AS refund FROM commerce.return_records WHERE order_id = $1", [order.id])).map((r) => Number(r.refund))).toEqual([line.total - 500]);
   shopper.expectClean();
   ops.expectClean();
   await staff.context.close();
@@ -418,17 +442,33 @@ test("staff decline with a message, and a request that changed meanwhile is read
   await page.reload();
   await expect(request(page)).toContainText("Not accepted");
   await expect(request(page)).toContainText("The items never came.");
-  // The unit is free again.
+  // The unit is free again. Recording is refused after the shopper has cancelled, and closing the dialog reads the queue again.
+  await askFor(page, await titleOf(COMB));
+  await sql("UPDATE commerce.return_requests SET state = 'APPROVED', decided_by_staff_id = (SELECT id FROM commerce.staff_members LIMIT 1), version = version + 1 WHERE order_id = $1 AND state = 'REQUESTED'", [order.id]);
+  await staff.page.reload();
+  await row.getByRole("button", { name: "Record this return" }).click();
+  const record = dialogOf(staff.page, "Record this return");
+  await record.getByLabel("Note about the items").fill("Checked.");
+  await sql("UPDATE commerce.return_requests SET state = 'CANCELLED', version = version + 1 WHERE order_id = $1 AND state = 'APPROVED'", [order.id]);
+  await record.getByRole("button", { name: "Review refund" }).click();
+  await expect(record.getByRole("alert")).toContainText("This return request is closed, so nothing more can be recorded for it.");
+  await staff.page.keyboard.press("Escape");
+  await expect(record).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+
+  await page.reload();
   await askFor(page, await titleOf(COMB));
   await staff.page.reload();
   await expect(await act(staff.page, order.reference, "Decline", "Decline request", "We could not see the fault.")).toHaveCount(0);
   await link(staff.page, "Not accepted").click();
   await expect(inQueue(staff.page, order.reference)).toHaveCount(2);
+  // What is closed is looked up: the newest first.
+  await expect(inQueue(staff.page, order.reference).first()).toContainText("We could not see the fault.");
   await page.reload();
   await expect(request(page)).toContainText("We could not see the fault.");
   await expectSoundAt(page, "order page with declined requests", WIDTHS);
   shopper.expectClean();
-  ops.expectClean([refused(409, "return-requests"), refused(422, "return-requests")]);
+  ops.expectClean([refused(409, "return-requests"), refused(422, "return-requests"), refused(409, "returns")]);
   await staff.context.close();
 });
 
@@ -452,6 +492,7 @@ test("a shopper cancels after a question, and after five requests is asked to co
   await question.getByRole("button", { name: "Cancel request" }).click();
   await expect(request(page)).toContainText("You cancelled this request.");
   await expect(button(page, "Cancel request")).toHaveCount(0);
+  await expectSaid(page, "You cancelled this request.");
 
   await sql(
     `INSERT INTO commerce.return_requests (order_id, reason, sealed, details, state, updated_at) SELECT $1, 'FAULTY', false, '', 'CANCELLED', now() FROM generate_series(1, 4)`, [order.id]);
@@ -467,15 +508,76 @@ test("a shopper cancels after a question, and after five requests is asked to co
   shopper.expectClean();
 });
 
+// ---- 4b. An ask whose answer is lost, and one that is refused ------------------------------------------------
+
+test("a changed ask has its own key, a lost answer shows after closing, and a refused item is named", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const shopper = guard(context);
+  await page.setViewportSize(PHONE);
+  const order = await deliveredOrder(page, [COMB, BAG]);
+  const [comb, bag] = [await titleOf(COMB), await titleOf(BAG)];
+  const dialog = dialogOf(page);
+  const send = () => dialog.getByRole("button", { name: "Ask for a return", exact: true }).click();
+  const keys = asksOf(page);
+
+  await button(page, "Ask for a return").click();
+  await button(page, `One more ${comb}`).click();
+  await next(page);
+  await page.getByRole("radio", { name: "It is faulty" }).check();
+  await next(page);
+  await next(page);
+  // This one never leaves the phone.
+  await page.route(/\/return-requests$/, (route) => route.abort(), { times: 1 });
+  await send();
+  await expect(dialog.getByRole("alert")).toContainText("We couldn't reach BeautyBOX");
+  // Other words are another request. This one arrives, and its answer does not.
+  await button(page, "Back").click();
+  await field(page, "What is wrong with it? (optional)").fill("One tooth is broken.");
+  await next(page);
+  await loseAnswer(page);
+  await send();
+  await expect(dialog.getByRole("alert")).toContainText("We couldn't reach BeautyBOX");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+  // The shopper gives up, and the page says that we have it.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(request(page)).toContainText("One tooth is broken.");
+  expect(await requestsOf(order.id)).toHaveLength(1);
+
+  // Asking again starts with what is left. Meanwhile the other item is asked for on another device.
+  await button(page, "Ask for a return").click();
+  await expect(dialog.getByRole("heading", { name: "What do you want to return?" })).toBeVisible();
+  await expect(button(page, `One more ${comb}`)).toHaveCount(0);
+  await button(page, `One more ${bag}`).click();
+  await next(page);
+  await next(page);
+  await next(page);
+  await sql("WITH r AS (INSERT INTO commerce.return_requests (order_id, reason, sealed, details, updated_at) VALUES ($1, 'DAMAGED', false, 'From the other phone', now()) RETURNING id) INSERT INTO commerce.return_request_lines (request_id, order_line_id, quantity) SELECT r.id, $2, 1 FROM r", [order.id, (await lineOf(order.id, bag)).id]);
+  await send();
+  await expect(dialog.getByRole("alert")).toHaveText(`${bag} can no longer be returned, or a return was already asked for.`);
+  // The limits are read again under the open window, which now has nothing to offer.
+  await expect(dialog.getByText("There is nothing else to return in this order.")).toBeVisible();
+  await expect(button(page, `One more ${bag}`)).toHaveCount(0);
+  await expect(button(page, "Continue")).toHaveCount(0);
+  await dialogSound(page, "Ask for a return", "return-refused");
+  await button(page, "Close").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Returns" }).getByRole("heading", { name: "Returns" })).toBeFocused();
+  await expect(request(page)).toContainText("From the other phone");
+  await expect(button(page, "Ask for a return")).toHaveCount(0);
+  shopper.expectClean([/ERR_FAILED.*return-requests/, refused(422, "return-requests")]);
+});
+
 // ---- 5. The switch -----------------------------------------------------------------------------------------
 
-test("off, nothing of it shows; an open request stays for the shopper and for staff until it is finished", async ({ page, context, browser }) => {
+test("off, nothing of it shows; what was asked before stays for the shopper, and for staff until it is finished", async ({ page, context, browser }) => {
   test.setTimeout(300_000);
   const shopper = guard(context);
   const calls: string[] = [];
   page.on("request", (sent) => { if (sent.url().includes("return-requests")) calls.push(sent.url()); });
   await patchSettings({ return_requests_enabled: false });
-  const order = await buy(page);
+  const order = await buy(page, [COMB, BAG]);
   await deliver(order.id);
   await page.goto(order.path);
   await expect(heading(page, `Order ${order.reference}`)).toBeVisible();
@@ -488,6 +590,10 @@ test("off, nothing of it shows; an open request stays for the shopper and for st
   await staff.page.goto("/staff");
   await expect(menu).toHaveCount(0);
   await expect(staff.page.getByText(/Return requests to answer/)).toHaveCount(0);
+  // The page itself is not found either, as every new page while its switch is off.
+  await staff.page.goto("/staff/returns");
+  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
+  await expect(staff.page.getByRole("heading", { name: "Returns" })).toHaveCount(0);
 
   // On in Settings, by the person who may change them. The line says what to do first.
   const admin = await browser.newContext({ baseURL: appOrigin(), reducedMotion: "reduce", viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "x-test-staff": await adminHeader() } });
@@ -500,6 +606,7 @@ test("off, nothing of it shows; an open request stays for the shopper and for st
   await patchSettings({ return_requests_enabled: true });
   await page.reload();
   await askFor(page, await titleOf(COMB));
+  await askFor(page, await titleOf(BAG));
   await patchSettings({ return_requests_enabled: false });
   await page.reload();
   await expect(request(page)).toContainText("Waiting for our answer");
@@ -508,23 +615,40 @@ test("off, nothing of it shows; an open request stays for the shopper and for st
   await staff.page.reload();
   await menu.filter({ visible: true }).click();
   await expect(text(staff.page, /Return requests are off/)).toBeVisible();
-  await expect(inQueue(staff.page, order.reference)).toHaveCount(1);
+  await expect(inQueue(staff.page, order.reference)).toHaveCount(2);
   // Support reads the queue and decides nothing.
   const support = await staffPage(browser, "SUPPORT");
   await support.page.goto("/staff/returns");
-  await expect(inQueue(support.page, order.reference)).toHaveCount(1);
+  await expect(inQueue(support.page, order.reference)).toHaveCount(2);
   await expect(support.page.getByRole("button", { name: /^(Approve|Decline|Record)/ })).toHaveCount(0);
   await support.context.close();
 
-  await button(page, "Cancel request").click();
+  await button(page, "Cancel request").first().click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel request" }).click();
   // While the question is open, the page behind it is hidden from every locator.
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Returns" })).toHaveCount(0);
+  await expect(request(page)).toContainText("You cancelled this request.");
+  await expectSaid(page, "You cancelled this request.");
+
+  // The last one is declined while off. The shopper reads why, now and later, and can ask for nothing.
+  await staff.page.reload();
+  const last = staff.page.getByRole("dialog").filter({ visible: true });
+  await act(staff.page, order.reference, "Decline", "Decline request", "We could not see the fault.");
+  await expect(last).toHaveCount(0);
+  await page.reload();
+  const declined = page.getByRole("list", { name: "Your return requests" }).getByRole("listitem").filter({ hasText: "Not accepted" }).filter({ visible: true });
+  await expect(declined).toContainText("Message from BeautyBOX");
+  await expect(declined).toContainText("We could not see the fault.");
+  await expect(page.getByRole("region", { name: "Returns" }).getByRole("button")).toHaveCount(0);
+  await expect(text(page, /You can ask for a return until|nothing else to return/)).toHaveCount(0);
+  await expectSoundAt(page, "order page with an answer while off", WIDTHS);
+  // Nothing is open any more: for staff all of it is gone.
   await staff.page.goto("/staff");
   await expect(menu).toHaveCount(0);
+  await staff.page.goto("/staff/returns?state=DECLINED");
+  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
   // The page itself is drawn on the server: a browser asks only when a shopper presses something.
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(3);
   shopper.expectClean();
   ops.expectClean();
   await staff.context.close();
@@ -605,7 +729,7 @@ test("a request with BeautyBOX and shop items takes two returns, and holds back 
   await expect(row).toContainText("1 of 1 recorded");
   await expectSoundAt(staff.page, "staff returns half recorded", WIDTHS);
   await page.reload();
-  await expect(request(page)).toContainText("We have received a part of this return.");
+  await expect(request(page)).toContainText("We have received a part of this return. The refund for that part shows under Refunds once it is approved.");
   await expect(button(page, "Cancel request")).toHaveCount(0);
   await recordOne("Record this return", "Return to the shop");
   await expect(row).toHaveCount(0);

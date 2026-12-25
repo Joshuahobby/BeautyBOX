@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { Db, Tx } from "@/server/db";
 import { db } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -15,9 +16,15 @@ export type OperatingContext = {
   location: DispatchLocation;
 };
 
+/** Without a client, once for a whole page: its layouts and parts share one read. Outside of a page React keeps nothing. */
 export async function currentSettings(
-  client: Db | Tx = db(),
+  client?: Db | Tx,
 ): Promise<SettingsVersion> {
+  return client ? latestSettings(client) : settingsOfPage();
+}
+const settingsOfPage = cache(() => latestSettings(db()));
+
+async function latestSettings(client: Db | Tx): Promise<SettingsVersion> {
   const settings = await client.settingsVersion.findFirst({
     orderBy: { version: "desc" },
   });
@@ -30,15 +37,16 @@ export async function currentSettings(
 }
 
 export async function operatingContext(
-  client: Db | Tx = db(),
+  client?: Db | Tx,
 ): Promise<OperatingContext> {
   // Sequential on purpose: a transaction client runs one query at a time (pg warns on
   // concurrent queries on one connection).
   const settings = await currentSettings(client);
-  const tariff = await client.tariff.findUniqueOrThrow({
+  const reader = client ?? db();
+  const tariff = await reader.tariff.findUniqueOrThrow({
     where: { id: settings.activeTariffId },
   });
-  const location = await client.dispatchLocation.findUniqueOrThrow({
+  const location = await reader.dispatchLocation.findUniqueOrThrow({
     where: { id: settings.activeLocationId },
   });
   return { settings, tariff, location };
