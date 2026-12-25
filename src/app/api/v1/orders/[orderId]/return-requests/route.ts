@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 // Goes on while the switch is off if a request is open on this order.
 export const GET = withApi<{ orderId: string }>(async (request: NextRequest, { orderId }, ctx) => {
   if (!z.uuid().safeParse(orderId).success) throw notFound();
-  await assertReturnRequestsOn({ orderId });
+  await assertReturnRequestsOn({ orderId, viewer: () => viewerFrom(request) });
   await rateLimit("statusRead", clientAddress(request));
   return jsonResponse(await getReturnOptions(await viewerFrom(request), orderId), { requestId: ctx.requestId });
 });

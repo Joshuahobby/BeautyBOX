@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 // shopper wrote may be personal, so reading them needs the same capability as the contact details of an order.
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
   // While the switch is off, for as long as any request is still open.
-  await assertReturnRequestsOn({});
+  await assertReturnRequestsOn("ANY");
   const staff = await staffFrom(request, "orders.readContact", ctx.requestId);
   const parsed = staffReturnRequestQuery.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!parsed.success) throw new DomainError("VALIDATION_ERROR", "Check the filters.");

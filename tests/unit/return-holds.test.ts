@@ -1,16 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { heldEarnings, heldPart, type PayoutRecord } from "@/modules/returns/holds";
+import { heldEarnings, heldPart, mostLeft, type PayoutRecord } from "@/modules/returns/holds";
+import { MoneyLeft, randomOf } from "../support/money-left";
 
 // What open return requests hold back from a shop's payouts (Phase 2 M4b, DR-203), without a database. Nobody
 // knows which orders a payout paid, so the hold must be enough whichever they were.
-
-const random = (seed: number) => () => {
-  seed = (seed + 0x6d2b79f5) | 0;
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-};
-const sum = (values: Iterable<number>) => [...values].reduce((n, value) => n + value, 0);
 
 describe("the hold for open return requests", () => {
   it("keeps the first order's money held when a second request opens (the case of the review)", () => {
@@ -38,51 +31,62 @@ describe("the hold for open return requests", () => {
     expect([heldPart(10n, 4n), heldPart(3n, 4n), heldPart(-3n, 4n)]).toEqual([4n, 3n, 0n]);
   });
 
+  it("keeps the money that a return took before its own earning matured (the case of the second review)", () => {
+    // X has 20,000. W's 10,000 has not matured when W is returned, so its charge comes out of X's money for now.
+    const paid: PayoutRecord = { balanceLeft: mostLeft(0, [{ pending: 10_000, charged: 10_000 }]), earnings: { X: 20_000 } };
+    expect(heldEarnings([paid], { X: 20_000 }, ["X"])).toBe(10_000);
+    // Only what its own earning will give back: the rest of a charge is gone for good, and so is one that matured.
+    expect(mostLeft(3_000, [{ pending: 10_000, charged: 12_000 }, { pending: 8_000, charged: 1_500 }, { pending: 5_000, charged: 0 }])).toBe(14_500);
+    expect(mostLeft(3_000, [])).toBe(3_000);
+  });
+
   it("is safe over 1,000 random histories", () => {
     for (let seed = 1; seed <= 1_000; seed += 1) {
-      const next = random(seed);
+      const next = randomOf(seed);
       const upTo = (n: number) => Math.floor(next() * (n + 1));
-      // In every third history returns also charge for money that was paid out: then nobody can say what is left of an order.
+      // In every third history returns also charge more than what is left of the order.
       const debts = seed % 3 === 0;
-      const earned = new Map<string, number>(); // each order's part, as the ledger counts it
-      const there = new Map<string, number>(); // what is really left of it
+      const really = new MoneyLeft(next);
+      const earned = new Map<string, number>(); // each order's part, as the ledger counts it: a charge at once, an earning when it matures
       const open = new Set<string>();
       let payouts: PayoutRecord[] = [];
       let balance = 0;
-      let undo: (() => void) | null = null;
-      const held = () => Number(heldPart(BigInt(balance), BigInt(heldEarnings(payouts, Object.fromEntries(earned), [...open]))));
+      let last: { amount: number; before: PayoutRecord[] } | null = null;
+      const heldInAll = () => heldEarnings(payouts, Object.fromEntries(earned), [...open]);
+      const held = () => Number(heldPart(BigInt(balance), BigInt(heldInAll())));
       const any = (ids: string[]) => ids[Math.floor(next() * ids.length)];
       const log: string[] = [];
-      /** Takes its money from these orders at random; returns what they could not give. */
-      const take = (amount: number, from: string[]) => {
-        const taken: [string, number][] = [];
-        for (const id of from.map((id) => [next(), id] as const).sort(([a], [b]) => a - b).map(([, id]) => id)) {
-          const part = Math.min(amount, there.get(id)!);
-          there.set(id, there.get(id)! - part);
-          taken.push([id, part]);
-          amount -= part;
-        }
-        return { short: amount, back: () => taken.forEach(([id, part]) => there.set(id, there.get(id)! + part)) };
+      const matures = (id: string) => {
+        const { pending } = really.pending.get(id)!;
+        really.matures(id);
+        earned.set(id, earned.get(id)! + pending);
+        balance += pending;
+        log.push(`${id} matures`);
       };
 
-      for (let step = 0; step < 25; step += 1) {
+      for (let step = 0; step < 30; step += 1) {
         const action = next();
         const was = held();
         const why = () => `${seed}: ${log.join(", ")}`;
-        if (action < 0.25 || earned.size === 0) {
+        if (action < 0.22 || earned.size === 0) {
           const [id, amount] = [`o${earned.size}`, 1 + upTo(20)];
-          earned.set(id, amount);
-          there.set(id, amount);
-          balance += amount;
+          earned.set(id, 0);
+          really.earns(id, amount);
           log.push(`${id} earns ${amount}`);
-        } else if (action < 0.4) {
+          // Without a hold at once; otherwise later, and not always in the order of delivery (48 or 168 hours).
+          if (next() < 0.4) matures(id);
+        } else if (action < 0.34) {
+          const id = any([...really.pending.keys()]);
+          if (id === undefined) continue;
+          matures(id);
+        } else if (action < 0.46) {
           const id = any([...earned.keys()])!;
-          const amount = upTo(debts ? 10 : there.get(id)!);
+          const amount = upTo(debts ? 10 : really.of(id));
           earned.set(id, earned.get(id)! - amount);
-          there.set(id, Math.max(0, there.get(id)! - amount));
           balance -= amount;
+          really.charges(id, amount);
           log.push(`${id} gives back ${amount}`);
-        } else if (action < 0.55) {
+        } else if (action < 0.58) {
           const id = any([...earned.keys()].filter((order) => !open.has(order)));
           if (id === undefined) continue;
           open.add(id);
@@ -94,34 +98,37 @@ describe("the hold for open return requests", () => {
           open.delete(id);
           log.push(`${id} closes`);
           expect(held(), why()).toBeLessThanOrEqual(was);
-        } else if (action < 0.76 && undo) {
+        } else if (action < 0.75 && last) {
           // Only the last payout can still fail.
-          undo();
-          undo = null;
           log.push("the payout fails");
-        } else if (action < 0.8 && balance > 0) {
+          balance += last.amount;
+          payouts = last.before;
+          last = null;
+          // From here on nobody could say what is left of each order.
+          if (!really.fails()) break;
+        } else if (action < 0.79 && balance > 0) {
           // The build before M4b knows no holds and leaves no record.
           const amount = 1 + upTo(balance - 1);
-          const { back } = take(amount, [...there.keys()]);
+          really.pays(amount);
           balance -= amount;
-          undo = () => { back(); balance += amount; };
+          last = { amount, before: payouts };
           log.push(`the earlier build pays ${amount}`);
         } else {
           const payable = Math.max(0, balance) - was;
           expect(payable, why()).toBeGreaterThanOrEqual(0);
           if (payable === 0) continue;
           const amount = next() < 0.4 ? payable : 1 + upTo(payable - 1);
-          const { short, back } = take(amount, [...there.keys()].filter((id) => !open.has(id)));
           log.push(`pays ${amount}`);
-          if (!debts) expect(short, `${why()}, which needs held money`).toBe(0);
+          expect(really.pays(amount, open), `${why()}, which needs held money`).toBe(0);
           balance -= amount;
-          const before = payouts;
-          payouts = [...payouts, { balanceLeft: balance, earnings: Object.fromEntries([...earned].filter(([, value]) => value > 0)) }];
-          undo = () => { back(); balance += amount; payouts = before; };
+          last = { amount, before: payouts };
+          const earnings = Object.fromEntries([...earned].filter(([, value]) => value > 0));
+          payouts = [...payouts, { balanceLeft: mostLeft(balance, [...really.pending.values()]), earnings }];
           expect(held(), why()).toBe(was);
         }
-        if (!debts) expect(held(), why()).toBeGreaterThanOrEqual(sum([...open].map((id) => there.get(id)!)));
-        expect(held(), why()).toBeLessThanOrEqual(sum([...open].map((id) => Math.max(0, earned.get(id)!))));
+        // Enough, however much of it is on the balance now: the rest comes back when a returned order's earning matures.
+        expect(heldInAll(), why()).toBeGreaterThanOrEqual(really.left(open));
+        expect(held(), why()).toBeLessThanOrEqual([...open].reduce((sum, id) => sum + Math.max(0, earned.get(id)!), 0));
         expect(held(), why()).toBeLessThanOrEqual(Math.max(0, balance));
       }
     }

@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 // what comes back is recorded with recordOrderReturn, which completes the request.
 export const POST = withApi<{ requestId: string }>(async (request: NextRequest, { requestId }, ctx) => {
   // While the switch is off, for as long as any request is still open.
-  await assertReturnRequestsOn({});
+  await assertReturnRequestsOn("ANY");
   assertSameOrigin(request);
   if (!z.uuid().safeParse(requestId).success) throw notFound();
   const staff = await staffFrom(request, "fulfillment.write", ctx.requestId);

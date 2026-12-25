@@ -109,10 +109,11 @@ CREATE INDEX return_records_return_request_id_idx ON commerce.return_records (re
 -- ---------------------------------------------------------------- vendor_payouts
 
 -- What a payout left behind, for the earnings that return requests hold back (returns/holds.ts). A payout is
--- not tied to orders, so it records the matured balance after it, and what each order had earned by then:
--- of those orders together, at most that balance is still here. payout_number counts the shop's payouts, so
+-- not tied to orders, so it records what each order had earned by then, and the most that can be left of those
+-- earnings together: the matured balance after it, plus what comes back to that balance when an order that was
+-- returned before its earning matured gets that earning after all. payout_number counts the shop's payouts, so
 -- that their order never depends on a clock. The earnings, {vendor_order_id: RWF}, are JSON because they are
--- written once, with the payout, and only ever read as a whole. All NULL on a payout of an earlier build.
+-- written once, with the payout, and only ever read together with it. All NULL on a payout of an earlier build.
 ALTER TABLE commerce.vendor_payouts
   ADD COLUMN payout_number integer,
   ADD COLUMN balance_left_rwf bigint,
