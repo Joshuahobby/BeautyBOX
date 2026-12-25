@@ -336,6 +336,27 @@ describe("ratings", () => {
       .toMatchObject({ ratingCount: 2, ratingAverage: 3.5 });
   });
 
+  it("says that it is busy when somebody else holds the product, and then nothing has changed", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    const mine = await reviewProduct(customer, part!, 5, { body: WORDS });
+    await transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM commerce.products WHERE id = ${part!.productId}::uuid FOR UPDATE`;
+      const answers = await Promise.allSettled([
+        reviewProduct(customer, part!, 1, { expectedVersion: mine.version }), decide(mine.reviewId, "PUBLISH_TEXT", mine.version),
+      ]);
+      expect(answers.map((a) => (a.status === "rejected" ? [a.reason.code, a.reason.message] : a.status))).toEqual([
+        ["CONFLICT", "We could not do this just now. Nothing has changed. Please try again in a moment."],
+        ["CONFLICT", "The product or shop of this review is being updated. Please try again in a moment."],
+      ]);
+    }, { attempts: 1, timeoutMs: 40_000 });
+    expect(await db().productReview.findUniqueOrThrow({ where: { id: mine.reviewId } })).toMatchObject({ stars: 5, textState: "PENDING", version: mine.version });
+    // The same two, once the product is free.
+    await decide(mine.reviewId, "PUBLISH_TEXT", mine.version);
+    await reviewProduct(customer, part!, 1, { expectedVersion: mine.version + 1 });
+    expect(await productRating(part!.productId)).toEqual({ sum: 1, count: 1 });
+  });
+
   it("keeps sum and count exact under 20 parallel saves, edits, removals and hides", async () => {
     const people = await Promise.all(Array.from({ length: 5 }, async () => (await account()).customer));
     const [first] = await order(people[0]!);

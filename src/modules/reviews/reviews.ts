@@ -6,8 +6,9 @@ import { lockActiveCustomer, type CustomerContext } from "@/modules/customers/id
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound } from "@/modules/shared/errors";
+import { commandTransaction } from "@/modules/shared/locks";
 import { hashToken } from "@/server/crypto";
-import { db, transaction, type Db, type Tx } from "@/server/db";
+import { db, type Db, type Tx } from "@/server/db";
 import { lockRated, recomputeRating } from "./ratings";
 import { findReview, isUuid, lockReview, reviewColumns, TABLE, type RatingState, type ReviewKind, type ReviewRow, type TextState } from "./rows";
 import { shopsOf } from "./sellers";
@@ -127,6 +128,9 @@ const record = (
   tx: Tx, customerId: string, kind: ReviewKind, reviewId: string, action: "REVIEW_SAVED" | "REVIEW_REMOVED", after: Record<string, unknown>, requestId: string | null,
 ) => audit(tx, { actor: { type: "CUSTOMER", id: customerId }, entityType: TABLE[kind].entityType, entityId: reviewId, action, after, requestId });
 
+/** Somebody else holds the product, the shop or the order for longer than a shopper waits. */
+const BUSY = "We could not do this just now. Nothing has changed. Please try again in a moment.";
+
 /**
  * PUT /orders/{orderId}/reviews/...: writes a review, changes it, or writes it again after a removal. Every
  * save is checked like the first, and its words go (back) to staff. What staff hid or held stays so.
@@ -142,7 +146,7 @@ export async function saveReview(
     throw new DomainError("VALIDATION_ERROR", "Check the highlighted details.", { fieldErrors: [{ field: "stars", message: "Choose 1 to 5 stars." }] });
   }
   const { body, displayName } = reviewWords(input);
-  return transaction(async (tx) => {
+  return commandTransaction(async (tx) => {
     // Keyed: this record outlives the account, and a plain hash of a short text can be guessed.
     const claim = await claimIdempotencyKey(tx, {
       scope: `customer:${customerId}:review:${partId}`, key, requestHash: hashToken(requestHash("saveReview", { orderId, target, input })),
@@ -196,7 +200,7 @@ export async function saveReview(
     await record(tx, customerId, kind, row!.id, "REVIEW_SAVED", { ratingState, textState, version: row!.version }, requestId);
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: TABLE[kind].entityType, resourceId: row!.id, responseStatus: 200 });
     return view(kind, row!);
-  });
+  }, BUSY);
 }
 
 /** The id of this shopper's own review of something on the order, for DELETE /orders/{orderId}/reviews/... */
@@ -217,7 +221,7 @@ export async function ownReviewId(customer: CustomerContext, orderId: string, ta
  */
 export async function removeReview(customer: CustomerContext, reviewId: string, key: string, requestId: string | null = null): Promise<void> {
   const { customerId } = customer;
-  await transaction(async (tx) => {
+  await commandTransaction(async (tx) => {
     const found = await findReview(tx, reviewId);
     if (!found || found.customerId !== customerId) throw notFound();
     const { kind, subjectId } = found;
@@ -235,7 +239,7 @@ export async function removeReview(customer: CustomerContext, reviewId: string, 
       await record(tx, customerId, kind, reviewId, "REVIEW_REMOVED", { ratingState: current.ratingState, version: current.version + 1 }, requestId);
     }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: TABLE[kind].entityType, resourceId: reviewId, responseStatus: 204 });
-  });
+  }, BUSY);
 }
 
 /**

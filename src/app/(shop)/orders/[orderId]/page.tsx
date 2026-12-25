@@ -133,8 +133,6 @@ const BADGE = {
   delivered: styles.badgeDelivered,
 };
 
-// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
-// session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
 /**
  * What the page says about reviews (M4b, DR-204), once something has arrived. Nothing for an order that is
  * saved to somebody else's account. Before the shopper has signed in or saved the order, only while there is
@@ -154,6 +152,8 @@ async function reviewsOf(
   return { who: customer ? ("unsaved" as const) : ("guest" as const), initial: null };
 }
 
+// U12 / U13 / U13E / DR-089 / DR-090. Only the original guest session, an order-scoped
+// session or the account the order is saved to can see an order; anything else gets the same generic message whether or not it exists.
 export default async function OrderPage({
   params,
   searchParams,
