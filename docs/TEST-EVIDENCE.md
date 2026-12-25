@@ -9,8 +9,9 @@ The founder decided that a review keeps counting when the buyer later returns th
 | `npx vitest run --project integration tests/integration/phase2-m4b-reviews.test.ts` (local PostgreSQL 16) | 32 passed, 1 of them new |
 | The new test with the rating changed on purpose to leave out returned items | Fails, as it should; the change was undone |
 | `npx tsc --noEmit`, and ESLint on the changed test | Passed |
+| `npx vitest run --project unit` | 113 files, 1,788 tests passed |
 
-**Not run locally, and why:** the other tests and the browser tests, because no application code changed. GitHub Actions runs them all on the pull request.
+**Not run locally, and why:** the other integration tests and the browser tests, because no application code changed. GitHub Actions runs them all on the pull request.
 
 ## Phase 2 Milestone 4 approved texts deployed — 25 December 2026
 
