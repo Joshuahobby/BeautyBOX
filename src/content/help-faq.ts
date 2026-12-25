@@ -96,7 +96,7 @@ const ACCOUNT_FAQ: FaqItem = {
   category: "ordering",
   question: "Do I need an account?",
   answer:
-    "No, you never need an account to buy. With one you keep your orders, delivery addresses and favourites in one place. There is no password: we e-mail you a 6-digit code. You can delete your account from your account page when your saved orders and any refunds are finished.",
+    "No, you never need an account to buy. With one you keep your orders, delivery addresses and favourites in one place. There is no password: we e-mail you a 6-digit code. You can delete your account from your account page when your saved orders, returns and refunds are finished.",
   ctaHref: "/login",
   ctaLabel: "Sign in or create an account",
 };

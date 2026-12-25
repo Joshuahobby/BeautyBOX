@@ -16,12 +16,15 @@ import { setAdaptersForTests } from "@/adapters/registry";
 import { issueCode } from "@/modules/customers/codes";
 import { deleteAccount } from "@/modules/customers/deletion";
 import type { CustomerContext } from "@/modules/customers/identity";
+import { requestHash } from "@/modules/idempotency/idempotency";
 import { decideReview, staffReviews } from "@/modules/reviews/moderation";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { getOrderReviews, removeReview, saveReview } from "@/modules/reviews/reviews";
 import { recomputeProductRating, recomputeShopRating } from "@/modules/reviews/ratings";
+import { REPORT_REASONS, reportReview } from "@/modules/reviews/public";
 import { purgeReviewReports } from "@/modules/reviews/retention";
 import { acceptReturn } from "@/modules/returns/returns";
+import { runHousekeepingSafely } from "@/modules/ops/housekeeping";
 import { currentSettings, policySwitches } from "@/modules/settings/settings";
 import { maskPhone } from "@/modules/shared/phone";
 import type { StaffIdentity } from "@/modules/staff/identity";
@@ -639,7 +642,7 @@ describe("the reports of a review", () => {
     advanceSeconds(NINETY_DAYS - 60);
     expect(await purgeReviewReports()).toBe(0);
     advanceSeconds(120);
-    expect(await purgeReviewReports()).toBe(1);
+    await runHousekeepingSafely();
     expect(await left()).toEqual([s.reviewId]);
     advanceSeconds(10 * NINETY_DAYS);
     expect(await purgeReviewReports()).toBe(0);
@@ -659,6 +662,36 @@ describe("the reports of a review", () => {
     advanceSeconds(120);
     expect(await purgeReviewReports()).toBe(2);
     expect(await left()).toEqual([]);
+  });
+});
+
+describe("a report", () => {
+  it("leaves its reason and the visitor's code nowhere else, so that deleting it is enough", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    const p = await reviewProduct(customer, part!, 5);
+    expect((await report(p.reviewId, "LOOKS_FAKE")).status).toBe(200);
+    const { reporterHash } = await db().reviewReport.findFirstOrThrow();
+    const kept = await db().idempotencyRecord.findMany({ where: { scope: { startsWith: "review-report:" } } });
+    expect(kept).toHaveLength(1);
+    // Not a plain hash either: with five reasons, that one is found in five tries.
+    const guesses = ["", reporterHash].flatMap((reporter) => REPORT_REASONS.map((reason) =>
+      requestHash("reportReview", { reviewId: p.reviewId, reason, ...(reporter ? { reporter } : {}) })));
+    expect(guesses).not.toContain(kept[0]!.requestHash);
+    const everything = JSON.stringify([kept, await db().auditEvent.findMany(), logged]);
+    for (const secret of [reporterHash, "LOOKS_FAKE"]) expect(everything).not.toContain(secret);
+  });
+
+  it("is not taken twice with one key and another reason", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    const p = await reviewProduct(customer, part!, 5);
+    const k = key();
+    await reportReview(p.reviewId, "OTHER", "visitor-1", k);
+    await reportReview(p.reviewId, "OTHER", "visitor-1", k);
+    await expectDomainError(reportReview(p.reviewId, "OFFENSIVE", "visitor-1", k), "IDEMPOTENCY_CONFLICT");
+    await expectDomainError(reportReview(p.reviewId, "OTHER", "visitor-2", k), "IDEMPOTENCY_CONFLICT");
+    expect(await db().reviewReport.count()).toBe(1);
   });
 });
 
