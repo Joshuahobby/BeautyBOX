@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 // off, if a request is open on this order.
 export const POST = withApi<{ orderId: string; requestId: string }>(async (request: NextRequest, { orderId, requestId }, ctx) => {
   if (!z.uuid().safeParse(orderId).success || !z.uuid().safeParse(requestId).success) throw notFound();
-  await assertReturnRequestsOn({ orderId });
+  await assertReturnRequestsOn({ orderId, viewer: () => viewerFrom(request) });
   assertSameOrigin(request);
   await rateLimit("orderAction", clientAddress(request));
   const key = validateIdempotencyKey(idempotencyKeyFrom(request));
