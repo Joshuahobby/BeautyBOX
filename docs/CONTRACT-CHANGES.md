@@ -551,6 +551,10 @@ Contract version 1.2.22, 25 December 2026 (DR-203, DR-204). Strictly additive: 1
 - `OrderReturns`: `openRequests`, each with its own `canRecord`, which stays true after the 7 days. The order's `canRecord` keeps its meaning: a return that answers no request.
 - `VendorMoney`: `heldForReturnsRwf`, the part of the balance that waits for a return request. It never says which order, who asked or why.
 
+**Refund amounts.** A shopper's answer never names the refund of a recorded return, because Finance may not have approved it yet (RF-17); the estimate says that it is one. Only the staff list has `recordedRefundRwf`.
+
+**Busy.** Asking for, cancelling or deciding a return, and writing, removing or deciding a review, answer 409 `CONFLICT` when the order, product or shop is in use at that moment. Nothing is saved, and the same request can be sent again.
+
 **Privacy.** What a shopper writes in a request, and our message, are shown on the order and to staff who may read contacts. They are in no e-mail, log, audit record or seller answer. The public review list gives a month, never an exact time, an order or a customer.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.
