@@ -11,6 +11,7 @@ import { FakeSmsAdapter } from "@/adapters/sms/fake";
 import type { OrderViewer } from "@/modules/orders/access";
 import { sellerBalances } from "@/modules/ledger/ledger";
 import { opsSummary } from "@/modules/ops/summary";
+import { attentionCounts } from "@/modules/staff/overview";
 import { approvePayout, reservePayout, resolvePayout } from "@/modules/payouts/payouts";
 import { listPayoutEligibleSellers } from "@/modules/payouts/read";
 import { applyOrderCommand } from "@/modules/fulfillment/commands";
@@ -20,7 +21,7 @@ import type { CustomerContext } from "@/modules/customers/identity";
 import { heldForReturnRequests } from "@/modules/returns/holds";
 import { getOrderReturns } from "@/modules/returns/read";
 import {
-  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, type ReturnRequestView,
+  cancelReturnRequest, createReturnRequest, decideReturnRequest, getReturnOptions, listReturnRequests, type ReturnRequestView,
 } from "@/modules/returns/requests";
 import { acceptReturn, type AcceptReturnInput } from "@/modules/returns/returns";
 import { now, setClockForTests } from "@/modules/shared/clock";
@@ -557,6 +558,24 @@ describe("Operations", () => {
 });
 
 // ---- the shop's money -------------------------------------------------------------------------
+
+describe("what Staff → Returns shows first", () => {
+  it("is every open request, the oldest first over its pages, and the overview counts those without an answer", async () => {
+    const orders = [await delivered([single(5_000n)]), await delivered([single(6_000n)]), await delivered([single(7_000n)]), await delivered([single(8_000n)])];
+    const requests: ReturnRequestView[] = [];
+    for (const order of orders) {
+      requests.push(await ask(order));
+      advanceSeconds(60);
+    }
+    await decide(requests[0]!, "APPROVE");
+    await decide(requests[1]!, "DECLINE", "We could not see the fault.");
+    const first = await listReturnRequests(ops, { state: "OPEN", limit: 2 });
+    expect(first.items.map((item) => [item.id, item.state])).toEqual([[requests[0]!.id, "APPROVED"], [requests[2]!.id, "REQUESTED"]]);
+    const second = await listReturnRequests(ops, { state: "OPEN", limit: 2, cursor: first.nextCursor! });
+    expect(second).toMatchObject({ items: [{ id: requests[3]!.id }], nextCursor: null });
+    expect((await attentionCounts(false, now())).returnRequests).toBe(2);
+  });
+});
 
 describe("the shop's earnings while a request is open", () => {
   it("holds back only that shop's earnings from that order, and frees them when the request closes", async () => {

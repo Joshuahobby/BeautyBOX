@@ -9,7 +9,7 @@ import { api } from "@/lib/api-client";
 import type { StatementMonth } from "@/modules/ledger/statements";
 import type { VendorMoney } from "@/modules/vendors/money";
 import { PAYOUT_METHOD_LABEL, VENDOR_EMPTY } from "./labels";
-import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy } from "./money-labels";
+import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy, waitsForReturn } from "./money-labels";
 import { kigaliDateTime, kigaliTime, orderProblem } from "./order-labels";
 import { PayoutAccountPill, PayoutStatePill, StatementOpenPill } from "./OrderStatePill";
 import { STATEMENT_COPY, statementMonthLabel } from "@/modules/ledger/statement-wording";
@@ -17,12 +17,13 @@ import styles from "./Vendor.module.css";
 
 type StatementMonths = { month: StatementMonth; isOpen: boolean }[];
 
-function Balance({ title, amountRwf, help }: { title: string; amountRwf: number; help: string }) {
+function Balance({ title, amountRwf, waits, help }: { title: string; amountRwf: number; waits?: string | null; help: string }) {
   const amount = balanceAmount(amountRwf);
   return (
     <div className={styles.balanceCard}>
       <h3 className="label-text u-w-700">{title}</h3>
       <p className={`${styles.balanceAmount} ${amount.negative ? "u-danger" : ""}`}>{amount.text}</p>
+      {waits ? <p className="label-text tabular">{waits}</p> : null}
       <p className={`label-text tabular ${styles.lead}`}>{help}</p>
     </div>
   );
@@ -107,7 +108,12 @@ export function VendorMoneyView({ sellerId, initial, months, at }: { sellerId: s
       <section className={styles.stack} aria-labelledby="money-balances-title">
         <h2 id="money-balances-title" className="section-title">{copy.balances}</h2>
         <div className={styles.balanceGrid}>
-          <Balance title={copy.matured} amountRwf={balances.maturedRwf} help={maturedHelp(balances.maturedRwf, money.payoutHoldActive)} />
+          <Balance
+            title={copy.matured}
+            amountRwf={balances.maturedRwf}
+            waits={waitsForReturn(money.heldForReturnsRwf)}
+            help={maturedHelp(balances.maturedRwf, money.payoutHoldActive, money.heldForReturnsRwf)}
+          />
           <Balance title={copy.pending} amountRwf={balances.pendingRwf} help={holdExplanation(money.holdHours, money.fastPayoutEnabled)} />
           <Balance title={copy.total} amountRwf={balances.totalRwf} help={copy.totalHelp} />
         </div>

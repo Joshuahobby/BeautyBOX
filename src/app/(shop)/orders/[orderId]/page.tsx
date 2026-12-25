@@ -28,11 +28,13 @@ import { ReorderButton } from "@/components/account/Reorder";
 import { ACCOUNT_COOKIE, resolveCustomer } from "@/modules/customers/identity";
 import { orderSavedTo } from "@/modules/customers/orders";
 import { currentSettings } from "@/modules/settings/settings";
-import { orderSessionTokensFrom } from "@/modules/orders/access";
+import { orderSessionTokensFrom, type OrderViewer } from "@/modules/orders/access";
 import {
   getCustomerOrderView,
   type CustomerOrderView,
 } from "@/modules/orders/customer-views";
+import { assertReturnRequestsOn, getReturnOptions, MAX_REQUESTS } from "@/modules/returns/requests";
+import { now } from "@/modules/shared/clock";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import {
@@ -40,6 +42,8 @@ import {
   RequestCancellation,
   ShopperChoice,
 } from "./OrderActions";
+import { askNotice } from "./return-copy";
+import { ReturnRequests } from "./ReturnRequests";
 import styles from "./order.module.css";
 
 export const metadata: Metadata = {
@@ -98,6 +102,22 @@ function progress(order: CustomerOrderView): Step[] {
   }));
 }
 
+/**
+ * M4b (DR-203): the returns of a delivered order while return requests are on, or while one of this order is open.
+ * Read with the page, so that a browser never asks for something that is off.
+ */
+async function returnsOf(orderId: string, viewer: OrderViewer) {
+  try {
+    await assertReturnRequestsOn({ orderId });
+    const options = await getReturnOptions(viewer, orderId);
+    const enabled = (await currentSettings()).returnRequestsEnabled;
+    return { options, notice: askNotice(options, { enabled, at: now(), maxRequests: MAX_REQUESTS }) };
+  } catch (error) {
+    if (!isDomainError(error)) throw error;
+    return null;
+  }
+}
+
 /** The words of the list on /orders, in this page's colours. */
 const BADGE = {
   pending: styles.badgePending,
@@ -121,13 +141,14 @@ export default async function OrderPage({
   const jar = await cookies();
   const customer = await resolveCustomer(jar.get(ACCOUNT_COOKIE)?.value);
   let order: CustomerOrderView | null = null;
+  const viewer: OrderViewer = {
+    guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
+    orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
+    customer,
+  };
   if (z.uuid().safeParse(orderId).success) {
     try {
-      order = await getCustomerOrderView(orderId, {
-        guestSession: await resolveGuestSession(jar.get(GUEST_COOKIE)?.value),
-        orderSessionTokens: orderSessionTokensFrom(jar.getAll()),
-        customer,
-      });
+      order = await getCustomerOrderView(orderId, viewer);
     } catch (error) {
       if (!isDomainError(error)) throw error;
     }
@@ -162,6 +183,7 @@ export default async function OrderPage({
   // M4a (DR-200, DR-201): saving to an account and ordering again exist only while accounts are on.
   const accountsOn = (await currentSettings().catch(() => null))?.shopperAccountsEnabled === true;
   const savedTo = accountsOn ? await orderSavedTo(order.id, customer) : null;
+  const returns = order.state === "DELIVERED" ? await returnsOf(order.id, viewer) : null;
   const confirmed = order.state === "PAID" && order.paymentState === "PAID";
   const onHold = order.state === "ON_HOLD";
   const stateMessage =
@@ -459,6 +481,10 @@ export default async function OrderPage({
                 ))}
               </ul>
             </section>
+          ) : null}
+
+          {returns ? (
+            <ReturnRequests options={returns.options} notice={returns.notice} reference={order.reference} />
           ) : null}
 
           {order.refunds.length > 0 ? (

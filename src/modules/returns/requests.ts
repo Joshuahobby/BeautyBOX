@@ -41,7 +41,7 @@ const MAX_DETAILS = 500;
 const MAX_MESSAGE = 300;
 
 /** However it ended, so that nobody can ask and cancel without end: each request writes an e-mail and locks the shops. */
-const MAX_REQUESTS = 5;
+export const MAX_REQUESTS = 5;
 
 /**
  * While the switch is off nobody can ask, and each route answers 404 before it reads anything else. But whoever has
@@ -208,7 +208,7 @@ const PAGE = 25;
 
 /** GET /staff/return-requests: the oldest first, so that nobody waits longest unseen. Needs orders.readContact, because of the shopper's words. */
 export async function listReturnRequests(
-  staff: StaffIdentity, query: { state?: ReturnRequestState; orderId?: string; cursor?: string; limit?: number } = {},
+  staff: StaffIdentity, query: { state?: ReturnRequestState | "OPEN"; orderId?: string; cursor?: string; limit?: number } = {},
 ): Promise<{ items: StaffReturnRequest[]; nextCursor: string | null }> {
   if (!can(staff.role, "orders.readContact")) throw new DomainError("FORBIDDEN", "Your role cannot view return requests.");
   const limit = query.limit ?? PAGE;
@@ -216,7 +216,7 @@ export async function listReturnRequests(
   if (query.cursor && !anchor) throw notFound();
   const rows = await db().returnRequest.findMany({
     where: {
-      ...(query.state ? { state: query.state } : {}), ...(query.orderId ? { orderId: query.orderId } : {}),
+      ...(query.state ? { state: query.state === "OPEN" ? { in: OPEN_RETURN_REQUEST_STATES } : query.state } : {}), ...(query.orderId ? { orderId: query.orderId } : {}),
       ...(anchor ? { OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { gt: anchor.id } }] } : {}),
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: limit + 1, select: { id: true, orderId: true, decidedByStaffId: true },

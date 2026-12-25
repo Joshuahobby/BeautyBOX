@@ -4,9 +4,11 @@ import { z } from "zod";
 import { Notice } from "@/components/ui/Notice";
 import { ActionDialog, type ActionDialogProps } from "@/components/staff/ActionDialog";
 import { OrderMarketplacePanel } from "@/components/staff/OrderMarketplacePanel";
+import { RecordRequestedReturn } from "@/components/staff/RecordRequestedReturn";
 import { RecordReturnDialog } from "@/components/staff/RecordReturnDialog";
 import { RefundMismatchDialog } from "@/components/staff/RefundMismatchDialog";
 import { EXCEPTION_LABEL, humanize, ORDER_STATE_LABEL } from "@/components/staff/labels";
+import { RETURN_REASON_LABEL, RETURN_TAB_LABEL } from "@/components/staff/return-requests";
 import { isMismatchResolvable, orderLevelRiderStepsSuppressed, showsMarketplacePanel, tripStepsShownPerTrip } from "@/components/staff/marketplace-labels";
 import { formatKigaliDateTime } from "@/messages";
 import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
@@ -18,6 +20,7 @@ import { bandForDistanceKm } from "@/modules/delivery/bands";
 import { staffPageAccess } from "@/server/staff-page";
 import { CUSTOMER_SIGNED_OUT } from "@/modules/payments/start-payment";
 import { staffPaymentReadiness } from "@/modules/payments/staff-request";
+import marketplaceStyles from "@/components/staff/Marketplace.module.css";
 import styles from "@/components/staff/Staff.module.css";
 
 export const dynamic = "force-dynamic";
@@ -500,6 +503,17 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
               </table>
             </div>
           )}
+          {returns.openRequests.map((request) => (
+            <div key={request.id} className={styles.stack}>
+              <p>
+                The shopper asked for a return on {formatKigaliDateTime(request.createdAt)}: {RETURN_REASON_LABEL[request.reason]}. {RETURN_TAB_LABEL[request.state]}.
+              </p>
+              <div className={styles.row}>
+                <RecordRequestedReturn order={order} returns={returns} request={request} />
+                {can(staff.role, "orders.readContact") ? <Link href="/staff/returns" className={marketplaceStyles.target}>See it in Returns</Link> : null}
+              </div>
+            </div>
+          ))}
           {returns.canRecord && returns.lines.some((l) => l.returnableQuantity > 0) ? (
             <div>
               <RecordReturnDialog

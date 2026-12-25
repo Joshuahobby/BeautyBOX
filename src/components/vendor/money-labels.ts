@@ -71,11 +71,16 @@ export const MONEY_COPY = {
 
 const plural = new Intl.PluralRules("en-US");
 
-/** Under "Ready for next payout": what happens to that amount, which the pause and a balance below zero both change. */
-export function maturedHelp(maturedRwf: number, payoutHoldActive: boolean): string {
+/** The part of that amount an open return request holds back (Phase 2 M4b): how much, never who asked or why. */
+export const waitsForReturn = (heldRwf: number): string | null => (heldRwf > 0 ? `${formatRwf(heldRwf)} waits for a return request.` : null);
+
+/** Under "Ready for next payout": what happens to that amount, which the pause, a balance below zero and an open return request change. */
+export function maturedHelp(maturedRwf: number, payoutHoldActive: boolean, heldRwf = 0): string {
   if (maturedRwf < 0) return "Future sales cover this before your next payout.";
   if (maturedRwf === 0) return "Nothing is ready for payout yet.";
   if (payoutHoldActive) return "Kept in your balance while payouts are paused.";
+  if (heldRwf >= maturedRwf) return "BeautyBOX pays it when the return is finished.";
+  if (heldRwf > 0) return "BeautyBOX pays the rest to your payout account on the next payout day.";
   return "BeautyBOX pays this to your payout account on the next payout day.";
 }
 

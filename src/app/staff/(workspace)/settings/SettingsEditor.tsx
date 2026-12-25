@@ -92,6 +92,7 @@ export function SettingsEditor({
     vendorSignupEnabled: settings.vendorSignupEnabled ?? false,
     vendorPushEnabled: settings.vendorPushEnabled ?? false,
     shopperAccountsEnabled: settings.shopperAccountsEnabled ?? false,
+    returnRequestsEnabled: settings.returnRequestsEnabled ?? false,
     reason: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -149,6 +150,7 @@ export function SettingsEditor({
       vendorSignupEnabled: f.vendorSignupEnabled,
       vendorPushEnabled: f.vendorPushEnabled,
       shopperAccountsEnabled: f.shopperAccountsEnabled,
+      returnRequestsEnabled: f.returnRequestsEnabled,
       parcelLimits: { maxItems: num(f.maxItems), maxWeightGrams: f.maxWeightGrams ? num(f.maxWeightGrams) : null, allowedClasses: ["STANDARD"] },
       quoteTtlSeconds: num(f.quoteTtlSeconds),
       originApproved: f.originApproved,
@@ -192,7 +194,7 @@ export function SettingsEditor({
   }
   const nezaCurrency = f.nezaProfile ? (profileOf(f.nezaProfile)?.currency ?? "") : "";
 
-  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "nezaMarketplaceEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
+  const check = (k: "originApproved" | "tariffApproved" | "policiesApproved" | "checkoutEnabled" | "livePaymentsEnabled" | "notificationsEnabled" | "nezaEnabled" | "nezaMarketplaceEnabled" | "vendorSignupEnabled" | "vendorPushEnabled" | "shopperAccountsEnabled" | "returnRequestsEnabled" | "pwaInstall" | "pwaBrowse" | "pwaCart" | "pwaRecovery" | "pwaPush", label: string) => (
     <label className={styles.row}>
       <input type="checkbox" checked={f[k]} disabled={!canEdit} onChange={(e) => set(k, e.target.checked)} /> {label}
     </label>
@@ -258,6 +260,8 @@ export function SettingsEditor({
         {check("notificationsEnabled", "Customer messages: send order confirmations, delivery updates and private links by e-mail (by SMS when e-mail is off). Seller verification codes and application e-mails also need this on, and go by e-mail only.")}
         {check("shopperAccountsEnabled", "Shopper accounts: sign in with an e-mailed code, order history, saved addresses and favourites. Guest checkout stays open. Needs customer messages by e-mail.")}
         {errors.shopperAccountsEnabled ? <p className="label-text" role="alert">{errors.shopperAccountsEnabled}</p> : null}
+        {check("returnRequestsEnabled", "Return requests: shoppers ask for a return from their order page. Approve the returns text first. Switching off stops new requests; open ones stay until they are finished.")}
+        {errors.returnRequestsEnabled ? <p className="label-text" role="alert">{errors.returnRequestsEnabled}</p> : null}
       </fieldset>
 
       <fieldset id="settings-mobile" className={`${styles.formGrid} ${styles.fieldsetPanel}`} disabled={!canEdit}>
