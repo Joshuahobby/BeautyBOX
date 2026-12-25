@@ -10,7 +10,7 @@ import { formatKigaliDateTime } from "@/messages";
 import type { StaffReview } from "@/modules/reviews/moderation";
 import { ActionDialog } from "./ActionDialog";
 import { REPORT_REASON_LABEL, REVIEW_FLAG_LABEL, REVIEW_RATING_LABEL } from "./labels";
-import { reviewChoices, reviewWordsLabel } from "./review-choices";
+import { reviewChoices, reviewHasChanged, reviewWordsLabel } from "./review-choices";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
 
@@ -69,7 +69,7 @@ export function ReviewsPanel({ items, label, empty }: { items: StaffReview[]; la
         setOld({ reviewId: review.reviewId, before: items });
         return answer;
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409 && error.code !== "IDEMPOTENCY_CONFLICT") {
+        if (error instanceof ApiError && reviewHasChanged(error)) {
           setChanged({ title: review.about.title, before: items });
           setOld({ reviewId: review.reviewId, before: items });
           router.refresh();
