@@ -9,6 +9,7 @@ import { audit, type Actor } from "@/modules/audit/audit";
 import { applyLotDelta } from "@/modules/inventory/stock";
 import { lockReservationForAttempt, releaseReservation } from "@/modules/inventory/reservations";
 import { openRefundCase } from "@/modules/refunds/cases";
+import { OPEN_RETURN_REQUEST_STATES } from "@/modules/returns/policy";
 import { addResidualOrShortfall } from "@/modules/refunds/obligations";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
@@ -307,6 +308,8 @@ export async function applyOrderCommand(
           tx.refund.count({ where: { refundCase: { orderId: order.id }, OR: [{ state: { in: ["REQUESTED", "APPROVED", "QUEUED", "SUBMITTED", "PENDING"] } }, { verificationFlag: { not: null } }] } }),
         ]);
         if (attempts || cases || operations || refunds) throw notAllowed("Resolve outstanding payment, refund or customer requests before removing this order.");
+        const returnRequests = await tx.returnRequest.count({ where: { orderId: order.id, state: { in: OPEN_RETURN_REQUEST_STATES } } });
+        if (returnRequests) throw notAllowed("This order has an open return request. Finish or close it before removing this order.");
         await tx.order.update({ where: { id: order.id }, data: { archivedAt: at, version: { increment: 1 } } });
         after = { archived: true };
         break;

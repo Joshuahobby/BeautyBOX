@@ -1,0 +1,29 @@
+/* Staff → Returns (Phase 2 M4b): what the shopper wrote and what we wrote back are plain text of any length. */
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.items {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.table td {
+  vertical-align: top;
+}
+
+/* An order number is read as one word. */
+.table td a {
+  white-space: nowrap;
+}
+
+.words {
+  min-width: 180px;
+  max-width: 420px;
+}

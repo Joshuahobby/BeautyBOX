@@ -2,6 +2,7 @@ import "server-only";
 import type { LedgerEntryType, PayoutState } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { FAST_PAYOUT_OWED_LIMIT_MS, sellerBalances } from "@/modules/ledger/ledger";
+import { heldForReturnRequests, heldPart } from "@/modules/returns/holds";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { toRwf, toSignedRwf } from "@/modules/shared/money";
@@ -23,6 +24,8 @@ const RECENT_PAYOUTS = 20;
 export type VendorMoney = {
   /** Whole RWF. Matured and total may be negative: the shop owes BeautyBOX. */
   balances: { maturedRwf: number; pendingRwf: number; totalRwf: number };
+  /** The part of the matured balance that waits for open return requests (DR-203). Never says which order or why. */
+  heldForReturnsRwf: number;
   /** Finance has paused payouts to this shop. */
   payoutHoldActive: boolean;
   fastPayoutEnabled: boolean;
@@ -57,7 +60,7 @@ export type VendorMoney = {
 export async function getVendorMoney(ctx: Pick<VendorContext, "sellerId">): Promise<VendorMoney> {
   const client = db();
   const at = now();
-  const [seller, settings, balances, entries, payouts] = await Promise.all([
+  const [seller, settings, balances, held, entries, payouts] = await Promise.all([
     client.seller.findUniqueOrThrow({
       where: { id: ctx.sellerId },
       // The masked destination only. payoutDestinationEncrypted is never selected.
@@ -68,6 +71,7 @@ export async function getVendorMoney(ctx: Pick<VendorContext, "sellerId">): Prom
     }),
     currentSettings(client),
     sellerBalances(client, ctx.sellerId, at),
+    heldForReturnRequests(client, ctx.sellerId, at),
     client.vendorLedgerEntry.findMany({
       where: { sellerId: ctx.sellerId },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -94,6 +98,7 @@ export async function getVendorMoney(ctx: Pick<VendorContext, "sellerId">): Prom
       pendingRwf: toSignedRwf(balances.pendingRwf),
       totalRwf: toSignedRwf(balances.totalRwf),
     },
+    heldForReturnsRwf: toRwf(heldPart(balances.maturedRwf, held)),
     payoutHoldActive: seller.payoutHoldActive,
     fastPayoutEnabled: seller.fastPayoutEnabled,
     holdHours,

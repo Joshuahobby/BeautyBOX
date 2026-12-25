@@ -4,6 +4,7 @@ import { SYSTEM_ACTOR, audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { postLedgerEntry, sellerBalances } from "@/modules/ledger/ledger";
 import { enqueueJob, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
+import { heldForReturnRequests, heldPart, payoutRecord } from "@/modules/returns/holds";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { DomainError, notFound, type ErrorCode } from "@/modules/shared/errors";
@@ -142,7 +143,7 @@ function requireNote(raw: string | undefined, field: string, message: string): s
  * Reserves a payout for a third-party seller: locks the seller, runs the checks in the order
  * below, then writes the DRAFT payout (MANUAL_FINANCE, with the destination as it is now) and
  * the PAYOUT_DEBIT (minus the amount, available at once) in one transaction. The amount
- * defaults to the whole matured balance.
+ * defaults to the whole matured balance, less the earnings held back for open return requests (DR-203).
  *
  * Refusals, in order: PAYOUT_OUTSTANDING, PAYOUT_ON_HOLD, PAYOUT_DESTINATION_MISSING,
  * PAYOUT_COOLDOWN (destination changed less than 24 h ago), PAYOUT_DESTINATION_UNVERIFIED
@@ -193,9 +194,13 @@ export async function reservePayout(
     const settings = await currentSettings(tx);
     const minimum = settingRwf(settings.minPayoutRwf);
     const { maturedRwf } = await sellerBalances(tx, seller.id, at);
-    const amount = input.amountRwf === undefined ? maturedRwf : BigInt(input.amountRwf);
-    if (maturedRwf < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The matured balance is below the minimum payout of ${formatRwf(toRwf(minimum))}.`);
-    if (amount > maturedRwf) throw new PayoutRefusal("PAYOUT_OVER_BALANCE", `At most ${formatRwf(toRwf(maturedRwf))} can be paid out now.`);
+    // Read under the seller lock, which every request takes before it starts or ends a hold.
+    const held = heldPart(maturedRwf, await heldForReturnRequests(tx, seller.id, at));
+    const payable = maturedRwf - held;
+    const why = held > 0n ? ` ${formatRwf(toRwf(held))} is held back for open return requests.` : "";
+    const amount = input.amountRwf === undefined ? payable : BigInt(input.amountRwf);
+    if (payable < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The matured balance is below the minimum payout of ${formatRwf(toRwf(minimum))}.${why}`);
+    if (amount > payable) throw new PayoutRefusal("PAYOUT_OVER_BALANCE", `At most ${formatRwf(toRwf(payable))} can be paid out now.${why}`);
     if (amount < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The minimum payout is ${formatRwf(toRwf(minimum))}.`);
 
     const payout = await tx.vendorPayout.create({
@@ -204,6 +209,7 @@ export async function reservePayout(
         state: "DRAFT",
         adapter: "MANUAL_FINANCE",
         amountRwf: amount,
+        ...(await payoutRecord(tx, seller.id, at, maturedRwf - amount)),
         destinationVersion: seller.payoutDestinationVersion,
         destinationMasked: seller.payoutDestinationMasked,
         destinationSnapshotEncrypted: encryptField(JSON.stringify(destinationSnapshot(seller))),

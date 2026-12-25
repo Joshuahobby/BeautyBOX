@@ -344,6 +344,8 @@ for (const [width, checked] of [[390, [320, 390]], [1280, [768, 1280, 1440]]] as
           await page.goto(where).catch(() => null); // Chrome's own offline page is an error to Playwright.
           await secret(`offline ${where}`);
         }
+        // An offline page loads itself again once the network is back: leave it first.
+        await page.goto("about:blank");
         await context.setOffline(false);
         await page.goto("/");
         const stored = await page.evaluate(async () => {

@@ -67,6 +67,7 @@ import {
   type StepKey,
 } from "./parts";
 import { DeliveryZonePicker } from "./LocationControls";
+import { isSavedRecipient } from "./recipient";
 import { useAccount } from "@/components/account/AccountProvider";
 import {
   BAG_PAYING,
@@ -77,8 +78,11 @@ import {
   SavedAddressChoices,
   savedPlaceLabel,
   SaveThisAddress,
+  STILL_PAYING,
+  TRY_AGAIN,
   useSavedAddresses,
 } from "@/components/account/CheckoutAccount";
+import { focusSoon } from "@/components/account/CodeField";
 import { PaymentNote, useGuestWords } from "@/components/account/PaymentNote";
 import type { SavedAddress } from "@/modules/customers/addresses";
 import styles from "./checkout.module.css";
@@ -217,6 +221,8 @@ export function CheckoutFlow({
   // The cart, which this page reads anyway, says that a payment for the bag is still being checked.
   const [bagPaying, setBagPaying] = useState(false);
   const retried = useRef(false);
+  /** "Try again" after a failed start: under way, or it changed nothing. */
+  const [trying, setTrying] = useState<"busy" | "same" | null>(null);
   const { status: accountStatus, askAgain } = useAccount();
   const guestWords = useGuestWords();
   const savedAddresses = useSavedAddresses();
@@ -392,6 +398,7 @@ export function CheckoutFlow({
     } catch (e) {
       setClosed(e instanceof ApiError && e.status === 404);
       setLoadError(e instanceof ApiError ? e.message : messages.errors.generic);
+      return "failed";
     }
   }, [refreshCart, router, mobile, startAgain]);
 
@@ -404,9 +411,13 @@ export function CheckoutFlow({
   }, [load]);
 
   /** After a failed start: the notice goes away with its button, so the focus goes to the form. */
-  function retry() {
+  async function retry() {
     retried.current = true;
-    void load();
+    setTrying("busy");
+    const failed = (await load()) === "failed";
+    // Over either way: the button is needed again when a later load fails.
+    setTrying(failed ? "same" : null);
+    if (failed) focusSoon(TRY_AGAIN); // Otherwise the form opens, or another page.
   }
   const opened = checkout !== null && formOpen && !loadError;
   useEffect(() => {
@@ -754,11 +765,7 @@ export function CheckoutFlow({
     const unchanged =
       activeQuoteValid &&
       samePoint(destination, checkout.destination) &&
-      checkout.recipient?.name === name.trim().replace(/\s+/g, " ") &&
-      checkout.recipient?.phone === canonical &&
-      (checkout.recipient?.email ?? "") === email.trim().toLowerCase() &&
-      (checkout.recipient?.landmark ?? "") === landmark.trim() &&
-      (checkout.recipient?.instructions ?? "") === instructions.trim();
+      isSavedRecipient(checkout.recipient, { name, phone: canonical, email, landmark, instructions });
 
     if (unchanged) {
       goTo("payment");
@@ -1010,17 +1017,19 @@ export function CheckoutFlow({
       <div className="stack-4">
         <h1 className="page-title">Checkout</h1>
         {closed && accountStatus !== "off" ? (
-          <ClosedOrder paying={bagPaying} onRetry={retry} />
+          <ClosedOrder paying={bagPaying} onRetry={() => void retry()} trying={trying} />
         ) : (
           <Notice
             tone={closed && bagPaying ? "warning" : "danger"}
             title={closed && bagPaying ? BAG_PAYING : loadError}
             actions={
-              <Button variant="secondary" onClick={retry}>
+              <Button id={TRY_AGAIN} variant="secondary" busy={trying === "busy"} busyLabel="Checking" onClick={() => void retry()}>
                 {messages.catalog.retry}
               </Button>
             }
-          />
+          >
+            {closed && bagPaying && trying === "same" ? <p role="status">{STILL_PAYING}</p> : null}
+          </Notice>
         )}
       </div>
     );

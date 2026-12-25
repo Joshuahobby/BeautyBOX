@@ -9,7 +9,7 @@ import { addSimpleToCart, appOrigin, axeViolations, checkoutToPayment, expectNoH
 // What the shopper account specs share (Phase 2 M4a). Synthetic data on the local TEST database only; the
 // e-mailed codes are read from the simulated mailbox (devsim.email_messages).
 
-const env: Record<string, string> = {};
+export const env: Record<string, string> = {};
 for (const line of fs.readFileSync(path.resolve(import.meta.dirname, "..", "..", ".env.test"), "utf8").split(/\r?\n/)) {
   const i = line.indexOf("=");
   if (i > 0 && !line.startsWith("#")) env[line.slice(0, i)] = line.slice(i + 1);
@@ -41,7 +41,10 @@ export async function holdRows(text: string, values: unknown[]): Promise<() => P
 
 // ---- Settings and stock, put back as they were -----------------------------------------------------------
 
-const SETTINGS = ["shopper_accounts_enabled", "notifications_enabled", "pwa_browse", "pwa_cart", "pwa_recovery"];
+const SETTINGS = [
+  "shopper_accounts_enabled", "reviews_enabled", "marketplace_enabled", "notifications_enabled", "pwa_browse", "pwa_cart", "pwa_recovery",
+  "same_day_cutoff_kigali", "shop_closing_buffer_minutes",
+];
 export const baseline: Record<string, unknown> = {};
 
 /** Writes a new settings version that copies the latest one and changes only the given columns. */

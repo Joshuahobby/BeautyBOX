@@ -150,7 +150,7 @@ describe("public shops", () => {
   });
 
   it("lists BeautyBOX first, then the visible shops by name, and never a hidden, paused, suspended, inactive or slugless one", async () => {
-    await openMarketplace();
+    await openMarketplace({ reviews_enabled: true }); // shows shop ratings
     await giveOfficialShopASlug();
     const zuri = await pilotShop("Zuri Beauty");
     const amani = await pilotShop("Amani Skin", { hours: null });
@@ -881,7 +881,7 @@ describe("payout-eligible sellers for Finance", () => {
     // BeautyBOX's own seller and the suspended shop are not listed. Matured balance first, then the name.
     expect(rows.map((row) => row.sellerName)).toEqual(["Large Shop", "Empty Shop", "Small Shop"]);
     expect(Object.keys(rows[0]!).sort()).toEqual([
-      "fastPayoutEnabled", "hasOutstandingPayout", "maturedRwf", "negativeBalanceSince", "payoutDestinationMasked", "payoutDestinationVerifiedAt", "payoutDestinationVersion",
+      "fastPayoutEnabled", "hasOutstandingPayout", "heldForReturnsRwf", "maturedRwf", "negativeBalanceSince", "payoutDestinationMasked", "payoutDestinationVerifiedAt", "payoutDestinationVersion",
       "payoutHoldActive", "payoutMethod", "pendingRwf", "sellerId", "sellerName", "totalRwf",
     ]);
     const largeNet = Number(large.slice.vendorNetRwf);

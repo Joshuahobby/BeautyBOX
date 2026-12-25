@@ -96,6 +96,51 @@ export const EMAIL_TEMPLATES: Record<
       ],
     }),
   },
+  // Return requests (DR-203). What the shopper wrote and our message to them may be personal, so an e-mail
+  // carries neither: it leads to the order, where both are shown.
+  RETURN_REQUESTED: {
+    needsLink: false,
+    render: (v) => ({
+      subject: `Your return request for BeautyBOX order ${v.reference}`,
+      paragraphs: [
+        `Hello ${v.recipientName},`,
+        `We have received your return request for order ${v.reference}. We will review it and write to you again. Please keep the items and their packaging, and do not send anything back yet.`,
+      ],
+    }),
+  },
+  RETURN_APPROVED: {
+    needsLink: true,
+    render: (v) => ({
+      subject: `Your return for BeautyBOX order ${v.reference} is approved`,
+      paragraphs: [
+        `Hello ${v.recipientName},`,
+        `We have approved your return request for order ${v.reference}, and we will arrange the collection with you. We check the items when we receive them, and then confirm your refund.`,
+      ],
+      linkLabel: "Open your order to see the return",
+    }),
+  },
+  RETURN_DECLINED: {
+    needsLink: true,
+    render: (v) => ({
+      subject: `Your return request for BeautyBOX order ${v.reference}`,
+      paragraphs: [
+        `Hello ${v.recipientName},`,
+        `Your return request for order ${v.reference} has been closed because we could not accept it. Open your order to read why. ${contactUs(v)}`,
+      ],
+      linkLabel: "Open your order to read our message",
+    }),
+  },
+  RETURN_CLOSED: {
+    needsLink: true,
+    render: (v) => ({
+      subject: `Your return for BeautyBOX order ${v.reference} is closed`,
+      paragraphs: [
+        `Hello ${v.recipientName},`,
+        `We have closed your return request for order ${v.reference}. Open your order to read why. ${contactUs(v)}`,
+      ],
+      linkLabel: "Open your order to read our message",
+    }),
+  },
   ACCESS_LINK: {
     needsLink: true,
     render: (v) => {

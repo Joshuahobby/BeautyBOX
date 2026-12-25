@@ -7,10 +7,12 @@ import type { PayoutEligibleSeller, StaffPayoutItem } from "@/modules/payouts/re
 import { formatRwf } from "@/modules/shared/money";
 import { ActionDialog } from "./ActionDialog";
 import {
+  heldLine,
   PAYOUT_STATE_LABEL,
   PAYOUT_STATE_SHORT,
   PAYOUT_STATE_TONE,
   payoutApprovalMode,
+  payableNow,
   payoutOutcomeOptions,
   reserveBlocker,
   SECOND_REVIEWER_HINT,
@@ -69,6 +71,8 @@ function SellerChecks({ seller }: { seller: PayoutEligibleSeller }) {
 function ReservePayout({ seller }: { seller: PayoutEligibleSeller }) {
   const blocker = reserveBlocker(seller);
   if (blocker) return <p className={local.hint}>{blocker}</p>;
+  const held = heldLine(seller);
+  const payable = formatRwf(payableNow(seller));
   return (
     <ActionDialog
       triggerLabel="Reserve payout"
@@ -76,12 +80,13 @@ function ReservePayout({ seller }: { seller: PayoutEligibleSeller }) {
       title={`Reserve a payout for ${seller.sellerName}`}
       summary={[
         `${seller.sellerName} · ready to pay ${formatRwf(seller.maturedRwf)}`,
+        ...(held ? [held] : []),
         `It will be paid to ${destinationOf(seller)}.`,
         "This sets the money aside as a draft payout. Nothing is sent yet: a second reviewer approves it first.",
       ]}
       endpoint="/staff/payouts"
       staticBody={{ sellerId: seller.sellerId }}
-      fields={[{ name: "amountRwf", label: "Amount (RWF)", kind: "amount", optional: true, help: `Leave blank to pay the full ready balance, ${formatRwf(seller.maturedRwf)}.` }]}
+      fields={[{ name: "amountRwf", label: "Amount (RWF)", kind: "amount", optional: true, help: held ? `Leave blank to pay all that can be paid now, ${payable}.` : `Leave blank to pay the full ready balance, ${payable}.` }]}
       confirmLabel="Reserve payout"
       successMessage={`Payout for ${seller.sellerName} reserved as a draft.`}
       request={payoutRequest}
@@ -208,6 +213,18 @@ export function FinancePayoutsPanel({ sellers, payouts, stateFilter, filters, mo
                       <dt>Ready to pay</dt>
                       <dd className={local.money}>{signedRwf(seller.maturedRwf)}</dd>
                     </div>
+                    {seller.heldForReturnsRwf > 0 ? (
+                      <>
+                        <div>
+                          <dt>Held for return requests</dt>
+                          <dd className={local.money}>{formatRwf(seller.heldForReturnsRwf)}</dd>
+                        </div>
+                        <div>
+                          <dt>Can be paid now</dt>
+                          <dd className={local.money}>{formatRwf(payableNow(seller))}</dd>
+                        </div>
+                      </>
+                    ) : null}
                     <div>
                       <dt>Still on hold</dt>
                       <dd className={local.money}>{signedRwf(seller.pendingRwf)}</dd>
@@ -253,7 +270,17 @@ export function FinancePayoutsPanel({ sellers, payouts, stateFilter, filters, mo
                           {seller.sellerName}
                         </Link>
                       </td>
-                      <td className={styles.num}>{signedRwf(seller.maturedRwf)}</td>
+                      <td className={styles.num}>
+                        {signedRwf(seller.maturedRwf)}
+                        {seller.heldForReturnsRwf > 0 ? (
+                          <>
+                            <br />
+                            <span className="label-text muted">Held for return requests {formatRwf(seller.heldForReturnsRwf)}</span>
+                            <br />
+                            <span className="label-text muted">Can be paid now {formatRwf(payableNow(seller))}</span>
+                          </>
+                        ) : null}
+                      </td>
                       <td className={styles.num}>{signedRwf(seller.pendingRwf)}</td>
                       <td className="tabular">{destinationOf(seller) ?? "Not set"}</td>
                       <td>

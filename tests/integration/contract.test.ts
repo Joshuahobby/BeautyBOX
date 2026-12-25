@@ -169,6 +169,18 @@ import * as vendorStatements from "@/app/api/v1/vendor/statements/route";
 import * as vendorStatement from "@/app/api/v1/vendor/statements/[month]/route";
 import * as vendorStatementCsv from "@/app/api/v1/vendor/statements/[month]/csv/route";
 import * as staffStatementCsv from "@/app/api/v1/staff/vendors/[sellerId]/statements/[month]/csv/route";
+import * as returnRequests from "@/app/api/v1/orders/[orderId]/return-requests/route";
+import * as returnRequestCancel from "@/app/api/v1/orders/[orderId]/return-requests/[requestId]/cancel/route";
+import * as staffReturnRequests from "@/app/api/v1/staff/return-requests/route";
+import * as returnRequestDecision from "@/app/api/v1/staff/return-requests/[requestId]/decision/route";
+import * as orderReviews from "@/app/api/v1/orders/[orderId]/reviews/route";
+import * as productReview from "@/app/api/v1/orders/[orderId]/reviews/products/[targetId]/route";
+import * as shopReview from "@/app/api/v1/orders/[orderId]/reviews/shops/[targetId]/route";
+import * as productReviews from "@/app/api/v1/catalog/products/[slug]/reviews/route";
+import * as shopReviews from "@/app/api/v1/shops/[slug]/reviews/route";
+import * as reviewReports from "@/app/api/v1/reviews/[reviewId]/reports/route";
+import * as staffReviews from "@/app/api/v1/staff/reviews/route";
+import * as staffReviewDecision from "@/app/api/v1/staff/reviews/[reviewId]/decision/route";
 import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
@@ -180,6 +192,7 @@ import { encryptField } from "@/server/crypto";
 import { transaction } from "@/server/db";
 import { approvedVendor, seedThirdPartyOrder, setMarketplaceForTests, vendorCode, vendorStockProduct } from "./vendor-helpers";
 import { setShopperAccountsForTests, shopperAddress, shopperCode, TestBrowser, wrongCode } from "./customer-helpers";
+import { account, guestBrowser, openLink } from "./account-order-helpers";
 import * as mobileSettings from "@/modules/settings/mobile";
 import { resetServerEnvForTests } from "@/server/env";
 import { decryptField } from "@/server/crypto";
@@ -2031,6 +2044,11 @@ describe("API contract conformance (v1.1)", () => {
     const path = `/staff/orders/${orderId}/returns`;
     const listed = await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
     const line = (listed.body.lines as Json[])[0]!;
+    // With a shopper's open return request as well.
+    const { id } = await db().returnRequest.create({ data: { orderId, reason: "FAULTY", sealed: false, details: "", lines: { create: [{ orderLineId: line.orderLineId as string, quantity: 1 }] } } });
+    const asked = await call(orderReturns.GET, "GET", path, { staff: admin, params: { orderId } });
+    expect(asked.body.openRequests).toMatchObject([{ id, canRecord: true, lines: [{ quantity: 1 }] }]);
+    await db().returnRequest.update({ where: { id }, data: { state: "CANCELLED" } });
     const body = {
       lines: [{ orderLineId: line.orderLineId, quantity: 1 }],
       reason: "FAULTY", sealed: false, disposition: "WRITE_OFF", collectionFeeRwf: 0, note: "Pump broken on arrival",
@@ -2214,6 +2232,7 @@ describe("API contract conformance (v1.1)", () => {
     const admin = await staffHeader("ADMIN");
     const finance = await staffHeader("FINANCE");
     await setMarketplaceForTests(true);
+    await setShopperAccountsForTests(false, (await currentSettings()).notificationsEnabled, { reviews_enabled: true }); // shows shop ratings
     await db().seller.update({ where: { id: shop.seller.id }, data: { slug: "beautybox-official" } });
     const pilot = await approvedVendor();
     const slug = (await db().seller.update({
@@ -2594,6 +2613,236 @@ describe("API contract conformance (v1.1)", () => {
     const asStaff = async (role: "FINANCE" | "SUPPORT") => ({ headers: { "x-test-staff": await staffHeader(role) }, browser: new TestBrowser(), params: staffParams });
     await ask(staffStatementCsv.GET, "GET", staffPath, await asStaff("FINANCE"));
     await ask(staffStatementCsv.GET, "GET", staffPath, { ...(await asStaff("SUPPORT")), status: 403 });
+    expectConformance();
+  });
+
+  /** One request, checked against the contract. `code` is the error's; a 204 has no body to check. */
+  type Ask = { status?: number; code?: string; body?: unknown; params?: Record<string, string>; staff?: string; key?: string | null; origin?: string | null };
+  const asker = (browser: TestBrowser) => async (route: unknown, method: string, pathWithQuery: string, opts: Ask = {}) => {
+    const { status = 200, code, staff, ...rest } = opts;
+    const answer = await browser.call(route, method, pathWithQuery, { ...rest, headers: staff ? { "x-test-staff": staff } : {} });
+    const where = `${method} ${pathWithQuery} ${JSON.stringify(answer.body)}`;
+    expect(answer.status, where).toBe(status);
+    if (code) expect(answer.body.code, where).toBe(code);
+    const pathname = new URL(`${origin()}/api/v1${pathWithQuery}`).pathname;
+    if (answer.body !== null) {
+      validate(method, pathname, answer.status, answer.body);
+    } else {
+      const { template, op } = operationFor(method, pathname);
+      expect(op.responses[String(status)], `${method} ${template} ${status}`).toBeDefined();
+      expect(op.responses[String(status)]!.content).toBeUndefined();
+      checked.add(`${method} ${template}`);
+    }
+    return answer;
+  };
+
+  it("return requests conform for guests, private links, shoppers and staff (CC-58)", async () => {
+    // What each operation does and refuses is proved in phase2-m4b-return-requests.test.ts; this holds the answers to
+    // the published contract.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter() });
+    const seller = { subtotalRwf: 3_000n, lines: [{ quantity: 3, unitPriceRwf: 1_000n }] };
+    const { orderId, vendorOrderIds } = await seedThirdPartyOrder({ sellers: [seller], state: "DELIVERED", paid: true });
+    const line = await db().orderLine.findFirstOrThrow({ where: { orderId } });
+    const [ops, support, finance] = [await staffHeader("OPERATIONS"), await staffHeader("SUPPORT"), await staffHeader("FINANCE")];
+    const linked = new TestBrowser();
+    await openLink(linked, orderId);
+    const ask = asker(linked);
+    const visitor = asker(new TestBrowser());
+    const path = `/orders/${orderId}/return-requests`;
+    const params = { orderId };
+    const body = { reason: "FAULTY", sealed: false, lines: [{ orderLineId: line.id, quantity: 1 }], details: "The pump is broken.\nSee the cap." };
+    const switchTo = (on: boolean) => setShopperAccountsForTests(true, true, { return_requests_enabled: on, marketplace_enabled: true });
+
+    // Off: 404 for everybody, before anything else is read.
+    await switchTo(false);
+    await ask(returnRequests.GET, "GET", path, { params, status: 404, code: "NOT_FOUND" });
+    await ask(returnRequests.POST, "POST", path, { params, status: 404, body: {}, key: null });
+    await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests", { status: 404 });
+    await switchTo(true);
+
+    // Reading it: with the private link, with the account the order is saved to, and not at all.
+    const options = await ask(returnRequests.GET, "GET", path, { params });
+    expect(options.body).toMatchObject({ canAsk: true, lines: [{ requestableQuantity: 3, valueRwf: [1_000, 2_000, 3_000] }], requests: [] });
+    expect(options.headers.get("cache-control")).toMatch(/^private, no-store/);
+    const { browser, customer } = await account();
+    await db().orderClaim.create({ data: { orderId, customerId: customer.customerId, proof: "ORDER_SESSION" } });
+    await asker(browser)(returnRequests.GET, "GET", path, { params });
+    // A guest: the browser the order was placed in, without a link or an account. It reads, asks and cancels.
+    const { browser: placed, guest } = await guestBrowser();
+    await db().order.update({ where: { id: orderId }, data: { guestSessionId: guest.id } });
+    const askGuest = asker(placed);
+    expect((await askGuest(returnRequests.GET, "GET", path, { params })).body).toMatchObject({ canAsk: true, requests: [] });
+    const own = await askGuest(returnRequests.POST, "POST", path, { params, body: { reason: "FAULTY", sealed: false, lines: [{ orderLineId: line.id, quantity: 1 }], details: "" }, status: 201 });
+    expect((await askGuest(returnRequestCancel.POST, "POST", `${path}/${String(own.body.id)}/cancel`, { params: { orderId, requestId: String(own.body.id) } })).body).toMatchObject({ state: "CANCELLED" });
+    await visitor(returnRequests.GET, "GET", path, { params, status: 404 });
+
+    // Asking.
+    await ask(returnRequests.POST, "POST", path, { params, body, key: null, status: 400, code: "VALIDATION_ERROR" });
+    await ask(returnRequests.POST, "POST", path, { params, body, origin: "https://elsewhere.example", status: 403, code: "FORBIDDEN" });
+    await ask(returnRequests.POST, "POST", path, { params, body: { ...body, refundRwf: 1 }, status: 422, code: "VALIDATION_ERROR" });
+    await ask(returnRequests.POST, "POST", path, { params, body: { ...body, lines: [{ orderLineId: line.id, quantity: 4 }] }, status: 422 });
+    await ask(returnRequests.POST, "POST", path, { params, body: { ...body, reason: "CHANGE_OF_MIND" }, status: 409, code: "ACTION_NOT_ALLOWED" });
+    await visitor(returnRequests.POST, "POST", path, { params, body, status: 404 });
+    const sameKey = `contract-${randomUUID()}`;
+    const first = await ask(returnRequests.POST, "POST", path, { params, body, key: sameKey, status: 201 });
+    expect(first.body).toMatchObject({ state: "REQUESTED", staffMessage: null, estimate: { itemsRwf: 1_000 } });
+    expect((await ask(returnRequests.POST, "POST", path, { params, body, key: sameKey, status: 201 })).body.id).toBe(first.body.id);
+    await ask(returnRequests.POST, "POST", path, { params, body: { ...body, details: "" }, key: sameKey, status: 409, code: "IDEMPOTENCY_CONFLICT" });
+
+    // Cancelling, also while the switch is off.
+    const cancel = (id: unknown) => `${path}/${String(id)}/cancel`;
+    const of = (id: unknown) => ({ orderId, requestId: String(id) });
+    await switchTo(false);
+    await ask(returnRequests.GET, "GET", path, { params });
+    await ask(returnRequestCancel.POST, "POST", cancel(first.body.id), { params: of(first.body.id), key: null, status: 400 });
+    await visitor(returnRequestCancel.POST, "POST", cancel(first.body.id), { params: of(first.body.id), status: 404 });
+    expect((await ask(returnRequestCancel.POST, "POST", cancel(first.body.id), { params: of(first.body.id) })).body).toMatchObject({ state: "CANCELLED", estimate: null });
+    await switchTo(true);
+
+    // Staff: the list and each decision.
+    const second = await ask(returnRequests.POST, "POST", path, { params, body: { ...body, lines: [{ orderLineId: line.id, quantity: 2 }] }, status: 201 });
+    await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests", { status: 401 });
+    await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests", { staff: finance, status: 403 });
+    await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests?state=OPEN", { staff: support, status: 422 });
+    await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?cursor=${randomUUID()}`, { staff: support, status: 404 });
+    const listed = await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?orderId=${orderId}&limit=1`, { staff: support });
+    expect(listed.body).toMatchObject({ items: [{ id: own.body.id }], nextCursor: own.body.id });
+    const closedOnes = await visitor(staffReturnRequests.GET, "GET", `/staff/return-requests?orderId=${orderId}&state=CANCELLED`, { staff: support });
+    expect((closedOnes.body.items as { id: string }[]).map((item) => item.id)).toEqual([first.body.id, own.body.id]);
+    const decision = `/staff/return-requests/${second.body.id}/decision`;
+    const decide = (input: Record<string, unknown>, opts: Ask = {}) =>
+      visitor(returnRequestDecision.POST, "POST", decision, { staff: ops, params: { requestId: second.body.id }, body: { message: "", expectedVersion: 1, ...input }, ...opts });
+    await decide({ decision: "APPROVE" }, { staff: undefined, status: 401 });
+    await decide({ decision: "APPROVE" }, { staff: support, status: 403 });
+    await decide({ decision: "APPROVE" }, { key: null, status: 400 });
+    await decide({ decision: "DECLINE" }, { status: 422 });
+    await decide({ decision: "APPROVE", expectedVersion: 9 }, { status: 409, code: "VERSION_CONFLICT" });
+    await decide({ decision: "CLOSE", message: "Not collected." }, { status: 409, code: "ACTION_NOT_ALLOWED" });
+    const decisionKey = `contract-${randomUUID()}`;
+    expect((await decide({ decision: "APPROVE", message: "We come tomorrow." }, { key: decisionKey })).body).toMatchObject({ state: "APPROVED", staffMessage: "We come tomorrow.", version: 2 });
+    await decide({ decision: "APPROVE" }, { key: decisionKey, status: 409, code: "IDEMPOTENCY_CONFLICT" });
+
+    // The return that answers it, one unit of two; then the rest is closed.
+    const returnsPath = `/staff/orders/${orderId}/returns`;
+    const recorded = { lines: [{ orderLineId: line.id, quantity: 1 }], reason: "FAULTY", sealed: false, disposition: "RETURN_TO_SELLER", collectionFeeRwf: 0, note: "Checked", returnRequestId: second.body.id };
+    await visitor(orderReturns.POST, "POST", returnsPath, { staff: ops, params, body: { ...recorded, returnRequestId: randomUUID() }, status: 404 });
+    await visitor(orderReturns.POST, "POST", returnsPath, { staff: ops, params, body: recorded, status: 201 });
+    await ask(returnRequestCancel.POST, "POST", cancel(second.body.id), { params: of(second.body.id), status: 409, code: "ACTION_NOT_ALLOWED" });
+    const closed = await decide({ decision: "CLOSE", message: "The second one was not there.", expectedVersion: (await db().returnRequest.findUniqueOrThrow({ where: { id: second.body.id } })).version });
+    expect(closed.body).toMatchObject({ state: "DECLINED", estimate: null, lines: [{ quantity: 2, recordedQuantity: 1 }] });
+    // What was recorded is for staff: the shopper hears of a refund once Finance has approved it (RF-17).
+    const forStaff = await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests?state=DECLINED", { staff: ops });
+    expect(forStaff.body.items.find((r: { id: string }) => r.id === second.body.id).recordedRefundRwf).toBeGreaterThan(0);
+    const forShopper = (await ask(returnRequests.GET, "GET", path, { params })).body.requests;
+    expect(forShopper).toHaveLength(3);
+    expect(JSON.stringify([forShopper, closed.body])).not.toContain("recordedRefundRwf");
+    expect(vendorOrderIds).toHaveLength(1);
+    expectConformance();
+  });
+
+  it("verified reviews conform for shoppers, visitors and staff (CC-58)", async () => {
+    // What each operation does and refuses is proved in phase2-m4b-reviews.test.ts.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter() });
+    const { orderId, vendorOrderIds, sellerIds } = await seedThirdPartyOrder({ sellers: [{ subtotalRwf: 3_000n, lines: [{ quantity: 1, unitPriceRwf: 3_000n }] }], state: "DELIVERED", paid: true });
+    await db().seller.updateMany({ where: { id: { in: sellerIds } }, data: { visibleToShoppers: true } });
+    const line = await db().orderLine.findFirstOrThrow({ where: { orderId }, include: { variant: { include: { product: { include: { seller: true } } } } } });
+    const { slug, seller } = line.variant.product;
+    const [ops, support, finance] = [await staffHeader("OPERATIONS"), await staffHeader("SUPPORT"), await staffHeader("FINANCE")];
+    await setShopperAccountsForTests(true);
+    const { browser, customer } = await account();
+    await db().orderClaim.create({ data: { orderId, customerId: customer.customerId, proof: "ORDER_SESSION" } });
+    const ask = asker(browser);
+    const visitor = asker(new TestBrowser());
+    const switchTo = (on: boolean) => setShopperAccountsForTests(true, true, { reviews_enabled: on, marketplace_enabled: true });
+    const path = `/orders/${orderId}/reviews`;
+    const target = { product: `${path}/products/${line.id}`, shop: `${path}/shops/${vendorOrderIds[0]!}` };
+    const of = { product: { orderId, targetId: line.id }, shop: { orderId, targetId: vendorOrderIds[0]! } };
+    const publicPaths = { product: `/catalog/products/${slug}/reviews`, shop: `/shops/${seller.slug!}/reviews` };
+    const publicParams = { product: { slug }, shop: { slug: seller.slug! } };
+
+    // Off: 404 for everybody, before anything else is read.
+    await switchTo(false);
+    await ask(orderReviews.GET, "GET", path, { params: { orderId }, status: 404, code: "NOT_FOUND" });
+    await ask(productReview.PUT, "PUT", target.product, { params: of.product, body: {}, key: null, status: 404 });
+    await visitor(productReviews.GET, "GET", publicPaths.product, { params: publicParams.product, status: 404 });
+    await visitor(staffReviews.GET, "GET", "/staff/reviews", { status: 404 });
+    await switchTo(true);
+
+    // The shopper.
+    const empty = await ask(orderReviews.GET, "GET", path, { params: { orderId } });
+    expect(empty.body).toMatchObject({ products: [{ orderLineId: line.id, canReview: true, review: null, expectedVersion: null }], shops: [{ canReview: true }] });
+    await visitor(orderReviews.GET, "GET", path, { params: { orderId }, status: 401, code: "UNAUTHORIZED" });
+    await visitor(productReview.PUT, "PUT", target.product, { params: of.product, body: { stars: 5, expectedVersion: null }, status: 401 });
+    const words = { stars: 4, body: "Soft and gentle.", displayName: "Aline", expectedVersion: null };
+    const put = (body: unknown, opts: Ask = {}) => ask(productReview.PUT, "PUT", target.product, { params: of.product, body, ...opts });
+    await put(words, { key: null, status: 400, code: "VALIDATION_ERROR" });
+    await put({ ...words, stars: 6 }, { status: 422 });
+    await put({ ...words, body: "Call me on 0788 555 111" }, { status: 422, code: "VALIDATION_ERROR" });
+    const sameKey = `contract-${randomUUID()}`;
+    const saved = await put(words, { key: sameKey });
+    expect(saved.body).toMatchObject({ kind: "PRODUCT", ratingState: "COUNTED", textState: "PENDING", version: 1 });
+    await put({ ...words, stars: 5 }, { key: sameKey, status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    await put(words, { status: 409, code: "VERSION_CONFLICT" });
+    const shop = await ask(shopReview.PUT, "PUT", target.shop, { params: of.shop, body: { stars: 5, expectedVersion: null } });
+    expect(shop.body).toMatchObject({ kind: "SHOP", body: null, displayName: null, textState: "NONE" });
+    expect((await ask(orderReviews.GET, "GET", path, { params: { orderId } })).body.products[0].review.stars).toBe(4);
+    const late = await seedThirdPartyOrder({ sellers: [{ subtotalRwf: 1_000n, lines: [{ quantity: 1, unitPriceRwf: 1_000n }] }], state: "PAID", paid: true });
+    await db().orderClaim.create({ data: { orderId: late.orderId, customerId: customer.customerId, proof: "ORDER_SESSION" } });
+    const undelivered = { orderId: late.orderId, targetId: late.vendorOrderIds[0]! };
+    await ask(shopReview.PUT, "PUT", `/orders/${late.orderId}/reviews/shops/${undelivered.targetId}`, { params: undelivered, body: { stars: 5, expectedVersion: null }, status: 409, code: "ACTION_NOT_ALLOWED" });
+
+    // Everybody: no words before staff have read them.
+    const before = await visitor(productReviews.GET, "GET", publicPaths.product, { params: publicParams.product });
+    expect(before.body).toMatchObject({ ratingCount: 1, ratingAverage: 4, items: [{ stars: 4, body: null, displayName: null, label: "Verified purchase" }], nextCursor: null });
+    expect(before.headers.get("cache-control")).toBe("public, max-age=30, stale-while-revalidate=60");
+    await visitor(shopReviews.GET, "GET", publicPaths.shop, { params: publicParams.shop });
+    await visitor(shopReviews.GET, "GET", "/shops/no-such-shop/reviews", { params: { slug: "no-such-shop" }, status: 404 });
+    await visitor(productReviews.GET, "GET", `${publicPaths.product}?cursor=${randomUUID()}`, { params: publicParams.product, status: 400, code: "VALIDATION_ERROR" });
+    const reviewId = String(saved.body.reviewId);
+    const reports = `/reviews/${reviewId}/reports`;
+    const report = (opts: Ask = {}) => visitor(reviewReports.POST, "POST", reports, { params: { reviewId }, body: { reason: "LOOKS_FAKE" }, ...opts });
+    await report({ key: null, status: 400 });
+    await report({ body: { reason: "BECAUSE" }, status: 422 });
+    const reportKey = `contract-${randomUUID()}`;
+    expect((await report({ key: reportKey })).body).toEqual({ reviewId, kind: "PRODUCT", received: true });
+    await report({ key: reportKey, body: { reason: "OTHER" }, status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    await visitor(reviewReports.POST, "POST", `/reviews/${randomUUID()}/reports`, { params: { reviewId: randomUUID() }, body: { reason: "OTHER" }, status: 404 });
+
+    // Staff: the three lists and the decisions, KEEP for a reported review that nobody has decided on.
+    await visitor(staffReviews.GET, "GET", "/staff/reviews", { status: 401 });
+    await visitor(staffReviews.GET, "GET", "/staff/reviews", { staff: finance, status: 403 });
+    await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=NEW", { staff: ops, status: 422 });
+    await visitor(staffReviews.GET, "GET", "/staff/reviews?cursor=nonsense", { staff: ops, status: 400, code: "VALIDATION_ERROR" });
+    expect((await visitor(staffReviews.GET, "GET", "/staff/reviews", { staff: support })).body.items).toMatchObject([{ reviewId, openReports: 1, reportReasons: ["LOOKS_FAKE"] }]);
+    expect((await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=REPORTED", { staff: support })).body.items).toHaveLength(1);
+    const firstPage = await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=ALL&limit=1", { staff: support });
+    expect(firstPage.body.nextCursor).toEqual(expect.any(String));
+    await visitor(staffReviews.GET, "GET", `/staff/reviews?filter=ALL&limit=1&cursor=${firstPage.body.nextCursor}`, { staff: support });
+    const decide = (decision: string, expectedVersion: number, opts: Ask = {}) =>
+      visitor(staffReviewDecision.POST, "POST", `/staff/reviews/${reviewId}/decision`, { staff: ops, params: { reviewId }, body: { decision, reason: "Contract", expectedVersion }, ...opts });
+    await decide("PUBLISH_TEXT", 1, { staff: undefined, status: 401 });
+    await decide("PUBLISH_TEXT", 1, { staff: finance, status: 403 });
+    await decide("PUBLISH_TEXT", 1, { key: null, status: 400 });
+    await decide("PUBLISH_TEXT", 7, { status: 409, code: "VERSION_CONFLICT" });
+    await decide("KEEP", 1, { status: 409, code: "ACTION_NOT_ALLOWED" });
+    const decisionKey = `contract-${randomUUID()}`;
+    expect((await decide("PUBLISH_TEXT", 1, { key: decisionKey })).body).toEqual({ reviewId, kind: "PRODUCT", ratingState: "COUNTED", textState: "PUBLISHED", version: 2 });
+    await decide("HIDE_TEXT", 1, { key: decisionKey, status: 409, code: "IDEMPOTENCY_CONFLICT" });
+    expect((await visitor(productReviews.GET, "GET", publicPaths.product, { params: publicParams.product })).body.items).toMatchObject([{ body: "Soft and gentle.", displayName: "Aline" }]);
+    // Held, as for somebody with a shop here, and reported.
+    await db().productReview.update({ where: { id: reviewId }, data: { ratingState: "HELD", textState: "PENDING", flag: "SELLER" } });
+    await db().reviewReport.create({ data: { productReviewId: reviewId, reason: "OTHER", reporterHash: "contract-reporter" } });
+    expect((await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=REPORTED", { staff: ops })).body.items[0]).toMatchObject({ flag: "SELLER", decisions: expect.arrayContaining(["KEEP"]) });
+    expect((await decide("KEEP", 2)).body).toMatchObject({ ratingState: "HELD", textState: "PENDING", version: 2 });
+
+    // Removing.
+    await ask(productReview.DELETE, "DELETE", target.product, { params: of.product, key: null, status: 400 });
+    await visitor(shopReview.DELETE, "DELETE", target.shop, { params: of.shop, status: 401 });
+    await ask(productReview.DELETE, "DELETE", target.product, { params: of.product, status: 204 });
+    await ask(shopReview.DELETE, "DELETE", target.shop, { params: of.shop, status: 204 });
+    await ask(shopReview.DELETE, "DELETE", `/orders/${late.orderId}/reviews/shops/${undelivered.targetId}`, { params: undelivered, status: 404 });
+    expect((await ask(orderReviews.GET, "GET", path, { params: { orderId } })).body.products[0]).toMatchObject({ review: null, expectedVersion: 3 });
+    expect((await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=ALL", { staff: ops })).body.items).toHaveLength(2);
     expectConformance();
   });
 

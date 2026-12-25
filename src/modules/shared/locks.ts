@@ -1,7 +1,7 @@
 import "server-only";
 import type { Order, PaymentReceipt, RefundCase, Seller } from "@/generated/prisma/client";
-import type { Tx } from "@/server/db";
-import { notFound } from "@/modules/shared/errors";
+import { isCommandTimeout, transaction, type Tx } from "@/server/db";
+import { DomainError, notFound } from "@/modules/shared/errors";
 import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 
 // Row-lock helpers for the Phase 2 M3a financial commands. DR-011 fixes one global lock order:
@@ -34,6 +34,15 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // lots (payments/start-payment.ts). A browser whose session ended elsewhere takes the checkouts and the orders
 // only (closeEndedSession, customers/identity.ts), and so does one in which somebody else signed in.
 //
+// Verified reviews (M4b): for a shop review its vendor_order (KEY SHARE, as the foreign key takes) ->
+// customer_profile -> order_claims -> the one product or the one seller -> the review.
+// Never both a product and a seller, because a seller's own commands lock the seller before the product. A staff
+// decision starts at the product or seller. An account deletion clears the words of its reviews without either.
+//
+// A return request (M4b, returns/requests.ts) takes the order aggregate, the customer_profile of the account the
+// order is saved in, then the shops whose earnings it holds back or frees: order -> customer_profile -> sellers.
+// Its own rows need no lock of their own, because whoever changes them holds the order.
+//
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
 // raw `SELECT ... FOR UPDATE`, then reads the row it locked.
 
@@ -41,6 +50,25 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 export async function setCommandTimeouts(tx: Tx): Promise<void> {
   await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
   await tx.$executeRaw`SET LOCAL statement_timeout = '15s'`;
+}
+
+/**
+ * A transaction of a person who waits for the answer. A row that somebody else holds keeps it waiting at most 5
+ * seconds, and several of them at most as long as a transaction may last. It is then undone as a whole, so nothing
+ * has changed: the person hears so (409) and tries again.
+ */
+export async function commandTransaction<T>(
+  work: (tx: Tx) => Promise<T>, busy = "One of your orders is being updated. Please try again in a moment.",
+): Promise<T> {
+  try {
+    return await transaction(async (tx) => {
+      await setCommandTimeouts(tx);
+      return work(tx);
+    });
+  } catch (error) {
+    if (!isCommandTimeout(error)) throw error;
+    throw new DomainError("CONFLICT", busy);
+  }
 }
 
 /** checkout -> order -> every vendor_orders slice of the order (ASC id). Returns the locked order. */

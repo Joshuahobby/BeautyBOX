@@ -419,6 +419,17 @@ export function payoutOutcomeOptions(state: string): { value: PayoutOutcome; lab
   return [];
 }
 
+type HeldBalance = { maturedRwf: number; heldForReturnsRwf?: number };
+
+/** What a payout can take now: the ready balance without what open return requests hold back (Phase 2 M4b). */
+export const payableNow = ({ maturedRwf, heldForReturnsRwf = 0 }: HeldBalance): number => Math.max(0, maturedRwf - heldForReturnsRwf);
+
+/** Why less than the ready balance can be paid; null when nothing is held back. */
+export const heldLine = (seller: HeldBalance): string | null =>
+  seller.heldForReturnsRwf
+    ? `${formatRwf(seller.heldForReturnsRwf)} is held back for open return requests, so at most ${formatRwf(payableNow(seller))} can be paid now.`
+    : null;
+
 /** Why no payout can be reserved for a shop now, in a few calm words; null when one can. */
 export function reserveBlocker(seller: {
   maturedRwf: number;
@@ -426,11 +437,13 @@ export function reserveBlocker(seller: {
   payoutDestinationMasked: string | null;
   payoutDestinationVerifiedAt: string | null;
   hasOutstandingPayout: boolean;
+  heldForReturnsRwf?: number;
 }): string | null {
   if (seller.hasOutstandingPayout) return "A payout is already in progress.";
   if (seller.payoutHoldActive) return "Payouts are on hold.";
   if (seller.maturedRwf < 0) return "The shop owes BeautyBOX money.";
   if (seller.maturedRwf === 0) return "Nothing is ready to pay yet.";
+  if (payableNow(seller) === 0) return "All of it is held back for open return requests.";
   if (!seller.payoutDestinationMasked) return "No payout account yet.";
   if (!seller.payoutDestinationVerifiedAt) return "Verify the payout account first.";
   return null;

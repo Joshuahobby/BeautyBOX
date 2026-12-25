@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, Clock, MapPin, Package, Star, Store, Truck, XCircle } from "lucide-react";
+import { customers } from "@/lib/review-words";
 import type { PublicShop } from "@/modules/shops/shops";
 import {
   countLabel,
-  ratingLabel,
   shopHref,
   shopInitials,
   shopStatus,
@@ -56,6 +56,17 @@ export function ShopAvatar({ name, large = false }: { name: string; large?: bool
   );
 }
 
+/** "New shop" until the shop has a rating; then "4.6 from 12 customers", read aloud with what the number counts. */
+export function ShopRating({ shop: { ratingCount, ratingAverage } }: { shop: Pick<PublicShop, "ratingCount" | "ratingAverage"> }) {
+  if (ratingCount <= 0 || ratingAverage === null) return <span>New shop</span>;
+  return (
+    <span className="tabular">
+      {ratingAverage.toFixed(1)} <span className="visually-hidden">out of 5 stars </span>
+      {customers(ratingCount)}
+    </span>
+  );
+}
+
 /** One shop in the directory. The shop's name is the link and the whole card is its target. */
 export function ShopCard({ shop }: { shop: PublicShop }) {
   return (
@@ -80,7 +91,7 @@ export function ShopCard({ shop }: { shop: PublicShop }) {
         ) : null}
         <li className={styles.fact}>
           <Star size={16} aria-hidden="true" />
-          <span className="tabular">{ratingLabel(shop)}</span>
+          <ShopRating shop={shop} />
         </li>
         <li className={styles.fact}>
           <Package size={16} aria-hidden="true" />

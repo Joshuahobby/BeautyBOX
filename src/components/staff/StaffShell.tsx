@@ -9,10 +9,12 @@ import styles from "./Staff.module.css";
 const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff", label: "Overview", capability: "orders.read" },
   { href: "/staff/orders", label: "Orders", capability: "orders.read" },
+  { href: "/staff/returns", label: "Returns", capability: "orders.readContact" },
   { href: "/staff/catalog", label: "Catalog", capability: "catalog.read" },
   { href: "/staff/offers", label: "Offers", capability: "catalog.read" },
   { href: "/staff/bundles", label: "Bundles", capability: "catalog.read" },
   { href: "/staff/moderation", label: "Moderation", capability: "catalog.moderate" },
+  { href: "/staff/reviews", label: "Reviews", capability: "reviews.moderate" },
   { href: "/staff/stock", label: "Stock", capability: "catalog.read" },
   { href: "/staff/finance", label: "Payments & refunds", capability: "payments.read" },
   { href: "/staff/suppliers", label: "Suppliers", capability: "suppliers.read" },
@@ -22,9 +24,12 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff/team", label: "Staff", capability: "staff.manage" },
 ];
 
-/** A08-A10 shell: individual staff identity always visible; navigation shows only permitted areas. */
-export function StaffShell({ staff, capabilities, children }: { staff: StaffIdentity; capabilities: readonly Capability[]; children: React.ReactNode }) {
-  const items = NAV.filter((n) => capabilities.includes(n.capability) || (n.href === "/staff" && capabilities.length > 0));
+/**
+ * A08-A10 shell: individual staff identity always visible; navigation shows only permitted areas, without those in
+ * `hidden`: areas that are switched off and hold no unfinished work.
+ */
+export function StaffShell({ staff, capabilities, hidden = [], children }: { staff: StaffIdentity; capabilities: readonly Capability[]; hidden?: readonly string[]; children: React.ReactNode }) {
+  const items = NAV.filter((n) => (capabilities.includes(n.capability) || (n.href === "/staff" && capabilities.length > 0)) && !hidden.includes(n.href));
   return (
     <div className={styles.shell}>
       <a href="#main" className="skip-link">

@@ -523,3 +523,38 @@ Rules for the account routes:
 **Signing out** closes the account's saved orders in this browser, paid or not, and takes the recipient, destination and quote out of its open checkout. The cart stays. The same happens when another customer signs in here, when the account is deleted here, and when this browser presents the cookie of a session that ended elsewhere; after a deletion elsewhere only the checkout is emptied. If the server is too busy to do that, the cookies stay and the next request tries again.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.
+
+## CC-58 — Return requests and verified reviews (Phase 2 Milestone 4b)
+
+Contract version 1.2.22, 25 December 2026 (DR-203, DR-204). Strictly additive: 12 new paths with 15 operations, 17 new schemas and 5 extended schemas. The contract goes from 156 paths, 184 operations and 203 schemas to 168, 199 and 220. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. The migration behind it is `20261228000000_phase2_m4b_returns_reviews`.
+
+**The switches.** `returnRequestsEnabled` and `reviewsEnabled` are off by default. While `reviewsEnabled` is off, every review route answers 404 and every rating is 0 or null. While `returnRequestsEnabled` is off, asking answers 404. The other return routes answer 404 as well, except while a request is still open: the order's own viewer can then read and cancel it, and staff can finish it.
+
+**New paths (12 paths, 15 operations).**
+
+| Paths | Operations |
+| --- | --- |
+| `/orders/{orderId}/return-requests` | What can still be returned, the last moment to ask, the value of each unit and the requests so far; ask for a return |
+| `/orders/{orderId}/return-requests/{requestId}/cancel` | The shopper cancels an open request |
+| `/staff/return-requests`, `/staff/return-requests/{requestId}/decision` | The queue, open requests oldest first and closed ones newest first; `APPROVE`, `DECLINE` or `CLOSE` with a message to the shopper |
+| `/orders/{orderId}/reviews` | What of an order the signed-in shopper can review, and what they wrote |
+| `/orders/{orderId}/reviews/products/{targetId}`, `/orders/{orderId}/reviews/shops/{targetId}` | Write or change a review; remove it |
+| `/catalog/products/{slug}/reviews`, `/shops/{slug}/reviews` | The public list, 10 a page, newest first |
+| `/reviews/{reviewId}/reports` | Report a review; one report per visitor and review |
+| `/staff/reviews`, `/staff/reviews/{reviewId}/decision` | Reviews that wait for a check, reported ones, or all; `PUBLISH_TEXT`, `HIDE_TEXT`, `HIDE_REVIEW`, `RESTORE` or `KEEP` |
+
+**Extended schemas (5).** Fields are only added:
+
+- `Settings`: `returnRequestsEnabled` and `reviewsEnabled`; left out of an update, the current value is kept.
+- `Product`: `ratingCount` and `ratingAverage`.
+- `RecordReturnInput`: `returnRequestId`, the request this return answers. The 7 days are then measured when the shopper asked.
+- `OrderReturns`: `openRequests`, each with its own `canRecord`, which stays true after the 7 days. The order's `canRecord` keeps its meaning: a return that answers no request.
+- `VendorMoney`: `heldForReturnsRwf`, the part of the balance that waits for a return request. It never says which order, who asked or why.
+
+**Refund amounts.** A shopper's answer never names the refund of a recorded return, because Finance may not have approved it yet (RF-17); the estimate says that it is one. Only the staff list has `recordedRefundRwf`.
+
+**Busy.** Asking for, cancelling or deciding a return, and writing, removing or deciding a review, answer 409 `CONFLICT` when the order, product or shop is in use at that moment. Nothing is saved, and the same request can be sent again.
+
+**Privacy.** What a shopper writes in a request, and our message, are shown on the order and to staff who may read contacts. They are in no e-mail, log, audit record or seller answer. The public review list gives a month, never an exact time, an order or a customer.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.

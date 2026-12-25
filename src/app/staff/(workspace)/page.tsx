@@ -205,6 +205,10 @@ export default async function StaffOverviewPage({ searchParams }: { searchParams
     { label: "Paid orders waiting over 30 min", count: attention.paidOverdue, href: "/staff/orders?state=PAID", note: paidOverdueNote },
     { label: "Cancellation requests to decide", count: attention.cancelRequests, href: "/staff/orders?attention=cancellation", note: null },
     { label: "Orders on hold", count: attention.onHold, href: "/staff/orders?state=ON_HOLD", note: null },
+    // Named only while a request waits, so that nothing about returns shows before they are switched on (DR-203).
+    ...(attention.returnRequests > 0 && can(role, "orders.readContact")
+      ? [{ label: "Return requests to answer", count: attention.returnRequests, href: "/staff/returns", note: null }]
+      : []),
     ...(finance
       ? [
           { label: "Payments still being checked", count: attention.unresolved, href: "/staff/finance", note: null },

@@ -17,6 +17,7 @@ import {
 import { mediaUrl } from "./media";
 import { liveOffers, livePercentSql, offerPriceSql } from "./offers";
 import { offerUnitPrice } from "@/lib/offer-price";
+import { ratingAverage } from "@/lib/rating";
 
 // Public catalog reads (FSD CAT-01..04). Only published, visible products; prices
 // and availability are discovery snapshots. Every cart/checkout write revalidates.
@@ -50,6 +51,10 @@ export type PublicProduct = {
   offer: { percentOff: number; campaign: string; endsAt: string } | null;
   /** Who sells it (M3b-2). `slug` is the shop page's address, or null when the seller has no shop page. */
   seller?: { name: string; slug: string | null; isFirstParty: boolean };
+  /** Customers whose review counts (DR-204). 0 and null without one, and while reviews are switched off. */
+  ratingCount: number;
+  /** One decimal place. */
+  ratingAverage: number | null;
 };
 
 export type PublicCategory = {
@@ -79,12 +84,13 @@ export type ProductQuery = {
 
 export const DEFAULT_PAGE_SIZE = 24;
 
-type CatalogScope = StockScope & MarketplaceVisibilitySettings;
+type CatalogScope = StockScope & MarketplaceVisibilitySettings & { reviewsEnabled: boolean };
 
 export async function stockScope(client: Db | Tx = db(), at = now()): Promise<CatalogScope> {
   const settings = await currentSettings(client);
   return {
     marketplaceEnabled: settings.marketplaceEnabled,
+    reviewsEnabled: settings.reviewsEnabled,
     locationId: settings.activeLocationId,
     todayKigali: kigaliToday(at),
   };
@@ -263,7 +269,8 @@ export async function listProducts(query: ProductQuery): Promise<{
   };
 }
 
-async function visibleProductId(
+/** The id behind /products/<slug>, or null when shoppers cannot see it. */
+export async function visibleProductId(
   slug: string,
   scope: CatalogScope,
 ): Promise<string | null> {
@@ -420,6 +427,8 @@ async function loadProductRecords(
             : null;
         })(),
         seller: { name: p.seller.name, slug: p.seller.slug, isFirstParty: p.seller.type === "FIRST_PARTY" },
+        ratingCount: scope.reviewsEnabled ? p.productRatingCount : 0,
+        ratingAverage: scope.reviewsEnabled ? ratingAverage(p.productRatingSum, p.productRatingCount) : null,
         variants: p.variants.map((v) => {
           const media = p.media.find((m) => m.variantId === v.id);
           const regular = toRwf(v.priceRwf);

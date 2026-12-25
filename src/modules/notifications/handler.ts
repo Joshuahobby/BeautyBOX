@@ -3,7 +3,7 @@ import type { Notification, Order } from "@/generated/prisma/client";
 import { db, transaction } from "@/server/db";
 import { emailAdapter, smsAdapter } from "@/adapters/registry";
 import { channelOf } from "./intents";
-import { renderEmail } from "./email-templates";
+import { EMAIL_TEMPLATES, renderEmail } from "./email-templates";
 import { formatRwf } from "@/modules/shared/money";
 import { serverEnv } from "@/server/env";
 import { backoffSeconds, type ClaimedJob, type JobOutcome } from "@/modules/jobs/outbox";
@@ -169,7 +169,7 @@ async function sendEmail(job: ClaimedJob, notification: NotificationWithOrder): 
     if (refund) amountRwf = Number(refund.amountRwf);
   }
   const contact = supportContactParts(settings.supportContact);
-  const needsLink = ["ORDER_CONFIRMED", "ORDER_DISPATCHED", "ACCESS_LINK"].includes(notification.event);
+  const needsLink = EMAIL_TEMPLATES[notification.event]?.needsLink === true;
   // The raw link token exists only in this message; only its hash is stored.
   const link = needsLink
     ? privateLinkUrl((await transaction((tx) => issuePrivateLink(tx, notification.orderId, { reason: `Sent with e-mail ${notification.event}` }))).token)

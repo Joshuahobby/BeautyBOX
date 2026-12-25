@@ -77,9 +77,16 @@ export async function transaction<T>(
   }
 }
 
-/** A lock or a statement took longer than the transaction allows (setCommandTimeouts): everything in it is undone. */
-export const isCommandTimeout = (error: unknown): boolean =>
-  error instanceof Error && /55P03|57014|due to (?:lock|statement) timeout/.test(`${error.message} ${JSON.stringify((error as { meta?: unknown }).meta ?? {})}`);
+/**
+ * A lock or a statement took longer than the transaction allows (setCommandTimeouts), or all of them together longer
+ * than a transaction may last (Prisma's P2028): everything in it is undone. P2028 also means that no connection was
+ * free to start with. That is no busy row but a fault of ours, and stays an error that is logged.
+ */
+export const isCommandTimeout = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false;
+  if ((error as { code?: unknown }).code === "P2028") return !error.message.includes("Unable to start a transaction");
+  return /55P03|57014|due to (?:lock|statement) timeout/.test(`${error.message} ${JSON.stringify((error as { meta?: unknown }).meta ?? {})}`);
+};
 
 export function isUniqueViolation(error: unknown, target?: string): boolean {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") return false;

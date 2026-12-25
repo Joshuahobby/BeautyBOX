@@ -180,6 +180,8 @@ test("warm offline launch, cart persistence and exact-once reconnect keep privat
   });
   expect(cached.length).toBeGreaterThan(0);
   expect(cached.every((p) => /^\/(pwa\/|_next\/static\/)/.test(p))).toBe(true);
+  // The offline page sends the basket and then loads the shop again by itself: going elsewhere waits for that.
+  const shopLoaded = page.waitForEvent("load");
   await context.setOffline(false);
   await expect
     .poll(async () => {
@@ -189,6 +191,7 @@ test("warm offline launch, cart persistence and exact-once reconnect keep privat
       );
     })
     .toEqual([1]);
+  await shopLoaded;
   await page.goto("/cart");
   await expect(button(page, "Continue to checkout")).toBeEnabled();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));

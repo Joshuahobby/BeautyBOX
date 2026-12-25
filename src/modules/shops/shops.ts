@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
+import { ratingAverage } from "@/lib/rating";
 import type { WeeklyHours } from "@/lib/weekly-hours";
 import { listProducts, stockScope, type PublicProduct } from "@/modules/catalog/catalog";
 import { isSellerSellable, sellableSellerWhere, visibleProductCondition } from "@/modules/inventory/eligibility";
@@ -29,8 +30,9 @@ export type PublicShop = {
   bio: string | null;
   logoUrl: string | null;
   bannerUrl: string | null;
+  /** Customers whose review counts (DR-204). 0 and null without one, and while reviews are switched off. */
   ratingCount: number;
-  /** One decimal place; null until the shop has a rating. */
+  /** One decimal place. */
   ratingAverage: number | null;
   /** Products a shopper can see now that have at least one active option. */
   productCount: number;
@@ -83,8 +85,8 @@ async function shopViews(rows: readonly ShopRow[], scope: Awaited<ReturnType<typ
       bio: row.bio,
       logoUrl: null,
       bannerUrl: null,
-      ratingCount: row.shopRatingCount,
-      ratingAverage: row.shopRatingCount > 0 ? Math.round((row.shopRatingSum / row.shopRatingCount) * 10) / 10 : null,
+      ratingCount: scope.reviewsEnabled ? row.shopRatingCount : 0,
+      ratingAverage: scope.reviewsEnabled ? ratingAverage(row.shopRatingSum, row.shopRatingCount) : null,
       productCount: productCount.get(row.id) ?? 0,
       openNow: state.openNow,
       nextOpenLabel: state.nextOpenLabel,

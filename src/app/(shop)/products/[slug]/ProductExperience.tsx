@@ -17,6 +17,8 @@ import { Notice } from "@/components/ui/Notice";
 import { ButtonLink } from "@/components/ui/Button";
 import { Money } from "@/components/ui/Money";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
+import { Reviews } from "@/components/market/Reviews";
+import { Rating } from "@/components/market/Stars";
 import { SoldBy } from "@/components/shop/ShopBits";
 import { soldBy } from "@/components/shop/marketplace";
 import {
@@ -30,6 +32,7 @@ import { useDeliveryLocation } from "@/lib/use-delivery-location";
 import { prefersReducedMotion } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
 import type { PublicProduct } from "@/modules/catalog/catalog";
+import type { PublicReviews } from "@/modules/reviews/public";
 import { formatRwf } from "@/modules/shared/money";
 import {
   isShadeProduct,
@@ -43,11 +46,14 @@ import styles from "./product.module.css";
 export function ProductExperience({
   product,
   related = [],
+  reviews = null,
   deliveryPromise = null,
   linkedOptionId = null,
 }: {
   product: PublicProduct;
   related?: PublicProduct[];
+  /** The first reviews; `first` is null when they could not be read. No reviews at all while they are off. */
+  reviews?: { first: PublicReviews | null } | null;
   /** Staff → Settings `deliveryPromise`; no speed promise is shown without it. */
   deliveryPromise?: string | null;
   /** `?option=` from a recommendation link: preselected only while it can be bought. */
@@ -207,6 +213,11 @@ export function ProductExperience({
             <p className={styles.subtitle}>{product.packSize}</p>
           ) : null}
           {seller ? <SoldBy seller={seller} /> : null}
+          {reviews && product.ratingCount > 0 ? (
+            <a href="#reviews" className={styles.ratingLink}>
+              <Rating ratingCount={product.ratingCount} ratingAverage={product.ratingAverage} />
+            </a>
+          ) : null}
           <ProductPrice product={product} variantId={variantId} />
         </div>
 
@@ -393,6 +404,17 @@ export function ProductExperience({
           ) : null}
         </div>
       </div>
+
+      {reviews ? (
+        <section id="reviews" aria-labelledby={`${accBaseId}-reviews`} className={styles.relatedSection}>
+          <div className={styles.relatedHead}>
+            <h2 id={`${accBaseId}-reviews`} className={styles.relatedTitle}>
+              Reviews
+            </h2>
+          </div>
+          <Reviews of="product" slug={product.slug} first={reviews.first} rating={product} />
+        </section>
+      ) : null}
 
       {related.length > 0 ? (
         <section

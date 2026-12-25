@@ -59,6 +59,12 @@ export type RecordReturnDialogProps = {
   defaultCollectionFeeRwf: number;
   /** False after the 7-day window: only an ADMIN gets this far, and must say why. */
   withinWindow: boolean;
+  /**
+   * The shopper's open request this return answers (M4b, DR-203). `lines` are then the units still to be recorded for
+   * it; the dialog starts from what the shopper said, and staff may change it after the check. The window plays no part:
+   * the shopper asked in time.
+   */
+  request?: { id: string; reason: Reason; sealed: boolean; maxCollectionFeeRwf: number; triggerLabel: string };
 };
 
 type ReturnResult = {
@@ -79,6 +85,7 @@ type Body = {
   collectionFeeRwf: number;
   note: string;
   outsideWindowReason?: string;
+  returnRequestId?: string;
 };
 
 type Step = "details" | "review" | "done";
@@ -118,13 +125,24 @@ function RefundSummary({ result }: { result: ReturnResult }) {
 export function RecordReturnDialog(props: RecordReturnDialogProps) {
   const router = useRouter();
   const returnable = props.lines.filter((l) => l.returnableQuantity > 0);
+  const { request } = props;
+  const withinWindow = props.withinWindow || request !== undefined;
+  const name = request ? "Record this return" : "Record a return";
+  // For a change of mind the shopper pays one collection for the whole request: the second return has what is left of it.
+  const feeLimit = (forReason: Reason) => (request && forReason === "CHANGE_OF_MIND" ? request.maxCollectionFeeRwf : props.deliveryRwf);
+  const start = {
+    units: request ? Object.fromEntries(returnable.map((l) => [l.orderLineId, l.returnableQuantity])) : {},
+    reason: request?.reason ?? ("FAULTY" as Reason),
+    sealed: request?.sealed ?? false,
+    fee: String(Math.min(props.defaultCollectionFeeRwf, feeLimit(request?.reason ?? "FAULTY"))),
+  };
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("details");
-  const [units, setUnits] = useState<Record<string, number>>({});
-  const [reason, setReason] = useState<Reason>("FAULTY");
-  const [sealed, setSealed] = useState(false);
+  const [units, setUnits] = useState<Record<string, number>>(start.units);
+  const [reason, setReason] = useState<Reason>(start.reason);
+  const [sealed, setSealed] = useState(start.sealed);
   const [chosenDisposition, setChosenDisposition] = useState<Disposition | null>(null);
-  const [fee, setFee] = useState(String(props.defaultCollectionFeeRwf));
+  const [fee, setFee] = useState(start.fee);
   const [note, setNote] = useState("");
   const [lateReason, setLateReason] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -135,8 +153,12 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
   // True while the outcome of the confirmed request is unknown: its key and body are reused.
   const [uncertain, setUncertain] = useState(false);
   const intent = useRef<{ key: string; body: Body } | null>(null);
+  // Refused: the order is not what this page shows any more, and is read again when the dialog closes.
+  const stale = useRef(false);
 
-  const chosen = props.lines.filter((l) => (units[l.orderLineId] ?? 0) > 0);
+  // The page may have been read again since, with fewer units left.
+  const countOf = (l: (typeof props.lines)[number]) => Math.min(units[l.orderLineId] ?? 0, l.returnableQuantity);
+  const chosen = props.lines.filter((l) => countOf(l) > 0);
   const allFirstParty = chosen.every((l) => l.sellerType === "FIRST_PARTY");
   const allShop = chosen.length > 0 && chosen.every((l) => l.sellerType === "THIRD_PARTY");
   const dispositions: Disposition[] = allShop ? ["RETURN_TO_SELLER", "WRITE_OFF"] : allFirstParty ? ["RESTOCK", "WRITE_OFF"] : ["WRITE_OFF"];
@@ -147,11 +169,11 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
 
   function reset() {
     setStep("details");
-    setUnits({});
-    setReason("FAULTY");
-    setSealed(false);
+    setUnits(start.units);
+    setReason(start.reason);
+    setSealed(start.sealed);
     setChosenDisposition(null);
-    setFee(String(props.defaultCollectionFeeRwf));
+    setFee(start.fee);
     setNote("");
     setLateReason("");
     setErrors({});
@@ -177,9 +199,13 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
     const feeText = fee.trim();
     const feeRwf = Number(feeText);
     if (!/^\d+$/.test(feeText) || !Number.isSafeInteger(feeRwf)) problems.collectionFeeRwf = "Enter a whole amount in RWF, or 0.";
-    else if (feeRwf > props.deliveryRwf) problems.collectionFeeRwf = `At most the delivery fee (${formatRwf(props.deliveryRwf)}).`;
+    else if (feeRwf > feeLimit(reason)) {
+      problems.collectionFeeRwf = feeLimit(reason) < props.deliveryRwf
+        ? `At most ${formatRwf(feeLimit(reason))}: the rest of the fee was taken with an earlier return of this request.`
+        : `At most the delivery fee (${formatRwf(props.deliveryRwf)}).`;
+    }
     if (!note.trim()) problems.note = "Required.";
-    if (!props.withinWindow && !lateReason.trim()) problems.outsideWindowReason = "Required.";
+    if (!withinWindow && !lateReason.trim()) problems.outsideWindowReason = "Required.";
     setErrors(problems);
     const first = Object.keys(problems)[0];
     if (first) {
@@ -189,17 +215,19 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
       return null;
     }
     return {
-      lines: chosen.map((l) => ({ orderLineId: l.orderLineId, quantity: units[l.orderLineId]! })),
+      lines: chosen.map((l) => ({ orderLineId: l.orderLineId, quantity: countOf(l) })),
       reason,
       sealed,
       disposition,
       collectionFeeRwf: feeRwf,
       note: note.trim(),
-      ...(props.withinWindow ? {} : { outsideWindowReason: lateReason.trim() }),
+      ...(withinWindow ? {} : { outsideWindowReason: lateReason.trim() }),
+      ...(request ? { returnRequestId: request.id } : {}),
     };
   }
 
   function showError(e: unknown) {
+    if (isDefiniteRejection(e)) stale.current = true;
     if (e instanceof ApiError) {
       setError(e.message);
       if (e.fieldErrors.length > 0) {
@@ -271,9 +299,11 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
       // The page is refreshed only now, so the result stays on screen until it is closed.
       reset();
       router.refresh();
-    } else if (!next && !uncertain) {
-      setError(null);
+    } else if (!next) {
+      if (!uncertain) setError(null);
+      if (stale.current) router.refresh();
     }
+    if (!next) stale.current = false;
     setOpen(next);
   }
 
@@ -282,16 +312,17 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={changeOpen}>
       <Dialog.Trigger asChild>
-        <Button variant="secondary">Record a return</Button>
+        <Button variant="secondary">{request?.triggerLabel ?? name}</Button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.dialogOverlay} />
         <Dialog.Content className={styles.dialog} aria-describedby={describedBy}>
-          <Dialog.Title className="section-title">Record a return</Dialog.Title>
+          <Dialog.Title className="section-title">{name}</Dialog.Title>
           <div id={describedBy}>
             <p>
               Order {props.orderReference}. Record what the rider collected and Ops inspected. The refund is worked out by the server and shown before anything is saved.
             </p>
+            {request ? <p>It starts with what the shopper asked for. Change it if the check shows something else.</p> : null}
           </div>
 
           {step === "done" && recorded ? (
@@ -326,13 +357,13 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
             </div>
           ) : (
             <form className={styles.formGrid} onSubmit={review} noValidate>
-              {!props.withinWindow ? <Notice tone="warning" title={LATE_MESSAGE} /> : null}
+              {!withinWindow ? <Notice tone="warning" title={LATE_MESSAGE} /> : null}
 
               <fieldset className={local.fieldset} disabled={locked}>
                 <legend>Items returned</legend>
                 <ul className={local.itemList}>
                   {returnable.map((line) => {
-                    const count = units[line.orderLineId] ?? 0;
+                    const count = countOf(line);
                     const attributes = Object.values(line.attributes).join(", ");
                     // Two variants of one product must not share a name: the shade and size are part of it.
                     const itemLabel = attributes ? `${line.title}, ${attributes}` : line.title;
@@ -451,7 +482,7 @@ export function RecordReturnDialog(props: RecordReturnDialogProps) {
                 onChange={(e) => setNote(e.target.value)}
               />
 
-              {!props.withinWindow ? (
+              {!withinWindow ? (
                 <TextAreaField
                   id="return-outsideWindowReason"
                   label="Why this return is accepted late"

@@ -3,6 +3,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { PRIMARY_FULFILLMENT_SEQUENCE } from "@/modules/fulfillment/primary";
 import { sellableLotCondition, staffSellableVariantWhere } from "@/modules/inventory/eligibility";
+import { showsReturns } from "@/modules/returns/requests";
 import { currentSettings, kigaliToday } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { toRwf } from "@/modules/shared/money";
@@ -323,11 +324,13 @@ export async function promotions(at: Date, limit = 5): Promise<PromotionItem[]> 
 
 /** Queues that need a decision, including overdue paid orders. Payment queues are counted only for finance roles. */
 export async function attentionCounts(finance: boolean, at: Date = now()) {
-  const [paidOrders, cancelRequests, onHold, smsProblems, unresolved, flagged, openCases] = await Promise.all([
+  const [paidOrders, cancelRequests, onHold, smsProblems, returnRequests, unresolved, flagged, openCases] = await Promise.all([
     db().order.findMany({ where: { state: "PAID" }, select: { paidAt: true, createdAt: true, dataOrigin: true } }),
     db().operation.count({ where: { type: "CANCELLATION_REQUEST", state: "PENDING" } }),
     db().order.count({ where: { state: "ON_HOLD" } }),
     db().notification.count({ where: { state: { in: ["FAILED", "UNKNOWN"] } } }),
+    // While return requests are off and none is open, the menu has already looked: nothing is counted.
+    showsReturns().then((shown) => (shown ? db().returnRequest.count({ where: { state: "REQUESTED" } }) : 0)),
     finance ? db().paymentAttempt.count({ where: { state: { in: ["CREATED", "PENDING"] } } }) : 0,
     finance ? db().paymentAttempt.count({ where: { verificationFlag: { not: null } } }) : 0,
     finance ? db().refundCase.count({ where: { state: "OPEN" } }) : 0,
@@ -335,5 +338,5 @@ export async function attentionCounts(finance: boolean, at: Date = now()) {
   const overdue = paidOrders.filter((o) => minutesBetween(o.paidAt ?? o.createdAt, at) >= WAITING_FLAG_MINUTES);
   const paidOverdue = overdue.length;
   const paidOverdueDemo = overdue.filter((o) => o.dataOrigin !== "VERIFIED").length;
-  return { paidOverdue, paidOverdueDemo, cancelRequests, onHold, smsProblems, unresolved, flagged, openCases };
+  return { paidOverdue, paidOverdueDemo, cancelRequests, onHold, smsProblems, returnRequests, unresolved, flagged, openCases };
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { Db, Tx } from "@/server/db";
 import { db } from "@/server/db";
 import { serverEnv } from "@/server/env";
@@ -15,9 +16,15 @@ export type OperatingContext = {
   location: DispatchLocation;
 };
 
+/** Read once for a whole page, whose layouts and parts share it. Outside of a page, and in a transaction, read every time. */
 export async function currentSettings(
   client: Db | Tx = db(),
 ): Promise<SettingsVersion> {
+  return client === db() ? settingsOfPage() : latestSettings(client);
+}
+const settingsOfPage = cache(() => latestSettings(db()));
+
+async function latestSettings(client: Db | Tx): Promise<SettingsVersion> {
   const settings = await client.settingsVersion.findFirst({
     orderBy: { version: "desc" },
   });

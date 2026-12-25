@@ -29,8 +29,10 @@ export default async function PolicyPage({ params }: { params: Params }) {
   const topic = (await params).topic;
   if (!policyFor(topic)) notFound();
   const settings = await currentSettings().catch(() => null);
-  // What accounts add to the privacy policy is shown only while they are on (DR-199).
-  const policy = policyFor(topic, { accounts: settings?.shopperAccountsEnabled === true })!;
+  // What accounts, return requests and reviews add to a policy is shown only while they are on (DR-199, DR-203, DR-204).
+  const policy = policyFor(topic, {
+    accounts: settings?.shopperAccountsEnabled === true, returnRequests: settings?.returnRequestsEnabled === true, reviews: settings?.reviewsEnabled === true,
+  })!;
   const approved = settings?.policiesApproved === true;
   const production = serverEnv().APP_ENV === "production";
 

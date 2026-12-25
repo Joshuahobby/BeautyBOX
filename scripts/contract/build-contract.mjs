@@ -3124,7 +3124,7 @@ Object.assign(schemas, {
   OrderReturns: {
     type: "object",
     additionalProperties: false,
-    required: ["orderId", "state", "currency", "deliveredConfirmedAt", "windowHours", "withinWindow", "deliveryRwf", "effectiveDeliveryRwf", "canRecord", "lines", "returns"],
+    required: ["orderId", "state", "currency", "deliveredConfirmedAt", "windowHours", "withinWindow", "deliveryRwf", "effectiveDeliveryRwf", "canRecord", "lines", "returns", "openRequests"],
     properties: {
       orderId: { type: "string", format: "uuid" },
       state: { type: "string" },
@@ -3134,9 +3134,44 @@ Object.assign(schemas, {
       withinWindow: { type: "boolean" },
       deliveryRwf: { ...returnRwf, description: "The order's delivery fee: the most a collection fee can be." },
       effectiveDeliveryRwf: { ...returnRwf, description: "What the shopper paid for delivery after any slice cancellation. Staff screens pre-fill the collection fee with it." },
-      canRecord: { type: "boolean", description: "True when the order is delivered and this staff role may record a return now: fulfillment.write and refunds.request, and after the window an ADMIN." },
+      canRecord: { type: "boolean", description: "True when the order is delivered and this staff role may record a return that answers no return request now: fulfillment.write and refunds.request, and after the window an ADMIN." },
       lines: { type: "array", items: vendorRef("ReturnableLine") },
       returns: { type: "array", items: vendorRef("RecordedReturn"), description: "Oldest first." },
+      openRequests: {
+        type: "array",
+        description: "The shopper's open return requests (DR-203), oldest first, without what the shopper or BeautyBOX wrote. Their units are not in returnableQuantity.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "state", "reason", "sealed", "createdAt", "canRecord", "maxCollectionFeeRwf", "lines"],
+          properties: {
+            id: { type: "string", format: "uuid" },
+            state: { type: "string", enum: ["REQUESTED", "APPROVED"] },
+            reason: returnReasonEnum,
+            sealed: { type: "boolean" },
+            createdAt: { type: "string", format: "date-time" },
+            canRecord: { type: "boolean", description: "True when this staff role may record a return for the request now, whatever the window. False when it waits for nothing any more." },
+            maxCollectionFeeRwf: { ...returnRwf, description: "For a change of mind: what is left of the request's one collection fee." },
+            lines: {
+              type: "array",
+              description: "The units still to be recorded for the request.",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["orderLineId", "title", "sku", "attributes", "quantity", "sellerType"],
+                properties: {
+                  orderLineId: { type: "string", format: "uuid" },
+                  title: { type: "string" },
+                  sku: { type: "string" },
+                  attributes: { type: "object", additionalProperties: { type: "string" } },
+                  quantity: { type: "integer", minimum: 1 },
+                  sellerType: { type: "string", enum: ["FIRST_PARTY", "THIRD_PARTY"] },
+                },
+              },
+            },
+          },
+        },
+      },
     },
   },
 });
@@ -3781,13 +3816,14 @@ Object.assign(schemas, {
     "CC-55: what the cart page needs to explain a bag from several shops. A line the shopper can no longer see is counted for nothing here.",
   ),
   VendorMoney: m3bObject(
-    ["balances", "payoutHoldActive", "fastPayoutEnabled", "holdHours", "negativeBalanceSince", "payoutDestination", "recentEntries", "recentPayouts"],
+    ["balances", "heldForReturnsRwf", "payoutHoldActive", "fastPayoutEnabled", "holdHours", "negativeBalanceSince", "payoutDestination", "recentEntries", "recentPayouts"],
     {
       balances: m3bObject(
         ["maturedRwf", "pendingRwf", "totalRwf"],
         { maturedRwf: m3b2Signed, pendingRwf: m3b2Signed, totalRwf: m3b2Signed },
         "Whole RWF. Matured is what can be paid out now; pending is still inside its hold. A negative amount means the shop owes BeautyBOX.",
       ),
+      heldForReturnsRwf: { ...m3bInt(0), description: "The part of the matured balance that cannot be paid out yet, because a shopper's return request for that order is open. 0 when there is none." },
       payoutHoldActive: { type: "boolean", description: "Finance has paused payouts to this shop." },
       fastPayoutEnabled: { type: "boolean" },
       holdHours: { ...m3bInt(0), description: "How long a new earning is held before it can be paid out." },
@@ -4071,6 +4107,23 @@ schemas.Settings.properties.shopperAccountsEnabled = {
   type: "boolean",
   description:
     "CC-57: optional shopper accounts. Off by default; guest checkout never needs one. On a hosted shop it can be switched on only while customer e-mail is on and the Cloudflare security check is in use. Optional on update; left out, the current value is kept.",
+};
+// Phase 2 M4b, DR-204: the switch for verified reviews, and the rating a product shows.
+schemas.Settings.properties.reviewsEnabled = {
+  type: "boolean",
+  description:
+    "Verified reviews by shoppers with an account. Off by default; writing one also needs shopperAccountsEnabled. Optional on update; left out, the current value is kept.",
+};
+schemas.Product.properties.ratingCount = {
+  type: "integer", minimum: 0, description: "Customers whose review of this product counts. 0 while reviews are switched off.",
+};
+schemas.Product.properties.ratingAverage = {
+  type: ["number", "null"], minimum: 1, maximum: 5, description: "One decimal place; null until the product has a rating, and while reviews are switched off.",
+};
+// The switch for the return requests of Phase 2 M4b (DR-203).
+schemas.Settings.properties.returnRequestsEnabled = {
+  type: "boolean",
+  description: "Let shoppers ask for a return from their order page. Off by default. Optional on update; left out, the current value is kept.",
 };
 const nezaKnowledgeTopics = ["DELIVERY", "PAYMENT", "RETURNS", "MARKETPLACE", "SHOPS", "SELLERS", "POLICY", "FAQ"];
 const nezaKnowledgeStatuses = ["DRAFT", "PUBLISHED", "ARCHIVED"];
@@ -4608,6 +4661,271 @@ schemas.Error.properties.reason.description +=
 contract.info.version = "1.2.21";
 contract.info.description +=
   "\n\nv1.2.21: CC-57 adds optional shopper accounts, off by default (shopperAccountsEnabled): the AccountSession cookie; POST /account/codes; GET, POST and DELETE /account/session; POST /account/google/intent; GET /account/orders; POST /account/claim-codes and its verify; POST /orders/{orderId}/claim and /orders/{orderId}/reorder; GET and PATCH /account/profile; the /account/addresses and /account/favorites routes; and POST /account/deletion-code and /account/deletion. It also adds the shops' monthly statements: GET /vendor/statements, /vendor/statements/{month} and its csv, and GET /staff/vendors/{sellerId}/statements/{month}/csv. Guest checkout is unchanged and never needs an account. Everything is additive.";
+
+// CC-58 (Phase 2 M4b, DR-203 and DR-204): return requests and verified reviews. Two switches of their own, both off
+// by default: returnRequestsEnabled and reviewsEnabled. A request moves no money: the refund comes from the return
+// that staff record (CC-53), which now names the request. Everything is additive.
+const returnRequestStates = ["REQUESTED", "APPROVED", "COMPLETED", "DECLINED", "CANCELLED"];
+const returnedLine = {
+  orderLineId: m3bUuid,
+  title: { type: "string" },
+  attributes: { type: "object", additionalProperties: { type: "string" } },
+  quantity: m3bInt(1),
+};
+const returnRequestProperties = {
+  id: m3bUuid,
+  orderId: m3bUuid,
+  reason: returnReasonEnum,
+  sealed: { type: "boolean", description: "What the shopper said. It matters only for a change of mind." },
+  details: { type: "string", maxLength: 500, description: "The shopper's own words, as plain text; empty when there are none. They may be personal." },
+  state: { type: "string", enum: returnRequestStates, description: "REQUESTED and APPROVED are open. DECLINED also covers an approved request that staff closed." },
+  staffMessage: m3bNullable({ type: "string", maxLength: 300, description: "What staff wrote to the shopper, as plain text." }),
+  version: m3bVersion,
+  createdAt: m3bTime,
+  updatedAt: m3bTime,
+  lines: { type: "array", minItems: 1, items: m3bObject([...Object.keys(returnedLine), "recordedQuantity"], { ...returnedLine, recordedQuantity: { ...m3bInt(0), description: "How many staff have recorded as returned for this request." } }) },
+  estimate: m3bNullable(vendorRef("ReturnEstimate")),
+};
+const reviewKind = { type: "string", enum: ["PRODUCT", "SHOP"] };
+const reviewStars = { type: "integer", minimum: 1, maximum: 5 };
+const reviewRatingState = { type: "string", enum: ["COUNTED", "HELD", "HIDDEN"], description: "COUNTED: it is part of the rating. HELD: staff look at it first. HIDDEN: staff took it away." };
+const reviewTextState = { type: "string", enum: ["NONE", "PENDING", "PUBLISHED", "HIDDEN"], description: "NONE: only stars. PENDING: staff read the words before others do." };
+const reviewText = m3bNullable({ type: "string", maxLength: 1000 });
+const reviewName = m3bNullable({ type: "string", maxLength: 40 });
+const reviewProperties = {
+  reviewId: m3bUuid, kind: reviewKind, stars: reviewStars, body: reviewText, displayName: reviewName,
+  ratingState: reviewRatingState, textState: reviewTextState, version: m3bVersion, createdAt: m3bTime, updatedAt: m3bTime,
+};
+const reviewDecisions = ["PUBLISH_TEXT", "HIDE_TEXT", "HIDE_REVIEW", "RESTORE", "KEEP"];
+const reviewReportReasons = ["NOT_ABOUT_PRODUCT", "OFFENSIVE", "PRIVATE_INFORMATION", "LOOKS_FAKE", "OTHER"];
+const reviewable = {
+  title: { type: "string" },
+  canReview: { type: "boolean" },
+  refusal: m3bNullable({ type: "string", enum: ["NOT_DELIVERED", "TOO_LATE", "RETURNED", "OWN_SHOP", "ALREADY_REVIEWED"], description: "Why it cannot be reviewed now; null when it can. TOO_LATE: more than 90 days after the delivery. RETURNED: sent back after a change of mind." }),
+  review: m3bNullable(vendorRef("Review")),
+  expectedVersion: m3bNullable({ ...m3bVersion, description: "What the next PUT must send. After a removal it is the version of the row that stays." }),
+};
+Object.assign(schemas, {
+  ReturnEstimate: m3bObject(["itemsRwf", "deliveryRefundRwf", "maxCollectionFeeRwf", "minRefundRwf", "maxRefundRwf"], {
+    itemsRwf: { ...m3bRwf, description: "What was paid for the units still to be recorded." },
+    deliveryRefundRwf: { ...m3bRwf, description: "The delivery fee, paid back once per order when the reason is not a change of mind." },
+    maxCollectionFeeRwf: { ...m3bRwf, description: "The most the shopper pays for the collection after a change of mind; otherwise 0." },
+    minRefundRwf: m3bRwf,
+    maxRefundRwf: m3bRwf,
+  }, "CC-58: what an open request would give back, for the reason the shopper gave. Staff confirm the amount after the check. null once the request is closed."),
+  ReturnRequest: m3bObject(Object.keys(returnRequestProperties), returnRequestProperties, "CC-58: one request to send items back."),
+  StaffReturnRequest: m3bObject([...Object.keys(returnRequestProperties), "orderReference", "decidedByStaffId", "recordedRefundRwf"], {
+    ...returnRequestProperties, orderReference: { type: "string" }, decidedByStaffId: m3bNullable(m3bUuid),
+    recordedRefundRwf: { ...m3bRwf, description: "The refunds of the returns recorded for this request so far. For staff only: a shopper is told no amount before Finance has approved it." },
+  }, "CC-58: the same request, for staff."),
+  ReturnOptions: m3bObject(["orderId", "currency", "canAsk", "askBy", "deliveryRefundRwf", "maxCollectionFeeRwf", "lines", "requests"], {
+    orderId: m3bUuid,
+    currency: { type: "string", enum: ["RWF"] },
+    canAsk: { type: "boolean", description: "False while returnRequestsEnabled is off, after the 7 days, after 5 requests, and when nothing is left to return." },
+    askBy: m3bNullable({ ...m3bTime, description: "The last moment to ask; null before the delivery is confirmed." }),
+    deliveryRefundRwf: { ...m3bRwf, description: "Added to the refund when the items are faulty, damaged, wrong or expired and asked for now." },
+    maxCollectionFeeRwf: { ...m3bRwf, description: "The most the collection can cost the shopper after a change of mind." },
+    lines: {
+      type: "array",
+      items: m3bObject([...Object.keys(returnedLine), "requestableQuantity", "valueRwf"], {
+        ...returnedLine,
+        requestableQuantity: { ...m3bInt(0), description: "0 for every line while canAsk is false." },
+        valueRwf: { type: "array", items: m3bRwf, description: "The value of 1, 2, ... units back, up to requestableQuantity." },
+      }),
+    },
+    requests: { type: "array", maxItems: 5, items: vendorRef("ReturnRequest"), description: "The newest first." },
+  }, "CC-58: what can still be sent back, until when, and every request so far."),
+  ReturnRequestInput: m3bObject(["reason", "sealed", "lines", "details"], {
+    reason: returnReasonEnum,
+    sealed: { type: "boolean", description: "A change of mind is accepted only for an unopened, sealed item (409 ACTION_NOT_ALLOWED otherwise)." },
+    lines: { type: "array", minItems: 1, maxItems: 100, items: vendorRef("ReturnLineInput"), description: "Each order line once, at most its requestableQuantity." },
+    details: { type: "string", maxLength: 2000, description: "May be empty. Invisible characters are removed; more than 500 characters after that is 422." },
+  }),
+  ReturnDecisionInput: m3bObject(["decision", "message", "expectedVersion"], {
+    decision: { type: "string", enum: ["APPROVE", "DECLINE", "CLOSE"], description: "APPROVE and DECLINE answer a REQUESTED request. CLOSE ends an APPROVED one whose items were not accepted or never came." },
+    message: { type: "string", maxLength: 1000, description: "Shown to the shopper on the order. Needed for DECLINE and CLOSE, may be empty for APPROVE. More than 300 characters once cleaned is 422." },
+    expectedVersion: m3bVersion,
+  }),
+  StaffReturnRequestPage: m3bObject(["items", "nextCursor"], {
+    items: { type: "array", maxItems: 50, items: vendorRef("StaffReturnRequest"), description: "The oldest first; with a closed state as the filter, the newest first." },
+    nextCursor: m3bNullable(m3bUuid),
+  }),
+  Review: m3bObject(Object.keys(reviewProperties), reviewProperties, "CC-58: the shopper's own review."),
+  ReviewableOrder: m3bObject(["orderId", "products", "shops"], {
+    orderId: m3bUuid,
+    products: { type: "array", items: m3bObject(["orderLineId", "shopName", ...Object.keys(reviewable)], { orderLineId: m3bUuid, shopName: { type: "string" }, ...reviewable }) },
+    shops: { type: "array", items: m3bObject(["vendorOrderId", ...Object.keys(reviewable)], { vendorOrderId: m3bUuid, ...reviewable }) },
+  }, "CC-58: the products and the shops of one order, and what the shopper wrote about each."),
+  ReviewInput: m3bObject(["stars", "expectedVersion"], {
+    stars: reviewStars,
+    body: { type: "string", maxLength: 4000, description: "Invisible characters are removed; more than 1,000 characters after that is 422, and so are phone numbers, e-mail addresses, links and order numbers. Left out or empty: only stars." },
+    displayName: { type: "string", maxLength: 200, description: "The name others see, at most 40 characters once cleaned, with the same checks. Left out or empty: no name." },
+    expectedVersion: m3bNullable({ ...m3bVersion, description: "The expectedVersion of GET; null for a first review." }),
+  }),
+  PublicReviews: m3bObject(["ratingCount", "ratingAverage", "items", "nextCursor"], {
+    ratingCount: { ...m3bInt(0), description: "Customers whose review counts: each customer once." },
+    ratingAverage: m3bNullable({ type: "number", minimum: 1, maximum: 5, description: "One decimal place." }),
+    items: {
+      type: "array", maxItems: 10, description: "The newest first.",
+      items: m3bObject(["reviewId", "stars", "displayName", "body", "month", "label"], {
+        reviewId: { ...m3bUuid, description: "For reporting it." },
+        stars: reviewStars,
+        displayName: reviewName,
+        body: { ...reviewText, description: "null, like the name, until staff have published the words." },
+        month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$", description: "YYYY-MM in Kigali. Never an exact time." },
+        label: { type: "string", enum: ["Verified purchase"] },
+      }),
+    },
+    nextCursor: m3bNullable(m3bUuid),
+  }, "CC-58: what everybody sees. Nothing leads back to the order or the shopper."),
+  ReviewReportInput: m3bObject(["reason"], { reason: { type: "string", enum: reviewReportReasons } }),
+  ReviewReportResult: m3bObject(["reviewId", "kind", "received"], { reviewId: m3bUuid, kind: reviewKind, received: { type: "boolean", const: true } }),
+  StaffReview: m3bObject([...Object.keys(reviewProperties), "flag", "removed", "about", "orderReference", "openReports", "reportReasons", "decisions"], {
+    ...reviewProperties,
+    flag: m3bNullable({ type: "string", enum: ["SELLER"], description: "SELLER: written by somebody who has a shop here." }),
+    removed: { type: "boolean", description: "The shopper removed it; the words and the name are gone." },
+    about: m3bObject(["title", "shopName"], { title: { type: "string" }, shopName: { type: "string" } }),
+    orderReference: { type: "string" },
+    openReports: m3bInt(0),
+    reportReasons: { type: "array", items: { type: "string", enum: reviewReportReasons }, description: "Of the open reports, each reason once." },
+    decisions: { type: "array", items: { type: "string", enum: reviewDecisions }, description: "What staff can decide now. Empty for a removed review." },
+  }),
+  StaffReviewPage: m3bObject(["items", "nextCursor"], {
+    items: { type: "array", maxItems: 50, items: vendorRef("StaffReview") },
+    nextCursor: m3bNullable({ type: "string", description: "Opaque. Send it back as cursor with the same filter." }),
+  }),
+  ReviewDecisionInput: m3bObject(["decision", "reason", "expectedVersion"], {
+    decision: { type: "string", enum: reviewDecisions, description: "PUBLISH_TEXT and HIDE_TEXT are about the words, HIDE_REVIEW and RESTORE about the whole review. KEEP leaves a held review as it is and only closes its reports. Any decision closes the open reports." },
+    reason: { ...m3bReason, description: "Trimmed; recorded in the audit trail. A phone number or a similar identifier is refused." },
+    expectedVersion: m3bVersion,
+  }),
+  DecidedReview: m3bObject(["reviewId", "kind", "ratingState", "textState", "version"], {
+    reviewId: m3bUuid, kind: reviewKind, ratingState: reviewRatingState, textState: reviewTextState, version: m3bVersion,
+  }),
+});
+schemas.RecordReturnInput.properties.returnRequestId = {
+  type: "string", format: "uuid",
+  description: "CC-58: the open return request of this order that the return answers. The 7 days are then counted to the day the shopper asked. Each line must be in the request and at most what is still to be recorded of it. The request is completed when nothing of it is left. A request that is closed or of another order is refused. Reason, sealed and quantities may differ from what the shopper wrote.",
+};
+const orderViewerSecurity = [{ GuestSession: [] }, { OrderSession: [] }, { AccountSession: [] }];
+const keyNotes = " A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403).";
+const returnOffNotes = " While returnRequestsEnabled is off this is 404 NOT_FOUND, before anything else is read, unless a request is open";
+const orderOpenNotes = " An order this browser cannot open is 404, like one that does not exist.";
+const orderActionNotes = " Shares the limit of 20 order actions per network address in 10 minutes (429 RATE_LIMITED).";
+const busyNotes = " 409 CONFLICT when the order is being changed at that moment; nothing has changed, so try again.";
+const reviewBusyNotes = " 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again.";
+const reviewOffNotes = " 404 NOT_FOUND while reviewsEnabled is off, before anything else is read.";
+const ownReviewNotes = " The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise." + reviewOffNotes + " It is 404 while shopperAccountsEnabled is off, too.";
+const publicReviewNotes = " 10 a page. An unknown cursor is 400 VALIDATION_ERROR. May be cached for 30 seconds (public)." + reviewOffNotes;
+const reviewTargetOperations = (subject, name) => ({
+  put: vendorOperation({
+    operationId: `save${name}Review`,
+    summary: `CC-58: write or change the review of ${subject}`,
+    description: "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT." + reviewBusyNotes + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
+    security: accountSecurity, parameters: [vendorId("orderId"), vendorId("targetId"), ...vendorIdempotency], body: vendorRef("ReviewInput"), response: vendorRef("Review"),
+  }),
+  delete: accountNoContent({
+    operationId: `remove${name}Review`,
+    summary: `CC-58: remove the shopper's own review of ${subject}`,
+    description: "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing." + reviewBusyNotes + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
+    security: accountSecurity, parameters: [vendorId("orderId"), vendorId("targetId"), ...vendorIdempotency], responseDescription: "Removed. No body.",
+  }),
+});
+Object.assign(contract.paths, {
+  "/orders/{orderId}/return-requests": {
+    get: vendorOperation({
+      operationId: "getReturnOptions",
+      summary: "CC-58: what of an order can still be returned, and its return requests",
+      description: "For everybody who can open the order." + orderOpenNotes + " 600 requests per network address in 10 minutes (429). Never cached." + returnOffNotes + " on this order.",
+      security: orderViewerSecurity, parameters: [vendorId("orderId")], response: vendorRef("ReturnOptions"),
+    }),
+    post: vendorOperation({
+      operationId: "createReturnRequest",
+      summary: "CC-58: ask to return items of a delivered order",
+      description: "It moves no money: staff answer, and record what comes back. 409 ACTION_NOT_ALLOWED before the delivery is confirmed, after 7 days, for a change of mind about an opened item, and from the sixth request on one order. Too many units, or a line of another order, is 422 with a field error. While the request is open, a marketplace shop's earnings from this order are not paid out." + busyNotes + keyNotes + orderActionNotes + orderOpenNotes + " 404 NOT_FOUND while returnRequestsEnabled is off, before anything else is read.",
+      security: orderViewerSecurity, parameters: [vendorId("orderId"), ...vendorIdempotency], body: vendorRef("ReturnRequestInput"), status: "201", response: vendorRef("ReturnRequest"),
+    }),
+  },
+  "/orders/{orderId}/return-requests/{requestId}/cancel": {
+    post: vendorOperation({
+      operationId: "cancelReturnRequest",
+      summary: "CC-58: cancel an open return request",
+      description: "Needs no body. 409 ACTION_NOT_ALLOWED once it is closed, or once a part of it has been recorded. Cancelling it again changes nothing." + busyNotes + keyNotes + orderActionNotes + orderOpenNotes + returnOffNotes + " on this order.",
+      security: orderViewerSecurity, parameters: [vendorId("orderId"), vendorId("requestId"), ...vendorIdempotency], response: vendorRef("ReturnRequest"),
+    }),
+  },
+  "/staff/return-requests": {
+    get: staffVendorOperation(["ADMIN", "OPERATIONS", "SUPPORT"], {
+      operationId: "listReturnRequests",
+      summary: "CC-58: the shoppers' return requests, the oldest first and closed ones the newest first",
+      description: "Needs orders.readContact, because the shopper's words may be personal (403 for other roles). The oldest first; with state COMPLETED, DECLINED or CANCELLED the newest first. 25 a page unless limit says otherwise. An unknown filter is 422; a cursor that names no request is 404. Never cached." + returnOffNotes + " on any order.",
+      parameters: [{ name: "state", in: "query", required: false, schema: { type: "string", enum: returnRequestStates } }, { name: "orderId", in: "query", required: false, schema: m3bUuid }, m3bCursor, m3bLimit],
+      response: vendorRef("StaffReturnRequestPage"),
+    }),
+  },
+  "/staff/return-requests/{requestId}/decision": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS"], {
+      operationId: "decideReturnRequest",
+      summary: "CC-58: approve, decline or close a return request",
+      description: "It moves no money: recordOrderReturn with returnRequestId does, and completes the request. An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision the state does not allow is 409 ACTION_NOT_ALLOWED. The shopper gets an e-mail when the order has an address." + busyNotes + keyNotes + " 60 decisions per staff member in 10 minutes (429)." + returnOffNotes + " on any order.",
+      parameters: [vendorId("requestId"), ...vendorIdempotency], body: vendorRef("ReturnDecisionInput"), response: vendorRef("ReturnRequest"),
+    }),
+  },
+  "/orders/{orderId}/reviews": {
+    get: vendorOperation({
+      operationId: "getOrderReviews",
+      summary: "CC-58: what of an order the shopper can review, and what they wrote",
+      description: "120 requests per session in 10 minutes (429). Never cached." + ownReviewNotes,
+      security: accountSecurity, parameters: [vendorId("orderId")], response: vendorRef("ReviewableOrder"),
+    }),
+  },
+  "/orders/{orderId}/reviews/products/{targetId}": reviewTargetOperations("one product of an order (targetId is its orderLineId)", "Product"),
+  "/orders/{orderId}/reviews/shops/{targetId}": reviewTargetOperations("one shop of an order (targetId is its vendorOrderId)", "Shop"),
+  "/catalog/products/{slug}/reviews": {
+    get: vendorOperation({
+      operationId: "listProductReviews",
+      summary: "CC-58: the reviews of a product",
+      description: "Only reviews that count. A product shoppers cannot see is 404." + publicReviewNotes,
+      security: [], parameters: [{ name: "slug", in: "path", required: true, schema: { type: "string" } }, { name: "cursor", in: "query", required: false, schema: { type: "string" } }], response: vendorRef("PublicReviews"),
+    }),
+  },
+  "/shops/{slug}/reviews": {
+    get: vendorOperation({
+      operationId: "listShopReviews",
+      summary: "CC-58: the reviews of a shop",
+      description: "Only reviews that count. A shop nobody can buy from now, also a paused one, is 404." + publicReviewNotes,
+      security: [], parameters: [{ name: "slug", in: "path", required: true, schema: m3b2ShopSlug }, { name: "cursor", in: "query", required: false, schema: { type: "string" } }], response: vendorRef("PublicReviews"),
+    }),
+  },
+  "/reviews/{reviewId}/reports": {
+    post: vendorOperation({
+      operationId: "reportReview",
+      summary: "CC-58: report a review to staff",
+      description: "Needs no session. It puts the review in front of staff and changes nothing else. A second report of the same review from the same network address gets the same answer and is not kept. A review that is not public is 404." + keyNotes + " 10 reports per network address in 10 minutes (429)." + reviewOffNotes,
+      security: [], parameters: [vendorId("reviewId"), ...vendorIdempotency], body: vendorRef("ReviewReportInput"), response: vendorRef("ReviewReportResult"),
+    }),
+  },
+  "/staff/reviews": {
+    get: staffVendorOperation(["ADMIN", "OPERATIONS", "SUPPORT"], {
+      operationId: "listStaffReviews",
+      summary: "CC-58: the reviews staff have to look at, or all of them",
+      description: "Needs reviews.moderate (403 for other roles). WAITING (the default): words to read and held reviews, the oldest first. REPORTED: the one reported first comes first. ALL: the newest first, removed ones too. 25 a page unless limit says otherwise. An unknown filter is 422; a malformed cursor is 400. Never cached." + reviewOffNotes,
+      parameters: [{ name: "filter", in: "query", required: false, schema: { type: "string", enum: ["WAITING", "REPORTED", "ALL"] } }, { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 200 } }, m3bLimit],
+      response: vendorRef("StaffReviewPage"),
+    }),
+  },
+  "/staff/reviews/{reviewId}/decision": {
+    post: staffVendorOperation(["ADMIN", "OPERATIONS", "SUPPORT"], {
+      operationId: "decideReview",
+      summary: "CC-58: publish or hide the words of a review, or hide or restore the review",
+      description: "An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision that is not among the review's decisions now is 409 ACTION_NOT_ALLOWED." + reviewBusyNotes + keyNotes + " 120 decisions per staff member in 10 minutes (429)." + reviewOffNotes,
+      parameters: [vendorId("reviewId"), ...vendorIdempotency], body: vendorRef("ReviewDecisionInput"), response: vendorRef("DecidedReview"),
+    }),
+  },
+});
+contract.info.version = "1.2.22";
+contract.info.description +=
+  "\n\nv1.2.22: CC-58 adds return requests and verified reviews, both off by default (returnRequestsEnabled, reviewsEnabled). Returns: GET and POST /orders/{orderId}/return-requests, its cancel, GET /staff/return-requests and its decision; RecordReturnInput gains the optional returnRequestId. Reviews: GET /orders/{orderId}/reviews; PUT and DELETE of a product's or a shop's review; GET /catalog/products/{slug}/reviews and /shops/{slug}/reviews; POST /reviews/{reviewId}/reports; GET /staff/reviews and its decision. A guest can ask for a return; only a signed-in shopper can write a review. Everything is additive.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

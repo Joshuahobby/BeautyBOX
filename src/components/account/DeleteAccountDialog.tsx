@@ -8,7 +8,7 @@ import { TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection } from "@/lib/api-client";
 import { codeProblem, forgetCode, keepCode, savedCode } from "@/lib/shopper-codes";
 import { AccountError, ContactShop } from "./AccountError";
-import { forgetShopper } from "./AccountProvider";
+import { forgetShopper, useAccount } from "./AccountProvider";
 import { CODE_REQUIRED, CodeField, codeSent, focusSoon, ResendButton, useWait, waitOr, type SentCode } from "./CodeField";
 import { Outcome } from "./Outcome";
 import { sessionOver } from "./session-over";
@@ -19,6 +19,7 @@ const CONFIRM_REQUIRED = "Type DELETE in capital letters to confirm.";
 
 /** Deletes the account after a code sent to its own address, and the word typed out (DR-201). */
 export function DeleteAccountDialog({ email }: { email: string }) {
+  const { hideToLeave } = useAccount();
   const [open, setOpen] = useState(false);
   const [codeId, setCodeId] = useState<string | null>(null);
   const [again, setAgain] = useState(false);
@@ -75,6 +76,9 @@ export function DeleteAccountDialog({ email }: { email: string }) {
   }
 
   async function gone() {
+    // An open dialog would keep the focus and the screen reader to itself.
+    setOpen(false);
+    hideToLeave();
     await stopOrderAlerts();
     forgetShopper("deleted");
     window.location.replace("/");

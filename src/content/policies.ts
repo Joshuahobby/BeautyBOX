@@ -16,11 +16,17 @@ type Policy = {
 
 /**
  * The policy for a /help/<topic> segment; inherited names such as "constructor" are not topics. Pass
- * `accounts: true` only while shopper accounts are on: the privacy policy then also explains them.
+ * `accounts`, `returnRequests` or `reviews` as true only while that switch is on: the policies then also
+ * explain it. With all of them off this is the approved policy itself.
  */
-export function policyFor(topic: string, { accounts = false }: { accounts?: boolean } = {}): Policy | null {
+export function policyFor(
+  topic: string, { accounts = false, returnRequests = false, reviews = false }: { accounts?: boolean; returnRequests?: boolean; reviews?: boolean } = {},
+): Policy | null {
   if (!Object.hasOwn(POLICIES, topic)) return null;
-  return accounts && topic === "privacy" ? PRIVACY_WITH_ACCOUNTS : POLICIES[topic as PolicyTopic];
+  if (topic === "delivery-returns" && returnRequests) return RETURNS_WITH_REQUESTS;
+  if (topic !== "privacy") return POLICIES[topic as PolicyTopic];
+  const approved = accounts ? PRIVACY_WITH_ACCOUNTS : POLICIES.privacy;
+  return returnRequests || reviews ? privacyWith(approved, { returnRequests, reviews }) : approved;
 }
 
 export const POLICIES: Record<PolicyTopic, Policy> = {
@@ -252,3 +258,66 @@ const PRIVACY_WITH_ACCOUNTS: Policy = {
     return index === 0 ? [changed, ACCOUNT_SECTION] : [changed];
   }),
 };
+
+// DRAFT for the founder (Phase 2 M4b, DR-203 and DR-204): review before return requests or reviews are switched on.
+// Each text is shown only while its switch is on. The rules of a return do not change; only where to ask does.
+const RETURNS_WITH_REQUESTS: Policy = {
+  ...POLICIES["delivery-returns"],
+  sections: POLICIES["delivery-returns"].sections.flatMap((section) => {
+    if (section.heading !== "Change-of-mind returns") return [section];
+    return [
+      {
+        heading: "Asking for a return on your order page",
+        paragraphs: [
+          "Once your order is delivered, you can ask for a return on your private order page, within seven days of delivery. The page shows the last day and time. Choose Ask for a return, the items and the reason. You do not need an account. A request does not start a refund by itself: we review it, and our answer is on the same page.",
+          "If you changed your mind, the item must be unopened and sealed, and you pay for the collection. The page shows the most it can cost before you send the request; it is never more than the delivery fee of your order. If an item is damaged, incorrect, defective or expired, you do not pay for the collection, and we also pay back the delivery fee of the order, once.",
+          "We contact you to arrange the collection. Keep the item and its packaging until then. The refund on the page is an estimate: we confirm the amount after we check the items. You can cancel a request until we have received a part of it, and you can ask up to five times for one order.",
+          "You can always contact support instead. If something is wrong with an item and the seven days have passed, contact support too.",
+        ],
+      },
+      {
+        ...section,
+        paragraphs: section.paragraphs.map((text) => text.replace("contact us within seven calendar days of delivery.", "ask on your order page or contact us within seven calendar days of delivery.")),
+      },
+    ];
+  }),
+};
+
+const RETURN_REQUEST_SECTION: Policy["sections"][number] = {
+  heading: "If you ask for a return",
+  paragraphs: [
+    "When you ask for a return on your order page, we keep these details with the order: the items and how many, the reason, whether an item you no longer want is still sealed, what you write, our answer and the dates. Please write only what we need to know about the items.",
+    "We use them to answer you, collect the items and work out your refund. BeautyBOX staff who handle orders and support can read your request. While it is open, the shop that sold the item sees only an amount that waits for a return request. It does not see who asked, the reason or what you wrote. E-mails about the return do not repeat your words or our answer. When we answer, the e-mail has a link to your order page. Whoever can open that page can read the request, so keep its link private.",
+    "Your request stays with the record of your order. We have not set a date for deleting it.",
+  ],
+};
+
+const REVIEW_SECTION: Policy["sections"][number] = {
+  heading: "If you write or report a review",
+  paragraphs: [
+    "With an account, you can review a product or a shop after it is delivered. We publish a review only because you ask us to. Everybody can see its stars, the month you wrote it and the words Verified purchase. Your words, and a name if you choose one, show after our staff have read them. We never show your e-mail address, the name on your account or your order.",
+    "Our staff can see which order a review belongs to. We check the words for phone numbers, e-mail addresses, links and order numbers, because they do not belong in a review. To keep reviews honest, we compare the e-mail address and any Google connection of your account, and the e-mail address and phone numbers of the order, with those of the shops on BeautyBOX.",
+    "You can change a review for 90 days after delivery, and remove it on your order page also after that. When you remove it, we erase your words and the name, and the stars no longer count. We keep an empty record of it, so that a review our staff took away cannot come back.",
+    "If you delete your account, we erase the words and the name of your reviews. The stars stay and still count in the rating of the product or the shop, without your name or your e-mail address.",
+    "Anybody can report a review. We keep the reason, the date and a code worked out from your network address, so that one person's reports of a review count once. The code does not show the address. Only our staff see reports. We have not set a date for deleting them.",
+  ],
+};
+
+/** The privacy policy, with or without accounts, and what return requests and reviews add to it. */
+function privacyWith(policy: Policy, { returnRequests, reviews }: { returnRequests: boolean; reviews: boolean }): Policy {
+  const change = (text: string) => {
+    const dated = text.replace(/Last updated: \d+ December 2026\./, "Last updated: 25 December 2026.");
+    if (!returnRequests) return dated;
+    return dated
+      .replace("delivery and refund updates and private order links", "delivery, return and refund updates and private order links")
+      // Nothing deletes a return request, so the notice does not promise it.
+      .replace("Delivery details, support messages and return information are kept", "Delivery details and support messages are kept")
+      .replace("then deleted or anonymised.", "then deleted or anonymised. A return request stays with the record of your order.")
+      .replace("when your saved orders and any refunds are finished.", "when your saved orders, returns and any refunds are finished.");
+  };
+  const added = [...(returnRequests ? [RETURN_REQUEST_SECTION] : []), ...(reviews ? [REVIEW_SECTION] : [])];
+  // Before what the app keeps on a device, so after the order and, while accounts are on, the account.
+  const at = policy.sections.findIndex((section) => section.heading === "Shopping on this device");
+  const sections = policy.sections.map((section) => (section.language === "fr" ? section : { ...section, paragraphs: section.paragraphs.map(change) }));
+  return { ...policy, sections: [...sections.slice(0, at), ...added, ...sections.slice(at)] };
+}

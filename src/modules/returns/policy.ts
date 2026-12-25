@@ -13,6 +13,16 @@ export const RETURN_WINDOW_HOURS = 168;
 
 const HOUR_MS = 3_600_000;
 
+/** The last moment to ask for a return. */
+export const returnDeadline = (windowStart: Date): Date => new Date(windowStart.getTime() + RETURN_WINDOW_HOURS * HOUR_MS);
+
+/** The states of a shopper's return request (DR-203). The last three are final. */
+export const RETURN_REQUEST_STATES = ["REQUESTED", "APPROVED", "COMPLETED", "DECLINED", "CANCELLED"] as const;
+export type ReturnRequestState = (typeof RETURN_REQUEST_STATES)[number];
+/** An open request reserves its units, holds back the shop's earnings and keeps the 7 days. */
+export const OPEN_RETURN_REQUEST_STATES: ReturnRequestState[] = ["REQUESTED", "APPROVED"];
+export const isOpenReturnRequest = (state: string): boolean => (OPEN_RETURN_REQUEST_STATES as string[]).includes(state);
+
 /**
  * When the return window starts (ruling R19): the server-confirmed delivery time, or, for an
  * order delivered before the M0 build of 15 December 2026 (no confirmed time), the recorded

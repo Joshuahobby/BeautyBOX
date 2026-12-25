@@ -45,11 +45,7 @@ function validated(input: AddressInput) {
       fieldErrors: [{ field: "label", message: "Name this address in 40 characters or fewer." }],
     });
   }
-  const { recipient } = input;
-  const to = validateRecipient({
-    name: cleanText(recipient.name), phone: recipient.phone,
-    landmark: cleanText(recipient.landmark ?? ""), instructions: cleanText(recipient.instructions ?? "", { lines: true }),
-  });
+  const to = validateRecipient(input.recipient);
   const { lat, lng } = validateDestination(input.destination);
   return { label, recipientName: to.name, recipientPhone: to.phone, landmark: to.landmark, instructions: to.instructions, lat, lng };
 }

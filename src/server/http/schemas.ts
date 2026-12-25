@@ -74,6 +74,17 @@ export const customerAddressInput = z.strictObject({
   isDefault: z.boolean().optional(),
 });
 
+/** A review of a delivered product or shop (Phase 2 M4b, DR-204). The words are measured once cleaned (reviews/text.ts). */
+export const reviewInput = z.strictObject({
+  stars: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
+  body: z.string().max(4000).optional(),
+  displayName: z.string().max(200).optional(),
+  expectedVersion: safeInt(1).nullable(),
+});
+export const reviewReportInput = z.strictObject({
+  reason: z.enum(["NOT_ABOUT_PRODUCT", "OFFENSIVE", "PRIVATE_INFORMATION", "LOOKS_FAKE", "OTHER"]),
+});
+
 export const checkoutPatchInput = z.strictObject({
   expectedRevision: safeInt(1),
   recipient: recipientSchema,
@@ -103,6 +114,14 @@ export const orderAccessLookupInput = z.strictObject({
 export const cancellationRequestInput = z.strictObject({
   expectedVersion: safeInt(1),
   reason: z.string().min(1).max(500),
+});
+
+/** POST /orders/{orderId}/return-requests (M4b). The module cleans the details, then limits them to 500 characters. */
+export const returnRequestInput = z.strictObject({
+  reason: z.enum(["CHANGE_OF_MIND", "FAULTY", "DAMAGED", "WRONG_ITEM", "EXPIRED"]),
+  sealed: z.boolean(),
+  lines: z.array(z.strictObject({ orderLineId: z.uuid(), quantity: safeInt(1) })).min(1).max(100),
+  details: z.string().max(2000),
 });
 
 export const runJobsInput = z.strictObject({
