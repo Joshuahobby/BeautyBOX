@@ -140,6 +140,7 @@ import * as vendorOrderCancel from "@/app/api/v1/vendor/orders/[vendorOrderId]/c
 import * as shopperChoice from "@/app/api/v1/orders/[orderId]/choice/route";
 import * as staffPayouts from "@/app/api/v1/staff/payouts/route";
 import * as staffPayoutApprove from "@/app/api/v1/staff/payouts/[payoutId]/approve/route";
+import * as directRefundPayment from "@/app/api/v1/staff/refund-obligations/[obligationId]/payment/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -2223,6 +2224,19 @@ describe("API contract conformance (v1.1)", () => {
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 404, body: mismatchBody });
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: ops, params: { refundId }, status: 403, body: mismatchBody });
     await call(refundMismatch.POST, "POST", `/staff/refunds/${refundId}/mismatch`, { staff: finance, params: { refundId }, status: 422, body: { ...mismatchBody, amountRwf: 1 } });
+
+    // CC-59: what BeautyBOX paid a shopper itself. Who owes what is in phase2-m4b-direct-refunds.test.ts.
+    const receipt = await db().paymentReceipt.findFirstOrThrow({ where: { orderId: delivered.orderId } });
+    const refundCase = await db().refundCase.create({ data: { orderId: delivered.orderId, receiptId: receipt.id, source: "STAFF_REQUEST", reason: "Faulty" } });
+    const { id: obligationId } = await db().refundObligation.create({
+      data: { caseId: refundCase.id, orderId: delivered.orderId, receiptId: receipt.id, source: "SHORTFALL_PLATFORM", amountRwf: 1_000n, platformFundedRwf: 1_000n, dedupeKey: "contract:shortfall" },
+    });
+    const direct = `/staff/refund-obligations/${obligationId}/payment`;
+    const payment = { reference: "MOMO-112233", note: "Sent by MoMo" };
+    await call(directRefundPayment.POST, "POST", direct, { staff: ops, params: { obligationId }, status: 403, body: payment });
+    await call(directRefundPayment.POST, "POST", direct, { staff: finance, params: { obligationId }, status: 422, body: { ...payment, amountRwf: 1 } });
+    await call(directRefundPayment.POST, "POST", direct, { staff: finance, params: { obligationId }, body: payment });
+    await call(directRefundPayment.POST, "POST", direct, { staff: finance, params: { obligationId }, status: 409, body: payment });
     expectConformance();
   });
 

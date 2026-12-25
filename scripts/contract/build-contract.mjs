@@ -4809,7 +4809,7 @@ schemas.RecordReturnInput.properties.returnRequestId = {
 };
 const orderViewerSecurity = [{ GuestSession: [] }, { OrderSession: [] }, { AccountSession: [] }];
 const keyNotes = " A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403).";
-const returnOffNotes = " While returnRequestsEnabled is off this is 404 NOT_FOUND, before anything else is read, unless a request is open";
+const returnOffNotes = " While returnRequestsEnabled is off this is 404 NOT_FOUND, before anything else is read, unless somebody has already asked for a return";
 const orderOpenNotes = " An order this browser cannot open is 404, like one that does not exist.";
 const orderActionNotes = " Shares the limit of 20 order actions per network address in 10 minutes (429 RATE_LIMITED).";
 const busyNotes = " 409 CONFLICT when the order is being changed at that moment; nothing has changed, so try again.";
@@ -4926,6 +4926,34 @@ Object.assign(contract.paths, {
 contract.info.version = "1.2.22";
 contract.info.description +=
   "\n\nv1.2.22: CC-58 adds return requests and verified reviews, both off by default (returnRequestsEnabled, reviewsEnabled). Returns: GET and POST /orders/{orderId}/return-requests, its cancel, GET /staff/return-requests and its decision; RecordReturnInput gains the optional returnRequestId. Reviews: GET /orders/{orderId}/reviews; PUT and DELETE of a product's or a shop's review; GET /catalog/products/{slug}/reviews and /shops/{slug}/reviews; POST /reviews/{reviewId}/reports; GET /staff/reviews and its decision. A guest can ask for a return; only a signed-in shopper can write a review. Everything is additive.";
+
+// CC-59 (Phase 2 M4, DR-208): Finance records what BeautyBOX has paid a shopper directly, and staff see who gets no e-mail.
+schemas.StaffReturnRequest.required.push("hasEmail");
+schemas.StaffReturnRequest.properties.hasEmail = { type: "boolean", description: "CC-59: false when the order has no e-mail address: the shopper then sees our answer only on the order page." };
+Object.assign(schemas, {
+  DirectRefundInput: m3bObject(["reference", "note"], {
+    reference: { type: "string", minLength: 1, maxLength: 120, description: "The transfer reference from the bank or mobile money statement; never a phone number." },
+    note: { type: "string", minLength: 1, maxLength: 500 },
+  }, "CC-59: the money BeautyBOX sent. The amount is always the whole of what is owed."),
+  DirectRefund: m3bObject(["id", "orderId", "orderReference", "currency", "amountRwf", "reason", "createdAt", "payment"], {
+    id: { ...m3bUuid, description: "The refund obligation." }, orderId: m3bUuid, orderReference: { type: "string" }, currency: { type: "string", const: "RWF" }, amountRwf: m3bRwf,
+    reason: { type: "string", description: "Why the refund case was opened." }, createdAt: { type: "string", format: "date-time" },
+    payment: m3bNullable(m3bObject(["reference", "note", "recordedAt"], { reference: { type: "string" }, note: { type: "string" }, recordedAt: { type: "string", format: "date-time" } }, "null until the payment is recorded.")),
+  }, "CC-59: what BeautyBOX pays a shopper itself, outside pawaPay, because the payment can no longer refund it."),
+});
+Object.assign(contract.paths, {
+  "/staff/refund-obligations/{obligationId}/payment": {
+    post: staffVendorOperation(["ADMIN", "FINANCE"], {
+      operationId: "recordDirectRefund",
+      summary: "CC-59: record that BeautyBOX has paid a shopper directly",
+      description: "Needs refunds.approve (ADMIN and FINANCE; 403 for other roles). Only for what BeautyBOX pays itself; any other id is 404. Recorded once, for the whole amount: a second time is 409 ACTION_NOT_ALLOWED. Audited; it never moves money." + keyNotes,
+      parameters: [vendorId("obligationId"), ...vendorIdempotency], body: vendorRef("DirectRefundInput"), response: vendorRef("DirectRefund"),
+    }),
+  },
+});
+contract.info.version = "1.2.23";
+contract.info.description +=
+  "\n\nv1.2.23: CC-59 adds POST /staff/refund-obligations/{obligationId}/payment, with which Finance records that BeautyBOX has paid a shopper directly what the payment could no longer refund, and hasEmail on StaffReturnRequest. While returnRequestsEnabled is off, the return routes now go on once somebody has asked for a return, also after the last request is closed. Everything is additive.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

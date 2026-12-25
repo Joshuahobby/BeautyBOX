@@ -214,6 +214,7 @@ export default async function StaffOverviewPage({ searchParams }: { searchParams
           { label: "Payments still being checked", count: attention.unresolved, href: "/staff/finance", note: null },
           { label: "Payment exceptions", count: attention.flagged, href: "/staff/finance", note: null },
           { label: "Open refund cases", count: attention.openCases, href: "/staff/finance", note: null },
+          ...(attention.directRefunds > 0 ? [{ label: "Refunds BeautyBOX pays directly", count: attention.directRefunds, href: "/staff/finance", note: null }] : []),
         ]
       : []),
     { label: "Customer messages not confirmed sent", count: attention.smsProblems, href: "/staff/orders", note: "Review order notifications" },

@@ -53,7 +53,7 @@ describe("whether a shopper can ask", () => {
 });
 
 describe("a request in plain words", () => {
-  const NO_REFUND = { checking: false, approved: false, direct: false };
+  const NO_REFUND = { checking: false, approved: false, direct: false, directPaid: false };
   const said = (state: Parameters<typeof requestText>[0], news: Partial<typeof NO_REFUND> = {}) => requestText(state, { ...NO_REFUND, ...news });
 
   /** How many of each line came back. */
@@ -108,10 +108,16 @@ describe("a request in plain words", () => {
       "We have received your return. We are now checking your refund. It shows under Refunds once it is approved. We pay a part of it to you directly, and will contact you about that part.",
     );
   });
+  it("says that it is paid once Finance has recorded it", () => {
+    const paid = { direct: true, directPaid: true };
+    expect(said("COMPLETED", paid)).toBe("We have received your return. We have paid your refund to you directly, so it does not show under Refunds.");
+    expect(said("DECLINED", paid)).toBe("We have closed this return. We have paid the refund for the part we received to you directly, so it does not show under Refunds.");
+    expect(said("COMPLETED", { ...paid, approved: true })).toBe("We have received your return. See your refund under Refunds. We have paid a part of it to you directly.");
+  });
   it("never names an amount", () => {
     for (const state of ["REQUESTED", "APPROVED", "COMPLETED", "DECLINED", "CANCELLED"] as const) {
-      for (const checking of [false, true]) for (const approved of [false, true]) for (const direct of [false, true]) {
-        expect(requestText(state, { checking, approved, direct }) ?? "").not.toMatch(/RWF|\d/);
+      for (const checking of [false, true]) for (const approved of [false, true]) for (const [direct, directPaid] of [[false, false], [true, false], [true, true]] as const) {
+        expect(requestText(state, { checking, approved, direct, directPaid }) ?? "").not.toMatch(/RWF|\d/);
       }
     }
   });

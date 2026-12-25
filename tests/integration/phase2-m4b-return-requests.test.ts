@@ -698,7 +698,7 @@ describe("the pages while return requests are off", () => {
 });
 
 describe("what the shopper is told about a refund", () => {
-  const NONE = { checking: false, approved: false, direct: false };
+  const NONE = { checking: false, approved: false, direct: false, directPaid: false };
   const newsOf = async (id: string) => (await refundNews([id])).get(id) ?? NONE;
   const decideOn = async (orderId: string, decision: "APPROVE" | "REJECT") => {
     const refund = await db().refund.findFirstOrThrow({ where: { state: "REQUESTED", refundCase: { orderId } } });
@@ -754,7 +754,7 @@ describe("what the shopper is told about a refund", () => {
     await record(order.orderId, [{ id: order.lines[0]!.id }], { returnRequestId: request.id });
     await decideOn(order.orderId, "APPROVE");
     await record(order.orderId, [{ id: order.lines[1]!.id }], { returnRequestId: request.id });
-    expect(await newsOf(request.id)).toEqual({ checking: true, approved: true, direct: false });
+    expect(await newsOf(request.id)).toEqual({ ...NONE, checking: true, approved: true });
   });
 
   it("is that BeautyBOX pays what the payment no longer can, which has no refund to wait for", async () => {
@@ -769,7 +769,7 @@ describe("what the shopper is told about a refund", () => {
     const part = await ask(some);
     await goodwill(some, 4_000);
     await record(some.orderId, [{ id: some.line.id }], { returnRequestId: part.id });
-    expect(await newsOf(part.id)).toEqual({ checking: true, approved: false, direct: true });
+    expect(await newsOf(part.id)).toEqual({ ...NONE, checking: true, direct: true });
   });
 
   it("is nothing when the collection cost as much as the item", async () => {

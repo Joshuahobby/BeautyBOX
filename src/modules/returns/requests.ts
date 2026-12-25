@@ -108,6 +108,8 @@ export type RefundNews = {
   approved: boolean;
   /** BeautyBOX pays the shopper itself what the payment can no longer pay: no refund will ever show for it. */
   direct: boolean;
+  /** Finance has recorded that all of it is paid (DR-208). */
+  directPaid: boolean;
 };
 export type ReturnOptions = {
   orderId: string;
@@ -248,7 +250,7 @@ export async function refundNews(requestIds: string[]): Promise<Map<string, Refu
   });
   const [shortfalls, refunds] = await Promise.all([
     db().refundObligation.findMany({
-      where: { dedupeKey: { in: records.map((record) => `return:${record.id}:shortfall`) } }, select: { dedupeKey: true, amountRwf: true },
+      where: { dedupeKey: { in: records.map((record) => `return:${record.id}:shortfall`) } }, select: { dedupeKey: true, amountRwf: true, directPayment: { select: { id: true } } },
     }),
     // Every refund of the order: a later one can take the place of a failed one on the page.
     db().refund.findMany({
@@ -259,13 +261,15 @@ export async function refundNews(requestIds: string[]): Promise<Map<string, Refu
   const shown = new Set(shownRefunds(refunds).map((refund) => refund.id));
   const news = new Map<string, RefundNews>();
   for (const record of records) {
-    const direct = shortfalls.find((o) => o.dedupeKey === `return:${record.id}:shortfall`)?.amountRwf ?? 0n;
+    const shortfall = shortfalls.find((o) => o.dedupeKey === `return:${record.id}:shortfall`);
+    const direct = shortfall?.amountRwf ?? 0n;
     const approved = record.refundObligations.some((o) => o.allocations.some(({ refundId }) => shown.has(refundId)));
     const so = news.get(record.returnRequestId!);
     news.set(record.returnRequestId!, {
       checking: so?.checking || (!approved && record.refundRwf > direct),
       approved: so?.approved || approved,
       direct: so?.direct || direct > 0n,
+      directPaid: shortfall ? Boolean(shortfall.directPayment) && (!so?.direct || so.directPaid) : so?.directPaid ?? false,
     });
   }
   return news;

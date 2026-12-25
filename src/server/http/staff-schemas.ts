@@ -528,6 +528,9 @@ export const payoutResolveInput = z.strictObject({
   note: staffReason,
 });
 
+/** POST /staff/refund-obligations/{obligationId}/payment. */
+export const directRefundInput = z.strictObject({ reference: z.string().trim().min(1).max(120), note: staffReason });
+
 /** POST /staff/refunds/{refundId}/mismatch. */
 export const refundMismatchInput = z.strictObject({
   expectedVersion: version,

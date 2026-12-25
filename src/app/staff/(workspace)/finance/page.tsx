@@ -8,6 +8,7 @@ import { isPayoutFilterState, PAYOUT_FILTER_STATES, type PayoutFilterState } fro
 import { formatKigaliDateTime } from "@/messages";
 import { countPaymentExceptions, listPaymentExceptions } from "@/modules/payments/reconcile";
 import { listPayoutEligibleSellers, listStaffPayouts } from "@/modules/payouts/read";
+import { countUnpaidDirectRefunds, listUnpaidDirectRefunds } from "@/modules/refunds/direct";
 import { DomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
 import { can } from "@/modules/staff/capabilities";
@@ -107,6 +108,8 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
     }),
   );
   const caseTotal = await db().refundCase.count({ where: casesWhere });
+  const directRefunds = await listUnpaidDirectRefunds(access.staff, PAGE);
+  const directTotal = await countUnpaidDirectRefunds();
 
   const role = access.staff.role;
   const showPayouts = can(role, "payouts.read") || can(role, "payouts.execute");
@@ -261,6 +264,28 @@ export default async function FinancePage({ searchParams }: { searchParams: Sear
             ))}
           </ul>
           {reviews.more ? <Link href={nextHref(sp, "rv", reviews.items[reviews.items.length - 1]!.id)}>More refunds to review</Link> : null}
+        </section>
+      ) : null}
+
+      {directTotal > 0 ? (
+        <section className={styles.stack} aria-labelledby="direct-title">
+          <h2 id="direct-title" className="section-title">
+            Refunds BeautyBOX pays directly ({directTotal})
+          </h2>
+          <p className="muted">
+            The payment could no longer refund these amounts through pawaPay. Contact the shopper and send the money, then open the order and choose Record payment.
+            {directTotal > directRefunds.length ? ` The oldest ${directRefunds.length} are shown.` : ""}
+          </p>
+          <ul className="u-m-0 u-indent">
+            {directRefunds.map((r) => (
+              <li key={r.id}>
+                <Link href={`/staff/orders/${r.orderId}#payments-title`}>
+                  <code>{r.orderReference}</code>
+                </Link>{" "}
+                · {formatRwf(r.amountRwf)} · {r.reason} · since {formatKigaliDateTime(r.createdAt)}
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
 

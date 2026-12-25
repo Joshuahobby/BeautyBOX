@@ -29,7 +29,7 @@ import { lockActiveCustomer, type CustomerContext } from "./identity";
 
 /**
  * A case in which something is still to be paid back or decided. On a delivered order, the case of a stock
- * hold stays open for ever once the stock was found, and so does a staff request that finance refused, so
+ * hold stays open for ever once the stock was found, and so does a staff request that finance refused before DR-208, so
  * these count only with an amount owed or a live refund in them. The source alone does not settle it: a
  * later return is refunded through the same open case.
  */

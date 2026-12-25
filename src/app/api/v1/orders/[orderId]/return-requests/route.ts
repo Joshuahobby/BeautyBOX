@@ -11,7 +11,7 @@ import { notFound } from "@/modules/shared/errors";
 export const dynamic = "force-dynamic";
 
 // What can still be sent back, until when, and the requests so far (Phase 2 M4b, DR-203).
-// Goes on while the switch is off if a request is open on this order.
+// Goes on while the switch is off if somebody has asked on this order.
 export const GET = withApi<{ orderId: string }>(async (request: NextRequest, { orderId }, ctx) => {
   if (!z.uuid().safeParse(orderId).success) throw notFound();
   await assertReturnRequestsOn({ orderId, viewer: () => viewerFrom(request) });

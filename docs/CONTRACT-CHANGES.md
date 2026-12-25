@@ -528,7 +528,7 @@ Rules for the account routes:
 
 Contract version 1.2.22, 25 December 2026 (DR-203, DR-204). Strictly additive: 12 new paths with 15 operations, 17 new schemas and 5 extended schemas. The contract goes from 156 paths, 184 operations and 203 schemas to 168, 199 and 220. No existing path, parameter, field or status code is removed, changed or narrowed. Paths are relative to `/api/v1`. The migration behind it is `20261228000000_phase2_m4b_returns_reviews`.
 
-**The switches.** `returnRequestsEnabled` and `reviewsEnabled` are off by default. While `reviewsEnabled` is off, every review route answers 404 and every rating is 0 or null. While `returnRequestsEnabled` is off, asking answers 404. The other return routes answer 404 as well, except while a request is still open: the order's own viewer can then read and cancel it, and staff can finish it.
+**The switches.** `returnRequestsEnabled` and `reviewsEnabled` are off by default. While `reviewsEnabled` is off, every review route answers 404 and every rating is 0 or null. While `returnRequestsEnabled` is off, asking answers 404. The other return routes answer 404 as well, unless somebody has already asked for a return (on that order, for the shopper's routes): the order's own viewer can then read and cancel it, and staff can finish it and look it up afterwards. Until CC-59 that ended when the last open request was finished.
 
 **New paths (12 paths, 15 operations).**
 
@@ -558,3 +558,15 @@ Contract version 1.2.22, 25 December 2026 (DR-203, DR-204). Strictly additive: 1
 **Privacy.** What a shopper writes in a request, and our message, are shown on the order and to staff who may read contacts. They are in no e-mail, log, audit record or seller answer. The public review list gives a month, never an exact time, an order or a customer.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operations against the contract, and `npm run contract:check` passes.
+
+## CC-59 — A record of direct refunds, and who gets no e-mail (Phase 2 Milestone 4)
+
+Contract version 1.2.23, 26 December 2026 (DR-208). Strictly additive: 1 new path with 1 operation, 2 new schemas and 1 extended schema. The contract goes from 168 paths, 199 operations and 220 schemas to 169, 200 and 222. Paths are relative to `/api/v1`. The migration behind it is `20261230000000_phase2_m4_direct_refunds`.
+
+**New path.** `POST /staff/refund-obligations/{obligationId}/payment` (`recordDirectRefund`; ADMIN and FINANCE): Finance records that BeautyBOX has paid a shopper directly what the payment could no longer refund. It takes a transfer `reference` and a `note`, never an amount: it is always the whole of what is owed. A second time is 409 `ACTION_NOT_ALLOWED`; any other obligation is 404. It is audited and moves no money.
+
+**Extended schema (1).** `StaffReturnRequest` gains `hasEmail`: false when the order has no e-mail address, so that staff know that our messages do not reach the shopper.
+
+**Changed behaviour while `returnRequestsEnabled` is off.** The return routes go on once somebody has asked for a return, also after the last request is closed. Before, whoever finished the last request got 404 when they read it or sent the same again.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operation against the contract, and `npm run contract:check` passes.

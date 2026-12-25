@@ -3,7 +3,8 @@ import { formatRwf } from "@/modules/shared/money";
 import type { RefundNews, ReturnOptions, ReturnRequestView } from "@/modules/returns/requests";
 
 // The words and the sums of a shopper's returns (Phase 2 M4b, DR-203). Every sentence here is in the text the
-// founder approved on 25 December 2026 (DR-206): ask before changing one.
+// founder approved on 25 December 2026 (DR-206), except the two about money we have paid directly, which wait for
+// approval (DR-208): ask before changing one.
 
 export const RETURN_COPY = {
   title: "Returns",
@@ -83,15 +84,16 @@ export function requestPill(
   }
 }
 
-const NO_REFUND: RefundNews = { checking: false, approved: false, direct: false };
+const NO_REFUND: RefundNews = { checking: false, approved: false, direct: false, directPaid: false };
 const underRefunds = "shows under Refunds once it is approved.";
 
 /** About the refund of what we received: where to look for it, and never how much, which Finance decides (RF-17). */
-function refundText({ checking, approved, direct }: RefundNews, what: string, waiting: string): string {
-  if (!checking && !approved) return `We pay ${what} to you directly, so it does not show under Refunds. We will contact you about it.`;
+function refundText({ checking, approved, direct, directPaid }: RefundNews, what: string, waiting: string): string {
+  if (!checking && !approved) return directPaid ? `We have paid ${what} to you directly, so it does not show under Refunds.` : `We pay ${what} to you directly, so it does not show under Refunds. We will contact you about it.`;
   const shown = checking && approved ? `We are still checking a part of your refund. It ${underRefunds}`
     : checking ? waiting
       : `See ${what} under Refunds.`;
+  if (directPaid) return `${shown} We have paid a part of it to you directly.`;
   return direct ? `${shown} We pay a part of it to you directly, and will contact you about that part.` : shown;
 }
 
