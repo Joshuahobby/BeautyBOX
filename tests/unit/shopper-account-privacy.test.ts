@@ -4,10 +4,13 @@ import { POLICIES, policyFor } from "@/content/policies";
 import { buildKnowledge, type KnowledgeFacts } from "@/modules/neza/knowledge";
 
 // Phase 2 M4a: the privacy text about accounts is shown only while shopper accounts are on. Until then the
-// founder's approved text stays as it is, word for word.
+// approved text of today stays as it is, word for word.
 
-/** SHA-256 of every policy of 13 December 2026 as JSON. It changes only when the founder changes that text. */
-const APPROVED = "b5c706d55c79b8bc6b29309ae1e9217eb93c5f31402e00e1b99be7cfb51d4b33";
+/**
+ * SHA-256 of every policy as JSON: the text of 13 December 2026, with the seven days of a change-of-mind return
+ * counted as the founder decided on 25 December 2026 (DR-206). It changes only when the founder changes that text.
+ */
+const APPROVED = "434e50ddd3381d184feb93c5d66aa9f0438b60a160e6fae60713664bf67e1a1b";
 const words = (accounts?: boolean) => policyFor("privacy", { accounts })!.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
 
 describe("the privacy text", () => {
@@ -51,7 +54,7 @@ describe("the privacy text", () => {
 
   it("is what Neza answers from, in both states", () => {
     const facts: KnowledgeFacts = { deliveryPromise: null, support: null, paymentMethods: null, dispatchHours: null, policiesPublished: true };
-    const text = (shopperAccounts?: boolean) => buildKnowledge({ ...facts, shopperAccounts }).map((item) => item.text).join("\n");
+    const text = (accounts?: boolean) => buildKnowledge({ ...facts, switches: { accounts } }).map((item) => item.text).join("\n");
     expect(text()).not.toContain("bb_account");
     expect(text(false)).not.toContain("bb_account");
     expect(text(true)).toContain("bb_account");

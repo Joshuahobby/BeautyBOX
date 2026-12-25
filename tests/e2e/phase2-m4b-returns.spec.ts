@@ -15,7 +15,8 @@ test.describe.configure({ mode: "serial" });
 const PHONE = { width: 390, height: 844 };
 const WIDTHS = [320, 390, 768, 1440];
 const LATE = /The last day to ask for a return of this order was \d{1,2} \w+ \d{4}/;
-const KEEP_ITEMS = "We'll contact you to arrange collection. Please keep the item and its packaging.";
+const ASKED = "We'll review your request and write to you. Please keep the item and its packaging.";
+const APPROVED = "We'll contact you to arrange collection. Please keep the item and its packaging.";
 const NOT_FOUND = "Page not found";
 const LONG = "x".repeat(120);
 const rwf = (amount: number) => `RWF ${amount.toLocaleString("en-US")}`;
@@ -100,7 +101,7 @@ async function askFor(page: Page, title: string, reason = "It is faulty") {
   await next(page);
   await next(page);
   await dialogOf(page).getByRole("button", { name: "Ask for a return", exact: true }).click();
-  await expect(text(page, KEEP_ITEMS).first()).toBeVisible();
+  await expect(text(page, ASKED).first()).toBeVisible();
   await button(page, "Close").click();
   await expect(dialogOf(page)).toHaveCount(0);
   await expect(request(page)).toContainText("Waiting for our answer");
@@ -249,14 +250,14 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   await expect(dialog.getByRole("alert")).toContainText("We couldn't reach BeautyBOX");
   expect(await requestsOf(order.id)).toHaveLength(1);
   await dialog.getByRole("button", { name: "Ask for a return", exact: true }).click();
-  await expect(dialog.getByText(KEEP_ITEMS)).toBeVisible();
+  await expect(dialog.getByText(ASKED)).toBeVisible();
   await dialogSound(page, "Ask for a return", "return-sent");
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
   await button(page, "Close").click();
   expect(await requestsOf(order.id)).toMatchObject([{ state: "REQUESTED", reason: "DAMAGED", sealed: false, details: `<b>Broken</b> tooth\n${LONG}` }]);
   await expect(request(page)).toContainText("Waiting for our answer");
-  await expect(request(page)).toContainText(KEEP_ITEMS);
+  await expect(request(page)).toContainText(ASKED);
   await expect(request(page)).toContainText(`Estimated refund ${rwf(line.total + fee)}`);
   // The only unit is asked for, so there is nothing to ask for twice.
   await expect(button(page, "Ask for a return")).toHaveCount(0);
@@ -288,6 +289,7 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   await page.reload();
   await expect(request(page)).toContainText("Approved");
   await expect(request(page)).toContainText("We come tomorrow.");
+  await expect(request(page)).toContainText(APPROVED);
   await expectSoundAt(page, "order page with an approved request", WIDTHS);
 
   // The dialog that records every return, filled from the request, and still open to change.

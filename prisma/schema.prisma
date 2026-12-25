@@ -2486,7 +2486,8 @@ model IdentityDeletionReservation {
 // ---------------------------------------------------------------- return requests and reviews (Phase 2 M4b)
 
 /// A shopper asks for a return (DR-203). It moves no money: only a ReturnRecord does. The 7-day window is
-/// measured at createdAt. details and staffMessage may hold personal data: never log, audit or e-mail them.
+/// measured at createdAt. details and staffMessage may hold personal data: never log, audit or e-mail them. Both
+/// are erased 12 months after the request was closed (DR-206); updatedAt is then the time it was closed.
 model ReturnRequest {
   id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId          String       @map("order_id") @db.Uuid
@@ -2588,7 +2589,8 @@ model VendorShopReview {
   @@schema("commerce")
 }
 
-/// A visitor's report about exactly one review. It hides nothing by itself; a staff decision sets resolvedAt.
+/// A visitor's report about exactly one review. It hides nothing by itself; a staff decision sets resolvedAt,
+/// and the report goes 90 days later (DR-206).
 model ReviewReport {
   id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   productReviewId String?   @map("product_review_id") @db.Uuid

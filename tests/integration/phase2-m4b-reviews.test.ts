@@ -20,14 +20,16 @@ import { decideReview, staffReviews } from "@/modules/reviews/moderation";
 import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { getOrderReviews, removeReview, saveReview } from "@/modules/reviews/reviews";
 import { recomputeProductRating, recomputeShopRating } from "@/modules/reviews/ratings";
+import { purgeReviewReports } from "@/modules/reviews/retention";
 import { acceptReturn } from "@/modules/returns/returns";
+import { currentSettings, policySwitches } from "@/modules/settings/settings";
 import { maskPhone } from "@/modules/shared/phone";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { encryptField } from "@/server/crypto";
 import { db, transaction } from "@/server/db";
 import { account, copyOrder } from "./account-order-helpers";
 import { setShopperAccountsForTests, shopperCode, TestBrowser } from "./customer-helpers";
-import { expectDomainError, key, ownerQuery, resetDatabase, seedShop } from "./harness";
+import { advanceSeconds, expectDomainError, key, ownerQuery, resetDatabase, seedShop } from "./harness";
 import { approvedVendor, call, seedThirdPartyOrder, staffIdentity, type ThirdPartySellerSeed } from "./vendor-helpers";
 
 // Phase 2 M4b Task 7, DR-204: verified reviews of what was delivered.
@@ -617,6 +619,61 @@ describe("privacy", () => {
     await claim(part!.orderId, next);
     expect((await getOrderReviews(next, part!.orderId)).products[0]).toMatchObject({ canReview: false, refusal: "ALREADY_REVIEWED", review: null, expectedVersion: null });
     await expectDomainError(reviewProduct(next, part!, 1), "ACTION_NOT_ALLOWED");
+  });
+});
+
+// ---- how long reports are kept (DR-206) ----------------------------------------------------------
+
+describe("the reports of a review", () => {
+  const NINETY_DAYS = 90 * 86_400;
+  const left = async () => (await db().reviewReport.findMany({ orderBy: { createdAt: "asc" } })).map((r) => r.productReviewId ?? r.shopReviewId);
+
+  it("go 90 days after staff dealt with them, and an open one stays", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    const [p, s] = [await reviewProduct(customer, part!, 5, { body: WORDS }), await reviewShop(customer, part!, 5)];
+    await decide(p.reviewId, "PUBLISH_TEXT");
+    for (const id of [p.reviewId, s.reviewId]) expect((await report(id)).status).toBe(200);
+    await decide(p.reviewId, "PUBLISH_TEXT");
+    const review = await db().productReview.findUniqueOrThrow({ where: { id: p.reviewId } });
+    advanceSeconds(NINETY_DAYS - 60);
+    expect(await purgeReviewReports()).toBe(0);
+    advanceSeconds(120);
+    expect(await purgeReviewReports()).toBe(1);
+    expect(await left()).toEqual([s.reviewId]);
+    advanceSeconds(10 * NINETY_DAYS);
+    expect(await purgeReviewReports()).toBe(0);
+    expect(await db().productReview.findUniqueOrThrow({ where: { id: p.reviewId } })).toEqual(review);
+  });
+
+  it("go 90 days after the writer removed the review, because nobody can deal with them any more", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    const [p, s] = [await reviewProduct(customer, part!, 5), await reviewShop(customer, part!, 5)];
+    for (const id of [p.reviewId, s.reviewId]) expect((await report(id)).status).toBe(200);
+    advanceSeconds(2 * NINETY_DAYS);
+    await removeReview(customer, p.reviewId, key());
+    await removeReview(customer, s.reviewId, key());
+    advanceSeconds(NINETY_DAYS - 60);
+    expect(await purgeReviewReports()).toBe(0);
+    advanceSeconds(120);
+    expect(await purgeReviewReports()).toBe(2);
+    expect(await left()).toEqual([]);
+  });
+});
+
+describe("the policies after a switch went off again (DR-206)", () => {
+  it("go on saying what we keep, and nothing before the first time", async () => {
+    const now = async () => policySwitches(await currentSettings());
+    await resetDatabase();
+    await seedShop();
+    await setShopperAccountsForTests(true);
+    expect(await now()).toEqual({ accounts: true, returnRequests: false, reviews: false, requestsKept: false, reviewsKept: false });
+    await setShopperAccountsForTests(true, true, { reviews_enabled: true });
+    expect(await now()).toEqual({ accounts: true, returnRequests: false, reviews: true, requestsKept: false, reviewsKept: true });
+    await setShopperAccountsForTests(true, true, { reviews_enabled: false });
+    expect(await now()).toEqual({ accounts: true, returnRequests: false, reviews: false, requestsKept: false, reviewsKept: true });
+    expect(await policySwitches(null)).toMatchObject({ accounts: false, reviews: false, reviewsKept: true });
   });
 });
 

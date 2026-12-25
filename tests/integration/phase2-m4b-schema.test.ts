@@ -67,7 +67,7 @@ describe("migration 20261228000000_phase2_m4b_returns_reviews", () => {
     expect(sql).not.toMatch(/^\s*DROP\b|DROP (?:TABLE|COLUMN|TYPE|INDEX|CONSTRAINT)|RENAME|ALTER COLUMN|SET NOT NULL|ADD VALUE/im);
   });
 
-  it("gives the runtime role SELECT, INSERT and UPDATE on every new table, and no DELETE: none of these rows goes (DR-009)", async () => {
+  it("gives the runtime role SELECT, INSERT and UPDATE on every new table, and DELETE only on reports, which go after 90 days (DR-009, DR-206)", async () => {
     const { rows } = await ownerQuery(
       `SELECT t AS name, p AS privilege, has_table_privilege('beautybox_runtime', 'commerce.' || t, p) AS granted
          FROM unnest($1::text[]) AS t CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS p`,
@@ -75,7 +75,7 @@ describe("migration 20261228000000_phase2_m4b_returns_reviews", () => {
     );
     for (const table of TABLES) {
       const granted = Object.fromEntries(rows.filter((r) => r.name === table).map((r) => [r.privilege, r.granted]));
-      expect(granted, table).toEqual({ SELECT: true, INSERT: true, UPDATE: true, DELETE: false, TRUNCATE: false });
+      expect(granted, table).toEqual({ SELECT: true, INSERT: true, UPDATE: true, DELETE: table === "review_reports", TRUNCATE: false });
     }
   });
 
@@ -234,6 +234,7 @@ describe("indexes", () => {
       product_reviews_product_customer_idx: "(product_id, customer_id, created_at DESC, id DESC)",
       vendor_shop_reviews_seller_customer_idx: "(seller_id, customer_id, created_at DESC, id DESC)",
       review_reports_open_idx: "(created_at, id) WHERE (resolved_at IS NULL)",
+      review_reports_resolved_idx: "(resolved_at) WHERE (resolved_at IS NOT NULL)",
     });
     for (const [table, subject] of [["product_reviews", "product_id"], ["vendor_shop_reviews", "seller_id"]]) {
       expect(keys[`${table}_public_idx`]).toBe(`(${subject}, created_at DESC, id DESC) WHERE ((rating_state = 'COUNTED'::text) AND (removed_at IS NULL))`);

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { currentFaqs } from "@/content/help-faq";
+import { FAQS } from "@/content/marketplace";
 import { POLICIES, policyFor, type PolicyTopic } from "@/content/policies";
 import { buildKnowledge, type KnowledgeFacts } from "@/modules/neza/knowledge";
 import { RETURN_REASONS } from "@/app/(shop)/orders/[orderId]/return-copy";
 import { RETURN_WINDOW_HOURS } from "@/modules/returns/policy";
 
-// Phase 2 M4b (DR-203, DR-204): the draft texts about return requests and reviews are shown only while their switch
-// is on. Until the founder approves them and switches them on, the approved text stays as it is, word for word
-// (shopper-account-privacy.test.ts holds its checksum).
+// Phase 2 M4b (DR-203, DR-204, DR-206): the texts about return requests and reviews, approved on 25 December 2026.
+// Until a switch is on, the policy of today stays as it is, word for word (shopper-account-privacy.test.ts holds
+// its checksum). What we keep stays explained after a switch goes off again.
 
 type On = NonNullable<Parameters<typeof policyFor>[1]>;
 const TOPICS = Object.keys(POLICIES) as PolicyTopic[];
@@ -15,7 +17,7 @@ const headings = (topic: PolicyTopic, on: On = {}) => policyFor(topic, on)!.sect
 const words = (topic: PolicyTopic, on: On = {}) => policyFor(topic, on)!.sections.flatMap((s) => [s.heading, ...s.paragraphs]).join("\n");
 const paragraphs = (topic: PolicyTopic, on: On = {}) => policyFor(topic, on)!.sections.flatMap((s) => s.paragraphs);
 
-describe("the drafts about returns and reviews", () => {
+describe("the texts about returns and reviews", () => {
   it("change nothing while both switches are off or unknown", () => {
     for (const topic of TOPICS) {
       expect(policyFor(topic)).toBe(POLICIES[topic]);
@@ -44,7 +46,18 @@ describe("the drafts about returns and reviews", () => {
     const kept = new Set(paragraphs("delivery-returns", on));
     const changed = paragraphs("delivery-returns").filter((p) => !kept.has(p));
     expect(changed).toHaveLength(1);
-    expect(changed[0]).toContain("contact us within seven calendar days of delivery");
+    const how = "within seven days of delivery: 7 times 24 hours from the moment the delivery is confirmed.";
+    expect(changed[0]).toContain(`contact us ${how}`);
+    expect(text).toContain(`For a change-of-mind return, ask on your order page or contact us ${how}`);
+    expect(FAQS.find((faq) => faq.q === "Can I return something?")!.a).toContain(how);
+  });
+
+  it("go on saying what we keep after a switch went off again, but not how to ask", () => {
+    const off: On = { requestsKept: true, reviewsKept: true };
+    expect(words("privacy", off)).toBe(words("privacy", { returnRequests: true, reviews: true }));
+    expect(words("privacy", { reviewsKept: true })).toBe(words("privacy", { reviews: true }));
+    expect(policyFor("delivery-returns", off)).toBe(POLICIES["delivery-returns"]);
+    expect(policyFor("terms", off)).toBe(POLICIES.terms);
   });
 
   it("say what we keep and who sees it, with any other switch on or off", () => {
@@ -57,7 +70,7 @@ describe("the drafts about returns and reviews", () => {
       expect(text).toContain(`Last updated: ${returnRequests || reviews ? "25" : accounts ? "24" : "13"} December 2026.`);
       expect(text.includes("delivery, return and refund updates")).toBe(returnRequests);
       expect(text.includes("when your saved orders, returns and any refunds are finished")).toBe(accounts && returnRequests);
-      // Nothing deletes a return request today, so the notice stops promising it and says where it stays.
+      // The request itself stays with the order, and the notice says so.
       expect(text.includes("support messages and return information are kept only as long as needed")).toBe(!returnRequests);
       expect(text.includes("Delivery details and support messages are kept only as long as needed to complete the order and deal with any claim about it, then deleted or anonymised. A return request stays with the record of your order.")).toBe(returnRequests);
       // The French part about the app is not touched.
@@ -68,7 +81,9 @@ describe("the drafts about returns and reviews", () => {
       "It does not see who asked, the reason or what you wrote",
       // Only an answer carries a link: "we have received your request" does not.
       "E-mails about the return do not repeat your words or our answer. When we answer, the e-mail has a link to your order page.",
-      "Your request stays with the record of your order. We have not set a date for deleting it.",
+      // returns/retention.ts and reviews/retention.ts keep these two.
+      "Your request stays with the record of your order. We erase what you wrote, and our message to you, 12 months after the request is closed.",
+      "We delete a report 90 days after our staff have dealt with it, or after the review was removed.",
       // What reviews/sellers.ts compares.
       "we compare the e-mail address and any Google connection of your account, and the e-mail address and phone numbers of the order, with those of the shops on BeautyBOX",
       "Verified purchase",
@@ -81,8 +96,13 @@ describe("the drafts about returns and reviews", () => {
   it("are what Neza answers from, as the pages do", () => {
     const facts: KnowledgeFacts = { deliveryPromise: null, support: null, paymentMethods: null, dispatchHours: null, policiesPublished: true };
     const text = (on: Partial<KnowledgeFacts>) => buildKnowledge({ ...facts, ...on }).map((item) => `${item.title}\n${item.text}`).join("\n");
-    for (const heading of NEW) expect(text({ shopperAccounts: true })).not.toContain(heading);
-    const all = text({ returnRequests: true, reviews: true });
+    for (const heading of NEW) expect(text({ switches: { accounts: true } })).not.toContain(heading);
+    const all = text({ switches: { returnRequests: true, reviews: true } });
     for (const heading of NEW) expect(all).toContain(heading);
+    // The question about accounts is there only while they are on, for Neza and on the Help page.
+    expect(all).not.toContain("Do I need an account?");
+    expect(text({ switches: { accounts: true } })).toContain("Do I need an account?");
+    expect(currentFaqs(null).map((faq) => faq.id)).not.toContain("account");
+    expect(currentFaqs("Same day", true).map((faq) => faq.id).slice(0, 2)).toEqual(["place-order", "account"]);
   });
 });

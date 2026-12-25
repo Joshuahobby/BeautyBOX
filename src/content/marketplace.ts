@@ -152,7 +152,7 @@ export const FAQS: { q: string; a: string }[] = [
   { q: "Which areas do you deliver to?", a: "Across the City of Kigali, sent from our shop at Silverback Mall, Kicukiro. Use the Deliver to picker at the top of the page to check your area and fee." },
   { q: "How do I pay?", a: "With MTN Mobile Money or Airtel Money — approve the prompt on your phone. Cards are not available yet." },
   { q: "Do I need an account?", a: "No. Check out with your name and phone number. We give you a private link to follow your order." },
-  { q: "Can I return something?", a: "For a change-of-mind return, contact us within seven calendar days of delivery. The item must be unused and unopened, in its original packaging. Opened cosmetics and other hygiene-sensitive products can’t be returned for a change of mind." },
+  { q: "Can I return something?", a: "For a change-of-mind return, contact us within seven days of delivery: 7 times 24 hours from the moment the delivery is confirmed. The item must be unused and unopened, in its original packaging. Opened cosmetics and other hygiene-sensitive products can’t be returned for a change of mind." },
   { q: "How do offers and promo codes work?", a: "Each offer shows its end date and terms. Offer prices are off our regular shelf price. Promo codes are not available yet." },
   { q: "Can I send a gift box to someone else?", a: "Yes. At checkout, enter their name and phone number as the person receiving the order and drop the pin where they are. Gift notes are not available yet." },
 ];

@@ -63,7 +63,9 @@ describe("a request in plain words", () => {
     expect(requestPill({ state: "REQUESTED", lines: received(0) })).toMatchObject({ label: "Waiting for our answer" });
     expect(said("REQUESTED")).toBe(RETURN_COPY.asked);
     expect(requestPill({ state: "APPROVED", lines: received(0) })).toMatchObject({ label: "Approved" });
-    expect(said("APPROVED")).toBe(RETURN_COPY.asked);
+    expect(said("APPROVED")).toBe(RETURN_COPY.approved);
+    // Nobody is told of a collection before we said yes.
+    expect(RETURN_COPY.asked).not.toMatch(/collect/);
     expect(requestPill({ state: "COMPLETED", lines: received(1) })).toMatchObject({ label: "Finished" });
     expect(said("COMPLETED")).toBe("We have received your return. There is no refund for it.");
     expect(requestPill({ state: "DECLINED", lines: received(0) })).toMatchObject({ label: "Not accepted" });

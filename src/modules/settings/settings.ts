@@ -8,6 +8,7 @@ import type {
   SettingsVersion,
   Tariff,
 } from "@/generated/prisma/client";
+import type { PolicySwitches } from "@/content/policies";
 import { DomainError } from "@/modules/shared/errors";
 
 export type OperatingContext = {
@@ -34,6 +35,20 @@ async function latestSettings(client: Db | Tx): Promise<SettingsVersion> {
       "The shop is not configured yet.",
     );
   return settings;
+}
+
+/**
+ * What the policies explain now (DR-206): what is on, and whether return requests or reviews were on before. No
+ * settings version is ever changed or deleted, so the first one with a switch on answers that.
+ */
+export async function policySwitches(settings: SettingsVersion | null): Promise<PolicySwitches> {
+  const before = async (where: { returnRequestsEnabled: true } | { reviewsEnabled: true }) =>
+    (await db().settingsVersion.findFirst({ where, select: { id: true } }).catch(() => null)) !== null;
+  const [returnRequests, reviews] = [settings?.returnRequestsEnabled === true, settings?.reviewsEnabled === true];
+  const [requestsKept, reviewsKept] = await Promise.all([
+    returnRequests || before({ returnRequestsEnabled: true }), reviews || before({ reviewsEnabled: true }),
+  ]);
+  return { accounts: settings?.shopperAccountsEnabled === true, returnRequests, reviews, requestsKept, reviewsKept };
 }
 
 export async function operatingContext(

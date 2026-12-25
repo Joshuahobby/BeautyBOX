@@ -90,12 +90,24 @@ export const FAQS: readonly FaqItem[] = [
   },
 ];
 
-/** The FAQs with the live delivery promise (Staff → Settings) in the delivery-time answer. */
-export function faqsWithPromise(deliveryPromise: string | null): readonly FaqItem[] {
+/** Shown only while shopper accounts are on (DR-199). In the words of the sign-in and account pages. */
+const ACCOUNT_FAQ: FaqItem = {
+  id: "account",
+  category: "ordering",
+  question: "Do I need an account?",
+  answer:
+    "No, you never need an account to buy. With one you keep your orders, delivery addresses and favourites in one place. There is no password: we e-mail you a 6-digit code. You can delete your account from your account page when your saved orders and any refunds are finished.",
+  ctaHref: "/login",
+  ctaLabel: "Sign in or create an account",
+};
+
+/** The FAQs with the live delivery promise (Staff → Settings) in the delivery-time answer, and accounts while they are on. */
+export function currentFaqs(deliveryPromise: string | null, accounts = false): readonly FaqItem[] {
   const promise = promiseSentence(deliveryPromise);
-  return promise
+  const faqs = promise
     ? FAQS.map((item) =>
         item.id === "delivery-time" ? { ...item, answer: deliveryTimeAnswer(promise) } : item,
       )
     : FAQS;
+  return accounts ? faqs.flatMap((item) => (item.id === "place-order" ? [item, ACCOUNT_FAQ] : [item])) : faqs;
 }

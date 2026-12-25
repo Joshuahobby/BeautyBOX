@@ -5,7 +5,7 @@ import { ArrowLeft } from "lucide-react";
 import { Notice } from "@/components/ui/Notice";
 import { policyFor } from "@/content/policies";
 import { messages } from "@/messages";
-import { currentSettings } from "@/modules/settings/settings";
+import { currentSettings, policySwitches } from "@/modules/settings/settings";
 import { serverEnv } from "@/server/env";
 import { DeliveryDetails } from "../DeliveryDetails";
 import styles from "../help.module.css";
@@ -29,10 +29,8 @@ export default async function PolicyPage({ params }: { params: Params }) {
   const topic = (await params).topic;
   if (!policyFor(topic)) notFound();
   const settings = await currentSettings().catch(() => null);
-  // What accounts, return requests and reviews add to a policy is shown only while they are on (DR-199, DR-203, DR-204).
-  const policy = policyFor(topic, {
-    accounts: settings?.shopperAccountsEnabled === true, returnRequests: settings?.returnRequestsEnabled === true, reviews: settings?.reviewsEnabled === true,
-  })!;
+  // With what accounts, return requests and reviews add to it (DR-199, DR-203, DR-204, DR-206).
+  const policy = policyFor(topic, await policySwitches(settings))!;
   const approved = settings?.policiesApproved === true;
   const production = serverEnv().APP_ENV === "production";
 
