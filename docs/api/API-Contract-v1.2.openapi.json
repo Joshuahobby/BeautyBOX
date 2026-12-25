@@ -12118,7 +12118,7 @@
       "put": {
         "operationId": "saveProductReview",
         "summary": "CC-58: write or change the review of one product of an order (targetId is its orderLineId)",
-        "description": "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
+        "description": "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT. 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
         "security": [
           {
             "AccountSession": []
@@ -12183,7 +12183,7 @@
       "delete": {
         "operationId": "removeProductReview",
         "summary": "CC-58: remove the shopper's own review of one product of an order (targetId is its orderLineId)",
-        "description": "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
+        "description": "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing. 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
         "security": [
           {
             "AccountSession": []
@@ -12233,7 +12233,7 @@
       "put": {
         "operationId": "saveShopReview",
         "summary": "CC-58: write or change the review of one shop of an order (targetId is its vendorOrderId)",
-        "description": "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
+        "description": "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT. 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
         "security": [
           {
             "AccountSession": []
@@ -12298,7 +12298,7 @@
       "delete": {
         "operationId": "removeShopReview",
         "summary": "CC-58: remove the shopper's own review of one shop of an order (targetId is its vendorOrderId)",
-        "description": "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
+        "description": "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing. 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). Shares the limit of 60 account changes per session in 10 minutes (429). The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise. 404 NOT_FOUND while reviewsEnabled is off, before anything else is read. It is 404 while shopperAccountsEnabled is off, too.",
         "security": [
           {
             "AccountSession": []
@@ -12573,7 +12573,7 @@
       "post": {
         "operationId": "decideReview",
         "summary": "CC-58: publish or hide the words of a review, or hide or restore the review",
-        "description": "An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision that is not among the review's decisions now is 409 ACTION_NOT_ALLOWED. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). 120 decisions per staff member in 10 minutes (429). 404 NOT_FOUND while reviewsEnabled is off, before anything else is read.",
+        "description": "An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision that is not among the review's decisions now is 409 ACTION_NOT_ALLOWED. 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again. A missing or malformed Idempotency-Key is 400; the same key with another request is 409 IDEMPOTENCY_CONFLICT. From this site only (403). 120 decisions per staff member in 10 minutes (429). 404 NOT_FOUND while reviewsEnabled is off, before anything else is read.",
         "security": [
           {
             "StaffSession": []
@@ -27227,7 +27227,144 @@
           "createdAt",
           "updatedAt",
           "lines",
+          "estimate"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "orderId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "CHANGE_OF_MIND",
+              "FAULTY",
+              "DAMAGED",
+              "WRONG_ITEM",
+              "EXPIRED"
+            ]
+          },
+          "sealed": {
+            "type": "boolean",
+            "description": "What the shopper said. It matters only for a change of mind."
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "The shopper's own words, as plain text; empty when there are none. They may be personal."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "REQUESTED",
+              "APPROVED",
+              "COMPLETED",
+              "DECLINED",
+              "CANCELLED"
+            ],
+            "description": "REQUESTED and APPROVED are open. DECLINED also covers an approved request that staff closed."
+          },
+          "staffMessage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "description": "What staff wrote to the shopper, as plain text."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "orderLineId",
+                "title",
+                "attributes",
+                "quantity",
+                "recordedQuantity"
+              ],
+              "properties": {
+                "orderLineId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "attributes": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "recordedQuantity": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "How many staff have recorded as returned for this request."
+                }
+              }
+            }
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReturnEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "description": "CC-58: one request to send items back."
+      },
+      "StaffReturnRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "orderId",
+          "reason",
+          "sealed",
+          "details",
+          "state",
+          "staffMessage",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "lines",
           "estimate",
+          "orderReference",
+          "decidedByStaffId",
           "recordedRefundRwf"
         ],
         "properties": {
@@ -27345,156 +27482,6 @@
               }
             ]
           },
-          "recordedRefundRwf": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991,
-            "description": "The refunds of the returns recorded for this request so far."
-          }
-        },
-        "description": "CC-58: one request to send items back."
-      },
-      "StaffReturnRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "orderId",
-          "reason",
-          "sealed",
-          "details",
-          "state",
-          "staffMessage",
-          "version",
-          "createdAt",
-          "updatedAt",
-          "lines",
-          "estimate",
-          "recordedRefundRwf",
-          "orderReference",
-          "decidedByStaffId"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "orderId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "reason": {
-            "type": "string",
-            "enum": [
-              "CHANGE_OF_MIND",
-              "FAULTY",
-              "DAMAGED",
-              "WRONG_ITEM",
-              "EXPIRED"
-            ]
-          },
-          "sealed": {
-            "type": "boolean",
-            "description": "What the shopper said. It matters only for a change of mind."
-          },
-          "details": {
-            "type": "string",
-            "maxLength": 500,
-            "description": "The shopper's own words, as plain text; empty when there are none. They may be personal."
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "REQUESTED",
-              "APPROVED",
-              "COMPLETED",
-              "DECLINED",
-              "CANCELLED"
-            ],
-            "description": "REQUESTED and APPROVED are open. DECLINED also covers an approved request that staff closed."
-          },
-          "staffMessage": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 300,
-                "description": "What staff wrote to the shopper, as plain text."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "version": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "updatedAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "lines": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "orderLineId",
-                "title",
-                "attributes",
-                "quantity",
-                "recordedQuantity"
-              ],
-              "properties": {
-                "orderLineId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "attributes": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "type": "string"
-                  }
-                },
-                "quantity": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 9007199254740991
-                },
-                "recordedQuantity": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991,
-                  "description": "How many staff have recorded as returned for this request."
-                }
-              }
-            }
-          },
-          "estimate": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ReturnEstimate"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "recordedRefundRwf": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991,
-            "description": "The refunds of the returns recorded for this request so far."
-          },
           "orderReference": {
             "type": "string"
           },
@@ -27508,6 +27495,12 @@
                 "type": "null"
               }
             ]
+          },
+          "recordedRefundRwf": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The refunds of the returns recorded for this request so far. For staff only: a shopper is told no amount before Finance has approved it."
           }
         },
         "description": "CC-58: the same request, for staff."

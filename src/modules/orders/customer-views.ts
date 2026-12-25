@@ -108,26 +108,29 @@ export type CustomerOrderView = {
   vendorSlices: { reference: string; shopName: string; state: string; subtotalRwf: number }[];
 };
 
-/** Whether the order page shows a refund in this state at all (RF-17): a request may still be rejected. */
-export const isRefundShown = (state: string) => state !== "REQUESTED" && state !== "REJECTED";
+type RefundFacts = { id: string; receiptId: string; state: string; verificationFlag: string | null; createdAt: Date };
 
 /**
- * What the customer is told about refunds (RF-17): nothing until a refund is approved
- * (a request may still be rejected); a provider-confirmed refund with a different amount
- * is "under review" (no amount is promised); a failed refund that was followed by
- * another refund from the same payment is no longer shown.
+ * Which of ALL the refunds of an order its page shows (RF-17): none until it is approved (a request may still be
+ * rejected), and no failed refund that was followed by another refund from the same payment.
  */
-function customerRefunds(refunds: { id: string; receiptId: string; amountRwf: bigint; state: string; verificationFlag: string | null; createdAt: Date }[]) {
-  const visible = refunds.filter((r) => isRefundShown(r.state));
-  return visible
-    // A failed refund still under finance review is never "replaced": its money may have left.
-    .filter((r) => r.state !== "FAILED" || r.verificationFlag === "NEEDS_REVIEW" || !visible.some((o) => o.receiptId === r.receiptId && o.state !== "FAILED" && o.createdAt > r.createdAt))
-    .map((r) => ({
-      id: r.id,
-      amountRwf: toRwf(r.amountRwf),
-      // A failed refund under finance review may still have paid out (DR-043).
-      state: r.verificationFlag === "MISMATCH" || (r.verificationFlag === "NEEDS_REVIEW" && r.state === "FAILED") ? "UNDER_REVIEW" : r.state === "SUCCEEDED" || r.state === "FAILED" ? r.state : "PENDING",
-    }));
+export function shownRefunds<R extends RefundFacts>(refunds: R[]): R[] {
+  const visible = refunds.filter((r) => r.state !== "REQUESTED" && r.state !== "REJECTED");
+  // A failed refund still under finance review is never "replaced": its money may have left.
+  return visible.filter((r) => r.state !== "FAILED" || r.verificationFlag === "NEEDS_REVIEW" || !visible.some((o) => o.receiptId === r.receiptId && o.state !== "FAILED" && o.createdAt > r.createdAt));
+}
+
+/**
+ * What the customer is told about the refunds that are shown (RF-17): a provider-confirmed refund with a
+ * different amount is "under review" (no amount is promised).
+ */
+function customerRefunds(refunds: (RefundFacts & { amountRwf: bigint })[]) {
+  return shownRefunds(refunds).map((r) => ({
+    id: r.id,
+    amountRwf: toRwf(r.amountRwf),
+    // A failed refund under finance review may still have paid out (DR-043).
+    state: r.verificationFlag === "MISMATCH" || (r.verificationFlag === "NEEDS_REVIEW" && r.state === "FAILED") ? "UNDER_REVIEW" : r.state === "SUCCEEDED" || r.state === "FAILED" ? r.state : "PENDING",
+  }));
 }
 
 export async function getCustomerOrderView(orderId: string, viewer: OrderViewer): Promise<CustomerOrderView> {

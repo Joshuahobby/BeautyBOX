@@ -2730,8 +2730,12 @@ describe("API contract conformance (v1.1)", () => {
     await ask(returnRequestCancel.POST, "POST", cancel(second.body.id), { params: of(second.body.id), status: 409, code: "ACTION_NOT_ALLOWED" });
     const closed = await decide({ decision: "CLOSE", message: "The second one was not there.", expectedVersion: (await db().returnRequest.findUniqueOrThrow({ where: { id: second.body.id } })).version });
     expect(closed.body).toMatchObject({ state: "DECLINED", estimate: null, lines: [{ quantity: 2, recordedQuantity: 1 }] });
-    expect(closed.body.recordedRefundRwf).toBeGreaterThan(0);
-    expect((await ask(returnRequests.GET, "GET", path, { params })).body.requests).toHaveLength(3);
+    // What was recorded is for staff: the shopper hears of a refund once Finance has approved it (RF-17).
+    const forStaff = await visitor(staffReturnRequests.GET, "GET", "/staff/return-requests?state=DECLINED", { staff: ops });
+    expect(forStaff.body.items.find((r: { id: string }) => r.id === second.body.id).recordedRefundRwf).toBeGreaterThan(0);
+    const forShopper = (await ask(returnRequests.GET, "GET", path, { params })).body.requests;
+    expect(forShopper).toHaveLength(3);
+    expect(JSON.stringify([forShopper, closed.body])).not.toContain("recordedRefundRwf");
     expect(vendorOrderIds).toHaveLength(1);
     expectConformance();
   });

@@ -4685,7 +4685,6 @@ const returnRequestProperties = {
   updatedAt: m3bTime,
   lines: { type: "array", minItems: 1, items: m3bObject([...Object.keys(returnedLine), "recordedQuantity"], { ...returnedLine, recordedQuantity: { ...m3bInt(0), description: "How many staff have recorded as returned for this request." } }) },
   estimate: m3bNullable(vendorRef("ReturnEstimate")),
-  recordedRefundRwf: { ...m3bRwf, description: "The refunds of the returns recorded for this request so far." },
 };
 const reviewKind = { type: "string", enum: ["PRODUCT", "SHOP"] };
 const reviewStars = { type: "integer", minimum: 1, maximum: 5 };
@@ -4715,8 +4714,9 @@ Object.assign(schemas, {
     maxRefundRwf: m3bRwf,
   }, "CC-58: what an open request would give back, for the reason the shopper gave. Staff confirm the amount after the check. null once the request is closed."),
   ReturnRequest: m3bObject(Object.keys(returnRequestProperties), returnRequestProperties, "CC-58: one request to send items back."),
-  StaffReturnRequest: m3bObject([...Object.keys(returnRequestProperties), "orderReference", "decidedByStaffId"], {
+  StaffReturnRequest: m3bObject([...Object.keys(returnRequestProperties), "orderReference", "decidedByStaffId", "recordedRefundRwf"], {
     ...returnRequestProperties, orderReference: { type: "string" }, decidedByStaffId: m3bNullable(m3bUuid),
+    recordedRefundRwf: { ...m3bRwf, description: "The refunds of the returns recorded for this request so far. For staff only: a shopper is told no amount before Finance has approved it." },
   }, "CC-58: the same request, for staff."),
   ReturnOptions: m3bObject(["orderId", "currency", "canAsk", "askBy", "deliveryRefundRwf", "maxCollectionFeeRwf", "lines", "requests"], {
     orderId: m3bUuid,
@@ -4813,6 +4813,7 @@ const returnOffNotes = " While returnRequestsEnabled is off this is 404 NOT_FOUN
 const orderOpenNotes = " An order this browser cannot open is 404, like one that does not exist.";
 const orderActionNotes = " Shares the limit of 20 order actions per network address in 10 minutes (429 RATE_LIMITED).";
 const busyNotes = " 409 CONFLICT when the order is being changed at that moment; nothing has changed, so try again.";
+const reviewBusyNotes = " 409 CONFLICT when the product, the shop or the order is being changed at that moment; nothing has changed, so try again.";
 const reviewOffNotes = " 404 NOT_FOUND while reviewsEnabled is off, before anything else is read.";
 const ownReviewNotes = " The order must be saved to the account: any other order, line or shop is 404. Needs a signed-in shopper: 401 UNAUTHORIZED with the reason SESSION_ENDED otherwise." + reviewOffNotes + " It is 404 while shopperAccountsEnabled is off, too.";
 const publicReviewNotes = " 10 a page. An unknown cursor is 400 VALIDATION_ERROR. May be cached for 30 seconds (public)." + reviewOffNotes;
@@ -4820,13 +4821,13 @@ const reviewTargetOperations = (subject, name) => ({
   put: vendorOperation({
     operationId: `save${name}Review`,
     summary: `CC-58: write or change the review of ${subject}`,
-    description: "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT." + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
+    description: "Only what was delivered can be reviewed, for 90 days after the delivery: 409 ACTION_NOT_ALLOWED otherwise, with the reason in the message. The stars count at once; the words show after staff have read them, also after a change. The review of a shopper who has a shop here is held until staff have looked at it. An out-of-date expectedVersion is 409 VERSION_CONFLICT." + reviewBusyNotes + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
     security: accountSecurity, parameters: [vendorId("orderId"), vendorId("targetId"), ...vendorIdempotency], body: vendorRef("ReviewInput"), response: vendorRef("Review"),
   }),
   delete: accountNoContent({
     operationId: `remove${name}Review`,
     summary: `CC-58: remove the shopper's own review of ${subject}`,
-    description: "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing." + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
+    description: "Also after the 90 days. The words and the name are erased and the stars no longer count. Repeating it changes nothing." + reviewBusyNotes + keyNotes + " Shares the limit of 60 account changes per session in 10 minutes (429)." + ownReviewNotes,
     security: accountSecurity, parameters: [vendorId("orderId"), vendorId("targetId"), ...vendorIdempotency], responseDescription: "Removed. No body.",
   }),
 });
@@ -4917,7 +4918,7 @@ Object.assign(contract.paths, {
     post: staffVendorOperation(["ADMIN", "OPERATIONS", "SUPPORT"], {
       operationId: "decideReview",
       summary: "CC-58: publish or hide the words of a review, or hide or restore the review",
-      description: "An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision that is not among the review's decisions now is 409 ACTION_NOT_ALLOWED." + keyNotes + " 120 decisions per staff member in 10 minutes (429)." + reviewOffNotes,
+      description: "An out-of-date expectedVersion is 409 VERSION_CONFLICT; a decision that is not among the review's decisions now is 409 ACTION_NOT_ALLOWED." + reviewBusyNotes + keyNotes + " 120 decisions per staff member in 10 minutes (429)." + reviewOffNotes,
       parameters: [vendorId("reviewId"), ...vendorIdempotency], body: vendorRef("ReviewDecisionInput"), response: vendorRef("DecidedReview"),
     }),
   },

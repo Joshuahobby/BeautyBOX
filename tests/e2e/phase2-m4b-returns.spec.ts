@@ -569,6 +569,41 @@ test("a changed ask has its own key, a lost answer shows after closing, and a re
   shopper.expectClean([/ERR_FAILED.*return-requests/, refused(422, "return-requests")]);
 });
 
+test("closing the window before the limits are read again leaves the focus on Returns", async ({ page, context }) => {
+  const shopper = guard(context);
+  await page.setViewportSize(PHONE);
+  const order = await deliveredOrder(page, [COMB]);
+  const comb = await titleOf(COMB);
+  const dialog = dialogOf(page);
+  await button(page, "Ask for a return").click();
+  await button(page, `One more ${comb}`).click();
+  await next(page);
+  await page.getByRole("radio", { name: "It is faulty" }).check();
+  await next(page);
+  await next(page);
+  await sql("WITH r AS (INSERT INTO commerce.return_requests (order_id, reason, sealed, details, updated_at) VALUES ($1, 'DAMAGED', false, 'From the other phone', now()) RETURNING id) INSERT INTO commerce.return_request_lines (request_id, order_line_id, quantity) SELECT r.id, $2, 1 FROM r", [order.id, (await lineOf(order.id, comb)).id]);
+  // The page is read again only when this test lets it.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let held = 0;
+  await page.route((url) => url.pathname === order.path, async (route) => {
+    if (!route.request().headers().rsc) return route.fallback();
+    held += 1;
+    await released;
+    await route.continue();
+  });
+  await dialog.getByRole("button", { name: "Ask for a return", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("can no longer be returned");
+  await expect.poll(() => held).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button(page, "Ask for a return")).toBeFocused();
+  release();
+  await expect(button(page, "Ask for a return")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Returns" }).getByRole("heading", { name: "Returns" })).toBeFocused();
+  shopper.expectClean([refused(422, "return-requests")]);
+});
+
 // ---- 5. The switch -----------------------------------------------------------------------------------------
 
 test("off, nothing of it shows; what was asked before stays for the shopper, and for staff until it is finished", async ({ page, context, browser }) => {
