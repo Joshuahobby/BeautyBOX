@@ -40,6 +40,57 @@ describe("the hold for open return requests", () => {
     expect(mostLeft(3_000, [])).toBe(3_000);
   });
 
+  it("does not hold a limit of two orders twice when a third one gives money back", () => {
+    // The first payout left 10,000 of A and B together. C earns, a payout takes none of the three, and half of C is returned.
+    const payouts: PayoutRecord[] = [{ balanceLeft: 10_000, earnings: { A: 10_000, B: 10_000 } }, { balanceLeft: 20_000, earnings: { A: 10_000, B: 10_000, C: 10_000 } }];
+    const earned = { A: 10_000, B: 10_000, C: 5_000 };
+    expect(heldEarnings(payouts, earned, ["A", "B"])).toBe(10_000);
+    expect(heldEarnings(payouts, earned, ["A", "B", "C"])).toBe(15_000);
+  });
+
+  it("holds exactly the most that can be left, over 3,000 small histories where every way to pay is tried", () => {
+    const ids = ["A", "B", "C", "D"];
+    for (let seed = 1; seed <= 3_000; seed += 1) {
+      const next = randomOf(seed);
+      const upTo = (n: number) => Math.floor(next() * (n + 1));
+      const earnings: Record<string, number> = {};
+      const payouts: PayoutRecord[] = [];
+      let left = new Map<string, number[]>([["0,0,0,0", [0, 0, 0, 0]]]); // everything that can be left of each order
+      const step = (ways: (rest: number[]) => number[][]) => { left = new Map([...left.values()].flatMap(ways).map((rest) => [rest.join(), rest])); };
+      const change = () => ids.forEach((id, i) => {
+        if (next() < 0.4) return;
+        const by = Math.max(-(earnings[id] ?? 0), upTo(5) - 2);
+        earnings[id] = (earnings[id] ?? 0) + by;
+        step((rest) => [rest.map((value, j) => (j === i ? Math.max(0, value + by) : value))]);
+      });
+      for (let round = upTo(3); round >= 0; round -= 1) {
+        change();
+        const balanceLeft = upTo(6);
+        payouts.push({ balanceLeft, earnings: Object.fromEntries(Object.entries(earnings).filter(([, value]) => value > 0)) });
+        step((rest) => {
+          let ways: number[][] = [[]];
+          for (const value of rest) ways = ways.flatMap((way) => Array.from({ length: value + 1 }, (_, keep) => [...way, keep]));
+          return ways.filter((way) => way.reduce((a, b) => a + b, 0) <= balanceLeft);
+        });
+      }
+      change();
+      for (const waiting of [ids, ids.slice(0, 3), ids.slice(1), ["B"]]) {
+        const most = Math.max(...[...left.values()].map((rest) => rest.reduce((n, value, i) => (waiting.includes(ids[i]!) ? n + value : n), 0)));
+        expect(heldEarnings(payouts, earnings, waiting), `${seed}: ${waiting} ${JSON.stringify({ payouts, earnings })}`).toBe(most);
+      }
+    }
+  });
+
+  it("stays quick and never holds too little when very many waiting orders gave money back", () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `o${i}`);
+    const all = (value: number) => Object.fromEntries(ids.map((id) => [id, value]));
+    const payouts = Array.from({ length: 200 }, (): PayoutRecord => ({ balanceLeft: 300, earnings: all(10) }));
+    const held = heldEarnings(payouts, all(5), ids);
+    // 300 were left of 400, so 30 orders can have 5 left each. Never less than that, nor more than 5 of all 40.
+    expect(held).toBeGreaterThanOrEqual(150);
+    expect(held).toBeLessThanOrEqual(200);
+  });
+
   it("is safe over 1,000 random histories", () => {
     for (let seed = 1; seed <= 1_000; seed += 1) {
       const next = randomOf(seed);

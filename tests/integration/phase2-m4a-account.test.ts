@@ -597,8 +597,8 @@ describe("deleting an account", () => {
     const { decide, attempt, blocked, refundCase } = await goodwillRequested();
     await blocked();
     await decide("REJECT");
-    // Nothing is owed or on its way, though the case stays open.
-    expect(await refundCase()).toMatchObject({ source: "STAFF_REQUEST", state: "OPEN", refunds: [{ state: "REJECTED" }] });
+    // Nothing is owed or on its way, so its case is closed.
+    expect(await refundCase()).toMatchObject({ source: "STAFF_REQUEST", state: "CLOSED", refunds: [{ state: "REJECTED" }] });
     expect((await attempt()).status).toBe(204);
   });
 

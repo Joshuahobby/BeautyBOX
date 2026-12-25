@@ -27,30 +27,38 @@ export type PayoutRecord = { balanceLeft: number; earnings: Record<string, numbe
 
 const sum = (values: Iterable<number>) => [...values].reduce((n, value) => n + value, 0);
 
+/** So many waiting orders with a charge are worked out exactly: each one doubles the work. */
+const EXACT = 10;
+
 /**
  * The most that can still be here of the earnings `waiting` names (each once), after these payouts (the first
  * one first), when every order's part has matured `earned` by now.
+ *
+ * A payout limits what is left of all orders together. When an order is then charged for a return, the most is
+ * either with something left of it, and then less by the charge, or with nothing left of it, and then what the others
+ * can have by themselves. So the most is kept for the waiting orders without each group of the charged ones.
  */
 export function heldEarnings(payouts: PayoutRecord[], earned: Record<string, number>, waiting: string[]): number {
-  const most = new Map(waiting.map((id) => [id, 0]));
-  let counted: Record<string, number> = {};
-  let held = 0;
-  const count = (now: Record<string, number>) => {
+  const points: PayoutRecord[] = [...payouts, { balanceLeft: Infinity, earnings: earned }];
+  const matured = (point: number, id: string) => Math.max(0, points[point]?.earnings[id] ?? 0);
+  const charged = waiting.filter((id) => points.some((_, i) => matured(i, id) < matured(i - 1, id))).slice(0, EXACT);
+  /** By group, one bit for each charged order: the most that can be left of the waiting orders outside the group. */
+  let most = Array.from({ length: 2 ** charged.length }, () => 0);
+  points.forEach(({ balanceLeft }, i) => {
     for (const id of waiting) {
-      const change = Math.max(0, now[id] ?? 0) - Math.max(0, counted[id] ?? 0);
-      most.set(id, Math.max(0, most.get(id)! + change));
-      held += Math.max(0, change);
+      const change = matured(i, id) - matured(i - 1, id);
+      if (change === 0) continue;
+      const bit = charged.includes(id) ? 2 ** charged.indexOf(id) : 0;
+      most = most.map((value, group) => {
+        if (group & bit) return value;
+        if (change > 0) return value + change;
+        // A charge beyond EXACT is left out, which holds more, never less.
+        return bit ? Math.max(value + change, most[group | bit]!) : value;
+      });
     }
-    held = Math.min(held, sum(most.values()));
-    counted = now;
-  };
-  for (const { balanceLeft, earnings } of payouts) {
-    count(earnings);
-    for (const [id, amount] of most) most.set(id, Math.min(amount, balanceLeft));
-    held = Math.min(held, balanceLeft);
-  }
-  count(earned);
-  return held;
+    most = most.map((value) => Math.min(value, balanceLeft));
+  });
+  return Math.min(most[0]!, sum(waiting.map((id) => matured(points.length - 1, id))));
 }
 
 /**

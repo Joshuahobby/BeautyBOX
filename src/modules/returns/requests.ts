@@ -47,28 +47,29 @@ export const MAX_REQUESTS = 5;
 
 /**
  * While the switch is off nobody can ask, and each route answers 404 before it reads anything else. But whoever has
- * asked already is not left stranded: a route that says what it is for goes on while such a request is open. On one
- * order, only for somebody who may see that order: to anyone else every answer is the same 404, so that nobody learns
- * from another answer that there is a request.
+ * asked already is not left stranded: a route that says what it is for goes on once there has been such a request, also
+ * after the last one is finished, so that whoever finished it can read it, or send the same again when no answer came.
+ * On one order, only for somebody who may see that order: to anyone else every answer is the same 404, so that nobody
+ * learns from another answer that there is a request.
  */
-export async function assertReturnRequestsOn(openOne?: "ANY" | { orderId: string; viewer: () => Promise<OrderViewer> }): Promise<void> {
+export async function assertReturnRequestsOn(asked?: "ANY" | { orderId: string; viewer: () => Promise<OrderViewer> }): Promise<void> {
   if ((await currentSettings()).returnRequestsEnabled) return;
-  if (!openOne) throw notFound();
-  if (openOne !== "ANY" && !(await canViewOrder(openOne.orderId, await openOne.viewer()))) throw notFound();
-  const open = await db().returnRequest.findFirst({
-    where: { ...(openOne === "ANY" ? {} : { orderId: openOne.orderId }), state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true },
-  });
-  if (!open) throw notFound();
+  if (!asked) throw notFound();
+  if (asked !== "ANY" && !(await canViewOrder(asked.orderId, await asked.viewer()))) throw notFound();
+  if (!(await hasRequest(asked === "ANY" ? undefined : asked.orderId))) throw notFound();
 }
+
+const hasRequest = async (orderId?: string): Promise<boolean> =>
+  (await db().returnRequest.findFirst({ where: orderId ? { orderId } : {}, select: { id: true } })) !== null;
 
 /**
  * Whether a page shows returns: always while the switch is on. While it is off, the order page still shows what was asked
- * for that order, because our answer may be the last word on it, and the staff pages show returns until the last open
- * request is finished. The layout and the page of one request share the answer. Settings that cannot be read count as off.
+ * for that order, because our answer may be the last word on it, and the staff pages show returns once anybody has asked
+ * for one: the open ones are still to be finished, and the closed ones can be looked up. The layout and the page of one request share the answer. Settings that cannot be read count as off.
  */
 export const showsReturns = cache(async (orderId?: string): Promise<boolean> => {
   if ((await currentSettings().catch(() => null))?.returnRequestsEnabled) return true;
-  return (await db().returnRequest.findFirst({ where: orderId ? { orderId } : { state: { in: OPEN_RETURN_REQUEST_STATES } }, select: { id: true } })) !== null;
+  return hasRequest(orderId);
 });
 
 export type ReturnEstimate = {
@@ -132,6 +133,8 @@ export type ReturnOptions = {
 export type StaffReturnRequest = ReturnRequestView & {
   orderReference: string;
   decidedByStaffId: string | null;
+  /** Our messages reach the shopper by e-mail. Otherwise they read our answer only on the order page. */
+  hasEmail: boolean;
   /** The refunds of the returns recorded for this request so far. */
   recordedRefundRwf: number;
 };
@@ -296,7 +299,7 @@ export async function listReturnRequests(
     const order = orders.find((o) => o.id === row.orderId)!;
     const recorded = order.returnRecords.filter((record) => record.returnRequestId === row.id);
     return {
-      ...requestIn(order, row.id), orderReference: order.reference, decidedByStaffId: row.decidedByStaffId,
+      ...requestIn(order, row.id), orderReference: order.reference, decidedByStaffId: row.decidedByStaffId, hasEmail: Boolean(order.recipientEmail),
       recordedRefundRwf: toRwf(sum(recorded.map((record) => record.refundRwf))),
     };
   });
