@@ -659,7 +659,7 @@ Then repeat the read-only plan: it must report `27 applied; 0 pending`.
 
 ### Phase 2 Milestone 4a: shopper accounts and seller statements (24 December 2026)
 
-M4a adds one migration (DR-199 to DR-202, contract CC-57): `20261225000000_phase2_m4a_accounts`. **It has not been applied to any hosted database yet.** The M4a build reads the new settings column on every settings read, so apply the migration **before** merging M4a to `main`. `shopperAccountsEnabled` starts `false`: applying the migration and deploying the build opens no sign-in, account page or account API. **Seller statements have no switch** and go live with the build.
+M4a adds one migration (DR-199 to DR-202, contract CC-57): `20261225000000_phase2_m4a_accounts`. **It was applied to the hosted `PRODUCTION` database on 24 December 2026 at 23:39 UTC, before the merge** ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4a-deployed--24-december-2026)). The M4a build reads the new settings column on every settings read, so apply the migration **before** merging M4a to `main`. `shopperAccountsEnabled` starts `false`: applying the migration and deploying the build opens no sign-in, account page or account API. **Seller statements have no switch** and go live with the build.
 
 What the migration changes:
 

@@ -1,5 +1,41 @@
 # Test evidence
 
+## Phase 2 Milestone 4a deployed — 24 December 2026
+
+Source: `main` at `c5cbb97edc606e328a2f1dccb02f38ea83ba1945`, the merge commit of [PR #116](https://github.com/Joshuahobby/BeautyBOX/pull/116) (head `7ef7e828044b3139bcecc8b3a1e2aaaefacfa91d`).
+
+**CI on `7ef7e82`** (GitHub Actions run `51680371562`, 52 minutes): 104 unit files and 1,577 tests passed; 91 integration files passed and 2 were skipped, with 1,561 tests passed and 8 skipped; 364 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed.
+
+**Hosted migration, 24 December 2026.** Run from a checkout of `7ef7e82`. Both hosts served `5371e00` until the merge, the build that passed the DR-037 check.
+
+| Step on hosted `PRODUCTION` | Result |
+| --- | --- |
+| Read-only plan | `27 applied; 1 pending: 20261225000000_phase2_m4a_accounts` |
+| The runbook's checks before the apply | `0`, `0`, `1`, as required |
+| Apply, 23:39 UTC | Applied at the first attempt; the whole command took 6 seconds |
+| Settings column | `boolean`, not null, default `false`; no settings version has accounts on |
+| New tables | 7, with the owner of the rest of the schema; both unique indexes present |
+| `beautybox_runtime` | `SELECT`, `INSERT`, `UPDATE` on all seven; `DELETE` only on sessions, codes, addresses and favourites; no `TRUNCATE` |
+| Read-only plan again | `28 applied; 0 pending` |
+| Home page and product list on both hosts, still the old build | `200` |
+
+**Live read-only checks** on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`, 23:41 to 23:45 UTC. Both gave the same results:
+
+| Check | Result |
+| --- | --- |
+| `GET /` | `200`, `X-Beautybox-Revision: c5cbb97edc606e328a2f1dccb02f38ea83ba1945`; no sign-in link |
+| `/shop`, `/cart`, `/checkout`, `/order-access`, `/sell`, `/vendor/sign-in`, `GET /api/v1/catalog/products` | `200` |
+| `/login` and `/account` as a browser opens them | `404` |
+| `/orders` as a browser opens it | `307` to `/order-access` |
+| `GET /api/v1/account/session` and `/account/orders` | `404` |
+| `GET /api/v1/vendor/statements` and `/vendor/money` | `401` without a seller session |
+| `/help/privacy` | The text of 13 December 2026, without the account section |
+| Vercel runtime errors, last 2 hours | None |
+
+A plain request that does not say it wants a page (for example `curl` without headers) gets `200` with an empty "not found" page and `noindex` for `/login` and `/account`, as for other missing pages (DR-159).
+
+**Not run, and why:** signed-in seller and staff screens on the live site, so the statements were not opened there with real figures (no seller or staff session was used); the switch was read from the database, not from Staff → Settings; a live purchase.
+
 ## Phase 2 Milestone 4a: shopper accounts and seller statements — 24 December 2026
 
 The last full run ended on 25 December 2026. Source: branch `t3/phase2-m4`, cut from `origin/main` at `5371e001a36b06d7e79e1634b6ab165cd1c60c98`. Code head of the runs below: `39e0269dca3677c4e693f211249b793b1332d560`. Commits after it change documents and three waiting times in one browser test, which now use the usual 30 seconds; CI runs them. All runs were local on Windows with Node 22.23.1 and PostgreSQL 16, with synthetic data and simulated providers. **Nothing is merged or deployed, and `20261225000000_phase2_m4a_accounts` has not been applied to any hosted database.**
