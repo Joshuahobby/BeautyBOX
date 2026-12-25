@@ -751,7 +751,7 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
 
 ### Phase 2 Milestone 4b: return requests and verified reviews (25 December 2026)
 
-M4b adds one migration (DR-203, DR-204, contract CC-58): `20261228000000_phase2_m4b_returns_reviews`. **It is not applied to any hosted database yet.** The M4b build reads the new settings columns on every settings read, so apply the migration **before** merging M4b to `main`. Both switches start `false`: applying the migration and deploying the build opens no return request and no review.
+M4b adds one migration (DR-203, DR-204, contract CC-58): `20261228000000_phase2_m4b_returns_reviews`. **It was applied to the hosted `PRODUCTION` database on 25 December 2026 at 13:58 UTC, before the merge** ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4b-deployed--25-december-2026)). The M4b build reads the new settings columns on every settings read, so apply the migration **before** merging M4b to `main`. Both switches start `false`: applying the migration and deploying the build opens no return request and no review.
 
 What the migration changes:
 
