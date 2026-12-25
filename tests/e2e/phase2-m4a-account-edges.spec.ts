@@ -35,6 +35,15 @@ async function loseOneAnswer(page: Page, url: string | RegExp, method = "POST") 
     await route.abort("connectionreset");
   });
 }
+/**
+ * The page's own first question about the sign-in is answered: this tab carries the mark of the current sign-in.
+ * Before that, a sign-in ended by a test would be noticed by that question, and the page would leave by itself.
+ */
+const knowsSignIn = (page: Page) =>
+  page.waitForFunction(() => {
+    const visit = localStorage.getItem("bb_account_visit");
+    return visit !== null && sessionStorage.getItem("bb_account_here") === visit;
+  });
 /** What Chrome does when it restores a page from its memory. */
 const comeBack = (page: Page) => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
 /**
@@ -446,6 +455,7 @@ test("a sign-out says that checkout was cleared only when that is known", async 
   const email = address();
   await signIn(page, email);
   await expect(headerLink(page, "Your account")).toBeVisible();
+  await knowsSignIn(page);
   await endSessions(email);
   await button(page, "Sign out").click();
   await expect(text(page, "You were already signed out on this device.")).toBeVisible();
@@ -1207,6 +1217,7 @@ test("a sign-out and a deletion hide the page as soon as the server has answered
     const email = address();
     await signIn(page, email);
     await expect(button(page, press)).toBeVisible();
+    await knowsSignIn(page);
     await endSessions(email);
     await slowly(true);
     await hiddenAfter(() => button(page, press).click(), (path, method) => path === session && method === "GET");
@@ -1232,6 +1243,7 @@ test("a late answer about an ended sign-in does not undo a new one", async ({ pa
   await withOrderAlerts(page);
   const [first, next] = [address("first"), address("next")];
   await signIn(page, first);
+  await knowsSignIn(page);
   await endSessions(first);
   // The question goes out with the old cookie. Its answer takes the cookies away, and comes after the new sign-in.
   let release = () => {};
