@@ -842,7 +842,7 @@ Then repeat the read-only plan: it must report `29 applied; 0 pending`.
 **Rollback.** Leave the schema in place.
 
 - **Everything is additive.** The M4a build ignores the new columns and tables. The rollback floor does not change: it is still the M2a build (DR-180).
-- **An older build turns both switches off at its next settings save,** because it writes a new settings version without them. That includes a save by a page of the old build still open during the deployment. Check the switches in Staff → Settings after a deployment or a rollback.
+- **An older build turns both switches off at its next settings save,** because it writes a new settings version without them. That includes a save that still reaches the old build during the deployment. Check the switches in Staff → Settings after a deployment or a rollback.
 - **Once return requests have been on, finish the open ones before going back to an older build:** switch return requests off, then record, decline or close every open request in Staff → Returns. An older build does not show them and does not hold back their earnings from a payout.
 - **A payout made by an older build after M4b** has no record of what it left behind. A later request may then hold back more than needed for that shop, never less.
 - **Older builds show no ratings and no reviews.** Nothing is lost; they show again after rolling forward.
