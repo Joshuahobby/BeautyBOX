@@ -5,6 +5,7 @@ import * as productTargetRoute from "@/app/api/v1/orders/[orderId]/reviews/produ
 import * as shopTargetRoute from "@/app/api/v1/orders/[orderId]/reviews/shops/[targetId]/route";
 import * as productReviewsRoute from "@/app/api/v1/catalog/products/[slug]/reviews/route";
 import * as productRoute from "@/app/api/v1/catalog/products/[slug]/route";
+import * as shopRoute from "@/app/api/v1/shops/[slug]/route";
 import * as shopReviewsRoute from "@/app/api/v1/shops/[slug]/reviews/route";
 import * as reportsRoute from "@/app/api/v1/reviews/[reviewId]/reports/route";
 import * as staffReviewsRoute from "@/app/api/v1/staff/reviews/route";
@@ -540,6 +541,42 @@ describe("privacy", () => {
     expect([await productRating(part!.productId), await shopRating(part!.sellerId)]).toEqual([{ sum: 0, count: 0 }, { sum: 0, count: 0 }]);
   });
 
+  it("shows and takes reports only for what shoppers can see now", async () => {
+    const { customer } = await account();
+    const [own, part] = await order(customer, [{ ...ONE, firstParty: true }, ONE]);
+    await transaction((tx) => syncFirstPartySlices(tx, own!.orderId));
+    const [ownReview, p, s] = [await reviewProduct(customer, own!, 5), await reviewProduct(customer, part!, 5), await reviewShop(customer, part!, 5)];
+    const { slug } = await db().seller.findUniqueOrThrow({ where: { id: part!.sellerId } });
+    /** Status of: the product's reviews, the shop's reviews, a report on each. */
+    const seen = async () => [
+      (await publicProduct(part!.slug)).status, (await publicShop(part!.sellerId)).status, (await report(p.reviewId)).status, (await report(s.reviewId)).status,
+    ];
+    const reports = () => db().reviewReport.count();
+
+    // The marketplace is off: only BeautyBOX's own product is left.
+    await setShopperAccountsForTests(true, true, { reviews_enabled: true, marketplace_enabled: false });
+    expect(await seen()).toEqual([404, 404, 404, 404]);
+    expect((await publicProduct(own!.slug)).body.items).toMatchObject([{ reviewId: ownReview.reviewId }]);
+    await setShopperAccountsForTests(true, true, { reviews_enabled: true, marketplace_enabled: true });
+
+    // The product is not approved, which also takes it off the shop (a database rule): the shop stays open.
+    for (const state of ["PENDING_REVIEW", "REJECTED", "SUSPENDED"]) {
+      await ownerQuery(`UPDATE commerce.products SET publish_state = 'DRAFT', moderation_state = $2::commerce."ProductModerationState" WHERE id = $1`, [part!.productId, state]);
+      expect([(await publicProduct(part!.slug)).status, (await report(p.reviewId)).status, (await publicShop(part!.sellerId)).status], state).toEqual([404, 404, 200]);
+    }
+    await ownerQuery(`UPDATE commerce.products SET publish_state = 'PUBLISHED', moderation_state = 'APPROVED' WHERE id = $1`, [part!.productId]);
+
+    // The owner paused the shop: its page says only that, so its reviews and products are not shown either.
+    await db().seller.update({ where: { id: part!.sellerId }, data: { isPaused: true } });
+    const page = await new TestBrowser().call(shopRoute.GET, "GET", `/shops/${slug}`, { params: { slug: slug! } });
+    expect(page.body).toEqual({ status: "PAUSED", shopName: expect.any(String), slug });
+    expect(await seen()).toEqual([404, 404, 404, 404]);
+    expect(await reports()).toBe(0);
+    await db().seller.update({ where: { id: part!.sellerId }, data: { isPaused: false } });
+    expect(await seen()).toEqual([200, 200, 200, 200]);
+    expect(await reports()).toBe(2);
+  });
+
   it("keeps the stars and removes the words and name when the account is deleted", async () => {
     const { customer, email } = await account();
     const [part] = await order(customer);
@@ -603,6 +640,67 @@ describe("reports and staff", () => {
     expect(answers.at(-1)).toBe(429);
   });
 
+  it("closes a report and changes nothing else when staff keep the review as it is", async () => {
+    const { customer, email } = await account();
+    const [part, second] = await order(customer, [ONE, ONE]);
+    const state = (id: string) => db().productReview.findUniqueOrThrow({ where: { id } });
+    const open = (id: string) => db().reviewReport.count({ where: { productReviewId: id, resolvedAt: null } });
+    const offered = async (id: string) => (await staffReviews(ops, { filter: "REPORTED" })).items.find((i) => i.reviewId === id)!.decisions;
+    const keep = async (id: string, decision: Decision) => {
+      const before = await state(id);
+      const rating = await productRating(before.productId);
+      expect(await open(id)).toBe(1);
+      expect(await offered(id)).toContain(decision);
+      expect(await decide(id, decision)).toEqual({ reviewId: id, kind: "PRODUCT", ratingState: before.ratingState, textState: before.textState, version: before.version });
+      expect(await state(id)).toEqual(before);
+      expect([await productRating(before.productId), await open(id)]).toEqual([rating, 0]);
+      expect((await staffReviews(ops, { filter: "REPORTED" })).items.map((i) => i.reviewId)).not.toContain(id);
+      expect(await db().auditEvent.findFirstOrThrow({ where: { entityId: id, action: "REVIEW_DECIDED" }, orderBy: { occurredAt: "desc" } })).toMatchObject({ afterSummary: { decision } });
+      await expectDomainError(decide(id, decision), "ACTION_NOT_ALLOWED"); // nothing is open any more
+    };
+
+    // Abusive words are hidden, the honest stars stay, and somebody else reports the review.
+    const { reviewId } = await reviewProduct(customer, part!, 2, { body: WORDS });
+    await decide(reviewId, "HIDE_TEXT");
+    expect((await report(reviewId)).status).toBe(200);
+    await keep(reviewId, "HIDE_TEXT");
+    expect(await productRating(part!.productId)).toEqual({ sum: 2, count: 1 });
+    expect((await publicProduct(part!.slug)).body.items).toMatchObject([{ stars: 2, body: null }]);
+
+    // A report that arrives while staff hide the whole review.
+    await decide(reviewId, "HIDE_REVIEW");
+    await db().reviewReport.create({ data: { productReviewId: reviewId, reason: "OTHER", reporterHash: "late" } });
+    await keep(reviewId, "HIDE_REVIEW");
+
+    // Reported, then written again by somebody who sells elsewhere by now: held, with new words to read.
+    const other = await reviewProduct(customer, second!, 4, { body: WORDS });
+    await report(other.reviewId);
+    const elsewhere = await approvedVendor();
+    await db().sellerMembership.updateMany({ where: { sellerId: elsewhere.sellerId }, data: { email } });
+    expect(await reviewProduct(customer, second!, 4, { body: "New words", expectedVersion: other.version })).toMatchObject({ ratingState: "HELD", textState: "PENDING" });
+    await keep(other.reviewId, "KEEP");
+  });
+
+  it("lists the reported reviews by their first open report, page by page", async () => {
+    const { customer } = await account();
+    const [one, two] = await order(customer, [ONE, ONE]);
+    const [a, b, c, closed] = [await reviewProduct(customer, one!, 5, { body: WORDS }), await reviewShop(customer, one!, 4), await reviewProduct(customer, two!, 3), await reviewShop(customer, two!, 2)];
+    const from = (host: number) => new TestBrowser(`203.0.113.${host}`);
+    await report(closed.reviewId, "OTHER", from(1));
+    await decide(closed.reviewId, "RESTORE");
+    await report(c.reviewId, "OFFENSIVE", from(1));
+    await report(b.reviewId, "OTHER", from(1));
+    await report(c.reviewId, "LOOKS_FAKE", from(2));
+    const first = await staffReviews(ops, { filter: "REPORTED", limit: 1 });
+    expect(first.items).toMatchObject([{ reviewId: c.reviewId, openReports: 2, reportReasons: ["LOOKS_FAKE", "OFFENSIVE"] }]);
+    const second = await staffReviews(ops, { filter: "REPORTED", limit: 1, cursor: first.nextCursor! });
+    expect(second).toMatchObject({ items: [{ reviewId: b.reviewId, kind: "SHOP", openReports: 1 }], nextCursor: null });
+    // The other lists say how often each review is reported, too.
+    await report(a.reviewId, "OTHER", from(3));
+    expect((await staffReviews(ops, { filter: "WAITING" })).items).toMatchObject([{ reviewId: a.reviewId, openReports: 1 }]);
+    expect((await staffReviews(ops, { filter: "ALL" })).items.map((i) => [i.reviewId, i.openReports])).toEqual([[closed.reviewId, 0], [c.reviewId, 2], [b.reviewId, 1], [a.reviewId, 1]]);
+  });
+
   it("lets only reviews.moderate read and decide, with a safe reason, one page at a time", async () => {
     const { customer } = await account();
     const [part] = await order(customer);
@@ -637,12 +735,16 @@ describe("reports and staff", () => {
 // ---- the switch ---------------------------------------------------------------------------------
 
 describe("the reviewsEnabled switch", () => {
-  it("answers 404 on every new route while it is off, and a product then shows no rating", async () => {
+  it("answers 404 on every new route while it is off, and products and shops then show no rating", async () => {
     const { browser, customer } = await account();
     const [part] = await order(customer);
     const { reviewId } = await reviewProduct(customer, part!, 5);
     const product = () => browser.call(productRoute.GET, "GET", `/catalog/products/${part!.slug}`, { params: { slug: part!.slug } });
+    await reviewShop(customer, part!, 4);
+    const { slug } = await db().seller.findUniqueOrThrow({ where: { id: part!.sellerId } });
+    const shop = async () => (await browser.call(shopRoute.GET, "GET", `/shops/${slug}`, { params: { slug: slug! } })).body.shop;
     expect((await product()).body).toMatchObject({ ratingCount: 1, ratingAverage: 5 });
+    expect(await shop()).toMatchObject({ ratingCount: 1, ratingAverage: 4 });
     await setShopperAccountsForTests(true, true, { reviews_enabled: false });
     const staff = `${ops.authUserId}:aal2`;
     const params = { orderId: part!.orderId, targetId: part!.lineId };
@@ -659,6 +761,7 @@ describe("the reviewsEnabled switch", () => {
     ];
     expect(answers.map((a) => [a.status, a.body.code])).toEqual(answers.map(() => [404, "NOT_FOUND"]));
     expect((await product()).body).toMatchObject({ ratingCount: 0, ratingAverage: null });
+    expect(await shop()).toMatchObject({ ratingCount: 0, ratingAverage: null });
 
     // Reading goes on without shopper accounts, writing does not.
     await setShopperAccountsForTests(false, true, { reviews_enabled: true });

@@ -150,7 +150,7 @@ describe("public shops", () => {
   });
 
   it("lists BeautyBOX first, then the visible shops by name, and never a hidden, paused, suspended, inactive or slugless one", async () => {
-    await openMarketplace();
+    await openMarketplace({ reviews_enabled: true }); // shows shop ratings
     await giveOfficialShopASlug();
     const zuri = await pilotShop("Zuri Beauty");
     const amani = await pilotShop("Amani Skin", { hours: null });

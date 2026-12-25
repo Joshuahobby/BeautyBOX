@@ -474,7 +474,7 @@ export const staffReviewQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).optional(),
 });
 export const staffReviewDecisionInput = z.strictObject({
-  decision: z.enum(["PUBLISH_TEXT", "HIDE_TEXT", "HIDE_REVIEW", "RESTORE"]),
+  decision: z.enum(["PUBLISH_TEXT", "HIDE_TEXT", "HIDE_REVIEW", "RESTORE", "KEEP"]),
   reason: z.string().max(500),
   expectedVersion: safeInt(1),
 });

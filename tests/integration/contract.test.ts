@@ -2214,6 +2214,7 @@ describe("API contract conformance (v1.1)", () => {
     const admin = await staffHeader("ADMIN");
     const finance = await staffHeader("FINANCE");
     await setMarketplaceForTests(true);
+    await setShopperAccountsForTests(false, (await currentSettings()).notificationsEnabled, { reviews_enabled: true }); // shows shop ratings
     await db().seller.update({ where: { id: shop.seller.id }, data: { slug: "beautybox-official" } });
     const pilot = await approvedVendor();
     const slug = (await db().seller.update({

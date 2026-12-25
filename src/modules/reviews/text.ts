@@ -10,10 +10,40 @@ import { hasSensitiveIdentifier } from "@/modules/shared/sensitive-text";
 export const MAX_BODY = 1000;
 export const MAX_NAME = 40;
 
-/** Eight letters or digits after BB. An order number has no I, L, O or U, and "BB lipstick" is no order number. */
-const LIKE_AN_ORDER_NUMBER = /\bBB[- ]?([A-Z0-9]{4}[- ]?[A-Z0-9]{4})\b/gi;
-const withoutBbWords = (text: string) =>
-  text.replace(LIKE_AN_ORDER_NUMBER, (match, code: string) => (/\d/.test(code) || !/[ILOU]/i.test(code) ? match : ` ${code}`));
+/** What Neza's screen takes for an order number: BB and eight letters or digits, such as "BB face mask". */
+const AFTER_BB = /\bBB([- ]?)([A-Z0-9]{4})([- ]?)([A-Z0-9]{4})\b/gi;
+/** What one is made of (orders/reference.ts): no 0, 1, I, L, O or U. */
+const CODE = /^[2-9A-HJKMNP-TV-Z]{8}$/i;
+/** Letters only are words, unless they are written as an order number is: BB-ABCD-EFGH. */
+const hasOrderNumber = (text: string) =>
+  [...text.matchAll(AFTER_BB)].some(([, a, one, b, two]) => CODE.test(one! + two!) && (/\d/.test(one! + two!) || (a === "-" && b === "-")));
+
+// Prices, dates and scores side by side can hold as many digits as a phone number: "7 900 - 12 500 RWF",
+// "24/12/2026 12000 RWF". A row of digits is taken out only when all of it reads as such amounts, each one apart
+// from the next. A phone number spaced in the usual ways never does: its parts begin with 0 or + or are too short.
+// One that is spaced like two prices ("7 881 - 23 456") passes; staff read it before it shows.
+//
+// Every row can be read in one way only, so that a long one cannot keep the server busy: keep it so.
+const DATE = "(?:(?:0?[1-9]|[12]\\d|3[01])[./-](?:0?[1-9]|1[0-2])[./-](?:19|20)\\d{2}|(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01]))";
+const YEAR = "(?:19|20)\\d{2}";
+const TIME = "(?:[01]?\\d|2[0-3]):[0-5]\\d";
+/** 7 900, 12,500, 1.200.000 or, without a mark, a round 5000. Not 250 788, the start of a phone number. */
+const AMOUNT = "(?!250[ .,]7[2389])(?:[1-9]\\d{0,2}[ .,]\\d{3}|[1-9](?:[ .,]\\d{3}){2}|(?!(?:19|20)\\d{2}(?!\\d))[1-9]\\d{1,3}[05]0)";
+const SCORE = "(?:10|\\d)/(?:10|5)(?![\\d/])";
+const MARK = `(?:${DATE}|${TIME}|${YEAR})`;
+const VALUE = `(?:${AMOUNT}|${SCORE})(?: (?:${DATE}|${TIME})(?: ${MARK})*)?`;
+/** An amount with the dates and times around it, a date and a small count ("24/12/2026 2 pieces"), or dates alone. */
+const ITEM = `(?:${VALUE}|${MARK}(?: ${MARK})*(?: ${VALUE}|(?<=[./-]\\d{2,4}) \\d{1,2})?)(?!\\d)`;
+/** Between two amounts: a sign or a line break, or a comma, full stop or colon with a space after it. */
+const APART = "(?:[^\\S\\n]*(?:\\n|[^\\s\\d.,:+\\p{L}\\p{N}])|[.,:]\\s)[^\\d+\\p{L}\\p{N}]*";
+const AMOUNTS = new RegExp(`^${ITEM}(?:${APART}${ITEM})*$`, "u");
+const DIGIT_ROW = /(?:\+\s?)?\d(?:[^\p{L}\p{N}]*\d)*/gu;
+const withoutAmounts = (text: string) =>
+  text.replace(DIGIT_ROW, (row) => (row.replace(/\D/g, "").length >= 9 && AMOUNTS.test(row) ? "…" : row));
+
+/** "5000 RWF @ Simba" is a place. A handle or an address has the sign next to it. */
+const AT_A_PLACE = /(?<=^|\s)@(?=\s)/g;
+const MAILBOX = /@\s*(?:gmail|googlemail|yahoo|hotmail|outlook|icloud)\b/i;
 
 /** A Rwandan mobile number, once whatever stood between its digits (commas, slashes, emoji) is gone. */
 const RWANDA_MOBILE = /(?<!\d)(?:(?:00)?250|0)?7[2389]\d{7}(?!\d)/;
@@ -26,8 +56,9 @@ const SPELLED_DOMAIN = /\b[a-z0-9-]{2,}\s*[([]?\s*(?:dot|point)\s*[)\]]?\s*(?:co
 
 export function hasContactDetails(text: string): boolean {
   const seen = text.normalize("NFKC").replace(/[\p{Cf}\p{Zl}\p{Zp}\uFE0F\u20E3]/gu, "");
-  return screen(withoutBbWords(seen)) !== null || hasSensitiveIdentifier(seen) || RWANDA_MOBILE.test(joinedDigits(seen))
-    || DOMAIN.test(seen) || PATH.test(seen) || SPELLED_DOMAIN.test(seen);
+  const rest = withoutAmounts(seen);
+  return hasOrderNumber(seen) || screen(rest.replace(AFTER_BB, "$2$3$4").replace(AT_A_PLACE, "at")) !== null || hasSensitiveIdentifier(rest)
+    || RWANDA_MOBILE.test(joinedDigits(rest)) || MAILBOX.test(seen) || DOMAIN.test(seen) || PATH.test(seen) || SPELLED_DOMAIN.test(seen);
 }
 
 export type ReviewWords = { body: string | null; displayName: string | null };

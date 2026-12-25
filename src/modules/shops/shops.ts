@@ -30,8 +30,9 @@ export type PublicShop = {
   bio: string | null;
   logoUrl: string | null;
   bannerUrl: string | null;
+  /** Customers whose review counts (DR-204). 0 and null without one, and while reviews are switched off. */
   ratingCount: number;
-  /** One decimal place; null until the shop has a rating. */
+  /** One decimal place. */
   ratingAverage: number | null;
   /** Products a shopper can see now that have at least one active option. */
   productCount: number;
@@ -84,8 +85,8 @@ async function shopViews(rows: readonly ShopRow[], scope: Awaited<ReturnType<typ
       bio: row.bio,
       logoUrl: null,
       bannerUrl: null,
-      ratingCount: row.shopRatingCount,
-      ratingAverage: ratingAverage(row.shopRatingSum, row.shopRatingCount),
+      ratingCount: scope.reviewsEnabled ? row.shopRatingCount : 0,
+      ratingAverage: scope.reviewsEnabled ? ratingAverage(row.shopRatingSum, row.shopRatingCount) : null,
       productCount: productCount.get(row.id) ?? 0,
       openNow: state.openNow,
       nextOpenLabel: state.nextOpenLabel,
