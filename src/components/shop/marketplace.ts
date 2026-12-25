@@ -10,6 +10,7 @@
 // - Shop page address. A shop without one (`slug: null`) is named but never linked or saved.
 
 import type { MarketNav } from "@/lib/market-nav";
+import { customers } from "@/lib/review-words";
 import type { Cart, CartLine, CartMarketplace, Checkout } from "@/lib/types";
 import type { OrderSummary } from "@/modules/customers/orders";
 
@@ -71,10 +72,10 @@ export function shopStatusText(status: ShopStatus): string {
   return status.note ? `${status.label} · ${status.note}` : status.label;
 }
 
-/** "New shop" until the shop has a rating; then "4.6 · 12 ratings". */
+/** "New shop" until the shop has a rating; then "4.6 from 12 customers". */
 export function ratingLabel(shop: { ratingCount: number; ratingAverage: number | null }): string {
   if (shop.ratingCount <= 0 || shop.ratingAverage === null) return "New shop";
-  return `${shop.ratingAverage.toFixed(1)} · ${countLabel(shop.ratingCount, "rating", "ratings")}`;
+  return `${shop.ratingAverage.toFixed(1)} ${customers(shop.ratingCount)}`;
 }
 
 /** The one-tap WhatsApp link that shares a shop's page. `url` is the page's full address. */

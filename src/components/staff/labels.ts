@@ -119,3 +119,24 @@ export function moderationDoneMessage(decision: "APPROVE" | "REJECT" | "SUSPEND"
   if (sellerNotified) return decision === "APPROVE" ? `${done} The seller has been told.` : `${done} The seller has been told and can see your note.`;
   return decision === "APPROVE" ? `${done} ${NO_EMAIL}` : `${done} The seller can see your note in the seller app. ${NO_EMAIL}`;
 }
+
+// Staff → Reviews (Phase 2 M4b, DR-204).
+export const REVIEW_RATING_LABEL: Record<"COUNTED" | "HELD" | "HIDDEN", [string, "ok" | "warn" | "danger" | "plain"]> = {
+  COUNTED: ["Stars count", "ok"],
+  HELD: ["Stars wait for a check", "warn"],
+  HIDDEN: ["Review hidden", "danger"],
+};
+export const REVIEW_TEXT_LABEL: Record<"NONE" | "PENDING" | "PUBLISHED" | "HIDDEN", [string, "ok" | "warn" | "danger" | "plain"]> = {
+  NONE: ["No words", "plain"],
+  PENDING: ["Words wait for a check", "warn"],
+  PUBLISHED: ["Words public", "ok"],
+  HIDDEN: ["Words hidden", "danger"],
+};
+export const REVIEW_FLAG_LABEL: Record<string, string> = { SELLER: "Written by another seller" };
+export const REPORT_REASON_LABEL: Record<string, string> = {
+  NOT_ABOUT_PRODUCT: "Not about this product or shop",
+  OFFENSIVE: "Offensive",
+  PRIVATE_INFORMATION: "Private information",
+  LOOKS_FAKE: "Looks fake",
+  OTHER: "Something else",
+};

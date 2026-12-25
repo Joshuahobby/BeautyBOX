@@ -184,6 +184,45 @@
   border-color: transparent;
 }
 
+/* Staff, Reviews: what a shopper wrote, whole and as typed. */
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+
+.decisions {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.quote {
+  margin: 0;
+  max-width: 65ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.reviewTitle {
+  overflow-wrap: anywhere;
+}
+
+.reviewCell {
+  width: 36%;
+  min-width: 200px;
+}
+
+.aboutCell {
+  width: 24%;
+  min-width: 144px;
+}
+
+.reviewCell > * + * {
+  margin-top: var(--space-2);
+}
+
 .back {
   display: inline-flex;
   align-items: center;

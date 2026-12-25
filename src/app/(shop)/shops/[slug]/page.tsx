@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import { ArrowLeft, Clock, MapPin, MessageCircle, Package, Star, Store } from "lucide-react";
 import { ProductGrid } from "@/components/commerce/ProductCard";
+import { Reviews } from "@/components/market/Reviews";
 import { ButtonLink } from "@/components/ui/Button";
 import { ShopAvatar, ShopStatusPill } from "@/components/shop/ShopBits";
 import { countLabel, ratingLabel, shareShopHref, shopHref, shopStatus } from "@/components/shop/marketplace";
@@ -11,6 +12,7 @@ import styles from "@/components/shop/Shop.module.css";
 import { describeHours } from "@/lib/weekly-hours";
 import { messages } from "@/messages";
 import { listProducts } from "@/modules/catalog/catalog";
+import { listShopReviews } from "@/modules/reviews/public";
 import { currentSettings } from "@/modules/settings/settings";
 import { isDomainError } from "@/modules/shared/errors";
 import { getPublicShopSummary, type PublicShopSummaryResult } from "@/modules/shops/shops";
@@ -107,6 +109,8 @@ export default async function ShopPage({ params, searchParams }: { params: Param
   const rawCursor = (await searchParams).cursor;
   const cursor = typeof rawCursor === "string" && rawCursor.length > 0 && rawCursor.length <= 200 ? rawCursor : null;
   const page = await productsPage(shop.slug, cursor);
+  // M4b (DR-204). A list that cannot be read never breaks the page.
+  const reviews = (await currentSettings()).reviewsEnabled ? { first: await listShopReviews(shop.slug).catch(() => null) } : null;
   const status = shopStatus(shop);
   const base = shopHref(shop.slug);
 
@@ -198,6 +202,17 @@ export default async function ShopPage({ params, searchParams }: { params: Param
           </div>
         )}
       </section>
+
+      {reviews ? (
+        <section id="reviews" className={styles.reviews} aria-labelledby="shop-reviews-title">
+          <div className={styles.sectionHead}>
+            <h2 id="shop-reviews-title" className={styles.sectionTitle}>
+              Reviews of {shop.name}
+            </h2>
+          </div>
+          <Reviews of="shop" slug={shop.slug} first={reviews.first} rating={shop} />
+        </section>
+      ) : null}
     </div>
   );
 }

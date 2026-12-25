@@ -269,8 +269,8 @@ describe("shop facts", () => {
   it('says "New shop" until there is a rating', () => {
     expect(ratingLabel({ ratingCount: 0, ratingAverage: null })).toBe("New shop");
     expect(ratingLabel({ ratingCount: 3, ratingAverage: null })).toBe("New shop");
-    expect(ratingLabel({ ratingCount: 1, ratingAverage: 5 })).toBe("5.0 · 1 rating");
-    expect(ratingLabel({ ratingCount: 12, ratingAverage: 4.6 })).toBe("4.6 · 12 ratings");
+    expect(ratingLabel({ ratingCount: 1, ratingAverage: 5 })).toBe("5.0 from 1 customer");
+    expect(ratingLabel({ ratingCount: 12, ratingAverage: 4.6 })).toBe("4.6 from 12 customers");
   });
 
   it("builds the shop page address and the WhatsApp share link", () => {
@@ -358,7 +358,7 @@ describe("marketplace open: shops and attribution", () => {
     expect(page).toContain('href="/shops/inzozi-beauty"');
     expect(textOf(page)).toContain("Closed now");
     expect(textOf(page)).toContain("Opens tomorrow at 08:00");
-    expect(textOf(page)).toContain("4.6 · 12 ratings");
+    expect(textOf(page)).toContain("4.6 from 12 customers");
     expect(textOf(page)).not.toContain("coming soon");
     expect((await shopsMetadata()).robots).toBeUndefined();
   });

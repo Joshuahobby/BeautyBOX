@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
   { href: "/staff/offers", label: "Offers", capability: "catalog.read" },
   { href: "/staff/bundles", label: "Bundles", capability: "catalog.read" },
   { href: "/staff/moderation", label: "Moderation", capability: "catalog.moderate" },
+  { href: "/staff/reviews", label: "Reviews", capability: "reviews.moderate" },
   { href: "/staff/stock", label: "Stock", capability: "catalog.read" },
   { href: "/staff/finance", label: "Payments & refunds", capability: "payments.read" },
   { href: "/staff/suppliers", label: "Suppliers", capability: "suppliers.read" },
@@ -23,8 +24,8 @@ const NAV: { href: string; label: string; capability: Capability }[] = [
 ];
 
 /** A08-A10 shell: individual staff identity always visible; navigation shows only permitted areas. */
-export function StaffShell({ staff, capabilities, children }: { staff: StaffIdentity; capabilities: readonly Capability[]; children: React.ReactNode }) {
-  const items = NAV.filter((n) => capabilities.includes(n.capability) || (n.href === "/staff" && capabilities.length > 0));
+export function StaffShell({ staff, capabilities, reviewsEnabled, children }: { staff: StaffIdentity; capabilities: readonly Capability[]; reviewsEnabled: boolean; children: React.ReactNode }) {
+  const items = NAV.filter((n) => n.href !== "/staff/reviews" || reviewsEnabled).filter((n) => capabilities.includes(n.capability) || (n.href === "/staff" && capabilities.length > 0));
   return (
     <div className={styles.shell}>
       <a href="#main" className="skip-link">

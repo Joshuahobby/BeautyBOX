@@ -1,5 +1,6 @@
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
+import { REFUSED } from "@/lib/review-words";
 import { audit } from "@/modules/audit/audit";
 import { lockActiveCustomer, type CustomerContext } from "@/modules/customers/identity";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
@@ -42,13 +43,6 @@ export type ReviewableOrder = {
 export type ReviewTarget = { kind: "PRODUCT"; orderLineId: string } | { kind: "SHOP"; vendorOrderId: string };
 export type ReviewInput = { stars: 1 | 2 | 3 | 4 | 5; body?: string; displayName?: string; expectedVersion: number | null };
 
-const REFUSED: Record<ReviewRefusal, string> = {
-  NOT_DELIVERED: "You can review this once it is delivered.",
-  TOO_LATE: "Reviews are open for 90 days after delivery.",
-  RETURNED: "You returned this because you changed your mind, so it cannot be reviewed.",
-  OWN_SHOP: "You cannot review your own shop.",
-  ALREADY_REVIEWED: "This already has a review.",
-};
 const refuse = (why: ReviewRefusal) => new DomainError("ACTION_NOT_ALLOWED", REFUSED[why]);
 const changed = () => new DomainError("VERSION_CONFLICT", "This review changed since you opened it. Reload to see it as it is now.");
 
