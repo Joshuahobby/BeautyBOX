@@ -11,6 +11,7 @@ import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
 import { characters, starLabel, STARS, type StarCount } from "@/lib/review-words";
+import { cleanText } from "@/modules/customers/text";
 import type { ReviewableOrder, ReviewView } from "@/modules/reviews/reviews";
 
 /** One thing on the order that has, or can get, a review: a product or a shop. */
@@ -22,7 +23,13 @@ export const reviewPath = (orderId: string, part: ReviewPart) =>
   `/orders/${orderId}/reviews/${part.kind === "PRODUCT" ? "products" : "shops"}/${part.id}`;
 
 /** What is typed. It is kept in the page only, never in browser storage. */
-export type Draft = { stars: StarCount | null; body: string; displayName: string };
+export type Draft = {
+  stars: StarCount | null;
+  body: string;
+  displayName: string;
+  /** The last try, while it may have worked without an answer: the same review is sent again with the same key. */
+  sent?: { key: string; body: string };
+};
 export const draftOf = (review: ReviewView | null): Draft => ({
   stars: STARS.find((stars) => stars === review?.stars) ?? null,
   body: review?.body ?? "",
@@ -34,15 +41,29 @@ const FIELDS = ["stars", "body", "displayName"] as const;
 type Errors = Partial<Record<(typeof FIELDS)[number], string>>;
 const ID = { stars: "review-stars-1", body: "review-body", displayName: "review-name" };
 
+/** What the server keeps of it, and counts: without spaces in a row and without what cannot be seen. */
+const kept = (draft: Draft) => ({ body: cleanText(draft.body, { lines: true }), displayName: cleanText(draft.displayName) });
+
 function check(draft: Draft): Errors {
   const errors: Errors = {};
   if (!draft.stars) errors.stars = "Choose 1 to 5 stars.";
+  const words = kept(draft);
   for (const field of ["body", "displayName"] as const)
-    if (characters(draft[field].trim()) > MAX[field]) errors[field] = `Use ${MAX[field]} characters or fewer.`;
+    if (characters(words[field]) > MAX[field]) errors[field] = `Use ${MAX[field]} characters or fewer.`;
   return errors;
 }
 
-function StarChoice({ value, onChange, error }: { value: StarCount | null; onChange: (stars: StarCount) => void; error?: string }) {
+function StarChoice({
+  value,
+  onChange,
+  error,
+  readOnly,
+}: {
+  value: StarCount | null;
+  onChange: (stars: StarCount) => void;
+  error?: string;
+  readOnly: boolean;
+}) {
   return (
     <div className={styles.field}>
       <p id="review-stars-label" className={styles.label}>
@@ -52,6 +73,7 @@ function StarChoice({ value, onChange, error }: { value: StarCount | null; onCha
         role="radiogroup"
         aria-labelledby="review-stars-label"
         aria-required="true"
+        aria-readonly={readOnly || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? "review-stars-error" : undefined}
         className={styles.choice}
@@ -87,7 +109,7 @@ function StarChoice({ value, onChange, error }: { value: StarCount | null; onCha
 
 /**
  * Writes or changes the review of one part of an order. The caller holds what is typed, so it survives a
- * failed save, a skip and a closed drawer; and it goes with the page. Give it the part's id as `key`.
+ * failed save, a skip and a closed drawer, with the key of a try that got no answer; and it goes with the page. Give it the part's id as `key`.
  */
 export function ReviewForm({
   orderId,
@@ -116,10 +138,10 @@ export function ReviewForm({
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<"changed" | "gone" | null>(null);
   const lock = useRef(false);
-  // A try without an answer may have worked: the same review is sent again with the same key.
-  const sent = useRef<{ key: string; body: string } | null>(null);
 
   function set(next: Partial<Draft>) {
+    // What is on its way is what the shopper reads. (A radio button has no readOnly of its own.)
+    if (busy) return;
     setErrors((before) => ({ ...before, ...Object.fromEntries(Object.keys(next).map((field) => [field, undefined])) }));
     onChange({ ...draft, ...next });
   }
@@ -137,20 +159,21 @@ export function ReviewForm({
     onBusy(true);
     setError(null);
     setNotice(null);
-    // From here on it is what the shopper wants, also where they left the old review as it was.
-    onChange(draft);
+    const words = kept(draft);
     const body = {
       stars: draft.stars,
-      ...(draft.body.trim() ? { body: draft.body } : {}),
-      ...(draft.displayName.trim() ? { displayName: draft.displayName } : {}),
+      ...(words.body ? { body: draft.body } : {}),
+      ...(words.displayName ? { displayName: draft.displayName } : {}),
       expectedVersion: part.expectedVersion,
     };
     const same = JSON.stringify(body);
-    if (sent.current?.body !== same) sent.current = { key: newIdempotencyKey(), body: same };
+    const sent = draft.sent?.body === same ? draft.sent : { key: newIdempotencyKey(), body: same };
+    // From here on it is what the shopper wants, also where they left the old review as it was.
+    onChange({ ...draft, sent });
     try {
-      onSaved(await api<ReviewView>(reviewPath(orderId, part), { method: "PUT", body, idempotencyKey: sent.current.key }));
+      onSaved(await api<ReviewView>(reviewPath(orderId, part), { method: "PUT", body, idempotencyKey: sent.key }));
     } catch (e) {
-      if (isDefiniteRejection(e)) sent.current = null;
+      if (isDefiniteRejection(e)) onChange({ ...draft, sent: undefined });
       if (e instanceof ApiError && e.code === "VERSION_CONFLICT") {
         await onReload();
         setNotice("changed");
@@ -162,10 +185,10 @@ export function ReviewForm({
     }
   }
 
-  const written = characters(draft.body.trim());
+  const written = characters(kept(draft).body);
   return (
     <form className={styles.form} onSubmit={send} noValidate>
-      <StarChoice value={draft.stars} onChange={(stars) => set({ stars })} error={errors.stars} />
+      <StarChoice value={draft.stars} onChange={(stars) => set({ stars })} error={errors.stars} readOnly={busy} />
       <p id="review-rule" className={styles.help}>
         Do not write phone numbers, e-mail addresses, links or order numbers. We check your words before other shoppers see them.
       </p>
@@ -174,6 +197,7 @@ export function ReviewForm({
         label="Your words"
         optional
         rows={4}
+        readOnly={busy}
         value={draft.body}
         onChange={(event) => set({ body: event.target.value })}
         error={errors.body}
@@ -185,10 +209,11 @@ export function ReviewForm({
         label="Your name"
         optional
         autoComplete="nickname"
+        readOnly={busy}
         value={draft.displayName}
         onChange={(event) => set({ displayName: event.target.value })}
         error={errors.displayName}
-        help="Shown with your review. Leave it empty to stay unnamed."
+        help="Shown only together with your words, after we check them. Leave it empty to stay unnamed."
       />
       {notice === "changed" ? (
         <Notice tone="warning" role="alert" title="This review changed since you opened it.">

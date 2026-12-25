@@ -7,40 +7,20 @@ import { Stars } from "@/components/market/Stars";
 import { Notice } from "@/components/ui/Notice";
 import { api, ApiError } from "@/lib/api-client";
 import { formatKigaliDateTime } from "@/messages";
-import { changesReview, type ReviewDecision } from "@/modules/reviews/decisions";
 import type { StaffReview } from "@/modules/reviews/moderation";
 import { ActionDialog } from "./ActionDialog";
-import { REPORT_REASON_LABEL, REVIEW_FLAG_LABEL, REVIEW_RATING_LABEL, REVIEW_TEXT_LABEL } from "./labels";
+import { REPORT_REASON_LABEL, REVIEW_FLAG_LABEL, REVIEW_RATING_LABEL } from "./labels";
+import { reviewChoices, reviewWordsLabel } from "./review-choices";
 import staff from "./Staff.module.css";
 import styles from "./Vendors.module.css";
 
 const CHANGED = "This review changed since you opened it.";
 const BADGE = { ok: styles.badgeOk, warn: styles.badgeWarn, danger: styles.badgeDanger, plain: styles.badge } as const;
 
-type Change = { label: string; does: string; done: string };
-const CHANGES: Record<Exclude<ReviewDecision, "KEEP">, Change> = {
-  PUBLISH_TEXT: { label: "Publish words", does: "Shoppers can read the words and the name.", done: "The words are public." },
-  HIDE_TEXT: { label: "Hide words", does: "Shoppers cannot read the words or the name. The stars are not changed.", done: "The words are hidden." },
-  HIDE_REVIEW: { label: "Hide review", does: "The review is not shown and its stars do not count.", done: "The review is hidden." },
-  RESTORE: { label: "Show again", does: "The review is shown and its stars count. Words that wait for a check still wait.", done: "The review is shown." },
-};
-const KEEP: Change = { label: "Keep as it is", does: "Nothing changes for shoppers. The reports are closed.", done: "The review stays as it is." };
-
-/** The server offers every decision that says what is already so. For staff they are all one: keep it. */
-function choices(review: StaffReview): (Change & { decision: ReviewDecision })[] {
-  const changing = review.decisions.filter((decision) => changesReview(review, decision));
-  const keeping = review.decisions.filter((decision) => !changesReview(review, decision));
-  const keep = keeping.find((decision) => decision === "KEEP") ?? keeping[0];
-  return [
-    ...changing.flatMap((decision) => (decision === "KEEP" ? [] : [{ ...CHANGES[decision], decision }])),
-    ...(keep ? [{ ...KEEP, decision: keep }] : []),
-  ];
-}
-
 function State({ review }: { review: StaffReview }) {
   if (review.removed) return <span className={styles.badge}>Removed by the shopper</span>;
   const [rating, tone] = REVIEW_RATING_LABEL[review.ratingState];
-  const [words, wordsTone] = REVIEW_TEXT_LABEL[review.textState];
+  const [words, wordsTone] = reviewWordsLabel(review);
   return (
     <span className={styles.badges}>
       <span className={BADGE[tone]}>{rating}</span>
@@ -105,7 +85,7 @@ export function ReviewsPanel({ items, label, empty }: { items: StaffReview[]; la
       disabled={old?.before === items && old.reviewId === review.reviewId}
       key={[review.version, review.openReports, ...review.decisions].join()}
     >
-      {choices(review).map((choice) => (
+      {reviewChoices(review).map((choice) => (
         <ActionDialog
           key={choice.label}
           triggerLabel={choice.label}

@@ -3,7 +3,7 @@ import { parseEnv } from "node:util";
 import pg from "pg";
 import { expect, test, type Browser, type Page } from "./fixtures";
 import { addSimpleToCart, adminHeader, appOrigin, axeViolations, expectNoHorizontalScroll, pay } from "./helpers";
-import { kigaliNow, makeShop, type Shop, weekHours } from "./shop-helpers";
+import { awayFromKigaliMidnight, makeShop, type Shop, weekHours } from "./shop-helpers";
 
 // Phase 2 M3b-2 (Wave C): the marketplace screens end to end, in a real browser against the local
 // TEST database.
@@ -76,25 +76,6 @@ test.afterEach(async () => {
     parkedStaff = [];
   }
 });
-
-// ---- Synthetic shops ----------------------------------------------------------------------------------
-
-/**
- * The running server reads the real clock, so the cutoff checks set the cutoff itself: "00:00" for
- * "after cutoff" and "23:59" for "before cutoff", with shops open 00:00 to 23:59. That holds at
- * any minute except around Kigali midnight (23:58 to 00:01). A run that hits that window waits
- * for 00:02 (at most 4 minutes), with the test's time limit extended by the wait.
- */
-async function awayFromKigaliMidnight() {
-  const waitMinutes = () => {
-    const { minutes } = kigaliNow();
-    return minutes < 2 ? 2 - minutes : minutes >= 23 * 60 + 58 ? 24 * 60 + 2 - minutes : 0;
-  };
-  const wait = waitMinutes();
-  if (wait === 0) return;
-  test.setTimeout(test.info().timeout + (wait + 1) * 60_000);
-  while (waitMinutes() > 0) await new Promise((resolve) => setTimeout(resolve, 15_000));
-}
 
 // ---- People ---------------------------------------------------------------------------------------------
 

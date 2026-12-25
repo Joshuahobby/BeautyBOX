@@ -4,6 +4,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { resolveStaff, type StaffAuthState, type StaffIdentity } from "@/modules/staff/identity";
 import { can, type Capability } from "@/modules/staff/capabilities";
+import { currentSettings } from "@/modules/settings/settings";
 
 /** Staff state for server components (layouts/pages under /staff). Read on every request. */
 export const currentStaffState = cache(async (): Promise<StaffAuthState> => {
@@ -13,6 +14,9 @@ export const currentStaffState = cache(async (): Promise<StaffAuthState> => {
     headers: await headers(),
   });
 });
+
+/** The settings, read once for a page and the frame around it. */
+export const staffPageSettings = cache(() => currentSettings());
 
 export type PageAccess = { kind: "OK"; staff: StaffIdentity } | { kind: "NONE" } | { kind: "FORBIDDEN"; staff: StaffIdentity };
 

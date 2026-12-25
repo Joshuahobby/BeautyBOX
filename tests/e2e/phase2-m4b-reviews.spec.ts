@@ -4,7 +4,7 @@ import {
 } from "./account-helpers";
 import { expect, test } from "./fixtures";
 import { addSimpleToCart, adminHeader, appOrigin, axeViolations, pay } from "./helpers";
-import { makeShop, type Shop } from "./shop-helpers";
+import { awayFromKigaliMidnight, makeShop, type Shop } from "./shop-helpers";
 
 // Phase 2 M4b, Task 8A (DR-204, DR-205): verified reviews, from the order page to the public list and Staff →
 // Reviews. The shops, the orders and the people are synthetic rows of the local TEST database; a delivery is
@@ -21,8 +21,9 @@ const PENDING = "Your stars count now. Your words show after we check them.";
 
 // ---- What a test starts from ---------------------------------------------------------------------------------
 
-/** One item of each shop, paid. */
+/** One item of each shop, paid. Set the test's time limit before it: around midnight it waits, and adds that to the limit. */
 async function buyFrom(page: Page, shops: Shop[]): Promise<string> {
+  await awayFromKigaliMidnight();
   for (const shop of shops) await addSimpleToCart(page, shop.productSlug);
   await page.goto("/cart");
   await button(page, "Continue to checkout").click();
@@ -130,7 +131,7 @@ test("a review goes from the order through the staff check to the public page, i
   await field(page, "Your words (optional)").fill(WORDS);
   await expect(inside(drawer(page), `${WORDS.length} of 1000 characters`)).toBeVisible();
   await field(page, "Your name (optional)").fill("Amina");
-  await expect(inside(drawer(page), "Shown with your review. Leave it empty to stay unnamed.")).toBeVisible();
+  await expect(inside(drawer(page), "Shown only together with your words, after we check them. Leave it empty to stay unnamed.")).toBeVisible();
   await press(drawer(page), "Send review");
 
   await expect(drawer(page).getByRole("heading", { name: `Write a review of ${shop.name}` })).toBeFocused();
@@ -258,7 +259,8 @@ test("the shop's page shows what customers say about the shop", async ({ page, c
   await expect(writeOf(page, shop.productTitle)).toBeVisible();
 
   await page.goto(`/shops/${shop.slug}`);
-  await expect(text(page, "3.0 from 1 customer").first()).toBeVisible();
+  // Read aloud, the number says what it counts: in the shop's facts as in its reviews.
+  await expect(page.getByRole("listitem").filter({ visible: true }).getByText("3.0 out of 5 stars from 1 customer", { exact: true })).toBeVisible();
   await expect(inside(reviews, "Verified buyer")).toBeVisible();
   await expect(text(page, "New shop")).toHaveCount(0);
   await expectSoundAt(page, "shop with a review", WIDTHS);
@@ -266,7 +268,7 @@ test("the shop's page shows what customers say about the shop", async ({ page, c
   await expect(drawer(page).getByRole("radio", { name: "Not about this shop" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.goto("/shops");
-  await expect(page.getByRole("listitem").filter({ hasText: shop.name }).filter({ visible: true }).first()).toContainText("3.0 from 1 customer");
+  await expect(page.getByRole("listitem").filter({ hasText: shop.name }).filter({ visible: true }).first()).toContainText("3.0 out of 5 stars from 1 customer");
   errors.expectClean();
 });
 
@@ -320,6 +322,23 @@ test("typed words survive a failed save and a closed drawer, and nothing of them
   await field(page, "Your words (optional)").fill("a".repeat(1001));
   await press(drawer(page), "Send review");
   await expect(inside(drawer(page), "Use 1000 characters or fewer.")).toBeVisible();
+  // Counted as the server does: spaces in a row are one, and what cannot be seen is none.
+  await field(page, "Your words (optional)").fill(`${"a".repeat(990)}     b\u200B\u200B\n\n\n\nc`);
+  await expect(inside(drawer(page), "995 of 1000 characters")).toBeVisible();
+  await expect(inside(drawer(page), "Use 1000 characters or fewer.")).toHaveCount(0);
+  await field(page, "Your words (optional)").fill(`${"a".repeat(990)}${" ".repeat(20)}b`);
+  await field(page, "Your name (optional)").fill(`Amina${" ".repeat(40)}K`);
+  // Refused by the server for another reason than the length, which is what the drawer would have stopped.
+  let refuse = true;
+  await page.route("**/reviews/products/*", async (route) => {
+    if (!refuse) return route.fallback();
+    refuse = false;
+    await route.abort("connectionreset");
+  });
+  await press(drawer(page), "Send review");
+  await expect(inside(drawer(page), /We couldn't reach BeautyBOX/)).toBeVisible();
+  await expect(inside(drawer(page), /characters or fewer\./)).toHaveCount(0);
+  await field(page, "Your name (optional)").fill("");
   await field(page, "Your words (optional)").fill(WORDS);
 
   // The server saves it and the answer gets lost: the same press again does not write a second one.
@@ -340,19 +359,34 @@ test("typed words survive a failed save and a closed drawer, and nothing of them
   for (const name of ["Close", "Skip"]) await expect(drawer(page).getByRole("button", { name })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeVisible();
+  // Nor can what is being sent be changed: the saved review would not be what the shopper reads.
+  for (const label of ["Your words (optional)", "Your name (optional)"]) {
+    await expect(field(page, label)).toHaveAttribute("readonly");
+    await field(page, label).focus();
+    await page.keyboard.type("later");
+  }
+  await expect(drawer(page).getByRole("radiogroup", { name: "Your stars" })).toHaveAttribute("aria-readonly", "true");
+  await star(page, "1 star, very bad").click({ force: true });
+  await expect(star(page, "4 stars, good")).toBeChecked();
+  await expect(field(page, "Your words (optional)")).toHaveValue(WORDS);
+  await expect(field(page, "Your name (optional)")).toHaveValue("");
   answer();
   await expect(inside(drawer(page), /We couldn't reach BeautyBOX/)).toBeVisible();
   await expect(field(page, "Your words (optional)")).toHaveValue(WORDS);
   await press(drawer(page), "Close");
   await writeOf(page, shop.productTitle).click();
   await expect(field(page, "Your words (optional)")).toHaveValue(WORDS);
+  await expect(field(page, "Your words (optional)")).not.toHaveAttribute("readonly");
+  // Skipped to the shop and back: the try is still known by its key, so it is their own review and no conflict.
+  await press(drawer(page), "Skip");
+  await expect(drawer(page).getByRole("heading", { name: `Write a review of ${shop.name}` })).toBeFocused();
+  await press(drawer(page), "Close");
+  await writeOf(page, shop.productTitle).click();
   await press(drawer(page), "Send review");
-  // Closing the drawer forgot the key, so the server says that there is a review already; it is the same one.
-  await expect(inside(drawer(page), "This review changed since you opened it.")).toBeVisible();
-  await press(drawer(page), "Send review");
-  await expect(drawer(page).getByRole("heading", { name: `Write a review of ${shop.name}` })).toBeVisible();
-  expect(keys).toHaveLength(3);
-  expect(await productReview(orderId, shop.productTitle)).toMatchObject({ stars: 4, body: WORDS });
+  await expect(drawer(page).getByRole("heading", { name: `Write a review of ${shop.name}` })).toBeFocused();
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(keys[0]).toBeTruthy();
+  expect(await productReview(orderId, shop.productTitle)).toMatchObject({ stars: 4, body: WORDS, version: 1 });
 
   await field(page, "Your words (optional)").fill("Words about the shop that are not sent");
   await press(drawer(page), "Close");
@@ -364,7 +398,55 @@ test("typed words survive a failed save and a closed drawer, and nothing of them
   expect(await kept()).not.toMatch(/not sent|honey/);
   await page.goBack();
   await expect(text(page, /not sent|honey/)).toHaveCount(0);
-  errors.expectClean([refused(409, "/reviews/products/"), refused(422, "/reviews/products/"), /ERR_CONNECTION_RESET/]);
+  errors.expectClean([refused(422, "/reviews/products/"), /ERR_CONNECTION_RESET/]);
+});
+
+test("words typed in an open drawer go when the shopper signs out, or somebody else signs in, in another tab", async ({ page, context }) => {
+  test.setTimeout(180_000);
+  const errors = guard(context);
+  const shop = await makeShop("Kigali Glow");
+  const { orderId, path } = await delivered(page, [shop]);
+  const typed = async () => {
+    await writeOf(page, shop.productTitle).click();
+    await star(page, "4 stars, good").check();
+    await field(page, "Your words (optional)").fill("Words that nobody else may read");
+    await field(page, "Your name (optional)").fill("Private Person");
+  };
+  /** The first tab was not touched: it loads again by itself. */
+  const goneAfter = async (elsewhere: () => Promise<void>) => {
+    const again = page.waitForEvent("load");
+    await elsewhere();
+    await again;
+    await expect(heading(page, /./).first()).toBeVisible();
+    await expect(drawer(page)).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toMatch(/nobody else may read|Private Person/);
+    await expect(page.locator("textarea").filter({ visible: true })).toHaveCount(0);
+  };
+
+  await typed();
+  const second = await context.newPage();
+  await second.goto("/account");
+  await goneAfter(async () => {
+    await button(second, "Sign out").click();
+    await expect(text(second, "You are signed out.")).toBeVisible();
+  });
+  await expect(text(page, "You are signed out.")).toBeVisible();
+  expect(await sql("SELECT id FROM commerce.product_reviews r WHERE r.order_line_id IN (SELECT id FROM commerce.order_lines WHERE order_id = $1)", [orderId])).toEqual([]);
+
+  // Somebody else signs in over the open sign-in of the first one.
+  const [first, next] = [address("first"), address("next")];
+  await second.goto("/login");
+  await signIn(page, first);
+  const own = await buyFrom(page, [shop]);
+  await deliver(own);
+  await page.goto(`/orders/${own}`);
+  await typed();
+  await goneAfter(() => finishSignIn(second, next, `${appOrigin()}/account`));
+  await expect(text(page, "You are signed out.")).toHaveCount(0);
+  await expect(text(page, first)).toHaveCount(0);
+  await page.goto(path);
+  await expect(text(page, /nobody else may read/)).toHaveCount(0);
+  errors.expectClean([refused(404, "/orders/")]);
 });
 
 test("a removed review is gone and can be written again", async ({ page, context }) => {
@@ -627,6 +709,10 @@ test("the list loads ten at a time, says when it fails and never breaks the page
   await button(page, "Load more reviews").click();
   await expect(inside(reviews, "We could not load more reviews.")).toBeVisible();
   await expect(items).toHaveCount(10);
+  await expect(button(page, "Try again")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Loading")).toHaveCount(0);
+  await expect(button(page, "Try again")).toBeFocused();
   await expectSound(page, "a failed next page");
   refuse = false;
   await press(reviews, "Try again");
@@ -650,7 +736,117 @@ test("the list loads ten at a time, says when it fails and never breaks the page
   errors.expectClean([/ERR_CONNECTION_RESET/]);
 });
 
+test("a report sent twice counts once, and one that is refused says why", async ({ page, context }) => {
+  test.setTimeout(150_000);
+  const errors = guard(context);
+  const shop = await makeShop("Kigali Glow");
+  const orderId = await buyFrom(page, [shop]);
+  await seedReviews(orderId, 3, (n) => `Review number ${n}`);
+  const reported = () => sql<{ reason: string }>(
+    `SELECT p.reason FROM commerce.review_reports p JOIN commerce.product_reviews r ON r.id = p.product_review_id JOIN commerce.order_lines l ON l.id = r.order_line_id WHERE l.order_id = $1`, [orderId]);
+  const forgetCount = () => sql("DELETE FROM commerce.rate_limit_buckets WHERE key LIKE 'reviewReport:%'");
+  await forgetCount();
+  await page.goto(`/products/${shop.productSlug}`);
+  const report = async (n: number, reason: string) => {
+    await button(page, new RegExp(`^Report the review by Buyer ${n},`)).click();
+    await drawer(page).getByRole("radio", { name: reason }).check();
+    await press(drawer(page), "Send report");
+  };
+  const thanks = inside(drawer(page), "Thank you. Our team will look at it.");
+
+  // The server keeps it and the answer gets lost: the second press is the same report, by its key.
+  const keys: (string | undefined)[] = [];
+  await page.route("**/api/v1/reviews/*/reports", async (route) => {
+    if (keys.push(route.request().headers()["idempotency-key"]) > 1) return route.fallback();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await report(3, "Offensive");
+  await expect(inside(drawer(page), /We couldn't reach BeautyBOX/)).toBeVisible();
+  await expect(drawer(page).getByRole("radio", { name: "Offensive" })).toBeChecked();
+  await expectSound(page, "a report without an answer");
+  await press(drawer(page), "Send report");
+  await expect(thanks).toBeVisible();
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(await reported()).toEqual([{ reason: "Offensive".toUpperCase() }]);
+  await press(drawer(page), "Close");
+  // Once more, for another reason: the same answer, and still one report.
+  await report(3, "Looks fake");
+  await expect(thanks).toBeVisible();
+  await press(drawer(page), "Close");
+  expect(await reported()).toHaveLength(1);
+
+  // Too many from one place.
+  await sql("UPDATE commerce.rate_limit_buckets SET count = 1000 WHERE key LIKE 'reviewReport:%'");
+  await report(2, "Something else");
+  await expect(drawer(page).getByRole("alert")).toContainText("Too many attempts. Please wait a moment and try again.");
+  await expect(drawer(page).getByRole("button", { name: "Send report" })).toBeEnabled();
+  await expectSound(page, "too many reports");
+  await forgetCount();
+  await press(drawer(page), "Send report");
+  await expect(thanks).toBeVisible();
+  await press(drawer(page), "Close");
+  expect(await reported()).toHaveLength(2);
+
+  // Staff hid it while the page was open.
+  await sql("UPDATE commerce.product_reviews SET rating_state = 'HIDDEN', version = version + 1 WHERE display_name = 'Buyer 1' AND order_line_id IN (SELECT id FROM commerce.order_lines WHERE order_id = $1)", [orderId]);
+  await report(1, "Private information");
+  await expect(drawer(page).getByRole("alert")).toContainText("This review is no longer shown.");
+  await expectSound(page, "a report of a review that is gone");
+  await press(drawer(page), "Cancel");
+  await expect(button(page, /^Report the review by Buyer 1,/)).toBeFocused();
+  expect(await reported()).toHaveLength(2);
+  errors.expectClean([/ERR_CONNECTION_RESET/, refused(429, "/reports"), refused(404, "/reports")]);
+});
+
 // ---- Staff -------------------------------------------------------------------------------------------------------------
+
+test("staff are told that words are public only when the review is shown", async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  const [own, other] = [await makeShop("Own Shop"), await makeShop("Other Shop")];
+  // Another seller's review is held until staff show it.
+  const { orderId } = await delivered(page, [own, other], own.contactEmail);
+  await writeOf(page, other.productTitle).click();
+  await star(page, "2 stars, bad").check();
+  await field(page, "Your words (optional)").fill(WORDS);
+  await press(drawer(page), "Send review");
+  await press(drawer(page), "Close");
+  await expect(inside(card(page), "We are checking this review.")).toBeVisible();
+
+  const staff = await staffPage(browser);
+  const errors = guard(staff.context);
+  await staff.page.goto("/staff/reviews?filter=ALL");
+  const row = staffList(staff.page, "All reviews").getByRole("row").filter({ hasText: `Product of ${other.name}` });
+  const decide = async (label: string, does: string, done: string, badges: string[]) => {
+    await row.getByRole("button", { name: new RegExp(`^${label}: `) }).click();
+    await expect(inside(drawer(staff.page), does)).toBeVisible();
+    await drawer(staff.page).getByLabel("Reason", { exact: true }).fill("Checked by staff");
+    await drawer(staff.page).getByRole("button", { name: label, exact: true }).click();
+    await expect(text(staff.page, done)).toBeVisible();
+    for (const badge of badges) await expect(row).toContainText(badge);
+  };
+  const NOT_YET = "The words are approved. Shoppers see them only once the review is shown.";
+  const listed = async () => ((await (await page.context().request.get(`/api/v1/catalog/products/${other.productSlug}/reviews`)).json()) as { items: { body: string | null }[] }).items.map(({ body }) => body);
+
+  await expect(row).toContainText("Stars wait for a check");
+  await decide("Publish words", NOT_YET, "The words are approved. The review is not shown.", ["Stars wait for a check", "Words approved"]);
+  await expect(row).not.toContainText("Words public");
+  expect(await listed()).toEqual([]);
+  await expectSoundAt(staff.page, "staff, approved words of a held review", WIDTHS);
+  await decide("Show review", "The review is shown with its words, and its stars count.", "The review and its words are shown.", ["Stars count", "Words public"]);
+  expect(await listed()).toEqual([WORDS]);
+
+  await decide("Hide review", "The review is not shown and its stars do not count.", "The review is hidden.", ["Review hidden", "Words approved"]);
+  await decide("Hide words", "The words and the name stay hidden, also once the review is shown. The stars are not changed.", "The words are hidden.", ["Review hidden", "Words hidden"]);
+  await decide("Publish words", NOT_YET, "The words are approved. The review is not shown.", ["Review hidden", "Words approved"]);
+  expect(await listed()).toEqual([]);
+  await sql("UPDATE commerce.product_reviews SET text_state = 'PENDING', version = version + 1 WHERE id = $1", [(await productReview(orderId, other.productTitle)).id]);
+  await staff.page.reload();
+  await decide("Show again", "The review is shown and its stars count. The words still wait for a check.", "The review is shown. The words still wait for a check.", ["Stars count", "Words wait for a check"]);
+  expect(await listed()).toEqual([null]);
+  errors.expectClean();
+  await staff.context.close();
+});
 
 test("a review that changes under the staff member's hands is read again, on a phone too", async ({ page, browser }) => {
   test.setTimeout(150_000);

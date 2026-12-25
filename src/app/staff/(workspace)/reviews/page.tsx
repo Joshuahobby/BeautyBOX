@@ -2,9 +2,8 @@ import Link from "next/link";
 import { ReviewsPanel } from "@/components/staff/ReviewsPanel";
 import { Notice } from "@/components/ui/Notice";
 import { REVIEW_FILTERS, type ReviewFilter, staffReviews } from "@/modules/reviews/moderation";
-import { currentSettings } from "@/modules/settings/settings";
 import { isDomainError } from "@/modules/shared/errors";
-import { staffPageAccess } from "@/server/staff-page";
+import { staffPageAccess, staffPageSettings } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +22,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const access = await staffPageAccess("reviews.moderate");
   if (access.kind === "NONE") return null;
   if (access.kind === "FORBIDDEN") return <Notice tone="warning" title="Your role does not include checking reviews." />;
-  if (!(await currentSettings()).reviewsEnabled) return <Notice tone="info" title="Verified reviews are off." />;
+  if (!(await staffPageSettings()).reviewsEnabled) return <Notice tone="info" title="Verified reviews are off." />;
   const sp = await searchParams;
   const filter = REVIEW_FILTERS.find((value) => value === sp.filter) ?? "WAITING";
   const cursor = typeof sp.cursor === "string" && sp.cursor ? sp.cursor : undefined;

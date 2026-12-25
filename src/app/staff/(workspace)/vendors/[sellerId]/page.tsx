@@ -9,11 +9,10 @@ import { approvalDocuments } from "@/lib/vendor-review";
 import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
 import { listStatementMonths } from "@/modules/ledger/statements";
-import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import { canViewKycHolderName, getStaffVendorDetail, kycPageBytes } from "@/modules/staff/vendors";
-import { staffPageAccess } from "@/server/staff-page";
+import { staffPageAccess, staffPageSettings } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
 import local from "@/components/staff/Marketplace.module.css";
 
@@ -38,7 +37,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const canResetMfa = can(role, "staff.manage");
   const statementMonths = can(role, "payouts.read") ? await listStatementMonths(detail.sellerId) : null;
   // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
-  const { marketplaceEnabled } = await currentSettings();
+  const { marketplaceEnabled } = await staffPageSettings();
   const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
   const payoutToVerify = can(role, "payouts.execute") && detail.status === "APPROVED" && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
   const gaps = detail.readiness.missing.map(missingLabel);

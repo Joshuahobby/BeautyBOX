@@ -41,7 +41,10 @@ export async function holdRows(text: string, values: unknown[]): Promise<() => P
 
 // ---- Settings and stock, put back as they were -----------------------------------------------------------
 
-const SETTINGS = ["shopper_accounts_enabled", "reviews_enabled", "marketplace_enabled", "notifications_enabled", "pwa_browse", "pwa_cart", "pwa_recovery"];
+const SETTINGS = [
+  "shopper_accounts_enabled", "reviews_enabled", "marketplace_enabled", "notifications_enabled", "pwa_browse", "pwa_cart", "pwa_recovery",
+  "same_day_cutoff_kigali", "shop_closing_buffer_minutes",
+];
 export const baseline: Record<string, unknown> = {};
 
 /** Writes a new settings version that copies the latest one and changes only the given columns. */

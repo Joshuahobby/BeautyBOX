@@ -12,6 +12,8 @@ import { ReportReviewDialog } from "./ReportReviewDialog";
 import styles from "./Reviews.module.css";
 import { Rating, Stars } from "./Stars";
 
+const TRY_AGAIN = "reviews-try-again";
+
 /**
  * What customers say about a product or a shop (Phase 2 M4b, DR-204). The names and the words are plain text
  * from shoppers: never HTML, and no address in them becomes a link.
@@ -46,6 +48,8 @@ export function Reviews({
       focusSoon(added[0] ? `review-${added[0].reviewId}` : "reviews-list");
     } catch {
       setFailed(true);
+      // It takes the place of the button that was pressed.
+      focusSoon(TRY_AGAIN);
     } finally {
       setBusy(false);
     }
@@ -84,7 +88,7 @@ export function Reviews({
           role="alert"
           title={list ? "We could not load more reviews." : "We could not load the reviews."}
           actions={
-            <Button variant="secondary" busy={busy} busyLabel="Loading" onClick={() => void more()}>
+            <Button id={TRY_AGAIN} variant="secondary" busy={busy} busyLabel="Loading" onClick={() => void more()}>
               Try again
             </Button>
           }

@@ -29,12 +29,14 @@ export async function currentSettings(
   return settings;
 }
 
+/** `known`: the current settings, when the caller has just read them. */
 export async function operatingContext(
   client: Db | Tx = db(),
+  known?: SettingsVersion,
 ): Promise<OperatingContext> {
   // Sequential on purpose: a transaction client runs one query at a time (pg warns on
   // concurrent queries on one connection).
-  const settings = await currentSettings(client);
+  const settings = known ?? (await currentSettings(client));
   const tariff = await client.tariff.findUniqueOrThrow({
     where: { id: settings.activeTariffId },
   });

@@ -2,9 +2,8 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { StaffShell } from "@/components/staff/StaffShell";
 import { SignOutButton } from "@/components/staff/StaffClient";
-import { currentSettings } from "@/modules/settings/settings";
-import { capabilitiesOf } from "@/modules/staff/capabilities";
-import { currentStaffState } from "@/server/staff-page";
+import { can, capabilitiesOf } from "@/modules/staff/capabilities";
+import { currentStaffState, staffPageSettings } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
 
 export const metadata: Metadata = { title: "Staff", robots: { index: false, follow: false } };
@@ -27,9 +26,10 @@ export default async function StaffWorkspaceLayout({ children }: { children: Rea
       </main>
     );
   }
-  const reviewsEnabled = (await currentSettings().catch(() => null))?.reviewsEnabled === true;
+  // Only for who would see the link; the pages that need the settings share this read.
+  const settings = can(state.staff.role, "reviews.moderate") ? await staffPageSettings().catch(() => null) : null;
   return (
-    <StaffShell staff={state.staff} capabilities={capabilitiesOf(state.staff.role)} reviewsEnabled={reviewsEnabled}>
+    <StaffShell staff={state.staff} capabilities={capabilitiesOf(state.staff.role)} reviewsEnabled={settings?.reviewsEnabled === true}>
       {children}
     </StaffShell>
   );

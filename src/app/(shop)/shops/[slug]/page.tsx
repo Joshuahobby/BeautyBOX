@@ -6,8 +6,8 @@ import { ArrowLeft, Clock, MapPin, MessageCircle, Package, Star, Store } from "l
 import { ProductGrid } from "@/components/commerce/ProductCard";
 import { Reviews } from "@/components/market/Reviews";
 import { ButtonLink } from "@/components/ui/Button";
-import { ShopAvatar, ShopStatusPill } from "@/components/shop/ShopBits";
-import { countLabel, ratingLabel, shareShopHref, shopHref, shopStatus } from "@/components/shop/marketplace";
+import { ShopAvatar, ShopRating, ShopStatusPill } from "@/components/shop/ShopBits";
+import { countLabel, shareShopHref, shopHref, shopStatus } from "@/components/shop/marketplace";
 import styles from "@/components/shop/Shop.module.css";
 import { describeHours } from "@/lib/weekly-hours";
 import { messages } from "@/messages";
@@ -29,11 +29,11 @@ const PAGE_SIZE = 24;
  * The shop behind this address, or null when shoppers may not see one there. A hidden shop, a
  * suspended one and an address nobody has all answer the same way (DR-189).
  */
-const loadShop = cache(async (slug: string): Promise<PublicShopSummaryResult | null> => {
-  const { marketplaceEnabled } = await currentSettings();
+const loadShop = cache(async (slug: string): Promise<(PublicShopSummaryResult & { reviewsEnabled: boolean }) | null> => {
+  const { marketplaceEnabled, reviewsEnabled } = await currentSettings();
   if (!marketplaceEnabled) return null;
   try {
-    return await getPublicShopSummary(slug);
+    return { ...(await getPublicShopSummary(slug)), reviewsEnabled };
   } catch (error) {
     if (isDomainError(error) && error.code === "NOT_FOUND") return null;
     throw error;
@@ -110,7 +110,7 @@ export default async function ShopPage({ params, searchParams }: { params: Param
   const cursor = typeof rawCursor === "string" && rawCursor.length > 0 && rawCursor.length <= 200 ? rawCursor : null;
   const page = await productsPage(shop.slug, cursor);
   // M4b (DR-204). A list that cannot be read never breaks the page.
-  const reviews = (await currentSettings()).reviewsEnabled ? { first: await listShopReviews(shop.slug).catch(() => null) } : null;
+  const reviews = result.reviewsEnabled ? { first: await listShopReviews(shop.slug).catch(() => null) } : null;
   const status = shopStatus(shop);
   const base = shopHref(shop.slug);
 
@@ -148,7 +148,7 @@ export default async function ShopPage({ params, searchParams }: { params: Param
             ) : null}
             <li className={styles.fact}>
               <Star size={16} aria-hidden="true" />
-              <span className="tabular">{ratingLabel(shop)}</span>
+              <ShopRating shop={shop} />
             </li>
             <li className={styles.fact}>
               <Package size={16} aria-hidden="true" />

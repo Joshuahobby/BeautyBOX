@@ -21,7 +21,7 @@ import {
   percentChange,
   type Period,
 } from "@/modules/staff/overview-math";
-import { staffPageAccess } from "@/server/staff-page";
+import { staffPageAccess, staffPageSettings } from "@/server/staff-page";
 import styles from "@/components/staff/Staff.module.css";
 
 export const dynamic = "force-dynamic";
@@ -129,7 +129,7 @@ export default async function StaffOverviewPage({ searchParams }: { searchParams
     attentionCounts(finance, at),
     showShelf ? shelfLevels({ lowOnly }) : null,
     showPromotions ? promotionOverview(at) : null,
-    operatingContext(),
+    staffPageSettings().then((settings) => operatingContext(undefined, settings)),
   ]);
 
   const blocks = publicationBlocks(ctx);

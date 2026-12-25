@@ -1,5 +1,6 @@
 import { createCipheriv, randomBytes, randomUUID } from "node:crypto";
 import { env, sql } from "./account-helpers";
+import { test } from "./fixtures";
 
 // Synthetic marketplace shops, written straight into the local TEST database (sql() refuses any other).
 // Their addresses begin with "e2e-m3b2-"; a spec that makes one hides it again at its end.
@@ -9,6 +10,23 @@ const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export function kigaliNow() {
   const shifted = new Date(Date.now() + 2 * 3600_000);
   return { minutes: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(), day: DAY_KEYS[shifted.getUTCDay()]! };
+}
+
+/**
+ * The running server reads the real clock, so the cutoff checks set the cutoff itself: "00:00" for
+ * "after cutoff" and "23:59" for "before cutoff", with shops open 00:00 to 23:59. That holds at
+ * any minute except around Kigali midnight (23:58 to 00:01). A run that hits that window waits
+ * for 00:02 (at most 4 minutes), with the test's time limit extended by the wait.
+ */
+export async function awayFromKigaliMidnight() {
+  const waitMinutes = () => {
+    const { minutes } = kigaliNow();
+    return minutes < 2 ? 2 - minutes : minutes >= 23 * 60 + 58 ? 24 * 60 + 2 - minutes : 0;
+  };
+  const wait = waitMinutes();
+  if (wait === 0) return;
+  test.setTimeout(test.info().timeout + (wait + 1) * 60_000);
+  while (waitMinutes() > 0) await new Promise((resolve) => setTimeout(resolve, 15_000));
 }
 
 /** Open all day, every day; with `closedToday`, shut today and tomorrow (5 open days so parseHours accepts it, safe across midnight). */
