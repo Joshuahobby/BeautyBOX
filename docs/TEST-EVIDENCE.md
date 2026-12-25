@@ -1,5 +1,48 @@
 # Test evidence
 
+## Phase 2 Milestone 4b: return requests and verified reviews — 25 December 2026
+
+Source: branch `t3/phase2-m4b`, cut from `origin/main` at `3b1319f1f05408728b5290fc61d1eef3c95c4c30`. Code head of the runs below: `27ab5a28b7d79ecff97ab6cdd3bce4063260629e`; commits after it change documents and three browser-test files only. All runs were local on Windows with Node 22.23.1 and PostgreSQL 16, with synthetic data and simulated providers. **Nothing is merged or deployed, and `20261228000000_phase2_m4b_returns_reviews` has not been applied to any hosted database.**
+
+| Check, all on that commit | Result |
+| --- | --- |
+| `npm run verify` (tokens, contract, images, types, lint, unit) | Passed: 113 files, 1787 tests |
+| Test database rebuilt from the first migration to the last (29) | Passed |
+| Full integration suite, in four groups at the same time on databases of their own | Passed: 1665 tests, 8 skipped |
+| Full browser suite (`playwright test`, one worker, production build) | Passed: 394 tests, 13 skipped, 55.5 minutes |
+| Distance-band and quote-isolation browser configurations | Passed: 24 and 1 tests |
+| Contract `1.2.21` compared with `1.2.22` | Paths 156 to 168, operations 184 to 199, schemas 203 to 220; nothing removed |
+| The runbook's read-only SQL checks, on the migrated local database | The values after the apply are as written in the runbook |
+
+**About the integration groups.** As for M4a, two tests that read source files by a relative path fail in the groups' own folders (`phase2-m4a-identity`, `phase2-m2b-google-identity`). Both files were run again from the repository root on the same commit and passed completely. The count above takes them as passed.
+
+**Two tests corrected after the first CI run.** CI run 51775245879 on this code head passed everything up to the browser step, where 392 tests passed, 13 were skipped and 2 failed. Both were races in the tests, read from their traces: `phase2-m4a-account-edges.spec.ts` ended a sign-in before the page's own first question about it was answered, so the page rightly left; `shopper-pwa.spec.ts` opened the cart just as the offline page loaded itself again. The tests now wait for those moments, in those two files and in one similar place of `phase2-m4a-accounts.spec.ts`. The shop's code did not change. The changed tests were repeated locally on a production build, six times each: 54 of 54 passed (nine cases).
+
+**Payout holds.** A reviewer ran 42,000 simulated histories of orders, returns, payouts and open requests against the hold: it never held back too little.
+
+**Reviews.** Every task was reviewed by fresh Claude reviewers who had not written the code. Two final reviews of the whole branch found nothing Critical and nothing that would harm the live shop with both switches off. One fix wave followed and was approved by a scoped re-review. The two M4a findings that had to be fixed before accounts open are fixed here: the message that typed delivery details were cleared shows only when they were, and the page is hidden as soon as a sign-out is confirmed.
+
+**Not run, and why:**
+
+- **The hosted migration, and its SQL checks on the hosted database.** They come after CI ([runbook](DEPLOYMENT.md#phase-2-milestone-4b-return-requests-and-verified-reviews-25-december-2026)).
+- **Real e-mail and real refunds.** Simulated.
+- **Physical phones, a real screen reader and 3G.** Conditions for switching returns or reviews on.
+- **A review by a second model family.** Antigravity's quota is used up until about 28 December 2026.
+- **`pawapay-sandbox.test.ts` and `storage-supabase.test.ts`.** They need live sandbox and storage credentials.
+- **The skipped browser tests** need the settings of the two other browser configurations in the table, and ran there.
+
+## DR-037 live 3b1319f on M4b compatibility check — 25 December 2026
+
+A separate agent ran this check (M4b Task 8B). It is recorded from its report; the author of this entry did not repeat it. Question: does the build that is live keep working once `20261228000000_phase2_m4b_returns_reviews` is applied, before M4b is merged? **Result: yes.** Local only, synthetic data, simulated payments. Live build: `3b1319f`, which differs from the M4a merge `c5cbb97` only in documentation, with its own installation, database client and production build.
+
+- **The live build on the migrated database: 11 of 11 of its own browser tests.** An order placed and paid; a product and a shop viewed; a return recorded (`return_request_id` stays empty); an order from two shops delivered, its payout reserved, approved and recorded as paid; settings saved; a shopper signed in, saved an order and kept a favourite.
+- **Then the M4b build on the same database: 2 of 2.** With the switches off, the staff pages answer, and the return and payout written by the live build show. The guest of the live build still opens the order, asks for a return once the switch is on, and staff approve it.
+- **Then back to the live build with that request open, as after a rollback: 1 of 1.** The shopper's order and the staff pages answer.
+
+**Observed:** a settings save on the live build sets both new switches back to `false`. The live build does not show open requests and does not hold back their earnings. Both are in the runbook.
+
+**Not run, and why:** the hosted database, the live site and real providers (out of scope); the apply under web traffic; the rest of the old build's tests (a targeted check on a shared computer).
+
 ## Phase 2 Milestone 4a deployed — 24 December 2026
 
 Source: `main` at `c5cbb97edc606e328a2f1dccb02f38ea83ba1945`, the merge commit of [PR #116](https://github.com/Joshuahobby/BeautyBOX/pull/116) (head `7ef7e828044b3139bcecc8b3a1e2aaaefacfa91d`).
