@@ -539,7 +539,7 @@ test("a request with BeautyBOX and shop items takes two returns, and holds back 
   const shop = await makeShop();
   // Two orders of the same shop: only the one with a request is held.
   const first = await buyMixed(page, [shop.slug]);
-  const order = await buyMixed(page, [shop.slug, COMB]);
+  const order = await buyMixed(page, [shop.slug, COMB], true);
   await deliver(first.id);
   await deliver(order.id);
   const net = Number((await sql<{ net: string }>("SELECT vendor_net_rwf AS net FROM commerce.vendor_orders WHERE order_id = $1 AND seller_id = $2", [order.id, shop.id]))[0]!.net);
@@ -620,7 +620,8 @@ test("a request with BeautyBOX and shop items takes two returns, and holds back 
   await Promise.all([seller.close(), finance.context.close(), staff.context.close()]);
 });
 
-async function buyMixed(page: Page, slugs: string[]) {
+/** `again`: this browser has bought before, so checkout starts from the place it used then. */
+async function buyMixed(page: Page, slugs: string[], again = false) {
   for (const slug of slugs) await addSimpleToCart(page, slug);
   await page.goto("/cart");
   await page.getByRole("button", { name: "Continue to checkout" }).filter({ visible: true }).click();
@@ -629,10 +630,11 @@ async function buyMixed(page: Page, slugs: string[]) {
   await page.getByLabel("Delivery phone").filter({ visible: true }).fill("0788 555 111");
   await page.getByLabel("E-mail address").filter({ visible: true }).fill("buyer@example.com");
   await page.getByRole("button", { name: "Continue to delivery" }).filter({ visible: true }).click();
-  if ((await page.getByRole("status").filter({ hasText: "Pin set to" }).filter({ visible: true }).count()) === 0) {
+  if (!again) {
     await page.getByLabel(/Search for a place/).filter({ visible: true }).fill("Kimironko");
     await page.getByRole("button", { name: /Kimironko/ }).filter({ visible: true }).first().click();
   }
+  await expect(page.getByRole("status").filter({ hasText: "Pin set to" }).filter({ visible: true })).toBeVisible();
   await page.getByRole("button", { name: "Continue to payment" }).filter({ visible: true }).click();
   await expect(page.getByRole("heading", { name: "Review and pay" }).filter({ visible: true })).toBeVisible();
   await pay(page, "+250788123000");
