@@ -749,6 +749,104 @@ Then repeat the read-only plan: it must report `28 applied; 0 pending`.
   - Old codes and sessions, and the logins of deleted accounts, are not cleaned up until M4a is live again.
 - **If the M3c build must go live after accounts have been on,** first list the checkouts that this affects, read-only: an order with `guest_access_revoked_at` set, in state `AWAITING_PAYMENT`, whose checkout is `PAYMENT_PENDING`. Clearing their recipient details by SQL changes live data, so it needs the founder's approval. While accounts have never been on, no such checkout can exist and the rollback is safe as it is.
 
+### Phase 2 Milestone 4b: return requests and verified reviews (25 December 2026)
+
+M4b adds one migration (DR-203, DR-204, contract CC-58): `20261228000000_phase2_m4b_returns_reviews`. **It is not applied to any hosted database yet.** The M4b build reads the new settings columns on every settings read, so apply the migration **before** merging M4b to `main`. Both switches start `false`: applying the migration and deploying the build opens no return request and no review.
+
+What the migration changes:
+
+- **Two new settings columns.** `settings_versions.return_requests_enabled` and `reviews_enabled` (`boolean NOT NULL DEFAULT false`).
+- **Five new tables:** `return_requests`, `return_request_lines`, `product_reviews`, `vendor_shop_reviews` and `review_reports`, with their checks and indexes, and three guard triggers on the new tables.
+- **One nullable column on `return_records`** (`return_request_id`) **and three on `vendor_payouts`** (`payout_number`, `balance_left_rwf`, `earnings_counted`), which are filled together or not at all.
+- **Runtime grants (DR-009).** `beautybox_runtime` gets `SELECT, INSERT, UPDATE` on the five tables. No `DELETE`, no `TRUNCATE`.
+- It drops and renames nothing, adds no value to an existing enum (so no job type) and backfills no rows.
+
+**Before the hosted apply.** Do these in order. Stop at the first one that fails, and report it; do not edit rows by hand.
+
+1. **DR-037 compatibility of the live build. Passed on 25 December 2026 for `3b1319f`** (the M4a code of `c5cbb97` with its documents), in both directions ([evidence](TEST-EVIDENCE.md#dr-037-live-3b1319f-on-m4b-compatibility-check--25-december-2026)). Read `X-Beautybox-Revision` on both hosts first. If the live build has any other code change, repeat the check for that revision.
+2. **The database is in the state the migration expects.** Run this read-only query.
+
+   ```sql
+   BEGIN READ ONLY;
+   -- none of the new columns is there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND (table_name, column_name) IN (
+      ('settings_versions', 'return_requests_enabled'), ('settings_versions', 'reviews_enabled'),
+      ('return_records', 'return_request_id'), ('vendor_payouts', 'payout_number'),
+      ('vendor_payouts', 'balance_left_rwf'), ('vendor_payouts', 'earnings_counted'));
+   -- none of the new tables is there yet: must be 0
+   SELECT count(*) FROM pg_tables WHERE schemaname = 'commerce' AND tablename IN (
+     'return_requests', 'return_request_lines', 'product_reviews', 'vendor_shop_reviews', 'review_reports');
+   -- the runtime group role the grants name exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   -- payouts made before M4b: expected 0 (marketplace sales are off)
+   SELECT count(*) FROM commerce.vendor_payouts;
+   ROLLBACK;
+   ```
+
+   A payout made before M4b does not block the migration. It has no record of what it left behind, so a later return request may hold back more than needed for that shop, never less. Tell the founder if the count is not 0.
+
+3. **The read-only plan** from the branch checkout, updated from `main`. It must report `28 applied; 1 pending: 20261228000000_phase2_m4b_returns_reviews` and list nothing else as pending. Stop on anything else, for example PR #3's `20261101000000`.
+4. **A quiet window.** The migration takes its locks up front with `NOWAIT`: `ACCESS EXCLUSIVE` on `return_records`, `vendor_payouts` and `settings_versions`; `SHARE ROW EXCLUSIVE` on `orders`, `vendor_orders`, `order_lines`, `products`, `customer_profiles` and `sellers`. If one is in use at that instant it stops with `55P03`, rolls back completely and changes nothing. **If that happens, nothing is broken: run it again in a quieter moment.** It was not rehearsed under live traffic.
+
+| Target | Read-only plan | Apply, once authorized |
+| --- | --- | --- |
+| Production before the split is verified | `npm run hosted:migrate -- --legacy-prod-staging-file` | `npm run hosted:migrate -- --legacy-prod-staging-file --apply --confirm PRODUCTION` |
+| Isolated staging (when it exists) | `npm run staging:migrate` | `npm run staging:migrate -- --apply --confirm STAGING` |
+| Production after the split | `npm run prod:migrate` | `npm run prod:migrate -- --apply --confirm PRODUCTION` |
+
+**After the apply, before merging,** run these read-only checks on the same database:
+
+```sql
+BEGIN READ ONLY;
+-- the two setting columns: must be 2 rows, each boolean, NO, false
+SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'settings_versions'
+   AND column_name IN ('return_requests_enabled', 'reviews_enabled') ORDER BY column_name;
+-- no settings version has either switch on: must be 0
+SELECT count(*) FROM commerce.settings_versions WHERE return_requests_enabled OR reviews_enabled;
+-- the four other new columns, all nullable: must be 4
+SELECT count(*) FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND is_nullable = 'YES' AND (table_name, column_name) IN (
+   ('return_records', 'return_request_id'), ('vendor_payouts', 'payout_number'),
+   ('vendor_payouts', 'balance_left_rwf'), ('vendor_payouts', 'earnings_counted'));
+-- the five tables, with the owner of the rest of the schema: must be 5
+SELECT count(*) FROM pg_tables t JOIN pg_tables s
+    ON s.schemaname = 'commerce' AND s.tablename = 'settings_versions' AND s.tableowner = t.tableowner
+ WHERE t.schemaname = 'commerce' AND t.tablename IN (
+   'return_requests', 'return_request_lines', 'product_reviews', 'vendor_shop_reviews', 'review_reports');
+-- the guard triggers, switched on: must be 3
+SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled = 'O' AND tgname IN (
+  'return_request_lines_tenant_guard', 'product_reviews_tenant_guard', 'vendor_shop_reviews_tenant_guard');
+-- one review per order line and per shop's part, one payout number per shop: must be 3
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexdef LIKE 'CREATE UNIQUE INDEX%'
+   AND indexname IN ('product_reviews_order_line_id_key', 'vendor_shop_reviews_vendor_order_id_key',
+     'vendor_payouts_seller_id_payout_number_key');
+-- what the runtime role may do. Must be true, true, true, false, false for every table
+SELECT t.name, has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'SELECT') AS s,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'INSERT') AS i,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'UPDATE') AS u,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'TRUNCATE') AS t,
+       has_table_privilege('beautybox_runtime', 'commerce.' || t.name, 'DELETE') AS d
+  FROM (VALUES ('return_requests'), ('return_request_lines'), ('product_reviews'),
+               ('vendor_shop_reviews'), ('review_reports')) AS t(name);
+ROLLBACK;
+```
+
+Then repeat the read-only plan: it must report `29 applied; 0 pending`.
+
+**After the merge,** confirm `X-Beautybox-Revision` on both `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`: each must answer the merge commit. Check in Staff → Settings that return requests and reviews are off, that Staff → Returns and Staff → Reviews show "Page not found", and that the reviews of a product (`GET /api/v1/catalog/products/{slug}/reviews`) answer `404`. Judge the two staff pages by what they show: their HTTP status can be 200, as with other staff pages that load in steps.
+
+**Turning on return requests or reviews is a separate founder step, and not part of this runbook.** Each changes only through Staff → Settings. The conditions are in [RELEASE-CHECKLIST](RELEASE-CHECKLIST.md), under "M4b prerequisites".
+
+**Rollback.** Leave the schema in place.
+
+- **Everything is additive.** The M4a build ignores the new columns and tables. The rollback floor does not change: it is still the M2a build (DR-180).
+- **An older build turns both switches off at its next settings save,** because it writes a new settings version without them. That includes a save by a page of the old build still open during the deployment. Check the switches in Staff → Settings after a deployment or a rollback.
+- **Once return requests have been on, finish the open ones before going back to an older build:** switch return requests off, then record, decline or close every open request in Staff → Returns. An older build does not show them and does not hold back their earnings from a payout.
+- **A payout made by an older build after M4b** has no record of what it left behind. A later request may then hold back more than needed for that shop, never less.
+- **Older builds show no ratings and no reviews.** Nothing is lost; they show again after rolling forward.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.
