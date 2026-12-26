@@ -16,7 +16,7 @@ import {
 import theme from "@/components/market/theme.module.css";
 import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
-import { rectFromElement } from "@/lib/bag-drop";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
 import styles from "./home.module.css";
 
 /** A dot of a given colour. SVG presentation attributes are not inline styles, so dynamic
@@ -128,9 +128,11 @@ export function ProductTile({
           className={styles.cardBtn + " " + styles.cardBtnFill}
           aria-label={text + ": " + item.name}
           disabled={preview || busy || !picked.available}
-          onClick={async () => {
-            const originRect = rectFromElement(
-              mediaRef.current?.querySelector("img") ?? mediaRef.current,
+          onClick={async (event) => {
+            const originRect = pickVisibleOriginRect(
+              mediaRef.current?.querySelector("img"),
+              mediaRef.current,
+              event.currentTarget,
             );
             if (
               await add([picked.id], item.name + ", " + picked.shade, [
@@ -190,9 +192,11 @@ export function ProductTile({
         className={styles.cardBtn}
         aria-label={"Add to cart: " + item.name}
         disabled={preview || busy || !single.available}
-        onClick={() => {
-          const originRect = rectFromElement(
-            mediaRef.current?.querySelector("img") ?? mediaRef.current,
+        onClick={(event) => {
+          const originRect = pickVisibleOriginRect(
+            mediaRef.current?.querySelector("img"),
+            mediaRef.current,
+            event.currentTarget,
           );
           void add([single.id], item.name, [
             { title: item.name, imageUrl: item.img ?? null, originRect },
@@ -352,9 +356,11 @@ export function ProductTile({
               type="button"
               aria-label={"Add one more " + item.name}
               disabled={busy}
-              onClick={() => {
-                const originRect = rectFromElement(
-                  mediaRef.current?.querySelector("img") ?? mediaRef.current,
+              onClick={(event) => {
+                const originRect = pickVisibleOriginRect(
+                  mediaRef.current?.querySelector("img"),
+                  mediaRef.current,
+                  event.currentTarget,
                 );
                 void set(single.id, q + 1, item.name, {
                   title: item.name,

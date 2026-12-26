@@ -19,6 +19,7 @@ import {
   bagDropReducer,
   hasVisibleStickyBottomBar,
   resolveCartTargetRect,
+  shouldCommitDecodedDrop,
 } from "./bag-drop-state";
 import styles from "./BagDropOverlay.module.css";
 
@@ -140,10 +141,17 @@ export function BagDropOverlay() {
   useEffect(() => {
     let disposed = false;
     const unsubscribe = subscribeBagDrop((payload) => {
+      const emittedPath = prevPathRef.current;
       void (async () => {
         const liftAboveSticky = hasVisibleStickyBottomBar();
         if (prefersReducedMotion()) {
-          if (!disposed) {
+          if (
+            shouldCommitDecodedDrop({
+              disposed,
+              emittedPath,
+              currentPath: prevPathRef.current,
+            })
+          ) {
             dispatch({
               type: "enqueue",
               mode: "reduced",
@@ -161,7 +169,15 @@ export function BagDropOverlay() {
           ],
           ASSET_DECODE_TIMEOUT_MS,
         );
-        if (disposed) return;
+        if (
+          !shouldCommitDecodedDrop({
+            disposed,
+            emittedPath,
+            currentPath: prevPathRef.current,
+          })
+        ) {
+          return;
+        }
 
         dispatch({
           type: "enqueue",
@@ -227,6 +243,14 @@ export function BagDropOverlay() {
     // Cancel any mid-exit or prior bag animation so rapid double-taps keep the bag open cleanly.
     cancelNodeAnimations(bag);
 
+    // Measure the untransformed resting rect BEFORE starting the entrance transform.
+    const bagRect = rectFromElement(bag) ?? {
+      left: window.innerWidth / 2 - 88,
+      top: window.innerHeight - 200,
+      width: 176,
+      height: 176,
+    };
+
     if (justOpened && typeof bag.animate === "function") {
       bag.animate(
         [
@@ -236,13 +260,6 @@ export function BagDropOverlay() {
         { duration: BAG_ENTRANCE_MS, easing: BAG_DROP_EASE_OUT, fill: "none" },
       );
     }
-
-    const bagRect = rectFromElement(bag) ?? {
-      left: window.innerWidth / 2 - 88,
-      top: window.innerHeight - 200,
-      width: 176,
-      height: 176,
-    };
     const dropDepthPx = Math.round(
       bagRect.height *
         (BAG_ASSETS.interiorBottomYRatio - BAG_ASSETS.mouthTopYRatio) *

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AppSettingsLink } from "@/components/pwa/Mobile";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
 import { CartPanel } from "@/components/cart/CartPanel";
@@ -247,12 +248,13 @@ export function CategoriesMenu({ nav }: { nav: MarketNav }) {
           Categories
         </span>
       </button>
-      {open ? (
-        <div className={styles.drawerRoot}>
-          <div className={styles.scrim} aria-hidden="true" onClick={close} />
-          <div
-            ref={panel}
-            className={styles.drawer}
+      {open
+        ? createPortal(
+            <div className={styles.drawerRoot}>
+              <div className={styles.scrim} aria-hidden="true" onClick={close} />
+              <div
+                ref={panel}
+                className={styles.drawer}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -291,8 +293,10 @@ export function CategoriesMenu({ nav }: { nav: MarketNav }) {
               </ul>
             </nav>
           </div>
-        </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

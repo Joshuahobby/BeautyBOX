@@ -4,6 +4,7 @@ import {
   awaitBagAssetsReady,
   bagDropReducer,
   resolveCartTargetRect,
+  shouldCommitDecodedDrop,
 } from "@/components/cart/bag-drop-state";
 
 describe("bag-drop overlay state and DOM guards", () => {
@@ -113,5 +114,29 @@ describe("bag-drop overlay state and DOM guards", () => {
     // Unoccluded when top hit element is the cartButton itself
     const clear = resolveCartTargetRect(cartButton, () => [cartButton]);
     expect(clear).toEqual({ left: 300, top: 16, width: 72, height: 44 });
+  });
+
+  it("drops a pending async decode when the route changed before decode resolved", () => {
+    expect(
+      shouldCommitDecodedDrop({
+        disposed: false,
+        emittedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(true);
+    expect(
+      shouldCommitDecodedDrop({
+        disposed: false,
+        emittedPath: "/",
+        currentPath: "/cart",
+      }),
+    ).toBe(false);
+    expect(
+      shouldCommitDecodedDrop({
+        disposed: true,
+        emittedPath: "/",
+        currentPath: "/",
+      }),
+    ).toBe(false);
   });
 });

@@ -12,8 +12,8 @@ import {
 } from "@/content/marketplace";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
-import { rectFromElement } from "@/lib/bag-drop";
-import { useCartAdd } from "./cart";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
+import { filterAvailableDropItems, useCartAdd } from "./cart";
 import { ProductTile } from "./ProductTile";
 import styles from "./home.module.css";
 
@@ -115,14 +115,19 @@ function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; sta
                   disabled={busy}
                   onClick={async (event) => {
                     const card = event.currentTarget.closest("article");
-                    const originRect = rectFromElement(
-                      card?.querySelector("img") ?? event.currentTarget,
+                    const originRect = pickVisibleOriginRect(
+                      card?.querySelector("img"),
+                      event.currentTarget,
                     );
-                    const dropItems = list.map((p) => ({
-                      title: p.name,
-                      imageUrl: p.img ?? b.img ?? null,
-                      originRect,
-                    }));
+                    const dropItems = filterAvailableDropItems(
+                      list,
+                      (p) => firstVariant(p)?.id,
+                      (p) => ({
+                        title: p.name,
+                        imageUrl: p.img ?? b.img ?? null,
+                        originRect,
+                      }),
+                    );
                     if (await add(variantIds(list), b.name, dropItems)) {
                       setDone(b.id);
                       window.setTimeout(() => setDone(null), 1800);
@@ -330,14 +335,19 @@ function Builder({
             disabled={busy}
             onClick={async (event) => {
               if (!build.length) return;
-              const boxEl =
-                document.getElementById("mk-build-box") ?? event.currentTarget;
-              const originRect = rectFromElement(boxEl);
-              const dropItems = inBox.map((p) => ({
-                title: p.name,
-                imageUrl: p.img ?? null,
-                originRect,
-              }));
+              const originRect = pickVisibleOriginRect(
+                document.getElementById("mk-build-box"),
+                event.currentTarget,
+              );
+              const dropItems = filterAvailableDropItems(
+                inBox,
+                (p) => firstVariant(p)?.id,
+                (p) => ({
+                  title: p.name,
+                  imageUrl: p.img ?? null,
+                  originRect,
+                }),
+              );
               if (await add(variantIds(inBox), "Your BeautyBOX", dropItems)) {
                 setBuild([]);
                 setDone(true);
@@ -435,12 +445,16 @@ function Guides({
                 type="button"
                 disabled={busy}
                 onClick={async (event) => {
-                  const originRect = rectFromElement(event.currentTarget);
-                  const dropItems = list.map((p) => ({
-                    title: p.name,
-                    imageUrl: p.img ?? null,
-                    originRect,
-                  }));
+                  const originRect = pickVisibleOriginRect(event.currentTarget);
+                  const dropItems = filterAvailableDropItems(
+                    list,
+                    (p) => firstVariant(p)?.id,
+                    (p) => ({
+                      title: p.name,
+                      imageUrl: p.img ?? null,
+                      originRect,
+                    }),
+                  );
                   if (await add(variantIds(list), g.label, dropItems)) {
                     setAdded(g.id);
                     window.setTimeout(() => setAdded(null), 1800);

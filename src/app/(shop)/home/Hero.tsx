@@ -10,7 +10,7 @@ import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type Marke
 import theme from "@/components/market/theme.module.css";
 import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
-import { rectFromElement } from "@/lib/bag-drop";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
 import styles from "./home.module.css";
 
 const SLIDE_MS = 8000;
@@ -251,8 +251,9 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
           disabled={busy || !v}
           onClick={(event) => {
             if (!v) return;
-            const originRect = rectFromElement(
-              imgRef.current ?? event.currentTarget,
+            const originRect = pickVisibleOriginRect(
+              imgRef.current,
+              event.currentTarget,
             );
             void add([v.id], pow.name, [
               { title: pow.name, imageUrl: pow.img ?? null, originRect },

@@ -48,6 +48,17 @@ export function rectFromElement(
   return { left: r.left, top: r.top, width: r.width, height: r.height };
 }
 
+/** Return the first non-empty viewport rect among candidate elements (handles hidden 0x0 images). */
+export function pickVisibleOriginRect(
+  ...elements: readonly (Element | null | undefined)[]
+): BagDropRect | null {
+  for (const el of elements) {
+    const rect = rectFromElement(el);
+    if (rect) return rect;
+  }
+  return null;
+}
+
 /** True when at least part of the rect lies inside the active viewport. */
 export function isRectVisibleInViewport(
   rect: BagDropRect | null | undefined,
@@ -168,10 +179,17 @@ export function computeBagExitKeyframes(params: {
   bagRect: BagDropRect;
   targetRect: BagDropRect | null;
   viewportWidth: number;
+  /** Vertical transform-origin ratio of `.bagAnchor` (default 0.85 for `50% 85%`). */
+  originYRatio?: number;
 }): Keyframe[] {
-  const { bagRect, targetRect, viewportWidth } = params;
+  const { bagRect, targetRect, viewportWidth, originYRatio = 0.85 } = params;
+  const exitScale = 0.24;
   const bagCenterX = bagRect.left + bagRect.width / 2;
-  const bagCenterY = bagRect.top + bagRect.height / 2;
+  // Account for non-centered vertical transform-origin so the scaled bag's visual center
+  // lands directly on the header Cart button instead of shifting below it.
+  const scaledCenterY =
+    bagRect.top +
+    bagRect.height * (0.5 + (1 - exitScale) * (originYRatio - 0.5));
 
   const targetX = targetRect
     ? targetRect.left + targetRect.width / 2
@@ -179,11 +197,11 @@ export function computeBagExitKeyframes(params: {
   const targetY = targetRect ? targetRect.top + targetRect.height / 2 : 24;
 
   const dx = Math.round(targetX - bagCenterX);
-  const dy = Math.round(targetY - bagCenterY);
+  const dy = Math.round(targetY - scaledCenterY);
 
   return [
     { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
-    { transform: `translate(${dx}px, ${dy}px) scale(0.24)`, opacity: 0 },
+    { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0 },
   ];
 }
 

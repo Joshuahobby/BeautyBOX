@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { BEST, COLLECTIONS, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
 import { businessContact } from "@/content/beautybox";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
@@ -10,8 +10,8 @@ import theme from "@/components/market/theme.module.css";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
 import { feeText } from "@/lib/delivery-location";
 import { useDeliveryLocation } from "@/lib/use-delivery-location";
-import { rectFromElement } from "@/lib/bag-drop";
-import { useCartAdd } from "./cart";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
+import { filterAvailableDropItems, useCartAdd } from "./cart";
 import { Dot, ProductTile } from "./ProductTile";
 import styles from "./home.module.css";
 
@@ -77,17 +77,20 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
                     const ids = list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
                     const card = event.currentTarget.closest("article");
                     const thumbs = card ? [...card.querySelectorAll("img")] : [];
-                    const fallbackRect = rectFromElement(
-                      thumbs[0] ?? event.currentTarget,
+                    const fallbackRect = pickVisibleOriginRect(
+                      thumbs[0],
+                      event.currentTarget,
                     );
-                    const dropItems = list
-                      .filter((p) => Boolean(firstVariant(p)?.id))
-                      .map((p, idx) => ({
+                    const dropItems = filterAvailableDropItems(
+                      list,
+                      (p) => firstVariant(p)?.id,
+                      (p, idx) => ({
                         title: p.name,
                         imageUrl: p.img ?? null,
                         originRect:
-                          rectFromElement(thumbs[idx]) ?? fallbackRect,
-                      }));
+                          pickVisibleOriginRect(thumbs[idx]) ?? fallbackRect,
+                      }),
+                    );
                     if (await add(ids, b.name + " bundle", dropItems)) setInCart((c) => [...c, b.id]);
                   }}
                 >
@@ -226,6 +229,7 @@ export function BudgetRail({
 /** Braiding hair: colour and length pick the real variant (DEMO-MK-07-C*-L*). */
 export function Braids({ items }: { items: MarketItem[] }) {
   const { add, busy, error } = useCartAdd();
+  const prevImgRef = useRef<HTMLImageElement>(null);
   const [shade, setShade] = useState(1);
   const [length, setLength] = useState(1);
   const [added, setAdded] = useState(false);
@@ -300,9 +304,9 @@ export function Braids({ items }: { items: MarketItem[] }) {
               disabled={busy || !variant?.available}
               onClick={async (event) => {
                 if (!variant) return;
-                const section = event.currentTarget.closest("section");
-                const originRect = rectFromElement(
-                  section?.querySelector("img") ?? event.currentTarget,
+                const originRect = pickVisibleOriginRect(
+                  prevImgRef.current,
+                  event.currentTarget,
                 );
                 if (
                   await add(
@@ -311,8 +315,7 @@ export function Braids({ items }: { items: MarketItem[] }) {
                     [
                       {
                         title: hair.name,
-                        imageUrl:
-                          hair.img ?? "/images/marketplace/portrait-braids.webp",
+                        imageUrl: colour.img ?? hair.img ?? null,
                         originRect,
                       },
                     ],
@@ -332,6 +335,7 @@ export function Braids({ items }: { items: MarketItem[] }) {
         </div>
         <div className={styles.braidPrev}>
           <img
+            ref={prevImgRef}
             src={colour.img}
             alt={"Braiding hair pack in " + colour.name.replace(/^[^·]*· /, "") + ", " + len.replace('"', " inch")}
             width={300}

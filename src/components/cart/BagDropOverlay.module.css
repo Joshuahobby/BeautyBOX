@@ -54,14 +54,14 @@
   pointer-events: none;
   /* Matches BAG_ASSETS.clipPolygon in src/design/bag/geometry.ts */
   clip-path: polygon(
-    0% 0%,
-    100% 0%,
-    100% 33%,
+    -100vw -100vh,
+    100vw -100vh,
+    100vw 33%,
     81.5% 33%,
     81.5% 83%,
     28% 87%,
     27.5% 37.5%,
-    0% 37.5%
+    -100vw 37.5%
   );
 }
 

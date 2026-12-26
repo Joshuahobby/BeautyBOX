@@ -4,7 +4,7 @@ import { useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { useCart } from "@/components/cart/CartProvider";
 import { ApiError } from "@/lib/api-client";
-import { emitBagDrop, rectFromElement } from "@/lib/bag-drop";
+import { emitBagDrop, pickVisibleOriginRect } from "@/lib/bag-drop";
 import { format, messages } from "@/messages";
 
 /** Quick add for simple (single-variant) items: adds one more unit, server-validated. */
@@ -26,7 +26,10 @@ export function QuickAdd({
   async function add(event: MouseEvent<HTMLButtonElement>) {
     const button = event.currentTarget;
     const container = button.closest("article, li");
-    const originRect = rectFromElement(container?.querySelector("img") ?? button);
+    const originRect = pickVisibleOriginRect(
+      container?.querySelector("img"),
+      button,
+    );
     setBusy(true);
     setError(null);
     try {

@@ -179,16 +179,18 @@ describe("bag-drop helpers", () => {
     expect(targeted).toHaveLength(2);
     expect(String(targeted[1]!.transform)).toContain("scale(0.24)");
     expect(targeted[1]!.opacity).toBe(0);
-    // Delta X from bag center 640 to cart center 1168 is +528px
-    expect(String(targeted[1]!.transform)).toContain("translate(528px, -636px)");
+    // Accounts for .bagAnchor's transform-origin (50% 85%):
+    // Scaled visual center Y = 590 + 176 * (0.5 + (1 - 0.24) * (0.85 - 0.5)) = 724.816
+    // Target center Y = 42 -> dy = Math.round(42 - 724.816) = -683px (delta X = 1168 - 640 = +528px)
+    expect(String(targeted[1]!.transform)).toContain("translate(528px, -683px)");
 
     const fallback = computeBagExitKeyframes({
       bagRect,
       targetRect: null,
       viewportWidth: 390,
     });
-    // Fallback target is (390 - 28 = 362, 24) vs bag center (640, 678) -> (-278, -654)
-    expect(String(fallback[1]!.transform)).toContain("translate(-278px, -654px)");
+    // Fallback target is (390 - 28 = 362, 24) -> dx = -278, dy = Math.round(24 - 724.816) = -701
+    expect(String(fallback[1]!.transform)).toContain("translate(-278px, -701px)");
     expect(fallback[1]!.opacity).toBe(0);
   });
 

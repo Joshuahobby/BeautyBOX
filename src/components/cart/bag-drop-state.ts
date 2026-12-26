@@ -179,6 +179,15 @@ export function resolveCartTargetRect(
   return rect;
 }
 
+/** True when an async decode completed on the same route it started on and is still mounted. */
+export function shouldCommitDecodedDrop(params: {
+  disposed: boolean;
+  emittedPath: string | null;
+  currentPath: string | null;
+}): boolean {
+  return !params.disposed && params.emittedPath === params.currentPath;
+}
+
 /** True when a mobile sticky bottom purchase bar is currently mounted and visible. */
 export function hasVisibleStickyBottomBar(): boolean {
   if (typeof document === "undefined") return false;

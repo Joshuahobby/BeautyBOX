@@ -15,6 +15,21 @@ export function computeAddedDelta(previousQty: number, nextQty: number): number 
   return delta > 0 ? delta : 0;
 }
 
+/** Filter multi-item drop entries so only items with an available variant drop into the bag. */
+export function filterAvailableDropItems<T>(
+  entries: readonly T[],
+  resolveVariantId: (entry: T) => string | null | undefined,
+  toDropItem: (entry: T, index: number) => BagDropItem,
+): BagDropItem[] {
+  const out: BagDropItem[] = [];
+  entries.forEach((entry, index) => {
+    if (resolveVariantId(entry)) {
+      out.push(toDropItem(entry, index));
+    }
+  });
+  return out;
+}
+
 export async function runGroupedCartAdd(params: {
   cart: Cart | null;
   variantIds: string[];

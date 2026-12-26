@@ -45,5 +45,19 @@ describe("BeautyBOX boutique bag assets", () => {
     );
     expect(BAG_ASSETS.interiorBottomYRatio).toBeLessThan(0.95);
     expect(BAG_ASSETS.clipPolygon).toMatch(/^polygon\(.+\)$/);
+    // Upper and side flight bounds extend beyond the 176px bag box so cards arc across the viewport.
+    expect(BAG_ASSETS.clipPolygon).toContain("-100vw -100vh");
+    expect(BAG_ASSETS.clipPolygon).toContain("100vw -100vh");
+  });
+
+  it("keeps BagDropOverlay.module.css clip-path in exact sync with BAG_ASSETS.clipPolygon", async () => {
+    const css = await fs.readFile(
+      path.resolve(process.cwd(), "src/components/cart/BagDropOverlay.module.css"),
+      "utf8",
+    );
+    const match = css.match(/clip-path:\s*(polygon\([^;]+\));/);
+    expect(match).not.toBeNull();
+    const normalize = (s: string) => s.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
+    expect(normalize(match![1]!)).toBe(normalize(BAG_ASSETS.clipPolygon));
   });
 });

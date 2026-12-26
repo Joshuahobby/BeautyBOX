@@ -86,8 +86,11 @@ test("rapid consecutive adds accumulate inside one open bag and bundle add group
   const overlay = page.locator('[data-bag-drop-overlay="active"]');
   await expect(overlay).toBeVisible();
 
-  // Trigger a second add while the first bag is still open
+  // Wait until the bag enters its fly-out phase (~900ms), then trigger a second add
+  // to prove WAAPI exit cancellation keeps one bag open and accumulates the count.
+  await page.waitForTimeout(900);
   await addButtons.nth(1).click();
+  await expect(overlay).toBeVisible();
   await expect(overlay.locator('[data-bag-drop-badge="true"]')).toHaveText("+2");
   await expect(overlay).toBeHidden({ timeout: 5_000 });
 
@@ -125,9 +128,9 @@ test("exclusions: CartPanel steppers, /cart steppers, and Buy now never trigger 
     .first()
     .click();
   await expect(overlay).toBeVisible();
-  await expect(overlay).toBeHidden({ timeout: 4_000 });
 
-  // Open side CartPanel and press +
+  // Open side CartPanel WHILE the bag drop is still active: CartPanel (z-index 60, portaled)
+  // must layer above BagDropOverlay (z-index 55), not be trapped under StickyHeader (30).
   await page
     .getByRole("button", { name: /^Cart RWF/ })
     .filter({ visible: true })
@@ -135,6 +138,21 @@ test("exclusions: CartPanel steppers, /cart steppers, and Buy now never trigger 
     .click();
   const panel = page.getByRole("dialog", { name: /Cart/i }).filter({ visible: true });
   await expect(panel).toBeVisible();
+  const panelAboveOverlay = await page.evaluate(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    const bag = document.querySelector("[data-bag-drop-overlay]");
+    if (!dialog) return false;
+    const r = dialog.getBoundingClientRect();
+    const topEl = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!topEl) return false;
+    const dialogCovers = dialog.contains(topEl);
+    const bagBehind = !bag || !bag.contains(topEl);
+    return dialogCovers && bagBehind;
+  });
+  expect(panelAboveOverlay).toBe(true);
+  await expect(overlay).toBeHidden({ timeout: 4_000 });
+
+  // Press + inside CartPanel -> must never trigger bag drop
   await panel
     .getByRole("button", { name: /^Add one more /i })
     .filter({ visible: true })
@@ -169,7 +187,7 @@ test("exclusions: CartPanel steppers, /cart steppers, and Buy now never trigger 
   }
 });
 
-test("mobile 390px has no horizontal overflow and clears immediately on navigation mid-drop", async ({
+test("mobile 390px lifts bag above PDP sticky bar, has no overflow, and clears on soft client navigation", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -189,9 +207,35 @@ test("mobile 390px has no horizontal overflow and clears immediately on navigati
   await expect(overlay).toBeVisible();
   await expectNoHorizontalScroll(page);
 
-  // Navigate to /cart immediately while bag is visible -> must clear cleanly
-  await page.goto("/cart");
+  // Soft client-side navigation via Next <Link> while bag is visible -> must clear via usePathname()
+  const productLink = shelf.locator('a[href^="/products/"]').filter({ visible: true }).first();
+  await productLink.click();
+  await expect(page).toHaveURL(/\/products\//);
   await expect(page.locator("[data-bag-drop-overlay]")).toHaveCount(0);
+
+  // Scroll mobile PDP past #pdp-buy-box so [data-sticky-bottom] mounts, then add a related item
+  await page.goto("/products/lip-hue");
+  const relatedAdd = page
+    .getByRole("region", { name: /More to explore|More from/i })
+    .getByRole("button", { name: /^Add to cart:/ })
+    .filter({ visible: true })
+    .first();
+  await relatedAdd.scrollIntoViewIfNeeded();
+  const stickyBar = page.locator("[data-sticky-bottom]").filter({ visible: true });
+  await expect(stickyBar).toBeVisible();
+  await relatedAdd.click();
+  await expect(overlay).toBeVisible();
+  await expectNoHorizontalScroll(page);
+
+  const liftedAboveBar = await page.evaluate(() => {
+    const bar = document.querySelector("[data-sticky-bottom]");
+    const bag = document.querySelector('[data-bag-drop-overlay="active"] > div');
+    if (!bar || !bag) return false;
+    // Resting bottom offset uses .bagAnchorLift (bottom >= 84px, above the sticky bar height)
+    const computedBottom = Number.parseFloat(getComputedStyle(bag).bottom);
+    return Number.isFinite(computedBottom) && computedBottom >= 80;
+  });
+  expect(liftedAboveBar).toBe(true);
 });
 
 test("reduced motion shows the calm confirmation pill with zero flying product cards", async ({

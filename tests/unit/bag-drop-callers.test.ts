@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { computeAddedDelta, runGroupedCartAdd } from "@/app/(shop)/home/cart";
-import type { BagDropPayload } from "@/lib/bag-drop";
+import {
+  computeAddedDelta,
+  filterAvailableDropItems,
+  runGroupedCartAdd,
+} from "@/app/(shop)/home/cart";
+import { pickVisibleOriginRect, type BagDropPayload } from "@/lib/bag-drop";
 import type { Cart } from "@/lib/types";
 
 function makeCart(quantities: Record<string, number>): Cart {
@@ -92,5 +96,38 @@ describe("storefront add-to-cart bag-drop grouping", () => {
     expect(computeAddedDelta(2, 1)).toBe(0);
     expect(computeAddedDelta(1, 0)).toBe(0);
     expect(computeAddedDelta(2, 2)).toBe(0);
+  });
+
+  it("filters multi-item dropItems strictly to entries with an available variant", () => {
+    const entries = [
+      { id: "p1", name: "Cleanser", variantId: "v1", img: "/c.webp" },
+      { id: "p2", name: "Out of stock", variantId: null, img: "/o.webp" },
+      { id: "p3", name: "Lip Hue", variantId: "v3", img: "/l.webp" },
+    ];
+    const filtered = filterAvailableDropItems(
+      entries,
+      (e) => e.variantId,
+      (e) => ({ title: e.name, imageUrl: e.img }),
+    );
+    expect(filtered).toEqual([
+      { title: "Cleanser", imageUrl: "/c.webp" },
+      { title: "Lip Hue", imageUrl: "/l.webp" },
+    ]);
+  });
+
+  it("falls back to the visible element rect when the primary image is hidden (0x0)", () => {
+    const hiddenImg = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }),
+    } as unknown as Element;
+    const visibleButton = {
+      getBoundingClientRect: () => ({ left: 40, top: 420, width: 160, height: 48 }),
+    } as unknown as Element;
+
+    expect(pickVisibleOriginRect(hiddenImg, visibleButton)).toEqual({
+      left: 40,
+      top: 420,
+      width: 160,
+      height: 48,
+    });
   });
 });

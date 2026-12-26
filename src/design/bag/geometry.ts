@@ -30,5 +30,5 @@ export const BAG_ASSETS = {
    * Kept in sync with `BagDropOverlay.module.css` (DR-039 strict CSP: no inline style props).
    */
   clipPolygon:
-    "polygon(0% 0%, 100% 0%, 100% 33%, 81.5% 33%, 81.5% 83%, 28% 87%, 27.5% 37.5%, 0% 37.5%)",
+    "polygon(-100vw -100vh, 100vw -100vh, 100vw 33%, 81.5% 33%, 81.5% 83%, 28% 87%, 27.5% 37.5%, -100vw 37.5%)",
 } as const;
