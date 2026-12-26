@@ -1,5 +1,18 @@
 # Test evidence
 
+## Branded BeautyBOX shopping-bag drop (DR-209) — 26 December 2026
+
+Branch `feat/branded-bag-drop`, cut from `origin/main` at `627eb45`, code head `00b71c5` (verified on Windows with Node 22 and local PostgreSQL 16 against `beautybox_test` with synthetic demo data). No schema, migration, or OpenAPI contract change. **Not released.**
+
+| Check | Result |
+| --- | --- |
+| `npm run verify` (design tokens, contract v1.2, responsive-image hashes, `next typegen` + `tsc --noEmit`, ESLint including strict `no-style-prop` CSP rules, unit tests) | Passed; 117 unit files, 1,808 tests (including 16 new tests across `bag-assets.test.ts`, `bag-drop.test.ts`, `bag-drop-overlay.test.ts`, and `bag-drop-callers.test.ts`) |
+| `npx next build` | Passed (exit 0) |
+| `npx playwright test tests/e2e/bag-drop.spec.ts` (production build, Chromium, strict CSP guard) | 5/5 passed (desktop storefront + PDP photographic bag drop with `naturalWidth > 0` and 0 WCAG 2.1/2.2 A/AA axe violations, rapid consecutive adds + grouped bundle drop, exclusions for `CartPanel`/`/cart` steppers and `Buy now`, 390 px mobile 0 px overflow + mid-drop navigation cleanup, `prefers-reduced-motion: reduce` confirmation pill) |
+| `npx playwright test tests/e2e/csp.spec.ts tests/e2e/marketplace-homepage.spec.ts` | 20/20 passed (6/6 strict CSP checks, 14/14 homepage regression checks) |
+
+**Not run, and why:** the rest of the full Playwright and integration suites (GitHub Actions runs them all on the pull request; no server, database, or API module was modified); real Android and iPhone physical-device feel check and manual screen-reader check (founder/device checkpoint before or after merge).
+
 ## Phase 2 Milestone 4: returns fixes — 26 December 2026
 
 Branch `t3/phase2-m4-returns-fixes` (DR-208, CC-59). Everything below ran on the code of `a3b906a`, on the founder's Windows computer with Node 22 and local PostgreSQL 16, with synthetic data and the simulated payment provider. **Not released.**
