@@ -1,6 +1,11 @@
-import type { StaticImageData } from "next/image";
 import bagBack from "./bag-back.webp";
 import bagFront from "./bag-front.webp";
+
+export type BagLayerImage = {
+  readonly src: string;
+  readonly width: number;
+  readonly height: number;
+};
 
 /**
  * Pixel-aligned 640x640 studio-rendered 2-layer Deep Plum BeautyBOX shopping bag.
@@ -9,8 +14,8 @@ import bagFront from "./bag-front.webp";
  * eyelets, and front coral handle.
  */
 export const BAG_ASSETS = {
-  back: bagBack as StaticImageData,
-  front: bagFront as StaticImageData,
+  back: bagBack as BagLayerImage,
+  front: bagFront as BagLayerImage,
   width: 640,
   height: 640,
   /** Horizontal center of the bag mouth opening as a ratio of canvas width. */
