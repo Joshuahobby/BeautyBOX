@@ -1,8 +1,41 @@
 # Test evidence
 
+## Phase 2 Milestone 4 returns fixes deployed — 26 December 2026
+
+[PR #122](https://github.com/Joshuahobby/BeautyBOX/pull/122) was merged to `main` as `627eb458d0e29371cff05989bce30031fa0c58d6` on the founder's yes of 26 December 2026. The merged files are the same as at the branch head `3917404f386db6328bb915b05cdc98d510b82ad0`. The steps of the [runbook](DEPLOYMENT.md#phase-2-milestone-4-returns-fixes-26-december-2026) were followed in order.
+
+**CI on `3917404`** (GitHub Actions run `51875408784`): 113 unit files and 1,792 tests passed; 95 integration files passed and 2 were skipped, with 1,685 tests passed and 8 skipped; 395 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed.
+
+**Hosted migration, 26 December 2026.** Run from a checkout of `3917404`. Both hosts served `1f98c69` until the merge.
+
+| Step on hosted `PRODUCTION` | Result |
+| --- | --- |
+| The runbook's checks before the apply | No such table yet; the runtime role exists; BeautyBOX owes no direct refund (0, RWF 0) |
+| Read-only plan | `30 applied; 1 pending: 20261230000000_phase2_m4_direct_refunds` |
+| Apply, 12:05 UTC | Applied at the first attempt |
+| `beautybox_runtime` on the new table | `SELECT` and `INSERT`; no `UPDATE`, `DELETE` or `TRUNCATE` |
+| Triggers on the new table | `2` |
+| Read-only plan again | `31 applied; 0 pending` |
+| Home page, shop, cart and checkout on both hosts, still the old build | `200` |
+
+**Live read-only checks** on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`, from 12:07 UTC. Both gave the same results:
+
+| Check | Result |
+| --- | --- |
+| `GET /` | `200`, `X-Beautybox-Revision: 627eb458d0e29371cff05989bce30031fa0c58d6`; no sign-in link on `beautyboxmarket.com` |
+| `/shop`, `/cart`, `/checkout`, `/help/privacy`, `/order-access`, `/sell`, `/vendor/sign-in`, `/staff/sign-in`, `GET /api/v1/catalog/products` | `200` |
+| `/staff`, `/staff/returns`, `/staff/reviews` and `/staff/finance` without a staff session | `307` to the staff sign-in |
+| `/login` and `/account` in Chromium at 390 px; `GET /api/v1/account/session` and `/account/orders` | `404`, accounts stay off |
+| `/orders` in Chromium | Goes to `/order-access` |
+| `/` and `/shop` in Chromium at 390 px | Load without a script error |
+| The newest settings version, read from the database | Version 15: accounts, return requests and reviews are all off |
+| Vercel runtime errors, last hour | None |
+
+**Not run, and why:** signed-in staff and seller screens on the live site, so the new Finance form was not opened there (no staff session was used); a direct payment on hosted data (nothing is owed); real phones and a screen reader; a live purchase. CI on the merge commit (run `51945261542`) was still running when this was written; it tests the same files as the run above.
+
 ## Phase 2 Milestone 4: returns fixes — 26 December 2026
 
-Branch `t3/phase2-m4-returns-fixes` (DR-208, CC-59). Everything below ran on the code of `a3b906a`, on the founder's Windows computer with Node 22 and local PostgreSQL 16, with synthetic data and the simulated payment provider. **Not released.**
+Branch `t3/phase2-m4-returns-fixes` (DR-208, CC-59). Everything below ran on the code of `a3b906a`, on the founder's Windows computer with Node 22 and local PostgreSQL 16, with synthetic data and the simulated payment provider. It was released later that day (above).
 
 | Check | Result |
 | --- | --- |
