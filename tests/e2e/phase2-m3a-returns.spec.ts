@@ -123,7 +123,7 @@ test("record a change-of-mind return at 360px and 1280px", async ({ page, browse
   await expect(dialog.getByText("Refund to the customer").locator("xpath=following-sibling::dd[1]")).toHaveText(rwf(wide.refundRwf));
   // Nothing was paid directly here, so the total is not split.
   await expect(dialog.getByText("Through pawaPay")).toHaveCount(0);
-  await expect(dialog.getByText("Paid by BeautyBOX directly")).toHaveCount(0);
+  await expect(dialog.getByText("BeautyBOX pays directly")).toHaveCount(0);
   expect(await axeViolations(ops)).toEqual([]);
   expect((await sql(`SELECT count(*)::int AS n FROM commerce.return_records`)).rows[0].n).toBe(0);
   await ops.keyboard.press("Escape");

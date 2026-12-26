@@ -22,6 +22,20 @@ type MismatchInput = {
   reason: string;
 };
 
+/** A transfer reference as staff type it. It may be a long number, but not a phone number. */
+export function cleanReference(raw: string): string {
+  const reference = raw.trim();
+  const normalizedReference = reference.normalize("NFKC");
+  const isUuidRef = z.uuid().safeParse(normalizedReference).success;
+  if (
+    reference.length > 120 ||
+    (!isUuidRef && /(?<!\d)(?:\+?250|0)[\s./()-]*7[\s./()-]*[2389](?:[\s./()-]*\d){7}(?!\d)/.test(normalizedReference))
+  ) {
+    throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
+  }
+  return reference;
+}
+
 export async function resolveRefundMismatch(
   staff: StaffIdentity,
   refundId: string,
@@ -32,16 +46,8 @@ export async function resolveRefundMismatch(
   if (!can(staff.role, "refunds.approve")) throw new DomainError("FORBIDDEN", "Only Finance or an administrator can resolve a refund mismatch.");
   if (!z.uuid().safeParse(refundId).success) throw notFound();
   const reason = input.reason.trim();
-  const reference = input.reference.trim();
-  if (!reason || !reference) throw new DomainError("VALIDATION_ERROR", "Give a reference and the reason for this resolution.");
-  const normalizedReference = reference.normalize("NFKC");
-  const isUuidRef = z.uuid().safeParse(normalizedReference).success;
-  if (
-    reference.length > 120 ||
-    (!isUuidRef && /(?<!\d)(?:\+?250|0)[\s./()-]*7[\s./()-]*[2389](?:[\s./()-]*\d){7}(?!\d)/.test(normalizedReference))
-  ) {
-    throw new DomainError("VALIDATION_ERROR", "Give a reference of at most 120 characters without a phone number.");
-  }
+  if (!reason || !input.reference.trim()) throw new DomainError("VALIDATION_ERROR", "Give a reference and the reason for this resolution.");
+  const reference = cleanReference(input.reference);
   assertSafeStaffReason(reason);
   const { resolution, resolvedAmountRwf } = input;
   if (resolvedAmountRwf !== undefined && (!Number.isSafeInteger(resolvedAmountRwf) || resolvedAmountRwf < 0)) {

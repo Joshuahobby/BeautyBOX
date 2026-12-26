@@ -891,6 +891,46 @@ Then the read-only plan must report `30 applied; 0 pending`. **After the merge,*
 
 **Rollback.** Leave the schema in place: the M4b build does not use the indexes or the privilege. Before going back to the M4b build with return requests or reviews on, know that it shows the older sentences and erases nothing.
 
+### Phase 2 Milestone 4: returns fixes (26 December 2026)
+
+One migration (DR-208): `20261230000000_phase2_m4_direct_refunds`. **Not released yet: the apply and the merge wait for the founder.** The new build reads the new table on the staff overview, the Finance page, every staff order page for Finance and administrators, the order page of a shopper whose return is recorded, and when an account is deleted, so apply the migration **before** the merge; without it those pages fail.
+
+What it changes: the new table `commerce.direct_refund_payments` with a guard trigger, an append-only trigger, and `SELECT` and `INSERT` for `beautybox_runtime`. It changes no existing table and no row. The foreign key takes a short lock on `refund_obligations`; after 5 seconds without it the migration stops, changes nothing and can be run again.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** on the new schema: ✅ passed on 26 December 2026 for `50b2abd`, whose application code `1f98c69` shares ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4-returns-fixes--26-december-2026)). Read `X-Beautybox-Revision` on both hosts first.
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- not there yet: must be null
+   SELECT to_regclass('commerce.direct_refund_payments');
+   -- the runtime group role exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   -- what BeautyBOX owes shoppers directly so far. Each will show as "Not paid yet" until Finance records its payment
+   SELECT count(*), coalesce(sum(amount_rwf), 0) FROM commerce.refund_obligations WHERE source = 'SHORTFALL_PLATFORM';
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** (the same commands as for M4b above). It must report `30 applied; 1 pending: 20261230000000_phase2_m4_direct_refunds` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+-- must be true, true, false, false, false
+SELECT p, has_table_privilege('beautybox_runtime', 'commerce.direct_refund_payments', p)
+  FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS p;
+-- both triggers: must be 2
+SELECT count(*) FROM pg_trigger WHERE tgrelid = 'commerce.direct_refund_payments'::regclass AND NOT tgisinternal;
+ROLLBACK;
+```
+
+Then the read-only plan must report `31 applied; 0 pending`. **After the merge,** confirm `X-Beautybox-Revision` on both hosts.
+
+**Rollback.** Leave the table in place: the build `50b2abd` ignores it. That build tells a shopper again that we will contact them about a direct refund that is already paid, and has no place to record one.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

@@ -29,7 +29,7 @@ export default async function StaffWorkspaceLayout({ children }: { children: Rea
     );
   }
   const { role } = state.staff;
-  // Returns is in the menu while shoppers can ask for one, and after that until the last open request is finished (DR-203).
+  // Returns is in the menu while shoppers can ask for one, and after that once anybody has asked (DR-203, DR-208).
   const returns = can(role, "orders.readContact") && (await showsReturns());
   const reviews = can(role, "reviews.moderate") && (await currentSettings().catch(() => null))?.reviewsEnabled === true;
   const hidden = [...(returns ? [] : ["/staff/returns"]), ...(reviews ? [] : ["/staff/reviews"])];

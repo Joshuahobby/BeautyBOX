@@ -93,6 +93,7 @@ function Hints({ item, returns }: { item: StaffReturnRequest; returns: OrderRetu
   const partly = item.lines.some((line) => line.recordedQuantity > 0);
   return (
     <>
+      {item.hasEmail ? null : <p className={marketplace.hint}>No e-mail address on this order: the shopper sees our answer only on the order page. Call them too; the number is on the order.</p>}
       {waiting && recordGroups(waiting).length > 1 ? (
         <p className={marketplace.hint}>This request takes two returns: one for the BeautyBOX items and one for the shop items.</p>
       ) : null}

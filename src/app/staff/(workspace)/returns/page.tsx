@@ -22,7 +22,7 @@ const href = (tab: ReturnTab, cursor?: string) => {
 
 // Staff → Returns (Phase 2 M4b, DR-203): what shoppers ask to send back, the one waiting longest first. Operations
 // approves, declines or closes a request, and records the return with the dialog of the order page. While
-// return requests are off, the page stays until the last open request is finished, and is then not found.
+// return requests are off, the page stays once anybody has asked, and is not found before (DR-208).
 export default async function ReturnsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const access = await staffPageAccess("orders.readContact");
   if (access.kind === "NONE") return null;

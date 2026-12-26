@@ -172,8 +172,10 @@ export async function decideRefund(
       await settleAllocations(tx, refundId, "RELEASED");
       // A rejected goodwill refund may be the last one a deferred full-cancel residual waits for.
       await resumeDeferredResidual(tx, refund.receiptId);
-      // A case that owes specific amounts may now be settled by its other refunds.
-      if (await hasOwedObligations(tx, refund.caseId)) await closeCaseIfDone(tx, refund.caseId);
+      // A case that owes specific amounts may now be settled by its other refunds, and one that only asked for a
+      // goodwill refund has nothing left to wait for.
+      const { source } = await tx.refundCase.findUniqueOrThrow({ where: { id: refund.caseId }, select: { source: true } });
+      if (source === "STAFF_REQUEST" || (await hasOwedObligations(tx, refund.caseId))) await closeCaseIfDone(tx, refund.caseId);
     } else {
       const budget = await receiptBudget(tx, refund.receiptId);
       if (refund.amountRwf > budget.remainingRwf) {

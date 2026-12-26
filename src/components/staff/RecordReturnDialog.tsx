@@ -114,7 +114,7 @@ function RefundSummary({ result }: { result: ReturnResult }) {
         <>
           <dt className={local.summarySub}>Through pawaPay</dt>
           <dd className={local.summarySub}>{formatRwf(result.refundRwf - result.shortfallRwf)}</dd>
-          <dt className={local.summarySub}>Paid by BeautyBOX directly</dt>
+          <dt className={local.summarySub}>BeautyBOX pays directly</dt>
           <dd className={local.summarySub}>{formatRwf(result.shortfallRwf)}</dd>
         </>
       ) : null}

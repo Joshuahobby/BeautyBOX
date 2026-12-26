@@ -12,6 +12,7 @@ import { RETURN_REASON_LABEL, RETURN_TAB_LABEL } from "@/components/staff/return
 import { isMismatchResolvable, orderLevelRiderStepsSuppressed, showsMarketplacePanel, tripStepsShownPerTrip } from "@/components/staff/marketplace-labels";
 import { formatKigaliDateTime } from "@/messages";
 import { AUDIT_LIMIT, getStaffOrder, type StaffOrderView } from "@/modules/orders/staff-views";
+import { listOrderDirectRefunds } from "@/modules/refunds/direct";
 import { getOrderReturns } from "@/modules/returns/read";
 import { isDomainError } from "@/modules/shared/errors";
 import { formatRwf } from "@/modules/shared/money";
@@ -257,6 +258,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
   const canSeePayments = can(staff.role, "payments.read") || canRefund;
   // Returns exist only once delivery is confirmed (Phase 2 M3a Task 10).
   const returns = order.state === "DELIVERED" ? await getOrderReturns(staff, order.id) : null;
+  const directRefunds = can(staff.role, "payments.read") ? await listOrderDirectRefunds(staff, order.id) : [];
   const appliedReceipt = order.receipts.find((r) => r.disposition === "APPLIED");
   const paid = appliedReceipt !== undefined;
   const itemCount = order.lines.reduce((n, l) => n + l.quantity, 0);
@@ -493,7 +495,7 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                             <br />
                             <span className="label-text muted">Through pawaPay {formatRwf(r.refundRwf - r.shortfallRwf)}</span>
                             <br />
-                            <span className="label-text muted">Paid by BeautyBOX directly {formatRwf(r.shortfallRwf)}</span>
+                            <span className="label-text muted">BeautyBOX pays directly {formatRwf(r.shortfallRwf)}</span>
                           </>
                         ) : null}
                       </td>
@@ -625,6 +627,67 @@ export default async function StaffOrderPage({ params }: { params: Promise<{ ord
                               { name: "reason", label: "Reason", kind: "textarea" },
                             ]}
                             confirmLabel="Record request"
+                          />
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+
+          {directRefunds.length > 0 ? (
+            <div className={styles.tableRegion} role="region" aria-label="BeautyBOX pays directly" tabIndex={0}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th scope="col">BeautyBOX pays directly</th>
+                    <th scope="col" className={styles.num}>
+                      Amount
+                    </th>
+                    <th scope="col">Status</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {directRefunds.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.reason}</td>
+                      <td className={styles.num}>{formatRwf(r.amountRwf)}</td>
+                      <td>
+                        {r.payment ? (
+                          <>
+                            Paid, recorded {formatKigaliDateTime(r.payment.recordedAt)}
+                            <br />
+                            <span className="muted">
+                              Transfer reference <code>{r.payment.reference}</code>
+                            </span>
+                          </>
+                        ) : (
+                          <span className={`${styles.status} ${styles.statusWarn}`}>Not paid yet</span>
+                        )}
+                      </td>
+                      <td>
+                        {canApprove && !r.payment ? (
+                          <ActionDialog
+                            alert
+                            triggerLabel="Record payment"
+                            triggerVariant="primary"
+                            triggerAriaLabel={`Record payment of ${formatRwf(r.amountRwf)} to the shopper`}
+                            title="Record a direct payment"
+                            summary={[
+                              `Order ${order.reference} · ${formatRwf(r.amountRwf)}`,
+                              "Record it only after you have sent the whole amount to the shopper. This moves no money and cannot be changed afterwards.",
+                            ]}
+                            endpoint={`/staff/refund-obligations/${r.id}/payment`}
+                            fields={[
+                              { name: "reference", label: "Transfer reference", help: "The reference from the bank or mobile money statement." },
+                              { name: "note", label: "Note", kind: "textarea", help: "Do not include phone numbers, ID numbers or account numbers." },
+                            ]}
+                            confirmLabel="Record payment"
                           />
                         ) : null}
                       </td>

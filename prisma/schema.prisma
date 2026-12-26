@@ -1694,16 +1694,33 @@ model RefundObligation {
   dedupeKey         String                 @unique @map("dedupe_key")
   createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  refundCase   RefundCase         @relation(fields: [caseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  order        Order              @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  receipt      PaymentReceipt     @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  vendorOrder  VendorOrder?       @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  returnRecord ReturnRecord?      @relation(fields: [returnRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  allocations  RefundAllocation[]
+  refundCase    RefundCase           @relation(fields: [caseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  order         Order                @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  receipt       PaymentReceipt       @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  vendorOrder   VendorOrder?         @relation(fields: [vendorOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  returnRecord  ReturnRecord?        @relation(fields: [returnRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allocations   RefundAllocation[]
+  directPayment DirectRefundPayment?
 
   @@index([caseId, id])
   @@index([receiptId, id])
   @@map("refund_obligations")
+  @@schema("commerce")
+}
+
+/// BeautyBOX has paid a SHORTFALL_PLATFORM obligation to the shopper itself (DR-208). Append-only.
+model DirectRefundPayment {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  obligationId      String   @unique @map("obligation_id") @db.Uuid
+  amountRwf         BigInt   @map("amount_rwf")
+  reference         String
+  note              String
+  recordedByStaffId String   @map("recorded_by_staff_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  obligation RefundObligation @relation(fields: [obligationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("direct_refund_payments")
   @@schema("commerce")
 }
 

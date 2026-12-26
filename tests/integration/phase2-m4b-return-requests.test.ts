@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as requestsRoute from "@/app/api/v1/orders/[orderId]/return-requests/route";
 import * as cancelRoute from "@/app/api/v1/orders/[orderId]/return-requests/[requestId]/cancel/route";
@@ -296,10 +297,9 @@ describe("asking for a return", () => {
     expect(keys).not.toContain("0788");
   });
 
-  it("answers 404 on every route while return requests are off and none is open", async () => {
+  it("answers 404 on every route while return requests are off and nobody ever asked", async () => {
     const order = await delivered([bundle()]);
-    const closed = await ask(order);
-    await cancelReturnRequest(order.viewer, order.orderId, closed.id, key());
+    const closed = { id: randomUUID() };
     await switchRequests(false);
     const params = { orderId: order.orderId };
     const browser = new TestBrowser();
@@ -361,12 +361,36 @@ describe("asking for a return", () => {
     expect((await list()).body.items.map((item: { id: string }) => item.id)).toEqual([first.id, other.id]);
     expect(await decision(first, { decision: "APPROVE", expectedVersion: 1 })).toMatchObject({ status: 200, body: { state: "APPROVED" } });
     expect(await decision(first, { decision: "CLOSE", expectedVersion: 2, message: "The item was used." })).toMatchObject({ status: 200, body: { state: "DECLINED" } });
-    expect((await read(order)).status).toBe(404);
+    expect(await read(order)).toMatchObject({ status: 200, body: { canAsk: false, requests: [{ id: first.id, state: "DECLINED", staffMessage: "The item was used." }] } });
     // One is still open: the list goes on, and its shopper can take it back.
     expect((await list()).status).toBe(200);
-    expect(await browser.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...paramsOf(second), requestId: other.id } }))
-      .toMatchObject({ status: 200, body: { state: "CANCELLED" } });
-    expect([(await list()).status, (await read(second)).status]).toEqual([404, 404]);
+    const again = key();
+    const cancelOther = () => browser.call(cancelRoute.POST, "POST", "/orders/x/return-requests/y/cancel", { params: { ...paramsOf(second), requestId: other.id }, key: again });
+    expect(await cancelOther()).toMatchObject({ status: 200, body: { state: "CANCELLED" } });
+    // It was the last open one. Whoever finished it, and sends the same again because no answer came, gets that answer.
+    expect(await cancelOther()).toMatchObject({ status: 200, body: { state: "CANCELLED" } });
+    expect((await list()).body.items.map((item: { state: string }) => item.state).sort()).toEqual(["CANCELLED", "DECLINED"]);
+    expect((await read(quiet)).status).toBe(404);
+  });
+
+  it("answers staff who finish the last open request while off, also when they send it again", async () => {
+    const request = await ask(await delivered([bundle()]));
+    await switchRequests(false);
+    const staff = `${ops.authUserId}:aal2`;
+    const again = key();
+    const decline = () => call(decisionRoute.POST, "POST", "/staff/return-requests/y/decision", {
+      staff, params: { requestId: request.id }, body: { decision: "DECLINE", expectedVersion: 1, message: "We could not see the fault." }, key: again,
+    });
+    expect(await decline()).toMatchObject({ status: 200, body: { state: "DECLINED" } });
+    expect(await decline()).toMatchObject({ status: 200, body: { state: "DECLINED" } });
+  });
+
+  it("tells staff which shoppers get no e-mail from us", async () => {
+    const [reached, unreached] = [await delivered([bundle()]), await delivered([bundle()])];
+    await ownerQuery("UPDATE commerce.orders SET recipient_email = CASE WHEN id = $1 THEN 'shopper@example.test' END WHERE id = ANY($2::uuid[])", [reached.orderId, [reached.orderId, unreached.orderId]]);
+    const [first, second] = [await ask(reached), await ask(unreached)];
+    const items = (await listReturnRequests(ops, { state: "OPEN" })).items;
+    expect(items.map(({ id, hasEmail }) => [id, hasEmail])).toEqual([[first.id, true], [second.id, false]]);
   });
 
   it("takes at most 5 requests for an order, in whatever state they are, also when they come together", async () => {
@@ -659,17 +683,22 @@ describe("the pages while return requests are off", () => {
     expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, true]);
     // Our answer stays readable when nothing is open any more, and nothing new can be asked.
     await decide(request, "DECLINE", "We could not see the fault.");
-    expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, false]);
+    // Staff keep the page too, so that finishing the last one does not take it from under them.
+    expect([await showsReturns(answered.orderId), await showsReturns(quiet.orderId), await showsReturns()]).toEqual([true, false, true]);
     expect(await getReturnOptions(answered.viewer, answered.orderId)).toMatchObject({ canAsk: false, requests: [{ state: "DECLINED", staffMessage: "We could not see the fault." }] });
     expect([await lookups(() => showsReturns(answered.orderId)), await lookups(() => showsReturns())]).toEqual([1, 1]);
-    // The overview counts nothing either: it needs only the answer that the menu already has.
+  });
+
+  it("show staff nothing when nobody ever asked: the overview needs only the answer that the menu already has", async () => {
+    await switchRequests(false);
+    expect(await showsReturns()).toBe(false);
     const counts = (await captureSql(() => attentionCounts(false, now()))).queries.filter(({ query }) => query.includes('"return_requests"'));
     expect(counts.map(({ query }) => /COUNT\(/.test(query))).toEqual([false]);
   });
 });
 
 describe("what the shopper is told about a refund", () => {
-  const NONE = { checking: false, approved: false, direct: false };
+  const NONE = { checking: false, approved: false, direct: false, directPaid: false };
   const newsOf = async (id: string) => (await refundNews([id])).get(id) ?? NONE;
   const decideOn = async (orderId: string, decision: "APPROVE" | "REJECT") => {
     const refund = await db().refund.findFirstOrThrow({ where: { state: "REQUESTED", refundCase: { orderId } } });
@@ -725,7 +754,7 @@ describe("what the shopper is told about a refund", () => {
     await record(order.orderId, [{ id: order.lines[0]!.id }], { returnRequestId: request.id });
     await decideOn(order.orderId, "APPROVE");
     await record(order.orderId, [{ id: order.lines[1]!.id }], { returnRequestId: request.id });
-    expect(await newsOf(request.id)).toEqual({ checking: true, approved: true, direct: false });
+    expect(await newsOf(request.id)).toEqual({ ...NONE, checking: true, approved: true });
   });
 
   it("is that BeautyBOX pays what the payment no longer can, which has no refund to wait for", async () => {
@@ -740,7 +769,7 @@ describe("what the shopper is told about a refund", () => {
     const part = await ask(some);
     await goodwill(some, 4_000);
     await record(some.orderId, [{ id: some.line.id }], { returnRequestId: part.id });
-    expect(await newsOf(part.id)).toEqual({ checking: true, approved: false, direct: true });
+    expect(await newsOf(part.id)).toEqual({ ...NONE, checking: true, direct: true });
   });
 
   it("is nothing when the collection cost as much as the item", async () => {

@@ -10,7 +10,7 @@ import { notFound } from "@/modules/shared/errors";
 export const dynamic = "force-dynamic";
 
 // The shopper takes the request back, until a part of it has been recorded (Phase 2 M4b, DR-203). Also while the switch is
-// off, if a request is open on this order.
+// off, if somebody has asked on this order.
 export const POST = withApi<{ orderId: string; requestId: string }>(async (request: NextRequest, { orderId, requestId }, ctx) => {
   if (!z.uuid().safeParse(orderId).success || !z.uuid().safeParse(requestId).success) throw notFound();
   await assertReturnRequestsOn({ orderId, viewer: () => viewerFrom(request) });

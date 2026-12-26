@@ -17,7 +17,6 @@ const WIDTHS = [320, 390, 768, 1440];
 const LATE = /The last day to ask for a return of this order was \d{1,2} \w+ \d{4}/;
 const ASKED = "We'll review your request and write to you. Please keep the item and its packaging.";
 const APPROVED = "We'll contact you to arrange collection. Please keep the item and its packaging.";
-const NOT_FOUND = "Page not found";
 const LONG = "x".repeat(120);
 const rwf = (amount: number) => `RWF ${amount.toLocaleString("en-US")}`;
 
@@ -334,6 +333,80 @@ test("a guest asks for a return, staff approve, record and refund it, and the sh
   await staff.context.close();
 });
 
+test("what the payment can no longer refund, BeautyBOX pays directly: Finance records it, and the shopper reads that it is paid", async ({ page, context, browser }) => {
+  test.setTimeout(300_000);
+  const shopper = guard(context);
+  const order = await deliveredOrder(page);
+  // Our messages reach nobody here, so staff are told to call.
+  await sql("UPDATE commerce.orders SET recipient_email = NULL WHERE id = $1", [order.id]);
+  const line = await lineOf(order.id, await titleOf(COMB));
+  const amount = rwf(line.total + (await feeOf(order.id)));
+  await askFor(page, await titleOf(COMB));
+
+  // A goodwill refund of the whole payment comes first.
+  const finance = await staffPage(browser, "FINANCE");
+  const money = guard(finance.context);
+  await finance.page.goto(`/staff/orders/${order.id}`);
+  await expect(finance.page.getByRole("region", { name: "BeautyBOX pays directly" })).toHaveCount(0);
+  await button(finance.page, /^Request refund from the payment/).click();
+  const ask = dialogOf(finance.page, "Request a refund");
+  await ask.getByLabel("Reason").fill("Goodwill");
+  await ask.getByRole("button", { name: "Record request", exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  await button(finance.page, /^Approve refund of/).click();
+  const approve = dialogOf(finance.page, "Approve refund");
+  await approve.getByLabel("Reason").fill("Goodwill");
+  await approve.getByRole("button", { name: "Approve refund", exact: true }).click();
+  await expect(approve).toHaveCount(0);
+
+  const staff = await staffPage(browser, "OPERATIONS");
+  const ops = guard(staff.context);
+  await staff.page.goto("/staff/returns");
+  const row = inQueue(staff.page, order.reference);
+  await expect(row).toContainText("No e-mail address on this order");
+  await expectSoundAt(staff.page, "staff returns without an e-mail address", WIDTHS);
+  await row.getByRole("button", { name: "Record this return" }).click();
+  const record = dialogOf(staff.page, "Record this return");
+  await record.getByRole("radio", { name: "Write off" }).check();
+  await record.getByLabel("Note about the items").fill("Broken.");
+  await record.getByRole("button", { name: "Review refund" }).click();
+  await record.getByRole("button", { name: "Record return", exact: true }).click();
+  await expect(record.getByText("Return recorded", { exact: true })).toBeVisible();
+  await staff.context.close();
+  await page.reload();
+  await expect(request(page)).toContainText("We pay your refund to you directly, so it does not show under Refunds. We will contact you about it.");
+
+  await finance.page.goto("/staff");
+  await expect(link(finance.page, /Refunds BeautyBOX pays directly/)).toBeVisible();
+  await finance.page.goto("/staff/finance");
+  const owed = finance.page.getByRole("region", { name: /^Refunds BeautyBOX pays directly/ });
+  await expect(owed.getByRole("listitem").filter({ hasText: order.reference })).toContainText(amount);
+  await expectSoundAt(finance.page, "finance with a direct refund", WIDTHS);
+  await finance.page.setViewportSize({ width: 1440, height: 900 });
+  await owed.getByRole("link", { name: order.reference }).click();
+  const direct = finance.page.getByRole("region", { name: "BeautyBOX pays directly" });
+  await expect(direct).toContainText("Not paid yet");
+  await button(finance.page, `Record payment of ${amount} to the shopper`).click();
+  const paid = finance.page.getByRole("alertdialog", { name: "Record a direct payment" });
+  await expect(paid).toContainText(`Order ${order.reference} · ${amount}`);
+  await paid.getByLabel("Transfer reference").fill("MOMO-778899");
+  await paid.getByLabel("Note").fill("Sent by MoMo.");
+  await paid.getByRole("button", { name: "Record payment", exact: true }).click();
+  await expect(paid).toHaveCount(0);
+  await expect(direct).toContainText("MOMO-778899");
+  await expect(direct.getByRole("button")).toHaveCount(0);
+  await expectSoundAt(finance.page, "order with a direct refund", WIDTHS);
+  await finance.page.goto("/staff/finance");
+  await expect(owed.getByRole("listitem").filter({ hasText: order.reference })).toHaveCount(0);
+  await finance.context.close();
+
+  await page.reload();
+  await expect(request(page)).toContainText("We have received your return. We have paid your refund to you directly, so it does not show under Refunds.");
+  shopper.expectClean();
+  ops.expectClean();
+  money.expectClean();
+});
+
 // ---- 2. A change of mind, asked in time and recorded later --------------------------------------------------
 
 test("a change of mind asked on day 7 is recorded on day 9, and nothing more can be asked", async ({ page, context, browser }) => {
@@ -608,7 +681,7 @@ test("closing the window before the limits are read again leaves the focus on Re
 
 // ---- 5. The switch -----------------------------------------------------------------------------------------
 
-test("off, nothing of it shows; what was asked before stays for the shopper, and for staff until it is finished", async ({ page, context, browser }) => {
+test("off, nobody can ask; what was asked before stays for the shopper and for staff, also after it is finished", async ({ page, context, browser }) => {
   test.setTimeout(300_000);
   const shopper = guard(context);
   const calls: string[] = [];
@@ -624,13 +697,8 @@ test("off, nothing of it shows; what was asked before stays for the shopper, and
   const staff = await staffPage(browser, "OPERATIONS");
   const ops = guard(staff.context);
   const menu = staff.page.getByRole("navigation", { name: "Staff" }).getByRole("link", { name: "Returns", exact: true });
+  // The tests before this one may have asked, so what staff see when nobody ever has is in phase2-m4b-return-requests.test.ts.
   await staff.page.goto("/staff");
-  await expect(menu).toHaveCount(0);
-  await expect(staff.page.getByText(/Return requests to answer/)).toHaveCount(0);
-  // The page itself is not found either, as every new page while its switch is off.
-  await staff.page.goto("/staff/returns");
-  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
-  await expect(staff.page.getByRole("heading", { name: "Returns" })).toHaveCount(0);
 
   // On in Settings, by the person who may change them. The line says what to do first.
   const admin = await browser.newContext({ baseURL: appOrigin(), reducedMotion: "reduce", viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { "x-test-staff": await adminHeader() } });
@@ -672,8 +740,9 @@ test("off, nothing of it shows; what was asked before stays for the shopper, and
   const last = staff.page.getByRole("dialog").filter({ visible: true });
   await act(staff.page, order.reference, "Decline", "Decline request", "We could not see the fault.");
   await expect(last).toHaveCount(0);
-  // It was the last open one, so the page reads itself again and is not found any more.
-  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
+  // The page stays, and has the one just finished among the closed ones.
+  await expect(inQueue(staff.page, order.reference)).toHaveCount(0);
+  await expect(heading(staff.page, "Returns")).toBeVisible();
   await page.reload();
   const declined = page.getByRole("list", { name: "Your return requests" }).getByRole("listitem").filter({ hasText: "Not accepted" }).filter({ visible: true });
   await expect(declined).toContainText("Message from BeautyBOX");
@@ -681,17 +750,12 @@ test("off, nothing of it shows; what was asked before stays for the shopper, and
   await expect(page.getByRole("region", { name: "Returns" }).getByRole("button")).toHaveCount(0);
   await expect(text(page, /You can ask for a return until|nothing else to return/)).toHaveCount(0);
   await expectSoundAt(page, "order page with an answer while off", WIDTHS);
-  // Nothing is open any more: for staff all of it is gone.
-  await staff.page.goto("/staff");
-  await expect(menu).toHaveCount(0);
   await staff.page.goto("/staff/returns?state=DECLINED");
-  await expect(heading(staff.page, NOT_FOUND)).toBeVisible();
+  await expect(inQueue(staff.page, order.reference).first()).toBeVisible();
   // The page itself is drawn on the server: a browser asks only when a shopper presses something.
   expect(calls).toHaveLength(3);
   shopper.expectClean();
-  // When a page that is open is no longer found, Next.js sometimes also reports that answer as an error it recovered
-  // from (its onRecoverableError lets a 404 through). What staff see then is checked above.
-  ops.expectClean([/Minified React error #441/]);
+  ops.expectClean();
   await staff.context.close();
 });
 
