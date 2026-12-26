@@ -12,6 +12,8 @@ import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { api, ApiError } from "@/lib/api-client";
+import { emitBagDrop, rectFromElement } from "@/lib/bag-drop";
+import { productImage } from "@/lib/product-imagery";
 import type { Checkout } from "@/lib/types";
 import { runViewTransition } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
@@ -216,11 +218,19 @@ export function ProductPurchase({
       );
       return;
     }
+    const originRect = rectFromElement(
+      document.querySelector('[data-pdp-photo="true"]'),
+    );
+    const photoUrl = variant.imageUrl ?? productImage(product)?.url ?? null;
     submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
       await setLine(variant.id, inCart + quantity);
+      emitBagDrop({
+        items: [{ title: product.title, imageUrl: photoUrl, originRect }],
+        addedCount: quantity,
+      });
       runViewTransition(() => {
         setAdded(true);
       });

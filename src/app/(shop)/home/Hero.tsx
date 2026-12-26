@@ -10,6 +10,7 @@ import { offerPct, offerPrice, rwf, firstVariant, type CampaignState, type Marke
 import theme from "@/components/market/theme.module.css";
 import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
+import { rectFromElement } from "@/lib/bag-drop";
 import styles from "./home.module.css";
 
 const SLIDE_MS = 8000;
@@ -206,6 +207,7 @@ export function Hero({ items, state, hasDeals, bundle }: { items: MarketItem[]; 
 
 function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
   const { add, qty, busy, error } = useCartAdd();
+  const imgRef = useRef<HTMLImageElement>(null);
   const pow = items.find((i) => i.id === POW) ?? items[0];
   if (!pow) return null;
   const pct = offerPct(state, pow);
@@ -216,6 +218,7 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
       <SaveProduct item={pow} />
       {pow.img ? (
         <img
+          ref={imgRef}
           className={styles.promoImg}
           src={pow.img}
           alt=""
@@ -246,7 +249,15 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
           className={styles.promoBtn}
           aria-label={(q ? "In cart, add one more" : "Add to cart") + ": " + pow.name}
           disabled={busy || !v}
-          onClick={() => v && void add([v.id], pow.name)}
+          onClick={(event) => {
+            if (!v) return;
+            const originRect = rectFromElement(
+              imgRef.current ?? event.currentTarget,
+            );
+            void add([v.id], pow.name, [
+              { title: pow.name, imageUrl: pow.img ?? null, originRect },
+            ]);
+          }}
         >
           {q ? "✓ In cart · add one more" : "Add to cart"}
         </button>}

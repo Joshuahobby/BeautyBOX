@@ -12,6 +12,7 @@ import {
 } from "@/content/marketplace";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketItem } from "@/lib/marketplace";
 import theme from "@/components/market/theme.module.css";
+import { rectFromElement } from "@/lib/bag-drop";
 import { useCartAdd } from "./cart";
 import { ProductTile } from "./ProductTile";
 import styles from "./home.module.css";
@@ -112,8 +113,17 @@ function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; sta
                   className={styles.boxBtn + (isDone ? " " + styles.boxBtnDone : "")}
                   aria-label={(isDone ? "Added to cart" : "Add gift box") + ": " + b.name + ", " + rwf(total)}
                   disabled={busy}
-                  onClick={async () => {
-                    if (await add(variantIds(list), b.name)) {
+                  onClick={async (event) => {
+                    const card = event.currentTarget.closest("article");
+                    const originRect = rectFromElement(
+                      card?.querySelector("img") ?? event.currentTarget,
+                    );
+                    const dropItems = list.map((p) => ({
+                      title: p.name,
+                      imageUrl: p.img ?? b.img ?? null,
+                      originRect,
+                    }));
+                    if (await add(variantIds(list), b.name, dropItems)) {
                       setDone(b.id);
                       window.setTimeout(() => setDone(null), 1800);
                     }
@@ -318,9 +328,17 @@ function Builder({
             className={styles.buildAdd + (build.length ? " " + styles.buildAddOn : "")}
             aria-disabled={build.length ? "false" : "true"}
             disabled={busy}
-            onClick={async () => {
+            onClick={async (event) => {
               if (!build.length) return;
-              if (await add(variantIds(inBox), "Your BeautyBOX")) {
+              const boxEl =
+                document.getElementById("mk-build-box") ?? event.currentTarget;
+              const originRect = rectFromElement(boxEl);
+              const dropItems = inBox.map((p) => ({
+                title: p.name,
+                imageUrl: p.img ?? null,
+                originRect,
+              }));
+              if (await add(variantIds(inBox), "Your BeautyBOX", dropItems)) {
                 setBuild([]);
                 setDone(true);
               }
@@ -416,8 +434,14 @@ function Guides({
               <button
                 type="button"
                 disabled={busy}
-                onClick={async () => {
-                  if (await add(variantIds(list), g.label)) {
+                onClick={async (event) => {
+                  const originRect = rectFromElement(event.currentTarget);
+                  const dropItems = list.map((p) => ({
+                    title: p.name,
+                    imageUrl: p.img ?? null,
+                    originRect,
+                  }));
+                  if (await add(variantIds(list), g.label, dropItems)) {
                     setAdded(g.id);
                     window.setTimeout(() => setAdded(null), 1800);
                   }

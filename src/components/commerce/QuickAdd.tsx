@@ -1,18 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { useCart } from "@/components/cart/CartProvider";
 import { ApiError } from "@/lib/api-client";
+import { emitBagDrop, rectFromElement } from "@/lib/bag-drop";
 import { format, messages } from "@/messages";
 
 /** Quick add for simple (single-variant) items: adds one more unit, server-validated. */
 export function QuickAdd({
   variantId,
   title,
+  imageUrl = null,
 }: {
   variantId: string;
   title: string;
+  imageUrl?: string | null;
 }) {
   const { cart, setLine, announce } = useCart();
   const [busy, setBusy] = useState(false);
@@ -20,11 +23,18 @@ export function QuickAdd({
   const current =
     cart?.lines.find((l) => l.variantId === variantId)?.quantity ?? 0;
 
-  async function add() {
+  async function add(event: MouseEvent<HTMLButtonElement>) {
+    const button = event.currentTarget;
+    const container = button.closest("article, li");
+    const originRect = rectFromElement(container?.querySelector("img") ?? button);
     setBusy(true);
     setError(null);
     try {
       await setLine(variantId, current + 1);
+      emitBagDrop({
+        items: [{ title, imageUrl: imageUrl ?? null, originRect }],
+        addedCount: 1,
+      });
       announce(`${messages.product.added}: ${title}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.product.addFailed);

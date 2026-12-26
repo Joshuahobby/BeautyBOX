@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { Dialog } from "radix-ui";
 import { ScanEye, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
+import { rectFromElement } from "@/lib/bag-drop";
 import { rwf, type MarketItem } from "@/lib/marketplace";
 import type { PublicProduct } from "@/modules/catalog/catalog";
 import { useCartAdd } from "./cart";
@@ -38,6 +39,7 @@ function LookDetails({ item, close }: { item: MarketItem; close: () => void }) {
   const [product, setProduct] = useState<PublicProduct | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [choice, setChoice] = useState("");
+  const photoRef = useRef<HTMLImageElement>(null);
   const { add, busy, error } = useCartAdd();
   useEffect(() => {
     const request = new AbortController();
@@ -80,6 +82,7 @@ function LookDetails({ item, close }: { item: MarketItem; close: () => void }) {
         <div className={styles.lookLayout}>
           {photo && (
             <img
+              ref={photoRef}
               className={styles.lookPhoto}
               src={photo}
               alt={item.name}
@@ -129,9 +132,18 @@ function LookDetails({ item, close }: { item: MarketItem; close: () => void }) {
                   disabled={!variant?.isAvailable || busy}
                   onClick={async (event) => {
                     const button = event.currentTarget;
+                    const originRect = rectFromElement(
+                      photoRef.current ?? button,
+                    );
                     if (
                       variant &&
-                      (await add([variant.id], item.name)) &&
+                      (await add([variant.id], item.name, [
+                        {
+                          title: item.name,
+                          imageUrl: photo ?? null,
+                          originRect,
+                        },
+                      ])) &&
                       button.isConnected
                     )
                       close();
