@@ -1,5 +1,53 @@
 # Test evidence
 
+## Reviews after a change-of-mind return (DR-207) — 26 December 2026
+
+The founder decided that a review keeps counting when the buyer later returns the item as a change of mind. The application already does this, so only a test was added, on branch `t3/phase2-m4-release-docs` on top of `b35e66a`, whose application code is that of `50b2abd`.
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run --project integration tests/integration/phase2-m4b-reviews.test.ts` (local PostgreSQL 16) | 32 passed, 1 of them new |
+| The new test with the rating changed on purpose to leave out returned items | Fails, as it should; the change was undone |
+| `npx tsc --noEmit`, and ESLint on the changed test | Passed |
+| `npx vitest run --project unit` | 113 files, 1,788 tests passed |
+
+**Not run locally, and why:** the other integration tests and the browser tests, because no application code changed. GitHub Actions runs them all on the pull request.
+
+## Phase 2 Milestone 4 approved texts deployed — 25 December 2026
+
+[PR #120](https://github.com/Joshuahobby/BeautyBOX/pull/120) was merged to `main` as `50b2abdff3455555daa4a750764f4906886596a8` on the founder's yes of 25 December 2026. The merged files are the same as at the branch head `0b7871a47cf125e848f98448c0249f4b6f2a13f7`. PR #119 (documents only) is part of it and shows as merged. The steps of the [runbook](DEPLOYMENT.md#phase-2-milestone-4-keeping-periods-25-december-2026) were followed in order.
+
+**CI on `0b7871a`** (GitHub Actions run `51810484946`): 113 unit files and 1,788 tests passed; 94 integration files passed and 2 were skipped, with 1,672 tests passed and 8 skipped; 394 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed.
+
+**Hosted migration, 25 December 2026.** Run from a checkout of `0b7871a`. Both hosts served `caa1a01` until the merge, the build that passed the DR-037 check.
+
+| Step on hosted `PRODUCTION` | Result |
+| --- | --- |
+| The runbook's checks before the apply | `0`, `1`, `0`, `0`, as expected: no return request and no review report yet |
+| Read-only plan | `29 applied; 1 pending: 20261229000000_phase2_m4_retention` |
+| Apply, 21:44 UTC | Applied at the first attempt |
+| The two indexes | `2`, both valid |
+| `beautybox_runtime` | `DELETE` on `review_reports` only, of the five tables; no `TRUNCATE` on it |
+| Read-only plan again | `30 applied; 0 pending` |
+| Home page, shop and product list on both hosts, still the old build | `200` |
+
+**Live read-only checks** on `https://beautyboxmarket.com` and `https://staging.beautyboxmarket.com`, from 21:46 UTC. Both gave the same results:
+
+| Check | Result |
+| --- | --- |
+| `GET /` | `200`, `X-Beautybox-Revision: 50b2abdff3455555daa4a750764f4906886596a8`; no sign-in link |
+| Homepage, "Can I return something?", opened in Chromium at 390 px | "within seven days of delivery: 7 times 24 hours from the moment the delivery is confirmed"; no browser error |
+| Homepage, "Do I need an account?", opened the same way | The answer for guests only, because accounts are off |
+| `/help/delivery-returns` | Says "7 times 24 hours" |
+| `/help/privacy` | The text of 13 December 2026, without sections on accounts, return requests or reviews |
+| `/shop`, `/cart`, `/checkout`, `/order-access`, `/sell`, `/vendor/sign-in`, `/staff/sign-in`, a product page, a shop page, `GET /api/v1/catalog/products` | `200` |
+| `GET` the reviews of a product and of a shop; return requests and reviews of an order that does not exist; the staff lists of both | `404`, both switches stay off |
+| `/staff/returns` and `/staff/reviews` without a staff session | `307` to the staff sign-in |
+| `/login` and `/account` as a browser opens them; `GET /api/v1/account/session` and `/account/orders` | `404`, accounts stay off |
+| Vercel runtime errors, last hour | None |
+
+**Not run, and why:** the two clean-ups on hosted data (there is nothing to clean yet); signed-in staff and seller screens on the live site (no staff or seller session was used); a live purchase. CI on the merge commit (run `51852493500`) finished later and passed.
+
 ## Phase 2 Milestone 4: approved texts and keeping periods — 25 December 2026
 
 Source: branch `t3/phase2-m4-approved-texts`, cut from `1ae43cc` (the code of the live build `caa1a01` with later documents). DR-206; one migration, `20261229000000_phase2_m4_retention`; no API change. Local, synthetic data only, Windows, PostgreSQL 16, Node 22.23.1.

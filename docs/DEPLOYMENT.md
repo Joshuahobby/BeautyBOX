@@ -849,7 +849,7 @@ Then repeat the read-only plan: it must report `29 applied; 0 pending`.
 
 ### Phase 2 Milestone 4: keeping periods (25 December 2026)
 
-One small migration (DR-206): `20261229000000_phase2_m4_retention`. **PENDING_DEPLOY** The new build deletes handled review reports. Without the privilege that this migration gives, that clean-up fails, is logged as `review_reports_deleted_failed` and is tried again at the next run; nothing else stops. Apply the migration **before** the merge.
+One small migration (DR-206): `20261229000000_phase2_m4_retention`. **Merged and live on both shop hosts at `50b2abd` ([PR #120](https://github.com/Joshuahobby/BeautyBOX/pull/120)) since 25 December 2026, 21:46 UTC, with migration `20261229000000_phase2_m4_retention` applied to the hosted `PRODUCTION` database at 21:44 UTC, before the merge** ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4-approved-texts-deployed--25-december-2026)). The new build deletes handled review reports. Without the privilege that this migration gives, that clean-up fails, is logged as `review_reports_deleted_failed` and is tried again at the next run; nothing else stops. Apply the migration **before** the merge.
 
 What it changes: two partial indexes (`return_requests_words_idx`, `review_reports_resolved_idx`) and `DELETE` on `commerce.review_reports` for `beautybox_runtime`. It changes no table and no row. While it builds the indexes, writes to those two tables wait; both are empty until the switches go on.
 

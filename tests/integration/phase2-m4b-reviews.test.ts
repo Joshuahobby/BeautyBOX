@@ -222,6 +222,27 @@ describe("who may review", () => {
     await reviewProduct(customer, faulty!, 1);
   });
 
+  it("keeps counting a review written before everything went back as a change of mind (DR-207)", async () => {
+    const { customer } = await account();
+    const [part] = await order(customer);
+    await reviewProduct(customer, part!, 2);
+    await reviewShop(customer, part!, 3);
+    await acceptReturn(ops, { orderId: part!.orderId, lines: [{ orderLineId: part!.lineId, quantity: 1 }], reason: "CHANGE_OF_MIND", sealed: true, disposition: "RETURN_TO_SELLER", collectionFeeRwf: 0, note: "Synthetic return" }, key(), null);
+
+    // Worked out again after the return, as the next review of the same product or shop would do.
+    await transaction((tx) => recomputeProductRating(tx, part!.productId));
+    await transaction((tx) => recomputeShopRating(tx, part!.sellerId));
+    expect(await productRating(part!.productId)).toEqual({ sum: 2, count: 1 });
+    expect(await shopRating(part!.sellerId)).toEqual({ sum: 3, count: 1 });
+    expect((await getOrderReviews(customer, part!.orderId)).products[0]).toMatchObject({ canReview: false, refusal: "RETURNED", review: { stars: 2 } });
+
+    // Staff can still hide it, and its writer can still take it away.
+    await decide((await db().productReview.findUniqueOrThrow({ where: { orderLineId: part!.lineId } })).id, "HIDE_REVIEW");
+    expect(await productRating(part!.productId)).toEqual({ sum: 0, count: 0 });
+    await removeReview(customer, (await db().vendorShopReview.findUniqueOrThrow({ where: { vendorOrderId: part!.vendorOrderId } })).id, key());
+    expect(await shopRating(part!.sellerId)).toEqual({ sum: 0, count: 0 });
+  });
+
   it("refuses a review of your own shop", async () => {
     const mine = await account(new TestBrowser(), "own.er+shop@gmail.com");
     const refused = async (part: Part) => {
