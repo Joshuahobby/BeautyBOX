@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { PaymentNote } from "@/components/account/PaymentNote";
@@ -217,7 +218,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
                 );
   };
 
-  return (
+  const content = (
     <div className={styles.root}>
       <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
       <div
@@ -386,4 +387,8 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(content, document.body)
+    : content;
 }

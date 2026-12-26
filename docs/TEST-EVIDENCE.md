@@ -1,5 +1,20 @@
 # Test evidence
 
+## Branded BeautyBOX shopping-bag drop (DR-209) — 26 December 2026
+
+Branch `feat/branded-bag-drop`, synced with `origin/main` (`89c63be`), post-review fix commit `2d2b3d1` (verified on Windows with Node 22 and local PostgreSQL 16 against `beautybox_test` with synthetic demo data). No schema, migration, or OpenAPI contract change. **Not released.**
+
+| Check | Result |
+| --- | --- |
+| `npm run verify` (design tokens, contract v1.2, responsive-image hashes, `next typegen` + `tsc --noEmit`, ESLint including strict `no-style-prop` CSP rules, unit tests) | Passed; 117 unit files, 1,812 tests (including 20 new tests across `bag-assets.test.ts`, `bag-drop.test.ts`, `bag-drop-overlay.test.ts`, and `bag-drop-callers.test.ts`) |
+| `npx next build` | Passed (exit 0) |
+| `npx playwright test tests/e2e/bag-drop.spec.ts` (production build, Chromium, strict CSP guard) | 5/5 passed (desktop storefront + PDP photographic bag drop with `naturalWidth > 0` and 0 WCAG 2.1/2.2 A/AA axe violations; rapid double-tap during fly-out + grouped bundle drop; `CartPanel` layering above active bag via `elementFromPoint`, exclusions for `CartPanel`/`/cart` steppers and `Buy now`; 390 px mobile 0 px overflow, soft client `<Link>` navigation cleanup, and mobile PDP `[data-sticky-bottom]` lift; `prefers-reduced-motion: reduce` confirmation pill) |
+| `npx playwright test tests/e2e/csp.spec.ts tests/e2e/marketplace-homepage.spec.ts` | 20/20 passed (6/6 strict CSP checks, 14/14 homepage regression checks including portaled `CartPanel` and `CategoriesMenu`) |
+
+**Review.** A fresh whole-branch senior review (`627eb45..8b0b55a`) surfaced 2 critical findings (`.itemMask` `clip-path` clipping viewport flight outside the bag box, and `CartPanel`/`CategoriesMenu` trapped in `StickyHeader`'s `z-index: 30` stacking context), 5 important findings (async decode navigation race, pre-entrance `bagRect` measurement, `Gifts.tsx` partial out-of-stock filtering, `Braids` hidden image + shade photo, and e2e gaps), and 1 re-graded important finding (`computeBagExitKeyframes` accounting for `.bagAnchor`'s `50% 85%` transform-origin). All 8 were fixed with RED→GREEN regression tests in `2d2b3d1`.
+
+**Not run, and why:** the rest of the full Playwright and integration suites (GitHub Actions runs them all on the pull request; no server, database, or API module was modified); real Android and iPhone physical-device feel check and manual screen-reader check (founder/device checkpoint before or after merge).
+
 ## Phase 2 Milestone 4 returns fixes deployed — 26 December 2026
 
 [PR #122](https://github.com/Joshuahobby/BeautyBOX/pull/122) was merged to `main` as `627eb458d0e29371cff05989bce30031fa0c58d6` on the founder's yes of 26 December 2026. The merged files are the same as at the branch head `3917404f386db6328bb915b05cdc98d510b82ad0`. The steps of the [runbook](DEPLOYMENT.md#phase-2-milestone-4-returns-fixes-26-december-2026) were followed in order.

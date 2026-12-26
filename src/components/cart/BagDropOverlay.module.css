@@ -1,0 +1,170 @@
+/* Strict CSP (DR-039): zero inline style props; dynamic coordinates run via WAAPI. */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  overflow: hidden;
+  contain: layout style;
+}
+
+.bagAnchor {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  width: 176px;
+  height: 176px;
+  margin-left: -88px;
+  pointer-events: none;
+  transform-origin: 50% 85%;
+  will-change: transform, opacity;
+}
+
+.bagAnchorLift {
+  bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 72px));
+}
+
+.bagStage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.layerBack,
+.layerFront {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+
+.layerBack {
+  z-index: 1;
+}
+
+.itemMask {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  /* Matches BAG_ASSETS.clipPolygon in src/design/bag/geometry.ts */
+  clip-path: polygon(
+    -100vw -100vh,
+    100vw -100vh,
+    100vw 33%,
+    81.5% 33%,
+    81.5% 83%,
+    28% 87%,
+    27.5% 37.5%,
+    -100vw 37.5%
+  );
+}
+
+.layerFront {
+  z-index: 3;
+}
+
+.dropCard {
+  position: absolute;
+  left: 54.5%;
+  top: 35.2%;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
+  border-radius: 10px;
+  border: 2px solid #ffffff;
+  background: #ffffff;
+  box-shadow: 0 10px 22px rgba(34, 23, 32, 0.24);
+  overflow: hidden;
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.dropImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fallbackCard {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-canvas, #fcf6f1);
+  color: var(--color-primary, #3d0f25);
+}
+
+.badge {
+  position: absolute;
+  left: 54.5%;
+  top: 26%;
+  transform: translate(-50%, 8px);
+  z-index: 4;
+  min-width: 30px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--color-primary, #3d0f25);
+  border: 1px solid var(--color-rule, #eadbd4);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(34, 23, 32, 0.16);
+  opacity: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.reducedPill {
+  position: fixed;
+  left: 50%;
+  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--color-primary, #3d0f25);
+  color: var(--color-canvas, #fcf6f1);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 10px 26px rgba(34, 23, 32, 0.22);
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+}
+
+.reducedPillLift {
+  bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 72px));
+}
+
+@media (max-width: 767px) {
+  .bagAnchor {
+    bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+    width: 144px;
+    height: 144px;
+    margin-left: -72px;
+  }
+
+  .bagAnchorLift {
+    bottom: max(84px, calc(env(safe-area-inset-bottom, 0px) + 72px));
+  }
+
+  .dropCard {
+    width: 56px;
+    height: 56px;
+    margin-left: -28px;
+    margin-top: -28px;
+  }
+}

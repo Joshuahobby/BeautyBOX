@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { AppSettingsLink } from "@/components/pwa/Mobile";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
 import { CartPanel } from "@/components/cart/CartPanel";
+import { subscribeBagArrived } from "@/lib/bag-drop";
+import { prefersReducedMotion } from "@/lib/view-transition";
 import { formatRwf } from "@/modules/shared/money";
 import type { MarketNav, NavEntry, NavRow } from "@/lib/market-nav";
 import theme from "@/components/market/theme.module.css";
@@ -109,6 +112,7 @@ export function LanguageSwitch() {
 export function CartButton() {
   const { cart, count, status } = useCart();
   const [open, setOpen] = useState(false);
+  const [pulsing, setPulsing] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const ready = status === "ready";
   const has = ready && count > 0 && Boolean(cart);
@@ -116,12 +120,31 @@ export function CartButton() {
   const items = count === 1 ? "1 item" : `${count} items`;
   // The spoken name starts with the visible text (WCAG 2.5.3).
   const label = has ? `Cart ${total}, ${items}` : "Cart, empty";
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const unsubscribe = subscribeBagArrived(() => {
+      if (prefersReducedMotion()) return;
+      setPulsing(false);
+      window.clearTimeout(timer);
+      window.requestAnimationFrame(() => {
+        setPulsing(true);
+        timer = window.setTimeout(() => setPulsing(false), 240);
+      });
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, []);
+
   return (
     <>
       <button
         ref={button}
         type="button"
-        className={styles.cart}
+        className={styles.cart + (pulsing ? " " + styles.cartPulse : "")}
+        data-bag-drop-target="cart"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={label}
@@ -225,12 +248,13 @@ export function CategoriesMenu({ nav }: { nav: MarketNav }) {
           Categories
         </span>
       </button>
-      {open ? (
-        <div className={styles.drawerRoot}>
-          <div className={styles.scrim} aria-hidden="true" onClick={close} />
-          <div
-            ref={panel}
-            className={styles.drawer}
+      {open
+        ? createPortal(
+            <div className={styles.drawerRoot}>
+              <div className={styles.scrim} aria-hidden="true" onClick={close} />
+              <div
+                ref={panel}
+                className={styles.drawer}
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
@@ -269,8 +293,10 @@ export function CategoriesMenu({ nav }: { nav: MarketNav }) {
               </ul>
             </nav>
           </div>
-        </div>
-      ) : null}
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }

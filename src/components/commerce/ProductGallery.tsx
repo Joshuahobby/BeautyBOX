@@ -64,7 +64,7 @@ export function ProductGallery({
           </div>
         ) : null}
 
-        <div className={styles.frame}>
+        <div className={styles.frame} data-pdp-photo="true">
           <ProductMedia
             url={selected?.url ?? null}
             alt={selected?.alt}

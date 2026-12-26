@@ -16,6 +16,7 @@ import {
 import theme from "@/components/market/theme.module.css";
 import { QuickLook } from "./QuickLook";
 import { useCartAdd } from "./cart";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
 import styles from "./home.module.css";
 
 /** A dot of a given colour. SVG presentation attributes are not inline styles, so dynamic
@@ -86,6 +87,7 @@ export function ProductTile({
   const { add, set, qty, busy, error } = useCartAdd();
   const pickerId = useId();
   const chooser = useRef<HTMLButtonElement>(null);
+  const mediaRef = useRef<HTMLDivElement>(null);
   const [pick, setPick] = useState<number | null>(null);
   const pct = offerPct(state, item);
   const now = offerPrice(state, item);
@@ -126,8 +128,21 @@ export function ProductTile({
           className={styles.cardBtn + " " + styles.cardBtnFill}
           aria-label={text + ": " + item.name}
           disabled={preview || busy || !picked.available}
-          onClick={async () => {
-            if (await add([picked.id], item.name + ", " + picked.shade))
+          onClick={async (event) => {
+            const originRect = pickVisibleOriginRect(
+              mediaRef.current?.querySelector("img"),
+              mediaRef.current,
+              event.currentTarget,
+            );
+            if (
+              await add([picked.id], item.name + ", " + picked.shade, [
+                {
+                  title: item.name,
+                  imageUrl: item.img ?? null,
+                  originRect,
+                },
+              ])
+            )
               closePicker();
           }}
         >
@@ -177,7 +192,16 @@ export function ProductTile({
         className={styles.cardBtn}
         aria-label={"Add to cart: " + item.name}
         disabled={preview || busy || !single.available}
-        onClick={() => void add([single.id], item.name)}
+        onClick={(event) => {
+          const originRect = pickVisibleOriginRect(
+            mediaRef.current?.querySelector("img"),
+            mediaRef.current,
+            event.currentTarget,
+          );
+          void add([single.id], item.name, [
+            { title: item.name, imageUrl: item.img ?? null, originRect },
+          ]);
+        }}
       >
         Add to cart
       </button>
@@ -187,7 +211,7 @@ export function ProductTile({
   return (
     <article className={styles.card}>
       {!preview ? <SaveProduct item={item} /> : null}
-      <div className={styles.cardMedia + " " + theme[item.tint]}>
+      <div ref={mediaRef} className={styles.cardMedia + " " + theme[item.tint]}>
         {item.img ? (
           <Link href={item.href} aria-label={item.name} tabIndex={-1}>
             <img
@@ -332,7 +356,18 @@ export function ProductTile({
               type="button"
               aria-label={"Add one more " + item.name}
               disabled={busy}
-              onClick={() => void set(single.id, q + 1, item.name)}
+              onClick={(event) => {
+                const originRect = pickVisibleOriginRect(
+                  mediaRef.current?.querySelector("img"),
+                  mediaRef.current,
+                  event.currentTarget,
+                );
+                void set(single.id, q + 1, item.name, {
+                  title: item.name,
+                  imageUrl: item.img ?? null,
+                  originRect,
+                });
+              }}
             >
               +
             </button>

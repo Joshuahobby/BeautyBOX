@@ -80,7 +80,11 @@ export function ProductCard({
           {choose}
         </ButtonLink>
       ) : (
-        <QuickAdd variantId={product.variants[0]!.id} title={product.title} />
+        <QuickAdd
+          variantId={product.variants[0]!.id}
+          title={product.title}
+          imageUrl={image?.url ?? null}
+        />
       )}
     </article>
   );

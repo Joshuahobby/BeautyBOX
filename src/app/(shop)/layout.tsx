@@ -5,6 +5,7 @@ import { Recovery } from "@/components/pwa/Recovery";
 import { MobileProvider, MobileBanner } from "@/components/pwa/Mobile";
 import { AccountProvider, SignedOutNote } from "@/components/account/AccountProvider";
 import { CartProvider } from "@/components/cart/CartProvider";
+import { BagDropOverlay } from "@/components/cart/BagDropOverlay";
 import { DeliveryPickerProvider } from "@/components/delivery/DeliveryPicker";
 import { DemoBanner, SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
@@ -90,6 +91,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
             </main>
             <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
             {marketplaceEnabled ? <ShopLimitWatcher /> : null}
+            <BagDropOverlay />
             <NezaLauncher />
           </DeliveryPickerProvider>
          </MarketplaceProvider>

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { BEST, COLLECTIONS, FAQS, HAIR_LENGTHS, HAIR_SHADES, type CollectionId } from "@/content/marketplace";
 import { businessContact } from "@/content/beautybox";
 import { firstVariant, offerPrice, rwf, type CampaignState, type MarketBundle, type MarketItem } from "@/lib/marketplace";
@@ -10,7 +10,8 @@ import theme from "@/components/market/theme.module.css";
 import { useDeliveryPicker } from "@/components/delivery/DeliveryPicker";
 import { feeText } from "@/lib/delivery-location";
 import { useDeliveryLocation } from "@/lib/use-delivery-location";
-import { useCartAdd } from "./cart";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
+import { filterAvailableDropItems, useCartAdd } from "./cart";
 import { Dot, ProductTile } from "./ProductTile";
 import styles from "./home.module.css";
 
@@ -72,9 +73,25 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
                   className={styles.bundleBtn + (on ? " " + styles.bundleBtnOn : "")}
                   aria-label={(on ? "In cart, add another" : "Add bundle") + ": " + b.name + ", " + rwf(price)}
                   disabled={busy}
-                  onClick={async () => {
+                  onClick={async (event) => {
                     const ids = list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
-                    if (await add(ids, b.name + " bundle")) setInCart((c) => [...c, b.id]);
+                    const card = event.currentTarget.closest("article");
+                    const thumbs = card ? [...card.querySelectorAll("img")] : [];
+                    const fallbackRect = pickVisibleOriginRect(
+                      thumbs[0],
+                      event.currentTarget,
+                    );
+                    const dropItems = filterAvailableDropItems(
+                      list,
+                      (p) => firstVariant(p)?.id,
+                      (p, idx) => ({
+                        title: p.name,
+                        imageUrl: p.img ?? null,
+                        originRect:
+                          pickVisibleOriginRect(thumbs[idx]) ?? fallbackRect,
+                      }),
+                    );
+                    if (await add(ids, b.name + " bundle", dropItems)) setInCart((c) => [...c, b.id]);
                   }}
                 >
                   {on ? "✓ In cart · add another" : "Add bundle"}
@@ -212,6 +229,7 @@ export function BudgetRail({
 /** Braiding hair: colour and length pick the real variant (DEMO-MK-07-C*-L*). */
 export function Braids({ items }: { items: MarketItem[] }) {
   const { add, busy, error } = useCartAdd();
+  const prevImgRef = useRef<HTMLImageElement>(null);
   const [shade, setShade] = useState(1);
   const [length, setLength] = useState(1);
   const [added, setAdded] = useState(false);
@@ -284,8 +302,26 @@ export function Braids({ items }: { items: MarketItem[] }) {
               type="button"
               className={styles.deepBtn}
               disabled={busy || !variant?.available}
-              onClick={async () => {
-                if (variant && (await add([variant.id], "Braiding hair, " + colour.name + ", " + len))) setAdded(true);
+              onClick={async (event) => {
+                if (!variant) return;
+                const originRect = pickVisibleOriginRect(
+                  prevImgRef.current,
+                  event.currentTarget,
+                );
+                if (
+                  await add(
+                    [variant.id],
+                    "Braiding hair, " + colour.name + ", " + len,
+                    [
+                      {
+                        title: hair.name,
+                        imageUrl: colour.img ?? hair.img ?? null,
+                        originRect,
+                      },
+                    ],
+                  )
+                )
+                  setAdded(true);
               }}
             >
               {added ? "✓ Added" : variant?.available === false ? "Out of stock" : "Add to cart"}
@@ -299,6 +335,7 @@ export function Braids({ items }: { items: MarketItem[] }) {
         </div>
         <div className={styles.braidPrev}>
           <img
+            ref={prevImgRef}
             src={colour.img}
             alt={"Braiding hair pack in " + colour.name.replace(/^[^·]*· /, "") + ", " + len.replace('"', " inch")}
             width={300}

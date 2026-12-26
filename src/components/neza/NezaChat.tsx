@@ -206,7 +206,11 @@ export function Products({
             ) : null}
             {p.variantId ? (
               <div className={styles.cardAdd}>
-                <QuickAdd variantId={p.variantId} title={p.title} />
+                <QuickAdd
+                  variantId={p.variantId}
+                  title={p.title}
+                  imageUrl={p.imageUrl ?? null}
+                />
               </div>
             ) : (
               <Link href={p.href} className={styles.cardLink} onClick={onOpen}>
