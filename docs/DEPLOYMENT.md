@@ -899,7 +899,7 @@ What it changes: the new table `commerce.direct_refund_payments` with a guard tr
 
 **Before the hosted apply**, in order; stop at the first one that fails:
 
-1. **DR-037 compatibility of the live build** on the new schema ([evidence](TEST-EVIDENCE.md)). Read `X-Beautybox-Revision` on both hosts first.
+1. **DR-037 compatibility of the live build** on the new schema: ✅ passed on 26 December 2026 for `50b2abd`, whose application code `1f98c69` shares ([evidence](TEST-EVIDENCE.md#phase-2-milestone-4-returns-fixes--26-december-2026)). Read `X-Beautybox-Revision` on both hosts first.
 2. **This read-only query.**
 
    ```sql

@@ -1,5 +1,30 @@
 # Test evidence
 
+## Phase 2 Milestone 4: returns fixes — 26 December 2026
+
+Branch `t3/phase2-m4-returns-fixes` (DR-208, CC-59). Everything below ran on the code of `a3b906a`, on the founder's Windows computer with Node 22 and local PostgreSQL 16, with synthetic data and the simulated payment provider. **Not released.**
+
+| Check | Result |
+| --- | --- |
+| `npm run verify` (tokens, contract v1.2.23, images, types, ESLint, unit tests) | Passed; 113 unit files, 1,792 tests |
+| All integration tests, in four parallel parts, each on its own database | 95 files passed and 2 skipped; 1,685 tests passed and 8 skipped |
+| `npx playwright test phase2-m4b phase2-m4a phase2-m3a-returns orders-staff staff-overview-mobile staff-dashboard-reference detail-audit phase2-m3b2` | 159 passed |
+| `prisma migrate deploy` on the local development and test databases | `20261230000000_phase2_m4_direct_refunds` applied on both |
+
+**New tests.** The payout hold with several orders waiting, compared with a calculation of every possible outcome; the staff page after the last request; the missing e-mail address; a refused goodwill refund; a direct payment recorded once, for the whole amount, by Finance or an administrator only, and never changed; an account that cannot be deleted while a direct refund is unpaid; and in the browser, a direct payment from the staff screens to the shopper's order page.
+
+**Review.** An independent review by a separate Claude agent found no critical fault, one important one and six small ones. All are fixed. The important one: an account could be deleted while BeautyBOX still owed the shopper money.
+
+**DR-037, the live build on the new schema.** The application code of `50b2abd`, with a Prisma client made from its own schema, ran on a database that already had the new migration:
+
+| Check | Result |
+| --- | --- |
+| Integration tests of `50b2abd`: all of M4b, M4a and M3a, and refunds and order access, the pawaPay flow, payments, the staff overview, the orders queue, launch and checkout | 29 files, 670 tests passed |
+
+Both hosts have served `1f98c69` ([PR #121](https://github.com/Joshuahobby/BeautyBOX/pull/121), merged on 26 December 2026) since 00:16 UTC. It adds only documents and one test to `50b2abd`, so the result holds for it.
+
+**Not run, and why:** the other browser tests, which GitHub Actions runs on the pull request; the live build's other integration tests on the new schema, because the migration only adds a table that build does not know; the hosted database, which waits for the founder; pawaPay sandbox and storage tests that need keys (the skipped ones); real phones and a screen reader.
+
 ## Reviews after a change-of-mind return (DR-207) — 26 December 2026
 
 The founder decided that a review keeps counting when the buyer later returns the item as a change of mind. The application already does this, so only a test was added, on branch `t3/phase2-m4-release-docs` on top of `b35e66a`, whose application code is that of `50b2abd`.
