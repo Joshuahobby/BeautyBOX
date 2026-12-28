@@ -34,6 +34,13 @@
   letter-spacing: -0.02em;
 }
 
+.paidThanks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
 .thankYou {
   font-size: 15px;
   line-height: 1.5;

@@ -1,3 +1,4 @@
+import { BagArt } from "@/components/cart/BagArt";
 import type { Metadata } from "next";
 import { OrderAlerts } from "@/components/pwa/OrderAlerts";
 import Link from "next/link";
@@ -254,12 +255,15 @@ export default async function OrderPage({
           </p>
           <p className={styles.referenceHelp}>{messages.order.referenceSave}</p>
           {confirmed ? (
-            <p className={styles.thankYou}>
-              Thank you, <strong>{order.recipient.name}</strong>.{" "}
-              {multiShop
-                ? multiShop.preparing
-                : "We are preparing your order at our Kigali shop."}
-            </p>
+            <div className={styles.paidThanks}>
+              <BagArt size="small" />
+              <p className={styles.thankYou}>
+                Thank you, <strong>{order.recipient.name}</strong>.{" "}
+                {multiShop
+                  ? multiShop.preparing
+                  : "We are preparing your order at our Kigali shop."}
+              </p>
+            </div>
           ) : null}
         </div>
         <Link

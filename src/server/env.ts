@@ -93,6 +93,7 @@ const schema = z
       z.string().regex(/^[A-Za-z0-9]{1,11}$/),
     ),
     DEMO_CATALOG_VISIBLE: bool,
+    BAG_DROP_DISABLED: bool,
     // Neza's hosted interpreter (DR-111). Without it the openrouter-v1 profile offers
     // guided choices only. Use a key with its own spending limit in OpenRouter.
     OPENROUTER_API_KEY: unsetIfEmpty(z.string().min(20)),

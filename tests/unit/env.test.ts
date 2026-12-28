@@ -26,6 +26,14 @@ function configure(values: Record<string, string>) {
   resetServerEnvForTests();
 }
 
+it("keeps the bag by default and lets a deployment disable it", () => {
+  configure({});
+  delete process.env.BAG_DROP_DISABLED;
+  expect(serverEnv().BAG_DROP_DISABLED).toBe(false);
+  configure({ BAG_DROP_DISABLED: "true" });
+  expect(serverEnv().BAG_DROP_DISABLED).toBe(true);
+});
+
 const problems = () => {
   try {
     serverEnv();
