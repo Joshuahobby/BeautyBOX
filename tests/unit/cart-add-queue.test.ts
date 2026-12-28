@@ -9,6 +9,7 @@ import type { Cart, CartLine } from "@/lib/types";
 type Sent = { path: string; method: string; body: Record<string, unknown> };
 
 const server = vi.hoisted(() => ({
+  pwaCart: false,
   version: 1,
   quantities: {} as Record<string, number>,
   sent: [] as { path: string; method: string; body: Record<string, unknown> }[],
@@ -59,6 +60,21 @@ function serverCart(): Cart {
     savedForLater: null,
   };
 }
+
+vi.mock("@/components/pwa/context", () => ({
+  useMobile: () => ({ config: { pwaCart: server.pwaCart }, lang: "en" }),
+}));
+
+vi.mock("@/pwa/storage", () => ({
+  retainedBasket: async () => undefined,
+  rememberCart: async () => undefined,
+  basket: async () => ({ cartId: "cart-1", edits: [] }),
+  displayedLines: () => [ { id: "a" } ],
+  queueEdit: vi.fn(async () => ({ edits: [{}] })),
+  asPendingCart: () => serverCart(),
+}));
+
+import { queueEdit } from "@/pwa/storage";
 
 vi.mock("@/lib/api-client", async (original) => {
   const actual = await original<typeof import("@/lib/api-client")>();
@@ -130,6 +146,7 @@ function deferred() {
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
+  server.pwaCart = false;
   server.version = 1;
   server.quantities = {};
   server.sent = [];
@@ -245,23 +262,22 @@ describe("CartProvider queues cart writes", () => {
     expect(after.lines.map((l) => l.variantId)).toEqual(["sun-cream"]);
   });
 
-  it("queues removeLine behind a slow setLine, so Undo straight after an add is not rejected", async () => {
-    const cart = mountCart();
-    await cart.refresh();
-    const slow = deferred();
-    server.beforeAnswer = async (_sent, index) => {
-      if (index === 0) await slow.wait;
-    };
-
-    const add = cart.setLine("lip-hue", 1);
-    const undo = cart.removeLine("lip-hue");
-    slow.release();
-    await add;
-    const after = await undo;
-
-    expect(after.lines).toEqual([]);
-    expect(server.quantities).toEqual({});
-  });
+  it.each(["increase", "remove"])(
+    "refuses a stale %s after an overlapping add to the same line",
+    async (operation) => {
+      server.quantities.a = 1;
+      const cart = mountCart();
+      await cart.refresh();
+      const add = cart.addToCart({
+        lines: [{ variantId: "a", item: { title: "a", imageUrl: null } }],
+      });
+      const edit = operation === "increase" ? cart.setLine("a", 2) : cart.removeLine("a");
+      await add;
+      await expect(edit).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+      expect(server.sent).toHaveLength(1);
+      expect(server.quantities).toEqual({ a: 2 });
+    },
+  );
 });
 
 describe("CartProvider addToCart", () => {
@@ -360,6 +376,18 @@ describe("grouped cart additions and undo", () => {
     expect(server.quantities).toEqual({ a: 2 });
     expect(await cart.undoBag(undo)).toBe(false);
   });
+  it.each([0, 1])("never queues an offline undo of an add to %i existing units", async (quantity) => {
+    server.pwaCart = true;
+    server.quantities.a = quantity;
+    vi.stubGlobal("navigator", { onLine: true });
+    const cart = mountCart();
+    await cart.addToCart({ lines: request.lines.slice(0, 1) });
+    vi.stubGlobal("navigator", { onLine: false });
+    expect(await cart.undoBag(lastDrop().undo!)).toBe(false);
+    expect(queueEdit).not.toHaveBeenCalled();
+    expect(server.quantities.a).toBe(quantity + 1);
+  });
+
   it("refuses an undo that would overwrite later changes", async () => {
     const cart = mountCart();
     await cart.addToCart(request);

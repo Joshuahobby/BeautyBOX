@@ -314,7 +314,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
 
   const writeLine = useCallback(
-    (variantId: string, quantity: number) =>
+    (variantId: string, quantity: number, allowOffline = true) =>
       mutate(
         (current, key) =>
           api<Cart>("/cart/lines", {
@@ -325,13 +325,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
         (_before, after) =>
           (after.lines.find((line) => line.variantId === variantId)?.quantity ??
             0) === quantity,
-        { id: variantId, quantity },
+        allowOffline ? { id: variantId, quantity } : undefined,
       ),
     [mutate],
   );
 
   const deleteLine = useCallback(
-    (variantId: string) =>
+    (variantId: string, allowOffline = true) =>
       mutate(
         (current, key) =>
           api<Cart>(`/cart/lines/${variantId}`, {
@@ -341,18 +341,38 @@ export function CartProvider({ children }: { children: ReactNode }) {
           }),
         (_before, after) =>
           !after.lines.some((line) => line.variantId === variantId),
-        { id: variantId, quantity: 0 },
+        allowOffline ? { id: variantId, quantity: 0 } : undefined,
       ),
     [mutate],
   );
 
-  const setLine = useCallback(
-    (id: string, quantity: number) => enqueue(() => writeLine(id, quantity)),
-    [enqueue, writeLine],
+  // Steppers and Remove express an absolute edit against the line the shopper saw.
+  // Never send that old value with a newer version after a queued add to the same line.
+  const editLine = useCallback(
+    (id: string, quantity: number) => {
+      const shown = cart ?? cartRef.current;
+      const units = (view: Cart | null) =>
+        view?.lines.find((line) => line.variantId === id)?.quantity ?? 0;
+      return enqueue(async () => {
+        const latest = cartRef.current;
+        if (shown?.id !== latest?.id || units(shown) !== units(latest)) {
+          throw new ApiError(
+            409,
+            "VERSION_CONFLICT",
+            lang === "fr"
+              ? "La quantité a changé. Vérifiez votre panier et réessayez."
+              : "The quantity changed. Check your cart and try again.",
+          );
+        }
+        return quantity === 0 ? deleteLine(id) : writeLine(id, quantity);
+      });
+    },
+    [cart, enqueue, lang, writeLine, deleteLine],
   );
+
   const removeLine = useCallback(
-    (id: string) => enqueue(() => deleteLine(id)),
-    [enqueue, deleteLine],
+    (id: string) => editLine(id, 0),
+    [editLine],
   );
 
   const announce = useCallback((text: string) => {
@@ -471,8 +491,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
         lastUndo.current = null;
         try {
           for (const { variantId, previousQuantity } of lines) {
-            if (previousQuantity) await writeLine(variantId, previousQuantity);
-            else await deleteLine(variantId);
+            // Undo promises a confirmed reversal. Never enqueue it as an offline edit.
+            if (previousQuantity) await writeLine(variantId, previousQuantity, false);
+            else await deleteLine(variantId, false);
+            if (pendingRef.current) return false;
           }
           return true;
         } catch {
@@ -578,7 +600,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       refresh,
       addToCart,
       undoBag,
-      setLine,
+      setLine: editLine,
       removeLine,
       replaceLine,
       clearCart,
@@ -593,7 +615,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       refresh,
       addToCart,
       undoBag,
-      setLine,
+      editLine,
       removeLine,
       replaceLine,
       clearCart,
