@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
-import type { LedgerEntryType } from "@/generated/prisma/client";
-import { db } from "@/server/db";
+import { Prisma, type LedgerEntryType } from "@/generated/prisma/client";
+import { db, transaction, type Tx } from "@/server/db";
 import { now } from "@/modules/shared/clock";
 import { notFound } from "@/modules/shared/errors";
 import { toSignedRwf } from "@/modules/shared/money";
@@ -12,6 +12,9 @@ import { signedSum, type SignedRwf } from "@/modules/shared/money-split";
 //
 // A closed month closes on the sum of the entries written before its end. Only the running month
 // closes on the shop's balance today.
+//
+// The shop, the opening balance and the month's entries are read at one moment (one snapshot), so
+// money that moves while a statement opens is in all of it or in none of it.
 //
 // Zero leak, as on the Money screen: a line carries the shop's own slice reference and the ledger
 // note, never the shopper's order, recipient or address, and no payout destination is read here.
@@ -64,7 +67,7 @@ const TOTAL_OF: Record<StatementLineType, TotalKey> = {
   PAYOUT_REVERSAL: "payoutsRwf",
 };
 
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTH = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
 /** Kigali is UTC+2 all year. */
 const KIGALI_OFFSET_MS = 2 * 3_600_000;
 
@@ -78,8 +81,9 @@ export function isStatementMonth(value: string): value is StatementMonth {
   return MONTH.test(value) && value <= kigaliMonthOf(now());
 }
 
-/** The moments a Kigali calendar month covers: from its first instant up to, not including, the next month's. */
+/** The moments a Kigali calendar month covers: from its first instant up to, not including, the next month's. 404 for a month that does not exist. */
 export function kigaliMonthRange(month: StatementMonth): { from: Date; to: Date } {
+  if (!MONTH.test(month)) throw notFound();
   const year = Number(month.slice(0, 4));
   const index = Number(month.slice(5)) - 1;
   const start = (monthIndex: number) => new Date(Date.UTC(year, monthIndex, 1) - KIGALI_OFFSET_MS);
@@ -87,21 +91,21 @@ export function kigaliMonthRange(month: StatementMonth): { from: Date; to: Date 
 }
 
 /** The shop the statement is for. BeautyBOX's own shop has no ledger, so it has no statement. */
-export async function statementShop(sellerId: string): Promise<{ name: string; slug: string | null }> {
+async function statementShop(tx: Tx, sellerId: string): Promise<{ name: string; slug: string | null }> {
   if (!z.uuid().safeParse(sellerId).success) throw notFound();
-  const seller = await db().seller.findUnique({ where: { id: sellerId }, select: { type: true, name: true, slug: true } });
+  const seller = await tx.seller.findUnique({ where: { id: sellerId }, select: { type: true, name: true, slug: true } });
   if (!seller || seller.type !== "THIRD_PARTY") throw notFound();
   return { name: seller.name, slug: seller.slug };
 }
 
-async function firstMonth(sellerId: string): Promise<StatementMonth | null> {
-  const { _min } = await db().vendorLedgerEntry.aggregate({ where: { sellerId }, _min: { createdAt: true } });
+async function firstMonth(tx: Tx, sellerId: string): Promise<StatementMonth | null> {
+  const { _min } = await tx.vendorLedgerEntry.aggregate({ where: { sellerId }, _min: { createdAt: true } });
   return _min.createdAt ? kigaliMonthOf(_min.createdAt) : null;
 }
 
 /** Every month from the shop's first ledger entry to the running one, newest first. */
 export async function listStatementMonths(sellerId: string): Promise<{ month: StatementMonth; isOpen: boolean }[]> {
-  const first = await firstMonth(sellerId);
+  const first = await firstMonth(db(), sellerId);
   if (!first) return [];
   const current = kigaliMonthOf(now());
   const months: { month: StatementMonth; isOpen: boolean }[] = [];
@@ -111,25 +115,32 @@ export async function listStatementMonths(sellerId: string): Promise<{ month: St
   return months;
 }
 
-/** One month of the shop's ledger. 404 for a month that has not started or lies before the first entry. */
-export async function getStatement(sellerId: string, month: StatementMonth): Promise<SellerStatement> {
-  if (!isStatementMonth(month)) throw notFound();
-  const current = kigaliMonthOf(now());
-  const shop = await statementShop(sellerId);
-  const first = await firstMonth(sellerId);
-  if (!first || month < first) throw notFound();
-
-  const { from, to } = kigaliMonthRange(month);
-  const client = db();
-  const [before, entries] = await Promise.all([
-    client.vendorLedgerEntry.aggregate({ where: { sellerId, createdAt: { lt: from } }, _sum: { amountRwf: true } }),
-    client.vendorLedgerEntry.findMany({
+/** Everything a statement is made of, read in one snapshot. */
+const readStatement = (sellerId: string, month: StatementMonth) =>
+  transaction(async (tx) => {
+    const shop = await statementShop(tx, sellerId);
+    const first = await firstMonth(tx, sellerId);
+    if (!first || month < first) throw notFound();
+    const { from, to } = kigaliMonthRange(month);
+    const before = await tx.vendorLedgerEntry.aggregate({ where: { sellerId, createdAt: { lt: from } }, _sum: { amountRwf: true } });
+    const entries = await tx.vendorLedgerEntry.findMany({
       where: { sellerId, createdAt: { gte: from, lt: to } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       // The shop's own slice for its reference and fee only: never the shopper's order.
       select: { type: true, amountRwf: true, createdAt: true, note: true, vendorOrder: { select: { reference: true, commissionRwf: true } } },
-    }),
-  ]);
+    });
+    return { shop, before, entries };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+
+/** One month of the shop's ledger. 404 for a month that has not started or lies before the first entry. */
+export const getStatement = async (sellerId: string, month: StatementMonth): Promise<SellerStatement> =>
+  (await getStatementFile(sellerId, month)).statement;
+
+/** The same statement with the shop's slug, which names the file and is not part of the statement. */
+export async function getStatementFile(sellerId: string, month: StatementMonth): Promise<{ statement: SellerStatement; slug: string | null }> {
+  if (!isStatementMonth(month)) throw notFound();
+  const current = kigaliMonthOf(now());
+  const { shop, before, entries } = await readStatement(sellerId, month);
 
   const opening: SignedRwf = before._sum.amountRwf ?? 0n;
   const totals: Record<TotalKey, SignedRwf> = {
@@ -154,7 +165,7 @@ export async function getStatement(sellerId: string, month: StatementMonth): Pro
     }
   }
 
-  return {
+  const statement: SellerStatement = {
     shopName: shop.name,
     month,
     isOpen: month === current,
@@ -169,4 +180,5 @@ export async function getStatement(sellerId: string, month: StatementMonth): Pro
     closingRwf: toSignedRwf(opening + signedSum(entries.map((entry) => entry.amountRwf))),
     lines,
   };
+  return { statement, slug: shop.slug };
 }
