@@ -72,7 +72,6 @@ export function BagDropOverlay() {
   const { t } = useMobile();
   const [state, dispatch] = useReducer(
     bagDropReducer,
-    bagAtTop,
     INITIAL_BAG_OVERLAY_STATE,
   );
 
