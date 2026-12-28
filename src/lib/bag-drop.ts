@@ -28,6 +28,7 @@ export const BAG_DROP_EVENT = "bb:bag-drop";
 export const BAG_ARRIVED_EVENT = "bb:bag-arrived";
 export const MAX_BAG_DROP_CARDS = 4;
 export const BAG_DROP_EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
+export const BAG_DROP_ARC_EASE = "cubic-bezier(0.32, 0, 0.2, 1)";
 
 /** Snapshot a plain viewport rect before async cart mutations or modal closes. */
 export function rectFromElement(
@@ -198,9 +199,16 @@ export function computeBagExitKeyframes(params: {
 
   const dx = Math.round(targetX - bagCenterX);
   const dy = Math.round(targetY - scaledCenterY);
+  const midX = Math.round(dx * 0.58);
+  const midY = Math.round(dy * 0.58);
 
   return [
     { transform: "translate(0px, 0px) scale(1)", opacity: 1 },
+    {
+      transform: `translate(${midX}px, ${midY}px) scale(0.56)`,
+      opacity: 0.92,
+      offset: 0.6,
+    },
     { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0 },
   ];
 }

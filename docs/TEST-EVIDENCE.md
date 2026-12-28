@@ -1,5 +1,16 @@
 # Test evidence
 
+## Branded BeautyBOX shopping-bag drop timing & glide fix (DR-209) — 28 December 2026
+
+Branch `fix/bag-drop-timing`, cut from `origin/main` at `3bd2a3c` (verified on Windows with Node 22 and local PostgreSQL 16 against `beautybox_test` with synthetic demo data). Fixes the bag disappearing too quickly on live phones: recalibrates choreography (`BAG_TIMING`, ~2.05 s non-blocking lifecycle with ~600 ms readable hold after catch), switches product-card arc to smooth ease-in-out (`BAG_DROP_ARC_EASE`), adds a mid-flight exit keyframe (`offset: 0.6, opacity: 0.92`) so the bag visibly glides up to the header Cart button instead of fading out in place, removes the competing `runViewTransition` around `setAdded(true)` on product pages, raises asset decode timeout to `1000 ms` with faster idle preloading, enlarges the bag (`208 px` desktop / `176 px` mobile), and styles the `+N` badge in coral for clear legibility.
+
+| Check | Result |
+| --- | --- |
+| `npm run verify` (tokens, contract v1.2, responsive-image hashes, `next typegen` + `tsc --noEmit`, ESLint, unit tests) | Passed; 117 unit files, 1,813 tests (including 2 new regression tests in `bag-drop.test.ts` and `bag-drop-overlay.test.ts`) |
+| `npx playwright test tests/e2e/bag-drop.spec.ts` (production build, Chromium, strict CSP guard) | 5/5 passed + 250 ms mobile filmstrip visual inspection confirming full product arc, coral `+1` hold, and visible glide into the header Cart button |
+
+**Not run, and why:** the rest of the full integration and Playwright suites (GitHub Actions runs them all on the pull request; no server, database, or API module was modified); real physical phone verification after deployment.
+
 ## Branded BeautyBOX shopping-bag drop (DR-209) — 26 December 2026
 
 Branch `feat/branded-bag-drop`, synced with `origin/main` (`89c63be`), post-review fix commit `2d2b3d1` (verified on Windows with Node 22 and local PostgreSQL 16 against `beautybox_test` with synthetic demo data). No schema, migration, or OpenAPI contract change. **Not released.**

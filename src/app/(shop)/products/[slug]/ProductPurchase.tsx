@@ -231,9 +231,7 @@ export function ProductPurchase({
         items: [{ title: product.title, imageUrl: photoUrl, originRect }],
         addedCount: quantity,
       });
-      runViewTransition(() => {
-        setAdded(true);
-      });
+      setAdded(true);
       announce(
         `${messages.product.added}: ${product.title}${single ? "" : `, ${variantLabel(variant.attributes)}`}`,
       );

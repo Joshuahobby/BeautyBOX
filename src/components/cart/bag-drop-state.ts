@@ -8,6 +8,26 @@ import {
 export type BagOverlayPhase = "idle" | "open" | "exiting";
 export type BagOverlayMode = "active" | "reduced";
 
+/**
+ * Calibrated choreography timings (~2.05 s single-item lifecycle, 100% non-blocking).
+ * Keeps the bag clearly visible while the product arcs in, settles with a tactile catch,
+ * holds for ~600 ms so `+N` is readable, then visibly glides up to the header Cart button.
+ */
+export const BAG_TIMING = {
+  entranceMs: 300,
+  cardDropDelayMs: 180,
+  cardStaggerMs: 120,
+  cardDropDurationMs: 740,
+  catchAtMs: 780,
+  catchSettleMs: 300,
+  badgeDurationMs: 820,
+  holdAfterCatchMs: 760,
+  exitDurationMs: 520,
+  arrivalOffsetMs: 380,
+  reducedPillDurationMs: 1200,
+  assetDecodeTimeoutMs: 1000,
+} as const;
+
 export type BagDropCardEntry = BagDropItem & {
   id: number;
   staggerIndex: number;
