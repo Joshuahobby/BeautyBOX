@@ -1,5 +1,25 @@
 # Test evidence
 
+## Seller statement fixes — 28 December 2026
+
+Branch `t3/phase2-statement-fixes`, cut from `origin/main` at `b8f426f`; code and tests at `a88efcf`. Run on Windows with Node 22 and local PostgreSQL 16, with synthetic data only. No migration, API or wording change. **Not released.**
+
+It closes what was left from a review of the M4a seller statements (DR-202):
+
+- **Balance around a month end.** The opening balance and the month's entries were read at two moments. A test that moved money between the two reads got a closing balance of RWF 1,600 for a shop that never had more than RWF 1,000. The shop, the opening balance and the entries are now read in one database snapshot, and the name of the downloaded file comes from that same read.
+- **A month that does not exist.** `kigaliMonthRange` now refuses one, such as month 13. No screen or address could reach this before.
+- **Missing tests.** A sale without a fee, a suspended shop (Finance still gets its file; the shop itself gets `403`) and month 00. Staff without `payouts.read` were already covered.
+
+| Check | Result |
+| --- | --- |
+| The new tests on the old code | The three for the changed behaviour failed as expected: closing balance 1,600, a file named after the renamed shop, and a range for month 00 |
+| `npm run verify` | Passed; 117 unit files, 1,813 tests |
+| `tests/integration/phase2-m4a-statements.test.ts` | 13/13 passed, with the ledger still read through its seller index |
+| Full integration suite, in four parts with a database each | Passed; 95 files and 2 skipped, 1,690 tests and 8 skipped (the opt-in ones) |
+| `npx playwright test tests/e2e/phase2-m4a-statements.spec.ts` (production build, Chromium) | 2/2 passed |
+
+**Not run, and why:** the rest of the browser suite (GitHub Actions runs it on the pull request); a statement on the live site (not released, and it needs a seller's or Finance's session).
+
 ## Branded BeautyBOX shopping-bag drop timing & glide fix (DR-209) — 28 December 2026
 
 Branch `fix/bag-drop-timing`, cut from `origin/main` at `3bd2a3c` (verified on Windows with Node 22 and local PostgreSQL 16 against `beautybox_test` with synthetic demo data). Fixes the bag disappearing too quickly on live phones: recalibrates choreography (`BAG_TIMING`, ~2.05 s non-blocking lifecycle with ~600 ms readable hold after catch), switches product-card arc to smooth ease-in-out (`BAG_DROP_ARC_EASE`), adds a mid-flight exit keyframe (`offset: 0.6, opacity: 0.92`) so the bag visibly glides up to the header Cart button instead of fading out in place, removes the competing `runViewTransition` around `setAdded(true)` on product pages, raises asset decode timeout to `1000 ms` with faster idle preloading, enlarges the bag (`208 px` desktop / `176 px` mobile), and styles the `+N` badge in coral for clear legibility.
