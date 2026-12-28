@@ -21,8 +21,7 @@ const byIdIn = (items: MarketItem[]) => (id: string) => items.find((i) => i.id =
  * for one set: each product at the better of its current price (offer or regular) and its
  * bundle price (src/lib/bundle-price.ts). "Bought separately" is the sum of current prices. */
 export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; bundles: MarketBundle[]; state: CampaignState }) {
-  const { add, busy, error } = useCartAdd();
-  const [inCart, setInCart] = useState<string[]>([]);
+  const { add, action, busy, error, qty } = useCartAdd();
   const [all, setAll] = useState(false);
   const byId = byIdIn(items);
   const bundles = live
@@ -49,7 +48,8 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
       </div>
       <div className={styles.grid4 + " " + styles.bundleGrid + (all ? " " + styles.all : "")}>
         {bundles.map(({ b, list, sum, price }) => {
-          const on = inCart.includes(b.id);
+          const ids = list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
+          const on = ids.length === list.length && ids.every(id => qty(id) > 0);
           return (
             <article key={b.id} id={"bundle-" + b.id} className={styles.boxCard}>
               <div className={styles.bundleThumbs + " " + theme[b.tint]} aria-hidden="true">
@@ -71,10 +71,9 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
                 <button
                   type="button"
                   className={styles.bundleBtn + (on ? " " + styles.bundleBtnOn : "")}
-                  aria-label={(on ? "In cart, add another" : "Add bundle") + ": " + b.name + ", " + rwf(price)}
+                  aria-label={action(ids,on ? "In cart, add another" : "Add bundle") + ": " + b.name + ", " + rwf(price)}
                   disabled={busy}
                   onClick={async (event) => {
-                    const ids = list.map((p) => firstVariant(p)?.id).filter((x): x is string => Boolean(x));
                     const card = event.currentTarget.closest("article");
                     const thumbs = card ? [...card.querySelectorAll("img")] : [];
                     const fallbackRect = pickVisibleOriginRect(
@@ -85,16 +84,16 @@ export function Bundles({ items, bundles: live, state }: { items: MarketItem[]; 
                       list,
                       (p) => firstVariant(p)?.id,
                       (p, idx) => ({
-                        title: p.name,
+                        title: p.name, detail: firstVariant(p)?.label, swatchHex: firstVariant(p)?.hex,
                         imageUrl: p.img ?? null,
-                        originRect:
+                        originEl: thumbs[idx], originRect:
                           pickVisibleOriginRect(thumbs[idx]) ?? fallbackRect,
                       }),
                     );
-                    if (await add(ids, b.name + " bundle", dropItems)) setInCart((c) => [...c, b.id]);
+                    await add(ids, b.name + " bundle", dropItems, event.currentTarget);
                   }}
                 >
-                  {on ? "✓ In cart · add another" : "Add bundle"}
+                  {action(ids,on ? "✓ In cart · add another" : "Add bundle")}
                 </button>
               </div>
             </article>
@@ -228,7 +227,7 @@ export function BudgetRail({
 
 /** Braiding hair: colour and length pick the real variant (DEMO-MK-07-C*-L*). */
 export function Braids({ items }: { items: MarketItem[] }) {
-  const { add, busy, error } = useCartAdd();
+  const { add, action, busy, error } = useCartAdd();
   const prevImgRef = useRef<HTMLImageElement>(null);
   const [shade, setShade] = useState(1);
   const [length, setLength] = useState(1);
@@ -314,17 +313,17 @@ export function Braids({ items }: { items: MarketItem[] }) {
                     "Braiding hair, " + colour.name + ", " + len,
                     [
                       {
-                        title: hair.name,
+                        title: hair.name, originEl: prevImgRef.current, detail: colour.name + ", " + len, swatchHex: colour.hex,
                         imageUrl: colour.img ?? hair.img ?? null,
                         originRect,
                       },
-                    ],
+                    ], event.currentTarget,
                   )
                 )
                   setAdded(true);
               }}
             >
-              {added ? "✓ Added" : variant?.available === false ? "Out of stock" : "Add to cart"}
+              {action(variant ? [variant.id] : [], added ? "✓ Added" : variant?.available === false ? "Out of stock" : "Add to cart")}
             </button>
           </div>
           {error ? (

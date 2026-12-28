@@ -85,7 +85,7 @@ export function Gifts({
 }
 
 function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; state: CampaignState }) {
-  const { add, busy, error } = useCartAdd();
+  const { add, action, busy, error } = useCartAdd();
   const [done, setDone] = useState<string | null>(null);
   return (
     <div id="mk-boxes" className={styles.giftBlock}>
@@ -111,7 +111,7 @@ function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; sta
                 <button
                   type="button"
                   className={styles.boxBtn + (isDone ? " " + styles.boxBtnDone : "")}
-                  aria-label={(isDone ? "Added to cart" : "Add gift box") + ": " + b.name + ", " + rwf(total)}
+                  aria-label={action(variantIds(list), isDone ? "Added to cart" : "Add gift box") + ": " + b.name + ", " + rwf(total)}
                   disabled={busy}
                   onClick={async (event) => {
                     const card = event.currentTarget.closest("article");
@@ -123,18 +123,18 @@ function Boxes({ listOf, state }: { listOf: (ids: string[]) => MarketItem[]; sta
                       list,
                       (p) => firstVariant(p)?.id,
                       (p) => ({
-                        title: p.name,
-                        imageUrl: p.img ?? b.img ?? null,
+                        title: p.name, detail: firstVariant(p)?.label, swatchHex: firstVariant(p)?.hex,
+                        imageUrl: p.img ?? b.img ?? null, originEl: card?.querySelector("img"),
                         originRect,
                       }),
                     );
-                    if (await add(variantIds(list), b.name, dropItems)) {
+                    if (await add(variantIds(list), b.name, dropItems, event.currentTarget)) {
                       setDone(b.id);
                       window.setTimeout(() => setDone(null), 1800);
                     }
                   }}
                 >
-                  {isDone ? "✓ Added to cart" : "Add gift box"}
+                  {action(variantIds(list), isDone ? "✓ Added to cart" : "Add gift box")}
                 </button>
               </div>
             </article>
@@ -165,7 +165,7 @@ function Builder({
   setBudget: (b: number) => void;
   exampleTick: number;
 }) {
-  const { add, busy, error } = useCartAdd();
+  const { add, action, busy, error } = useCartAdd();
   const [build, setBuild] = useState<string[]>([]);
   const [done, setDone] = useState(false);
   const [allPicks, setAllPicks] = useState(false);
@@ -343,18 +343,18 @@ function Builder({
                 inBox,
                 (p) => firstVariant(p)?.id,
                 (p) => ({
-                  title: p.name,
-                  imageUrl: p.img ?? null,
+                  title: p.name, detail: firstVariant(p)?.label, swatchHex: firstVariant(p)?.hex,
+                  imageUrl: p.img ?? null, originEl: document.getElementById("mk-build-box"),
                   originRect,
                 }),
               );
-              if (await add(variantIds(inBox), "Your BeautyBOX", dropItems)) {
+              if (await add(variantIds(inBox), "Your BeautyBOX", dropItems, event.currentTarget)) {
                 setBuild([]);
                 setDone(true);
               }
             }}
           >
-            {build.length ? "Add my BeautyBOX to cart · " + rwf(total) : "Add products to your box"}
+            {build.length ? action(variantIds(inBox),"Add my BeautyBOX to cart · " + rwf(total)) : "Add products to your box"}
           </button>
           {error ? (
             <p role="alert" className={styles.trackErr}>
@@ -399,7 +399,7 @@ function Guides({
   guide: string;
   setGuide: (id: string) => void;
 }) {
-  const { add, busy } = useCartAdd();
+  const { add, action, busy, error } = useCartAdd();
   const [all, setAll] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
   const g = GUIDES.find((x) => x.id === guide) ?? GUIDES[0]!;
@@ -450,20 +450,21 @@ function Guides({
                     list,
                     (p) => firstVariant(p)?.id,
                     (p) => ({
-                      title: p.name,
+                      title: p.name, detail: firstVariant(p)?.label, swatchHex: firstVariant(p)?.hex,
                       imageUrl: p.img ?? null,
                       originRect,
                     }),
                   );
-                  if (await add(variantIds(list), g.label, dropItems)) {
+                  if (await add(variantIds(list), g.label, dropItems, event.currentTarget)) {
                     setAdded(g.id);
                     window.setTimeout(() => setAdded(null), 1800);
                   }
                 }}
               >
-                {added === g.id ? "✓ Added to cart" : "Add the full look · " + rwf(lookTotal)}
+                {action(variantIds(list), added === g.id ? "✓ Added to cart" : "Add the full look · " + rwf(lookTotal))}
               </button>
-              <span>Shade products go in their first shade.</span>
+              {error && <p role="alert" className={styles.trackErr}>{error}</p>}
+                <span>Shade products go in their first shade.</span>
             </div>
           ) : null}
         </div>

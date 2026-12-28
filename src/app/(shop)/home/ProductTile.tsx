@@ -84,7 +84,7 @@ export function ProductTile({
   preview?: boolean;
   quickLook?: boolean;
 }) {
-  const { add, set, qty, busy, error } = useCartAdd();
+  const { add, action, set, qty, busy, error } = useCartAdd();
   const pickerId = useId();
   const chooser = useRef<HTMLButtonElement>(null);
   const mediaRef = useRef<HTMLDivElement>(null);
@@ -121,7 +121,7 @@ export function ProductTile({
   let button: React.ReactNode = null;
   if (item.shaded) {
     if (picked) {
-      const text = "Add " + picked.shade + " to cart";
+      const text = action([picked.id],"Add " + picked.shade + " to cart");
       button = (
         <button
           type="button"
@@ -137,11 +137,11 @@ export function ProductTile({
             if (
               await add([picked.id], item.name + ", " + picked.shade, [
                 {
-                  title: item.name,
+                  title: item.name, originEl:mediaRef.current?.querySelector("img"), detail:picked.shade, swatchHex:picked.hex,
                   imageUrl: item.img ?? null,
                   originRect,
                 },
-              ])
+              ],event.currentTarget)
             )
               closePicker();
           }}
@@ -190,7 +190,7 @@ export function ProductTile({
       <button
         type="button"
         className={styles.cardBtn}
-        aria-label={"Add to cart: " + item.name}
+        aria-label={action([single.id],"Add to cart")+": " + item.name}
         disabled={preview || busy || !single.available}
         onClick={(event) => {
           const originRect = pickVisibleOriginRect(
@@ -199,11 +199,11 @@ export function ProductTile({
             event.currentTarget,
           );
           void add([single.id], item.name, [
-            { title: item.name, imageUrl: item.img ?? null, originRect },
-          ]);
+            { title: item.name, originEl:mediaRef.current?.querySelector("img"), imageUrl: item.img ?? null, originRect },
+          ],event.currentTarget);
         }}
       >
-        Add to cart
+        {action([single.id],"Add to cart")}
       </button>
     );
   }
@@ -351,7 +351,7 @@ export function ProductTile({
             >
               −
             </button>
-            <span aria-live="polite">{q} in cart</span>
+            <span aria-live="polite">{action([single.id],q+" in cart")}</span>
             <button
               type="button"
               aria-label={"Add one more " + item.name}
@@ -362,11 +362,11 @@ export function ProductTile({
                   mediaRef.current,
                   event.currentTarget,
                 );
-                void set(single.id, q + 1, item.name, {
-                  title: item.name,
+                void add([single.id], item.name, [{
+                  title: item.name, originEl:mediaRef.current?.querySelector("img"),
                   imageUrl: item.img ?? null,
                   originRect,
-                });
+                }],event.currentTarget);
               }}
             >
               +

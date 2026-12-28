@@ -4,7 +4,7 @@ import { useState, type MouseEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { useCart } from "@/components/cart/CartProvider";
 import { ApiError } from "@/lib/api-client";
-import { emitBagDrop, pickVisibleOriginRect } from "@/lib/bag-drop";
+import { pickVisibleOriginRect } from "@/lib/bag-drop";
 import { format, messages } from "@/messages";
 
 /** Quick add for simple (single-variant) items: adds one more unit, server-validated. */
@@ -17,7 +17,7 @@ export function QuickAdd({
   title: string;
   imageUrl?: string | null;
 }) {
-  const { cart, setLine, announce } = useCart();
+  const { cart, addToCart } = useCart();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const current =
@@ -33,12 +33,21 @@ export function QuickAdd({
     setBusy(true);
     setError(null);
     try {
-      await setLine(variantId, current + 1);
-      emitBagDrop({
-        items: [{ title, imageUrl: imageUrl ?? null, originRect }],
-        addedCount: 1,
+      const result = await addToCart({
+        triggerEl: button,
+        lines: [
+          {
+            variantId,
+            item: {
+              title,
+              imageUrl,
+              originRect,
+              originEl: container?.querySelector("img"),
+            },
+          },
+        ],
       });
-      announce(`${messages.product.added}: ${title}`);
+      if (result.failed.length) throw result.error;
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.product.addFailed);
     } finally {

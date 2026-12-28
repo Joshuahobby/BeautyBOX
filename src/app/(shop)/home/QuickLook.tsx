@@ -40,7 +40,7 @@ function LookDetails({ item, close }: { item: MarketItem; close: () => void }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [choice, setChoice] = useState("");
   const photoRef = useRef<HTMLImageElement>(null);
-  const { add, busy, error } = useCartAdd();
+  const { add, action, busy, error } = useCartAdd();
   useEffect(() => {
     const request = new AbortController();
     void api<PublicProduct>(
@@ -140,21 +140,19 @@ function LookDetails({ item, close }: { item: MarketItem; close: () => void }) {
                       variant &&
                       (await add([variant.id], item.name, [
                         {
-                          title: item.name,
+                          title: item.name, originEl:photoRef.current, detail:Object.values(variant.attributes).join(" / "), swatchHex:item.variants.find(v=>v.id===variant.id)?.hex,
                           imageUrl: photo ?? null,
                           originRect,
                         },
-                      ])) &&
+                      ],button)) &&
                       button.isConnected
                     )
                       close();
                   }}
                 >
-                  {busy
-                    ? "Adding…"
-                    : !available.length
+                  {!available.length
                       ? "Out of stock"
-                      : "Add to cart"}
+                      : action(variant ? [variant.id] : [],"Add to cart")}
                 </button>
                 {error && <p role="alert">{error}</p>}
               </>
