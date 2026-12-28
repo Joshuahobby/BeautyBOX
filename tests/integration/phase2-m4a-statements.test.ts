@@ -11,7 +11,7 @@ import { acceptReturn } from "@/modules/returns/returns";
 import { now } from "@/modules/shared/clock";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import { encryptField } from "@/server/crypto";
-import { db, transaction } from "@/server/db";
+import { db, setDbForTests, transaction, type Db } from "@/server/db";
 import { advanceSeconds, expectDomainError, key, ownerQuery, resetDatabase, seedShop, type Shop } from "./harness";
 import { approvedVendor, call, captureSql, explainPlan, planReadsIndex, seedThirdPartyOrder, staffIdentity } from "./vendor-helpers";
 
@@ -92,6 +92,61 @@ async function sessionOf(sellerId: string) {
   return `${member.authUserId}:aal2`;
 }
 
+/** Runs fn with `write` committed on another connection after the opening balance is read and before the month's entries are. */
+async function writingBetweenReads<T>(write: () => Promise<unknown>, fn: () => Promise<T>): Promise<T> {
+  const original = db();
+  let openingRead!: () => void;
+  const opening = new Promise<void>((resolve) => (openingRead = resolve));
+  const watched = original.$extends({
+    query: {
+      vendorLedgerEntry: {
+        async aggregate({ args, query }) {
+          const result = await query(args);
+          if (args._sum) openingRead();
+          return result;
+        },
+        async findMany({ args, query }) {
+          await opening;
+          await write();
+          return query(args);
+        },
+      },
+    },
+  });
+  setDbForTests(watched as unknown as Db);
+  try {
+    return await fn();
+  } finally {
+    setDbForTests(original);
+  }
+}
+
+/** Runs fn with `write` committed right after the first time the shop is read. */
+async function writingAfterShopRead<T>(write: () => Promise<unknown>, fn: () => Promise<T>): Promise<T> {
+  const original = db();
+  let written = false;
+  const watched = original.$extends({
+    query: {
+      seller: {
+        async findUnique({ args, query }) {
+          const result = await query(args);
+          if (!written) {
+            written = true;
+            await write();
+          }
+          return result;
+        },
+      },
+    },
+  });
+  setDbForTests(watched as unknown as Db);
+  try {
+    return await fn();
+  } finally {
+    setDbForTests(original);
+  }
+}
+
 const staffHeader = (staff: StaffIdentity) => `${staff.authUserId}:aal2`;
 const sellerCsv = (session: string, month: string) => call(csvRoute.GET, "GET", `/vendor/statements/${month}/csv`, { vendor: session, params: { month } });
 const sellerStatement = (session: string, month: string, query = "") =>
@@ -124,6 +179,45 @@ describe("Kigali months", () => {
     months.slice().reverse().forEach((m, i, all) => {
       if (i > 0) expect(m.month).toBe(monthAfter(all[i - 1]!.month));
     });
+  });
+});
+
+describe("a month that is not one", () => {
+  it("has no range, whoever asks", () => {
+    for (const month of ["2026-00", "2026-13", "2026-1", "2026-012", "0050-01", "", "nonsense"]) {
+      expect(() => kigaliMonthRange(month as StatementMonth), month).toThrow(expect.objectContaining({ code: "NOT_FOUND" }));
+    }
+  });
+});
+
+describe("a statement read while money moves", () => {
+  it("never mixes balances from before and after", async () => {
+    const { sellerId } = await approvedVendor();
+    await adjustment(sellerId, 1_000, "2025-12-10T10:00:00.000Z");
+    // 600 leaves in the last second of December in Kigali and comes back in the first of January. The balance was never 1,600.
+    const moves = async () => {
+      await adjustment(sellerId, -600, "2025-12-31T21:59:59.000Z");
+      await adjustment(sellerId, 600, "2025-12-31T22:00:00.000Z");
+    };
+
+    const during = await writingBetweenReads(moves, () => getStatement(sellerId, "2026-01"));
+    expect(during).toMatchObject({ openingRwf: 1_000, adjustmentsRwf: 0, closingRwf: 1_000, lines: [] });
+    // Opened again, it has both.
+    expect(await getStatement(sellerId, "2026-01")).toMatchObject({ openingRwf: 400, adjustmentsRwf: 600, closingRwf: 1_000 });
+  });
+
+  it("names the file after the shop as the statement shows it, also when the shop is renamed", async () => {
+    const { sellerId } = await approvedVendor();
+    await adjustment(sellerId, 1_000, "2025-12-10T10:00:00.000Z");
+    const before = await db().seller.findUniqueOrThrow({ where: { id: sellerId } });
+    const original = db();
+    const rename = () => original.seller.update({ where: { id: sellerId }, data: { name: "Renamed shop", slug: `renamed-${sellerId.slice(0, 8)}` } });
+
+    const file = await writingAfterShopRead(rename, () => staffCsv(finance, sellerId, "2025-12"));
+    expect(file.status).toBe(200);
+    expect(file.bytes.toString("utf8")).toContain(`Shop,${before.name}\r\n`);
+    expect(file.headers.get("content-disposition")).toBe(`attachment; filename="beautybox-statement-${before.slug}-2025-12.csv"`);
+    expect((await staffCsv(finance, sellerId, "2025-12")).bytes.toString("utf8")).toContain("Shop,Renamed shop\r\n");
   });
 });
 
@@ -184,6 +278,18 @@ describe("statement totals", () => {
     ]);
   });
 
+  it("shows a sale without a fee as one line", async () => {
+    const { sellerId, vendorOrder } = await deliveredOrder({ commissionBpsOverride: 0 });
+    const earning = await db().vendorLedgerEntry.findFirstOrThrow({ where: { sellerId, type: "EARNING" } });
+
+    const statement = await getStatement(sellerId, monthOf(earning.createdAt));
+    expect(Object.is(statement.feesRwf, 0)).toBe(true);
+    expect(statement).toMatchObject({ salesRwf: 20_000, closingRwf: 20_000 });
+    expect(statement.lines).toEqual([
+      { at: earning.createdAt.toISOString(), type: "SALE", orderReference: vendorOrder.reference, note: null, amountRwf: 20_000 },
+    ]);
+  });
+
   it("shows a failed payout and its reversal as two lines", async () => {
     const { sellerId } = await deliveredOrder();
     await payable(sellerId);
@@ -233,7 +339,7 @@ describe("who may read a statement", () => {
     await adjustment(other.sellerId, 9_000, "2025-12-15T10:00:00.000Z");
     const current = monthOf(now());
 
-    for (const month of [monthAfter(current), "2025-09", "2025-13", "2025-1", "nonsense"]) {
+    for (const month of [monthAfter(current), "2025-09", "2025-13", "2025-00", "2026-00", "2025-1", "nonsense"]) {
       await expectDomainError(getStatement(mine.sellerId, month as StatementMonth), "NOT_FOUND");
       expect((await sellerStatement(mine.session, month)).status, month).toBe(404);
       expect((await sellerCsv(mine.session, month)).status, month).toBe(404);
@@ -255,6 +361,22 @@ describe("who may read a statement", () => {
     }
     expect((await call(monthsRoute.GET, "GET", "/vendor/statements", {})).status).toBe(401);
     expect((await sellerStatement("", current)).status).toBe(401);
+  });
+
+  it("gives Finance a suspended shop's statement, and the shop no screen or file", async () => {
+    const { sellerId, session } = await approvedVendor();
+    await adjustment(sellerId, 1_000, "2025-12-10T10:00:00.000Z");
+    await db().seller.update({ where: { id: sellerId }, data: { status: "SUSPENDED", isPaused: true } });
+
+    const file = await staffCsv(finance, sellerId, "2025-12");
+    expect(file.status).toBe(200);
+    expect(file.bytes.toString("utf8")).toContain("Closing balance,1000\r\n");
+    for (const refused of [
+      await call(monthsRoute.GET, "GET", "/vendor/statements", { vendor: session }), await sellerStatement(session, "2025-12"), await sellerCsv(session, "2025-12"),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(refused.bytes.toString("utf8")).not.toContain("1000");
+    }
   });
 
   it("never contains the shopper's name, phone, address, order id or order total", async () => {

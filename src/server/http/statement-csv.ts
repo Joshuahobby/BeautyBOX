@@ -1,15 +1,14 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { csvDocument } from "@/lib/csv";
-import { getStatement, kigaliStamp, statementShop, type StatementMonth } from "@/modules/ledger/statements";
+import { getStatementFile, kigaliStamp, type StatementMonth } from "@/modules/ledger/statements";
 import { STATEMENT_COPY, statementLineLabel, statementMonthLabel, statementSummary } from "@/modules/ledger/statement-wording";
 
 // The monthly statement as a spreadsheet file. The seller's and the staff route answer with the same
 // bytes; only who may ask differs. 404 rules are getStatement's.
 
 export async function statementCsvResponse(sellerId: string, month: string, requestId: string): Promise<NextResponse> {
-  const statement = await getStatement(sellerId, month as StatementMonth);
-  const { slug } = await statementShop(sellerId);
+  const { statement, slug } = await getStatementFile(sellerId, month as StatementMonth);
   const body = csvDocument([
     ["BeautyBOX seller statement"],
     ["Shop", statement.shopName],
