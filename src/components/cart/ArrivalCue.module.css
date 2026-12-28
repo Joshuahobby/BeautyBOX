@@ -1,0 +1,57 @@
+/* What a cart control does when the bag arrives (bb:bag-arrived). With motion: a bump and a
+   brief coral ring. Under reduced motion: the same ring, still, for about 1.5 s. The class
+   is set by useBagArrivalCue; the ring is drawn outside the control, so nothing reflows. */
+
+.target {
+  position: relative;
+}
+
+.target::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--color-accent);
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Reduced motion: a ring that appears, stays and goes. Nothing moves. */
+.still::after {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bump {
+    animation: cartArrivalBump 420ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .bump::after {
+    animation: cartArrivalRing 620ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+}
+
+@keyframes cartArrivalBump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cartArrivalRing {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}

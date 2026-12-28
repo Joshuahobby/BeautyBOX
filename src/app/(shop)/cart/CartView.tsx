@@ -9,6 +9,8 @@ import { Money } from "@/components/ui/Money";
 import { WasPrice } from "@/components/commerce/WasPrice";
 import { BundleNote } from "@/components/commerce/BundleNote";
 import { Notice } from "@/components/ui/Notice";
+import { deliveryHint } from "@/components/cart/cart-surface";
+import { BagArt } from "@/components/cart/BagArt";
 import { CartProductImage } from "@/components/cart/CartProductImage";
 import { stockLimitMessage } from "@/components/cart/stock-limit";
 import { CartVariantEditor } from "@/components/cart/CartVariantEditor";
@@ -70,13 +72,11 @@ export function CartView({
   const { cart, status, pending, setLine, removeLine, refresh, announce } = useCart();
   const router = useRouter();
   const { config, lang, t } = useMobile();
-  const promoInputId = useId();
   const shopHeadingId = useId();
   const locationButtonId = useId();
   const deliveryLocation = useDeliveryLocation();
   const { openPicker, openedBy } = useDeliveryPicker();
   const shopLock = useRef(false);
-  const promoInputRef = useRef<HTMLInputElement>(null);
   const checkoutLockRef = useRef(false);
 
   const [pendingLine, setPendingLine] = useState<string | null>(null);
@@ -93,11 +93,6 @@ export function CartView({
   const [savingShop, setSavingShop] = useState<string | null>(null);
   const [savedShop, setSavedShop] = useState<string | null>(null);
   const [shopError, setShopError] = useState<{ key: string; message: string } | null>(null);
-
-  // Promo code safe fallback (DR-071): never invent sample codes; link errors to input.
-  const [promoCode, setPromoCode] = useState("");
-  const [promoError, setPromoError] = useState<string | null>(null);
-  const [promoStatus, setPromoStatus] = useState<string | null>(null);
 
   async function change(line: CartLine, quantity: number) {
     setPendingLine(line.variantId);
@@ -230,22 +225,6 @@ export function CartView({
     }
   }
 
-  function handlePromoSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = promoCode.trim();
-    if (!trimmed) {
-      setPromoStatus(null);
-      setPromoError("Enter a promo code before applying.");
-      promoInputRef.current?.focus();
-      return;
-    }
-    setPromoError(null);
-    const note =
-      "Promo codes are not available yet. Live offers and bundle savings apply automatically.";
-    setPromoStatus(note);
-    announce(note);
-  }
-
   if (status === "loading" || (!cart && status !== "error")) {
     return (
       <p role="status" className="muted">
@@ -269,6 +248,7 @@ export function CartView({
   if (cart.lines.length === 0) {
     return (
       <div className={styles.emptyState}>
+        <BagArt />
         <h1 id="cart-heading" tabIndex={-1} className={styles.emptyTitle}>{messages.cart.heading}</h1>
         <ReorderBanner />
         <p className={styles.emptyPrimary}>{messages.cart.empty}</p>
@@ -634,55 +614,6 @@ export function CartView({
             {messages.checkout.summaryHeading}
           </h2>
 
-          <form
-            className={styles.promoForm}
-            noValidate
-            onSubmit={handlePromoSubmit}
-          >
-            <label htmlFor={promoInputId} className="visually-hidden">
-              Promo code
-            </label>
-            <input
-              ref={promoInputRef}
-              id={promoInputId}
-              type="text"
-              autoComplete="off"
-              placeholder="Promo code"
-              value={promoCode}
-              onChange={(event) => {
-                setPromoCode(event.target.value);
-                if (promoError) setPromoError(null);
-              }}
-              aria-invalid={Boolean(promoError) || undefined}
-              aria-describedby={
-                promoError ? `${promoInputId}-err` : `${promoInputId}-note`
-              }
-              className={styles.promoInput}
-            />
-            <button type="submit" className={styles.promoBtn}>
-              Apply
-            </button>
-          </form>
-
-          {promoError ? (
-            <p
-              id={`${promoInputId}-err`}
-              role="alert"
-              className={styles.promoError}
-            >
-              {promoError}
-            </p>
-          ) : (
-            <p
-              id={`${promoInputId}-note`}
-              role="status"
-              className={styles.promoNote}
-            >
-              {promoStatus ??
-                "One code per order. Live offers and bundle savings apply automatically."}
-            </p>
-          )}
-
           <div className={styles.totalsStack}>
             <div className={styles.row}>
               <span>{messages.cart.subtotal}</span>
@@ -701,14 +632,14 @@ export function CartView({
             ) : null}
 
             <div className={styles.row}>
-              <span>{messages.checkout.delivery}</span>
+              <span>{t(messages.checkout.delivery, "Livraison")}</span>
               <span className={styles.deliveryHint}>
-                Shown before you pay at checkout
+                {deliveryHint(deliveryLocation, !!bag || cart.lines.some((line) => line.issues.includes("SPECIAL_PARCEL")), lang)}
               </span>
             </div>
 
             <div className={`${styles.row} ${styles.total}`}>
-              <span>Total before delivery</span>
+              <span>{t("Total before delivery", "Total hors livraison")}</span>
               <span className="tabular">
                 <Money amount={cart.subtotalRwf} />
               </span>

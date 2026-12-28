@@ -887,7 +887,40 @@ a.infoTitle {
 
 /* ---- Phones: the chat takes the whole screen ---- */
 
+.cartChip {
+  display: none;
+}
+
+.cartChipCount {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 18px;
+  padding: 0 3px;
+  border: 1px solid var(--color-accent);
+  border-radius: 999px;
+  background: var(--color-canvas);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
 @media (max-width: 650px) {
+  .cartChip {
+    display: grid;
+  }
+
+  .head {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .who {
+    min-width: 80px;
+    overflow-wrap: anywhere;
+  }
+
   .panel {
     inset: 0;
     width: 100%;
@@ -908,6 +941,12 @@ a.infoTitle {
 
   .overlay {
     background: var(--color-canvas);
+  }
+}
+
+@media (max-width: 410px) {
+  .avatar {
+    display: none;
   }
 }
 

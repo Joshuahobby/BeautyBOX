@@ -1,0 +1,16 @@
+/* The cart icon: the small twin of the photographic bag. Outline when the cart is empty;
+   cream with a coral rope handle once it has items. Tokens from src/design/tokens.css. */
+
+.icon {
+  display: block;
+  flex: none;
+}
+
+.filled .body {
+  fill: var(--color-canvas);
+  stroke: var(--color-canvas);
+}
+
+.filled .handle {
+  stroke: var(--color-accent);
+}

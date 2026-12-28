@@ -73,7 +73,7 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
   ).toBeVisible();
   await expectNoHorizontalScroll(page);
 
-  // 2. Cart screen: steppers >= 44px, promo safe fallback, totals before delivery, MoMo note
+  // 2. Cart screen: steppers >= 44px, saved fee estimate, totals before delivery, MoMo note
   await page.goto("/cart");
   await expect(
     page
@@ -90,27 +90,8 @@ test("full guest purchase flow: product -> cart -> checkout zone picker -> sandb
     .filter({ visible: true });
   await expectMinHitTarget(cartDec, "Cart stepper decrease");
 
-  // Promo code empty error -> focus input -> clears on re-type -> safe DR-071 message
-  await page
-    .getByRole("button", { name: "Apply", exact: true })
-    .filter({ visible: true })
-    .click();
-  const promoInput = page
-    .getByPlaceholder("Promo code")
-    .filter({ visible: true });
-  await expect(promoInput).toBeFocused();
-  await expect(promoInput).toHaveAttribute("aria-invalid", "true");
-  await promoInput.fill("WELCOME");
-  await expect(promoInput).not.toHaveAttribute("aria-invalid", "true");
-  await page
-    .getByRole("button", { name: "Apply", exact: true })
-    .filter({ visible: true })
-    .click();
-  await expect(
-    page
-      .getByText(/Promo codes are not available yet/)
-      .filter({ visible: true }),
-  ).toBeVisible();
+  await expect(page.getByPlaceholder("Promo code").filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByText(/^Estimate for Kimihurura · RWF/).filter({ visible: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
 
   // 3. Checkout screen: validation links & focus-first-invalid & clear-on-retype

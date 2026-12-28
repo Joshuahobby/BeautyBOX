@@ -99,6 +99,20 @@ test.describe.serial("Neza support chat", () => {
       await setNeza(false);
     });
 
+    test("the phone cart chip releases chat focus and opens the cart", async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.goto("/shop");
+      const chat = await openChat(page);
+      const chip = chat.getByRole("button", { name: "View cart, 0 items" }).filter({ visible: true });
+      await expect(chip).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      await chip.click();
+      const cart = page.getByRole("dialog", { name: "Your cart" }).filter({ visible: true });
+      await expect(cart).toBeVisible();
+      await expect(chat).toHaveCount(0);
+      await expect(cart.getByRole("button").filter({ visible: true }).first()).toBeFocused();
+    });
+
     test("on a phone, Neza explains BeautyBOX and keeps the conversation across pages", async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/shop");

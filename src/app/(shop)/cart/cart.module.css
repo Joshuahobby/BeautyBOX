@@ -239,60 +239,6 @@
   font-weight: 700;
 }
 
-.promoForm {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.promoInput {
-  flex: 1 1 150px;
-  min-width: 0;
-  min-height: var(--control-min-hit-target);
-  padding: 0 12px;
-  border: 1px solid var(--color-input-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  font-size: 16px;
-  text-transform: uppercase;
-}
-
-.promoInput::placeholder {
-  text-transform: none;
-  color: var(--color-muted);
-}
-
-.promoBtn {
-  min-height: var(--control-min-hit-target);
-  padding: 0 16px;
-  border: 1.5px solid var(--color-text);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .promoBtn:hover {
-    background: var(--color-canvas);
-  }
-}
-
-.promoError {
-  font-size: 13px;
-  line-height: 1.4;
-  font-weight: 600;
-  color: var(--color-danger-text);
-}
-
-.promoNote {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--color-muted);
-}
-
 .totalsStack {
   display: flex;
   flex-direction: column;
@@ -315,6 +261,7 @@
 }
 
 .deliveryHint {
+  overflow-wrap: anywhere;
   font-size: 13px;
   color: var(--color-muted);
   text-align: right;
@@ -342,6 +289,7 @@
     gap: 12px;
   }
   .deliveryHint {
+  overflow-wrap: anywhere;
     text-align: left;
   }
 }

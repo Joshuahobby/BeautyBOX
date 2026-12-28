@@ -5,6 +5,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Dialog } from "radix-ui";
 import { ArrowUp, CheckCircle2, Clock, Headset, Mail, MessageCircle, Phone, RotateCcw, Sparkles, Sunrise, Tag, Truck, X, Zap } from "lucide-react";
+import { BagIcon } from "@/components/cart/BagIcon";
+import { useCart } from "@/components/cart/CartProvider";
+import { cartChipLabel } from "@/components/cart/cart-surface";
+import { useBagArrivalCue } from "@/components/cart/useBagArrivalCue";
+import { emitOpenCart, subscribeOpenCart } from "@/lib/bag-drop";
 import { QuickAdd } from "@/components/commerce/QuickAdd";
 import { api, ApiError, ensureGuestSession } from "@/lib/api-client";
 import { toCanonicalRwandaPhone } from "@/lib/phone-input";
@@ -502,6 +507,24 @@ function Actions({ actions, support, m, locale, onNavigate }: { actions: ChatAct
   );
 }
 
+function ChatCart({ locale }: { locale: NezaLocale }) {
+  const { count } = useCart();
+  const cue = useBagArrivalCue();
+  return (
+    <button
+      type="button"
+      data-bag-drop-target="cart"
+      className={styles.iconButton + " " + styles.cartChip + " " + cue}
+      aria-label={cartChipLabel(count, locale)}
+      aria-haspopup="dialog"
+      onClick={() => emitOpenCart()}
+    >
+      <BagIcon filled={count > 0} />
+      {count > 0 ? <span className={styles.cartChipCount} aria-hidden="true">{count}</span> : null}
+    </button>
+  );
+}
+
 export function NezaChat({ disclosureVersion, support }: { disclosureVersion: string; support: Support }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -516,6 +539,8 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const m = nezaMessages[locale];
+  // Release the Radix focus trap when either the added-item card or the chip opens Cart.
+  useEffect(() => subscribeOpenCart(() => setOpen(false)), []);
   // The floating launcher never sits on top of another dialog, drawer or sheet (spec 7.0).
   const routeHidden = HIDDEN_ON.test(pathname ?? "");
   const coveredByDialog = useSyncExternalStore(
@@ -641,6 +666,9 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
           data-neza-panel=""
           lang={locale}
           aria-describedby={`${baseId}-notice`}
+          onCloseAutoFocus={(event) => {
+            if (document.querySelector('[data-cart-panel]')) event.preventDefault();
+          }}
           onOpenAutoFocus={(e) => {
             e.preventDefault();
             inputRef.current?.focus();
@@ -663,6 +691,7 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
                 </label>
               ))}
             </fieldset>
+            <ChatCart locale={locale} />
             <Dialog.Close asChild>
               <button type="button" className={styles.iconButton} aria-label={m.close}>
                 <X size={20} aria-hidden="true" />
@@ -755,7 +784,7 @@ export function NezaChat({ disclosureVersion, support }: { disclosureVersion: st
           </div>
 
           <div className={styles.dock}>
-          <form className={styles.composer} onSubmit={submit}>
+          <form data-sticky-bottom="" className={styles.composer} onSubmit={submit}>
             <label htmlFor={`${baseId}-input`} className="visually-hidden">
               {m.placeholder}
             </label>

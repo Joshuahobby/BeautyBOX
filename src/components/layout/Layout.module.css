@@ -307,22 +307,8 @@
   color: #fcf6f1;
   cursor: pointer;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .cartPulse {
-    animation: cartBagPulse 220ms cubic-bezier(0.23, 1, 0.32, 1);
-  }
-}
-@keyframes cartBagPulse {
-  0% {
-    transform: scale(1);
-  }
-  45% {
-    transform: scale(1.09);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
+/* The reaction to the bag arriving (a bump and a coral ring, or a still ring under reduced
+   motion) is shared with the Neza chat's cart chip: src/components/cart/ArrivalCue.module.css. */
 .cartIcon {
   position: relative;
   width: 32px;
@@ -336,18 +322,25 @@
 .cartBadge::after {
   content: attr(data-count);
 }
+/* Deep plum on cream is 15:1 (AA needs 4.5:1 at this size; white on coral was 3.47:1). The
+   coral ring keeps it apart from the cream bag, and it sits clear of the bag's handle.
+   tests/unit/cart-surface-styles.test.ts checks the contrast, because axe cannot read
+   ::after content. */
 .cartBadge {
   position: absolute;
-  top: -5px;
+  top: -6px;
   right: -7px;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 3px;
+  border: 1.5px solid var(--color-accent);
   border-radius: 99px;
-  background: #e2614e;
-  color: #ffffff;
+  background: var(--color-canvas);
+  color: var(--color-primary);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
