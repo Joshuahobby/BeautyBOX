@@ -60,7 +60,7 @@ export const BAG_ARRIVED_EVENT = "bb:bag-arrived";
 export const BAG_OPEN_CART_EVENT = "bb:open-cart";
 export const MAX_BAG_DROP_CARDS = 4;
 export const BAG_DROP_EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
-export const BAG_DROP_ARC_EASE = "cubic-bezier(0.32, 0, 0.2, 1)";
+
 
 /** Snapshot a plain viewport rect before async cart mutations or modal closes. */
 export function rectFromElement(
@@ -173,7 +173,7 @@ export function computeProductDropKeyframes(params: {
   }
 
   const peakX = Math.round(startX * 0.35 + spreadX * 0.6);
-  const peakY = Math.round(Math.min(startY, -46) - 34);
+  const peakY = Math.round(Math.max(34 - mouthY, Math.min(startY, -46) - 34));
   const mouthEntryY = -14;
   const landedY = Math.round(dropDepthPx);
   const deepY = Math.round(dropDepthPx + 22);
@@ -186,17 +186,17 @@ export function computeProductDropKeyframes(params: {
     {
       transform: `translate(${peakX}px, ${peakY}px) rotate(${Math.round(startRotate * 0.4)}deg) scale(0.94)`,
       opacity: 1,
-      offset: 0.32,
+      offset: 0.3,
     },
     {
       transform: `translate(${spreadX}px, ${mouthEntryY}px) rotate(${index % 2 === 0 ? 3 : -3}deg) scale(0.88)`,
       opacity: 1,
-      offset: 0.56,
+      offset: 0.7,
     },
     {
       transform: `translate(${Math.round(spreadX * 0.4)}px, ${landedY}px) rotate(0deg) scale(0.74)`,
       opacity: 1,
-      offset: 0.88,
+      offset: 0.92,
     },
     {
       transform: `translate(${Math.round(spreadX * 0.4)}px, ${deepY}px) rotate(0deg) scale(0.7)`,
@@ -242,6 +242,7 @@ export function computeBagExitKeyframes(params: {
       opacity: 0.92,
       offset: 0.6,
     },
+    { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0.86, offset: 0.88 },
     { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0 },
   ];
 }

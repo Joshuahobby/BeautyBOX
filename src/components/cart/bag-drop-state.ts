@@ -1,32 +1,38 @@
 import {
   rectFromElement,
+  isRectVisibleInViewport,
   type BagDropItem,
   type BagDropPayload,
   type BagDropRect,
 } from "@/lib/bag-drop";
 
-export type BagOverlayPhase = "idle" | "open" | "exiting";
+export type BagOverlayPhase = "idle" | "open" | "exiting" | "confirmed";
 export type BagOverlayMode = "active" | "reduced";
 
-/**
- * Calibrated choreography timings (~2.05 s single-item lifecycle, 100% non-blocking).
- * Keeps the bag clearly visible while the product arcs in, settles with a tactile catch,
- * holds for ~600 ms so `+N` is readable, then visibly glides up to the header Cart button.
- */
+// The product enters at 70% of its flight. Keep each stage on a linear clock.
 export const BAG_TIMING = {
-  entranceMs: 300,
-  cardDropDelayMs: 180,
-  cardStaggerMs: 120,
-  cardDropDurationMs: 740,
-  catchAtMs: 780,
-  catchSettleMs: 300,
-  badgeDurationMs: 820,
-  holdAfterCatchMs: 760,
-  exitDurationMs: 520,
-  arrivalOffsetMs: 380,
-  reducedPillDurationMs: 1200,
+  entranceMs: 260,
+  cardDropDelayMs: 70,
+  cardStaggerMs: 110,
+  cardDropDurationMs: 760,
+  catchAtMs: 660,
+  catchSettleMs: 250,
+  badgeDurationMs: 800,
+  holdAfterCatchMs: 860,
+  repeatHoldMs: 460,
+  exitDurationMs: 540,
+  arrivalOffsetMs: 465,
+  confirmationMs: 6000,
   assetDecodeTimeoutMs: 1000,
 } as const;
+
+/** Keep the tapped control and its adjacent Buy Now button clear. */
+export function bagAtTop(trigger: BagDropRect | null, height: number, sticky: boolean) {
+  if (!trigger || !isRectVisibleInViewport(trigger, Infinity, height)) return false;
+  const roomAbove = trigger.top - 84;
+  const roomBelow = height - trigger.top - trigger.height - (sticky ? 100 : 24) - 72;
+  return roomAbove > roomBelow;
+}
 
 export type BagDropCardEntry = BagDropItem & {
   id: number;
@@ -36,6 +42,7 @@ export type BagDropCardEntry = BagDropItem & {
 
 export type BagOverlayState = {
   phase: BagOverlayPhase;
+  latest: BagDropPayload | null;
   mode: BagOverlayMode;
   sessionAddedCount: number;
   cards: BagDropCardEntry[];
@@ -47,6 +54,7 @@ export type BagOverlayState = {
 
 export const INITIAL_BAG_OVERLAY_STATE: BagOverlayState = {
   phase: "idle",
+  latest: null,
   mode: "active",
   sessionAddedCount: 0,
   cards: [],
@@ -76,7 +84,7 @@ export function bagDropReducer(
       const nextBatchId = state.batchId + 1;
       const nextGeneration = state.exitGeneration + 1;
       const continuingSession =
-        state.phase !== "idle" && state.mode === action.mode;
+        (state.phase === "open" || state.phase === "exiting") && state.mode === action.mode;
 
       let nextId = state.nextCardId;
       const incomingCards: BagDropCardEntry[] = action.payload.items.map(
@@ -95,6 +103,7 @@ export function bagDropReducer(
 
       return {
         phase: "open",
+        latest: action.payload,
         mode: action.mode,
         sessionAddedCount: continuingSession
           ? state.sessionAddedCount + action.payload.addedCount
@@ -120,6 +129,9 @@ export function bagDropReducer(
       }
       return {
         ...INITIAL_BAG_OVERLAY_STATE,
+        phase: "confirmed",
+        latest: state.latest,
+        liftAboveSticky: state.liftAboveSticky,
         exitGeneration: state.exitGeneration,
         batchId: state.batchId,
         nextCardId: state.nextCardId,
@@ -172,6 +184,7 @@ export function resolveCartTargetRect(
 ): BagDropRect | null {
   const rect = rectFromElement(targetEl);
   if (!rect || !targetEl) return null;
+  if (typeof window !== "undefined" && !isRectVisibleInViewport(rect, window.innerWidth, window.innerHeight)) return null;
 
   const probe =
     elementsFromPointFn ??
@@ -211,6 +224,7 @@ export function shouldCommitDecodedDrop(params: {
 /** True when a mobile sticky bottom purchase bar is currently mounted and visible. */
 export function hasVisibleStickyBottomBar(): boolean {
   if (typeof document === "undefined") return false;
-  const bar = document.querySelector("[data-sticky-bottom]");
-  return rectFromElement(bar) !== null;
+  return Array.from(document.querySelectorAll("[data-sticky-bottom]")).some((bar) =>
+    isRectVisibleInViewport(rectFromElement(bar), window.innerWidth, window.innerHeight),
+  );
 }

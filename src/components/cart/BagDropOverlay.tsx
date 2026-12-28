@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useReducer, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+} from "react";
 import { usePathname } from "next/navigation";
-import { ShoppingBag } from "lucide-react";
+import { createPortal } from "react-dom";
+import { useMobile } from "@/components/pwa/context";
+import { BagConfirmation, BagThumbnail } from "./BagConfirmation";
 import { BAG_ASSETS } from "@/design/bag/geometry";
 import {
-  BAG_DROP_ARC_EASE,
+  emitOpenCart,
   BAG_DROP_EASE_OUT,
   computeBagExitKeyframes,
   computeProductDropKeyframes,
@@ -19,6 +27,7 @@ import {
   INITIAL_BAG_OVERLAY_STATE,
   awaitBagAssetsReady,
   bagDropReducer,
+  bagAtTop,
   hasVisibleStickyBottomBar,
   resolveCartTargetRect,
   shouldCommitDecodedDrop,
@@ -57,21 +66,20 @@ function cancelNodeAnimations(el: Element | null | undefined) {
   }
 }
 
-/**
- * Global storefront visual feedback when a shopper adds an item to their cart (DR-209).
- * Decorative only (`aria-hidden`, `pointer-events: none`); screen-reader announcements
- * remain owned by `CartProvider`.
- */
+/** The cart provider owns add announcements. Only the controls are interactive. */
 export function BagDropOverlay() {
   const pathname = usePathname();
+  const { t } = useMobile();
   const [state, dispatch] = useReducer(
     bagDropReducer,
+    bagAtTop,
     INITIAL_BAG_OVERLAY_STATE,
   );
 
   const bagRef = useRef<HTMLDivElement>(null);
   const badgeRef = useRef<HTMLSpanElement>(null);
-  const pillRef = useRef<HTMLDivElement>(null);
+  const playedRef = useRef(false);
+  const requestRef = useRef(0);
   const cardRefs = useRef(new Map<number, HTMLDivElement>());
   const animatedCardIdsRef = useRef(new Set<number>());
   const lastBatchRef = useRef(0);
@@ -102,7 +110,10 @@ export function BagDropOverlay() {
     };
 
     const win = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      requestIdleCallback?: (
+        cb: () => void,
+        opts?: { timeout: number },
+      ) => number;
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === "function") {
@@ -121,21 +132,40 @@ export function BagDropOverlay() {
     clearTimers();
     cancelNodeAnimations(bagRef.current);
     cancelNodeAnimations(badgeRef.current);
-    cancelNodeAnimations(pillRef.current);
+    requestRef.current++;
     cardRefs.current.forEach((node) => cancelNodeAnimations(node));
     animatedCardIdsRef.current.clear();
     wasIdleRef.current = true;
     dispatch({ type: "reset" });
   }, [pathname]);
 
+  const dismiss = useCallback(() => {
+    requestRef.current++;
+    clearTimers();
+    dispatch({ type: "reset" });
+  }, []);
+
+  function open() {
+    dismiss();
+    emitOpenCart();
+  }
+
   // Subscribe to confirmed storefront add-to-cart drops.
   useEffect(() => {
     let disposed = false;
+    // A cold burst shares one decode. Promise callbacks then deliver confirmed
+    // adds in emission order, including their separate undo snapshots.
+    let decoding: Promise<boolean> | undefined;
     const unsubscribe = subscribeBagDrop((payload) => {
       const emittedPath = prevPathRef.current;
+      const request = requestRef.current;
       void (async () => {
         const liftAboveSticky = hasVisibleStickyBottomBar();
-        if (prefersReducedMotion()) {
+        if (
+          prefersReducedMotion() ||
+          window.innerHeight < 480 ||
+          !Element.prototype.animate
+        ) {
           if (
             shouldCommitDecodedDrop({
               disposed,
@@ -153,14 +183,18 @@ export function BagDropOverlay() {
           return;
         }
 
-        const ready = await awaitBagAssetsReady(
+        decoding ??= awaitBagAssetsReady(
           [
             () => decodeAsset(BAG_ASSETS.back.src),
             () => decodeAsset(BAG_ASSETS.front.src),
           ],
           BAG_TIMING.assetDecodeTimeoutMs,
-        );
+        ).finally(() => {
+          decoding = undefined;
+        });
+        const ready = await decoding;
         if (
+          request !== requestRef.current ||
           !shouldCommitDecodedDrop({
             disposed,
             emittedPath,
@@ -188,7 +222,7 @@ export function BagDropOverlay() {
 
   // Drive WAAPI choreography whenever a new batch enters `open`.
   useLayoutEffect(() => {
-    if (state.phase === "idle") {
+    if (state.phase === "idle" || state.phase === "confirmed") {
       wasIdleRef.current = true;
       animatedCardIdsRef.current.clear();
       return;
@@ -203,31 +237,13 @@ export function BagDropOverlay() {
     const generation = state.exitGeneration;
 
     if (state.mode === "reduced") {
-      const pill = pillRef.current;
-      cancelNodeAnimations(pill);
-      if (pill && typeof pill.animate === "function") {
-        pill.animate(
-          [
-            { opacity: 0 },
-            { opacity: 1, offset: 0.14 },
-            { opacity: 1, offset: 0.8 },
-            { opacity: 0 },
-          ],
-          {
-            duration: BAG_TIMING.reducedPillDurationMs,
-            easing: "ease-out",
-            fill: "forwards",
-          },
-        );
-      }
       emitBagArrived();
-      schedule(() => {
-        dispatch({ type: "finish-exit", generation });
-      }, BAG_TIMING.reducedPillDurationMs + 40);
-      wasIdleRef.current = false;
+      wasIdleRef.current = true;
       return;
     }
 
+    const repeat = playedRef.current;
+    playedRef.current = true;
     const bag = bagRef.current;
     const badge = badgeRef.current;
     const justOpened = wasIdleRef.current;
@@ -236,7 +252,13 @@ export function BagDropOverlay() {
     if (!bag) return;
 
     // Cancel any mid-exit or prior bag animation so rapid double-taps keep the bag open cleanly.
+    const interrupted = !justOpened && bag.getAnimations().length > 0;
+    const previous = interrupted ? getComputedStyle(bag) : null;
+    const from = previous
+      ? { transform: previous.transform, opacity: previous.opacity }
+      : null;
     cancelNodeAnimations(bag);
+    cancelNodeAnimations(badge);
 
     // Measure the untransformed resting rect BEFORE starting the entrance transform.
     const bagRect = rectFromElement(bag) ?? {
@@ -246,14 +268,14 @@ export function BagDropOverlay() {
       height: 208,
     };
 
-    if (justOpened && typeof bag.animate === "function") {
+    if (justOpened || from) {
       bag.animate(
         [
-          { transform: "translateY(28px) scale(0.92)", opacity: 0 },
+          from ?? { transform: "translateY(12px) scale(0.92)", opacity: 0 },
           { transform: "translateY(0px) scale(1)", opacity: 1 },
         ],
         {
-          duration: BAG_TIMING.entranceMs,
+          duration: from ? 180 : BAG_TIMING.entranceMs,
           easing: BAG_DROP_EASE_OUT,
           fill: "none",
         },
@@ -281,7 +303,7 @@ export function BagDropOverlay() {
       }
       if (node && typeof node.animate === "function") {
         const frames = computeProductDropKeyframes({
-          originRect: card.originRect ?? null,
+          originRect: rectFromElement(card.originEl) ?? card.originRect ?? null,
           bagRect,
           mouthXRatio: BAG_ASSETS.mouthCenterXRatio,
           mouthYRatio: BAG_ASSETS.mouthTopYRatio,
@@ -290,10 +312,18 @@ export function BagDropOverlay() {
           viewportHeight: window.innerHeight,
           index: card.staggerIndex,
         });
+        // The source may be below the bag. Clip only once this card has
+        // cleared the rim, independently of other staggered products.
+        node.parentElement?.animate(
+          [{ clipPath: "none" }, { clipPath: "none" }],
+          {
+            duration: delay + BAG_TIMING.cardDropDurationMs * 0.42,
+          },
+        );
         node.animate(frames, {
           delay,
           duration: BAG_TIMING.cardDropDurationMs,
-          easing: BAG_DROP_ARC_EASE,
+          easing: "linear",
           fill: "both",
         });
       }
@@ -310,7 +340,7 @@ export function BagDropOverlay() {
             { transform: "translateY(-2px) scale(0.99, 1.015)", offset: 0.72 },
             { transform: "translateY(0px) scale(1, 1)" },
           ],
-          { duration: BAG_TIMING.catchSettleMs, easing: BAG_DROP_EASE_OUT },
+          { duration: BAG_TIMING.catchSettleMs, easing: "linear" },
         );
       }
       if (badge && typeof badge.animate === "function") {
@@ -318,141 +348,163 @@ export function BagDropOverlay() {
         badge.animate(
           [
             { transform: "translate(-50%, 8px) scale(0.86)", opacity: 0 },
-            { transform: "translate(-50%, -10px) scale(1.06)", opacity: 1, offset: 0.2 },
-            { transform: "translate(-50%, -22px) scale(1)", opacity: 1, offset: 0.72 },
+            {
+              transform: "translate(-50%, -10px) scale(1.06)",
+              opacity: 1,
+              offset: 0.2,
+            },
+            {
+              transform: "translate(-50%, -22px) scale(1)",
+              opacity: 1,
+              offset: 0.72,
+            },
             { transform: "translate(-50%, -34px) scale(0.96)", opacity: 0 },
           ],
-          { duration: BAG_TIMING.badgeDurationMs, easing: BAG_DROP_EASE_OUT },
+          {
+            duration: repeat
+              ? BAG_TIMING.repeatHoldMs
+              : BAG_TIMING.badgeDurationMs,
+            easing: "linear",
+          },
         );
       }
     }, catchAt);
 
     // Hold cleanly so the shopper sees the bag + item landed, then glide to the header Cart.
-    schedule(() => {
-      dispatch({ type: "begin-exit", generation });
-      const liveBagRect = rectFromElement(bagRef.current) ?? bagRect;
-      const cartEl = document.querySelector('[data-bag-drop-target="cart"]');
-      const targetRect = resolveCartTargetRect(cartEl);
-      const exitFrames = computeBagExitKeyframes({
-        bagRect: liveBagRect,
-        targetRect,
-        viewportWidth: window.innerWidth,
-      });
-
-      schedule(() => {
-        emitBagArrived();
-      }, BAG_TIMING.arrivalOffsetMs);
-
-      const currentBag = bagRef.current;
-      if (currentBag && typeof currentBag.animate === "function") {
-        const anim = currentBag.animate(exitFrames, {
-          duration: BAG_TIMING.exitDurationMs,
-          easing: BAG_DROP_EASE_OUT,
-          fill: "forwards",
+    schedule(
+      () => {
+        dispatch({ type: "begin-exit", generation });
+        const liveBagRect = rectFromElement(bagRef.current) ?? bagRect;
+        const targetRect =
+          resolveCartTargetRect(
+            document.querySelector(
+              '[data-neza-panel] [data-bag-drop-target="cart"]',
+            ),
+          ) ??
+          resolveCartTargetRect(
+            document.querySelector('[data-bag-drop-target="cart"]'),
+          );
+        const exitFrames = computeBagExitKeyframes({
+          bagRect: liveBagRect,
+          targetRect,
+          viewportWidth: window.innerWidth,
         });
-        anim.finished.then(
-          () => dispatch({ type: "finish-exit", generation }),
-          () => {},
-        );
-      } else {
+
         schedule(() => {
-          dispatch({ type: "finish-exit", generation });
-        }, BAG_TIMING.exitDurationMs);
-      }
-    }, catchAt + BAG_TIMING.holdAfterCatchMs);
-  }, [state.phase, state.batchId, state.mode, state.exitGeneration, state.cards]);
+          emitBagArrived();
+        }, BAG_TIMING.arrivalOffsetMs);
 
-  if (state.phase === "idle") return null;
+        const currentBag = bagRef.current;
+        if (currentBag && typeof currentBag.animate === "function") {
+          const anim = currentBag.animate(exitFrames, {
+            duration: BAG_TIMING.exitDurationMs,
+            easing: "linear",
+            fill: "forwards",
+          });
+          anim.finished.then(
+            () => dispatch({ type: "finish-exit", generation }),
+            () => {},
+          );
+        } else {
+          schedule(() => {
+            dispatch({ type: "finish-exit", generation });
+          }, BAG_TIMING.exitDurationMs);
+        }
+      },
+      catchAt +
+        (repeat ? BAG_TIMING.repeatHoldMs : BAG_TIMING.holdAfterCatchMs),
+    );
+  }, [
+    state.phase,
+    state.batchId,
+    state.mode,
+    state.exitGeneration,
+    state.cards,
+  ]);
 
-  if (state.mode === "reduced") {
-    return (
+  if (!state.latest) return null;
+  const payload = state.latest;
+  const atTop = bagAtTop(
+    rectFromElement(payload.triggerEl) ?? payload.triggerRect ?? null,
+    window.innerHeight,
+    state.liftAboveSticky,
+  );
+  const position = atTop
+    ? styles.atTop
+    : state.liftAboveSticky
+      ? styles.bagAnchorLift
+      : "";
+  const reduced = state.mode === "reduced";
+  const panel = document.querySelector("[data-neza-panel]");
+  const content =
+    reduced || state.phase === "confirmed" ? (
       <div
         className={styles.root}
-        aria-hidden="true"
-        data-bag-drop-overlay="reduced"
+        data-bag-drop-overlay={reduced ? "reduced" : undefined}
       >
-        <div
-          ref={pillRef}
-          className={
-            styles.reducedPill +
-            (state.liftAboveSticky ? " " + styles.reducedPillLift : "")
-          }
-        >
-          {state.sessionAddedCount > 1
-            ? `Added ${state.sessionAddedCount} items to BeautyBOX bag`
-            : "Added to BeautyBOX bag"}
+        <div className={styles.confirmAnchor + " " + position}>
+          <BagConfirmation
+            key={state.batchId}
+            payload={payload}
+            dismiss={dismiss}
+            open={open}
+          />
+        </div>
+      </div>
+    ) : (
+      <div className={styles.root} data-bag-drop-overlay="active">
+        <div ref={bagRef} className={styles.bagAnchor + " " + position}>
+          <div className={styles.bagStage} aria-hidden="true">
+            <img
+              className={styles.layerBack}
+              src={BAG_ASSETS.back.src}
+              width={BAG_ASSETS.width}
+              height={BAG_ASSETS.height}
+              alt=""
+              draggable={false}
+            />
+            {state.cards.map((card) => (
+              <div className={styles.itemMask} key={card.id}>
+                <div
+                  ref={(node) => {
+                    if (node) cardRefs.current.set(card.id, node);
+                    else cardRefs.current.delete(card.id);
+                  }}
+                  className={styles.dropCard}
+                  data-bag-drop-card="true"
+                >
+                  <BagThumbnail item={card} />
+                </div>
+              </div>
+            ))}
+            <img
+              className={styles.layerFront}
+              src={BAG_ASSETS.front.src}
+              width={BAG_ASSETS.width}
+              height={BAG_ASSETS.height}
+              alt=""
+              draggable={false}
+            />
+            <span
+              ref={badgeRef}
+              className={styles.badge}
+              data-bag-drop-badge="true"
+            >
+              +{state.sessionAddedCount}
+            </span>
+          </div>
+          {state.phase === "open" ? (
+            <button
+              type="button"
+              className={styles.tap}
+              onClick={open}
+              data-bag-drop-open=""
+              tabIndex={-1}
+              aria-label={t("View cart", "Voir le panier")}
+            />
+          ) : null}
         </div>
       </div>
     );
-  }
-
-  return (
-    <div
-      className={styles.root}
-      aria-hidden="true"
-      data-bag-drop-overlay="active"
-    >
-      <div
-        ref={bagRef}
-        className={
-          styles.bagAnchor +
-          (state.liftAboveSticky ? " " + styles.bagAnchorLift : "")
-        }
-      >
-        <div className={styles.bagStage}>
-          <img
-            className={styles.layerBack}
-            src={BAG_ASSETS.back.src}
-            width={BAG_ASSETS.width}
-            height={BAG_ASSETS.height}
-            alt=""
-            draggable={false}
-          />
-          <div className={styles.itemMask}>
-            {state.cards.map((card) => (
-              <div
-                key={card.id}
-                ref={(node) => {
-                  if (node) cardRefs.current.set(card.id, node);
-                  else cardRefs.current.delete(card.id);
-                }}
-                className={styles.dropCard}
-                data-bag-drop-card="true"
-              >
-                {card.imageUrl ? (
-                  <img
-                    className={styles.dropImg}
-                    src={card.imageUrl}
-                    width={64}
-                    height={64}
-                    alt=""
-                    draggable={false}
-                  />
-                ) : (
-                  <span className={styles.fallbackCard}>
-                    <ShoppingBag size={24} strokeWidth={1.8} />
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-          <img
-            className={styles.layerFront}
-            src={BAG_ASSETS.front.src}
-            width={BAG_ASSETS.width}
-            height={BAG_ASSETS.height}
-            alt=""
-            draggable={false}
-          />
-          <span
-            ref={badgeRef}
-            className={styles.badge}
-            data-bag-drop-badge="true"
-          >
-            +{state.sessionAddedCount}
-          </span>
-        </div>
-      </div>
-    </div>
-  );
+  return panel ? createPortal(content, panel) : content;
 }
