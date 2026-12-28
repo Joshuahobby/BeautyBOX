@@ -552,6 +552,15 @@ test("the stars and the whole form work with the keyboard only", async ({ page, 
   await page.setViewportSize({ width: 640, height: 400 });
   await writeOf(page, shop.name).click();
   await expectDialogSound(page, "review drawer at 200% zoom", []);
+  // A phone at 200% zoom: all five stars are on the screen.
+  await page.setViewportSize({ width: 195, height: 422 });
+  await expectDialogSound(page, "review drawer on a phone at 200% zoom", []);
+  for (const name of ["1 star, very bad", "5 stars, very good"]) {
+    const box = (await star(page, name).boundingBox())!;
+    expect(box.x, name).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, name).toBeLessThanOrEqual(195);
+    expect(box.width, name).toBeGreaterThanOrEqual(24);
+  }
   await star(page, "4 stars, good").check();
   await press(drawer(page), "Send review");
   await expect(inside(card(page), "Thank you for your review.")).toBeVisible();

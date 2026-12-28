@@ -8,6 +8,8 @@ import { api, ApiError } from "@/lib/api-client";
 import { messages } from "@/messages";
 import styles from "../Launch.module.css";
 
+// The field has no name: pressed before the page's code arrives, the browser itself sends the form, and would
+// put the code in the address of the page.
 export function AccessForm({ next }: { next: string }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,6 @@ export function AccessForm({ next }: { next: string }) {
       <TextField
         label={messages.access.codeLabel}
         type="password"
-        name="code"
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}

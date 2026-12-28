@@ -308,15 +308,22 @@
   color: var(--color-primary);
 }
 
+/* On a phone at 200% zoom the five stars get narrower instead of leaving the screen. */
 .choice label {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
+  flex: 0 1 48px;
+  min-width: 24px;
   height: 48px;
   border-radius: var(--radius-control);
   cursor: pointer;
+}
+
+.choice svg {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .choice input {

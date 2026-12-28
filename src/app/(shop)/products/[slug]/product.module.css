@@ -969,3 +969,15 @@
     white-space: nowrap;
   }
 }
+
+/* A phone at 200% zoom: "Add to cart" goes below the quantity. */
+@media (max-width: 280px) {
+  .buyRow {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+
+  .addCtaWrap {
+    width: 100%;
+  }
+}

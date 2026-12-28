@@ -1,0 +1,89 @@
+import type { Page } from "@playwright/test";
+import { accountShop, address, button, codeFor, COMB, field, heading } from "./account-helpers";
+import { expect, test } from "./fixtures";
+import { appOrigin, expectNoHorizontalScroll } from "./helpers";
+
+// What the phone rehearsal of 28 and 29 December 2026 found: on a slow connection somebody types before the
+// page's code has arrived, and at 200% zoom a phone's screen is about 195 CSS px wide.
+
+accountShop();
+test.use({ viewport: { width: 390, height: 780 }, contextOptions: { reducedMotion: "reduce" } });
+
+/** Opens a page whose code does not arrive until the returned function is called. */
+async function openWithoutCode(page: Page, path: string): Promise<() => void> {
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await arrived;
+    await route.continue().catch(() => {}); // The page may be gone by then.
+  });
+  await page.goto(path, { waitUntil: "commit" });
+  return arrive;
+}
+/** React has taken over the field that the server made. */
+const taken = (page: Page, label: string) =>
+  expect.poll(() => field(page, label).evaluate((el) => Object.keys(el).some((key) => key.startsWith("__reactProps")))).toBe(true);
+
+test("an e-mail address typed before the page is ready gets its code", async ({ page }) => {
+  const email = address("early");
+  const arrive = await openWithoutCode(page, "/login");
+  await field(page, "E-mail address").fill(email);
+  arrive();
+  await taken(page, "E-mail address");
+  await button(page, "E-mail me a code").click();
+  await expect(heading(page, "Enter your code")).toBeVisible();
+  expect(await codeFor(email)).toMatch(/^\d{6}$/);
+});
+
+test("an order number and phone typed before the page is ready are looked up", async ({ page }) => {
+  const arrive = await openWithoutCode(page, "/order-access");
+  await field(page, "Order number").fill("BB-P9J2-GX4B");
+  await field(page, "Phone you paid or ordered with").fill("0788 555 111");
+  arrive();
+  await taken(page, "Phone you paid or ordered with");
+  const request = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/order-access/lookup"));
+  await button(page, "Track order").click();
+  expect((await request).postDataJSON()).toEqual({ reference: "BB-P9J2-GX4B", phone: "+250788555111" });
+});
+
+for (const path of ["/staff/sign-in", "/vendor/sign-in"])
+  test(`${path} keeps what is typed before the page is ready`, async ({ page }) => {
+    await page.route("**/auth/v1/**", (route) => route.abort()); // No sign-in service is asked.
+    const arrive = await openWithoutCode(page, path);
+    await field(page, "Email").fill("nobody@example.test");
+    await field(page, "Password").fill("typed-early");
+    arrive();
+    await taken(page, "Password");
+    await button(page, "Sign in").click();
+    await expect(page.getByText(/incorrect|unavailable/i).filter({ visible: true }).first()).toBeVisible();
+    await expect(field(page, "Email")).toHaveValue("nobody@example.test");
+    await expect(field(page, "Password")).toHaveValue("typed-early");
+  });
+
+test("a press before the page is ready puts nothing private in the address", async ({ page }) => {
+  const seen: string[] = [];
+  page.on("request", (request) => seen.push(request.url()));
+  await openWithoutCode(page, "/access");
+  await page.locator("input[type=password]").filter({ visible: true }).fill("early-code");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen.filter((url) => new URL(url).pathname === "/access").length).toBe(2);
+
+  await page.goto("/", { waitUntil: "commit" });
+  await field(page, "Order number").fill("BB-P9J2-GX4B");
+  await field(page, "Phone you paid with").fill("0788555111");
+  const before = seen.length;
+  await page.keyboard.press("Enter");
+  await expect.poll(() => seen.slice(before).some((url) => url.startsWith(`${appOrigin()}/?`) || url === `${appOrigin()}/`)).toBe(true);
+  expect(seen.filter((url) => /early-code|GX4B|0788555111/.test(url))).toEqual([]);
+});
+
+test("no page scrolls sideways on a phone at 200% zoom", async ({ page }) => {
+  await page.setViewportSize({ width: 195, height: 422 });
+  for (const path of ["/", "/shop", `/products/${COMB}`, "/cart", "/login", "/order-access", "/orders", "/help", "/help/privacy", "/help/terms", "/about", "/sell"]) {
+    await page.goto(path);
+    await expect(page.locator("h1").filter({ visible: true }).first()).toBeVisible();
+    await test.step(path, () => expectNoHorizontalScroll(page));
+  }
+});
