@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BAG_TIMING,
   INITIAL_BAG_OVERLAY_STATE,
   awaitBagAssetsReady,
   bagDropReducer,
@@ -138,5 +139,12 @@ describe("bag-drop overlay state and DOM guards", () => {
         currentPath: "/",
       }),
     ).toBe(false);
+  });
+
+  it("holds the bag visible long enough to watch the drop, catch, and glide to Cart", () => {
+    expect(BAG_TIMING.cardDropDurationMs).toBeGreaterThanOrEqual(650);
+    expect(BAG_TIMING.catchAtMs + BAG_TIMING.holdAfterCatchMs).toBeGreaterThanOrEqual(1400);
+    expect(BAG_TIMING.exitDurationMs).toBeGreaterThanOrEqual(450);
+    expect(BAG_TIMING.assetDecodeTimeoutMs).toBeGreaterThanOrEqual(800);
   });
 });

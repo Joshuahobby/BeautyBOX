@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ShoppingBag } from "lucide-react";
 import { BAG_ASSETS } from "@/design/bag/geometry";
 import {
+  BAG_DROP_ARC_EASE,
   BAG_DROP_EASE_OUT,
   computeBagExitKeyframes,
   computeProductDropKeyframes,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/bag-drop";
 import { prefersReducedMotion } from "@/lib/view-transition";
 import {
+  BAG_TIMING,
   INITIAL_BAG_OVERLAY_STATE,
   awaitBagAssetsReady,
   bagDropReducer,
@@ -22,17 +24,6 @@ import {
   shouldCommitDecodedDrop,
 } from "./bag-drop-state";
 import styles from "./BagDropOverlay.module.css";
-
-const CARD_DROP_DELAY_MS = 60;
-const CARD_STAGGER_MS = 110;
-const CARD_DROP_DURATION_MS = 520;
-const BAG_ENTRANCE_MS = 220;
-const BAG_CATCH_AT_MS = 460;
-const BAG_HOLD_AFTER_CATCH_MS = 420;
-const BAG_EXIT_DURATION_MS = 360;
-const BAG_ARRIVAL_OFFSET_MS = 240;
-const REDUCED_PILL_DURATION_MS = 900;
-const ASSET_DECODE_TIMEOUT_MS = 200;
 
 function decodeAsset(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -115,10 +106,10 @@ export function BagDropOverlay() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (typeof win.requestIdleCallback === "function") {
-      const idleId = win.requestIdleCallback(preload, { timeout: 1500 });
+      const idleId = win.requestIdleCallback(preload, { timeout: 400 });
       return () => win.cancelIdleCallback?.(idleId);
     }
-    const timerId = window.setTimeout(preload, 1200);
+    const timerId = window.setTimeout(preload, 300);
     return () => window.clearTimeout(timerId);
   }, []);
 
@@ -167,7 +158,7 @@ export function BagDropOverlay() {
             () => decodeAsset(BAG_ASSETS.back.src),
             () => decodeAsset(BAG_ASSETS.front.src),
           ],
-          ASSET_DECODE_TIMEOUT_MS,
+          BAG_TIMING.assetDecodeTimeoutMs,
         );
         if (
           !shouldCommitDecodedDrop({
@@ -222,13 +213,17 @@ export function BagDropOverlay() {
             { opacity: 1, offset: 0.8 },
             { opacity: 0 },
           ],
-          { duration: REDUCED_PILL_DURATION_MS, easing: "ease-out", fill: "forwards" },
+          {
+            duration: BAG_TIMING.reducedPillDurationMs,
+            easing: "ease-out",
+            fill: "forwards",
+          },
         );
       }
       emitBagArrived();
       schedule(() => {
         dispatch({ type: "finish-exit", generation });
-      }, REDUCED_PILL_DURATION_MS + 40);
+      }, BAG_TIMING.reducedPillDurationMs + 40);
       wasIdleRef.current = false;
       return;
     }
@@ -245,19 +240,23 @@ export function BagDropOverlay() {
 
     // Measure the untransformed resting rect BEFORE starting the entrance transform.
     const bagRect = rectFromElement(bag) ?? {
-      left: window.innerWidth / 2 - 88,
-      top: window.innerHeight - 200,
-      width: 176,
-      height: 176,
+      left: window.innerWidth / 2 - 104,
+      top: window.innerHeight - 232,
+      width: 208,
+      height: 208,
     };
 
     if (justOpened && typeof bag.animate === "function") {
       bag.animate(
         [
-          { transform: "translateY(24px) scale(0.92)", opacity: 0 },
+          { transform: "translateY(28px) scale(0.92)", opacity: 0 },
           { transform: "translateY(0px) scale(1)", opacity: 1 },
         ],
-        { duration: BAG_ENTRANCE_MS, easing: BAG_DROP_EASE_OUT, fill: "none" },
+        {
+          duration: BAG_TIMING.entranceMs,
+          easing: BAG_DROP_EASE_OUT,
+          fill: "none",
+        },
       );
     }
     const dropDepthPx = Math.round(
@@ -274,9 +273,11 @@ export function BagDropOverlay() {
     for (const card of newCards) {
       animatedCardIdsRef.current.add(card.id);
       const node = cardRefs.current.get(card.id);
-      const delay = CARD_DROP_DELAY_MS + card.staggerIndex * CARD_STAGGER_MS;
-      if (card.staggerIndex * CARD_STAGGER_MS > maxStagger) {
-        maxStagger = card.staggerIndex * CARD_STAGGER_MS;
+      const delay =
+        BAG_TIMING.cardDropDelayMs +
+        card.staggerIndex * BAG_TIMING.cardStaggerMs;
+      if (card.staggerIndex * BAG_TIMING.cardStaggerMs > maxStagger) {
+        maxStagger = card.staggerIndex * BAG_TIMING.cardStaggerMs;
       }
       if (node && typeof node.animate === "function") {
         const frames = computeProductDropKeyframes({
@@ -291,25 +292,25 @@ export function BagDropOverlay() {
         });
         node.animate(frames, {
           delay,
-          duration: CARD_DROP_DURATION_MS,
-          easing: BAG_DROP_EASE_OUT,
+          duration: BAG_TIMING.cardDropDurationMs,
+          easing: BAG_DROP_ARC_EASE,
           fill: "both",
         });
       }
     }
 
     // Catch weight settle + +N badge float right as the last card lands inside the bag.
-    const catchAt = BAG_CATCH_AT_MS + maxStagger;
+    const catchAt = BAG_TIMING.catchAtMs + maxStagger;
     schedule(() => {
       if (bag && typeof bag.animate === "function") {
         bag.animate(
           [
             { transform: "translateY(0px) scale(1, 1)" },
-            { transform: "translateY(3px) scale(1.04, 0.955)", offset: 0.42 },
-            { transform: "translateY(-2px) scale(0.99, 1.01)", offset: 0.72 },
+            { transform: "translateY(4px) scale(1.045, 0.95)", offset: 0.4 },
+            { transform: "translateY(-2px) scale(0.99, 1.015)", offset: 0.72 },
             { transform: "translateY(0px) scale(1, 1)" },
           ],
-          { duration: 240, easing: BAG_DROP_EASE_OUT },
+          { duration: BAG_TIMING.catchSettleMs, easing: BAG_DROP_EASE_OUT },
         );
       }
       if (badge && typeof badge.animate === "function") {
@@ -317,15 +318,16 @@ export function BagDropOverlay() {
         badge.animate(
           [
             { transform: "translate(-50%, 8px) scale(0.86)", opacity: 0 },
-            { transform: "translate(-50%, -8px) scale(1.06)", opacity: 1, offset: 0.3 },
-            { transform: "translate(-50%, -26px) scale(1)", opacity: 0 },
+            { transform: "translate(-50%, -10px) scale(1.06)", opacity: 1, offset: 0.2 },
+            { transform: "translate(-50%, -22px) scale(1)", opacity: 1, offset: 0.72 },
+            { transform: "translate(-50%, -34px) scale(0.96)", opacity: 0 },
           ],
-          { duration: 540, easing: BAG_DROP_EASE_OUT },
+          { duration: BAG_TIMING.badgeDurationMs, easing: BAG_DROP_EASE_OUT },
         );
       }
     }, catchAt);
 
-    // Hold briefly, then glide the bag toward the live header Cart target.
+    // Hold cleanly so the shopper sees the bag + item landed, then glide to the header Cart.
     schedule(() => {
       dispatch({ type: "begin-exit", generation });
       const liveBagRect = rectFromElement(bagRef.current) ?? bagRect;
@@ -339,12 +341,12 @@ export function BagDropOverlay() {
 
       schedule(() => {
         emitBagArrived();
-      }, BAG_ARRIVAL_OFFSET_MS);
+      }, BAG_TIMING.arrivalOffsetMs);
 
       const currentBag = bagRef.current;
       if (currentBag && typeof currentBag.animate === "function") {
         const anim = currentBag.animate(exitFrames, {
-          duration: BAG_EXIT_DURATION_MS,
+          duration: BAG_TIMING.exitDurationMs,
           easing: BAG_DROP_EASE_OUT,
           fill: "forwards",
         });
@@ -355,9 +357,9 @@ export function BagDropOverlay() {
       } else {
         schedule(() => {
           dispatch({ type: "finish-exit", generation });
-        }, BAG_EXIT_DURATION_MS);
+        }, BAG_TIMING.exitDurationMs);
       }
-    }, catchAt + BAG_HOLD_AFTER_CATCH_MS);
+    }, catchAt + BAG_TIMING.holdAfterCatchMs);
   }, [state.phase, state.batchId, state.mode, state.exitGeneration, state.cards]);
 
   if (state.phase === "idle") return null;

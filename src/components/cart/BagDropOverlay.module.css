@@ -12,10 +12,10 @@
 .bagAnchor {
   position: fixed;
   left: 50%;
-  bottom: 24px;
-  width: 176px;
-  height: 176px;
-  margin-left: -88px;
+  bottom: 28px;
+  width: 208px;
+  height: 208px;
+  margin-left: -104px;
   pointer-events: none;
   transform-origin: 50% 85%;
   will-change: transform, opacity;
@@ -107,20 +107,20 @@
 .badge {
   position: absolute;
   left: 54.5%;
-  top: 26%;
+  top: 22%;
   transform: translate(-50%, 8px);
   z-index: 4;
-  min-width: 30px;
-  padding: 2px 9px;
+  min-width: 34px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: #ffffff;
-  color: var(--color-primary, #3d0f25);
-  border: 1px solid var(--color-rule, #eadbd4);
+  background: var(--color-accent, #e2614e);
+  color: #ffffff;
+  border: 2px solid #ffffff;
   font-size: 13px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
   text-align: center;
-  box-shadow: 0 4px 12px rgba(34, 23, 32, 0.16);
+  box-shadow: 0 6px 16px rgba(34, 23, 32, 0.22);
   opacity: 0;
   will-change: transform, opacity;
   pointer-events: none;
@@ -151,10 +151,10 @@
 
 @media (max-width: 767px) {
   .bagAnchor {
-    bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 12px));
-    width: 144px;
-    height: 144px;
-    margin-left: -72px;
+    bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 16px));
+    width: 176px;
+    height: 176px;
+    margin-left: -88px;
   }
 
   .bagAnchorLift {
@@ -162,9 +162,9 @@
   }
 
   .dropCard {
-    width: 56px;
-    height: 56px;
-    margin-left: -28px;
-    margin-top: -28px;
+    width: 58px;
+    height: 58px;
+    margin-left: -29px;
+    margin-top: -29px;
   }
 }

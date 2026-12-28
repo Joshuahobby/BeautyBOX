@@ -41,8 +41,8 @@ test("desktop storefront and PDP adds show the photographic bag, stay non-blocki
     ).violations,
   ).toEqual([]);
 
-  // Settles back to idle after ~1.3s
-  await expect(overlay).toBeHidden({ timeout: 4_000 });
+  // Settles back to idle after ~2.1s
+  await expect(overlay).toBeHidden({ timeout: 6_000 });
   await expect(
     page
       .getByRole("button", { name: /^Cart RWF/ })
@@ -63,7 +63,7 @@ test("desktop storefront and PDP adds show the photographic bag, stay non-blocki
     .click();
 
   await expect(overlay).toBeVisible();
-  await expect(overlay).toBeHidden({ timeout: 4_000 });
+  await expect(overlay).toBeHidden({ timeout: 6_000 });
 });
 
 test("rapid consecutive adds accumulate inside one open bag and bundle add groups into one drop", async ({
@@ -86,13 +86,13 @@ test("rapid consecutive adds accumulate inside one open bag and bundle add group
   const overlay = page.locator('[data-bag-drop-overlay="active"]');
   await expect(overlay).toBeVisible();
 
-  // Wait until the bag enters its fly-out phase (~900ms), then trigger a second add
+  // Wait until the bag enters its fly-out phase (~1.6s), then trigger a second add
   // to prove WAAPI exit cancellation keeps one bag open and accumulates the count.
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1600);
   await addButtons.nth(1).click();
   await expect(overlay).toBeVisible();
   await expect(overlay.locator('[data-bag-drop-badge="true"]')).toHaveText("+2");
-  await expect(overlay).toBeHidden({ timeout: 5_000 });
+  await expect(overlay).toBeHidden({ timeout: 6_000 });
 
   // Bundle add groups multiple products into one bag drop
   const bundles = page.locator("#mk-bundles").filter({ visible: true });
@@ -107,7 +107,7 @@ test("rapid consecutive adds accumulate inside one open bag and bundle add group
       .locator('[data-bag-drop-badge="true"]')
       .textContent();
     expect(Number((badgeText ?? "").replace("+", ""))).toBeGreaterThanOrEqual(2);
-    await expect(overlay).toBeHidden({ timeout: 5_000 });
+    await expect(overlay).toBeHidden({ timeout: 6_000 });
   }
 });
 
@@ -150,7 +150,7 @@ test("exclusions: CartPanel steppers, /cart steppers, and Buy now never trigger 
     return dialogCovers && bagBehind;
   });
   expect(panelAboveOverlay).toBe(true);
-  await expect(overlay).toBeHidden({ timeout: 4_000 });
+  await expect(overlay).toBeHidden({ timeout: 6_000 });
 
   // Press + inside CartPanel -> must never trigger bag drop
   await panel

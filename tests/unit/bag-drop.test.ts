@@ -176,22 +176,26 @@ describe("bag-drop helpers", () => {
       targetRect: cartRect,
       viewportWidth: 1280,
     });
-    expect(targeted).toHaveLength(2);
-    expect(String(targeted[1]!.transform)).toContain("scale(0.24)");
-    expect(targeted[1]!.opacity).toBe(0);
+    expect(targeted).toHaveLength(3);
+    // Mid-flight keyframe keeps the bag clearly visible while gliding toward the Cart button
+    expect(targeted[1]!.offset).toBeGreaterThanOrEqual(0.5);
+    expect(Number(targeted[1]!.opacity)).toBeGreaterThanOrEqual(0.85);
+    expect(String(targeted[2]!.transform)).toContain("scale(0.24)");
+    expect(targeted[2]!.opacity).toBe(0);
     // Accounts for .bagAnchor's transform-origin (50% 85%):
     // Scaled visual center Y = 590 + 176 * (0.5 + (1 - 0.24) * (0.85 - 0.5)) = 724.816
     // Target center Y = 42 -> dy = Math.round(42 - 724.816) = -683px (delta X = 1168 - 640 = +528px)
-    expect(String(targeted[1]!.transform)).toContain("translate(528px, -683px)");
+    expect(String(targeted[2]!.transform)).toContain("translate(528px, -683px)");
 
     const fallback = computeBagExitKeyframes({
       bagRect,
       targetRect: null,
       viewportWidth: 390,
     });
+    expect(fallback).toHaveLength(3);
     // Fallback target is (390 - 28 = 362, 24) -> dx = -278, dy = Math.round(24 - 724.816) = -701
-    expect(String(fallback[1]!.transform)).toContain("translate(-278px, -701px)");
-    expect(fallback[1]!.opacity).toBe(0);
+    expect(String(fallback[2]!.transform)).toContain("translate(-278px, -701px)");
+    expect(fallback[2]!.opacity).toBe(0);
   });
 
   it("emits and unsubscribes bag-drop and bag-arrived events cleanly", () => {
