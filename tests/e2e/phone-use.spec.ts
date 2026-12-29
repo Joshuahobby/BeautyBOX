@@ -66,20 +66,25 @@ for (const path of ["/staff/sign-in", "/vendor/sign-in"])
 test("a press before the page is ready puts nothing private in the address", async ({ page }) => {
   const seen: string[] = [];
   page.on("request", (request) => seen.push(request.url()));
-  await openWithoutCode(page, "/access");
-  await page.locator("input[type=password]").filter({ visible: true }).fill("early-code");
-  const accessSubmitted = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
-  await page.keyboard.press("Enter");
-  await expect.poll(() => seen.filter((url) => new URL(url).pathname === "/access").length).toBe(2);
-  await accessSubmitted;
+  const arrive = await openWithoutCode(page, "/access");
+  try {
+    await page.locator("input[type=password]").filter({ visible: true }).fill("early-code");
+    const accessSubmitted = page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame());
+    await page.keyboard.press("Enter");
+    await expect.poll(() => seen.filter((url) => new URL(url).pathname === "/access").length).toBe(2);
+    await accessSubmitted;
 
-  await page.goto("/", { waitUntil: "commit" });
-  await field(page, "Order number").fill("BB-P9J2-GX4B");
-  await field(page, "Phone you paid with").fill("0788555111");
-  const before = seen.length;
-  await page.keyboard.press("Enter");
-  await expect.poll(() => seen.slice(before).some((url) => url.startsWith(`${appOrigin()}/?`) || url === `${appOrigin()}/`)).toBe(true);
-  expect(seen.filter((url) => /early-code|GX4B|0788555111/.test(url))).toEqual([]);
+    await page.goto("/", { waitUntil: "commit" });
+    await field(page, "Order number").fill("BB-P9J2-GX4B");
+    await field(page, "Phone you paid with").fill("0788555111");
+    const before = seen.length;
+    await page.keyboard.press("Enter");
+    await expect.poll(() => seen.slice(before).some((url) => url.startsWith(`${appOrigin()}/?`) || url === `${appOrigin()}/`)).toBe(true);
+    expect(seen.filter((url) => /early-code|GX4B|0788555111/.test(url))).toEqual([]);
+  } finally {
+    arrive();
+    await page.unroute(/\/_next\/static\/.*\.js/).catch(() => {});
+  }
 });
 
 test("a quantity typed before the page is ready is what gets added to the cart", async ({ page }) => {
@@ -95,19 +100,31 @@ test("a quantity typed before the page is ready is what gets added to the cart",
 });
 
 test("early typing after a reload does not overwrite a kept sign-in code", async ({ page }) => {
-  await page.goto("/login");
+  const email = address("kept");
+  await page.goto("/login?next=/account");
   await expect(text(page, "Security check complete.").first()).toBeVisible();
-  await field(page, "E-mail address").fill(address("kept"));
+  await field(page, "E-mail address").fill(email);
   await button(page, "E-mail me a code").click();
   await expect(heading(page, "Enter your code")).toBeVisible();
+  const code = await codeFor(email);
+  await page.evaluate(() => window.sessionStorage.removeItem("bb_code_wait_login"));
 
-  const arrive = await openWithoutCode(page, "/login");
+  const arrive = await openWithoutCode(page, "/login?next=/account");
   await field(page, "E-mail address").fill("wrong-early@example.test");
   arrive();
   await expect(heading(page, "Enter your code")).toBeVisible();
   const notice = page.locator("#sign-in-code-sent").filter({ visible: true });
   await expect(notice).toBeVisible();
   await expect(notice).not.toContainText("wrong-early@example.test");
+
+  await button(page, "Send another code").click();
+  await expect(text(page, "Enter your e-mail address again to get a new code.").first()).toBeVisible();
+  await expect(field(page, "E-mail address")).toHaveValue("");
+
+  await button(page, "Enter the code you have").click();
+  await field(page, "6-digit code").fill(code);
+  await button(page, "Sign in").click();
+  await expect(page).toHaveURL(`${appOrigin()}/account`);
 });
 
 test("no page scrolls sideways on a phone at 200% zoom", async ({ page }) => {
