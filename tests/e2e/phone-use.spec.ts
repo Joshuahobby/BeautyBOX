@@ -145,6 +145,7 @@ test("no page scrolls sideways on a phone at 200% zoom", async ({ page }) => {
   }
   await test.step("/checkout", async () => {
     await page.goto(`/products/${COMB}`);
+    await taken(page, "Quantity");
     await button(page, "Add to cart").first().click();
     await expect(text(page, "Added to cart").first()).toBeVisible();
     await page.goto("/cart");
