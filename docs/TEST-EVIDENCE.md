@@ -2,7 +2,7 @@
 
 ## Phone rehearsal, and the fixes from it — 29 December 2026
 
-Branch `t3/phone-rehearsal-fixes`, cut from `origin/main` at `11fab14`; code and tests at `6e0280c`. No migration, API or wording change. **Not released.**
+Branch `t3/phone-rehearsal-fixes`, cut from `origin/main` at `11fab14`; code at `452391c` and tests at `c31726e`. No migration, API or wording change. **Not released.**
 
 Before the founder's test on real phones, a private copy of the shop (its own database, synthetic products, simulated payments and mailbox, an access code, staff pages closed off) was opened through a temporary Cloudflare address. A script went through the founder's list on an iPhone-like screen (WebKit) and an Android-like screen (Chromium), at 100% and at 200% zoom. It found:
 
@@ -20,8 +20,13 @@ Before the founder's test on real phones, a private copy of the shop (its own da
 | The whole list on the private copy with these fixes, both screens at 100% and 200% | With the source of `9880fef`, done four times: guest order, sign-in, saving the order, return request and answer, review and approval, sign-out, account deletion. Nothing off the screen. Repeated at `6e0280c`: three of the four reached "Your account is deleted"; the iPhone-like run at 200% stopped at the last step, see the next row |
 | The stopped step, "Delete my account" at 200% on the iPhone-like screen | The script had pressed the button in the first moment after sign-in, before the page was ready. Pressed at that moment it did nothing, six times out of six, and the next press worked every time; pressed after the account page had opened it worked five times out of five |
 | Text typed before the code arrives, on the private copy | Kept on both screens |
+| `npm run verify` at `452391c` | Exit 0; 117 unit test files, 1,813 tests |
+| Browser tests at `452391c` (Chromium): `phone-use`, `layout-a11y`, `marketplace-homepage`, `csp`, `purchase` | 53 passed; the one failure was the new `/checkout` step in `phone-use`, which needed `"Continue to checkout"` from `/cart` first |
+| `eslint`, `tsc --noEmit` and `phone-use` after fixing that step and adding the hydration wait (`c31726e`) | 8 passed (Chromium) |
+| Private copy rebuilt at `452391c`: `gate-check`, `early`, `wide` | `gate-check`: `all good`; `early`: kept on Chromium and WebKit (`/login`, `/order-access`, `/shop`); `wide`: `over: 0` across `195`, `206` and `320 px` on 6 routes |
+| Full phone list on the private copy at `452391c`, both screens at 100% and 200% | All four runs reached `"Your account is deleted"` with zero overflow, zero off-screen controls and zero 404s (`/help/delivery-returns` used in the helper script). Android 100% and 200%: `problems: none`. iPhone-like WebKit 100% and 200% logged benign cancelled RSC-prefetch `"due to access control checks"` lines during navigation (3 and 1 lines); `rehearse.mjs` skipped full-page screenshots only where WebKit exceeds its `32,767 px` cap (`home`, `deleted`, `help returns`) |
 
-Two independent reviews of `a54d65e` found that a kept sign-in or claim code could be mixed up with text typed after a reload, and the two raw fields above; `9880fef` fixes them. `6e0280c` keeps the five review stars at 48 px at 200% zoom, on two rows, instead of making them narrower.
+Two independent reviews of `a54d65e` found that a kept sign-in or claim code could be mixed up with text typed after a reload, and the two raw fields above; `9880fef` fixes them. `6e0280c` keeps the five review stars at 48 px at 200% zoom, on two rows, instead of making them narrower. Follow-up rehearsals in WebKit at `195 px` found the home `Sort by` select overflowing by `6 px`, the checkout step label overflowing by `4 px` with single-letter-wide summary lines, a tall sticky header covering buttons on scroll, and a narrow security-check box; `452391c` fixes all four, and `c31726e` waits for `Quantity` hydration before clicking `Add to cart` in `phone-use.spec.ts`. Independent read-only cross-model reviews by `gpt-6.3-astra` returned `REQUEST_CHANGES` on `9880fef`, `APPROVE` on `6e0280c`, `REQUEST_CHANGES` (one test wait) on `452391c`, and `APPROVE` on `c31726e`.
 
 **Known limits.** A text area that already holds saved words (a seller's product description, for example) and choice lists still go back to the saved value when they are changed before the code arrives; the change is visibly undone, not silently lost. A button pressed in the first moment, before the code arrives, does nothing and must be pressed again.
 
