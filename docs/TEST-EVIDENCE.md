@@ -2,7 +2,9 @@
 
 ## Signature shopping bag, 29 December 2026
 
-Local branch feat/bag-signature, based on origin/main 11fab14. The first combined build caught a bad reducer initializer. It was corrected before the browser runs.
+After merging main at fb92a08 on 29 December 2026, source 9c222c0 passed npm run typecheck and npm run test:unit -- tests/unit/bag-drop tests/unit/cart-add-queue tests/unit/bag-assets (35 tests). The full browser and integration suites are left to CI for the merged code.
+
+Original branch feat/bag-signature, based on origin/main 11fab14. The first combined build caught a bad reducer initializer. It was corrected before the browser runs.
 
 - At b6f6f71, npm run verify passed design tokens, contract, image checks, TypeScript, ESLint and all 1,849 unit tests across 121 files.
 - At 9f97733, npx playwright test with bag-drop, cart-remove, csp, marketplace-homepage, neza and purchase-flow-part-a specs passed 43 of 45 Chromium checks. The shelf check counted before streaming completed. A separate failure exposed the bag's completed animation moving the confirmation off screen. The follow-up waits for visible buttons and mounts a separate confirmation element. The 37 checks outside bag-drop were not repeated after the focused fixes.
