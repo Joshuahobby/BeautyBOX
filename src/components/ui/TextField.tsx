@@ -1,5 +1,8 @@
+"use client";
+
 import { AlertCircle } from "lucide-react";
 import { useId, type InputHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEarlyTyping } from "@/lib/use-early-typing";
 import styles from "./Field.module.css";
 
 type FieldProps = {
@@ -21,6 +24,7 @@ export function TextField({
   "aria-describedby": describedBy,
   ...input
 }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
+  const field = useEarlyTyping<HTMLInputElement>(input.value, input.onChange);
   const generated = useId();
   const inputId = id ?? generated;
   const helpId = help ? `${inputId}-help` : undefined;
@@ -33,6 +37,7 @@ export function TextField({
         {label} {optional ? <span className={styles.optional}>({optionalText})</span> : null}
       </label>
       <input
+        ref={field}
         id={inputId}
         className={styles.input}
         aria-invalid={error ? true : undefined}
@@ -64,6 +69,7 @@ export function TextAreaField({
   id,
   ...input
 }: FieldProps & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const field = useEarlyTyping<HTMLTextAreaElement>(input.value, input.onChange);
   const generated = useId();
   const inputId = id ?? generated;
   const helpId = help ? `${inputId}-help` : undefined;
@@ -74,6 +80,7 @@ export function TextAreaField({
         {label} {optional ? <span className={styles.optional}>({optionalText})</span> : null}
       </label>
       <textarea
+        ref={field}
         id={inputId}
         className={styles.input}
         aria-invalid={error ? true : undefined}

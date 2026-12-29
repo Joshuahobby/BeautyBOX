@@ -73,7 +73,7 @@ const card = (page: Page) => page.getByRole("region", { name: "Reviews", exact: 
 const drawer = (page: Page) => page.getByRole("dialog").filter({ visible: true });
 const inside = (where: Locator, value: string | RegExp) => where.getByText(value, { exact: typeof value === "string" }).filter({ visible: true });
 const press = (where: Locator, name: string | RegExp) => where.getByRole("button", { name }).filter({ visible: true }).click();
-const star = (page: Page, name: string) => drawer(page).getByRole("radio", { name, exact: true });
+const star = (page: Page, name: string) => drawer(page).getByRole("radio", { name, exact: true }).filter({ visible: true });
 const writeOf = (page: Page, title: string) => button(page, `Write a review of ${title}`);
 const editOf = (page: Page, title: string) => button(page, `Edit your review of ${title}`);
 /** The requests of the page for reviews. */
@@ -552,6 +552,16 @@ test("the stars and the whole form work with the keyboard only", async ({ page, 
   await page.setViewportSize({ width: 640, height: 400 });
   await writeOf(page, shop.name).click();
   await expectDialogSound(page, "review drawer at 200% zoom", []);
+  // A phone at 200% zoom: all five stars are on the screen.
+  await page.setViewportSize({ width: 195, height: 422 });
+  await expectDialogSound(page, "review drawer on a phone at 200% zoom", []);
+  for (const name of ["1 star, very bad", "2 stars, bad", "3 stars, okay", "4 stars, good", "5 stars, very good"]) {
+    const box = (await star(page, name).boundingBox())!;
+    expect(box.x, name).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, name).toBeLessThanOrEqual(195);
+    expect(box.width, name).toBeGreaterThanOrEqual(44);
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+  }
   await star(page, "4 stars, good").check();
   await press(drawer(page), "Send review");
   await expect(inside(card(page), "Thank you for your review.")).toBeVisible();

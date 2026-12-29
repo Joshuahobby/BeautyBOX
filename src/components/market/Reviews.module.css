@@ -304,15 +304,18 @@
 /* The native radio lies over its star, so a press, the keyboard and a screen reader all meet the same control. */
 .choice {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   color: var(--color-primary);
 }
 
+/* On a phone at 200% zoom the five 48 px stars wrap to two rows instead of shrinking below 44 px or leaving the screen. */
 .choice label {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 48px;
   width: 48px;
   height: 48px;
   border-radius: var(--radius-control);

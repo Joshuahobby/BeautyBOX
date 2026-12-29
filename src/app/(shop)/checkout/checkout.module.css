@@ -554,3 +554,19 @@
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+
+/* A phone at 200% zoom: stack the steps and let each summary line use the full card width. */
+@media (max-width: 280px) {
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .summaryHead {
+    flex-wrap: wrap;
+  }
+  .summaryItem {
+    flex-wrap: wrap;
+  }
+  .summaryItemBody {
+    flex: 1 1 100%;
+  }
+}

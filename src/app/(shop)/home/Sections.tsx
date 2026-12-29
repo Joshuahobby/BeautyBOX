@@ -453,8 +453,8 @@ export function Help() {
           onSubmit={(e) => {
             e.preventDefault();
             const f = e.currentTarget.elements;
-            const order = ((f.namedItem("order") as HTMLInputElement).value ?? "").trim();
-            const phone = ((f.namedItem("phone") as HTMLInputElement).value ?? "").trim();
+            const order = ((f.namedItem("mk-order") as HTMLInputElement).value ?? "").trim();
+            const phone = ((f.namedItem("mk-phone") as HTMLInputElement).value ?? "").trim();
             if (!order || !phone) {
               setResult(null);
               setErr(
@@ -464,7 +464,7 @@ export function Help() {
                     ? "Enter your order number."
                     : "Enter the phone you paid with.",
               );
-              (f.namedItem(!order ? "order" : "phone") as HTMLInputElement).focus();
+              (f.namedItem(!order ? "mk-order" : "mk-phone") as HTMLInputElement).focus();
               return;
             }
             setErr(null);
@@ -473,9 +473,10 @@ export function Help() {
         >
           <h3>Where’s my order?</h3>
           <label htmlFor="mk-order">Order number</label>
-          <input id="mk-order" name="order" type="text" placeholder="BB-000000" />
+          {/* No names: pressed before the page's code arrives, the form would put the phone number in the address. */}
+          <input id="mk-order" type="text" placeholder="BB-000000" />
           <label htmlFor="mk-phone">Phone you paid with</label>
-          <input id="mk-phone" name="phone" type="tel" placeholder="07X XXX XXXX" />
+          <input id="mk-phone" type="tel" placeholder="07X XXX XXXX" />
           <button type="submit">Track order</button>
           <div role="status">
             {err ? <p className={styles.trackErr}>{err}</p> : null}

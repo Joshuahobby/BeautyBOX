@@ -967,14 +967,19 @@
 }
 .sort {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 14px;
   font-weight: 600;
 }
 .select {
   font: inherit;
   font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid #8c7880;
@@ -1294,6 +1299,7 @@
 }
 .buildBoxHead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -2747,4 +2753,16 @@
   }
   .quickTrigger, .lookAdd, .pick { transition: transform 150ms var(--motion-ease-out); }
   :is(.quickTrigger, .lookAdd, .pick):active:not(:disabled) { transform: scale(.97); }
+}
+
+/* A phone at 200% zoom: two category columns instead of four so "Tools & Accessories" fits. */
+@media (max-width: 280px) {
+  .cats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .guideSelect,
+  .guideSelect select {
+    min-width: 0;
+    max-width: 100%;
+  }
 }

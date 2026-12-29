@@ -6,16 +6,21 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextField } from "@/components/ui/TextField";
 import { api, ApiError } from "@/lib/api-client";
+import { useEarlyTyping } from "@/lib/use-early-typing";
 import { messages } from "@/messages";
 import styles from "../Launch.module.css";
 
 type Errors = { email?: string; phone?: string; consent?: string; form?: string };
 
 /** Launch list sign-up (DR-045): an e-mail address and/or a mobile number, and explicit consent. */
+// The fields have no names: pressed before the page's code arrives, the browser itself sends the form, and
+// would put what is typed in the address of the page.
 export function LaunchListForm({ removalNote }: { removalNote: string }) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [consent, setConsent] = useState(false);
+  const changeConsent = (event: React.ChangeEvent<HTMLInputElement>) => setConsent(event.target.checked);
+  const consentBox = useEarlyTyping<HTMLInputElement>(consent, changeConsent);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -62,7 +67,6 @@ export function LaunchListForm({ removalNote }: { removalNote: string }) {
       <TextField
         label={messages.launch.emailLabel}
         type="email"
-        name="email"
         autoComplete="email"
         inputMode="email"
         optional
@@ -76,7 +80,6 @@ export function LaunchListForm({ removalNote }: { removalNote: string }) {
         label={messages.launch.phoneLabel}
         help={messages.launch.phoneHelp}
         type="tel"
-        name="phone"
         autoComplete="tel"
         inputMode="tel"
         optional
@@ -88,7 +91,7 @@ export function LaunchListForm({ removalNote }: { removalNote: string }) {
       />
       <div>
         <label className={styles.consent}>
-          <input type="checkbox" name="consent" checked={consent} onChange={(e) => setConsent(e.target.checked)} aria-invalid={errors.consent ? true : undefined} aria-describedby={errors.consent ? "consent-error" : undefined} />
+          <input ref={consentBox} type="checkbox" checked={consent} onChange={changeConsent} aria-invalid={errors.consent ? true : undefined} aria-describedby={errors.consent ? "consent-error" : undefined} />
           <span>
             {messages.launch.consentBefore}
             <Link href="/launch-privacy">{messages.launch.consentLink}</Link>

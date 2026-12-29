@@ -71,6 +71,8 @@
 .faqSheet,
 .contactSheet,
 .topicSheet {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere; /* The e-mail address, on a phone at 200% zoom. */
   background: var(--color-surface);
   border: 1px solid var(--color-rule);
   border-radius: 12px;
