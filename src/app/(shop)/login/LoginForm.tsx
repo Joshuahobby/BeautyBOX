@@ -110,7 +110,11 @@ export function LoginForm({
       if (saved?.expired) {
         forgetCode(use);
         setError(CODE_EXPIRED);
-      } else if (saved) setCodeId(saved.codeId);
+      } else if (saved) {
+        setEmail("");
+        setEmailError(null);
+        setCodeId(saved.codeId);
+      }
     });
     return () => {
       active = false;

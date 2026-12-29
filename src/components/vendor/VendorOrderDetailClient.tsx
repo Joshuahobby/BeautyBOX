@@ -9,6 +9,7 @@ import { Money } from "@/components/ui/Money";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField } from "@/components/ui/TextField";
 import { api, isDefiniteRejection, newIdempotencyKey } from "@/lib/api-client";
+import { useEarlyTyping } from "@/lib/use-early-typing";
 import type { VendorOrderActionResult, VendorOrderDetail } from "@/modules/orders/vendor-views";
 import { percentFromBasisPoints } from "./labels";
 import {
@@ -53,6 +54,11 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
   const [cancelError, setCancelError] = useState<string | null>(null);
   const result = useRef<HTMLDivElement>(null);
   const codeInput = useRef<HTMLInputElement>(null);
+  const changeCode = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setCode(cleanPickupCode(event.target.value));
+    setCodeError(null);
+  };
+  useEarlyTyping<HTMLInputElement>(code, changeCode, codeInput);
   // Read when the cancel window closes: after an outcome the cursor goes to it, not back to the button.
   const announced = useRef(false);
   const sending = useRef(false);
@@ -273,10 +279,7 @@ export function VendorOrderDetailClient({ sellerId, initial, at }: { sellerId: s
                   autoComplete="off" enterKeyHint="done" required value={code} readOnly={busy !== null}
                   aria-invalid={codeError ? true : undefined}
                   aria-describedby={`${codeError ? "pickup-code-error " : ""}pickup-code-lead pickup-code-tries`}
-                  onChange={(event) => {
-                    setCode(cleanPickupCode(event.target.value));
-                    setCodeError(null);
-                  }} />
+                  onChange={changeCode} />
                 {codeError ? (
                   <p id="pickup-code-error" role="alert" className={styles.fieldError}>
                     <AlertCircle size={16} aria-hidden="true" />

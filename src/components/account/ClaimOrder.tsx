@@ -133,6 +133,8 @@ export function ClaimByCode({ known, onSaved }: { known: string[]; onSaved: () =
         return;
       }
       unsure.current = saved.tried;
+      setReference("");
+      setPhone("");
       setCodeId(saved.codeId);
     });
     return () => {

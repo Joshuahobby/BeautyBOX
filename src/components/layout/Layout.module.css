@@ -816,6 +816,11 @@ a.featDeep {
 .contactRow svg {
   flex: none;
 }
+/* The e-mail address is one long word, wider than a phone at 200% zoom. */
+.contactRow > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .footNav {
   flex: 1 1 140px;
   display: flex;
@@ -1035,5 +1040,12 @@ a.featDeep {
   }
   .hdr:has(.account) .actions {
     gap: 6px;
+  }
+}
+
+/* A phone at 200% zoom: the sticky header is taller than half the screen, so let it scroll away. */
+@media (max-width: 280px) {
+  .header {
+    position: static;
   }
 }
