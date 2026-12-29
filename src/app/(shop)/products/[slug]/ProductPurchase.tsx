@@ -15,6 +15,7 @@ import { api, ApiError } from "@/lib/api-client";
 import { emitBagDrop, rectFromElement } from "@/lib/bag-drop";
 import { productImage } from "@/lib/product-imagery";
 import type { Checkout } from "@/lib/types";
+import { useEarlyTyping } from "@/lib/use-early-typing";
 import { runViewTransition } from "@/lib/view-transition";
 import { format, messages } from "@/messages";
 import type { PublicProduct, PublicVariant } from "@/modules/catalog/catalog";
@@ -160,6 +161,11 @@ export function ProductPurchase({
   const [busy, setBusy] = useState(false);
   const [expressBusy, setExpressBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const changeQuantity = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setQuantityText(e.target.value.trim());
+    setError(null);
+  };
+  const quantityField = useEarlyTyping<HTMLInputElement>(quantityText, changeQuantity);
   const [added, setAdded] = useState(false);
   const [expressRecovery, setExpressRecovery] = useState(false);
   const submittingRef = useRef(false);
@@ -452,15 +458,13 @@ export function ProductPurchase({
                 <Minus size={18} aria-hidden="true" />
               </button>
               <input
+                ref={quantityField}
                 id={`${groupId}-qty`}
                 inputMode="numeric"
                 pattern="[0-9]*"
                 value={quantityText}
                 disabled={busy || expressBusy}
-                onChange={(e) => {
-                  setQuantityText(e.target.value.trim());
-                  setError(null);
-                }}
+                onChange={changeQuantity}
                 aria-invalid={!quantityValid || undefined}
                 aria-describedby={
                   !quantityValid ? `${groupId}-qty-error` : undefined

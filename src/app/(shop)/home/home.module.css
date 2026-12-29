@@ -2749,3 +2749,10 @@
   .quickTrigger, .lookAdd, .pick { transition: transform 150ms var(--motion-ease-out); }
   :is(.quickTrigger, .lookAdd, .pick):active:not(:disabled) { transform: scale(.97); }
 }
+
+/* A phone at 200% zoom: two category columns instead of four so "Tools & Accessories" fits. */
+@media (max-width: 280px) {
+  .cats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

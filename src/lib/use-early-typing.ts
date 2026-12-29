@@ -9,12 +9,16 @@ const never = () => () => {};
  * a slow connection. React leaves such text on the screen without telling the form, which then sends its own
  * empty value, and wipes the text the next time it draws the field. This hands the text to the form's own
  * onChange, once, as soon as React has taken the field over. A field made in the browser is left alone.
+ * Holds for inputs and empty text areas: for a text area with a non-empty server value, React resets the
+ * element value during hydration before effects run.
  */
 export function useEarlyTyping<T extends HTMLInputElement | HTMLTextAreaElement>(
   value: unknown,
   onChange: ((event: React.ChangeEvent<T>) => void) | undefined,
+  existingRef?: React.RefObject<T | null>,
 ) {
-  const field = useRef<T>(null);
+  const ownRef = useRef<T>(null);
+  const field = existingRef ?? ownRef;
   const takingOver = useSyncExternalStore(never, () => false, () => true);
   const handOver = useEffectEvent(() => {
     const el = field.current;
