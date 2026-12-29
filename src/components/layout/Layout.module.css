@@ -1042,3 +1042,10 @@ a.featDeep {
     gap: 6px;
   }
 }
+
+/* A phone at 200% zoom: the sticky header is taller than half the screen, so let it scroll away. */
+@media (max-width: 280px) {
+  .header {
+    position: static;
+  }
+}

@@ -427,6 +427,7 @@
 
 .check {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
@@ -1029,4 +1030,15 @@
   line-height: var(--type-price-desktop-line);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* A phone at 200% zoom: keep the test security-check box inside a narrow card. */
+@media (max-width: 280px) {
+  .check {
+    padding: var(--space-3);
+  }
+  .check .row button {
+    padding-inline: var(--space-3);
+    overflow-wrap: anywhere;
+  }
 }

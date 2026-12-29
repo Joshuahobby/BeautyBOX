@@ -129,9 +129,27 @@ test("early typing after a reload does not overwrite a kept sign-in code", async
 
 test("no page scrolls sideways on a phone at 200% zoom", async ({ page }) => {
   await page.setViewportSize({ width: 195, height: 422 });
-  for (const path of ["/", "/shop", `/products/${COMB}`, "/cart", "/login", "/order-access", "/orders", "/help", "/help/privacy", "/help/terms", "/about", "/sell"]) {
+  for (const path of ["/", "/shop", `/products/${COMB}`, "/cart", "/login", "/order-access", "/orders", "/help", "/help/delivery-returns", "/help/privacy", "/help/terms", "/about", "/sell"]) {
     await page.goto(path);
     await expect(page.locator("h1").filter({ visible: true }).first()).toBeVisible();
-    await test.step(path, () => expectNoHorizontalScroll(page));
+    await test.step(path, async () => {
+      await expectNoHorizontalScroll(page);
+      if (path === "/") {
+        const sort = page.getByLabel("Sort by").filter({ visible: true }).first();
+        await sort.scrollIntoViewIfNeeded();
+        const box = (await sort.boundingBox())!;
+        expect(box.x, "Sort by left").toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, "Sort by right").toBeLessThanOrEqual(195);
+      }
+    });
   }
+  await test.step("/checkout", async () => {
+    await page.goto(`/products/${COMB}`);
+    await button(page, "Add to cart").first().click();
+    await expect(text(page, "Added to cart").first()).toBeVisible();
+    await page.goto("/cart");
+    await button(page, "Continue to checkout").click();
+    await expect(heading(page, "Your details")).toBeVisible();
+    await expectNoHorizontalScroll(page);
+  });
 });
