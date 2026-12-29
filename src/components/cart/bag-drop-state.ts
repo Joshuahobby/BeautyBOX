@@ -49,6 +49,7 @@ export type BagOverlayState = {
   exitGeneration: number;
   batchId: number;
   nextCardId: number;
+  atTop: boolean;
   liftAboveSticky: boolean;
 };
 
@@ -61,6 +62,7 @@ export const INITIAL_BAG_OVERLAY_STATE: BagOverlayState = {
   exitGeneration: 0,
   batchId: 0,
   nextCardId: 1,
+  atTop: false,
   liftAboveSticky: false,
 };
 
@@ -69,6 +71,7 @@ export type BagOverlayAction =
       type: "enqueue";
       mode: BagOverlayMode;
       payload: BagDropPayload;
+      atTop?: boolean;
       liftAboveSticky: boolean;
     }
   | { type: "begin-exit"; generation: number }
@@ -112,6 +115,7 @@ export function bagDropReducer(
         exitGeneration: nextGeneration,
         batchId: nextBatchId,
         nextCardId: nextId,
+        atTop: action.atTop ?? false,
         liftAboveSticky: action.liftAboveSticky,
       };
     }
@@ -131,6 +135,7 @@ export function bagDropReducer(
         ...INITIAL_BAG_OVERLAY_STATE,
         phase: "confirmed",
         latest: state.latest,
+        atTop: state.atTop,
         liftAboveSticky: state.liftAboveSticky,
         exitGeneration: state.exitGeneration,
         batchId: state.batchId,

@@ -64,6 +64,8 @@ test("desktop storefront and PDP adds show the photographic bag, stay non-blocki
 
   await expect(overlay).toBeVisible();
   const confirmation = page.locator("[data-bag-confirmation]").filter({ visible: true });
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await expect(confirmation).toHaveCSS("opacity", "1");
   await expect(confirmation).toContainText("Brownie");
   await expect(confirmation).toContainText(/2 items.*RWF/);
   await expect(overlay).toBeHidden({ timeout: 6_000 });
@@ -82,8 +84,7 @@ test("rapid consecutive adds accumulate inside one open bag and bundle add group
   const addButtons = shelf
     .getByRole("button", { name: /^Add to cart:/ })
     .filter({ visible: true });
-  const count = await addButtons.count();
-  expect(count).toBeGreaterThanOrEqual(2);
+  await expect(addButtons.nth(1)).toBeVisible();
 
   await addButtons.nth(0).click();
   const overlay = page.locator('[data-bag-drop-overlay="active"]');
@@ -272,6 +273,7 @@ test("two taps before the first reply keep both products and the bag opens the c
   const buttons = page.getByRole("region", { name: "On the shelf now" })
     .getByRole("button", { name: /^Add to cart:/ }).filter({ visible: true });
   const first = buttons.nth(0);
+  await expect(buttons.nth(1)).toBeVisible();
   const second = page.getByRole("button", { name: (await buttons.nth(1).getAttribute("aria-label"))!, exact: true }).filter({ visible: true }).first();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -354,11 +356,23 @@ test("mobile catch holds a readable badge and keeps the purchase controls clear"
   expect(duration(held)).toBeGreaterThan(250);
   expect(duration(glide)).toBeGreaterThan(150);
   const confirmation = page.locator("[data-bag-confirmation]").filter({ visible: true });
-  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
   await expectNoHorizontalScroll(page);
   for (const control of [add, page.getByRole("button", { name: /^Buy now/i }).filter({ visible: true }).first()]) {
     const purchase = await control.boundingBox();
     const notice = await confirmation.boundingBox();
     expect(purchase && notice && (purchase.y >= notice.y + notice.height || purchase.y + purchase.height <= notice.y)).toBeTruthy();
   }
+});
+
+test("keyboard add reaches Undo without tabbing through the catalogue", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/products/makeup-bag");
+  const add = page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true }).first();
+  await add.press("Enter");
+  const undo = page.locator("[data-bag-undo]").filter({ visible: true });
+  await expect(undo).toBeFocused();
+  await undo.press("Escape");
+  await expect(undo).toHaveCount(0);
+  await expect(add).toBeFocused();
 });

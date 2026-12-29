@@ -77,6 +77,7 @@ export function BagDropOverlay() {
 
   const bagRef = useRef<HTMLDivElement>(null);
   const badgeRef = useRef<HTMLSpanElement>(null);
+  const keyboardTrigger = useRef<EventTarget | null>(null);
   const playedRef = useRef(false);
   const requestRef = useRef(0);
   const cardRefs = useRef(new Map<number, HTMLDivElement>());
@@ -155,11 +156,24 @@ export function BagDropOverlay() {
     // A cold burst shares one decode. Promise callbacks then deliver confirmed
     // adds in emission order, including their separate undo snapshots.
     let decoding: Promise<boolean> | undefined;
+    // A keyboard add can lose focus when its button becomes disabled.
+    // Cancel the handoff if the shopper moves on during the request or flight.
+    const rememberActivation = (event: KeyboardEvent) => {
+      keyboardTrigger.current = event.key === "Enter" || event.key === " " ? event.target : null;
+    };
+    const clearActivation = () => { keyboardTrigger.current = null; };
+    document.addEventListener("keydown", rememberActivation, true);
+    document.addEventListener("pointerdown", clearActivation, true);
     const unsubscribe = subscribeBagDrop((payload) => {
       const emittedPath = prevPathRef.current;
       const request = requestRef.current;
       void (async () => {
         const liftAboveSticky = hasVisibleStickyBottomBar();
+        const placement = () => bagAtTop(
+          rectFromElement(payload.triggerEl) ?? payload.triggerRect ?? null,
+          window.innerHeight,
+          liftAboveSticky,
+        );
         if (
           prefersReducedMotion() ||
           window.innerHeight < 480 ||
@@ -174,6 +188,7 @@ export function BagDropOverlay() {
           ) {
             dispatch({
               type: "enqueue",
+              atTop: placement(),
               mode: "reduced",
               payload,
               liftAboveSticky,
@@ -205,6 +220,7 @@ export function BagDropOverlay() {
 
         dispatch({
           type: "enqueue",
+          atTop: placement(),
           mode: ready ? "active" : "reduced",
           payload,
           liftAboveSticky,
@@ -216,6 +232,8 @@ export function BagDropOverlay() {
       disposed = true;
       clearTimers();
       unsubscribe();
+      document.removeEventListener("keydown", rememberActivation, true);
+      document.removeEventListener("pointerdown", clearActivation, true);
     };
   }, []);
 
@@ -423,12 +441,7 @@ export function BagDropOverlay() {
 
   if (!state.latest) return null;
   const payload = state.latest;
-  const atTop = bagAtTop(
-    rectFromElement(payload.triggerEl) ?? payload.triggerRect ?? null,
-    window.innerHeight,
-    state.liftAboveSticky,
-  );
-  const position = atTop
+  const position = state.atTop
     ? styles.atTop
     : state.liftAboveSticky
       ? styles.bagAnchorLift
@@ -441,10 +454,12 @@ export function BagDropOverlay() {
         className={styles.root}
         data-bag-drop-overlay={reduced ? "reduced" : undefined}
       >
-        <div className={styles.confirmAnchor + " " + position}>
+        {/* A fresh node keeps the completed WAAPI exit off the confirmation. */}
+        <div key="confirmation" className={styles.confirmAnchor + " " + position}>
           <BagConfirmation
             key={state.batchId}
             payload={payload}
+            keyboardTrigger={keyboardTrigger}
             dismiss={dismiss}
             open={open}
           />

@@ -53,10 +53,12 @@ export function BagThumbnail({ item }: { item: BagDropItem }) {
 // across drops, even when the decorative +N badge counts a whole burst.
 export function BagConfirmation({
   payload,
+  keyboardTrigger,
   dismiss,
   open,
 }: {
   payload: BagDropPayload;
+  keyboardTrigger: { current: EventTarget | null };
   dismiss: () => void;
   open: () => void;
 }) {
@@ -72,6 +74,14 @@ export function BagConfirmation({
   const item = payload.items[0]!;
   const offline = pending || payload.pending;
   const changed = undo === "done" || undo === "failed";
+
+  useEffect(() => {
+    const trigger = payload.triggerEl;
+    if (!trigger || keyboardTrigger.current !== trigger) return;
+    if (document.activeElement !== trigger && document.activeElement !== document.body) return;
+    const action = panel.current?.querySelector<HTMLButtonElement>("[data-bag-undo]") ?? view.current;
+    action?.focus({ preventScroll: true });
+  }, [keyboardTrigger, payload]);
 
   useEffect(() => {
     if (hover || focused || undo === "saving") return;
