@@ -206,7 +206,7 @@ export function Hero({ items, state, hasDeals, bundle }: { items: MarketItem[]; 
 }
 
 function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }) {
-  const { add, qty, busy, error } = useCartAdd();
+  const { add, action, qty, busy, error } = useCartAdd();
   const imgRef = useRef<HTMLImageElement>(null);
   const pow = items.find((i) => i.id === POW) ?? items[0];
   if (!pow) return null;
@@ -247,7 +247,7 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
         {pow.variants.length > 1 ? <QuickLook item={pow} featured /> : <button
           type="button"
           className={styles.promoBtn}
-          aria-label={(q ? "In cart, add one more" : "Add to cart") + ": " + pow.name}
+          aria-label={action(v ? [v.id] : [],q ? "In cart, add one more" : "Add to cart") + ": " + pow.name}
           disabled={busy || !v}
           onClick={(event) => {
             if (!v) return;
@@ -256,11 +256,11 @@ function PowTile({ items, state }: { items: MarketItem[]; state: CampaignState }
               event.currentTarget,
             );
             void add([v.id], pow.name, [
-              { title: pow.name, imageUrl: pow.img ?? null, originRect },
-            ]);
+              { title: pow.name, originEl:imgRef.current, detail:v.label, swatchHex:v.hex, imageUrl: pow.img ?? null, originRect },
+            ],event.currentTarget);
           }}
         >
-          {q ? "✓ In cart · add one more" : "Add to cart"}
+          {action(v ? [v.id] : [],q ? "✓ In cart · add one more" : "Add to cart")}
         </button>}
         {error && <p role="alert" className={styles.cardError}>{error}</p>}
       </div>

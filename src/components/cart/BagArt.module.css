@@ -1,0 +1,42 @@
+/* The open bag, still: both layers of the add-to-cart bag stacked in one square. */
+
+.art {
+  position: relative;
+  display: block;
+  flex: none;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.large {
+  width: 120px;
+  height: 120px;
+}
+
+.small {
+  width: 28px;
+  height: 28px;
+}
+
+/* Short screens (a small phone, or a phone on its side): leave the room to the words. */
+@media (max-height: 600px) {
+  .large {
+    width: 96px;
+    height: 96px;
+  }
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* The artwork leaves room around the bag for its handle and floor shadow. At 28 px that
+   room would shrink the bag to a speck, so the small size shows the bag edge to edge. */
+.small .layer {
+  transform: scale(1.2);
+}

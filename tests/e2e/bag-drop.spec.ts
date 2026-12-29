@@ -23,7 +23,7 @@ test("desktop storefront and PDP adds show the photographic bag, stay non-blocki
 
   const overlay = page.locator('[data-bag-drop-overlay="active"]');
   await expect(overlay).toBeVisible();
-  await expect(overlay).toHaveAttribute("aria-hidden", "true");
+  await expect(overlay.locator("[data-bag-drop-open]").filter({ visible: true })).toBeVisible();
   await expect(overlay).toHaveCSS("pointer-events", "none");
 
   const imgs = overlay.locator("img");
@@ -63,6 +63,11 @@ test("desktop storefront and PDP adds show the photographic bag, stay non-blocki
     .click();
 
   await expect(overlay).toBeVisible();
+  const confirmation = page.locator("[data-bag-confirmation]").filter({ visible: true });
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await expect(confirmation).toHaveCSS("opacity", "1");
+  await expect(confirmation).toContainText("Brownie");
+  await expect(confirmation).toContainText(/2 items.*RWF/);
   await expect(overlay).toBeHidden({ timeout: 6_000 });
 });
 
@@ -79,8 +84,7 @@ test("rapid consecutive adds accumulate inside one open bag and bundle add group
   const addButtons = shelf
     .getByRole("button", { name: /^Add to cart:/ })
     .filter({ visible: true });
-  const count = await addButtons.count();
-  expect(count).toBeGreaterThanOrEqual(2);
+  await expect(addButtons.nth(1)).toBeVisible();
 
   await addButtons.nth(0).click();
   const overlay = page.locator('[data-bag-drop-overlay="active"]');
@@ -229,16 +233,13 @@ test("mobile 390px lifts bag above PDP sticky bar, has no overflow, and clears o
 
   const liftedAboveBar = await page.evaluate(() => {
     const bar = document.querySelector("[data-sticky-bottom]");
-    const bag = document.querySelector('[data-bag-drop-overlay="active"] > div');
-    if (!bar || !bag) return false;
-    // Resting bottom offset uses .bagAnchorLift (bottom >= 84px, above the sticky bar height)
-    const computedBottom = Number.parseFloat(getComputedStyle(bag).bottom);
-    return Number.isFinite(computedBottom) && computedBottom >= 80;
+    const bag = document.querySelector("[data-bag-drop-open]");
+    return !!bar && !!bag && bag.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
   });
   expect(liftedAboveBar).toBe(true);
 });
 
-test("reduced motion shows the calm confirmation pill with zero flying product cards", async ({
+test("reduced motion shows the calm confirmation card with zero flying product cards", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -256,7 +257,122 @@ test("reduced motion shows the calm confirmation pill with zero flying product c
 
   const reduced = page.locator('[data-bag-drop-overlay="reduced"]');
   await expect(reduced).toBeVisible();
-  await expect(reduced).toContainText("Added to BeautyBOX bag");
+  await expect(reduced).toContainText(/1 item.*RWF/);
   await expect(reduced.locator('[data-bag-drop-card="true"]')).toHaveCount(0);
-  await expect(reduced).toBeHidden({ timeout: 3_000 });
+  await reduced.locator("[data-bag-undo]").filter({ visible: true }).click();
+  await expect(reduced).toContainText("Addition undone");
+  await reduced.locator("[data-bag-view]").filter({ visible: true }).click();
+  const panel = page.getByRole("dialog", { name: /Your cart/i }).filter({ visible: true });
+  await expect(panel).toContainText("Your cart is empty");
+});
+
+test("two taps before the first reply keep both products and the bag opens the cart", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const buttons = page.getByRole("region", { name: "On the shelf now" })
+    .getByRole("button", { name: /^Add to cart:/ }).filter({ visible: true });
+  const first = buttons.nth(0);
+  await expect(buttons.nth(1)).toBeVisible();
+  const second = page.getByRole("button", { name: (await buttons.nth(1).getAttribute("aria-label"))!, exact: true }).filter({ visible: true }).first();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let calls = 0;
+  await page.route("**/api/v1/cart/lines", async (route) => {
+    calls++;
+    if (calls === 1) await gate;
+    await route.continue();
+  });
+  try {
+    await first.click();
+    await expect.poll(() => calls).toBe(1);
+    await second.click();
+    await expect(page.getByText(/^Adding/).filter({ visible: true }).first()).toBeVisible();
+    expect(calls).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(page.locator("[data-bag-drop-badge]").filter({ visible: true })).toHaveText("+2");
+  await page.locator("[data-bag-drop-open]").filter({ visible: true }).click();
+  const panel = page.getByRole("dialog", { name: /Your cart/i }).filter({ visible: true });
+  await expect(panel.getByRole("group", { name: /^Quantity of/ }).filter({ visible: true })).toHaveCount(2);
+});
+
+test("retrying a partial bundle skips the product already in the cart", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const writes: string[] = [];
+  await page.route("**/api/v1/cart/lines", async (route) => {
+    writes.push(route.request().postDataJSON().variantId);
+    if (writes.length === 2) {
+      await route.fulfill({ status: 409, json: { code: "OUT_OF_STOCK", message: "Unavailable" } });
+    } else {
+      await route.continue();
+    }
+  });
+  const bundles = page.locator("#mk-bundles").filter({ visible: true });
+  await bundles.getByRole("button", { name: /Add bundle/ }).filter({ visible: true }).first().click();
+  const confirmation = page.locator("[data-bag-confirmation]").filter({ visible: true });
+  await expect(confirmation).toContainText("Not added");
+  await expect(confirmation).toContainText(/1 item.*RWF/);
+  await confirmation.locator("[data-bag-dismiss]").filter({ visible: true }).click();
+  await bundles.getByText(/Retry missing/).filter({ visible: true }).first().click();
+  await expect(confirmation).toContainText(/[2-9] items.*RWF/);
+  expect(writes[2]).toBe(writes[1]);
+  expect(writes.filter((id) => id === writes[0])).toHaveLength(1);
+});
+
+test("mobile catch holds a readable badge and keeps the purchase controls clear", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/products/makeup-bag");
+  const add = page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true }).first();
+  await add.click();
+  const bag = page.locator("[data-bag-drop-open]").filter({ visible: true });
+  await expect(bag).toBeVisible();
+  const frames = await page.evaluate(async () => {
+    const badge = document.querySelector("[data-bag-drop-badge]")!;
+    const anchor = badge.parentElement!.parentElement!;
+    const card = document.querySelector("[data-bag-drop-card]")!;
+    const start = performance.now();
+    const samples = [];
+    while (anchor.isConnected && performance.now() - start < 3500) {
+      const rect = anchor.getBoundingClientRect();
+      samples.push({
+        ms: Math.round(performance.now() - start),
+        badge: Number(getComputedStyle(badge).opacity),
+        x: Math.round(card.getBoundingClientRect().left),
+        width: Math.round(rect.width),
+        opacity: Number(getComputedStyle(anchor).opacity),
+      });
+      await new Promise(requestAnimationFrame);
+    }
+    return samples;
+  });
+  const held = frames.filter((frame) => frame.badge >= 0.9);
+  const glide = frames.filter((frame) => frame.width < 160 && frame.opacity >= 0.5);
+  const duration = (samples: typeof frames) => (samples.at(-1)?.ms ?? 0) - (samples[0]?.ms ?? 0);
+  console.log("Mobile badge and glide (ms)", duration(held), duration(glide));
+  expect(duration(held)).toBeGreaterThan(250);
+  expect(duration(glide)).toBeGreaterThan(150);
+  const confirmation = page.locator("[data-bag-confirmation]").filter({ visible: true });
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await expectNoHorizontalScroll(page);
+  for (const control of [add, page.getByRole("button", { name: /^Buy now/i }).filter({ visible: true }).first()]) {
+    const purchase = await control.boundingBox();
+    const notice = await confirmation.boundingBox();
+    expect(purchase && notice && (purchase.y >= notice.y + notice.height || purchase.y + purchase.height <= notice.y)).toBeTruthy();
+  }
+});
+
+test("keyboard add reaches Undo without tabbing through the catalogue", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/products/makeup-bag");
+  const add = page.getByRole("button", { name: "Add to cart", exact: true }).filter({ visible: true }).first();
+  await add.press("Enter");
+  const undo = page.locator("[data-bag-undo]").filter({ visible: true });
+  await expect(undo).toBeFocused();
+  await undo.press("Escape");
+  await expect(undo).toHaveCount(0);
+  await expect(add).toBeFocused();
 });

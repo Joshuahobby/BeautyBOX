@@ -1,14 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useMobile } from "@/components/pwa/context";
 import { AppSettingsLink } from "@/components/pwa/Mobile";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useCart } from "@/components/cart/CartProvider";
+import { BagIcon } from "@/components/cart/BagIcon";
 import { CartPanel } from "@/components/cart/CartPanel";
-import { subscribeBagArrived } from "@/lib/bag-drop";
-import { prefersReducedMotion } from "@/lib/view-transition";
+import { useBagArrivalCue } from "@/components/cart/useBagArrivalCue";
+import { subscribeOpenCart } from "@/lib/bag-drop";
 import { formatRwf } from "@/modules/shared/money";
 import type { MarketNav, NavEntry, NavRow } from "@/lib/market-nav";
 import theme from "@/components/market/theme.module.css";
@@ -108,42 +110,33 @@ export function LanguageSwitch() {
   );
 }
 
-/** Header cart: opens the cart panel (DR-067). Count and total appear after the first item. */
+/** Header cart: opens the cart panel (DR-067). Count and total appear after the first item.
+ * The icon is the small twin of the add-to-cart bag (DR-209): an outline while the cart is
+ * empty, filled once it has items, and it reacts when the big bag arrives. */
 export function CartButton() {
   const { cart, count, status } = useCart();
   const [open, setOpen] = useState(false);
-  const [pulsing, setPulsing] = useState(false);
+  const arrival = useBagArrivalCue();
+  const { t } = useMobile();
+  const cartName = t("Cart", "Panier");
   const button = useRef<HTMLButtonElement>(null);
   const ready = status === "ready";
   const has = ready && count > 0 && Boolean(cart);
   const total = cart ? formatRwf(cart.subtotalRwf) : "";
-  const items = count === 1 ? "1 item" : `${count} items`;
+  const items = count === 1 ? t("1 item", "1 article") : t(`${count} items`, `${count} articles`);
   // The spoken name starts with the visible text (WCAG 2.5.3).
-  const label = has ? `Cart ${total}, ${items}` : "Cart, empty";
+  const label = has ? `${cartName} ${total}, ${items}` : t("Cart, empty", "Panier vide");
 
-  useEffect(() => {
-    let timer: number | undefined;
-    const unsubscribe = subscribeBagArrived(() => {
-      if (prefersReducedMotion()) return;
-      setPulsing(false);
-      window.clearTimeout(timer);
-      window.requestAnimationFrame(() => {
-        setPulsing(true);
-        timer = window.setTimeout(() => setPulsing(false), 240);
-      });
-    });
-    return () => {
-      window.clearTimeout(timer);
-      unsubscribe();
-    };
-  }, []);
+  // The bag and its confirmation card ask for the cart with bb:open-cart. Opening an
+  // open panel changes nothing.
+  useEffect(() => subscribeOpenCart(() => setOpen(true)), []);
 
   return (
     <>
       <button
         ref={button}
         type="button"
-        className={styles.cart + (pulsing ? " " + styles.cartPulse : "")}
+        className={styles.cart + " " + arrival}
         data-bag-drop-target="cart"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -151,28 +144,16 @@ export function CartButton() {
         onClick={() => setOpen(true)}
       >
         <span className={styles.cartIcon} aria-hidden="true">
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M5 8h14l-1 12H6L5 8z" />
-            <path d="M9 8V6a3 3 0 0 1 6 0v2" />
-          </svg>
+          <BagIcon filled={has} />
           {has ? <span className={styles.cartBadge} data-count={count} /> : null}
         </span>
         <span className={styles.cartText} aria-hidden="true">
           {has ? (
             <span className={styles.cartTxtFull}>
-              <span>Cart</span> <span className="tabular">{total}</span>
+              <span>{cartName}</span> <span className="tabular">{total}</span>
             </span>
           ) : (
-            <span className={styles.cartTxt}>Cart</span>
+            <span className={styles.cartTxt}>{cartName}</span>
           )}
         </span>
       </button>

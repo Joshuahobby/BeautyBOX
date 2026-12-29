@@ -91,7 +91,7 @@ export default async function ShopLayout({ children }: { children: React.ReactNo
             </main>
             <SiteFooter departments={footerDepts} hasLocal={hasLocal} />
             {marketplaceEnabled ? <ShopLimitWatcher /> : null}
-            <BagDropOverlay />
+            {!env.BAG_DROP_DISABLED && <BagDropOverlay />}
             <NezaLauncher />
           </DeliveryPickerProvider>
          </MarketplaceProvider>

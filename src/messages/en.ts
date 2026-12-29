@@ -284,6 +284,10 @@ export const en = {
     clearCartChanged:
       "Your cart changed. Cancel and review it before clearing again.",
   },
+  cartSurface: {
+    viewCartOne: "View cart, 1 item",
+    viewCartMany: "View cart, {count} items",
+  },
   checkout: {
     steps: {
       details: "Details",

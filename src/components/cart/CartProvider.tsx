@@ -16,6 +16,12 @@ import {
   ensureGuestSession,
   newIdempotencyKey,
 } from "@/lib/api-client";
+import {
+  emitBagDrop,
+  rectFromElement,
+  type BagDropItem,
+  type BagDropUndoLine,
+} from "@/lib/bag-drop";
 import type { Cart } from "@/lib/types";
 import { useMobile } from "@/components/pwa/context";
 import {
@@ -33,7 +39,31 @@ import { syncBasket } from "@/pwa/sync";
 // The server owns checkout eligibility and totals. An offline projection always
 // has canCheckout=false and is marked pending until every edit is reconciled.
 
+export function createCartWriteQueue() {
+  let tail = Promise.resolve();
+  return <T,>(task: () => Promise<T>) => {
+    const result = tail.then(task);
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+}
+
+type AddLine = { variantId: string; item: BagDropItem };
+type AddRequest = { lines: AddLine[]; triggerEl?: Element | null };
+type AddedLine = AddLine & { quantity: number };
+type AddResult = {
+  added: AddedLine[];
+  failed: AddLine[];
+  error?: unknown;
+  pending: boolean;
+};
+
 type CartContextValue = {
+  addToCart: (request: AddRequest) => Promise<AddResult>;
+  undoBag: (lines: BagDropUndoLine[]) => Promise<boolean>;
   cart: Cart | null;
   status: "loading" | "ready" | "error";
   count: number;
@@ -66,7 +96,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(false);
   const cartRef = useRef<Cart | null>(null);
 
-  const refresh = useCallback(async () => {
+  const [enqueue] = useState(createCartWriteQueue);
+  const pendingRef = useRef(false);
+  const lastUndo = useRef<{ lines: BagDropUndoLine[]; cart: Cart } | null>(
+    null,
+  );
+  const load = useCallback(async () => {
     try {
       await ensureGuestSession();
       const next = await api<Cart>("/cart");
@@ -84,6 +119,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           : edits
             ? { ...next, canCheckout: false }
             : next;
+      pendingRef.current = edits;
       setPending(edits);
       cartRef.current = view;
       setCart(view);
@@ -99,7 +135,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
         const saved = await basket().catch(() => undefined);
         if (saved) {
           const view = asPendingCart(saved);
-          setPending(Boolean(saved.edits.length));
+          pendingRef.current = Boolean(saved.edits.length);
+          setPending(pendingRef.current);
           cartRef.current = view;
           setCart(view);
           setStatus("ready");
@@ -110,6 +147,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return null;
     }
   }, [pwaCart]);
+
+  const refresh = useCallback(() => enqueue(load), [enqueue, load]);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +206,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           const view = asPendingCart(next);
           cartRef.current = view;
           setCart(view);
+          pendingRef.current = true;
           setPending(true);
           setStatus("ready");
           if (edit.quantity > 0) window.dispatchEvent(new Event("bb:added"));
@@ -183,7 +223,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           );
         }
       }
-      if (!pwaCart && pending)
+      if (!pwaCart && pendingRef.current)
         throw new ApiError(
           409,
           "VERSION_CONFLICT",
@@ -194,7 +234,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (
         pwaCart &&
         (!navigator.onLine ||
-          pending ||
+          pendingRef.current ||
           (await basket().catch(() => undefined))?.edits.length)
       ) {
         if (edit) return saveEdit();
@@ -207,7 +247,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         );
       }
       await ensureGuestSession();
-      const current = cartRef.current ?? (await refresh());
+      const current = cartRef.current ?? (await load());
       if (!current)
         throw new ApiError(
           0,
@@ -248,7 +288,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
             error.code === "VERSION_CONFLICT" ||
             error.code === "PAYMENT_UNRESOLVED")
         ) {
-          const latest = await refresh();
+          const latest = await load();
           // Read the authoritative cart after a lost response. Accept only the exact
           // intended quantity/option, never send a second mutation automatically.
           if (
@@ -270,11 +310,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [refresh, pwaCart, pending, lang],
+    [load, pwaCart, lang],
   );
 
-  const setLine = useCallback(
-    (variantId: string, quantity: number) =>
+  const writeLine = useCallback(
+    (variantId: string, quantity: number, allowOffline = true) =>
       mutate(
         (current, key) =>
           api<Cart>("/cart/lines", {
@@ -285,13 +325,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
         (_before, after) =>
           (after.lines.find((line) => line.variantId === variantId)?.quantity ??
             0) === quantity,
-        { id: variantId, quantity },
+        allowOffline ? { id: variantId, quantity } : undefined,
       ),
     [mutate],
   );
 
-  const removeLine = useCallback(
-    (variantId: string) =>
+  const deleteLine = useCallback(
+    (variantId: string, allowOffline = true) =>
       mutate(
         (current, key) =>
           api<Cart>(`/cart/lines/${variantId}`, {
@@ -301,93 +341,255 @@ export function CartProvider({ children }: { children: ReactNode }) {
           }),
         (_before, after) =>
           !after.lines.some((line) => line.variantId === variantId),
-        { id: variantId, quantity: 0 },
+        allowOffline ? { id: variantId, quantity: 0 } : undefined,
       ),
     [mutate],
   );
 
-  const replaceLine = useCallback(
-    (variantId: string, replacementVariantId: string) =>
-      mutate(
-        (current, key) =>
-          api<Cart>("/cart/lines/" + variantId, {
-            method: "PATCH",
-            idempotencyKey: key,
-            body: { replacementVariantId, expectedVersion: current.version },
-          }),
-        (before, after) => {
-          const source = before.lines.find(
-            (line) => line.variantId === variantId,
+  // Steppers and Remove express an absolute edit against the line the shopper saw.
+  // Never send that old value with a newer version after a queued add to the same line.
+  const editLine = useCallback(
+    (id: string, quantity: number) => {
+      const shown = cart ?? cartRef.current;
+      const units = (view: Cart | null) =>
+        view?.lines.find((line) => line.variantId === id)?.quantity ?? 0;
+      return enqueue(async () => {
+        const latest = cartRef.current;
+        if (shown?.id !== latest?.id || units(shown) !== units(latest)) {
+          throw new ApiError(
+            409,
+            "VERSION_CONFLICT",
+            lang === "fr"
+              ? "La quantité a changé. Vérifiez votre panier et réessayez."
+              : "The quantity changed. Check your cart and try again.",
           );
-          if (!source) return false;
-          const previousTarget = before.lines.find(
-            (line) => line.variantId === replacementVariantId,
-          );
-          const expected =
-            variantId === replacementVariantId
-              ? source.quantity
-              : source.quantity + (previousTarget?.quantity ?? 0);
-          return (
-            (variantId === replacementVariantId ||
-              !after.lines.some((line) => line.variantId === variantId)) &&
-            after.lines.find((line) => line.variantId === replacementVariantId)
-              ?.quantity === expected
-          );
-        },
-      ),
-    [mutate],
+        }
+        return quantity === 0 ? deleteLine(id) : writeLine(id, quantity);
+      });
+    },
+    [cart, enqueue, lang, writeLine, deleteLine],
   );
 
-  const clearCart = useCallback(
-    (expectedVersion: number) =>
-      mutate(
-        (_current, key) =>
-          api<Cart>("/cart", {
-            method: "DELETE",
-            idempotencyKey: key,
-            body: { expectedVersion },
-          }),
-        (before, after) =>
-          after.version > before.version && after.lines.length === 0,
-      ),
-    [mutate],
-  );
-
-  const buyNow = useCallback(
-    (variantId: string, quantity: number) =>
-      mutate(
-        (current, key) =>
-          api<Cart>("/cart/buy-now", {
-            method: "POST",
-            idempotencyKey: key,
-            body: { variantId, quantity, expectedVersion: current.version },
-          }),
-        (_before, after) =>
-          after.lines.length === 1 &&
-          after.lines[0]!.variantId === variantId &&
-          after.lines[0]!.quantity === quantity,
-      ),
-    [mutate],
-  );
-
-  const restoreSaved = useCallback(
-    () =>
-      mutate(
-        (current, key) =>
-          api<Cart>("/cart/saved/restore", {
-            method: "POST",
-            idempotencyKey: key,
-            body: { expectedVersion: current.version },
-          }),
-        (_before, after) => after.savedForLater === null,
-      ),
-    [mutate],
+  const removeLine = useCallback(
+    (id: string) => editLine(id, 0),
+    [editLine],
   );
 
   const announce = useCallback((text: string) => {
     setMessage("");
     window.setTimeout(() => setMessage(text), 50);
   }, []);
+
+  // Read quantities inside the queue. A second tap can arrive before React renders the first answer.
+  const addToCart = useCallback(
+    ({ lines, triggerEl }: AddRequest) => {
+      const triggerRect = rectFromElement(triggerEl);
+      return enqueue(async (): Promise<AddResult> => {
+        const before = cartRef.current ?? (await load());
+        const added: AddedLine[] = [];
+        const undo: BagDropUndoLine[] = [];
+        let error: unknown;
+        let current = before;
+        try {
+          if (!current)
+            throw new ApiError(
+              0,
+              "NETWORK",
+              lang === "fr"
+                ? "Panier indisponible."
+                : "Could not load your cart.",
+            );
+          for (const line of lines) {
+            const { variantId, item } = line;
+            const previousQuantity =
+              current.lines.find((l) => l.variantId === variantId)?.quantity ??
+              0;
+            current = await writeLine(
+              variantId,
+              previousQuantity + (item.quantity ?? 1),
+            );
+            if (!undo.some((l) => l.variantId === variantId))
+              undo.push({ variantId, previousQuantity });
+            added.push({
+              ...line,
+              quantity: previousQuantity + (item.quantity ?? 1),
+            });
+          }
+        } catch (reason) {
+          error = reason;
+        }
+        const failed = lines.slice(added.length);
+        const pending = pendingRef.current;
+        if (before && current && added.length) {
+          const savings = (cart: Cart) =>
+            cart.lines.reduce((sum, l) => sum + l.bundleSavingRwf, 0);
+          const names = (cart: Cart) =>
+            new Set(cart.lines.flatMap((l) => l.bundleNames));
+          const oldNames = names(before);
+          const newNames = [...names(current)].filter((n) => !oldNames.has(n));
+          const confirmed = !pending && current === cartRef.current;
+          const saving = confirmed
+            ? Math.max(0, savings(current) - savings(before))
+            : 0;
+          lastUndo.current = confirmed ? { lines: undo, cart: current } : null;
+          const fr = lang === "fr";
+          const count = current.lines.reduce((sum, l) => sum + l.quantity, 0);
+          const description = added
+            .map(({ item }) =>
+              [item.title, item.detail].filter(Boolean).join(", "),
+            )
+            .join(". ");
+          const status = pending
+            ? fr
+              ? "En attente de synchronisation"
+              : "Waiting to sync"
+            : fr
+              ? "Ajouté au panier"
+              : "Added to cart";
+          const total = confirmed
+            ? (fr ? ". Sous-total : " : ". Subtotal: ") +
+              current.subtotalRwf.toLocaleString(fr ? "fr-FR" : "en-US") +
+              " RWF"
+            : "";
+          announce(
+            status +
+              ": " +
+              description +
+              (fr ? ". Articles dans le panier : " : ". Items in cart: ") +
+              count +
+              total,
+          );
+          emitBagDrop({
+            items: added.map((l) => l.item),
+            addedCount: added.reduce((n, l) => n + (l.item.quantity ?? 1), 0),
+            triggerRect,
+            triggerEl,
+            pending,
+            undo: confirmed ? undo : undefined,
+            bundleSavingRwf: saving,
+            bundleName: saving && newNames.length === 1 ? newNames[0] : null,
+            failedTitles: failed.map((l) => l.item.title),
+          });
+        }
+        return { added, failed, error, pending };
+      });
+    },
+    [enqueue, load, writeLine, lang, announce],
+  );
+
+  const undoBag = useCallback(
+    (lines: BagDropUndoLine[]) =>
+      enqueue(async () => {
+        const last = lastUndo.current;
+        if (
+          !last ||
+          lines !== last.lines ||
+          cartRef.current !== last.cart ||
+          pendingRef.current
+        )
+          return false;
+        lastUndo.current = null;
+        try {
+          for (const { variantId, previousQuantity } of lines) {
+            // Undo promises a confirmed reversal. Never enqueue it as an offline edit.
+            if (previousQuantity) await writeLine(variantId, previousQuantity, false);
+            else await deleteLine(variantId, false);
+            if (pendingRef.current) return false;
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    [enqueue, writeLine, deleteLine],
+  );
+
+  const replaceLine = useCallback(
+    (variantId: string, replacementVariantId: string) =>
+      enqueue(() =>
+        mutate(
+          (current, key) =>
+            api<Cart>("/cart/lines/" + variantId, {
+              method: "PATCH",
+              idempotencyKey: key,
+              body: { replacementVariantId, expectedVersion: current.version },
+            }),
+          (before, after) => {
+            const source = before.lines.find(
+              (line) => line.variantId === variantId,
+            );
+            if (!source) return false;
+            const previousTarget = before.lines.find(
+              (line) => line.variantId === replacementVariantId,
+            );
+            const expected =
+              variantId === replacementVariantId
+                ? source.quantity
+                : source.quantity + (previousTarget?.quantity ?? 0);
+            return (
+              (variantId === replacementVariantId ||
+                !after.lines.some((line) => line.variantId === variantId)) &&
+              after.lines.find(
+                (line) => line.variantId === replacementVariantId,
+              )?.quantity === expected
+            );
+          },
+        ),
+      ),
+    [enqueue, mutate],
+  );
+
+  const clearCart = useCallback(
+    (expectedVersion: number) =>
+      enqueue(() =>
+        mutate(
+          (_current, key) =>
+            api<Cart>("/cart", {
+              method: "DELETE",
+              idempotencyKey: key,
+              body: { expectedVersion },
+            }),
+          (before, after) =>
+            after.version > before.version && after.lines.length === 0,
+        ),
+      ),
+    [enqueue, mutate],
+  );
+
+  const buyNow = useCallback(
+    (variantId: string, quantity: number) =>
+      enqueue(() =>
+        mutate(
+          (current, key) =>
+            api<Cart>("/cart/buy-now", {
+              method: "POST",
+              idempotencyKey: key,
+              body: { variantId, quantity, expectedVersion: current.version },
+            }),
+          (_before, after) =>
+            after.lines.length === 1 &&
+            after.lines[0]!.variantId === variantId &&
+            after.lines[0]!.quantity === quantity,
+        ),
+      ),
+    [enqueue, mutate],
+  );
+
+  const restoreSaved = useCallback(
+    () =>
+      enqueue(() =>
+        mutate(
+          (current, key) =>
+            api<Cart>("/cart/saved/restore", {
+              method: "POST",
+              idempotencyKey: key,
+              body: { expectedVersion: current.version },
+            }),
+          (_before, after) => after.savedForLater === null,
+        ),
+      ),
+    [enqueue, mutate],
+  );
 
   const value = useMemo<CartContextValue>(
     () => ({
@@ -396,7 +598,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       pending,
       count: cart?.lines.reduce((n, l) => n + l.quantity, 0) ?? 0,
       refresh,
-      setLine,
+      addToCart,
+      undoBag,
+      setLine: editLine,
       removeLine,
       replaceLine,
       clearCart,
@@ -409,7 +613,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       status,
       pending,
       refresh,
-      setLine,
+      addToCart,
+      undoBag,
+      editLine,
       removeLine,
       replaceLine,
       clearCart,

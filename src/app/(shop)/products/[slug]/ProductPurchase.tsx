@@ -12,7 +12,7 @@ import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
 import { api, ApiError } from "@/lib/api-client";
-import { emitBagDrop, rectFromElement } from "@/lib/bag-drop";
+import { rectFromElement } from "@/lib/bag-drop";
 import { productImage } from "@/lib/product-imagery";
 import type { Checkout } from "@/lib/types";
 import { useEarlyTyping } from "@/lib/use-early-typing";
@@ -145,7 +145,7 @@ export function ProductPurchase({
   const { config, lang } = useMobile();
   const {
     cart,
-    setLine,
+    addToCart,
     buyNow,
     refresh: refreshCart,
     announce,
@@ -161,12 +161,16 @@ export function ProductPurchase({
   const [busy, setBusy] = useState(false);
   const [expressBusy, setExpressBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [added, setAdded] = useState<{
+    variantId: string;
+    quantity: number;
+  } | null>(null);
+
   const changeQuantity = (e: React.ChangeEvent<HTMLInputElement>) => {
     setQuantityText(e.target.value.trim());
     setError(null);
   };
   const quantityField = useEarlyTyping<HTMLInputElement>(quantityText, changeQuantity);
-  const [added, setAdded] = useState(false);
   const [expressRecovery, setExpressRecovery] = useState(false);
   const submittingRef = useRef(false);
   const groupId = useId();
@@ -183,6 +187,10 @@ export function ProductPurchase({
     Number.isInteger(quantity) && quantity >= 1 && quantity <= MAX_QUANTITY;
   const inCart =
     cart?.lines.find((l) => l.variantId === variantId)?.quantity ?? 0;
+  // Once Undo or another edit changes the line, the old success notice is stale.
+  if (added && (added.variantId !== variantId || added.quantity !== inCart)) {
+    setAdded(null);
+  }
   const missingChoice = !variant;
 
   const activePriceRwf =
@@ -192,7 +200,7 @@ export function ProductPurchase({
     runViewTransition(() => {
       setInternalVariantId(id);
       onVariantChange?.(id);
-      setAdded(false);
+      setAdded(null);
       setExpressRecovery(false);
       setError(null);
     });
@@ -215,32 +223,27 @@ export function ProductPurchase({
     announce(`${messages.product.quantity}: ${next}`);
   }
 
-  async function add() {
+  async function add(triggerEl: Element) {
     if (!variant || !quantityValid || submittingRef.current) return;
-    setAdded(false);
+    setAdded(null);
     if (inCart + quantity > MAX_QUANTITY) {
       setError(
         `You can have up to ${MAX_QUANTITY} of this item in your cart (${inCart} already added).`,
       );
       return;
     }
-    const originRect = rectFromElement(
-      document.querySelector('[data-pdp-photo="true"]'),
-    );
+    const originEl = document.querySelector('[data-pdp-photo="true"]');
+    const originRect = rectFromElement(originEl);
     const photoUrl = variant.imageUrl ?? productImage(product)?.url ?? null;
     submittingRef.current = true;
     setBusy(true);
     setError(null);
     try {
-      await setLine(variant.id, inCart + quantity);
-      emitBagDrop({
-        items: [{ title: product.title, imageUrl: photoUrl, originRect }],
-        addedCount: quantity,
-      });
-      setAdded(true);
-      announce(
-        `${messages.product.added}: ${product.title}${single ? "" : `, ${variantLabel(variant.attributes)}`}`,
-      );
+      const detail = variantLabel(variant.attributes);
+      const tones: Record<string,string> = {rose:"#b9475a",berry:"#6b2238",coral:"#cb5444",nude:"#9f6b58",honey:"#9e6b24",mocha:"#6e4129",espresso:"#3d2218"};
+      const result = await addToCart({ triggerEl, lines:[{ variantId:variant.id,item:{title:product.title,imageUrl:photoUrl,quantity,originEl,originRect,detail,swatchHex:isShade ? tones[swatchToneFor(detail)] : null}}]});
+      if(result.failed.length) throw result.error;
+      setAdded({ variantId: variant.id, quantity: result.added[0]!.quantity });
     } catch (e) {
       setError(e instanceof ApiError ? e.message : messages.product.addFailed);
     } finally {
@@ -255,7 +258,7 @@ export function ProductPurchase({
     if (!variant || !quantityValid || submittingRef.current) return;
     submittingRef.current = true;
     setExpressBusy(true);
-    setAdded(false);
+    setAdded(null);
     setError(null);
     let itemAdded = false;
     try {
@@ -490,7 +493,7 @@ export function ProductPurchase({
             <Button
               full
               data-purchase-add
-              onClick={() => void add()}
+              onClick={(event) => void add(event.currentTarget)}
               busy={busy}
               busyLabel={messages.product.adding}
               disabled={missingChoice || !quantityValid || expressBusy}

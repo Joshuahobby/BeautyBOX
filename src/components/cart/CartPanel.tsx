@@ -9,6 +9,9 @@ import { PaymentNote } from "@/components/account/PaymentNote";
 import { useMobile } from "@/components/pwa/context";
 import { checkConnection } from "@/pwa/payment";
 import { useCart } from "@/components/cart/CartProvider";
+import { deliveryHint } from "@/components/cart/cart-surface";
+import { useDeliveryLocation } from "@/lib/use-delivery-location";
+import { BagArt } from "@/components/cart/BagArt";
 import { ClearCartButton } from "@/components/cart/ClearCartButton";
 import { SavedItems } from "@/components/shop/MarketplaceContext";
 import { bagBlocksCheckout, cutoffBanner, groupLinesByShop, marketplaceBag, shopStatusText } from "@/components/shop/marketplace";
@@ -60,7 +63,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
   const [busyLine, setBusyLine] = useState<string | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [codeMsg, setCodeMsg] = useState<string | null>(null);
+  const deliveryLocation = useDeliveryLocation();
 
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -222,6 +225,7 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
     <div className={styles.root}>
       <div className={styles.scrim} aria-hidden="true" onClick={onClose} />
       <div
+        data-cart-panel=""
         ref={panel}
         className={styles.panel}
         role="dialog"
@@ -232,12 +236,15 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
         }}
       >
         <div className={styles.head}>
-          <h2 id={titleId}>{count ? `Your cart (${count})` : "Your cart"}</h2>
+          <div className={styles.headTitle}>
+            {count ? <BagArt size="small" /> : null}
+            <h2 id={titleId}>{t("Your cart", "Votre panier")}{count ? ` (${count})` : ""}</h2>
+          </div>
           <button
             type="button"
             className={styles.close}
             onClick={onClose}
-            aria-label="Close cart"
+            aria-label={t("Close cart", "Fermer le panier")}
           >
             ✕
           </button>
@@ -260,14 +267,15 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
           </div>
         ) : !cart || cart.lines.length === 0 ? (
           <div className={styles.empty}>
-            <p className={styles.emptyTitle}>Your cart is empty</p>
-            <p>Everything on the shelf is in our Kigali shop, ready to pack.</p>
+            <BagArt />
+            <p className={styles.emptyTitle}>{t("Your cart is empty", "Votre panier est vide")}</p>
+            <p>{t("Everything on the shelf is in our Kigali shop, ready to pack.", "Les produits de notre boutique à Kigali sont prêts à être emballés.")}</p>
             <Link
               href="/#mk-shelf"
               onClick={onClose}
               className={styles.primary}
             >
-              Start shopping
+              {t("Start shopping", "Commencer mes achats")}
             </Link>
             <SavedItems />
           </div>
@@ -305,41 +313,21 @@ export function CartPanel({ onClose }: { onClose: () => void }) {
               </ul>
             )}
             <div className={styles.summary}>
-              <form
-                className={styles.code}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setCodeMsg("Promo codes are not available yet.");
-                }}
-              >
-                <label htmlFor={titleId + "-code"} className="visually-hidden">
-                  Promo code
-                </label>
-                <input
-                  id={titleId + "-code"}
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Promo code"
-                />
-                <button type="submit">Apply</button>
-              </form>
-              <p role="status" className={styles.codeMsg}>
-                {codeMsg ??
-                  "One code per order. Codes don’t apply to items already on offer."}
-              </p>
               <div className={styles.row}>
-                <span>Subtotal</span>
+                <span>{t("Subtotal", "Sous-total")}</span>
                 <span className="tabular">{formatRwf(cart.subtotalRwf)}</span>
               </div>
               <div className={styles.rowTotal}>
-                <span>Total before delivery</span>
+                <span>{t("Total before delivery", "Total hors livraison")}</span>
                 <strong className="tabular">
                   {formatRwf(cart.subtotalRwf)}
                 </strong>
               </div>
               <div className={styles.delivery}>
-                <span>Delivery</span>
-                <span>Shown before you pay, once you drop your pin</span>
+                <span>{t("Delivery", "Livraison")}</span>
+                <span>
+                  {deliveryHint(deliveryLocation, !!bag || cart.lines.some((line) => line.issues.includes("SPECIAL_PARCEL")), lang)}
+                </span>
               </div>
               {error ? (
                 <p role="alert" className={styles.error}>

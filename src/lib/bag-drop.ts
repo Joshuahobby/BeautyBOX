@@ -16,19 +16,51 @@ export type BagDropRect = {
 export type BagDropItem = {
   title: string;
   imageUrl: string | null;
+  /** Viewport rect of the product photo, captured at tap time (fallback for originEl). */
   originRect?: BagDropRect | null;
+  /** The live element the product lifts from. The overlay measures it again when the
+   * drop plays, so a scroll during the request does not move the lift-off point. */
+  originEl?: Element | null;
+  /** The chosen option in words, for example the shade "Brownie". */
+  detail?: string | null;
+  /** CSS hex colour of the chosen shade, when the caller has one. */
+  swatchHex?: string | null;
+  /** Units of this item added by this action. Defaults to 1. */
+  quantity?: number;
+};
+
+/** One cart line as it was before the add, so Undo can put it back. */
+export type BagDropUndoLine = {
+  variantId: string;
+  previousQuantity: number;
 };
 
 export type BagDropPayload = {
   items: BagDropItem[];
   addedCount: number;
+  /** Rect of the control the shopper tapped, captured at tap time. The bag rests away from it. */
+  triggerRect?: BagDropRect | null;
+  /** The control the shopper tapped, measured again when the bag opens. */
+  triggerEl?: Element | null;
+  /** Lines to restore when the shopper taps Undo. Omit when the add cannot be undone. */
+  undo?: BagDropUndoLine[];
+  /** Rise in the server's bundle saving caused by this add, in RWF. Set only from a
+   * cart the server has confirmed, never from an offline projection. */
+  bundleSavingRwf?: number;
+  /** The bundle that was completed, when exactly one new bundle name appeared. */
+  bundleName?: string | null;
+  /** True when the add was saved offline and the shop has not confirmed it yet. */
+  pending?: boolean;
+  /** Products of a grouped add that could not be added. The bag plays for the rest. */
+  failedTitles?: string[];
 };
 
 export const BAG_DROP_EVENT = "bb:bag-drop";
 export const BAG_ARRIVED_EVENT = "bb:bag-arrived";
+export const BAG_OPEN_CART_EVENT = "bb:open-cart";
 export const MAX_BAG_DROP_CARDS = 4;
 export const BAG_DROP_EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
-export const BAG_DROP_ARC_EASE = "cubic-bezier(0.32, 0, 0.2, 1)";
+
 
 /** Snapshot a plain viewport rect before async cart mutations or modal closes. */
 export function rectFromElement(
@@ -89,6 +121,7 @@ export function normalizeBagDropPayload(
     return null;
   }
   return {
+    ...payload,
     items: payload.items.slice(0, MAX_BAG_DROP_CARDS),
     addedCount: Math.floor(payload.addedCount),
   };
@@ -140,7 +173,7 @@ export function computeProductDropKeyframes(params: {
   }
 
   const peakX = Math.round(startX * 0.35 + spreadX * 0.6);
-  const peakY = Math.round(Math.min(startY, -46) - 34);
+  const peakY = Math.round(Math.max(34 - mouthY, Math.min(startY, -46) - 34));
   const mouthEntryY = -14;
   const landedY = Math.round(dropDepthPx);
   const deepY = Math.round(dropDepthPx + 22);
@@ -153,17 +186,17 @@ export function computeProductDropKeyframes(params: {
     {
       transform: `translate(${peakX}px, ${peakY}px) rotate(${Math.round(startRotate * 0.4)}deg) scale(0.94)`,
       opacity: 1,
-      offset: 0.32,
+      offset: 0.3,
     },
     {
       transform: `translate(${spreadX}px, ${mouthEntryY}px) rotate(${index % 2 === 0 ? 3 : -3}deg) scale(0.88)`,
       opacity: 1,
-      offset: 0.56,
+      offset: 0.7,
     },
     {
       transform: `translate(${Math.round(spreadX * 0.4)}px, ${landedY}px) rotate(0deg) scale(0.74)`,
       opacity: 1,
-      offset: 0.88,
+      offset: 0.92,
     },
     {
       transform: `translate(${Math.round(spreadX * 0.4)}px, ${deepY}px) rotate(0deg) scale(0.7)`,
@@ -209,6 +242,7 @@ export function computeBagExitKeyframes(params: {
       opacity: 0.92,
       offset: 0.6,
     },
+    { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0.86, offset: 0.88 },
     { transform: `translate(${dx}px, ${dy}px) scale(${exitScale})`, opacity: 0 },
   ];
 }
@@ -244,4 +278,16 @@ export function subscribeBagArrived(handler: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(BAG_ARRIVED_EVENT, handler);
   return () => window.removeEventListener(BAG_ARRIVED_EVENT, handler);
+}
+
+/** Ask the header Cart button to open the cart panel (used by the bag and its card). */
+export function emitOpenCart(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(BAG_OPEN_CART_EVENT));
+}
+
+export function subscribeOpenCart(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(BAG_OPEN_CART_EVENT, handler);
+  return () => window.removeEventListener(BAG_OPEN_CART_EVENT, handler);
 }

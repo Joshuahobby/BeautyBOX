@@ -3,17 +3,9 @@
 import { useState } from "react";
 import { useCart } from "@/components/cart/CartProvider";
 import { ApiError } from "@/lib/api-client";
-import {
-  emitBagDrop,
-  type BagDropItem,
-  type BagDropPayload,
-} from "@/lib/bag-drop";
+import type { BagDropItem } from "@/lib/bag-drop";
+import { useMobile } from "@/components/pwa/context";
 import type { Cart } from "@/lib/types";
-
-export function computeAddedDelta(previousQty: number, nextQty: number): number {
-  const delta = nextQty - previousQty;
-  return delta > 0 ? delta : 0;
-}
 
 /** Filter multi-item drop entries so only items with an available variant drop into the bag. */
 export function filterAvailableDropItems<T>(
@@ -30,100 +22,124 @@ export function filterAvailableDropItems<T>(
   return out;
 }
 
-export async function runGroupedCartAdd(params: {
-  cart: Cart | null;
-  variantIds: string[];
-  setLine: (variantId: string, quantity: number) => Promise<Cart>;
-  dropItems?: BagDropItem[];
-  emit?: (payload: BagDropPayload) => void;
-}): Promise<boolean> {
-  const { cart, variantIds, setLine, dropItems, emit = emitBagDrop } = params;
-  const qtyIn = (current: Cart | null, variantId: string) =>
-    current?.lines.find((l) => l.variantId === variantId)?.quantity ?? 0;
-
-  let current = cart;
-  for (const id of variantIds) {
-    current = await setLine(id, qtyIn(current, id) + 1);
-  }
-  if (dropItems && dropItems.length > 0 && variantIds.length > 0) {
-    emit({ items: dropItems, addedCount: variantIds.length });
-  }
-  return true;
+function qtyIn(current: Cart | null, variantId: string) {
+  return current?.lines.find((l) => l.variantId === variantId)?.quantity ?? 0;
 }
 
-/** Adds variants to the real server cart one after another (bundles, gift boxes, the box
- * builder and "add the full look" add several products). Each product goes in at its own
- * price: the live offer price when it is on offer (DR-073), otherwise the regular price. The
- * cart then takes a bundle's saving off every complete set it holds (DR-075). */
-export function useCartAdd() {
-  const { cart, setLine, announce } = useCart();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// A group is several server writes. Remember its completed prefix separately for
+// each selection. Undo or removing a completed line makes it eligible again.
+export function remainingIndexes(
+  ids: string[],
+  completed: number[],
+  cart: Cart | null,
+) {
+  return ids.flatMap((id, i) =>
+    qtyIn(cart, id) >= (completed[i] ?? Infinity) ? [] : [i],
+  );
+}
 
-  const qtyIn = (current: Cart | null, variantId: string) =>
-    current?.lines.find((l) => l.variantId === variantId)?.quantity ?? 0;
+export function useCartAdd() {
+  const { cart, addToCart, setLine, removeLine, announce } = useCart();
+  const { lang } = useMobile();
+  const fr = lang === "fr";
+  const [active, setActive] = useState<string | null>(null);
+  const [progress, setProgress] = useState<Record<string, number[]>>({});
+  const [error, setError] = useState<string | null>(null);
+  const keyFor = (ids: string[]) => JSON.stringify(ids);
+  function action(ids: string[], label: string) {
+    const key = keyFor(ids);
+    if (active === key) return fr ? "Ajout…" : "Adding…";
+    const count = remainingIndexes(ids, progress[key] ?? [], cart).length;
+    if (count < ids.length && count > 0)
+      return fr
+        ? "Réessayer les articles manquants (" + count + ")"
+        : "Retry missing items (" + count + ")";
+    return label;
+  }
 
   async function add(
     variantIds: string[],
     label: string,
-    dropItems?: BagDropItem[],
+    dropItems: BagDropItem[],
+    triggerEl: Element,
   ): Promise<boolean> {
-    setBusy(true);
-    setError(null);
-    try {
-      await runGroupedCartAdd({
-        cart,
-        variantIds,
-        setLine,
-        dropItems,
-      });
-      announce(`Added to cart: ${label}`);
-      return true;
-    } catch (e) {
-      setError(
-        e instanceof ApiError
-          ? e.message
-          : "This could not be added. Try again.",
-      );
+    if (!variantIds.length) {
+      setError(fr ? "Aucun article disponible." : "No items are available.");
       return false;
+    }
+    const key = keyFor(variantIds);
+    const completed = [...(progress[key] ?? [])];
+    const indexes = remainingIndexes(variantIds, completed, cart);
+    setActive(key);
+    setError(null);
+    try {
+      const result = await addToCart({
+        triggerEl,
+        lines: indexes.map((i) => ({
+          variantId: variantIds[i]!,
+          item: dropItems[i]!,
+        })),
+      });
+      if (result.failed.length) {
+        result.added.forEach((line, i) => {
+          completed[indexes[i]!] = line.quantity;
+        });
+        setProgress((prev) => ({ ...prev, [key]: completed }));
+        const missing = result.failed.map((l) => l.item.title).join(", ");
+        const reason =
+          result.error instanceof ApiError
+            ? result.error.message
+            : fr
+              ? "Réessayez."
+              : "Try again.";
+        setError(
+          completed.some(Boolean)
+            ? (fr
+                ? "Ajout partiel. Articles manquants : "
+                : "Partly added. Missing: ") +
+                label +
+                " — " +
+                missing +
+                ". " +
+                reason
+            : reason,
+        );
+        return false;
+      }
+      setProgress((prev) => ({ ...prev, [key]: [] }));
+
+      return true;
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   }
 
-  async function set(
-    variantId: string,
-    quantity: number,
-    label: string,
-    dropItem?: BagDropItem,
-  ) {
-    setBusy(true);
+  async function set(variantId: string, quantity: number, label: string) {
+    setActive("adjust");
     setError(null);
-    const previousQty = qtyIn(cart, variantId);
     try {
-      await setLine(variantId, quantity);
-      const delta = computeAddedDelta(previousQty, quantity);
-      if (delta > 0 && dropItem) {
-        emitBagDrop({ items: [dropItem], addedCount: delta });
-      }
-      if (quantity > 0) announce(`Cart updated: ${label}`);
+      if (quantity === 0) await removeLine(variantId);
+      else await setLine(variantId, quantity);
+      announce((fr ? "Panier mis à jour : " : "Cart updated: ") + label);
     } catch (e) {
       setError(
         e instanceof ApiError
           ? e.message
-          : "The cart could not be updated. Try again.",
+          : fr
+            ? "Impossible de modifier le panier."
+            : "The cart could not be updated. Try again.",
       );
     } finally {
-      setBusy(false);
+      setActive(null);
     }
   }
-
   return {
     cart,
-    busy,
+    busy: active !== null,
     error,
     add,
     set,
-    qty: (variantId: string) => qtyIn(cart, variantId),
+    action,
+    qty: (id: string) => qtyIn(cart, id),
   };
 }
