@@ -1,5 +1,15 @@
 # Test evidence
 
+## Signature shopping bag, 29 December 2026
+
+Local branch feat/bag-signature, based on origin/main 11fab14. The first combined build caught a bad reducer initializer. It was corrected before the browser runs.
+
+- At b6f6f71, npm run verify passed design tokens, contract, image checks, TypeScript, ESLint and all 1,849 unit tests across 121 files.
+- At 9f97733, npx playwright test with bag-drop, cart-remove, csp, marketplace-homepage, neza and purchase-flow-part-a specs passed 43 of 45 Chromium checks. The shelf check counted before streaming completed. A separate failure exposed the bag's completed animation moving the confirmation off screen. The follow-up waits for visible buttons and mounts a separate confirmation element. The 37 checks outside bag-drop were not repeated after the focused fixes.
+- At b6f6f71, npx playwright test tests/e2e/bag-drop.spec.ts passed all 9 checks on a fresh production build with the test database, strict CSP and simulated providers. Includes the two previously failing scenarios, keyboard Undo focus and Escape, a delayed first write, a simulated second-line refusal, reduced motion, an axe scan and viewport assertions. At 390 by 844, sampled frames spanned 435 ms at badge opacity of at least 0.9 and 417 ms while the bag was below 160 px wide and at least half opaque during exit.
+- Ran scripts/ops/cart-conversion.sql with pg against the local synthetic beautybox_test database. Verified query execution and aggregate columns only. No sales impact was measured.
+- No hosted services, real payment or real email. Full integration and the remaining browser suites are left for CI. Physical Android, iPhone and screen-reader testing require actual devices or assistive technology. Desktop Chromium at phone size does not establish that experience.
+
 ## Seller statement fixes — 28 December 2026
 
 Branch `t3/phase2-statement-fixes`, cut from `origin/main` at `b8f426f`; code and tests at `a88efcf`. Run on Windows with Node 22 and local PostgreSQL 16, with synthetic data only. No migration, API or wording change. **Not released.**
