@@ -105,13 +105,15 @@ export type PayoutEligibleSeller = {
   payoutDestinationVersion: number;
   payoutDestinationVerifiedAt: string | null;
   hasOutstandingPayout: boolean;
+  /** The owner closed the shop (DR-215). Its balance is paid out in full, with no minimum. */
+  shopClosed: boolean;
 };
 
 const MAX_ELIGIBLE_SELLERS = 100;
 
 /**
- * Approved marketplace shops with their balances, the largest matured balance first, then by
- * name. Needs payouts.read or payouts.execute. The destination is shown masked only: the
+ * Approved and closed marketplace shops with their balances, the largest matured balance first, then by
+ * name. A closed shop stays here for as long as it has a balance to pay out. Needs payouts.read or payouts.execute. The destination is shown masked only: the
  * encrypted destination column is not in this query.
  */
 export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<PayoutEligibleSeller[]> {
@@ -123,11 +125,11 @@ export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<P
   const outstanding = Prisma.raw(OUTSTANDING.map((state) => `'${state}'`).join(", "));
   // The same sums as sellerBalances (ledger.ts): a debit counts at once, a credit once it is available.
   const rows = await db().$queryRaw<{
-    id: string; name: string; payout_hold_active: boolean; fast_payout_enabled: boolean; negative_balance_since: Date | null;
+    id: string; name: string; status: string; payout_hold_active: boolean; fast_payout_enabled: boolean; negative_balance_since: Date | null;
     payout_method: string | null; payout_destination_masked: string | null; payout_destination_version: number;
     payout_destination_verified_at: Date | null; matured: bigint; total: bigint; has_outstanding: boolean;
   }[]>`
-    SELECT s.id, s.name, s.payout_hold_active, s.fast_payout_enabled, s.negative_balance_since, s.payout_method,
+    SELECT s.id, s.name, s.status, s.payout_hold_active, s.fast_payout_enabled, s.negative_balance_since, s.payout_method,
            s.payout_destination_masked, s.payout_destination_version, s.payout_destination_verified_at,
            COALESCE(b.matured, 0)::bigint AS matured, COALESCE(b.total, 0)::bigint AS total,
            EXISTS (SELECT 1 FROM commerce.vendor_payouts p WHERE p.seller_id = s.id AND p.state IN (${outstanding})) AS has_outstanding
@@ -137,7 +139,11 @@ export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<P
           FROM commerce.vendor_ledger_entries e
          WHERE e.seller_id = s.id
       ) b ON true
-     WHERE s.type = 'THIRD_PARTY' AND s.status = 'APPROVED'
+     WHERE s.type = 'THIRD_PARTY'
+       AND (s.status = 'APPROVED'
+         -- A closed shop stays in the list only while there is something to settle.
+         OR (s.status = 'CLOSED' AND (COALESCE(b.total, 0) <> 0
+           OR EXISTS (SELECT 1 FROM commerce.vendor_payouts p WHERE p.seller_id = s.id AND p.state IN (${outstanding})))))
      ORDER BY COALESCE(b.matured, 0) DESC, lower(s.name) ASC, s.id ASC
      LIMIT ${MAX_ELIGIBLE_SELLERS}`;
   // One query for the open requests of all shops, then only the shops that have one, one after the other.
@@ -162,5 +168,6 @@ export async function listPayoutEligibleSellers(staff: StaffIdentity): Promise<P
     payoutDestinationVersion: row.payout_destination_version,
     payoutDestinationVerifiedAt: row.payout_destination_verified_at ? row.payout_destination_verified_at.toISOString() : null,
     hasOutstandingPayout: row.has_outstanding,
+    shopClosed: row.status === "CLOSED",
   }));
 }

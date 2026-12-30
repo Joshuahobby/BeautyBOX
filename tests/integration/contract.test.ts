@@ -146,6 +146,7 @@ import * as vendorPickupAddressCancel from "@/app/api/v1/vendor/pickup-address/c
 import * as staffPickupAddress from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/route";
 import * as staffPickupAddressDecision from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/[changeId]/decision/route";
 import * as vendorShopStatus from "@/app/api/v1/vendor/shop-status/route";
+import * as vendorCloseShop from "@/app/api/v1/vendor/close-shop/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -3001,6 +3002,74 @@ describe("API contract conformance (v1.1)", () => {
     await db().seller.update({ where: { id: shopA.sellerId }, data: { status: "SUSPENDED" } });
     await call(vendorShopStatus.GET, "GET", path, { vendor: shopA.session, status: 403 });
     await post({ expectedVersion: version + 3, state: "OPEN" }, { status: 403 });
+    expectConformance();
+  });
+
+  it("the owner closes the shop with the typed word and a code (CC-62)", async () => {
+    // The rules (each blocker, the effects, the payout minimum, staff unable to reopen) are in
+    // phase2-shop-close.test.ts; here every operation answers over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    await setMarketplaceForTests(true);
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const slug = (await db().seller.update({ where: { id: shopA.sellerId }, data: { name: "Closing Corner", visibleToShoppers: true } })).slug!;
+    const path = "/vendor/close-shop";
+    const stepUp = (body: Json, opts: { vendor?: string; status?: number } = {}) =>
+      call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: opts.vendor ?? shopA.session, status: opts.status, body });
+    const publicShop = (status: number) => call(shopBySlug.GET, "GET", `/shops/${slug}`, { params: { slug }, status });
+
+    // What stands in the way: nothing for a quiet shop, an order still to finish for the other.
+    await call(vendorCloseShop.GET, "GET", path, { status: 401 });
+    const quiet = await call(vendorCloseShop.GET, "GET", path, { vendor: shopA.session });
+    expect(quiet.body).toMatchObject({ balanceRwf: 0, blockers: [] });
+    const version = quiet.body.version as number;
+    await call(vendorCloseShop.GET, "GET", `${path}?expectedSellerId=${shopB.sellerId}`, { vendor: shopA.session, status: 409 });
+    await seedThirdPartyOrder({ sellers: [{ sellerId: shopB.sellerId, subtotalRwf: 3_000n, lines: [{ quantity: 1, unitPriceRwf: 3_000n }] }], state: "PAID", paid: true });
+    const busy = await call(vendorCloseShop.GET, "GET", path, { vendor: shopB.session });
+    expect((busy.body.blockers as Json[]).map((b) => b.code)).toEqual(["ACTIVE_ORDERS"]);
+    const busyVersion = busy.body.version as number;
+    const refused = await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: busyVersion }, { vendor: shopB.session, status: 409 });
+    expect(JSON.stringify(refused.body)).toContain("You cannot close your shop yet.");
+    expect(await db().stepUpChallenge.count({ where: { sellerId: shopB.sellerId, action: "VENDOR_CLOSE_SHOP" } })).toBe(0);
+
+    // The code: only for this shop at its current version, with nothing else sent.
+    await stepUp({ action: "VENDOR_CLOSE_SHOP" }, { status: 422 });
+    await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version, extra: true }, { status: 422 });
+    await stepUp({ action: "VENDOR_ONBOARDING_SUBMIT", expectedVersion: version }, { status: 422 });
+    await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version + 1 }, { status: 409 });
+    const issued = await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version });
+    expect(Object.keys(issued.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    const { code } = await vendorCode(issued.body.challengeId as string);
+    const request = { expectedVersion: version, confirm: "CLOSE", stepUp: { challengeId: issued.body.challengeId, code } };
+
+    // The closing: refused without the word, the right code or the right version, then done once.
+    const close = (body: Json, opts: { vendor?: string | null; status?: number; idempotencyKey?: string } = {}) =>
+      call(vendorCloseShop.POST, "POST", path, { vendor: opts.vendor === undefined ? shopA.session : opts.vendor ?? undefined, status: opts.status, idempotencyKey: opts.idempotencyKey, body });
+    await close(request, { vendor: null, status: 401 });
+    await close({ ...request, confirm: "close" }, { status: 422 });
+    await close({ ...request, extra: true }, { status: 422 });
+    await close({ ...request, expectedSellerId: shopB.sellerId }, { status: 409 });
+    await close({ ...request, stepUp: { ...request.stepUp, code: code === "000000" ? "111111" : "000000" } }, { status: 401 });
+    await close({ ...request, expectedVersion: version + 1 }, { status: 401 });
+    await publicShop(200);
+
+    // Closed once, however often the request is repeated, also from the session the closing has just ended.
+    const closed = await close(request, { idempotencyKey: "contract-close-1" });
+    expect(closed.body).toEqual({ state: "CLOSED", version: version + 1 });
+    const repeated = await close(request, { idempotencyKey: "contract-close-1" });
+    expect(repeated.body).toEqual(closed.body);
+    await close(request, { idempotencyKey: "contract-close-2", status: 403 });
+
+    // Shoppers no longer find the shop. The owner reads the money and statements and nothing else.
+    await publicShop(404);
+    await call(vendorMoney.GET, "GET", "/vendor/money", { vendor: shopA.session });
+    await call(vendorStatements.GET, "GET", "/vendor/statements", { vendor: shopA.session });
+    // Two-step verification still works for the closed shop's owner, so they can sign in to read it.
+    await call(vendorMfa.GET, "GET", "/vendor/mfa", { vendor: shopA.session });
+    await call(vendorShopStatus.GET, "GET", "/vendor/shop-status", { vendor: shopA.session, status: 403 });
+    await call(vendorCloseShop.GET, "GET", path, { vendor: shopA.session, status: 403 });
+    await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version + 1 }, { status: 403 });
+    expect((await call(vendorCloseShop.GET, "GET", path, { vendor: shopB.session })).body).toMatchObject({ version: busyVersion });
     expectConformance();
   });
 

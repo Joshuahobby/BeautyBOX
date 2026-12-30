@@ -191,10 +191,17 @@ export type VendorPickupAddressInput = z.infer<typeof vendorPickupAddressInput>;
 // The owner pauses the shop or opens it again (DR-214). Versioned against the shop.
 export const vendorShopStatusInput = vendorEndPromotionInput.extend({ expectedVersion: z.int32().positive(), state: z.enum(["OPEN", "PAUSED"]) });
 export type VendorShopStatusInput = z.infer<typeof vendorShopStatusInput>;
+// The owner closes the shop for good (DR-215). The code is tied to this shop and its version, and the owner types the word.
+export const vendorCloseShopStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_CLOSE_SHOP"), expectedVersion: z.int32().positive() });
+export const vendorCloseShopInput = vendorEndPromotionInput.extend({
+  expectedVersion: z.int32().positive(), confirm: z.literal("CLOSE"), stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }),
+});
+export type VendorCloseShopInput = z.infer<typeof vendorCloseShopInput>;
 export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
   onboardingStepUpInput,
   vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),
   vendorPickupAddressStepUpInput,
+  vendorCloseShopStepUpInput,
 ]);
 export const vendorMediaFinalizeInput = z.strictObject({ alt: productString.max(240) });
 

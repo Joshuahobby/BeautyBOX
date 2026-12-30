@@ -9,9 +9,9 @@ import { assertExpectedSeller } from "@/modules/vendors/onboarding";
 export const dynamic = "force-dynamic";
 
 // The months the signed-in shop has a statement for, newest first (DR-202). The shop is the
-// session's; no parameter selects another one.
+// session's; no parameter selects another one. A closed shop's owner may still read it (DR-215).
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {
-  const vendor = await vendorFrom(request);
+  const vendor = await vendorFrom(request, { allowClosed: true });
   const parsed = vendorMoneyQuery.safeParse(Object.fromEntries(request.nextUrl.searchParams));
   if (!parsed.success) throw new DomainError("VALIDATION_ERROR", "Check the page parameters.");
   assertExpectedSeller(vendor, parsed.data.expectedSellerId);

@@ -31,6 +31,9 @@ export const VENDOR_EMAIL_TEMPLATES = {
   // sign-in cannot hide the shop quietly. E-mail only, never a push. Draft copy for the founder and legal review.
   VENDOR_SHOP_PAUSED: ["Shop paused", "Your shop is paused. Shoppers cannot see it or order from it. Orders that are already paid go on as usual. Open it again from the Shop tab when you are ready. If you did not pause it, contact BeautyBOX support straight away."],
   VENDOR_SHOP_OPENED: ["Shop open again", "Your shop is open again. Shoppers can see it and order from it. If you did not do this, contact BeautyBOX support straight away."],
+  // The owner closes the shop for good (DR-215). The shop's owners and contact address are told, so a stolen sign-in
+  // cannot close the shop quietly. E-mail only, never a push. Draft copy for the founder and legal review.
+  VENDOR_SHOP_CLOSED: ["Shop closed", "Your shop is closed and shoppers can no longer see it. BeautyBOX pays the balance in your account on the next payout day, and your statements stay available when you sign in. If you did not close it, contact BeautyBOX support straight away."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
   // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.

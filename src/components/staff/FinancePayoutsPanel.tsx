@@ -61,6 +61,7 @@ function SellerChecks({ seller }: { seller: PayoutEligibleSeller }) {
           <StatusPill tone="warn">Not verified</StatusPill>
         )
       ) : null}
+      {seller.shopClosed ? <StatusPill>Shop closed</StatusPill> : null}
       {seller.payoutHoldActive ? <StatusPill tone="warn">Payouts on hold</StatusPill> : null}
       {seller.hasOutstandingPayout ? <StatusPill>Payout in progress</StatusPill> : null}
       {seller.maturedRwf < 0 ? <StatusPill tone="danger">Owes BeautyBOX</StatusPill> : null}

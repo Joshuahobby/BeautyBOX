@@ -76,6 +76,11 @@ export default async function VendorSettingsPage() {
       <p>
         <Link href="/vendor/mfa" className={styles.actionLink}>Two-step verification</Link>
       </p>
+      {access.vendor.role === "OWNER" && access.vendor.sellerStatus === "APPROVED" ? (
+        <p>
+          <Link href="/vendor/close-shop" className={styles.actionLink}>Close my shop</Link>
+        </p>
+      ) : null}
     </div>
   );
 }

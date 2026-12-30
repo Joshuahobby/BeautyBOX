@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { resolveVendor, type VendorAccessOptions } from "@/modules/vendors/identity";
 import { clientAddressFrom } from "@/server/http/client-address";
 
-export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allowDraft" | "allowPending"> = {}) {
+export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allowDraft" | "allowPending" | "allowClosed"> = {}) {
   const requestHeaders = await headers();
   const state = await resolveVendor({ headers: requestHeaders, cookies: await cookies() }, {
     ...options,
@@ -26,3 +26,9 @@ export async function vendorPageAccess(options: Pick<VendorAccessOptions, "allow
  * page each call this; they share one answer, and each still refuses to render without it.
  */
 export const vendorWorkspaceAccess = cache(() => vendorPageAccess({ allowDraft: true, allowPending: true }));
+
+/**
+ * The area a closed shop's owner can still open: the shop's money and statements, read only (DR-215). It is the only
+ * page access that lets a closed shop in; the workspace above never does.
+ */
+export const vendorClosedAccess = cache(() => vendorPageAccess({ allowClosed: true }));

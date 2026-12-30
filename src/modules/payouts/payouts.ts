@@ -192,13 +192,16 @@ export async function reservePayout(
     }
 
     const settings = await currentSettings(tx);
-    const minimum = settingRwf(settings.minPayoutRwf);
+    // A closed shop is paid what it is owed, however little (DR-215): the minimum only spares an open shop small payouts.
+    const closed = seller.status === "CLOSED";
+    const minimum = closed ? 1n : settingRwf(settings.minPayoutRwf);
     const { maturedRwf } = await sellerBalances(tx, seller.id, at);
     // Read under the seller lock, which every request takes before it starts or ends a hold.
     const held = heldPart(maturedRwf, await heldForReturnRequests(tx, seller.id, at));
     const payable = maturedRwf - held;
     const why = held > 0n ? ` ${formatRwf(toRwf(held))} is held back for open return requests.` : "";
     const amount = input.amountRwf === undefined ? payable : BigInt(input.amountRwf);
+    if (closed && payable < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `This closed shop has no matured balance to pay out.${why}`);
     if (payable < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The matured balance is below the minimum payout of ${formatRwf(toRwf(minimum))}.${why}`);
     if (amount > payable) throw new PayoutRefusal("PAYOUT_OVER_BALANCE", `At most ${formatRwf(toRwf(payable))} can be paid out now.${why}`);
     if (amount < minimum) throw new PayoutRefusal("PAYOUT_BELOW_MINIMUM", `The minimum payout is ${formatRwf(toRwf(minimum))}.`);

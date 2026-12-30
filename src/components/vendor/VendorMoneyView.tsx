@@ -34,9 +34,12 @@ function Balance({ title, amountRwf, waits, help }: { title: string; amountRwf: 
  * balance activity and payouts, and its monthly statements. The server sends the first reading;
  * Refresh reads GET /vendor/money and /vendor/statements for the account this screen was opened
  * for (409 ACCOUNT_CHANGED otherwise). One of them failing does not hold back the other.
- * Nothing about a shopper is shown, and the payout account only as the server masked it.
+ * Nothing about a shopper is shown, and the payout account only as the server masked it. A closed shop's owner
+ * reads the same screen under /vendor/closed, so the statements open there (statementsPath).
  */
-export function VendorMoneyView({ sellerId, initial, months, at }: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string }) {
+export function VendorMoneyView({
+  sellerId, initial, months, at, statementsPath = "/vendor/statements",
+}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string }) {
   const [money, setMoney] = useState(initial);
   const [statements, setStatements] = useState(months);
   const [loadedAt, setLoadedAt] = useState(at);
@@ -199,7 +202,7 @@ export function VendorMoneyView({ sellerId, initial, months, at }: { sellerId: s
           <ul className={styles.lineList}>
             {statements.map(({ month, isOpen }) => (
               <li key={month} className={styles.lineItem}>
-                <Link href={`/vendor/statements/${month}`} className={styles.actionLink}>{statementMonthLabel(month)}</Link>
+                <Link href={`${statementsPath}/${month}`} className={styles.actionLink}>{statementMonthLabel(month)}</Link>
                 {isOpen ? <StatementOpenPill /> : null}
               </li>
             ))}

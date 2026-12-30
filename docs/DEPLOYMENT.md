@@ -1011,6 +1011,14 @@ Then the read-only plan must report `33 applied; 0 pending`. **After the merge,*
 
 **Rollback.** Leave the column and the check in place: the previous build ignores the column. That build has no pause screen, refuses every order command of a paused shop, and cannot resume or approve a shop whose owner paused it (the check refuses `is_paused = false` while the mark is set). Before going back, list the shops that are paused by their owners (`SELECT id, name FROM commerce.sellers WHERE owner_paused_at IS NOT NULL;`) and ask them to open their shops. A shop still paused when the old build runs stays hidden and cannot be opened without a data fix, which the founder must decide.
 
+### Seller closes the shop (30 December 2026)
+
+**No migration** (DR-215): the status `CLOSED` already exists and no constraint refers to it. **Not merged.** It needs the pause migration (`20261230200000_phase2_shop_pause`) first only because it sits on the same branch; the closing itself reads no new column. The build changes what a closed shop's owner can open, what Finance's payout list shows, and what the seller step-up route accepts.
+
+**After the merge, on staging only,** with a synthetic shop that has no orders: open Shop settings and check "Close my shop" is there; close the shop with the word and the e-mailed code; check `/shops/{slug}` answers 404, the owner is sent to "Your shop is closed" with the money and statements, and the shop's balance shows in Finance's payout list with "Shop closed". **Do not close a real shop to test it: closing cannot be undone.** If the synthetic shop must be used again, the founder has to repair the row by hand, so use a new one each time.
+
+**Rollback.** Nothing to undo in the database. The previous build treats a closed shop as it did before: no seller access at all, which locks the owner out of the money and statements until the new build is back, and Finance's list would not show it (it lists approved shops only). A shop closed by its owner stays closed under either build.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

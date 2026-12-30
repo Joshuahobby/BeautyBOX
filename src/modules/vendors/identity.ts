@@ -60,6 +60,8 @@ export async function lockProductWriter(tx: Tx, ctx: VendorContext, purpose: "pr
 export type VendorAccessOptions = {
   allowDraft?: boolean;
   allowPending?: boolean;
+  /** A closed shop's owner may read its money and statements (DR-215). Nothing else opts in. */
+  allowClosed?: boolean;
   /** Only the MFA enrollment endpoint may opt in. */
   allowRecoveryEnrollment?: boolean;
   ip?: string;
@@ -140,6 +142,7 @@ function eligible(status: SellerStatus, active: boolean, opts: VendorAccessOptio
     case "DRAFT":
     case "REJECTED": return opts.allowDraft === true;
     case "PENDING_APPROVAL": return opts.allowPending === true;
+    case "CLOSED": return opts.allowClosed === true;
     default: return false;
   }
 }
