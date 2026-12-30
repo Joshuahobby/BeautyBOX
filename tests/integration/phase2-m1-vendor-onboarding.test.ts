@@ -960,7 +960,8 @@ describe("Seller Agreement publication", () => {
   it("refuses to send an application until the agreement text is published, and spends nothing", async () => {
     const vendor = await readyVendor();
     const input = await submitInput(vendor.ctx);
-    delete process.env.SELLER_AGREEMENT_TEST_FILE;
+    // A text that exists only for another version: nothing is published for the version applications use.
+    process.env.SELLER_AGREEMENT_TEST_FILE = "tests/fixtures/seller-agreement.other-version.json";
     resetServerEnvForTests();
     turnstile.verify.mockClear();
 
