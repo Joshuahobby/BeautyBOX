@@ -35,6 +35,7 @@ export type Capability =
   | "vendors.readKyc"
   | "vendors.approve"
   | "vendors.configureCommercial"
+  | "vendors.close" // give a shop notice that BeautyBOX will close it, and close it (Seller Agreement 11.4)
   | "catalog.moderate"
   | "payouts.read"
   | "payouts.execute"
@@ -49,7 +50,7 @@ const MATRIX: Record<StaffRole, readonly Capability[]> = {
     "payments.read", "payments.reconcile", "refunds.request", "refunds.approve",
     "suppliers.read", "suppliers.write", "suppliers.settle", "access.reissue",
     "settings.read", "settings.write", "staff.manage", "audit.read",
-    "vendors.read", "vendors.readKyc", "vendors.approve", "vendors.configureCommercial",
+    "vendors.read", "vendors.readKyc", "vendors.approve", "vendors.configureCommercial", "vendors.close",
     "catalog.moderate", "payouts.read", "payouts.execute", "payouts.hold",
     "reviews.moderate", "neza.knowledgeWrite",
   ],

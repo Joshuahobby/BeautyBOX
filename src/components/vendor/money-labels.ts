@@ -42,6 +42,8 @@ export const MONEY_COPY = {
   total: "Total balance",
   totalHelp: "Ready for payout plus pending hold.",
   belowZero: "Your balance is below zero. Future sales cover this before your next payout.",
+  // A closed shop sells nothing more, so nothing covers a balance below zero.
+  belowZeroClosed: "Your balance is below zero and your shop is closed, so no future sale covers it. Contact BeautyBOX support to settle it.",
   belowZeroTitle: "Balance below zero",
   holdTitle: "Payouts to your shop are paused",
   holdBody: "BeautyBOX Finance has paused payouts to your shop. Your earnings stay in your balance. Contact BeautyBOX Operations to find out more.",
@@ -75,13 +77,46 @@ const plural = new Intl.PluralRules("en-US");
 export const waitsForReturn = (heldRwf: number): string | null => (heldRwf > 0 ? `${formatRwf(heldRwf)} waits for a return request.` : null);
 
 /** Under "Ready for next payout": what happens to that amount, which the pause, a balance below zero and an open return request change. */
-export function maturedHelp(maturedRwf: number, payoutHoldActive: boolean, heldRwf = 0): string {
-  if (maturedRwf < 0) return "Future sales cover this before your next payout.";
+export function maturedHelp(maturedRwf: number, payoutHoldActive: boolean, heldRwf = 0, closed = false): string {
+  if (maturedRwf < 0) return closed ? "Your shop owes this to BeautyBOX. Contact BeautyBOX support to settle it." : "Future sales cover this before your next payout.";
   if (maturedRwf === 0) return "Nothing is ready for payout yet.";
   if (payoutHoldActive) return "Kept in your balance while payouts are paused.";
   if (heldRwf >= maturedRwf) return "BeautyBOX pays it when the return is finished.";
   if (heldRwf > 0) return "BeautyBOX pays the rest to your payout account on the next payout day.";
   return "BeautyBOX pays this to your payout account on the next payout day.";
+}
+
+export type ClosedShopNote = { tone: "info" | "warning"; title: string; body: string };
+
+/**
+ * What a closed shop reads at the top of its money screen. The owner can close a shop only when it is owed money that can be
+ * paid or nothing, but BeautyBOX can close one that owes BeautyBOX, or is owed money with no payout account Finance has
+ * checked, so this never promises a payout the shop will not get.
+ */
+export function closedShopNote(money: { totalRwf: number; hasAccount: boolean; accountChecked: boolean; payoutHoldActive: boolean }): ClosedShopNote {
+  const statements = "Your statements stay here to read.";
+  const ask = "If you need anything else, contact BeautyBOX support.";
+  const title = "Shoppers can no longer see your shop";
+  if (money.totalRwf < 0) {
+    return { tone: "warning", title: "Your shop owes BeautyBOX money", body: `${MONEY_COPY.belowZeroClosed} ${statements}` };
+  }
+  if (money.totalRwf === 0) return { tone: "info", title, body: `BeautyBOX holds no money for your shop. ${statements} ${ask}` };
+  if (!money.hasAccount) {
+    return {
+      tone: "warning", title: "BeautyBOX cannot pay you yet",
+      body: `BeautyBOX holds money for your shop but has no payout account for it, and a closed shop cannot add one. Contact BeautyBOX support. ${statements}`,
+    };
+  }
+  if (!money.accountChecked) {
+    return {
+      tone: "warning", title: "BeautyBOX cannot pay you yet",
+      body: `BeautyBOX has not checked your payout account yet, so it cannot pay it. Contact BeautyBOX support. ${statements}`,
+    };
+  }
+  if (money.payoutHoldActive) {
+    return { tone: "info", title, body: `BeautyBOX is holding payouts to your shop for now, as the notice below says. ${statements} ${ask}` };
+  }
+  return { tone: "info", title, body: `BeautyBOX pays the balance below to your payout account on its payout days, as each part is ready. ${statements} ${ask}` };
 }
 
 /** How long a new earning waits before it can be paid out (DR-171), in the hours the shop was promised. */

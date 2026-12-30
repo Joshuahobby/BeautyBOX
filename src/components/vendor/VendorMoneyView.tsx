@@ -38,8 +38,8 @@ function Balance({ title, amountRwf, waits, help }: { title: string; amountRwf: 
  * reads the same screen under /vendor/closed, so the statements open there (statementsPath).
  */
 export function VendorMoneyView({
-  sellerId, initial, months, at, statementsPath = "/vendor/statements",
-}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string }) {
+  sellerId, initial, months, at, statementsPath = "/vendor/statements", closed = false,
+}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string; closed?: boolean }) {
   const [money, setMoney] = useState(initial);
   const [statements, setStatements] = useState(months);
   const [loadedAt, setLoadedAt] = useState(at);
@@ -104,7 +104,7 @@ export function VendorMoneyView({
       ) : null}
       {money.negativeBalanceSince ? (
         <Notice tone="warning" title={copy.belowZeroTitle}>
-          <p>{copy.belowZero}</p>
+          <p>{closed ? copy.belowZeroClosed : copy.belowZero}</p>
         </Notice>
       ) : null}
 
@@ -115,7 +115,7 @@ export function VendorMoneyView({
             title={copy.matured}
             amountRwf={balances.maturedRwf}
             waits={waitsForReturn(money.heldForReturnsRwf)}
-            help={maturedHelp(balances.maturedRwf, money.payoutHoldActive, money.heldForReturnsRwf)}
+            help={maturedHelp(balances.maturedRwf, money.payoutHoldActive, money.heldForReturnsRwf, closed)}
           />
           <Balance title={copy.pending} amountRwf={balances.pendingRwf} help={holdExplanation(money.holdHours, money.fastPayoutEnabled)} />
           <Balance title={copy.total} amountRwf={balances.totalRwf} help={copy.totalHelp} />

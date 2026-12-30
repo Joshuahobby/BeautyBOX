@@ -1,5 +1,6 @@
 import { Notice } from "@/components/ui/Notice";
 import styles from "@/components/vendor/Vendor.module.css";
+import { closedShopNote } from "@/components/vendor/money-labels";
 import { VendorMoneyView } from "@/components/vendor/VendorMoneyView";
 import { listStatementMonths } from "@/modules/ledger/statements";
 import { now } from "@/modules/shared/clock";
@@ -13,13 +14,18 @@ export default async function ClosedShopPage() {
   const access = await vendorClosedAccess();
   if (access.kind !== "OK" || access.vendor.sellerStatus !== "CLOSED") return null;
   const [initial, months] = await Promise.all([getVendorMoney(access.vendor), listStatementMonths(access.vendor.sellerId)]);
+  // BeautyBOX can close a shop that owes it money or has no payout account it has checked, so the page says what is true (DR-216).
+  const note = closedShopNote({
+    totalRwf: initial.balances.totalRwf, hasAccount: initial.payoutDestination !== null,
+    accountChecked: initial.payoutDestination?.verifiedAt != null, payoutHoldActive: initial.payoutHoldActive,
+  });
   return (
     <div className={styles.stack}>
       <h1 className="page-title">Your shop is closed</h1>
-      <Notice tone="info" title="Shoppers can no longer see your shop">
-        <p>BeautyBOX pays the balance below on the next payout day. Your statements stay here to read. If you need anything else, contact BeautyBOX support.</p>
+      <Notice tone={note.tone} title={note.title}>
+        <p>{note.body}</p>
       </Notice>
-      <VendorMoneyView sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()} statementsPath="/vendor/closed/statements" />
+      <VendorMoneyView sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()} statementsPath="/vendor/closed/statements" closed />
     </div>
   );
 }

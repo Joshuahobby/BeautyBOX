@@ -45,6 +45,7 @@ const PHASE2_CAPABILITIES = [
   "vendors.readKyc",
   "vendors.approve",
   "vendors.configureCommercial",
+  "vendors.close",
   "catalog.moderate",
   "payouts.read",
   "payouts.execute",
@@ -83,6 +84,7 @@ const ALL_CAPABILITY_KEYS: Record<Capability, true> = {
   "vendors.readKyc": true,
   "vendors.approve": true,
   "vendors.configureCommercial": true,
+  "vendors.close": true,
   "catalog.moderate": true,
   "payouts.read": true,
   "payouts.execute": true,
@@ -209,6 +211,8 @@ describe("Phase 2 M0 staff RBAC capabilities", () => {
   it("enforces least privilege on sensitive Phase 2 capabilities (Review Focus #5)", () => {
     for (const role of ["OPERATIONS", "FINANCE", "SUPPORT"] as const) {
       expect(can(role, "vendors.configureCommercial")).toBe(false);
+      // Closing a shop is final, so only an administrator may (DR-216); Operations suspends, an administrator closes.
+      expect(can(role, "vendors.close")).toBe(false);
     }
     expect(can("FINANCE", "vendors.readKyc")).toBe(false);
     expect(can("FINANCE", "vendors.approve")).toBe(false);

@@ -1019,6 +1019,45 @@ Then the read-only plan must report `33 applied; 0 pending`. **After the merge,*
 
 **Rollback.** Nothing to undo in the database. The previous build treats a closed shop as it did before: no seller access at all, which locks the owner out of the money and statements until the new build is back, and Finance's list would not show it (it lists approved shops only). A shop closed by its owner stays closed under either build.
 
+### BeautyBOX closes a shop (30 December 2026)
+
+One migration (DR-216): `20261230300000_phase2_staff_close_notice`. **Not merged and not applied anywhere hosted.** It comes after `20261230200000_phase2_shop_pause`, so apply that one first (and the pickup migration before it). The new build reads the new column wherever it reads a shop, so apply the migration **before** the merge; without it the staff shop pages fail.
+
+What it changes: one nullable column, `commerce.sellers.close_notice_given_at`, and a check, `sellers_close_notice_check`, that keeps it empty unless the shop is approved, suspended or closed (`close_notice_given_at IS NULL OR status IN ('APPROVED','SUSPENDED','CLOSED')`). It changes no row. It takes an exclusive lock on `commerce.sellers` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again. Adding the check reads every shop once, which is quick.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** on the new schema, as for the earlier migrations. The live build does not know the column, so it should pass.
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- not there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND table_name = 'sellers' AND column_name = 'close_notice_given_at';
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** (the same commands as for M4b above). With the pause migration already applied it must report `33 applied; 1 pending: 20261230300000_phase2_staff_close_notice` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+-- the column exists: must be 1
+SELECT count(*) FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'sellers' AND column_name = 'close_notice_given_at';
+-- no shop has been given notice yet: must be 0
+SELECT count(*) FROM commerce.sellers WHERE close_notice_given_at IS NOT NULL;
+-- the check exists: must be 1
+SELECT count(*) FROM pg_constraint WHERE conname = 'sellers_close_notice_check';
+ROLLBACK;
+```
+
+Then the read-only plan must report `34 applied; 0 pending`. **After the merge, on staging only,** with synthetic shops: sign in as an administrator, open a shop's staff page and check "Close this shop" is there; give a notice, check the owner's and the contact address's e-mails arrive and the shop's status is unchanged, then withdraw it (with seller e-mail switched off, check the notice is refused and no date is recorded); close a second synthetic shop at once with a reason and the word, and check `/shops/{slug}` answers 404 and the owner is sent to "Your shop is closed". Close a third synthetic shop that owes BeautyBOX money and check its "Your shop is closed" page says so and does not promise a payout. Check that an Operations account sees no "Close this shop" section. **Do not close a real shop to test it: closing cannot be undone, and the shop's identity documents are scheduled for deletion.** Use a new synthetic shop each time.
+
+**Rollback.** Leave the column and the check in place: the previous build ignores the column. With that build nobody can give a notice or close a shop from the staff page, a shop already given notice just keeps its status, and the e-mails already sent stay sent. A shop BeautyBOX closed stays closed under either build. The previous build lets Finance check the payout account of an approved shop only, so a closed shop whose account was never checked cannot be paid until the new build is back. The check also refuses moving a shop that holds a notice back to a status other than approved, suspended or closed; the staff decision rules never do that.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

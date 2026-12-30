@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionDialog } from "@/components/staff/ActionDialog";
+import { CloseShopDialog } from "@/components/staff/CloseShopDialog";
 import { formatKigaliDate, MARKETPLACE_OFF_NOTE, visibilityAction } from "@/components/staff/marketplace-labels";
 import { VendorCommercialDialog, VendorKycDocuments, VendorStatementDownload } from "@/components/staff/VendorDetailClient";
 import { Notice } from "@/components/ui/Notice";
@@ -9,11 +10,13 @@ import { approvalDocuments } from "@/lib/vendor-review";
 import { describeHours } from "@/lib/weekly-hours";
 import { formatKigaliDateTime } from "@/messages";
 import { listStatementMonths } from "@/modules/ledger/statements";
+import { formatRwf } from "@/modules/shared/money";
 import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
 import { getStaffPickupAddress } from "@/modules/staff/pickup-address";
 import { canViewKycHolderName, getStaffVendorDetail, kycPageBytes } from "@/modules/staff/vendors";
+import { CLOSE_NOTICE_DAYS } from "@/modules/vendors/close-shop";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
 import local from "@/components/staff/Marketplace.module.css";
@@ -41,7 +44,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
   const { marketplaceEnabled } = await currentSettings();
   const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
-  const payoutToVerify = can(role, "payouts.execute") && detail.status === "APPROVED" && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
+  const payoutToVerify = can(role, "payouts.execute") && (detail.status === "APPROVED" || detail.status === "CLOSED") && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
   // A request to move the pickup address, with what is still waiting to be collected from the old one (DR-213).
   const pickup = await getStaffPickupAddress(access.staff, detail.sellerId);
   const pickupDecision = (value: "APPROVE" | "REJECT") => ({
@@ -82,7 +85,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
         </Notice>
       ) : null}
       {detail.pauseReason ? (
-        <Notice tone="warning" title="Why orders are paused">
+        <Notice tone="warning" title={detail.status === "CLOSED" ? "Why the shop was closed" : "Why orders are paused"}>
           <p>{detail.pauseReason}</p>
         </Notice>
       ) : null}
@@ -340,8 +343,90 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           ) : null}
         </div>
         {!canApprove && !canConfigure && !canResetMfa && !payoutToVerify ? <p>Your role can view this shop but not change it.</p> : null}
-        {canApprove && !["PENDING_APPROVAL", "APPROVED", "SUSPENDED"].includes(detail.status) ? <p>No decision is available while the seller is {detail.status === "DRAFT" ? "still preparing the application" : "making changes"}.</p> : null}
+        {canApprove && detail.status === "CLOSED" ? <p>This shop is closed for good. A closed shop is never opened again.</p> : null}
+        {canApprove && !["PENDING_APPROVAL", "APPROVED", "SUSPENDED", "CLOSED"].includes(detail.status) ? <p>No decision is available while the seller is {detail.status === "DRAFT" ? "still preparing the application" : "making changes"}.</p> : null}
       </section>
+
+      {detail.close ? (
+        <section className={styles.panel} aria-labelledby="vendor-close">
+          <h2 id="vendor-close">Close this shop</h2>
+          <p>
+            Closing is final. The shop and its products are hidden from shoppers at once, its identity documents are deleted 90 days later,
+            and it is never opened again. What BeautyBOX owes the shop is paid to the payout account it already has, once Finance has checked
+            it: a closed shop cannot add or change one. Seller Agreement 11.4: BeautyBOX closes a shop after {CLOSE_NOTICE_DAYS} days&apos;
+            notice, or at once for a serious breach, a product that is not allowed, fraud, or when the law or a regulator requires it.
+          </p>
+          <dl className={styles.facts}>
+            <div>
+              <dt>Notice</dt>
+              <dd>
+                {detail.close.notice
+                  ? `Given ${formatKigaliDateTime(detail.close.notice.givenAt)}. ${
+                      detail.close.notice.periodOver
+                        ? "The period has run: the shop can be closed with notice."
+                        : `The shop can be closed with notice from ${formatKigaliDateTime(detail.close.notice.closeableFrom)}.`
+                    }`
+                  : "Not given"}
+              </dd>
+            </div>
+            <div>
+              <dt>{detail.close.balanceRwf < 0 ? "The shop owes BeautyBOX" : "BeautyBOX owes the shop"}</dt>
+              <dd>{formatRwf(Math.abs(detail.close.balanceRwf))}</dd>
+            </div>
+          </dl>
+          {detail.close.blockers.map((blocker) => (
+            <Notice key={blocker.code} tone="danger" title="This shop cannot be closed yet">
+              <p>{blocker.message}</p>
+            </Notice>
+          ))}
+          {detail.close.warnings.length ? (
+            <Notice tone="warning" title="Know this before you close it">
+              <ul>
+                {detail.close.warnings.map((warning) => (
+                  <li key={warning.code}>{warning.message}</li>
+                ))}
+              </ul>
+            </Notice>
+          ) : null}
+          <div className={styles.actions}>
+            {detail.close.notice ? (
+              <ActionDialog
+                key="withdraw-notice"
+                triggerLabel="Withdraw notice"
+                title={`Withdraw the notice given to ${detail.shopName}`}
+                summary={["BeautyBOX takes back its notice. The shop's status does not change, and its owners and contact address are e-mailed."]}
+                endpoint={`/staff/vendors/${detail.sellerId}/close-notice`}
+                staticBody={{ expectedVersion: detail.version, action: "WITHDRAW" }}
+                fields={[{ name: "reason", label: "Why you are withdrawing it", kind: "textarea", help: "Recorded in the shop's history." }]}
+                confirmLabel="Withdraw notice"
+              />
+            ) : (
+              <ActionDialog
+                key="give-notice"
+                triggerLabel={`Give ${CLOSE_NOTICE_DAYS} days' notice`}
+                title={`Give ${detail.shopName} ${CLOSE_NOTICE_DAYS} days' notice`}
+                summary={[
+                  `The shop's status does not change. Its owners and contact address are e-mailed that BeautyBOX will close the shop, which it may do ${CLOSE_NOTICE_DAYS} days after the e-mail. If no e-mail can be sent, the notice is not given.`,
+                  "The reason you write is kept in the shop's history. It is not in the e-mail.",
+                ]}
+                endpoint={`/staff/vendors/${detail.sellerId}/close-notice`}
+                staticBody={{ expectedVersion: detail.version, action: "GIVE" }}
+                fields={[{ name: "reason", label: "Why BeautyBOX is closing the shop", kind: "textarea", help: "Recorded in the shop's history. Do not type phone or ID numbers." }]}
+                confirmLabel="Give notice"
+              />
+            )}
+            {detail.close.canClose ? (
+              <CloseShopDialog
+                sellerId={detail.sellerId}
+                shopName={detail.shopName}
+                version={detail.version}
+                balanceRwf={detail.close.balanceRwf}
+                periodOver={detail.close.notice?.periodOver === true}
+              />
+            ) : null}
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
