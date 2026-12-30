@@ -933,7 +933,7 @@ Then the read-only plan must report `31 applied; 0 pending`. **After the merge,*
 
 ### Pickup-address change (30 December 2026)
 
-One migration (DR-213): `20261230100000_phase2_pickup_address_change`. **Not merged and not applied anywhere hosted.** The new build reads the new table on the seller's pickup-address screen, on every staff shop page and on the staff overview, so apply the migration **before** the merge; without it those pages fail.
+One migration (DR-213): `20261230100000_phase2_pickup_address_change`. **Applied to the hosted `PRODUCTION` database on 30 December 2026 at 22:42 UTC, before the merge, and merged: live on both shop hosts at `f0392a1` since 30 December 2026, 22:46 UTC** ([evidence](TEST-EVIDENCE.md#seller-changes-merged-and-live--30-december-2026)). The steps below are kept as the record of what was done. The new build reads the new table on the seller's pickup-address screen, on every staff shop page and on the staff overview, so apply the migration **before** the merge; without it those pages fail.
 
 What it changes: the new table `commerce.dispatch_location_changes` with a guard trigger (the location and the member must belong to the shop), a one-waiting-request-per-shop index, and `SELECT`, `INSERT` and `UPDATE` for `beautybox_runtime` (no `DELETE`, no `TRUNCATE`). It changes no existing table and no row. The foreign keys take a short lock on `seller_memberships`, `sellers` and `dispatch_locations`, taken with `NOWAIT`: after contention the migration stops, changes nothing and can be run again.
 
@@ -974,7 +974,7 @@ Then the read-only plan must report `32 applied; 0 pending`. **After the merge,*
 
 ### Seller pause (30 December 2026)
 
-One migration (DR-214): `20261230200000_phase2_shop_pause`. **Not merged and not applied anywhere hosted.** It comes after `20261230100000_phase2_pickup_address_change`, so apply that one first. The new build reads the new column wherever it reads a shop, so apply the migration **before** the merge; without it the seller and staff pages fail.
+One migration (DR-214): `20261230200000_phase2_shop_pause`. **Applied to the hosted `PRODUCTION` database on 30 December 2026 at 22:42 UTC, before the merge, and merged: live on both shop hosts at `f0392a1` since 30 December 2026, 22:46 UTC** ([evidence](TEST-EVIDENCE.md#seller-changes-merged-and-live--30-december-2026)). The steps below are kept as the record of what was done. It comes after `20261230100000_phase2_pickup_address_change`, so apply that one first. The new build reads the new column wherever it reads a shop, so apply the migration **before** the merge; without it the seller and staff pages fail.
 
 What it changes: one nullable column, `commerce.sellers.owner_paused_at`, and a check, `sellers_owner_paused_check`, that keeps it empty unless the shop is paused (`owner_paused_at IS NULL OR is_paused`). It changes no row. It takes an exclusive lock on `commerce.sellers` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again. Adding the check reads every shop once, which is quick.
 
@@ -1013,7 +1013,7 @@ Then the read-only plan must report `33 applied; 0 pending`. **After the merge,*
 
 ### Seller closes the shop (30 December 2026)
 
-**No migration** (DR-215): the status `CLOSED` already exists and no constraint refers to it. **Not merged.** It needs the pause migration (`20261230200000_phase2_shop_pause`) first only because it sits on the same branch; the closing itself reads no new column. The build changes what a closed shop's owner can open, what Finance's payout list shows, and what the seller step-up route accepts.
+**No migration** (DR-215): the status `CLOSED` already exists and no constraint refers to it. **Merged: live on both shop hosts at `f0392a1` since 30 December 2026, 22:46 UTC** ([evidence](TEST-EVIDENCE.md#seller-changes-merged-and-live--30-december-2026)). It needs the pause migration (`20261230200000_phase2_shop_pause`) first only because it sits on the same branch; the closing itself reads no new column. The build changes what a closed shop's owner can open, what Finance's payout list shows, and what the seller step-up route accepts.
 
 **After the merge, on staging only,** with a synthetic shop that has no orders: open Shop settings and check "Close my shop" is there; close the shop with the word and the e-mailed code; check `/shops/{slug}` answers 404, the owner is sent to "Your shop is closed" with the money and statements, and the shop's balance shows in Finance's payout list with "Shop closed". **Do not close a real shop to test it: closing cannot be undone.** If the synthetic shop must be used again, the founder has to repair the row by hand, so use a new one each time.
 
@@ -1021,7 +1021,7 @@ Then the read-only plan must report `33 applied; 0 pending`. **After the merge,*
 
 ### BeautyBOX closes a shop (30 December 2026)
 
-One migration (DR-216): `20261230300000_phase2_staff_close_notice`. **Not merged and not applied anywhere hosted.** It comes after `20261230200000_phase2_shop_pause`, so apply that one first (and the pickup migration before it). The new build reads the new column wherever it reads a shop, so apply the migration **before** the merge; without it the staff shop pages fail.
+One migration (DR-216): `20261230300000_phase2_staff_close_notice`. **Applied to the hosted `PRODUCTION` database on 30 December 2026 at 22:43 UTC, before the merge, and merged: live on both shop hosts at `f0392a1` since 30 December 2026, 22:46 UTC** ([evidence](TEST-EVIDENCE.md#seller-changes-merged-and-live--30-december-2026)). The steps below are kept as the record of what was done. **The screen checks with synthetic shops in these four sections have not been run yet.** It comes after `20261230200000_phase2_shop_pause`, so apply that one first (and the pickup migration before it). The new build reads the new column wherever it reads a shop, so apply the migration **before** the merge; without it the staff shop pages fail.
 
 What it changes: one nullable column, `commerce.sellers.close_notice_given_at`, and a check, `sellers_close_notice_check`, that keeps it empty unless the shop is approved, suspended or closed (`close_notice_given_at IS NULL OR status IN ('APPROVED','SUSPENDED','CLOSED')`). It changes no row. It takes an exclusive lock on `commerce.sellers` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again. Adding the check reads every shop once, which is quick.
 
