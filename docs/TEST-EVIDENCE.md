@@ -1,5 +1,19 @@
 # Test evidence
 
+## Automatic shop web links — 30 December 2026
+
+Release branch `feat/automatic-shop-links` at `1ea40b1735fc191caa30272f9071d4bbff7e835f`, based directly on `origin/main` at `d0c36a9`. After `npm ci --prefer-offline --no-audit --no-fund`, `npm run contract:check` and `git diff --check` passed. `npm run test:unit -- tests/unit/vendor-onboarding-form.test.ts tests/unit/seller-draft.test.ts tests/unit/vendor-schemas.test.ts tests/unit/vendor-product-form.test.ts` passed all 143 tests across four files. The full build, integration and browser suites for this isolated branch are left to CI.
+
+Initial verification in the working tree on `t3/staff-close-shop`, based on `6b8b7b2c8abdd24afd85d8161cf7cd888c2c2b22` with pre-existing staff closure changes. DR-218, CC-64. No migration for this change. The release branch starts from `d0c36a9` on `main` and excludes the unrelated seller changes.
+
+- `node scripts/contract/build-contract.mjs` regenerated the contract. `npm run contract:check` passed.
+- `npm run verify` passed the token, contract, image, TypeScript and ESLint checks and all 1,875 unit tests in 123 files. Tests cover reserved and short names, accents, long links, and ignoring a manual link in an old browser draft.
+- `npm run test:integration -- tests/integration/phase2-m1-vendor-onboarding.test.ts tests/integration/phase2-m1-workflows.test.ts tests/integration/phase2-m1-idor.test.ts tests/integration/contract.test.ts` passed all 113 tests on local PostgreSQL. Two simultaneous saves of the same name received different links. The suffix survived a repeat save. A rename updated the link, and a manual link in a request returned HTTP 422.
+- With `E2E_PORT=3217`, ran `npm run test:e2e -- tests/e2e/phase2-m1-onboarding.spec.ts --grep "renaming a saved draft|a rejected shop name|a seller applies|an ADMIN opens seller|an ADMIN closes seller"`. The initial run stopped at the desktop logo upload because the server inherited a hosted storage setting and the signed upload request failed. After setting `MEDIA_STORAGE=local` explicitly in the Playwright server configuration, all seven tests passed. Chromium covered applications through approval at widths of 1280, 360 and 320 pixels, plus renaming a draft, autosaving and reloading the link, and error focus on the name.
+- `node node_modules/eslint/bin/eslint.js playwright.config.ts src/components/vendor/SellWizard.tsx` and `node node_modules/typescript/bin/tsc --noEmit` passed after the test configuration change.
+
+The checks used synthetic data and a local test database. Only the relevant integration and browser scenarios ran. No hosted deployment or physical device was tested.
+
 ## Signature shopping bag, 29 December 2026
 
 After merging main at fb92a08 on 29 December 2026, source 9c222c0 passed npm run typecheck and npm run test:unit -- tests/unit/bag-drop tests/unit/cart-add-queue tests/unit/bag-assets (35 tests). The full browser and integration suites are left to CI for the merged code.
