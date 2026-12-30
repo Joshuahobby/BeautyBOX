@@ -51,9 +51,8 @@ Merchant of record needs pawaPay's confirmation and a lawyer's or accountant's b
 
 ## 6. What the text leaves out because the product does not do it yet
 
-These are in the Phase 2 spec but are not built, so the agreement does not promise them:
+These are in the Phase 2 spec but are not built, so the agreement does not promise them. (The notice to the shop when a payout account changes is now built and promised in 6.8: DR-212. It goes to the owner's sign-in e-mail and to the shop's contact e-mail. Both may be the same inbox that receives the security code, so it protects against a stolen sign-in, not a stolen mailbox; a separate channel such as SMS waits for SMS, DR-057.)
 
-- A notice to the **previously verified contact** when a payout account changes. The 24-hour wait and Finance's check are built; the notice is not.
 - A **security code** when a seller moves the pickup address. A seller cannot change the address in the app at all yet; 2.4 says to tell BeautyBOX.
 - A seller **pausing or closing the shop by themselves**. Staff do it, so 11.1 and 11.3 say "ask us".
 
