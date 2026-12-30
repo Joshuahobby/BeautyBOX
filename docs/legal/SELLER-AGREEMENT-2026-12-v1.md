@@ -20,7 +20,7 @@ Version 2026-12-v1.
 
 2.3 We check who you are and what you sell. We may ask for more documents, including a registration, licence or approval that Rwandan law requires for your products.
 
-2.4 Your shop has one pickup address in Kigali at a time. Tell us before you move it, so that we can check the new address and send our riders to the right place.
+2.4 Your shop has one pickup address in Kigali at a time. To move it, enter the new address in Shop settings and confirm it with the code we e-mail you. We then check the new address, and until we confirm it our riders keep collecting from the old one.
 
 2.5 Your seller account is yours alone. Keep your password and security codes private, do not share the account, and tell us at once if you think someone else has used it. You are responsible for what is done with your account.
 

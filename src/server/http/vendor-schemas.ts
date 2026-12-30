@@ -95,6 +95,10 @@ const dispatch = z.strictObject({
   hours: weeklyHours,
 });
 
+/** Where riders collect the shop's orders: the part of the dispatch point a seller may ask to move. Hours are not part of it. */
+export const pickupAddress = dispatch.pick({ label: true, addressText: true, lat: true, lng: true });
+export type PickupAddress = z.infer<typeof pickupAddress>;
+
 const payoutBase = { accountHolderName: z.string().trim().min(2).max(100) };
 const payout = z.discriminatedUnion("method", [
   z.strictObject({ method: z.literal("MTN_MOMO_RWA"), destination: rwandaPhone, ...payoutBase }),
@@ -175,9 +179,19 @@ export const vendorBundleInput = bundle.extend({ ...vendorEndPromotionInput.shap
 export type VendorOfferInput = z.infer<typeof vendorOfferInput>;
 export type VendorBundleInput = z.infer<typeof vendorBundleInput>;
 export const onboardingStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_ONBOARDING_SUBMIT") });
+// A seller asks to move the shop's pickup address (DR-213). The code is tied to the exact new address and the
+// version of the location it was asked against.
+const pickupEdit = { expectedVersion: z.int32().positive(), address: pickupAddress };
+export const vendorPickupAddressStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_PICKUP_ADDRESS"), ...pickupEdit });
+export const vendorPickupAddressInput = vendorEndPromotionInput.extend({
+  ...pickupEdit, stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }),
+});
+export const vendorPickupAddressCancelInput = vendorEndPromotionInput.extend({ changeId: z.uuid(), expectedVersion: z.int32().positive() });
+export type VendorPickupAddressInput = z.infer<typeof vendorPickupAddressInput>;
 export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
   onboardingStepUpInput,
   vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),
+  vendorPickupAddressStepUpInput,
 ]);
 export const vendorMediaFinalizeInput = z.strictObject({ alt: productString.max(240) });
 

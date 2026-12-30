@@ -414,6 +414,14 @@ export const staffVendorDecisionInput = z.strictObject({
 });
 export type StaffVendorDecisionInput = z.infer<typeof staffVendorDecisionInput>;
 
+// A shop's request to move its pickup address (DR-213): confirm it or send it back with a reason.
+export const staffPickupAddressDecisionInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  decision: z.enum(["APPROVE", "REJECT"]),
+  reason: staffReason,
+});
+export type StaffPickupAddressDecisionInput = z.infer<typeof staffPickupAddressDecisionInput>;
+
 export const staffVendorCommercialInput = z
   .strictObject({
     expectedVersion: safeInt(1),

@@ -1,8 +1,24 @@
 # Test evidence
 
+## Pickup-address change — 30 December 2026
+
+Branch `t3/payout-change-notice`, on top of `d3dc911`. The work is uncommitted at the time of writing; record the commit when it is made. One migration (`20261230100000_phase2_pickup_address_change`, additive) and contract change CC-60 (version 1.2.24). **Not released; the migration was applied only to the local synthetic test database.**
+
+What changed (DR-213): the table `dispatch_location_changes`; the seller's request with an e-mailed code tied to the exact new address and the version of the pickup point (`issuePickupAddressStepUp`, `requestPickupAddressChange`, `cancelPickupAddressChange`); Operations' confirmation or refusal with a reason (`decidePickupAddressChange`), which updates the shop's one dispatch location in place and raises its version; the notices to the owners and the contact address; the staff overview alert `PICKUP_ADDRESS_CHANGES_WAITING`; the seller screen `/vendor/pickup-address`, a link in Shop settings, and a panel on the staff shop page. The shared notice sender `queueSecurityNotices` now also serves the payout notice.
+
+Run on Windows with Node 22.23.1, no hosted service, synthetic data only:
+
+- `npx vitest run --project integration` on `phase2-pickup-address.test.ts` (9 tests) and `phase2-pickup-address-schema.test.ts` (7 tests): the request waits and the old address stays; the code is tied to the exact address and a replay neither spends it twice nor adds a notice; one waiting request at a time; the owner may withdraw; only OPERATIONS and ADMIN decide; approval updates the same row (no second location is made) and raises its version (that a quote made before a version change is refused at payment, and that a paid order keeps the origin it was quoted from, is shown by the existing `phase2-m3b1-multi-checkout` tests; no test here approves a move and then pays); an out-of-date request can only be sent back; the audit holds no address; the table's constraints, trigger and privileges. The first run found a real bug (a retry of a request that had succeeded was refused because the idempotent replay was checked after the "one waiting" rule); it was fixed and a test now covers it.
+- `tests/integration/contract.test.ts`: 22 of 22, including the new scenario that sends every one of the five operations over HTTP (no session 401, the other shop's 404 or empty answer, SUPPORT 403 on the decision, a wrong or other-address code 401, a stale version 409) and checks each answer against the contract.
+- With them: `phase2-payout-change-notice`, `phase2-m3b1-finance-carry` and `phase2-m1-step-up-and-mfa` (85 of 85 together), and `ops`, `phase2-m1-vendor-onboarding`, `vendor-identity` and `phase2-m4b-return-requests` (123 of 123).
+- `npm run verify` passed: design tokens, contract check, image check, TypeScript, ESLint and 1,862 unit tests.
+- `prisma migrate diff` against the schema reports no difference for the new table.
+
+**Not run:** the full integration suite; any browser run of the new screens. The onboarding browser spec (`tests/e2e/phase2-m1-onboarding.spec.ts`) was started and stopped at its first scenario, on a logo upload: `storage_signed_upload_failed: fetch failed` from the hosted file storage that this machine cannot reach. That is unrelated to this change, but it means no browser has opened the seller's pickup-address screen, the Shop settings link or the staff panel. No real e-mail was sent.
+
 ## Payout-account change notice — 30 December 2026
 
-Branch `t3/payout-change-notice`, cut from `t3/seller-agreement` (603e005). The work is uncommitted at the time of writing; record the commit when it is made. No migration, API or contract change. **Not released.**
+Branch `t3/payout-change-notice`, cut from `t3/seller-agreement` (603e005). Committed as `d3dc911`. No migration, API or contract change. **Not released.**
 
 What changed: `updateVendorPayoutDestination` now queues the new seller e-mail `VENDOR_PAYOUT_DESTINATION_CHANGED` for each active owner and, when it differs, the shop's contact e-mail, in the same transaction as the change (DR-212); the audit event records how many were queued. Clause 6.8 of the Seller Agreement and its readable copy say so; the review brief no longer lists it as left out.
 
@@ -16,7 +32,7 @@ Run on Windows with Node 22.23.1, no hosted service, synthetic data only:
 
 ## Seller Agreement written — 30 December 2026
 
-Branch `t3/seller-agreement`, cut from `main` at `d0c36a9`. The work is uncommitted at the time of writing, so there is no source commit yet; record it when the commit is made. No migration, API or contract change. **Not released.**
+Branch `t3/seller-agreement`, cut from `main` at `d0c36a9`. Committed as `603e005`. No migration, API or contract change. **Not released.**
 
 What changed: the full Seller Agreement text (`src/content/seller-agreement.ts`), listed in `PUBLISHED` in `src/modules/vendors/agreement.ts`; the second of the four main points on step 4 ("48 hours for shops with faster payout" in place of "for trusted sellers"); a readable copy and a review brief under `docs/legal/`; `npm run agreement:export`; and a fixture for another agreement version so the "nothing published" refusal can still be tested.
 

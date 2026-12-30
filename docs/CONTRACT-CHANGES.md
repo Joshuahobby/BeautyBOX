@@ -570,3 +570,26 @@ Contract version 1.2.23, 26 December 2026 (DR-208). Strictly additive: 1 new pat
 **Changed behaviour while `returnRequestsEnabled` is off.** The return routes go on once somebody has asked for a return, also after the last request is closed. Before, whoever finished the last request got 404 when they read it or sent the same again.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the new operation against the contract, and `npm run contract:check` passes.
+
+## CC-60 — Moving the shop's pickup address with a code (Phase 2)
+
+Contract version 1.2.24, 30 December 2026 (DR-213). Strictly additive: 4 new paths with 5 operations, 8 new schemas and 1 extended schema. The contract goes from 169 paths, 200 operations and 222 schemas to 173, 205 and 230. Paths are relative to `/api/v1`. The migration behind it is `20261230100000_phase2_pickup_address_change`.
+
+**New paths.**
+
+| Path | What it does |
+| --- | --- |
+| `/vendor/pickup-address` | `GET` (`getVendorPickupAddress`): the shop's pickup address, the request waiting for BeautyBOX, and the last one Operations decided. `POST` (`requestVendorPickupAddressChange`, 201): ask BeautyBOX to move it, with the e-mailed code. Idempotent; the current address stays in use until Operations confirms. |
+| `/vendor/pickup-address/cancel` | The owner withdraws a request nobody has decided (`cancelVendorPickupAddressChange`). No code. |
+| `/staff/vendors/{sellerId}/pickup-address` | `GET` (`getStaffVendorPickupAddress`; all four roles): the address, the waiting request (with `baseVersion` and `stale`) and how many paid orders nobody has collected yet. |
+| `/staff/vendors/{sellerId}/pickup-address/{changeId}/decision` | `POST` (`decideStaffVendorPickupAddress`; ADMIN and OPERATIONS): confirm the move or send it back, with a reason. Confirming updates the shop's one pickup point in place and raises its version. |
+
+**Extended schema (1).** `VendorStepUpIssueInput` gains the action `VENDOR_PICKUP_ADDRESS` and, with that action only, `expectedVersion` (the version of the pickup point the seller sees) and `address`. The code is bound to that exact address and version, so it cannot move the shop anywhere else. `POST /vendor/step-up` is otherwise unchanged.
+
+**New schemas (8).** `PickupAddressPoint`, `PickupAddressRequest`, `VendorPickupAddress`, `VendorPickupAddressInput`, `VendorPickupAddressCancelInput`, `StaffPickupAddress`, `StaffPickupAddressRequest` and `StaffPickupAddressDecisionInput`.
+
+**What a seller can and cannot do.** Only the owner of an APPROVED shop (403 otherwise). The new address must differ from the current one, be inside the delivery area (422 `OUTSIDE_COVERAGE`) and be asked against the current version (409 `VERSION_CONFLICT`). One request waits at a time (409 `ACTION_NOT_ALLOWED`). Opening hours are not part of it. A wrong, expired, spent or other-address code is 401 `UNAUTHORIZED` with the reason `PROOF_REJECTED`.
+
+**Privacy.** The audit trail records that a request was made, not the address. The e-mails to the shop say nothing about the address. The reason Operations gives is shown to the shop's owner in the seller app only, never in an e-mail.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of the five operations against the contract, and `npm run contract:check` passes.

@@ -4955,6 +4955,141 @@ contract.info.version = "1.2.23";
 contract.info.description +=
   "\n\nv1.2.23: CC-59 adds POST /staff/refund-obligations/{obligationId}/payment, with which Finance records that BeautyBOX has paid a shopper directly what the payment could no longer refund, and hasEmail on StaffReturnRequest. While returnRequestsEnabled is off, the return routes now go on once somebody has asked for a return, also after the last request is closed. Everything is additive.";
 
+// CC-60 (Phase 2, DR-213): a seller moves the shop's pickup address with an e-mailed code, and BeautyBOX
+// Operations confirms the move. The address stays as it is until Operations confirms.
+const pickupAddressFields = {
+  label: { type: "string", minLength: 2, maxLength: 80 },
+  addressText: { type: "string", minLength: 5, maxLength: 240 },
+  lat: { type: "number", minimum: -2.9, maximum: -1.0 },
+  lng: { type: "number", minimum: 28.8, maximum: 31.0 },
+};
+const pickupAddressNotes =
+  " Only the owner of an APPROVED shop (403 FORBIDDEN otherwise). The address must be new (409 ACTION_NOT_ALLOWED when it is the current one or when another request is already waiting), asked against the current version of the shop's pickup point (409 VERSION_CONFLICT) and inside the delivery area (422 OUTSIDE_COVERAGE). Opening hours are not part of it.";
+schemas.VendorStepUpIssueInput.properties.action.enum.push("VENDOR_PICKUP_ADDRESS");
+schemas.VendorStepUpIssueInput.properties.expectedVersion = {
+  ...m3bVersion,
+  description: "CC-60: required with action VENDOR_PICKUP_ADDRESS and refused with the other actions. The version of the shop's pickup address (PickupAddress.current.version) the seller is looking at.",
+};
+schemas.VendorStepUpIssueInput.properties.address = {
+  type: "object",
+  additionalProperties: false,
+  required: ["label", "addressText", "lat", "lng"],
+  properties: structuredClone(pickupAddressFields),
+  description: "CC-60: required with action VENDOR_PICKUP_ADDRESS and refused with the other actions. The exact new address the code is tied to.",
+};
+contract.paths["/vendor/step-up"].post.description +=
+  " CC-60: action VENDOR_PICKUP_ADDRESS e-mails a code bound to one exact new pickup address (address) and the version it was asked against (expectedVersion)." + pickupAddressNotes + " The same one-minute wait and limits apply.";
+Object.assign(schemas, {
+  PickupAddressPoint: m3bObject(["label", "addressText", "lat", "lng", "version"], {
+    ...structuredClone(pickupAddressFields),
+    version: { ...m3bVersion, description: "Changes every time the pickup address is moved. Every delivery quote made from the old address stops working then." },
+  }, "CC-60: where riders collect the shop's orders."),
+  PickupAddressRequest: m3bObject(["id", "label", "addressText", "lat", "lng", "state", "decisionNote", "decidedAt", "version", "createdAt"], {
+    id: m3bUuid, ...structuredClone(pickupAddressFields),
+    state: { type: "string", enum: ["PENDING", "APPROVED", "REJECTED", "CANCELLED"], description: "PENDING waits for BeautyBOX. APPROVED and REJECTED are decided by Operations; CANCELLED is withdrawn by the owner." },
+    decisionNote: m3bNullable({ type: "string", description: "The reason Operations gave. Shown to the shop's owner." }),
+    decidedAt: m3bNullable(m3bTime),
+    version: m3bVersion,
+    createdAt: m3bTime,
+  }, "CC-60: one request to move the pickup address."),
+  VendorPickupAddress: m3bObject(["current", "pending", "lastDecision"], {
+    current: m3bNullable(vendorRef("PickupAddressPoint")),
+    pending: m3bNullable({ ...vendorRef("PickupAddressRequest"), description: "The request waiting for BeautyBOX. At most one." }),
+    lastDecision: m3bNullable({ ...vendorRef("PickupAddressRequest"), description: "The last request Operations decided, kept so the shop can read a refusal and its reason." }),
+  }, "CC-60: the signed-in shop's pickup address and where a request to move it stands."),
+  VendorPickupAddressInput: m3bObject(["expectedVersion", "address", "stepUp"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    expectedVersion: { ...m3bVersion, description: "The PickupAddressPoint.version the seller is looking at, the one the code was issued for." },
+    address: { type: "object", additionalProperties: false, required: ["label", "addressText", "lat", "lng"], properties: structuredClone(pickupAddressFields) },
+    stepUp: m3bObject(["challengeId", "code"], {
+      challengeId: m3bUuid,
+      code: { type: "string", pattern: "^[0-9]{6}$" },
+    }, "The code from POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, for exactly this address and version. Spent by this request."),
+  }, "CC-60: ask BeautyBOX to move the pickup address."),
+  VendorPickupAddressCancelInput: m3bObject(["changeId", "expectedVersion"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    changeId: m3bUuid,
+    expectedVersion: { ...m3bVersion, description: "The request's own version." },
+  }, "CC-60: withdraw a request BeautyBOX has not decided."),
+  StaffPickupAddressRequest: m3bObject(["id", "label", "addressText", "lat", "lng", "state", "decisionNote", "decidedAt", "version", "createdAt", "baseVersion", "stale"], {
+    id: m3bUuid, ...structuredClone(pickupAddressFields),
+    state: { type: "string", enum: ["PENDING", "APPROVED", "REJECTED", "CANCELLED"] },
+    decisionNote: m3bNullable({ type: "string" }),
+    decidedAt: m3bNullable(m3bTime),
+    version: { ...m3bVersion, description: "Sent back as expectedVersion with the decision." },
+    createdAt: m3bTime,
+    baseVersion: { ...m3bVersion, description: "The version of the shop's pickup address the shop asked against." },
+    stale: { type: "boolean", description: "True when the pickup address has changed since: the request can only be sent back." },
+  }, "CC-60: a request waiting for Operations."),
+  StaffPickupAddress: m3bObject(["current", "pending", "lastDecision", "openOrders"], {
+    current: m3bNullable(vendorRef("PickupAddressPoint")),
+    pending: m3bNullable(vendorRef("StaffPickupAddressRequest")),
+    lastDecision: m3bNullable(vendorRef("PickupAddressRequest")),
+    openOrders: { ...m3bInt(0), description: "Paid orders of this shop that nobody has collected yet. The goods may still be at the old address." },
+  }, "CC-60: the shop's pickup address and the request to move it, for staff."),
+  StaffPickupAddressDecisionInput: m3bObject(["expectedVersion", "decision", "reason"], {
+    expectedVersion: { ...m3bVersion, description: "The request's own version." },
+    decision: { type: "string", enum: ["APPROVE", "REJECT"] },
+    reason: m3bReason,
+  }, "CC-60: confirm the move or send it back."),
+});
+Object.assign(contract.paths, {
+  "/vendor/pickup-address": {
+    get: vendorOperation({
+      operationId: "getVendorPickupAddress",
+      summary: "CC-60: the shop's pickup address and any request to move it",
+      description: "The shop comes from the session. Any member of the shop may read it; only the owner may ask to move it." + " A different expectedSellerId returns 409 ACCOUNT_CHANGED.",
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorPickupAddress"),
+    }),
+    post: vendorOperation({
+      operationId: "requestVendorPickupAddressChange",
+      summary: "CC-60: ask BeautyBOX to move the shop's pickup address",
+      description:
+        "Needs the e-mailed code from POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, for exactly this address and version (401 UNAUTHORIZED with the reason PROOF_REJECTED for a wrong, expired, spent or other-address code; five wrong guesses use the code up). Idempotent: repeating the same request with the same Idempotency-Key returns the same request without spending a second code. Creates a PENDING request and e-mails the shop's owners and contact address. Nothing changes for shoppers or riders until Operations confirms: the current address stays in use." +
+        pickupAddressNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorPickupAddressInput"),
+      status: "201",
+      responseDescription: "The request, waiting for BeautyBOX.",
+      response: vendorRef("PickupAddressRequest"),
+    }),
+  },
+  "/vendor/pickup-address/cancel": {
+    post: vendorOperation({
+      operationId: "cancelVendorPickupAddressChange",
+      summary: "CC-60: withdraw a request to move the pickup address",
+      description: "Only the owner. No code is needed, because it changes nothing live. Versioned (409 VERSION_CONFLICT) and idempotent. A request that Operations has already decided is 409 ACTION_NOT_ALLOWED; another shop's request is 404.",
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorPickupAddressCancelInput"),
+      response: vendorRef("PickupAddressRequest"),
+    }),
+  },
+  "/staff/vendors/{sellerId}/pickup-address": {
+    get: staffVendorOperation(["ADMIN", "OPERATIONS", "FINANCE", "SUPPORT"], {
+      operationId: "getStaffVendorPickupAddress",
+      summary: "CC-60: a shop's pickup address and the request to move it",
+      description: "Needs vendors.read (all four roles). A malformed id, an unknown id and the BeautyBOX seller are all 404.",
+      parameters: [vendorId("sellerId")],
+      response: vendorRef("StaffPickupAddress"),
+    }),
+  },
+  "/staff/vendors/{sellerId}/pickup-address/{changeId}/decision": {
+    post: staffVendorOperation(staffReviewers, {
+      operationId: "decideStaffVendorPickupAddress",
+      summary: "CC-60: confirm a shop's new pickup address, or send it back",
+      description:
+        "Needs vendors.approve (ADMIN and OPERATIONS; 403 for other roles). Versioned (409 VERSION_CONFLICT) and idempotent; a reason is required. Confirming updates the shop's one pickup point in place and raises its version, which ends every delivery quote made from the old address at payment; orders already paid keep the origin they were quoted from. A request already decided or withdrawn is 409 ACTION_NOT_ALLOWED, and so is a request that was asked against an older version of the pickup address (it can only be sent back). The shop's owners and contact address are e-mailed. Audited with the reason." + keyNotes,
+      parameters: [vendorId("sellerId"), vendorId("changeId"), ...vendorIdempotency],
+      body: vendorRef("StaffPickupAddressDecisionInput"),
+      response: vendorRef("StaffPickupAddress"),
+    }),
+  },
+});
+contract.info.version = "1.2.24";
+contract.info.description +=
+  "\n\nv1.2.24: CC-60 adds the pickup-address move. A seller asks with an e-mailed code (POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, then GET and POST /vendor/pickup-address and POST /vendor/pickup-address/cancel); BeautyBOX Operations confirms or sends it back (GET /staff/vendors/{sellerId}/pickup-address and POST its decision). Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

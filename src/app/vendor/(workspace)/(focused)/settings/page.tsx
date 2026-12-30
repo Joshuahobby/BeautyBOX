@@ -17,7 +17,7 @@ export default async function VendorSettingsPage() {
     <div className={styles.stack}>
       <VendorBackBar href="/vendor/shop" label={VENDOR_SHELL_COPY.backToShop} />
       <h1 className="page-title">Shop settings</h1>
-      <p className={styles.lead}>Personal details are hidden except the last digits. To change anything after your application is sent, contact BeautyBOX support.</p>
+      <p className={styles.lead}>Personal details are hidden except the last digits. To change anything else after your application is sent, contact BeautyBOX support.</p>
 
       <section className={styles.fieldset} aria-labelledby="shop-title">
         <h2 id="shop-title" className="section-title">Shop</h2>
@@ -49,6 +49,11 @@ export default async function VendorSettingsPage() {
         ) : (
           <p>Not set yet.</p>
         )}
+        {shop.dispatch && access.vendor.role === "OWNER" && access.vendor.sellerStatus === "APPROVED" ? (
+          <p>
+            <Link href="/vendor/pickup-address" className={styles.actionLink}>Change pickup address</Link>
+          </p>
+        ) : null}
       </section>
 
       <section className={styles.fieldset} aria-labelledby="payout-title">
