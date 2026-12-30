@@ -14,6 +14,14 @@ Initial verification in the working tree on `t3/staff-close-shop`, based on `6b8
 
 The checks used synthetic data and a local test database. Only the relevant integration and browser scenarios ran. No hosted deployment or physical device was tested.
 
+## Seller ID upload storage — 30 December 2026
+
+Production logs for the deployed `main` route showed `kyc_upload_target_failed`. The storage adapter on `origin/main` at `d0c36a9` requests a signed quarantine upload URL. The production database had neither default KYC bucket. With the founder's approval, the two buckets `kyc-quarantine` and `kyc-reviewed` were created via the Supabase Storage API. A read-only query of `storage.buckets` confirmed both have `public = false`. Using the locally held production profile and the Supabase client, `createSignedUploadUrl` for a randomly generated quarantine path succeeded; the URL was not printed and no object was uploaded.
+
+The founder then reported that the upload worked. Vercel production request logs show HTTP 200 for the upload-intent request at 16:31:53 UTC and finalization at 16:32:02 UTC on 30 December 2026. Runtime logs showed no error-level records in the ten-minute window ending at 16:33 UTC. This confirms those requests succeeded; it does not independently verify staff review of the document.
+
+Not run by the agent: a browser upload or staff review. Production safety rules prohibit synthetic test data there, and the agent did not use a real ID.
+
 ## Signature shopping bag, 29 December 2026
 
 After merging main at fb92a08 on 29 December 2026, source 9c222c0 passed npm run typecheck and npm run test:unit -- tests/unit/bag-drop tests/unit/cart-add-queue tests/unit/bag-assets (35 tests). The full browser and integration suites are left to CI for the merged code.
