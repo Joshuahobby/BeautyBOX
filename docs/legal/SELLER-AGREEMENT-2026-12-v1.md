@@ -136,11 +136,11 @@ Version 2026-12-v1.
 
 ## 11. Pausing, suspending and closing your shop
 
-11.1 You can ask us to pause your shop: call or e-mail us. A paused shop is hidden from shoppers, and orders that are already paid go on to delivery and payout.
+11.1 You can pause your shop yourself: in the seller app, open the Shop tab and choose "Pause my shop". A paused shop is hidden from shoppers and takes no new orders, and orders that are already paid go on to delivery and payout. You can open it again the same way. We e-mail the owners and the shop's contact address each time. If we paused your shop, only we can open it again.
 
 11.2 We may pause or suspend your shop if you break this agreement or the law, if a product is unsafe or not allowed, if you gave false information, if we suspect fraud, if there are many complaints, if you repeatedly miss orders, or if a regulator or court requires it. A suspended shop is hidden at once, unpaid checkouts stop, orders not yet collected are put on hold, and Operations may cancel your part of an order so that the rest is delivered. Payouts and profile changes are blocked while we look into it. We tell you why and what you can do, unless the law or safety stops us.
 
-11.3 You can ask us to close your shop when you have no active orders, your balance is not below zero and the return period of your last delivered order has ended. After that we pay your remaining balance on the next payout day. Your statements stay available to read.
+11.3 You can close your shop yourself: in the seller app, open Shop settings and choose "Close my shop". You type the word CLOSE and enter a code we e-mail to you. You can close it when you have no active orders, your balance is not below zero, the return period of your last delivered order has ended, no shopper has an open return request, and, if we owe you money, you have a payout account that we have checked. Your shop and products are hidden from shoppers at once. Closing is final: a closed shop is not opened again, so if you want to sell with us later, contact us. We pay your remaining balance on the next payout day, even if it is below the usual minimum. Your statements stay available to read, and we e-mail the owners and the shop's contact address when the shop is closed.
 
 11.4 We may end this agreement and close your shop by giving you 14 days' notice. We may do it at once for a serious breach, a product that is not allowed, fraud, or when the law or a regulator requires it. Orders that are already paid are completed or refunded as this agreement says, and we settle the money between us.
 
@@ -152,7 +152,7 @@ Version 2026-12-v1.
 
 12.2 You must accept the new version before your next payout and before you list a new product. Orders placed before keep the terms they were placed under.
 
-12.3 If you do not want to accept a new version, you can ask us to close your shop as section 11.3 says, and we pay you what you are owed under the terms you accepted.
+12.3 If you do not want to accept a new version, you can close your shop yourself as section 11.3 says, and we pay you what you are owed under the terms you accepted.
 
 ## 13. Taxes and your business
 

@@ -18,15 +18,22 @@ export const VENDOR_EMAIL_TEMPLATES = {
   VENDOR_SUSPENDED: ["Shop suspended", "Your shop has been suspended. Please contact BeautyBOX support."],
   VENDOR_RESUMED: ["Shop reinstated", "Your shop suspension has been lifted."],
   VENDOR_MFA_RESET: ["Two-step verification reset", "Your vendor account is in recovery. Contact BeautyBOX support immediately if you did not request this reset."],
-  // A change to the payout account (spec 4.3, point 4). Nothing about the account goes in the e-mail: no
-  // number, name or amount. Draft copy for the founder and legal review. E-mail only, never a push.
   // The shop's pickup address (DR-213). Nothing about the address goes in an e-mail. Draft copy for the
   // founder and legal review. E-mail only, never a push. The reason BeautyBOX gives for a refusal is shown
   // in the seller app only.
   VENDOR_PICKUP_ADDRESS_REQUESTED: ["Pickup address change received", "We received a request to move your shop's pickup address. Your current address stays in use until BeautyBOX confirms the new one. If you did not make this request, contact BeautyBOX support straight away."],
   VENDOR_PICKUP_ADDRESS_APPROVED: ["Pickup address changed", "BeautyBOX confirmed your new pickup address. Sign in to your seller account to see it. If you did not ask for this, contact BeautyBOX support straight away."],
   VENDOR_PICKUP_ADDRESS_REJECTED: ["Pickup address not changed", "BeautyBOX could not confirm the new pickup address. Your current address stays in use. Sign in to your seller account to see why."],
+  // A change to the payout account (spec 4.3, point 4). Nothing about the account goes in the e-mail: no
+  // number, name or amount. Draft copy for the founder and legal review. E-mail only, never a push.
   VENDOR_PAYOUT_DESTINATION_CHANGED: ["Payout account changed", "The payout account for your shop was changed. Payouts wait 24 hours while BeautyBOX Finance checks the new account. If you did not make this change, contact BeautyBOX support straight away."],
+  // The owner pauses or opens the shop (DR-214). The shop's owners and contact address are told, so a stolen
+  // sign-in cannot hide the shop quietly. E-mail only, never a push. Draft copy for the founder and legal review.
+  VENDOR_SHOP_PAUSED: ["Shop paused", "Your shop is paused. Shoppers cannot see it or order from it. Orders that are already paid go on as usual. Open it again from the Shop tab when you are ready. If you did not pause it, contact BeautyBOX support straight away."],
+  VENDOR_SHOP_OPENED: ["Shop open again", "Your shop is open again. Shoppers can see it and order from it. If you did not do this, contact BeautyBOX support straight away."],
+  // The owner closes the shop for good (DR-215). The shop's owners and contact address are told, so a stolen sign-in
+  // cannot close the shop quietly. E-mail only, never a push. Draft copy for the founder and legal review.
+  VENDOR_SHOP_CLOSED: ["Shop closed", "Your shop is closed and shoppers can no longer see it. BeautyBOX pays the balance in your account on the next payout day, and your statements stay available when you sign in. If you did not close it, contact BeautyBOX support straight away."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
   // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.

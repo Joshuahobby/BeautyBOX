@@ -5081,6 +5081,110 @@ contract.info.version = "1.2.24";
 contract.info.description +=
   "\n\nv1.2.24: CC-60 adds the pickup-address move. A seller asks with an e-mailed code (POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, then GET and POST /vendor/pickup-address and POST /vendor/pickup-address/cancel); BeautyBOX Operations confirms or sends it back (GET /staff/vendors/{sellerId}/pickup-address and POST its decision). Everything is additive.";
 
+// CC-61 (Phase 2, DR-214): the owner of an approved shop pauses it and opens it again. A paused shop is hidden from
+// shoppers and takes no new order; orders shoppers have already paid for go on. A pause BeautyBOX set cannot be
+// undone here.
+const shopStatusNotes =
+  " Only the owner of an APPROVED shop (403 FORBIDDEN otherwise, also for a suspended or closed shop). The shop is the session's; a different expectedSellerId returns 409 ACCOUNT_CHANGED.";
+Object.assign(schemas, {
+  VendorShopStatus: m3bObject(["state", "version"], {
+    state: { type: "string", enum: ["OPEN", "PAUSED"], description: "PAUSED hides the shop from shoppers. It says nothing about who paused it: only a pause the owner made can be undone with POST /vendor/shop-status." },
+    version: { ...m3bVersion, description: "The shop's version. Send it back with the change." },
+  }, "CC-61: whether the signed-in shop is open to shoppers."),
+  VendorShopStatusInput: m3bObject(["expectedVersion", "state"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    expectedVersion: { ...m3bVersion, description: "The VendorShopStatus.version the owner is looking at." },
+    state: { type: "string", enum: ["OPEN", "PAUSED"], description: "The state to move the shop to." },
+  }, "CC-61: pause the shop, or open it again."),
+});
+Object.assign(contract.paths, {
+  "/vendor/shop-status": {
+    get: vendorOperation({
+      operationId: "getVendorShopStatus",
+      summary: "CC-61: whether the shop is open to shoppers or paused",
+      description: "Any member of the shop may read it; only the owner may change it." + " A different expectedSellerId returns 409 ACCOUNT_CHANGED.",
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorShopStatus"),
+    }),
+    post: vendorOperation({
+      operationId: "setVendorShopStatus",
+      summary: "CC-61: pause the shop, or open it again",
+      description:
+        "No code is asked for: it hides the shop, moves no money and is undone with one tap. Versioned (409 VERSION_CONFLICT) and idempotent: repeating the same request with the same Idempotency-Key returns where the shop stands now and changes nothing. Asking for the state the shop is already in is 409 ACTION_NOT_ALLOWED, and so is opening a shop that BeautyBOX paused (its owner can only ask BeautyBOX to open it). Pausing hides the shop and its products from shoppers and takes no new order; orders shoppers have already paid for go on, and the shop can still accept, prepare and hand them over, and cancel one it cannot fill. The shop's owners and contact address are e-mailed, and the change is audited." +
+        shopStatusNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorShopStatusInput"),
+      response: vendorRef("VendorShopStatus"),
+    }),
+  },
+});
+contract.info.version = "1.2.25";
+contract.info.description +=
+  "\n\nv1.2.25: CC-61 adds GET and POST /vendor/shop-status, with which the owner of an approved shop pauses it and opens it again. Everything is additive.";
+
+// CC-62 (Phase 2, DR-215): the owner of an approved shop closes it for good. The owner types the word CLOSE and
+// confirms with an e-mailed code; BeautyBOX staff cannot open a closed shop again. A closed shop's owner can still
+// read the shop's money and statements.
+const closeShopBlockerCodes = ["ACTIVE_ORDERS", "BALANCE_BELOW_ZERO", "RETURN_PERIOD_OPEN", "OPEN_RETURN_REQUESTS", "PAYOUT_ACCOUNT_MISSING"];
+const closeShopNotes =
+  " Only the owner of an APPROVED shop (403 FORBIDDEN otherwise, also for a suspended shop, and for a closed one except when POST repeats the request that closed it). The shop is the session's; a different expectedSellerId returns 409 ACCOUNT_CHANGED.";
+schemas.VendorStepUpIssueInput.properties.action.enum.push("VENDOR_CLOSE_SHOP");
+schemas.VendorStepUpIssueInput.properties.expectedVersion.description =
+  "CC-60 and CC-62: required with action VENDOR_PICKUP_ADDRESS (the version of the shop's pickup address, PickupAddress.current.version) and with action VENDOR_CLOSE_SHOP (the shop's version, VendorCloseShop.version), and refused with the other actions.";
+contract.paths["/vendor/step-up"].post.description +=
+  " CC-62: action VENDOR_CLOSE_SHOP e-mails a code bound to closing this shop at the version it was asked against (expectedVersion). It is refused with 409 ACTION_NOT_ALLOWED, and no code is sent, while anything in VendorCloseShop.blockers stands in the way." + closeShopNotes + " The same one-minute wait and limits apply. Address is refused with this action.";
+Object.assign(schemas, {
+  VendorCloseShopBlocker: m3bObject(["code", "message"], {
+    code: { type: "string", enum: closeShopBlockerCodes, description: "ACTIVE_ORDERS: an order is paid and not yet delivered or cancelled, or a payment is still in flight. BALANCE_BELOW_ZERO: the shop owes BeautyBOX. RETURN_PERIOD_OPEN: the last delivered order can still be returned (seven days). OPEN_RETURN_REQUESTS: a shopper has asked to return something and nobody has decided. PAYOUT_ACCOUNT_MISSING: the shop has money to be paid and no verified payout account." },
+    message: { type: "string", description: "What the owner is told, in plain words." },
+  }, "CC-62: one thing that stands in the way of closing."),
+  VendorCloseShop: m3bObject(["version", "balanceRwf", "blockers"], {
+    version: { ...m3bVersion, description: "The shop's version. Send it back with the request for a code and with the closing." },
+    balanceRwf: { type: "integer", description: "What BeautyBOX holds for the shop, in whole RWF. Below zero when the shop owes BeautyBOX." },
+    blockers: { type: "array", items: vendorRef("VendorCloseShopBlocker"), description: "Empty when the shop can be closed." },
+  }, "CC-62: whether the signed-in shop can be closed, and what stands in the way."),
+  VendorCloseShopInput: m3bObject(["expectedVersion", "confirm", "stepUp"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    expectedVersion: { ...m3bVersion, description: "The VendorCloseShop.version the owner is looking at, the one the code was issued for." },
+    confirm: { type: "string", enum: ["CLOSE"], description: "The word the owner types." },
+    stepUp: m3bObject(["challengeId", "code"], {
+      challengeId: m3bUuid,
+      code: { type: "string", pattern: "^[0-9]{6}$" },
+    }, "The code from POST /vendor/step-up with action VENDOR_CLOSE_SHOP, for exactly this shop and version. Spent by this request."),
+  }, "CC-62: close the shop for good."),
+  VendorShopClosed: m3bObject(["state", "version"], {
+    state: { type: "string", enum: ["CLOSED"] },
+    version: { ...m3bVersion, description: "The shop's version after closing." },
+  }, "CC-62: the shop is closed."),
+});
+Object.assign(contract.paths, {
+  "/vendor/close-shop": {
+    get: vendorOperation({
+      operationId: "getVendorCloseShop",
+      summary: "CC-62: whether the shop can be closed and what stands in the way",
+      description: "Any member of the shop may read it; only the owner may close the shop. Read-only and never cached." + closeShopNotes,
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorCloseShop"),
+    }),
+    post: vendorOperation({
+      operationId: "closeVendorShop",
+      summary: "CC-62: close the shop for good",
+      description:
+        "Needs the typed word (confirm: CLOSE) and the e-mailed code from POST /vendor/step-up with action VENDOR_CLOSE_SHOP, for exactly this shop and version (401 UNAUTHORIZED with the reason PROOF_REJECTED for a wrong, expired, spent or other-shop code; five wrong guesses use the code up). Versioned (409 VERSION_CONFLICT) and idempotent: repeating the same request with the same Idempotency-Key returns the same answer, also from a session the closing has just ended, and spends no second code. Refused with 409 ACTION_NOT_ALLOWED while anything in VendorCloseShop.blockers stands in the way; the answer says what. Closing hides the shop and its products from shoppers at once (the public shop page answers 404), ends a pause, schedules every KYC document for deletion 90 days later, e-mails the shop's owners and contact address and is audited. BeautyBOX staff cannot open a closed shop again. The shop's balance is paid on the next payout day, below the usual minimum too. A closed shop's owner can still read GET /vendor/money and GET /vendor/statements, and nothing else answers for the shop." +
+        closeShopNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorCloseShopInput"),
+      response: vendorRef("VendorShopClosed"),
+    }),
+  },
+});
+for (const route of ["/vendor/money", "/vendor/statements", "/vendor/statements/{month}", "/vendor/statements/{month}/csv"]) {
+  contract.paths[route].get.description += " CC-62: the owner of a closed shop can still read this.";
+}
+contract.info.version = "1.2.26";
+contract.info.description +=
+  "\n\nv1.2.26: CC-62 adds GET and POST /vendor/close-shop, with which the owner of an approved shop closes it for good, and action VENDOR_CLOSE_SHOP on POST /vendor/step-up. The money and statement reads now also answer for a closed shop's owner. Everything is additive.";
+
 // CC-64 (DR-218): the shop link is generated from the name.
 contract.info.version = "1.2.28";
 contract.info.description +=

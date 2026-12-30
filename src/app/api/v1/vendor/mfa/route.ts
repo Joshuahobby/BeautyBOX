@@ -6,8 +6,9 @@ import { vendorFrom } from "@/server/http/vendor";
 
 export const dynamic = "force-dynamic";
 
-// Only these two endpoints accept a vendor in recovery, so they can finish re-enrolling.
-const access = { allowDraft: true, allowPending: true, allowRecoveryEnrollment: true } as const;
+// Only these two endpoints accept a vendor in recovery, so they can finish re-enrolling. A closed shop's owner
+// still signs in with two-step verification to read the shop's money (DR-215).
+const access = { allowDraft: true, allowPending: true, allowClosed: true, allowRecoveryEnrollment: true } as const;
 
 // Contract getVendorMfa
 export const GET = withApi(async (request: NextRequest, _params, ctx) => {

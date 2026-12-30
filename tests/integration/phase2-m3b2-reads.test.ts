@@ -882,12 +882,12 @@ describe("payout-eligible sellers for Finance", () => {
     expect(rows.map((row) => row.sellerName)).toEqual(["Large Shop", "Empty Shop", "Small Shop"]);
     expect(Object.keys(rows[0]!).sort()).toEqual([
       "fastPayoutEnabled", "hasOutstandingPayout", "heldForReturnsRwf", "maturedRwf", "negativeBalanceSince", "payoutDestinationMasked", "payoutDestinationVerifiedAt", "payoutDestinationVersion",
-      "payoutHoldActive", "payoutMethod", "pendingRwf", "sellerId", "sellerName", "totalRwf",
+      "payoutHoldActive", "payoutMethod", "pendingRwf", "sellerId", "sellerName", "shopClosed", "totalRwf",
     ]);
     const largeNet = Number(large.slice.vendorNetRwf);
     expect(rows[0]).toMatchObject({
       sellerId: large.sellerId, maturedRwf: largeNet, pendingRwf: 0, totalRwf: largeNet, payoutHoldActive: true, fastPayoutEnabled: true, negativeBalanceSince: null,
-      payoutMethod: "MTN_MOMO_RWA", payoutDestinationMasked: "0788 ••• 999", payoutDestinationVersion: 4, hasOutstandingPayout: false,
+      payoutMethod: "MTN_MOMO_RWA", payoutDestinationMasked: "0788 ••• 999", payoutDestinationVersion: 4, hasOutstandingPayout: false, shopClosed: false,
     });
     expect(rows[0]!.payoutDestinationVerifiedAt).not.toBeNull();
     expect(rows[1]).toMatchObject({ sellerId: empty.sellerId, maturedRwf: 0, pendingRwf: 0, totalRwf: 0, payoutMethod: null, payoutDestinationMasked: null, payoutDestinationVerifiedAt: null, hasOutstandingPayout: false });

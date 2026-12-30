@@ -594,6 +594,50 @@ Contract version 1.2.24, 30 December 2026 (DR-213). Strictly additive: 4 new pat
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the five operations against the contract, and `npm run contract:check` passes.
 
+## CC-61 — The owner pauses the shop and opens it again (Phase 2)
+
+Contract version 1.2.25, 30 December 2026 (DR-214). Strictly additive: 1 new path with 2 operations and 2 new schemas. The contract goes from 173 paths, 205 operations and 230 schemas to 174, 207 and 232. Paths are relative to `/api/v1`. The migration behind it is `20261230200000_phase2_shop_pause`.
+
+**New path.**
+
+| Path | What it does |
+| --- | --- |
+| `/vendor/shop-status` | `GET` (`getVendorShopStatus`): whether the signed-in shop is `OPEN` or `PAUSED`, with its `version`. `POST` (`setVendorShopStatus`): the owner pauses the shop or opens it again, sending the version and the state wanted. Idempotent and versioned. No code is needed. |
+
+**New schemas (2).** `VendorShopStatus` and `VendorShopStatusInput`.
+
+**What a seller can and cannot do.** Only the owner of an APPROVED shop (403 otherwise, also for a suspended or closed shop). A stale version is 409 `VERSION_CONFLICT`. Asking for the state the shop is already in is 409 `ACTION_NOT_ALLOWED`, and so is opening a shop that BeautyBOX paused: the response carries no sign of who paused it, only a pause the owner made can be undone here. A different `expectedSellerId` is 409 `ACCOUNT_CHANGED`.
+
+**What a pause does.** The shop and its products are hidden from shoppers (and `GET /shops/{slug}` answers `PAUSED`), and it takes no new order. Orders shoppers have already paid for go on: the shop can still accept, get ready, hand over and cancel them. The owners and the contact address are e-mailed, and the change is audited (`VENDOR_PAUSED_BY_OWNER`, `VENDOR_OPENED_BY_OWNER`).
+
+**Changed behaviour with no contract change.** A shop that its owner paused can handle paid orders; before, any paused shop was refused every order command with "Your access to this shop is paused.". A shop that BeautyBOX paused or suspended is still refused. Staff approve, suspend and resume (`POST /staff/vendors/{sellerId}/decision`) also end a pause the owner made.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations against the contract, and `npm run contract:check` passes.
+
+## CC-62 — The owner closes the shop for good (Phase 2)
+
+Contract version 1.2.26, 30 December 2026 (DR-215). Strictly additive: 1 new path with 2 operations and 4 new schemas, one new value of an existing field. The contract goes from 174 paths, 207 operations and 232 schemas to 175, 209 and 236. Paths are relative to `/api/v1`. No migration.
+
+**New path.**
+
+| Path | What it does |
+| --- | --- |
+| `/vendor/close-shop` | `GET` (`getVendorCloseShop`): the shop's `version`, what BeautyBOX holds for it (`balanceRwf`, below zero when the shop owes BeautyBOX) and `blockers`, the reasons it cannot be closed yet (empty when it can). `POST` (`closeVendorShop`): the owner closes the shop, sending the version, the word `CLOSE` and the e-mailed code. Idempotent and versioned. |
+
+**New schemas (4).** `VendorCloseShop`, `VendorCloseShopBlocker`, `VendorCloseShopInput` and `VendorShopClosed`.
+
+**Changed value.** `POST /vendor/step-up` takes a new `action`, `VENDOR_CLOSE_SHOP`, with `expectedVersion` (the shop's version) and nothing else; `address` is refused with it. The e-mailed code is tied to this shop at that version.
+
+**Blockers.** `ACTIVE_ORDERS` (an order is paid and not yet delivered or cancelled, or a payment is in flight or taken and the order waits on stock; a part of an order that was delivered without it does not count), `BALANCE_BELOW_ZERO`, `RETURN_PERIOD_OPEN` (up to and including 168 hours after the last delivery), `OPEN_RETURN_REQUESTS` and `PAYOUT_ACCOUNT_MISSING` (the shop is owed money and has no payout account that Finance has checked: verified, and not changed since). While any stands, `POST /vendor/step-up` answers 409 `ACTION_NOT_ALLOWED` and sends no code, and `POST /vendor/close-shop` answers the same; the blockers are read again when the shop is closed.
+
+**What a seller can and cannot do.** Only the owner of an APPROVED shop (403 otherwise). A stale version is 409 `VERSION_CONFLICT`; a wrong, expired, spent or other-shop code is 401 `UNAUTHORIZED` with the reason `PROOF_REJECTED`; any word but `CLOSE` is 422. Repeating the same request with the same `Idempotency-Key` returns the same answer, also from the session the closing has just ended, and spends no second code. A different `expectedSellerId` is 409 `ACCOUNT_CHANGED`.
+
+**What closing does.** The shop and its products are hidden from shoppers and `GET /shops/{slug}` answers 404. A pause ends. Every identity document is scheduled for deletion 90 days later. The owners and the contact address are e-mailed, and the change is audited (`VENDOR_SHOP_CLOSED`). BeautyBOX pays the balance on the next payout day, below the RWF 5,000 minimum too. BeautyBOX staff have no way to open a closed shop.
+
+**Changed behaviour with no contract change.** The owner of a closed shop can still call `GET /vendor/money`, `GET /vendor/statements`, `GET /vendor/statements/{month}` and `GET /vendor/statements/{month}/csv`; every other seller route answers 403 for a closed shop, as before. Finance's payout list on the staff Finance page (not part of the contract) now includes a closed shop and marks it; a payout reservation for it ignores the minimum.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations and of the new step-up action against the contract, and `npm run contract:check` passes.
+
 ## CC-64 — Generate the shop web link from the shop name
 
 Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.

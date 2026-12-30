@@ -22,6 +22,7 @@ import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { VendorContext } from "@/modules/vendors/identity";
+import { MAY_HANDLE_PAID_ORDERS_SELECT, mayHandlePaidOrders, type ShopStanding } from "@/modules/vendors/standing";
 import { openShopperChoiceIfNeeded } from "./choice";
 import { startVendorOrderSla } from "./sla";
 import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
@@ -169,22 +170,18 @@ async function cancellableSlice(tx: Tx, order: Order, vendorOrderId: string, who
   return slice;
 }
 
-type ShopStanding = { type: string; status: string; isActive: boolean; isPaused: boolean };
 type MemberStanding = { isActive: boolean; sellerId: string; authUserId: string; credentialEpoch: number; mfaState: string };
 
 const MEMBER_STANDING = { isActive: true, sellerId: true, authUserId: true, credentialEpoch: true, mfaState: true } as const;
 
 /**
- * Whether a shop's member may act for the shop now: an approved, active marketplace shop that is
- * not paused, and an active member who is not in a two-step verification reset. A signed-in member
+ * Whether a shop's member may act for the shop now: an approved, active marketplace shop that BeautyBOX
+ * has not paused (a shop its owner paused still may: mayHandlePaidOrders), and an active member who is not in a two-step verification reset. A signed-in member
  * (VendorContext) must also still be on the credentials it signed in with.
  */
 function shopMayAct(who: SliceCanceller, member: MemberStanding, shop: ShopStanding): boolean {
   return (
-    shop.type === "THIRD_PARTY" &&
-    shop.status === "APPROVED" &&
-    shop.isActive &&
-    !shop.isPaused &&
+    mayHandlePaidOrders(shop) &&
     member.isActive &&
     member.mfaState !== "RECOVERY_PENDING" &&
     (!isVendorContext(who) ||
@@ -209,7 +206,7 @@ async function authorizeSliceCancel(tx: Tx, who: SliceCanceller, slice: { seller
   if (actor.type === "VENDOR" && actor.id) {
     const member = await tx.sellerMembership.findUnique({
       where: { id: actor.id },
-      select: { ...MEMBER_STANDING, seller: { select: { type: true, status: true, isActive: true, isPaused: true } } },
+      select: { ...MEMBER_STANDING, seller: { select: MAY_HANDLE_PAID_ORDERS_SELECT } },
     });
     if (!member || member.sellerId !== slice.sellerId) throw forbidden(NOT_YOUR_SHOP);
     if (!shopMayAct(who, member, member.seller)) throw forbidden(ACCESS_PAUSED);
