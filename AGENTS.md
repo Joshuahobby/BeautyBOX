@@ -38,7 +38,7 @@ Use one BeautyBOX vocabulary and the existing founder decision log. See `docs/ag
 - **`docs/RELEASE-CHECKLIST.md`:** update a gate's row when its status changes.
 - **A new migration:** list it in the RELEASE-CHECKLIST migration item and in the staging steps of `docs/DEPLOYMENT.md`.
 - **Wording:** plain English. Write dates as absolute dates (for example "24 November 2026"), never "today".
-- **Numbering:** the next decision is **DR-220**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-66**; CC-23 is reserved for PR #3. DR-218, CC-64 and contract version 1.2.28 belong to draft PR #134 (automatic shop links), which is not on this branch.
+- **Numbering:** the next decision is **DR-220**. DR-048 and DR-049 are reserved for PR #3. The next contract change is **CC-66**; CC-23 is reserved for PR #3. DR-211 through DR-217, DR-219, CC-60 through CC-63 and CC-65 are allocated to pending seller changes.
 
 ## Safety rules
 

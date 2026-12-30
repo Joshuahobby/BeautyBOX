@@ -1261,14 +1261,6 @@ const vendorOperation = ({ operationId, summary, description, security, paramete
 });
 const vendorEntityType = { type: "string", enum: ["REGISTERED_BUSINESS", "INDIVIDUAL"] };
 const vendorDocTypes = ["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"];
-const vendorSlug = {
-  type: "string",
-  minLength: 3,
-  maxLength: 60,
-  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-  description:
-    "Lower-case shop address. Not one of: shop, staff, vendor, sell, api, media, admin, beautybox, help, cart, checkout, orders, payment, order-access, launching-soon, and not used by another shop.",
-};
 const vendorMobile = {
   type: "string",
   minLength: 1,
@@ -1305,8 +1297,7 @@ Object.assign(schemas, {
     properties: {
       expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
       onboardingStep: { type: "integer", minimum: 1, maximum: 4, description: "The step being saved. The furthest step reached is kept." },
-      shopName: { type: "string", minLength: 2, maxLength: 80 },
-      slug: vendorSlug,
+      shopName: { type: "string", minLength: 2, maxLength: 80, description: "The server generates the shop link from this name and adds a suffix if needed." },
       bio: { type: ["string", "null"], maxLength: 600 },
       neighborhood: { type: "string", minLength: 2, maxLength: 80 },
       entityType: vendorEntityType,
@@ -1353,7 +1344,7 @@ Object.assign(schemas, {
       lastSubmittedAt: { type: ["string", "null"], format: "date-time" },
       reviewNote: { type: ["string", "null"], description: "Staff feedback; present only while the application is REJECTED." },
       shopName: { type: "string" },
-      slug: { type: ["string", "null"] },
+      slug: { type: ["string", "null"], description: "Generated shop address under /shops/. Null until the shop name is saved." },
       bio: { type: ["string", "null"] },
       neighborhood: { type: ["string", "null"] },
       entityType: { anyOf: [vendorEntityType, { type: "null" }] },
@@ -5274,9 +5265,14 @@ contract.info.version = "1.2.27";
 contract.info.description +=
   "\n\nv1.2.27: CC-63 adds POST /staff/vendors/{sellerId}/close-notice and POST /staff/vendors/{sellerId}/close, with which an administrator gives a shop 14 days' notice and closes it (Seller Agreement 11.4), and the nullable close on StaffVendorDetail. Verifying a payout account now also works for a closed shop. Everything is additive.";
 
+// CC-64 (DR-218): the shop link is generated from the name.
+contract.info.version = "1.2.28";
+contract.info.description +=
+  "\n\nv1.2.28: CC-64 removes slug from PUT /vendor/onboarding requests. The server generates it from shopName and returns it in the application.";
+
 // ---- v1.2.29 (CC-65, DR-219): a payment and a shop that stops taking orders ----------------------
 // No path, operation or schema is added or changed: two operations answer differently in a case
-// that had no rule before. Version 1.2.28 is CC-64, which is built on another branch.
+// that had no rule before.
 contract.paths["/checkouts/{checkoutId}/payments"].post.description =
   (contract.paths["/checkouts/{checkoutId}/payments"].post.description ?? "") +
   " CC-65: a marketplace shop of the bag that was closed, suspended or paused in the moment before the payment is refused with 409 STOCK_CHANGED, like any item that can no longer be bought, and no money is requested.";
@@ -5290,7 +5286,7 @@ contract.paths["/checkouts/{checkoutId}/payments"].post.description =
 }
 contract.info.version = "1.2.29";
 contract.info.description +=
-  "\n\nv1.2.29: CC-65 changes no path, operation or schema. A payment for a bag with a marketplace shop that stopped taking orders in the moment before is refused (409 STOCK_CHANGED). When a shop stops while a payment is with the provider, its part of the order becomes ON_HOLD when the payment is confirmed and is cancelled at once, with its refund owed, also when the paid order itself waits for stock; POST /staff/orders/{orderId}/cancel-suspended-slice also cancels such a part. Version 1.2.28 is CC-64, on another branch.";
+  "\n\nv1.2.29: CC-65 changes no path, operation or schema. A payment for a bag with a marketplace shop that stopped taking orders in the moment before is refused (409 STOCK_CHANGED). When a shop stops while a payment is with the provider, its part of the order becomes ON_HOLD when the payment is confirmed and is cancelled at once, with its refund owed, also when the paid order itself waits for stock; POST /staff/orders/{orderId}/cancel-suspended-slice also cancels such a part.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

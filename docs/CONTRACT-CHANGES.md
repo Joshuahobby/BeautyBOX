@@ -665,9 +665,17 @@ Contract version 1.2.27, 30 December 2026 (DR-216). Strictly additive: 2 new pat
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations against the contract (no session, the wrong role, an unknown shop, a stale version, a malformed body, notice before and after the 14 days, an order in the way, a repeat with the same key), and `npm run contract:check` passes.
 
+## CC-64 — Generate the shop web link from the shop name
+
+Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.
+
+`PUT /api/v1/vendor/onboarding` now accepts the shop name without a separate link. The server generates `slug` on the first save of `shopName` and when the draft name changes. It adds a suffix for a duplicate and keeps that suffix on repeated saves of the same name. The response still includes `slug`. The client displays the returned address after saving.
+
+This changes the request contract. A client that sends `slug` receives HTTP 422, even if it also supplies a name. Release the form and API together. An older open form needs a reload. No migration or change to published shop addresses.
+
 ## CC-65 — A payment and a shop that stops taking orders (Phase 2)
 
-Contract version 1.2.29, 30 December 2026 (DR-219). **No path, operation or schema is added or changed:** the contract stays at 177 paths, 211 operations and 242 schemas. Two operations answer differently in a case that had no rule before, and their descriptions say so. No migration. Version 1.2.28 is CC-64, which is built on another branch (draft PR #134) and is not part of this one.
+Contract version 1.2.29, 30 December 2026 (DR-219). **No path, operation or schema is added or changed:** the contract stays at 177 paths, 211 operations and 242 schemas. Two operations answer differently in a case that had no rule before, and their descriptions say so. No migration. It follows version 1.2.28 (CC-64, the shop web link).
 
 **Changed behaviour.**
 
