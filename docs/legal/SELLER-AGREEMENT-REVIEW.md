@@ -1,6 +1,6 @@
 # Seller Agreement 2026-12-v1: what each reviewer must confirm
 
-**Status: draft of 30 December 2026.** Written by engineering from the founder's decisions. It is not legal advice, and it has not been reviewed by counsel, the Rwanda Revenue Authority (RRA), the Rwanda Food and Drugs Authority (Rwanda FDA) or a data protection officer. The text to read is [SELLER-AGREEMENT-2026-12-v1.md](SELLER-AGREEMENT-2026-12-v1.md). It is generated from `src/content/seller-agreement.ts`, which is the text sellers will see.
+**Status: the founder approved the text on 30 December 2026.** Written by engineering from the founder's decisions. It is not legal advice, and it has not been reviewed by counsel, the Rwanda Revenue Authority (RRA), the Rwanda Food and Drugs Authority (Rwanda FDA) or a data protection officer. The text to read is [SELLER-AGREEMENT-2026-12-v1.md](SELLER-AGREEMENT-2026-12-v1.md). It is generated from `src/content/seller-agreement.ts`, which is the text sellers will see.
 
 **Nothing opens by merging this.** Applications stay closed until the founder switches `vendorSignupEnabled` on in Staff → Settings. No application has ever been sent, so nobody has accepted a version yet, and the text can still change under the same version. After the first seller accepts, any change of terms is a new version (DR-175).
 
@@ -73,7 +73,7 @@ If you want something else promised, build it first.
 
 ## 8. After approval
 
-1. The founder approves the text, or sends changes. Counsel's changes are made in `src/content/seller-agreement.ts`.
+1. The founder approved the text on 30 December 2026. Counsel's changes, if any, are made in `src/content/seller-agreement.ts`.
 2. Run `npm run agreement:export` to refresh the readable copy. A unit test fails while it is out of date.
 3. If the text changes after the first seller has accepted, add a new version instead: add the new text to `PUBLISHED` in `src/modules/vendors/agreement.ts`, move `AGREEMENT_VERSION` to it, update `AGREEMENT_SUMMARY_VERSION`, and keep the old text so that what each seller accepted can still be read.
 4. The founder switches `vendorSignupEnabled` on only after P2-G1 is closed.
