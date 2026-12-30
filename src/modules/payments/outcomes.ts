@@ -9,6 +9,7 @@ import { WITHOUT_PERSONAL_DETAILS } from "@/modules/checkout/invalidation";
 import { openRefundCase } from "@/modules/refunds/cases";
 import { createNotificationIntent } from "@/modules/notifications/intents";
 import { startVendorOrderSla } from "@/modules/orders/sla";
+import { holdStoppedShopSlices } from "@/modules/orders/stopped-shops";
 import { lockVendorOrders, openThirdPartySlices, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
@@ -40,7 +41,8 @@ const PROVIDER_ACTOR: Actor = { type: "PROVIDER", id: null };
 
 /**
  * Lock order (DR-011): checkout -> order -> vendor_orders (-> fulfillments -> fulfillment_stops)
- * -> attempt (-> reservation -> lots), as in start-payment.
+ * -> attempt (-> reservation -> lots), as in start-payment. A payment that is applied to an order
+ * with a marketplace shop's slice ends with the shops of those slices, shared (settleShopSlices).
  * Every branch below that writes the order row, including the payment-state-only writes, then
  * calls syncFirstPartySlices under these locks, so a slice the M1 build left behind during a
  * rollback is repaired by the next verified outcome (DR-156).
@@ -79,6 +81,9 @@ async function lockPaymentAggregate(tx: Tx, attemptId: string, options: { withSt
  *
  * The caller must have set the command timeouts (setCommandTimeouts) and hold the order, its
  * slices, its trips and its stops, locked in DR-011 order before any later lock.
+ *
+ * It does not look at the shops. A verified payment goes through settleShopSlices, which first
+ * takes out the slices of shops that stopped taking orders.
  */
 export async function openPaidShopSlices(tx: Tx, orderId: string, paidAt: Date): Promise<string[]> {
   const opened = await openThirdPartySlices(tx, orderId, paidAt, startVendorOrderSla);
@@ -86,6 +91,32 @@ export async function openPaidShopSlices(tx: Tx, orderId: string, paidAt: Date):
   const fulfillment = await ensurePrimaryFulfillment(tx, orderId);
   await ensureStopsForOrder(tx, orderId, fulfillment.id);
   return opened.map((slice) => slice.id);
+}
+
+/**
+ * The marketplace shops' slices of an order whose payment has just been applied and whose stock is
+ * fully allocated (DR-219). A shop that was closed, suspended or paused before this payment was
+ * confirmed does not get its slice: it is put on hold and cancelled at once by a job
+ * (holdStoppedShopSlices), so its stock goes back and its refund is owed. Every other shop's slice
+ * opens as before (openPaidShopSlices).
+ *
+ * The shops are read under a shared seller lock, the last lock of DR-011: call this after every
+ * other lock of the payment (the receipt, the checkout, the cart and the guest session). A shop
+ * changes its standing under the same lock, so this either sees the change or the change waits
+ * until the payment has committed and then finds a paid order in flight.
+ *
+ * `nothingLeft`: every item of the order is on hold with a shop that stopped, so the whole order is
+ * about to be cancelled and the shopper is not told it is confirmed.
+ */
+async function settleShopSlices(tx: Tx, orderId: string, paidAt: Date): Promise<{ held: string[]; nothingLeft: boolean }> {
+  const held = await holdStoppedShopSlices(tx, orderId, paidAt);
+  await openPaidShopSlices(tx, orderId, paidAt);
+  if (held.length === 0) return { held, nothingLeft: false };
+  const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { snapshotRevision: true } });
+  const going = await tx.vendorOrder.count({
+    where: { orderId, snapshotRevision: order.snapshotRevision, supersededAt: null, id: { notIn: held }, state: { not: "CANCELLED_BEFORE_PICKUP" } },
+  });
+  return { held, nothingLeft: going === 0 };
 }
 
 export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedSuccess): Promise<SuccessResult> {
@@ -242,9 +273,6 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
         : { state: "ON_HOLD", holdReason: "STOCK_UNAVAILABLE", paymentState: "PAID", paidAt: at, version: { increment: 1 } },
     });
     await syncFirstPartySlices(tx, order.id);
-    // The shops' slices open only when every unit is allocated. On a stock hold they stay
-    // AWAITING_PAYMENT, with no deadline, stop, SLA check or notice, until the hold is resolved.
-    if (allocated && shopSlices > 0) await openPaidShopSlices(tx, order.id, at);
     if (!allocated) {
       await openRefundCase(tx, {
         orderId: order.id,
@@ -255,15 +283,29 @@ export async function applyVerifiedSuccess(attemptId: string, outcome: VerifiedS
     }
     await closeCheckout(tx, checkout.id, checkout.state);
     await convertCartAndOpenFresh(tx, checkout.cartId);
-    if (allocated) await queueAlerts(tx, order.id, "PAYMENT", "CONFIRMED");
+    // The shops' slices open only when every unit is allocated. On a stock hold they stay
+    // AWAITING_PAYMENT, with no deadline, stop, SLA check or notice, until the hold is resolved.
+    // Either way a shop that had stopped taking orders does not keep its slice: it is held and
+    // cancelled (DR-219), so resolving a stock hold never opens it.
+    // Here, after every other lock of the payment: this step locks the shops (DR-011, DR-219).
+    // What follows only adds rows of this order.
+    const shops = shopSlices === 0
+      ? { held: [], nothingLeft: false }
+      : allocated
+        ? await settleShopSlices(tx, order.id, at)
+        : { held: await holdStoppedShopSlices(tx, order.id, at), nothingLeft: false };
+    // An order whose every item is with a shop that stopped is about to be cancelled: the shopper
+    // hears that the payment arrived and that we will be in touch, not that the order is confirmed.
+    const confirmed = allocated && !shops.nothingLeft;
+    if (confirmed) await queueAlerts(tx, order.id, "PAYMENT", "CONFIRMED");
     else await queueAlerts(tx, order.id, "PAYMENT");
-    await createNotificationIntent(tx, { orderId: order.id, event: allocated ? "ORDER_CONFIRMED" : "ORDER_ON_HOLD" });
+    await createNotificationIntent(tx, { orderId: order.id, event: confirmed ? "ORDER_CONFIRMED" : "ORDER_ON_HOLD" });
     await audit(tx, {
       actor: PROVIDER_ACTOR,
       entityType: "order",
       entityId: order.id,
       action: allocated ? "PAYMENT_VERIFIED_ALLOCATED" : "PAYMENT_VERIFIED_ON_HOLD",
-      after: { receiptId: receipt.id, attemptId: attempt.id, amountRwf: expected },
+      after: { receiptId: receipt.id, attemptId: attempt.id, amountRwf: expected, ...(shops.held.length > 0 ? { heldVendorOrderIds: shops.held } : {}) },
     });
     return allocated ? "APPLIED" : "ON_HOLD";
   });

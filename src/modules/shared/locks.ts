@@ -43,8 +43,15 @@ import { lockVendorOrders } from "@/modules/orders/vendor-orders";
 // order is saved in, then the shops whose earnings it holds back or frees: order -> customer_profile -> sellers.
 // Its own rows need no lock of their own, because whoever changes them holds the order.
 //
+// A payment and a shop that stops taking orders (DR-219). Closing, suspending, pausing and reopening a shop
+// lock its seller row FOR UPDATE and nothing of an order after it. A payment for a marketplace shop's goods
+// takes the same rows FOR SHARE (lockSellersShared) as its last lock: when it starts, after the lots and
+// operations, and when it is confirmed, after the receipt, the cart and the guest session. A shop's own
+// product and stock commands hold their seller FOR SHARE too (vendors/identity.ts) before their lots, which
+// does not wait against a payment's shared lock.
+//
 // A command takes the locks it needs in that order and never goes back up. Each helper is one
-// raw `SELECT ... FOR UPDATE`, then reads the row it locked.
+// raw `SELECT ... FOR UPDATE` (or `FOR SHARE`), then reads the row it locked.
 
 /** Call first in every new financial command: a stuck lock or query fails fast instead of queueing. */
 export async function setCommandTimeouts(tx: Tx): Promise<void> {
@@ -113,6 +120,21 @@ export async function lockSellers(tx: Tx, sellerIds: string[]): Promise<Seller[]
   const ids = [...new Set(sellerIds)].sort();
   if (ids.length === 0) return [];
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.sellers WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+  if (rows.length !== ids.length) throw notFound();
+  return tx.seller.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } });
+}
+
+/**
+ * Holds the given sellers as they are until the transaction ends, without keeping other readers out: `FOR SHARE`,
+ * in ascending id order, in the sellers' place in DR-011 (after everything of the order). A command that changes
+ * a shop's standing (close, suspend, pause, reopen) locks the seller `FOR UPDATE` and so waits for this one, or
+ * this one waits for it and then reads what it wrote. Two payments for the same shop do not wait for each other.
+ * Returns the rows as read under the lock.
+ */
+export async function lockSellersShared(tx: Tx, sellerIds: string[]): Promise<Seller[]> {
+  const ids = [...new Set(sellerIds)].sort();
+  if (ids.length === 0) return [];
+  const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM commerce.sellers WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR SHARE`;
   if (rows.length !== ids.length) throw notFound();
   return tx.seller.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } });
 }

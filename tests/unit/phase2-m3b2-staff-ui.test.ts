@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canCancelSuspendedSlice,
+  isHeldForStoppedShop,
   canOfferSplit,
   canOverridePickup,
   formatKigaliDate,
@@ -223,6 +224,20 @@ describe("per-shop actions", () => {
     const later = order({ state: "DISPATCHED", fulfillments: [trip({ state: "COLLECTED", collectedAt: "2026-12-23T09:00:00.000Z" }), trip({ id: TRIP_2, sequence: 2 })] });
     expect(canCancelSuspendedSlice(later, suspended({}, { fulfillmentId: TRIP_2, fulfillmentSequence: 2 }))).toBe(true);
     expect(canCancelSuspendedSlice(later, suspended({}, null))).toBe(false);
+  });
+
+  it("offers cancelling a shop's held items whatever the shop's status (DR-219)", () => {
+    // On hold: the shop stopped taking orders before the payment was confirmed. It has no pickup stop.
+    const held = (over: Partial<Slice> = {}) => slice(1, { state: "ON_HOLD", ...over }, null);
+    expect(isHeldForStoppedShop(held())).toBe(true);
+    expect(isHeldForStoppedShop(slice(1))).toBe(false);
+    expect(isHeldForStoppedShop(held({ sellerType: "FIRST_PARTY" }))).toBe(false); // BeautyBOX's own goods follow their order
+    for (const sellerStatus of ["APPROVED", "CLOSED", "SUSPENDED"] as const) expect(canCancelSuspendedSlice(order(), held({ sellerStatus }))).toBe(true);
+    expect(canCancelSuspendedSlice(order(), held({ sellerType: "FIRST_PARTY" }))).toBe(false);
+    expect(canCancelSuspendedSlice(order({ state: "CANCELLED" }), held())).toBe(false);
+    expect(canCancelSuspendedSlice(order({ state: "DELIVERED" }), held())).toBe(false);
+    // An open slice of a shop in good standing is still not offered.
+    expect(canCancelSuspendedSlice(order(), slice(1, { state: "PAID_PENDING_ACCEPT" }))).toBe(false);
   });
 });
 

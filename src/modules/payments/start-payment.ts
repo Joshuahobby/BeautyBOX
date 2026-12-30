@@ -18,6 +18,7 @@ import { enqueueJob } from "@/modules/jobs/outbox";
 import { audit, type Actor } from "@/modules/audit/audit";
 import { newOrderReference } from "@/modules/orders/reference";
 import { writeRevisionSlices } from "@/modules/orders/vendor-orders";
+import { shopsNotTakingOrders } from "@/modules/orders/stopped-shops";
 import { claimAtCheckout, endRequestAndAlerts } from "@/modules/customers/claims";
 import type { CustomerContext } from "@/modules/customers/identity";
 import type { GuestSession } from "@/modules/session/guest-session";
@@ -33,8 +34,9 @@ import { paymentProviderCode } from "./provider";
 // Lock order used across the payment code: checkout -> cart -> order -> vendor_orders ->
 // customer_profile -> order_claims (only while accounts are on, or for an order that was closed
 // here) -> attempt -> reservation -> lots (ascending id) -> receipt -> push_enrollments ->
-// operations (these two only when somebody else than before pays the order). Keeping one order
-// avoids deadlocks; shared/locks.ts has the whole list.
+// operations (these two only when somebody else than before pays the order) -> sellers (shared, only
+// for a bag with a marketplace shop's goods). Keeping one order avoids deadlocks; shared/locks.ts has
+// the whole list.
 //
 // Phase 2 M3b-1 (DR-184): a quote taken while the marketplace is open has one delivery leg per
 // seller of the bag. Such a quote is paid only while the marketplace is still open and every
@@ -233,6 +235,13 @@ export async function startPayment(
     // Late, after the lots: alert enrolments and operations come at the end of the lock order.
     if (nextPayer) await endRequestAndAlerts(tx, order.id, "PAID_BY_SOMEBODY_ELSE", saveFor?.customer?.customerId ?? null, requestId);
 
+    // 10. The shops, last (DR-011, DR-219). The basket check above read them without a lock, so a shop
+    // closed, suspended or paused a moment ago could still slip through it. Each shop of the bag is now
+    // held as it is until this commits, and read again: one that no longer takes orders refuses the
+    // payment before any money is asked for, as a basket whose stock changed is refused. Whoever changes
+    // the shop waits for this payment and then sees it, or this payment sees the change.
+    if (marketplace) await assertShopsTakeOrders(tx, order.id, order.snapshotRevision);
+
     await audit(tx, {
       actor,
       entityType: "order",
@@ -244,6 +253,16 @@ export async function startPayment(
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "payment_attempt", resourceId: attempt.id, responseStatus: 202 });
     return { attemptId: attempt.id, replayed: false };
   });
+}
+
+/** Refuses the payment when a marketplace shop of this revision of the order no longer takes new orders (step 10). */
+async function assertShopsTakeOrders(tx: Tx, orderId: string, snapshotRevision: number): Promise<void> {
+  const slices = await tx.vendorOrder.findMany({
+    where: { orderId, snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY" },
+    select: { sellerId: true },
+  });
+  const stopped = await shopsNotTakingOrders(tx, slices.map((slice) => slice.sellerId));
+  if (stopped.length > 0) throw new DomainError("STOCK_CHANGED", "The available quantity changed. Review your basket to continue.");
 }
 
 /** An account is optional at checkout, so a failed lookup never stops a payment: it goes on as a guest's. */

@@ -20,6 +20,7 @@ import { handleMediaPublicSync, handleMediaPublicSyncBatch, mediaPageBudgetMs } 
 import { handleKycPurge } from "@/modules/vendors/kyc-purge";
 import { handleVendorPayoutExecute } from "@/modules/payouts/payouts";
 import { handleVendorOrderSlaCheck } from "@/modules/orders/sla";
+import { handleShopStoppedCancel, isShopStoppedCancel } from "@/modules/orders/stopped-shops";
 import { handleOrderChoiceDeadline } from "@/modules/orders/choice";
 import { logEvent } from "@/server/log";
 
@@ -45,7 +46,9 @@ const HANDLERS: Partial<Record<JobType, Handler>> = {
   MEDIA_PUBLIC_SYNC_BATCH: handleMediaPublicSyncBatch,
   KYC_PURGE: handleKycPurge,
   VENDOR_PAYOUT_EXECUTE: handleVendorPayoutExecute,
-  VENDOR_ORDER_SLA_CHECK: handleVendorOrderSlaCheck,
+  // One job type, two jobs, told apart by their key: a slice's acceptance SLA, and the cancellation of a slice
+  // whose shop stopped taking orders before the payment was confirmed (orders/stopped-shops.ts, DR-219).
+  VENDOR_ORDER_SLA_CHECK: (job) => (isShopStoppedCancel(job) ? handleShopStoppedCancel(job) : handleVendorOrderSlaCheck(job)),
   ORDER_CHOICE_DEADLINE: handleOrderChoiceDeadline,
 };
 for (const type of DEFERRED_JOB_TYPES) HANDLERS[type] = deferredHandler();

@@ -25,7 +25,7 @@ import type { VendorContext } from "@/modules/vendors/identity";
 import { MAY_HANDLE_PAID_ORDERS_SELECT, mayHandlePaidOrders, type ShopStanding } from "@/modules/vendors/standing";
 import { openShopperChoiceIfNeeded } from "./choice";
 import { startVendorOrderSla } from "./sla";
-import { canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
+import { anyHeldForStoppedShop, canMoveSlice, syncFirstPartySlices } from "./vendor-orders";
 
 // Cancelling one shop's slice of an order before pickup, and resolving a stock hold by cancelling
 // the slices that cannot be supplied (Phase 2 M3a, spec §3.3 and §5.1; M3b-1 adds the pickup stops,
@@ -520,7 +520,9 @@ export async function cancelRemainingSlices(tx: Tx, locked: Order, reason: strin
 /**
  * "Cancel suspended slice and dispatch the rest" (spec §4.3.A): Operations cancels the slice of a
  * shop that was suspended after the order was paid, so the other shops' items are not stranded.
- * Needs orders.cancel, and the slice's shop must be a marketplace shop that is SUSPENDED now. The
+ * Needs orders.cancel, and the slice's shop must be a marketplace shop that is SUSPENDED now, or the
+ * slice must be on hold: its shop stopped taking orders before the payment was confirmed and the job
+ * that cancels it could not (orders/stopped-shops.ts, DR-219), whatever the shop's status is now. The
  * slice is cancelled exactly as cancelVendorOrder does (stock, pickup stop, delivery share, refund
  * obligation); the rest of the order is not touched and goes on, unless the cancel is large enough
  * to open the shopper's choice (needsShopperChoice), which pauses the handover until it is answered.
@@ -560,8 +562,8 @@ export async function cancelSuspendedSliceAndDispatch(
     if (order.version !== input.expectedVersion) throw versionConflict();
     const slice = await cancellableSlice(tx, order, input.vendorOrderId, actor);
     const seller = await tx.seller.findUniqueOrThrow({ where: { id: slice.sellerId }, select: { status: true } });
-    if (slice.sellerType !== "THIRD_PARTY" || seller.status !== "SUSPENDED") {
-      throw notAllowed("This shop is not suspended. Cancel its items from the order instead.");
+    if (slice.sellerType !== "THIRD_PARTY" || (seller.status !== "SUSPENDED" && slice.state !== "ON_HOLD")) {
+      throw notAllowed("This shop is not suspended and its items are not on hold. Cancel its items from the order instead.");
     }
     const cancelled = await cancelOneSlice(tx, order, slice, reason, actor, requestId);
     const after = await tx.order.findUniqueOrThrow({ where: { id: order.id } });
@@ -624,6 +626,10 @@ async function wakeShopSlices(tx: Tx, orderId: string, slices: VendorOrder[], se
  * shop (whatever state its slice is in, not only a slice about to be woken) that is SUSPENDED,
  * CLOSED or switched off (isActive false) is refused before anything changes, and its slice has to
  * be named for cancelling. A paused shop (isPaused) is allowed: a paid order in flight goes on (spec §4.3.A).
+ * That is about a shop that stopped after the payment was confirmed. A shop that had stopped before
+ * (paused included) lost its slice at the confirmation: it was put on hold and is cancelled by a job
+ * (orders/stopped-shops.ts, DR-219). While such a slice is still on hold the command is refused unless
+ * the slice is named for cancelling.
  * Whether the shop is still listed or its products still approved is not checked either: the
  * shopper has paid for these items, and only stock decides whether they can still be supplied.
  * When the hold clears, each surviving shop slice still AWAITING_PAYMENT or ON_HOLD is opened for
@@ -667,6 +673,11 @@ export async function resolveStockHold(
     const survivors = (await currentSlices(tx, order)).filter((s) => !cancelIds.has(s.id) && s.state !== "CANCELLED_BEFORE_PICKUP");
     const shopSurvivors = survivors.filter((s) => s.sellerType === "THIRD_PARTY");
     const toWake = shopSurvivors.filter((s) => WAKEABLE.includes(s.state));
+    // A part held because its shop had stopped taking orders when the payment was confirmed is being
+    // cancelled (orders/stopped-shops.ts, DR-219). It is never opened here: it has to be named.
+    if (await anyHeldForStoppedShop(tx, shopSurvivors.filter((s) => s.state === "ON_HOLD").map((s) => s.id))) {
+      throw notAllowed("A shop on this order was not taking orders when the payment was confirmed. Cancel its items as part of resolving the hold.");
+    }
     if (shopSurvivors.length > 0) {
       const gone = await tx.seller.count({
         where: { id: { in: shopSurvivors.map((s) => s.sellerId) }, OR: [{ status: { in: ["SUSPENDED", "CLOSED"] } }, { isActive: false }] },
