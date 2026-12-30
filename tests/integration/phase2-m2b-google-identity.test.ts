@@ -48,6 +48,8 @@ import * as vendorMoneyRoute from "@/app/api/v1/vendor/money/route";
 import * as vendorStatementsRoute from "@/app/api/v1/vendor/statements/route";
 import * as vendorStatementRoute from "@/app/api/v1/vendor/statements/[month]/route";
 import * as vendorStatementCsvRoute from "@/app/api/v1/vendor/statements/[month]/csv/route";
+import * as pickupAddressRoute from "@/app/api/v1/vendor/pickup-address/route";
+import * as pickupAddressCancelRoute from "@/app/api/v1/vendor/pickup-address/cancel/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -240,6 +242,9 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["statements/route.ts", vendorStatementsRoute.GET, "GET", "/vendor/statements"],
   ["statements/[month]/route.ts", vendorStatementRoute.GET, "GET", "/vendor/statements/2026-01", { params: { month: "2026-01" } }],
   ["statements/[month]/csv/route.ts", vendorStatementCsvRoute.GET, "GET", "/vendor/statements/2026-01/csv", { params: { month: "2026-01" } }],
+  ["pickup-address/route.ts", pickupAddressRoute.GET, "GET", "/vendor/pickup-address"],
+  ["pickup-address/route.ts", pickupAddressRoute.POST, "POST", "/vendor/pickup-address", { body: {} }],
+  ["pickup-address/cancel/route.ts", pickupAddressCancelRoute.POST, "POST", "/vendor/pickup-address/cancel", { body: {} }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];

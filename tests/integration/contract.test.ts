@@ -141,6 +141,10 @@ import * as shopperChoice from "@/app/api/v1/orders/[orderId]/choice/route";
 import * as staffPayouts from "@/app/api/v1/staff/payouts/route";
 import * as staffPayoutApprove from "@/app/api/v1/staff/payouts/[payoutId]/approve/route";
 import * as directRefundPayment from "@/app/api/v1/staff/refund-obligations/[obligationId]/payment/route";
+import * as vendorPickupAddress from "@/app/api/v1/vendor/pickup-address/route";
+import * as vendorPickupAddressCancel from "@/app/api/v1/vendor/pickup-address/cancel/route";
+import * as staffPickupAddress from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/route";
+import * as staffPickupAddressDecision from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/[changeId]/decision/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -2857,6 +2861,92 @@ describe("API contract conformance (v1.1)", () => {
     await ask(shopReview.DELETE, "DELETE", `/orders/${late.orderId}/reviews/shops/${undelivered.targetId}`, { params: undelivered, status: 404 });
     expect((await ask(orderReviews.GET, "GET", path, { params: { orderId } })).body.products[0]).toMatchObject({ review: null, expectedVersion: 3 });
     expect((await visitor(staffReviews.GET, "GET", "/staff/reviews?filter=ALL", { staff: ops })).body.items).toHaveLength(2);
+    expectConformance();
+  });
+
+  it("a shop moves its pickup address with a code and Operations confirms it (CC-60)", async () => {
+    // The rules (one waiting request, the code bound to the address, the version bump) are in
+    // phase2-pickup-address.test.ts; here every operation answers over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const ops = await staffHeader("OPERATIONS");
+    const support = await staffHeader("SUPPORT");
+    const address = { label: "Kimironko stall", addressText: "Kimironko market, row C, stall 12", lat: -1.9488, lng: 30.1256 };
+    const staffPath = `/staff/vendors/${shopA.sellerId}/pickup-address`;
+    const sellerParams = { sellerId: shopA.sellerId };
+
+    await call(vendorPickupAddress.GET, "GET", "/vendor/pickup-address", { status: 401 });
+    const before = await call(vendorPickupAddress.GET, "GET", "/vendor/pickup-address", { vendor: shopA.session });
+    expect(before.body).toMatchObject({ current: { version: 1 }, pending: null, lastDecision: null });
+    const version = (before.body.current as Json).version as number;
+    await call(vendorPickupAddress.GET, "GET", `/vendor/pickup-address?expectedSellerId=${shopB.sellerId}`, { vendor: shopA.session, status: 409 });
+
+    // The code: only for a complete, new address inside the delivery area.
+    const stepUp = (body: Json, status?: number) => call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: shopA.session, status, body });
+    await stepUp({ action: "VENDOR_PICKUP_ADDRESS" }, 422);
+    await stepUp({ action: "VENDOR_ONBOARDING_SUBMIT", address }, 422);
+    await stepUp({ action: "VENDOR_PICKUP_ADDRESS", expectedVersion: version, address: { ...address, lat: -2.5967, lng: 29.7394 } }, 422);
+    await stepUp({ action: "VENDOR_PICKUP_ADDRESS", expectedVersion: version + 1, address }, 409);
+    const issued = await stepUp({ action: "VENDOR_PICKUP_ADDRESS", expectedVersion: version, address });
+    expect(Object.keys(issued.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    const { code } = await vendorCode(issued.body.challengeId as string);
+    const request = { expectedVersion: version, address, stepUp: { challengeId: issued.body.challengeId, code } };
+
+    // The request: refused without the right code, then made once.
+    await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", { vendor: shopA.session, status: 401, body: { ...request, address: { ...address, lat: -1.95 } } });
+    await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", { vendor: shopA.session, status: 422, body: { ...request, extra: true } });
+    await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", { status: 401, body: request });
+    const made = await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", { vendor: shopA.session, status: 201, body: request, idempotencyKey: "contract-pickup-1" });
+    expect(made.body).toMatchObject({ state: "PENDING", addressText: address.addressText, decisionNote: null, decidedAt: null });
+    const again = await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", { vendor: shopA.session, status: 201, body: request, idempotencyKey: "contract-pickup-1" });
+    expect(again.body.id).toBe(made.body.id);
+    const changeId = made.body.id as string;
+    const waiting = await call(vendorPickupAddress.GET, "GET", "/vendor/pickup-address", { vendor: shopA.session });
+    expect(waiting.body).toMatchObject({ current: { version }, pending: { id: changeId } });
+    await call(vendorPickupAddress.GET, "GET", "/vendor/pickup-address", { vendor: shopB.session }).then((other) => expect(other.body).toMatchObject({ pending: null }));
+
+    // Operations sees it, and a shop cannot see or decide another's.
+    const seen = await call(staffPickupAddress.GET, "GET", staffPath, { staff: support, params: sellerParams });
+    expect(seen.body).toMatchObject({ openOrders: 0, pending: { id: changeId, baseVersion: version, stale: false, version: 1 } });
+    await call(staffPickupAddress.GET, "GET", staffPath, { params: sellerParams, status: 401 });
+    await call(staffPickupAddress.GET, "GET", `/staff/vendors/${randomUUID()}/pickup-address`, { staff: ops, params: { sellerId: randomUUID() }, status: 404 });
+    const decisionPath = `${staffPath}/${changeId}/decision`;
+    const decisionParams = { sellerId: shopA.sellerId, changeId };
+    const approve = { decision: "APPROVE", expectedVersion: 1, reason: "Checked the pin on the map and by phone" };
+    await call(staffPickupAddressDecision.POST, "POST", decisionPath, { staff: support, params: decisionParams, status: 403, body: approve });
+    await call(staffPickupAddressDecision.POST, "POST", decisionPath, { staff: ops, params: decisionParams, status: 422, body: { ...approve, reason: "" } });
+    await call(staffPickupAddressDecision.POST, "POST", `/staff/vendors/${shopB.sellerId}/pickup-address/${changeId}/decision`, {
+      staff: ops, params: { sellerId: shopB.sellerId, changeId }, status: 404, body: approve,
+    });
+    await call(staffPickupAddressDecision.POST, "POST", decisionPath, { staff: ops, params: decisionParams, status: 409, body: { ...approve, expectedVersion: 2 } });
+
+    // Another shop cannot withdraw it; the owner can, and may ask again.
+    const cancelBody = { changeId, expectedVersion: 1 };
+    await call(vendorPickupAddressCancel.POST, "POST", "/vendor/pickup-address/cancel", { vendor: shopB.session, status: 404, body: cancelBody });
+    await call(vendorPickupAddressCancel.POST, "POST", "/vendor/pickup-address/cancel", { vendor: shopA.session, status: 409, body: { ...cancelBody, expectedVersion: 5 } });
+    expect((await call(vendorPickupAddressCancel.POST, "POST", "/vendor/pickup-address/cancel", { vendor: shopA.session, body: cancelBody })).body).toMatchObject({ id: changeId, state: "CANCELLED" });
+    await call(vendorPickupAddressCancel.POST, "POST", "/vendor/pickup-address/cancel", { vendor: shopA.session, status: 409, body: { ...cancelBody, expectedVersion: 2 } });
+
+    advanceSeconds(61);
+    const second = await stepUp({ action: "VENDOR_PICKUP_ADDRESS", expectedVersion: version, address });
+    const next = await call(vendorPickupAddress.POST, "POST", "/vendor/pickup-address", {
+      vendor: shopA.session, status: 201,
+      body: { expectedVersion: version, address, stepUp: { challengeId: second.body.challengeId, code: (await vendorCode(second.body.challengeId as string)).code } },
+    });
+    const nextId = next.body.id as string;
+    const confirmed = await call(staffPickupAddressDecision.POST, "POST", `${staffPath}/${nextId}/decision`, {
+      staff: ops, params: { sellerId: shopA.sellerId, changeId: nextId }, body: approve,
+    });
+    expect(confirmed.body).toMatchObject({
+      current: { addressText: address.addressText, version: version + 1 }, pending: null, lastDecision: { id: nextId, state: "APPROVED", decisionNote: approve.reason },
+    });
+    expect((await call(vendorPickupAddress.GET, "GET", "/vendor/pickup-address", { vendor: shopA.session })).body).toMatchObject({
+      current: { version: version + 1 }, pending: null, lastDecision: { state: "APPROVED" },
+    });
+    await call(staffPickupAddressDecision.POST, "POST", `${staffPath}/${nextId}/decision`, {
+      staff: ops, params: { sellerId: shopA.sellerId, changeId: nextId }, status: 409, body: { ...approve, expectedVersion: 2 },
+    });
     expectConformance();
   });
 

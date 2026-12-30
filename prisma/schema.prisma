@@ -598,6 +598,7 @@ model Seller {
   quoteLegs           DeliveryQuoteLeg[]
   mediaUploads        MediaUpload[]
   shopReviews         VendorShopReview[]
+  locationChanges     DispatchLocationChange[]
   reviewedByStaff     StaffMember?           @relation(fields: [reviewedByStaffId], references: [id], onDelete: Restrict)
 
   @@index([reviewedByStaffId])
@@ -628,6 +629,7 @@ model SellerMembership {
   createdProducts Product[]
   createdOffers   Offer[]
   createdBundles  Bundle[]
+  locationChanges DispatchLocationChange[]
 
   @@unique([id, sellerId])
   @@index([sellerId])
@@ -789,8 +791,41 @@ model DispatchLocation {
   lots      InventoryLot[]
   quotes    DeliveryQuote[]
   quoteLegs DeliveryQuoteLeg[]
+  changes   DispatchLocationChange[]
 
   @@map("dispatch_locations")
+  @@schema("commerce")
+}
+
+/// A seller's request to move the shop's pickup address (DR-213). It waits for BeautyBOX Operations;
+/// only an approval updates the dispatch_locations row, in place. At most one is PENDING per shop.
+model DispatchLocationChange {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId                String    @map("seller_id") @db.Uuid
+  locationId              String    @map("location_id") @db.Uuid
+  /// The location's version when the seller asked.
+  baseVersion             Int       @map("base_version")
+  label                   String
+  addressText             String    @map("address_text")
+  lat                     Decimal   @db.Decimal(9, 6)
+  lng                     Decimal   @db.Decimal(9, 6)
+  /// PENDING, APPROVED, REJECTED or CANCELLED.
+  state                   String    @default("PENDING")
+  requestedByMembershipId String    @map("requested_by_membership_id") @db.Uuid
+  decidedByStaffId        String?   @map("decided_by_staff_id") @db.Uuid
+  decisionNote            String?   @map("decision_note")
+  decidedAt               DateTime? @map("decided_at") @db.Timestamptz(3)
+  version                 Int       @default(1)
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  seller      Seller           @relation(fields: [sellerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  location    DispatchLocation @relation(fields: [locationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy SellerMembership @relation(fields: [requestedByMembershipId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "dispatch_location_changes_membership_fkey")
+
+  @@index([state, createdAt, id])
+  @@index([sellerId, createdAt(sort: Desc)])
+  @@map("dispatch_location_changes")
   @@schema("commerce")
 }
 

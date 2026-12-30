@@ -12,6 +12,7 @@ import { listStatementMonths } from "@/modules/ledger/statements";
 import { currentSettings } from "@/modules/settings/settings";
 import { DomainError } from "@/modules/shared/errors";
 import { can } from "@/modules/staff/capabilities";
+import { getStaffPickupAddress } from "@/modules/staff/pickup-address";
 import { canViewKycHolderName, getStaffVendorDetail, kycPageBytes } from "@/modules/staff/vendors";
 import { staffPageAccess } from "@/server/staff-page";
 import styles from "@/components/staff/Vendors.module.css";
@@ -41,6 +42,13 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const { marketplaceEnabled } = await currentSettings();
   const visibility = canConfigure ? visibilityAction(detail, marketplaceEnabled) : null;
   const payoutToVerify = can(role, "payouts.execute") && detail.status === "APPROVED" && detail.payoutDestinationVerifiedAt === null ? detail.payout : null;
+  // A request to move the pickup address, with what is still waiting to be collected from the old one (DR-213).
+  const pickup = await getStaffPickupAddress(access.staff, detail.sellerId);
+  const pickupDecision = (value: "APPROVE" | "REJECT") => ({
+    endpoint: `/staff/vendors/${detail.sellerId}/pickup-address/${pickup.pending!.id}/decision`,
+    staticBody: { expectedVersion: pickup.pending!.version, decision: value },
+  });
+  const where = (place: { label: string; addressText: string; lat: number; lng: number }) => `${place.label}, ${place.addressText} (pin ${place.lat}, ${place.lng})`;
   const gaps = detail.readiness.missing.map(missingLabel);
   const approveWarnings = [
     gaps.length ? `Still missing: ${gaps.join(", ")}.` : "",
@@ -120,6 +128,54 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
         </dl>
         {detail.bio ? <p>{detail.bio}</p> : null}
       </section>
+
+      {pickup.pending ? (
+        <section className={styles.panel} aria-labelledby="vendor-pickup-change">
+          <h2 id="vendor-pickup-change">Pickup address change</h2>
+          <p>
+            The shop asked on {formatKigaliDateTime(pickup.pending.createdAt)} to move its pickup address, with an e-mailed code.
+            The old address stays in use until you confirm. Confirming makes every delivery quote made from the old pin stop working.
+          </p>
+          <dl className={styles.facts}>
+            <div><dt>Now</dt><dd>{pickup.current ? where(pickup.current) : "None"}</dd></div>
+            <div><dt>Asked for</dt><dd>{where(pickup.pending)}</dd></div>
+            <div><dt>Paid orders not yet collected</dt><dd>{pickup.openOrders}</dd></div>
+          </dl>
+          {pickup.openOrders > 0 ? (
+            <Notice tone="warning" title="Orders are waiting to be collected">
+              <p>Check with the shop where those orders are before you confirm: a rider will collect new orders from the new address.</p>
+            </Notice>
+          ) : null}
+          {pickup.pending.stale ? (
+            <Notice tone="warning" title="The pickup address changed after this request">
+              <p>It was asked against an older version of the address, so it cannot be confirmed. Send it back and ask the shop to ask again.</p>
+            </Notice>
+          ) : null}
+          {canApprove ? (
+            <div className={styles.actions}>
+              {pickup.pending.stale ? null : (
+                <ActionDialog
+                  triggerLabel="Confirm new address"
+                  triggerVariant="primary"
+                  title={`Confirm the new pickup address for ${detail.shopName}`}
+                  summary={["The shop's pickup address becomes the new one at once. The seller is told by e-mail."]}
+                  {...pickupDecision("APPROVE")}
+                  fields={[{ name: "reason", label: "What you checked", kind: "textarea" }]}
+                  confirmLabel="Confirm new address"
+                />
+              )}
+              <ActionDialog
+                triggerLabel="Send back"
+                title={`Send back the pickup address request from ${detail.shopName}`}
+                summary={["The shop keeps its current address and sees your reason in the seller app."]}
+                {...pickupDecision("REJECT")}
+                fields={[{ name: "reason", label: "Why it cannot be confirmed", kind: "textarea" }]}
+                confirmLabel="Send back"
+              />
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <section className={styles.panel} aria-labelledby="vendor-trusted-guide">
         <div className={styles.docHead}>

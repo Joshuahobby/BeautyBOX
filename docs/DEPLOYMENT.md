@@ -931,6 +931,47 @@ Then the read-only plan must report `31 applied; 0 pending`. **After the merge,*
 
 **Rollback.** Leave the table in place: the build `50b2abd` ignores it. That build tells a shopper again that we will contact them about a direct refund that is already paid, and has no place to record one.
 
+### Pickup-address change (30 December 2026)
+
+One migration (DR-213): `20261230100000_phase2_pickup_address_change`. **Not merged and not applied anywhere hosted.** The new build reads the new table on the seller's pickup-address screen, on every staff shop page and on the staff overview, so apply the migration **before** the merge; without it those pages fail.
+
+What it changes: the new table `commerce.dispatch_location_changes` with a guard trigger (the location and the member must belong to the shop), a one-waiting-request-per-shop index, and `SELECT`, `INSERT` and `UPDATE` for `beautybox_runtime` (no `DELETE`, no `TRUNCATE`). It changes no existing table and no row. The foreign keys take a short lock on `seller_memberships`, `sellers` and `dispatch_locations`, taken with `NOWAIT`: after contention the migration stops, changes nothing and can be run again.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** on the new schema: run it as for the earlier migrations. The live build does not know the table, so it should pass.
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- not there yet: must be null
+   SELECT to_regclass('commerce.dispatch_location_changes');
+   -- the runtime group role exists: must be 1
+   SELECT count(*) FROM pg_roles WHERE rolname = 'beautybox_runtime';
+   -- every shop has at most one active pickup address: must be 0 rows
+   SELECT seller_id FROM commerce.dispatch_locations WHERE is_active GROUP BY seller_id HAVING count(*) > 1;
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** (the same commands as for M4b above). It must report `31 applied; 1 pending: 20261230100000_phase2_pickup_address_change` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+SELECT to_regclass('commerce.dispatch_location_changes');
+-- the table is empty: must be 0
+SELECT count(*) FROM commerce.dispatch_location_changes;
+-- no DELETE and no TRUNCATE for the runtime role: both must be false
+SELECT has_table_privilege('beautybox_runtime', 'commerce.dispatch_location_changes', 'DELETE');
+SELECT has_table_privilege('beautybox_runtime', 'commerce.dispatch_location_changes', 'TRUNCATE');
+ROLLBACK;
+```
+
+Then the read-only plan must report `32 applied; 0 pending`. **After the merge,** confirm `X-Beautybox-Revision` on both hosts and that `/vendor/settings` of an approved owner shows "Change pickup address". Do not move a real shop's address to test it: use a synthetic shop on staging, confirm the move as OPERATIONS and check that a delivery quote made before it is refused at payment.
+
+**Rollback.** Leave the table in place: the previous build ignores it. With that build a seller cannot ask for a move (the screen and the routes are gone), and a request that is still waiting is not shown to Operations; decide it first.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

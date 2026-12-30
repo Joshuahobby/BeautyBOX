@@ -20,6 +20,12 @@ export const VENDOR_EMAIL_TEMPLATES = {
   VENDOR_MFA_RESET: ["Two-step verification reset", "Your vendor account is in recovery. Contact BeautyBOX support immediately if you did not request this reset."],
   // A change to the payout account (spec 4.3, point 4). Nothing about the account goes in the e-mail: no
   // number, name or amount. Draft copy for the founder and legal review. E-mail only, never a push.
+  // The shop's pickup address (DR-213). Nothing about the address goes in an e-mail. Draft copy for the
+  // founder and legal review. E-mail only, never a push. The reason BeautyBOX gives for a refusal is shown
+  // in the seller app only.
+  VENDOR_PICKUP_ADDRESS_REQUESTED: ["Pickup address change received", "We received a request to move your shop's pickup address. Your current address stays in use until BeautyBOX confirms the new one. If you did not make this request, contact BeautyBOX support straight away."],
+  VENDOR_PICKUP_ADDRESS_APPROVED: ["Pickup address changed", "BeautyBOX confirmed your new pickup address. Sign in to your seller account to see it. If you did not ask for this, contact BeautyBOX support straight away."],
+  VENDOR_PICKUP_ADDRESS_REJECTED: ["Pickup address not changed", "BeautyBOX could not confirm the new pickup address. Your current address stays in use. Sign in to your seller account to see why."],
   VENDOR_PAYOUT_DESTINATION_CHANGED: ["Payout account changed", "The payout account for your shop was changed. Payouts wait 24 hours while BeautyBOX Finance checks the new account. If you did not make this change, contact BeautyBOX support straight away."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
