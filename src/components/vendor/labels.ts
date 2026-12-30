@@ -130,7 +130,7 @@ export const ENTITY_TYPE_LABEL: Record<string, string> = {
 
 /** What is still missing from an application, in words a seller recognises. */
 export const MISSING_LABEL: Record<string, string> = {
-  slug: "Shop web link",
+  slug: "Shop name",
   neighborhood: "Area of Kigali",
   entityType: "Type of seller",
   contactPhone: "Contact phone number",

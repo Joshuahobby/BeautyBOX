@@ -87,8 +87,8 @@ beforeEach(async () => {
   authAdmin = new FakeAuthAdminAdapter();
   setAdaptersForTests({ authAdmin, turnstile, email: new FakeEmailAdapter() });
   await enableSignup();
-  A = await readyVendor("Vendor A Shop", "vendor-a-shop");
-  B = await readyVendor("Vendor B Shop", "vendor-b-shop");
+  A = await readyVendor("Vendor A Shop");
+  B = await readyVendor("Vendor B Shop");
 });
 afterEach(() => {
   vi.restoreAllMocks();

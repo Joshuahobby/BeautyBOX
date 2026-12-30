@@ -637,3 +637,11 @@ Contract version 1.2.26, 30 December 2026 (DR-215). Strictly additive: 1 new pat
 **Changed behaviour with no contract change.** The owner of a closed shop can still call `GET /vendor/money`, `GET /vendor/statements`, `GET /vendor/statements/{month}` and `GET /vendor/statements/{month}/csv`; every other seller route answers 403 for a closed shop, as before. Finance's payout list on the staff Finance page (not part of the contract) now includes a closed shop and marks it; a payout reservation for it ignores the minimum.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations and of the new step-up action against the contract, and `npm run contract:check` passes.
+
+## CC-64 — Generate the shop web link from the shop name
+
+Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.
+
+`PUT /api/v1/vendor/onboarding` now accepts the shop name without a separate link. The server generates `slug` on the first save of `shopName` and when the draft name changes. It adds a suffix for a duplicate and keeps that suffix on repeated saves of the same name. The response still includes `slug`. The client displays the returned address after saving.
+
+This changes the request contract. A client that sends `slug` receives HTTP 422, even if it also supplies a name. Release the form and API together. An older open form needs a reload. No migration or change to published shop addresses.
