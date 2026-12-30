@@ -11,13 +11,6 @@ import { allowedEndpoint, pushSubscription } from "@/modules/notifications/push-
 
 export const AGREEMENT_VERSION = "2026-12-v1";
 
-/** Paths and names the shop itself uses. A seller slug may never shadow one of them. */
-export const RESERVED_SLUGS: readonly string[] = [
-  "shop", "staff", "vendor", "vendors", "sell", "seller", "sellers", "api", "media", "admin", "beautybox", "help",
-  "cart", "checkout", "orders", "order", "payment", "payments", "order-access", "launching-soon", "about", "account",
-  "login", "logout", "signin", "signup", "support", "contact", "terms", "privacy", "search", "static", "assets", "home",
-];
-
 const MAX_UPLOAD_BYTES = 10_000_000;
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -49,13 +42,6 @@ export const vendorOAuthIntentInput = z.strictObject({
   turnstileToken: z.string().min(1).max(2048),
 });
 export type VendorOAuthIntentInput = z.infer<typeof vendorOAuthIntentInput>;
-
-const slug = z
-  .string()
-  .min(3)
-  .max(60)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
-  .refine((value) => !RESERVED_SLUGS.includes(value), "This name is reserved.");
 
 const rwandaPhone = z
   .string()
@@ -122,7 +108,6 @@ export const vendorOnboardingDraftInput = z.strictObject({
   supersedes: z.string().regex(/^[A-Za-z0-9_:.\-]{16,128}$/).optional(),
   onboardingStep: z.number().int().min(1).max(4),
   shopName: z.string().trim().min(2).max(80).optional(),
-  slug: slug.optional(),
   bio: z.string().trim().max(600).nullable().optional(),
   neighborhood: z.string().trim().min(2).max(80).optional(),
   entityType: z.enum(["REGISTERED_BUSINESS", "INDIVIDUAL"]).optional(),
