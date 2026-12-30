@@ -14,12 +14,13 @@ import { DomainError, type FieldError } from "@/modules/shared/errors";
 import { sameEmail } from "@/modules/shared/personas";
 import { maskPhone } from "@/modules/shared/phone";
 import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
-import { db, transaction, type Db } from "@/server/db";
+import { db, isUniqueViolation, transaction, type Db } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import type { VendorOnboardingDraftInput, VendorSubmitInput } from "@/server/http/vendor-schemas";
 import { logEvent } from "@/server/log";
 import { dispatchCoordinate } from "@/lib/dispatch-coordinate";
+import { shopLinkFrom, suffixedShopLink } from "@/lib/shop-link";
 import { AGREEMENT_NOT_PUBLISHED } from "@/lib/seller-agreement";
 import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { publishedAgreement } from "./agreement";
@@ -290,7 +291,7 @@ export async function saveVendorOnboardingDraft(
   // The sealed values are never hashed with a plain digest: a keyed hash cannot be brute-forced
   // from the idempotency table.
   const hash = hashToken("vendor-onboarding-draft\n" + canonicalJson(input));
-  const acknowledged = await transaction(async (tx) => {
+  const save = (suffix?: string) => transaction(async (tx) => {
     await setCommandTimeouts(tx);
     const scope = `vendor:${ctx.sellerId}:onboarding-draft`;
     const claim = await claimIdempotencyKey(tx, { scope, key: idempotencyKey, requestHash: hash });
@@ -314,11 +315,14 @@ export async function saveVendorOnboardingDraft(
     const data: Prisma.SellerUpdateManyMutationInput = {};
     const changed: string[] = [];
     const touch = (name: string) => changed.push(name);
-    if (input.shopName !== undefined) { data.name = input.shopName; touch("shopName"); }
-    if (input.slug !== undefined) {
-      const taken = await tx.seller.findFirst({ where: { slug: input.slug, id: { not: seller.id } }, select: { id: true } });
-      if (taken) throw slugTaken();
-      data.slug = input.slug; touch("slug");
+    if (input.shopName !== undefined) {
+      data.name = input.shopName;
+      touch("shopName");
+      if (!seller.slug || input.shopName !== seller.name) {
+        const base = shopLinkFrom(input.shopName);
+        data.slug = suffix ? suffixedShopLink(base, suffix) : base;
+        touch("slug");
+      }
     }
     if (input.bio !== undefined) { data.bio = input.bio === "" ? null : input.bio; touch("bio"); }
     if (input.neighborhood !== undefined) { data.neighborhood = input.neighborhood; touch("neighborhood"); }
@@ -354,16 +358,11 @@ export async function saveVendorOnboardingDraft(
       touch("bannerUploadId");
     }
     const step = Math.max(seller.onboardingStep, input.onboardingStep);
-    try {
-      const updated = await tx.seller.updateMany({
-        where: { id: seller.id, version: seller.version, status: seller.status, type: "THIRD_PARTY" },
-        data: { ...data, onboardingStep: step, version: { increment: 1 }, updatedAt: now() },
-      });
-      if (updated.count !== 1) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw slugTaken();
-      throw error;
-    }
+    const updated = await tx.seller.updateMany({
+      where: { id: seller.id, version: seller.version, status: seller.status, type: "THIRD_PARTY" },
+      data: { ...data, onboardingStep: step, version: { increment: 1 }, updatedAt: now() },
+    });
+    if (updated.count !== 1) throw new DomainError("VERSION_CONFLICT", "Your application changed. Reload and try again.");
     if (destination) await invalidateDraftPayouts(tx, seller.id);
     // Field names only: never the values.
     await audit(tx, {
@@ -379,13 +378,17 @@ export async function saveVendorOnboardingDraft(
     // exactly this version, so a later edit cannot become this tab's baseline.
     return tx.seller.findUniqueOrThrow({ where: { id: seller.id } });
   });
-  if (!acknowledged) return getVendorOnboarding(ctx, Boolean(input.expectedSellerId));
-  return view(acknowledged, await currentDocuments(ctx.sellerId), Boolean(input.expectedSellerId));
-}
-
-function slugTaken(): DomainError {
-  const fieldErrors: FieldError[] = [{ field: "slug", message: "This shop address is already taken." }];
-  return new DomainError("VALIDATION_ERROR", "Check the highlighted details.", { fieldErrors });
+  // Let the unique index settle simultaneous claims. PostgreSQL rolls back the entire
+  // transaction on a collision, including the idempotency claim, before we retry.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const acknowledged = await save(attempt ? randomUUID().slice(0, 8) : undefined);
+      if (!acknowledged) return getVendorOnboarding(ctx, Boolean(input.expectedSellerId));
+      return view(acknowledged, await currentDocuments(ctx.sellerId), Boolean(input.expectedSellerId));
+    } catch (error) {
+      if (attempt >= 3 || !isUniqueViolation(error, "slug")) throw error;
+    }
+  }
 }
 
 // ---- Submitting for review --------------------------------------------------------------------

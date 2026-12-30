@@ -13,8 +13,6 @@ import type { Entity, PayoutMethod } from "./vendor-onboarding-form";
 
 export type SellerDraft = {
   shopName: string;
-  slug: string;
-  slugTouched: boolean;
   bio: string;
   neighborhood: string;
   entityType: Entity | "";
@@ -28,7 +26,7 @@ export const SELLER_DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const SELLER_DRAFT_PREFIX = "beautybox:sell-draft:";
 export const draftKey = (sellerId: string) => `${SELLER_DRAFT_PREFIX}${sellerId}`;
 
-const TEXT = ["shopName", "slug", "bio", "neighborhood", "label"] as const;
+const TEXT = ["shopName", "bio", "neighborhood", "label"] as const;
 const CHOICES = {
   entityType: ["", "REGISTERED_BUSINESS", "INDIVIDUAL"],
   hoursChoice: ["", "MON_SAT", "EVERY_DAY", "CUSTOM"],
@@ -39,8 +37,6 @@ const CHOICES = {
 export function localDraftFields(values: SellerDraft): SellerDraft {
   return {
     shopName: values.shopName,
-    slug: values.slug,
-    slugTouched: values.slugTouched,
     bio: values.bio,
     neighborhood: values.neighborhood,
     entityType: values.entityType,
@@ -62,7 +58,6 @@ function isDraft(values: unknown): values is SellerDraft {
   const hours = item.customHours as Record<string, { open?: unknown; opens?: unknown; closes?: unknown } | undefined> | undefined;
   return (
     TEXT.every((key) => typeof item[key] === "string" && (item[key] as string).length <= 600) &&
-    typeof item.slugTouched === "boolean" &&
     Object.entries(CHOICES).every(([key, allowed]) => (allowed as readonly unknown[]).includes(item[key])) &&
     !!hours &&
     DAYS.every((day) => typeof hours[day]?.open === "boolean" && typeof hours[day]?.opens === "string" && typeof hours[day]?.closes === "string")
