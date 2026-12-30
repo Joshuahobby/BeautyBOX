@@ -11,6 +11,7 @@ import { lockFulfillmentsAndStops, lockOrderAggregate, lockSellers, setCommandTi
 import { can, type Capability } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { VendorContext } from "@/modules/vendors/identity";
+import { MAY_HANDLE_PAID_ORDERS_SELECT, mayHandlePaidOrders } from "@/modules/vendors/standing";
 import {
   MAX_PICKUP_CODE_ATTEMPTS,
   decryptPickupCode,
@@ -145,7 +146,7 @@ async function authorizeSlice(tx: Tx, actor: SliceActor, orderId: string, vendor
     where: { id: actor.membershipId },
     select: {
       isActive: true, sellerId: true, authUserId: true, credentialEpoch: true, mfaState: true,
-      seller: { select: { type: true, status: true, isActive: true, isPaused: true } },
+      seller: { select: MAY_HANDLE_PAID_ORDERS_SELECT },
     },
   });
   const open =
@@ -154,10 +155,7 @@ async function authorizeSlice(tx: Tx, actor: SliceActor, orderId: string, vendor
     member.authUserId === actor.authUserId &&
     member.credentialEpoch === actor.credentialEpoch &&
     member.mfaState !== "RECOVERY_PENDING" &&
-    member.seller.type === "THIRD_PARTY" &&
-    member.seller.status === "APPROVED" &&
-    member.seller.isActive &&
-    !member.seller.isPaused;
+    mayHandlePaidOrders(member.seller);
   if (!open) throw forbidden(ACCESS_PAUSED);
 }
 
@@ -178,10 +176,7 @@ async function revalidateVendor(tx: Tx, actor: SliceActor): Promise<void> {
   });
   const open =
     seller !== undefined &&
-    seller.type === "THIRD_PARTY" &&
-    seller.status === "APPROVED" &&
-    seller.isActive &&
-    !seller.isPaused &&
+    mayHandlePaidOrders(seller) &&
     member?.isActive === true &&
     member.sellerId === actor.sellerId &&
     member.authUserId === actor.authUserId &&

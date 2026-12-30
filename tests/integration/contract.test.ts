@@ -145,6 +145,7 @@ import * as vendorPickupAddress from "@/app/api/v1/vendor/pickup-address/route";
 import * as vendorPickupAddressCancel from "@/app/api/v1/vendor/pickup-address/cancel/route";
 import * as staffPickupAddress from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/route";
 import * as staffPickupAddressDecision from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/[changeId]/decision/route";
+import * as vendorShopStatus from "@/app/api/v1/vendor/shop-status/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -2947,6 +2948,59 @@ describe("API contract conformance (v1.1)", () => {
     await call(staffPickupAddressDecision.POST, "POST", `${staffPath}/${nextId}/decision`, {
       staff: ops, params: { sellerId: shopA.sellerId, changeId: nextId }, status: 409, body: { ...approve, expectedVersion: 2 },
     });
+    expectConformance();
+  });
+
+  it("the owner pauses the shop and opens it again (CC-61)", async () => {
+    // The rules (the owner's mark, paid orders going on, the notices, the photo sync) are in
+    // phase2-shop-pause.test.ts; here both operations answer over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    await setMarketplaceForTests(true);
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const slug = (await db().seller.update({ where: { id: shopA.sellerId }, data: { name: "Pause Corner", visibleToShoppers: true } })).slug!;
+    const path = "/vendor/shop-status";
+    const post = (body: Json, opts: { vendor?: string | null; status?: number; idempotencyKey?: string } = {}) =>
+      call(vendorShopStatus.POST, "POST", path, { vendor: opts.vendor === undefined ? shopA.session : opts.vendor ?? undefined, status: opts.status, idempotencyKey: opts.idempotencyKey, body });
+    const publicStatus = async () => (await call(shopBySlug.GET, "GET", `/shops/${slug}`, { params: { slug } })).body.status;
+
+    await call(vendorShopStatus.GET, "GET", path, { status: 401 });
+    const open = await call(vendorShopStatus.GET, "GET", path, { vendor: shopA.session });
+    expect(open.body).toMatchObject({ state: "OPEN" });
+    const version = open.body.version as number;
+    await call(vendorShopStatus.GET, "GET", `${path}?expectedSellerId=${shopB.sellerId}`, { vendor: shopA.session, status: 409 });
+    expect(await publicStatus()).toBe("OPEN");
+
+    // Refused: no session, an unknown state, an unknown field, another shop, a stale version, a shop that is already open.
+    await post({ expectedVersion: version, state: "PAUSED" }, { vendor: null, status: 401 });
+    await post({ expectedVersion: version, state: "CLOSED" }, { status: 422 });
+    await post({ expectedVersion: version, state: "PAUSED", extra: true }, { status: 422 });
+    await post({ expectedVersion: version, state: "PAUSED", expectedSellerId: shopB.sellerId }, { status: 409 });
+    await post({ expectedVersion: version + 1, state: "PAUSED" }, { status: 409 });
+    await post({ expectedVersion: version, state: "OPEN" }, { status: 409 });
+    expect(await publicStatus()).toBe("OPEN");
+
+    // Paused once, however often the request is repeated; shoppers see a paused shop.
+    const paused = await call(vendorShopStatus.POST, "POST", path, { vendor: shopA.session, idempotencyKey: "contract-pause-1", body: { expectedVersion: version, state: "PAUSED" } });
+    expect(paused.body).toEqual({ state: "PAUSED", version: version + 1 });
+    const repeated = await call(vendorShopStatus.POST, "POST", path, { vendor: shopA.session, idempotencyKey: "contract-pause-1", body: { expectedVersion: version, state: "PAUSED" } });
+    expect(repeated.body).toEqual(paused.body);
+    expect((await call(vendorShopStatus.GET, "GET", path, { vendor: shopA.session })).body).toEqual(paused.body);
+    await post({ expectedVersion: version + 1, state: "PAUSED" }, { status: 409 });
+    expect(await publicStatus()).toBe("PAUSED");
+    expect((await call(vendorShopStatus.GET, "GET", path, { vendor: shopB.session })).body).toMatchObject({ state: "OPEN" });
+
+    // Opened again.
+    const reopened = await post({ expectedVersion: version + 1, state: "OPEN" });
+    expect(reopened.body).toEqual({ state: "OPEN", version: version + 2 });
+    expect(await publicStatus()).toBe("OPEN");
+
+    // A pause BeautyBOX set stays until BeautyBOX opens the shop; a suspended shop has no access at all.
+    await db().seller.update({ where: { id: shopA.sellerId }, data: { isPaused: true, pauseReason: "Complaint", ownerPausedAt: null, version: { increment: 1 } } });
+    await post({ expectedVersion: version + 3, state: "OPEN" }, { status: 409 });
+    await db().seller.update({ where: { id: shopA.sellerId }, data: { status: "SUSPENDED" } });
+    await call(vendorShopStatus.GET, "GET", path, { vendor: shopA.session, status: 403 });
+    await post({ expectedVersion: version + 3, state: "OPEN" }, { status: 403 });
     expectConformance();
   });
 

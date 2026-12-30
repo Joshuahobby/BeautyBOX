@@ -5090,6 +5090,47 @@ contract.info.version = "1.2.24";
 contract.info.description +=
   "\n\nv1.2.24: CC-60 adds the pickup-address move. A seller asks with an e-mailed code (POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, then GET and POST /vendor/pickup-address and POST /vendor/pickup-address/cancel); BeautyBOX Operations confirms or sends it back (GET /staff/vendors/{sellerId}/pickup-address and POST its decision). Everything is additive.";
 
+// CC-61 (Phase 2, DR-214): the owner of an approved shop pauses it and opens it again. A paused shop is hidden from
+// shoppers and takes no new order; orders shoppers have already paid for go on. A pause BeautyBOX set cannot be
+// undone here.
+const shopStatusNotes =
+  " Only the owner of an APPROVED shop (403 FORBIDDEN otherwise, also for a suspended or closed shop). The shop is the session's; a different expectedSellerId returns 409 ACCOUNT_CHANGED.";
+Object.assign(schemas, {
+  VendorShopStatus: m3bObject(["state", "version"], {
+    state: { type: "string", enum: ["OPEN", "PAUSED"], description: "PAUSED hides the shop from shoppers. It says nothing about who paused it: only a pause the owner made can be undone with POST /vendor/shop-status." },
+    version: { ...m3bVersion, description: "The shop's version. Send it back with the change." },
+  }, "CC-61: whether the signed-in shop is open to shoppers."),
+  VendorShopStatusInput: m3bObject(["expectedVersion", "state"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    expectedVersion: { ...m3bVersion, description: "The VendorShopStatus.version the owner is looking at." },
+    state: { type: "string", enum: ["OPEN", "PAUSED"], description: "The state to move the shop to." },
+  }, "CC-61: pause the shop, or open it again."),
+});
+Object.assign(contract.paths, {
+  "/vendor/shop-status": {
+    get: vendorOperation({
+      operationId: "getVendorShopStatus",
+      summary: "CC-61: whether the shop is open to shoppers or paused",
+      description: "Any member of the shop may read it; only the owner may change it." + " A different expectedSellerId returns 409 ACCOUNT_CHANGED.",
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorShopStatus"),
+    }),
+    post: vendorOperation({
+      operationId: "setVendorShopStatus",
+      summary: "CC-61: pause the shop, or open it again",
+      description:
+        "No code is asked for: it hides the shop, moves no money and is undone with one tap. Versioned (409 VERSION_CONFLICT) and idempotent: repeating the same request with the same Idempotency-Key returns where the shop stands now and changes nothing. Asking for the state the shop is already in is 409 ACTION_NOT_ALLOWED, and so is opening a shop that BeautyBOX paused (its owner can only ask BeautyBOX to open it). Pausing hides the shop and its products from shoppers and takes no new order; orders shoppers have already paid for go on, and the shop can still accept, prepare and hand them over, and cancel one it cannot fill. The shop's owners and contact address are e-mailed, and the change is audited." +
+        shopStatusNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorShopStatusInput"),
+      response: vendorRef("VendorShopStatus"),
+    }),
+  },
+});
+contract.info.version = "1.2.25";
+contract.info.description +=
+  "\n\nv1.2.25: CC-61 adds GET and POST /vendor/shop-status, with which the owner of an approved shop pauses it and opens it again. Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

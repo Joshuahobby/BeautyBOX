@@ -188,6 +188,9 @@ export const vendorPickupAddressInput = vendorEndPromotionInput.extend({
 });
 export const vendorPickupAddressCancelInput = vendorEndPromotionInput.extend({ changeId: z.uuid(), expectedVersion: z.int32().positive() });
 export type VendorPickupAddressInput = z.infer<typeof vendorPickupAddressInput>;
+// The owner pauses the shop or opens it again (DR-214). Versioned against the shop.
+export const vendorShopStatusInput = vendorEndPromotionInput.extend({ expectedVersion: z.int32().positive(), state: z.enum(["OPEN", "PAUSED"]) });
+export type VendorShopStatusInput = z.infer<typeof vendorShopStatusInput>;
 export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
   onboardingStepUpInput,
   vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),

@@ -593,3 +593,23 @@ Contract version 1.2.24, 30 December 2026 (DR-213). Strictly additive: 4 new pat
 **Privacy.** The audit trail records that a request was made, not the address. The e-mails to the shop say nothing about the address. The reason Operations gives is shown to the shop's owner in the seller app only, never in an e-mail.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the five operations against the contract, and `npm run contract:check` passes.
+
+## CC-61 — The owner pauses the shop and opens it again (Phase 2)
+
+Contract version 1.2.25, 30 December 2026 (DR-214). Strictly additive: 1 new path with 2 operations and 2 new schemas. The contract goes from 173 paths, 205 operations and 230 schemas to 174, 207 and 232. Paths are relative to `/api/v1`. The migration behind it is `20261230200000_phase2_shop_pause`.
+
+**New path.**
+
+| Path | What it does |
+| --- | --- |
+| `/vendor/shop-status` | `GET` (`getVendorShopStatus`): whether the signed-in shop is `OPEN` or `PAUSED`, with its `version`. `POST` (`setVendorShopStatus`): the owner pauses the shop or opens it again, sending the version and the state wanted. Idempotent and versioned. No code is needed. |
+
+**New schemas (2).** `VendorShopStatus` and `VendorShopStatusInput`.
+
+**What a seller can and cannot do.** Only the owner of an APPROVED shop (403 otherwise, also for a suspended or closed shop). A stale version is 409 `VERSION_CONFLICT`. Asking for the state the shop is already in is 409 `ACTION_NOT_ALLOWED`, and so is opening a shop that BeautyBOX paused: the response carries no sign of who paused it, only a pause the owner made can be undone here. A different `expectedSellerId` is 409 `ACCOUNT_CHANGED`.
+
+**What a pause does.** The shop and its products are hidden from shoppers (and `GET /shops/{slug}` answers `PAUSED`), and it takes no new order. Orders shoppers have already paid for go on: the shop can still accept, get ready, hand over and cancel them. The owners and the contact address are e-mailed, and the change is audited (`VENDOR_PAUSED_BY_OWNER`, `VENDOR_OPENED_BY_OWNER`).
+
+**Changed behaviour with no contract change.** A shop that its owner paused can handle paid orders; before, any paused shop was refused every order command with "Your access to this shop is paused.". A shop that BeautyBOX paused or suspended is still refused. Staff approve, suspend and resume (`POST /staff/vendors/{sellerId}/decision`) also end a pause the owner made.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations against the contract, and `npm run contract:check` passes.

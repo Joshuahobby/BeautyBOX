@@ -6,7 +6,6 @@ import { parseHours, type WeeklyHours } from "@/lib/weekly-hours";
 import { audit } from "@/modules/audit/audit";
 import { claimIdempotencyKey, completeIdempotencyKey, requestHash } from "@/modules/idempotency/idempotency";
 import { isSellerSellable } from "@/modules/inventory/eligibility";
-import { enqueuePublicSyncBatch, syncPublicCopiesNow } from "@/modules/media/publication";
 import { currentSettings } from "@/modules/settings/settings";
 import { now } from "@/modules/shared/clock";
 import { lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
@@ -19,11 +18,11 @@ import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
 import { isCurrentMfaRecovery, lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
+import { queuePhotoSync, syncAfterCommit } from "@/modules/vendors/public-sync";
 import { decryptField, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import type { StaffVendorCommercialInput, StaffVendorDecisionInput } from "@/server/http/staff-schemas";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
-import { logEvent } from "@/server/log";
 
 // Staff review of vendor applications and shops (Phase 2 M1, CC-49). Everything here is limited to
 // third-party shops: the BeautyBOX seller, a malformed id and an unknown id all look like a missing
@@ -32,7 +31,6 @@ import { logEvent } from "@/server/log";
 
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const last4 = (digits: string) => "•••••" + digits.slice(-4);
-const SYNC_NOW_LIMIT = 50;
 /** An unfinished reset older than this is treated as abandoned and may be taken over. */
 const PENDING_RESET_WINDOW_MS = 60_000;
 const REVIEWABLE_DOCUMENTS = ["REVIEW_READY", "APPROVED", "REJECTED"] as const;
@@ -341,21 +339,6 @@ export async function noticeAddress(tx: Tx, seller: Pick<Seller, "id" | "contact
   return owner?.email ?? seller.contactEmail;
 }
 
-/**
- * Queues one paginated public-copy check for every photo of a shop whose visibility just changed, and
- * returns the first approved ones for the sync right after the commit.
- */
-async function queuePhotoSync(tx: Tx, sellerId: string, reason: string): Promise<string[]> {
-  await enqueuePublicSyncBatch(tx, { kind: "SELLER", sellerId }, reason);
-  const photos = await tx.productMedia.findMany({
-    where: { reviewState: "APPROVED", product: { sellerId, publishState: { not: "ARCHIVED" } } },
-    select: { storageKey: true },
-    orderBy: { id: "asc" },
-    take: SYNC_NOW_LIMIT,
-  });
-  return photos.map((photo) => photo.storageKey);
-}
-
 export async function setSellerVisibleToShoppers(
   staff: StaffIdentity,
   sellerId: string,
@@ -402,14 +385,6 @@ export async function setSellerVisibleToShoppers(
 }
 
 /** Right after the commit, like every other public-copy change; the queued batch job finishes whatever this does not. */
-async function syncAfterCommit(storageKeys: string[]) {
-  try {
-    await syncPublicCopiesNow(storageKeys);
-  } catch {
-    logEvent("warn", "vendor_public_sync_failed", {});
-  }
-}
-
 const NOTICE = { APPROVE: "VENDOR_APPROVED", REJECT: "VENDOR_REJECTED", SUSPEND: "VENDOR_SUSPENDED", RESUME: "VENDOR_RESUMED" } as const;
 const NOTICE_SUFFIX = { APPROVE: "APPROVED", REJECT: "REJECTED", SUSPEND: "SUSPENDED", RESUME: "RESUMED" } as const;
 const FROM_STATUS = { APPROVE: "PENDING_APPROVAL", REJECT: "PENDING_APPROVAL", SUSPEND: "APPROVED", RESUME: "SUSPENDED" } as const;
@@ -476,7 +451,7 @@ export async function applyVendorDecision(
         where: { sellerId, isActive: true },
         data: { approvalState: "APPROVED", dataOrigin: "VERIFIED", version: { increment: 1 } },
       });
-      data = { status: "APPROVED", isPaused: false, pauseReason: null, reviewNote: null, ...review };
+      data = { status: "APPROVED", isPaused: false, pauseReason: null, ownerPausedAt: null, reviewNote: null, ...review };
     } else if (input.decision === "REJECT") {
       const pending = await tx.sellerKycDocument.findMany({ where: { sellerId, status: "REVIEW_READY" }, select: { id: true } });
       for (const { id } of pending) {
@@ -486,9 +461,9 @@ export async function applyVendorDecision(
       documentCount = pending.length;
       data = { status: "REJECTED", reviewNote: reason, ...review };
     } else if (input.decision === "SUSPEND") {
-      data = { status: "SUSPENDED", isPaused: true, pauseReason: reason, ...review };
+      data = { status: "SUSPENDED", isPaused: true, pauseReason: reason, ownerPausedAt: null, ...review };
     } else {
-      data = { status: "APPROVED", isPaused: false, pauseReason: null, ...review };
+      data = { status: "APPROVED", isPaused: false, pauseReason: null, ownerPausedAt: null, ...review };
     }
 
     const nextVersion = seller.version + 1;
