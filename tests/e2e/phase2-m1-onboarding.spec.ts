@@ -447,8 +447,38 @@ for (const journey of JOURNEYS) {
     await confirm.click();
     await expect(dialog.getByText(/invalid or has expired/).filter({ visible: true }).first()).toBeVisible({ timeout: 4000 });
     await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
-    await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
+    // The local confirmation appears before router.refresh() replaces the route metadata.
+    // Waiting for a title alone can match the old one just before it disappears, and Next.js
+    // can close the RSC stream as ERR_ABORTED once read, so wait for the response and its
+    // request lifecycle to settle before running axe.
+    const isSellRefresh = (request: { url(): string; headers(): Record<string, string> }) =>
+      new URL(request.url()).pathname === "/sell" && request.headers().rsc === "1";
+    let stopListening = () => {};
+    const refreshSettled = new Promise<void>((resolve) => {
+      const done = (request: { url(): string; headers(): Record<string, string> }) => {
+        if (!isSellRefresh(request)) return;
+        stopListening();
+        resolve();
+      };
+      stopListening = () => {
+        page.off("requestfinished", done);
+        page.off("requestfailed", done);
+      };
+      page.on("requestfinished", done);
+      page.on("requestfailed", done);
+    });
+    try {
+      await Promise.all([
+        page.waitForResponse(response => isSellRefresh(response.request())),
+        refreshSettled,
+        dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click(),
+      ]);
+    } finally {
+      stopListening();
+    }
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();
+    await expect(page).toHaveTitle("Sell on BeautyBOX | BeautyBOX");
     await audit(page, "/sell sent");
 
     const [seller] = await sql<{ id: string; status: string }>(
