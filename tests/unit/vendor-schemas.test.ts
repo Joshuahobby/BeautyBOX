@@ -4,7 +4,6 @@ import contract from "../../docs/api/API-Contract-v1.2.openapi.json";
 import { HOURS_PRESETS } from "@/lib/weekly-hours";
 import {
   AGREEMENT_VERSION,
-  RESERVED_SLUGS,
   vendorKycIntentInput,
   vendorMediaFinalizeInput,
   vendorMediaIntentInput,
@@ -81,18 +80,9 @@ describe("onboarding draft schema", () => {
     }
   });
 
-  it("enforces the slug format and reserves system names", () => {
-    for (const slug of ["ab", "Has-Caps", "-lead", "trail-", "double--dash", "a".repeat(61), "has space", "under_score"]) {
-      expect(vendorOnboardingDraftInput.safeParse({ ...draft, slug }).success, slug).toBe(false);
-    }
-    expect(vendorOnboardingDraftInput.safeParse({ ...draft, slug: "amina-beauty-2" }).success).toBe(true);
-    for (const reserved of [
-      "shop", "staff", "vendor", "sell", "api", "media", "admin", "beautybox", "help", "cart", "checkout", "orders",
-      "payment", "order-access", "launching-soon",
-    ]) {
-      expect(RESERVED_SLUGS).toContain(reserved);
-      expect(vendorOnboardingDraftInput.safeParse({ ...draft, slug: reserved }).success, reserved).toBe(false);
-    }
+  it("rejects manual shop links even when the name is also provided", () => {
+    expect(vendorOnboardingDraftInput.safeParse({ ...draft, slug: "amina-beauty" }).success).toBe(false);
+    expect(vendorOnboardingDraftInput.safeParse({ ...draft, shopName: "Amina", slug: "another-name" }).success).toBe(false);
   });
 
   it("normalizes a Rwanda mobile number and refuses foreign or landline numbers", () => {

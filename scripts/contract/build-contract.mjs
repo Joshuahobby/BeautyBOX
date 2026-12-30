@@ -1261,14 +1261,6 @@ const vendorOperation = ({ operationId, summary, description, security, paramete
 });
 const vendorEntityType = { type: "string", enum: ["REGISTERED_BUSINESS", "INDIVIDUAL"] };
 const vendorDocTypes = ["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"];
-const vendorSlug = {
-  type: "string",
-  minLength: 3,
-  maxLength: 60,
-  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-  description:
-    "Lower-case shop address. Not one of: shop, staff, vendor, sell, api, media, admin, beautybox, help, cart, checkout, orders, payment, order-access, launching-soon, and not used by another shop.",
-};
 const vendorMobile = {
   type: "string",
   minLength: 1,
@@ -1305,8 +1297,7 @@ Object.assign(schemas, {
     properties: {
       expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
       onboardingStep: { type: "integer", minimum: 1, maximum: 4, description: "The step being saved. The furthest step reached is kept." },
-      shopName: { type: "string", minLength: 2, maxLength: 80 },
-      slug: vendorSlug,
+      shopName: { type: "string", minLength: 2, maxLength: 80, description: "The server generates the shop link from this name and adds a suffix if needed." },
       bio: { type: ["string", "null"], maxLength: 600 },
       neighborhood: { type: "string", minLength: 2, maxLength: 80 },
       entityType: vendorEntityType,
@@ -1353,7 +1344,7 @@ Object.assign(schemas, {
       lastSubmittedAt: { type: ["string", "null"], format: "date-time" },
       reviewNote: { type: ["string", "null"], description: "Staff feedback; present only while the application is REJECTED." },
       shopName: { type: "string" },
-      slug: { type: ["string", "null"] },
+      slug: { type: ["string", "null"], description: "Generated shop address under /shops/. Null until the shop name is saved." },
       bio: { type: ["string", "null"] },
       neighborhood: { type: ["string", "null"] },
       entityType: { anyOf: [vendorEntityType, { type: "null" }] },
@@ -5273,6 +5264,11 @@ contract.paths["/staff/vendors/{sellerId}/payout-destination/verify"].post.descr
 contract.info.version = "1.2.27";
 contract.info.description +=
   "\n\nv1.2.27: CC-63 adds POST /staff/vendors/{sellerId}/close-notice and POST /staff/vendors/{sellerId}/close, with which an administrator gives a shop 14 days' notice and closes it (Seller Agreement 11.4), and the nullable close on StaffVendorDetail. Verifying a payout account now also works for a closed shop. Everything is additive.";
+
+// CC-64 (DR-218): the shop link is generated from the name.
+contract.info.version = "1.2.28";
+contract.info.description +=
+  "\n\nv1.2.28: CC-64 removes slug from PUT /vendor/onboarding requests. The server generates it from shopName and returns it in the application.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

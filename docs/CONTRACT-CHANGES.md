@@ -664,3 +664,11 @@ Contract version 1.2.27, 30 December 2026 (DR-216). Strictly additive: 2 new pat
 **Changed behaviour with no other contract change.** Finance's check of a payout account (`POST /staff/vendors/{sellerId}/payout-destination/verify`) is now allowed for a CLOSED shop as well as an APPROVED one, so BeautyBOX can pay a shop it closed. A SUSPENDED shop is still refused. The staff shop page (not part of the contract) shows the "Close this shop" section to an administrator.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations against the contract (no session, the wrong role, an unknown shop, a stale version, a malformed body, notice before and after the 14 days, an order in the way, a repeat with the same key), and `npm run contract:check` passes.
+
+## CC-64 — Generate the shop web link from the shop name
+
+Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.
+
+`PUT /api/v1/vendor/onboarding` now accepts the shop name without a separate link. The server generates `slug` on the first save of `shopName` and when the draft name changes. It adds a suffix for a duplicate and keeps that suffix on repeated saves of the same name. The response still includes `slug`. The client displays the returned address after saving.
+
+This changes the request contract. A client that sends `slug` receives HTTP 422, even if it also supplies a name. Release the form and API together. An older open form needs a reload. No migration or change to published shop addresses.

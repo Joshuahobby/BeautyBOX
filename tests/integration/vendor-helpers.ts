@@ -126,8 +126,8 @@ export async function kyc(vendor: SignedUpVendor, docType: string, bytes: Buffer
   return docId;
 }
 
-export const draftFor = (name: string, slug: string) => ({
-  shopName: name, slug, bio: `${name} sells skincare.`, neighborhood: "Remera", entityType: "REGISTERED_BUSINESS",
+export const draftFor = (name: string) => ({
+  shopName: name, bio: `${name} sells skincare.`, neighborhood: "Remera", entityType: "REGISTERED_BUSINESS",
   contactPhone: "0788 123 456", businessTin: "123456789",
   dispatch: { label: `${name} studio`, addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
   kycHolderName: "Amina Uwase",
@@ -138,10 +138,10 @@ export const draftFor = (name: string, slug: string) => ({
  * A shop with a complete draft: finalized logo and both business documents, plus an unfinished
  * document upload and an unfinished branding upload whose bytes sit in private staging storage.
  */
-export async function readyVendor(name: string, slug: string) {
+export async function readyVendor(name: string) {
   const vendor = await signUp(name);
   const logoUploadId = await branding(vendor, await png(), true);
-  expect((await putDraft(vendor, { ...draftFor(name, slug), logoUploadId }, 4)).status).toBe(200);
+  expect((await putDraft(vendor, { ...draftFor(name), logoUploadId }, 4)).status).toBe(200);
   const rdb = await kyc(vendor, "RDB_CERTIFICATE", await png("white"), true);
   const tin = await kyc(vendor, "TIN_CERTIFICATE", await png("silver"), true);
   const pendingDoc = await kyc(vendor, "PASSPORT", await png("navy"), false);
