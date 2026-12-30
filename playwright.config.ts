@@ -62,6 +62,8 @@ export default defineConfig({
       ...testEnv,
       APP_ORIGIN: origin,
       DATABASE_SSL: "off",
+      // Keep synthetic shop logos and identity documents local even if Next loads hosted storage defaults.
+      MEDIA_STORAGE: "local",
       // Nothing is sent: the fake adapter writes to devsim.email_messages, where the vendor
       // onboarding spec reads the e-mailed step-up code (the default is "disabled").
       EMAIL_PROVIDER: "fake",

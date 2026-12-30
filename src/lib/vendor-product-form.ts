@@ -1,5 +1,5 @@
 import { SELLER_DRAFT_MAX_AGE_MS, SELLER_DRAFT_PREFIX } from "./seller-draft";
-import { slugFrom } from "./vendor-onboarding-form";
+import { slugFrom } from "./shop-link";
 
 export const MAX_PRODUCT_PHOTOS = 5;
 export const PRODUCT_PHOTO_MAX_EDGE = 1200;
