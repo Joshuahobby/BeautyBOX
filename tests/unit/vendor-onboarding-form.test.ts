@@ -21,7 +21,6 @@ import {
   reusableChallenge,
   shopStepBody,
   shopStepErrors,
-  slugFrom,
   stepUpFocusTarget,
   stepUpSendingMessage,
   type SavedShopFields,
@@ -35,12 +34,12 @@ import {
 } from "@/lib/vendor-onboarding-form";
 import { announceSellerSignOut, clearSellerDrafts, draftKey, localDraftFields, onSellerSignOut, SELLER_DRAFT_PREFIX, type SignOutPhase } from "@/lib/seller-draft";
 import { routeConfirmFailure, routeStatusFailure } from "@/lib/vendor-mfa-flow";
+import { shopLinkFrom, slugFrom, suffixedShopLink } from "@/lib/shop-link";
 import { missingLabel } from "@/components/vendor/labels";
 import { customForm, HOURS_PRESETS } from "@/lib/weekly-hours";
 
 const base = {
   shopName: "Glow by Amina",
-  slug: "glow-by-amina",
   bio: "",
   neighborhood: "Gasabo",
   entityType: "REGISTERED_BUSINESS" as const,
@@ -87,11 +86,19 @@ describe("step 1: your shop", () => {
     expect(shopStepBody(base, { phone: false, tin: false, payout: false }, { hasSavedTin: true })).not.toHaveProperty("contactPhone");
   });
 
-  it("checks the web link length the server enforces", () => {
-    const long = `${"a".repeat(61)}`;
-    expect(shopStepErrors({ ...base, slug: long }, { phone: false, tin: false, payout: false }).slug).toBeTruthy();
-    expect(shopStepErrors({ ...base, slug: "a".repeat(60) }, { phone: false, tin: false, payout: false }).slug).toBeUndefined();
-    expect(shopStepErrors({ ...base, slug: "ab" }, { phone: false, tin: false, payout: false }).slug).toBeTruthy();
+  it("only sends the name even if an old draft contains a manual link", () => {
+    const input = { ...base, slug: "old-link" };
+    const editing = { phone: false, tin: false, payout: false };
+    expect(shopStepBody(input, editing, { hasSavedTin: false })).not.toHaveProperty("slug");
+    expect(shopStepErrors(input, editing)).not.toHaveProperty("slug");
+  });
+
+  it("generates valid links for short, reserved and non-Latin names and leaves space for a suffix", () => {
+    expect(shopLinkFrom("AB")).toBe("ab-shop");
+    expect(shopLinkFrom("Admin")).toBe("admin-shop");
+    expect(shopLinkFrom("\u7f8e\u5bb9")).toBe("beauty-shop");
+    expect(suffixedShopLink("a".repeat(60), "12345678")).toBe("a".repeat(51) + "-12345678");
+    expect(suffixedShopLink("a".repeat(50) + "-b", "12345678")).toBe("a".repeat(50) + "-12345678");
   });
 
   it("asks for the basics in plain words", () => {
@@ -154,7 +161,7 @@ describe("server field errors", () => {
 
   it("finds the first field in the order a person reads the form", () => {
     expect(firstErrorField({ lat: "x", label: "y" })).toBe("label");
-    expect(firstErrorField({ businessTin: "x", slug: "y" })).toBe("slug");
+    expect(firstErrorField({ businessTin: "x", shopName: "y" })).toBe("shopName");
     expect(firstErrorField({ dispatch: "section only" })).toBeUndefined();
     expect(firstErrorField({})).toBeUndefined();
   });
@@ -214,8 +221,6 @@ describe("reloading the saved application replaces the whole draft at once", () 
     const form = hydrateOnboardingForm(savedShop);
     expect(form).toMatchObject({
       shopName: "Glow by Amina",
-      slug: "glow-by-amina",
-      slugTouched: true,
       bio: "Old bio",
       neighborhood: "Kimironko",
       entityType: "REGISTERED_BUSINESS",
@@ -252,8 +257,6 @@ describe("reloading the saved application replaces the whole draft at once", () 
       kycHolderName: null,
     });
     expect(empty).toMatchObject({
-      slug: "",
-      slugTouched: false,
       bio: "",
       neighborhood: "",
       entityType: "",
@@ -319,7 +322,7 @@ describe("reloading the saved application replaces the whole draft at once", () 
     expect(editing.tin).toBe(true);
     expect(
       shopStepErrors(
-        { shopName: reloaded.form.shopName, slug: reloaded.form.slug, bio: reloaded.form.bio, neighborhood: reloaded.form.neighborhood, entityType: reloaded.form.entityType, phone: reloaded.form.phone, tin: reloaded.form.tin },
+        { shopName: reloaded.form.shopName, bio: reloaded.form.bio, neighborhood: reloaded.form.neighborhood, entityType: reloaded.form.entityType, phone: reloaded.form.phone, tin: reloaded.form.tin },
         editing,
       ).businessTin,
     ).toBeTruthy();
@@ -451,7 +454,7 @@ describe("step 4 when the server says something is missing", () => {
       refreshed: false,
     });
     expect(result.problem.repairs.map((item) => [item.step, item.targetId])).toEqual([
-      [1, "sell-slug"],
+      [1, "sell-shopName"],
       [3, "sell-label"],
       [2, "sell-doc-RDB_CERTIFICATE"],
       [2, "sell-doc-TIN_CERTIFICATE"],
@@ -552,7 +555,7 @@ it("local draft never holds secret fields", () => {
   for (const secret of ["0788123456", "123456789", "0788999888", "Amina Uwase", "KG 7 Ave", "-1.9441", "30.0619", "synthetic-Seller", "123456\"", "agreed", "otp", "challengeId", "turnstile"]) {
     expect(text).not.toContain(secret);
   }
-  expect(Object.keys(kept).sort()).toEqual(["bio", "customHours", "entityType", "hoursChoice", "label", "neighborhood", "payoutMethod", "shopName", "slug", "slugTouched"]);
+  expect(Object.keys(kept).sort()).toEqual(["bio", "customHours", "entityType", "hoursChoice", "label", "neighborhood", "payoutMethod", "shopName"]);
 });
 
 describe("the copies kept on a shared phone", () => {
@@ -614,9 +617,9 @@ describe("what autosave sends to the server", () => {
   });
 
   it("never sends a value that would fail the server's check, and says it is not saved", () => {
-    const plan = autosavePlan({ ...form, shopName: "G", slug: "Glow!" }, saved, { rejected: {}, editing });
+    const plan = autosavePlan({ ...form, shopName: "G" }, saved, { rejected: {}, editing });
     expect(plan.body).toBeNull();
-    expect(plan.unsaved).toEqual(["Shop name", "Shop web link"]);
+    expect(plan.unsaved).toEqual(["Shop name"]);
   });
 
   it("stops saving a pasted pin after the rounded response", () => {
@@ -637,12 +640,12 @@ describe("what autosave sends to the server", () => {
   });
 
   it("does not send again a value the server refused, until it changes", () => {
-    const typed = { ...form, slug: "taken-link", bio: "Skin care" };
-    const rejected = rejectedFromFieldErrors([{ field: "slug", message: "This shop address is already taken." }], autosavePlan(typed, saved, { rejected: {}, editing }).body!);
+    const typed = { ...form, shopName: "Old name", bio: "Skin care" };
+    const rejected = rejectedFromFieldErrors([{ field: "shopName", message: "Check your shop name." }], autosavePlan(typed, saved, { rejected: {}, editing }).body!);
     const plan = autosavePlan(typed, saved, { rejected, editing });
     expect(plan.body).toEqual({ bio: "Skin care" });
-    expect(plan.unsaved).toEqual(["Shop web link"]);
-    expect(autosavePlan({ ...typed, slug: "free-link" }, saved, { rejected, editing }).body).toEqual({ slug: "free-link", bio: "Skin care" });
+    expect(plan.unsaved).toEqual(["Shop name"]);
+    expect(autosavePlan({ ...typed, shopName: "New name" }, saved, { rejected, editing }).body).toEqual({ shopName: "New name", bio: "Skin care" });
   });
 
   it("says Saved only for what was sent", () => {

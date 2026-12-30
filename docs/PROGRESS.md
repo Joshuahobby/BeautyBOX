@@ -120,7 +120,9 @@ The founder declared **G2 passed on their attestation** (DR-063): BeautyBOX LTD 
 
 The founder superseded the earlier 20-unit ceiling: 20 per product was a conservative statement below physical holdings, not a hard maximum. The founder authorizes **three units per represented shade as a staged release allocation**, to be matched to exact SKU/variant and stock lot; supplier-on-order replenishment remains separate from on-hand inventory (DR-064). `src/modules/catalog/catalog.ts` groups available stock by `variant_id` and subtracts reserved and committed quantities. On 26 November the authenticated staging staff workspace displayed only demo products and demo stock lots; the real supplier products and lots had not been created, and no demo was removed. The staff new-product flow requires a reviewed photo, packaging/content review and photo rights before publication, while stock import requires an existing active reviewed SKU. No hosted supplier, product, lot, setting or publication write was made by this documentation change; details in TEST-EVIDENCE.
 
-## Where Phase 1 stands — 29 December 2026
+## Where Phase 1 stands — 30 December 2026
+
+**Seller shop links (30 December 2026).** Prepared for release on `feat/automatic-shop-links` (DR-218, CC-64). The application shows a read-only link from the shop name. Saving the name assigns the address, with a suffix if needed. No migration or change to published links. Pending release with the updated seller form and API together.
 
 **Seller ID upload storage (30 December 2026).** The founder approved creation of the missing private `kyc-quarantine` and `kyc-reviewed` buckets in the existing production Supabase project. Both are private. The founder reported a successful upload, and production request logs show HTTP 200 for upload intent and finalization; no test file was uploaded to production ([evidence](TEST-EVIDENCE.md#seller-id-upload-storage--30-december-2026)).
 

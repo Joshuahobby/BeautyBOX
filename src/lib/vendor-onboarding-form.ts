@@ -10,8 +10,6 @@ import { choiceOf, customForm, hoursFromForm, type CustomHoursForm, type HoursCh
 export type Entity = "REGISTERED_BUSINESS" | "INDIVIDUAL";
 export type PayoutMethod = "MTN_MOMO_RWA" | "AIRTEL_RWA" | "BANK_TRANSFER";
 
-const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const SLUG_MAX = 60;
 const ALT_MAX = 240;
 
 export type EditingFlags = { phone: boolean; tin: boolean; payout: boolean };
@@ -35,7 +33,6 @@ export function editingFlags(
 
 export type ShopStepInput = {
   shopName: string;
-  slug: string;
   bio: string;
   neighborhood: string;
   entityType: Entity | "";
@@ -46,9 +43,6 @@ export type ShopStepInput = {
 export function shopStepErrors(input: ShopStepInput, editing: EditingFlags): Record<string, string> {
   const found: Record<string, string> = {};
   if (input.shopName.trim().length < 2) found.shopName = "Enter your shop name.";
-  if (!slugIsValid(input.slug)) {
-    found.slug = `Use 3 to ${SLUG_MAX} lowercase letters, digits or single dashes, for example glow-by-amina.`;
-  }
   if (!input.neighborhood) found.neighborhood = "Choose the area of Kigali your shop is in.";
   if (!input.entityType) found.entityType = "Choose the type of seller.";
   if (editing.phone && !input.phone.trim()) found.contactPhone = "Enter a phone number customers and BeautyBOX can reach.";
@@ -63,7 +57,6 @@ export function shopStepBody(input: ShopStepInput, editing: EditingFlags, saved:
   const body: Record<string, unknown> = {
     onboardingStep: 2,
     shopName: input.shopName.trim(),
-    slug: input.slug,
     bio: input.bio.trim() || null,
     neighborhood: input.neighborhood,
     entityType: input.entityType,
@@ -74,25 +67,6 @@ export function shopStepBody(input: ShopStepInput, editing: EditingFlags, saved:
   if (input.entityType === "INDIVIDUAL" && saved.hasSavedTin) body.businessTin = null;
   return body;
 }
-
-// Letters that have no accent to drop: written out the way French and German spell them without it.
-const SPELLED_OUT: Record<string, string> = { œ: "oe", Œ: "OE", æ: "ae", Æ: "AE", ß: "ss", ẞ: "SS" };
-
-/** The web link suggested from the shop name. Accents are dropped ("Élise" gives "elise", "Cœur" gives "coeur"). */
-export function slugFrom(name: string): string {
-  return name
-    .replace(/[œŒæÆßẞ]/g, (letter) => SPELLED_OUT[letter]!)
-    .normalize("NFKD")
-    .replace(/\p{M}+/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+/, "")
-    .slice(0, SLUG_MAX)
-    .replace(/-+$/, "");
-}
-
-/** Whether a link can be saved as it is. */
-export const slugIsValid = (slug: string) => slug.length >= 3 && slug.length <= SLUG_MAX && SLUG.test(slug);
 
 /** The description the server stores with the logo: never longer than it accepts. */
 export function logoAlt(shopName: string): string {
@@ -178,7 +152,7 @@ export function normalizeFieldErrors(items: readonly { field: string; message: s
 
 // The order a person reads the application in; the first message in this order gets the focus.
 const FIELD_ORDER = [
-  "shopName", "slug", "bio", "neighborhood", "entityType", "contactPhone", "businessTin",
+  "shopName", "bio", "neighborhood", "entityType", "contactPhone", "businessTin",
   "kycHolderName",
   "label", "addressText", "lat", "lng", "hours", ...DAYS.map((day) => `hours-${day}` as const), "destination", "accountHolderName",
 ] as const;
@@ -226,8 +200,6 @@ export type SavedShopFields = {
 /** Everything a seller can type or pick in the application: one value per control. */
 export type OnboardingFormValues = {
   shopName: string;
-  slug: string;
-  slugTouched: boolean;
   bio: string;
   neighborhood: string;
   entityType: Entity | "";
@@ -259,8 +231,6 @@ export type OnboardingFormValues = {
 export function hydrateOnboardingForm(shop: SavedShopFields): OnboardingFormValues {
   return {
     shopName: shop.shopName,
-    slug: shop.slug ?? "",
-    slugTouched: Boolean(shop.slug),
     bio: shop.bio ?? "",
     neighborhood: shop.neighborhood ?? "",
     entityType: shop.entityType ?? "",
@@ -357,7 +327,7 @@ export function stepUpFocusTarget(input: { hasCodeError: boolean; active: boolea
 
 /** Which control to take the seller to for each missing item, and the step it is on. */
 const REPAIR: Record<string, { step: 1 | 2 | 3; targetId: (idType: string) => string }> = {
-  slug: { step: 1, targetId: () => "sell-slug" },
+  slug: { step: 1, targetId: () => "sell-shopName" },
   neighborhood: { step: 1, targetId: () => "sell-neighborhood" },
   entityType: { step: 1, targetId: () => "sell-entityType" },
   contactPhone: { step: 1, targetId: () => "sell-contactPhone" },
@@ -462,7 +432,7 @@ export function openCodeNotice(email: string | null, expiresAt: string): string 
 /** What autosave reads from the form. The phone, TIN and payout fields are read only to say they are not saved yet. */
 export type AutosaveForm = Pick<
   OnboardingFormValues,
-  | "shopName" | "slug" | "bio" | "neighborhood" | "entityType" | "kycHolderName"
+  | "shopName" | "bio" | "neighborhood" | "entityType" | "kycHolderName"
   | "label" | "addressText" | "lat" | "lng" | "hoursChoice" | "customHours"
   | "phone" | "tin" | "payoutMethod" | "destination" | "accountHolderName"
 >;
@@ -470,7 +440,7 @@ export type AutosaveForm = Pick<
 /** The part of the form that autosave may send: what the saver watches for changes. No private detail is in it. */
 export function autosaveSource(form: AutosaveForm) {
   return {
-    shopName: form.shopName, slug: form.slug, bio: form.bio, neighborhood: form.neighborhood, entityType: form.entityType,
+    shopName: form.shopName, bio: form.bio, neighborhood: form.neighborhood, entityType: form.entityType,
     kycHolderName: form.kycHolderName,
     label: form.label, addressText: form.addressText, lat: form.lat, lng: form.lng, hoursChoice: form.hoursChoice, customHours: form.customHours,
   };
@@ -481,7 +451,6 @@ export type RejectedValues = Record<string, string>;
 
 const AUTOSAVE_LABEL = {
   shopName: "Shop name",
-  slug: "Shop web link",
   bio: "About your shop",
   neighborhood: "Area of Kigali",
   entityType: "Type of seller",
@@ -513,7 +482,6 @@ export function autosavePlan(
   const sending = options.inFlight ?? {};
   const name = form.shopName.trim();
   if ("shopName" in sending || name !== saved.shopName) offer("shopName", name.length >= 2 && name.length <= 80, name);
-  if ("slug" in sending || form.slug !== (saved.slug ?? "")) offer("slug", slugIsValid(form.slug), form.slug);
   const bio = form.bio.trim() || null;
   if ("bio" in sending || bio !== (saved.bio ?? null)) offer("bio", (bio ?? "").length <= 600, bio);
   if ("neighborhood" in sending || form.neighborhood !== (saved.neighborhood ?? "")) offer("neighborhood", form.neighborhood.trim().length >= 2 && form.neighborhood.length <= 80, form.neighborhood);
@@ -581,7 +549,6 @@ export function autosaveStatusText(state: "idle" | "saving" | "saved" | "offline
 // or a payout destination and its method must never come from different snapshots.
 const GROUPS = {
   shopName: ["shopName"],
-  slug: ["slug", "slugTouched"],
   bio: ["bio"],
   neighborhood: ["neighborhood"],
   entityType: ["entityType"],
@@ -613,7 +580,7 @@ export function restoreSavedGroup(values: OnboardingFormValues, saved: SavedShop
 
 function comparable(values: OnboardingFormValues, group: Group) {
   return JSON.stringify(GROUPS[group].map(key => {
-    if (key === "slugTouched" || key === "editPhone" || key === "editTin" || key === "editPayout") return null;
+    if (key === "editPhone" || key === "editTin" || key === "editPayout") return null;
     if (key === "customHours" && values.hoursChoice !== "CUSTOM") return null;
     if (key === "lat" || key === "lng") {
       const n = Number(values[key]);
@@ -646,7 +613,6 @@ export function mergeConflictReload(
     if (local === before && changed) continue;
     copyGroup(values, current, group);
     if (local === before) continue;
-    if (group === "slug") values.slugTouched = true;
     if (group === "phone") values.editPhone = true;
     if (group === "tin") values.editTin = true;
     if (group === "payout") values.editPayout = true;

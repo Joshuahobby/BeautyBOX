@@ -143,7 +143,7 @@ async function signUp(over: Record<string, unknown> = {}): Promise<Vendor> {
 }
 
 const draftPatch = {
-  shopName: "Amina Beauty", slug: "amina-beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
+  shopName: "Amina Beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
   entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
   dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
   kycHolderName: "Amina Uwase",
@@ -231,9 +231,9 @@ async function submitApplication(vendor: Vendor) {
 }
 
 /** Logo, business details and both business documents, ready to submit. */
-async function completeDraft(vendor: Vendor, slug = `amina-${randomUUID().slice(0, 6)}`) {
+async function completeDraft(vendor: Vendor) {
   const logoUploadId = await uploadBranding(vendor, await png());
-  expect((await putDraft(vendor, { ...draftPatch, slug, logoUploadId }, 4)).status).toBe(200);
+  expect((await putDraft(vendor, { ...draftPatch, logoUploadId }, 4)).status).toBe(200);
   pdfPages = [await raster(300, 400, "teal").png().toBuffer(), await raster(320, 320, "navy").png().toBuffer()];
   const rdb = await uploadKyc(vendor, "RDB_CERTIFICATE", pdf, "application/pdf");
   const tin = await uploadKyc(vendor, "TIN_CERTIFICATE", await png("white"));
@@ -241,9 +241,9 @@ async function completeDraft(vendor: Vendor, slug = `amina-${randomUUID().slice(
 }
 
 /** Sign up, fill in the shop, upload the logo and both business documents, and submit over HTTP. */
-async function onboardPending(over: { slug?: string; vendor?: Vendor } = {}) {
+async function onboardPending(over: { vendor?: Vendor } = {}) {
   const vendor = over.vendor ?? await signUp();
-  const { rdb, tin } = await completeDraft(vendor, over.slug);
+  const { rdb, tin } = await completeDraft(vendor);
   const submitted = await submitApplication(vendor);
   expect(submitted.status).toBe(200);
   expect(submitted.body).toMatchObject({ status: "PENDING_APPROVAL" });
@@ -929,7 +929,7 @@ describe("abandoned identity evidence", () => {
     expect(approvedDocs).toHaveLength(2);
 
     const vendor = await signUp();
-    expect((await putDraft(vendor, { ...draftPatch, slug: "abandoned-shop" }, 2)).status).toBe(200);
+    expect((await putDraft(vendor, { ...draftPatch, shopName: "Abandoned Shop" }, 2)).status).toBe(200);
     const unfinished = await startKycUpload(vendor, "PASSPORT", await png("navy"));
     const finished = await uploadKyc(vendor, "TIN_CERTIFICATE", await png("silver"));
     const unfinishedRow = await row(unfinished.docId);
@@ -1082,7 +1082,7 @@ describe("abandoned identity evidence", () => {
   it("fails an in-flight finalization closed when the abandoned-upload sweep retires it, and leaves no object behind after the delay", async () => {
     await setSwitches({ vendorSignupEnabled: true });
     const vendor = await signUp();
-    expect((await putDraft(vendor, { ...draftPatch, slug: "racing-shop" }, 2)).status).toBe(200);
+    expect((await putDraft(vendor, { ...draftPatch, shopName: "Racing Shop" }, 2)).status).toBe(200);
     const bytes = await png("maroon");
     const params = await startKycUpload(vendor, "NATIONAL_ID", bytes);
     const started = await row(params.docId);

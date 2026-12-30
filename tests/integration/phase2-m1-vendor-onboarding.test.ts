@@ -107,7 +107,7 @@ async function newVendor(over: Record<string, unknown> = {}) {
 }
 
 const draftPatch = {
-  kycHolderName: "Amina Uwase", shopName: "Amina Beauty", slug: "amina-beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
+  kycHolderName: "Amina Uwase", shopName: "Amina Beauty", bio: "Skincare made in Kigali.", neighborhood: "Remera",
   entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
   dispatch: { label: "Amina studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
   payout: { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Amina Uwase" },
@@ -394,16 +394,18 @@ describe("onboarding draft", () => {
     expect((await getVendorOnboarding(ctx)).version).toBe(2);
   });
 
-  it("keeps the furthest step and refuses a slug another shop uses", async () => {
+  it("allocates distinct links concurrently and keeps the chosen suffix on repeat saves", async () => {
     const a = await newVendor();
     const b = await newVendor();
-    await save(a.ctx, { slug: "taken-name" }, 3);
-    expect((await save(a.ctx, { shopName: "Amina Beauty" }, 1)).onboardingStep).toBe(3);
-    await expect(save(b.ctx, { slug: "taken-name" })).rejects.toMatchObject({
-      httpStatus: 422, fieldErrors: [{ field: "slug", message: expect.stringContaining("taken") }],
-    });
-    await db().seller.update({ where: { id: b.sellerId }, data: { slug: null } });
-    expect((await getVendorOnboarding(b.ctx)).slug).toBeNull();
+    const shopName = "Taken Name";
+    const shops = await Promise.all([a, b].map(vendor => save(vendor.ctx, { shopName }, 3)));
+    expect(shops.map(shop => shop.slug).sort()).toEqual(["taken-name", expect.stringMatching(/^taken-name-[0-9a-f]{8}$/)]);
+    for (const [index, vendor] of [a, b].entries()) {
+      expect(await save(vendor.ctx, { shopName }, 1)).toMatchObject({ onboardingStep: 3, slug: shops[index]!.slug });
+    }
+    expect(await save(a.ctx, { shopName: "New Name", autosave: true })).toMatchObject({ slug: "new-name" });
+    expect(await save(a.ctx, { bio: "New bio" })).toMatchObject({ slug: "new-name" });
+    expect(await save(b.ctx, { shopName: "Admin" })).toMatchObject({ slug: "admin-shop" });
   });
 
   it("refuses edits once the application is waiting for review", async () => {
@@ -530,7 +532,7 @@ describe("step-up and submission", () => {
     const error = await submitVendorOnboarding(business.ctx, await submitInput(business.ctx), randomUUID(), meta).catch((e) => e);
     expect(error.fieldErrors).toEqual([expect.objectContaining({ field: "documents.TIN_CERTIFICATE" })]);
 
-    const person = await readyVendor({ entity: "INDIVIDUAL", patch: { slug: "solo-seller", businessTin: null } });
+    const person = await readyVendor({ entity: "INDIVIDUAL", patch: { shopName: "Solo Seller", businessTin: null } });
     await ownerQuery("DELETE FROM commerce.seller_kyc_documents WHERE seller_id = $1", [person.sellerId]);
     const missing = await submitVendorOnboarding(person.ctx, await submitInput(person.ctx), randomUUID(), meta).catch((e) => e);
     expect(missing.fieldErrors).toEqual([expect.objectContaining({ field: "documents.IDENTITY" })]);
