@@ -12,6 +12,7 @@ import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
 import type { VendorContext } from "@/modules/vendors/identity";
 import { issueStepUpChallenge, verifyAndConsumeStepUpChallenge, verifyStepUpChallenge } from "@/modules/vendors/step-up";
+import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { vendorOnboardingDraftInput, type VendorOnboardingDraftInput } from "@/server/http/vendor-schemas";
@@ -89,6 +90,29 @@ export async function verifyPayoutDestination(
   });
 }
 
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Tells the shop that its payout account changed (spec 4.3, point 4): each active owner's sign-in
+ * address and, when it is another address, the shop's contact e-mail. The notice names nothing about
+ * the account. One per recipient and destination version, so a replay adds none. Returns how many are queued.
+ * The contact e-mail is not changed by this edit, so it is the address that was on record before it.
+ */
+async function queueChangeNotices(tx: Tx, seller: Pick<Seller, "id" | "contactEmail">, destinationVersion: number) {
+  const owners = await tx.sellerMembership.findMany({
+    where: { sellerId: seller.id, role: "OWNER", isActive: true }, select: { id: true, email: true }, orderBy: { createdAt: "asc" },
+  });
+  const key = (suffix: string) => `vendor-payout-destination-changed:${seller.id}:${destinationVersion}:${suffix}`;
+  const recipients = owners.map((owner) => ({ email: owner.email.trim(), dedupeKey: key("owner:" + owner.id) }));
+  const contact = seller.contactEmail?.trim();
+  if (contact && !recipients.some((r) => r.email.toLowerCase() === contact.toLowerCase())) recipients.push({ email: contact, dedupeKey: key("contact") });
+  const usable = recipients.filter((r) => EMAIL.test(r.email));
+  for (const { email, dedupeKey } of usable) {
+    await enqueueVendorNotification(tx, { eventType: "VENDOR_PAYOUT_DESTINATION_CHANGED", sellerId: seller.id, recipientEmail: email, dedupeKey });
+  }
+  return usable.length;
+}
+
 type DestinationEdit = { expectedVersion: number; payout: Destination };
 
 function bindEdit(ctx: VendorContext, input: DestinationEdit) {
@@ -138,9 +162,11 @@ export async function updateVendorPayoutDestination(
     if (change) {
       await tx.seller.update({ where: { id: sellerId }, data: { ...change, version: { increment: 1 } } });
       await invalidateDraftPayouts(tx, sellerId);
+      const noticesQueued = await queueChangeNotices(tx, seller, seller.payoutDestinationVersion + 1);
       await audit(tx, {
         actor: { type: "VENDOR", id: ctx.membershipId }, entityType: "seller", entityId: sellerId, action: "PAYOUT_DESTINATION_CHANGED",
-        before: { destinationVersion: seller.payoutDestinationVersion }, after: { destinationVersion: seller.payoutDestinationVersion + 1 }, requestId,
+        before: { destinationVersion: seller.payoutDestinationVersion },
+        after: { destinationVersion: seller.payoutDestinationVersion + 1, noticesQueued }, requestId,
       });
     }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });

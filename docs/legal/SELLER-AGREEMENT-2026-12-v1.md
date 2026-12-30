@@ -84,7 +84,7 @@ Version 2026-12-v1.
 
 6.7 We pay out on Tuesdays and Fridays, once the balance that is ready is at least RWF 5,000. A smaller balance waits for the next payout day. We pay to the MTN Mobile Money, Airtel Money or bank account you registered, and only after we have checked that it is in your name.
 
-6.8 When you change your payout account, a 24-hour wait starts, and BeautyBOX Finance checks the new account before the next payout.
+6.8 When the payout account of an approved shop is changed, we e-mail the shop owner and the shop's contact address at once, a 24-hour wait starts, and BeautyBOX Finance checks the new account before the next payout. If you did not make the change, tell us straight away.
 
 6.9 We may pause payouts to your shop, and your earnings then stay in your balance, while we check a shopper's complaint about an order, while a reset of your two-step verification is in progress, while we check your documents or account details, while we look into a suspected breach or fraud, and while your shop is suspended. While a shopper has an open return request, only the earnings from that order wait for it.
 

@@ -1,5 +1,19 @@
 # Test evidence
 
+## Payout-account change notice — 30 December 2026
+
+Branch `t3/payout-change-notice`, cut from `t3/seller-agreement` (603e005). The work is uncommitted at the time of writing; record the commit when it is made. No migration, API or contract change. **Not released.**
+
+What changed: `updateVendorPayoutDestination` now queues the new seller e-mail `VENDOR_PAYOUT_DESTINATION_CHANGED` for each active owner and, when it differs, the shop's contact e-mail, in the same transaction as the change (DR-212); the audit event records how many were queued. Clause 6.8 of the Seller Agreement and its readable copy say so; the review brief no longer lists it as left out.
+
+Run on Windows with Node 22.23.1, no hosted service, synthetic data only:
+
+- `npx vitest run --project integration tests/integration/phase2-payout-change-notice.test.ts` (new, 5 tests): the owner and the contact address are each told once; one notice when the two are the same address; a replay and an unchanged save add none; each later change adds new notices and the sent rows keep no payload; the audit holds no account number and records `noticesQueued`. The first run failed on the missing notice, then passed.
+- `phase2-m3b1-finance-carry` and `phase2-m1-step-up-and-mfa` integration tests still pass (69 of 69 with the new file).
+- `npm run verify` passed: design tokens, contract check, image check, TypeScript, ESLint and 1,862 unit tests.
+
+**Not run:** the full integration suite, the browser suite, and any real e-mail send. **Found:** no route or screen lets an approved seller change the payout account, so the notice protects a path only reachable from the domain function today.
+
 ## Seller Agreement written — 30 December 2026
 
 Branch `t3/seller-agreement`, cut from `main` at `d0c36a9`. The work is uncommitted at the time of writing, so there is no source commit yet; record it when the commit is made. No migration, API or contract change. **Not released.**

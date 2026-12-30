@@ -18,6 +18,9 @@ export const VENDOR_EMAIL_TEMPLATES = {
   VENDOR_SUSPENDED: ["Shop suspended", "Your shop has been suspended. Please contact BeautyBOX support."],
   VENDOR_RESUMED: ["Shop reinstated", "Your shop suspension has been lifted."],
   VENDOR_MFA_RESET: ["Two-step verification reset", "Your vendor account is in recovery. Contact BeautyBOX support immediately if you did not request this reset."],
+  // A change to the payout account (spec 4.3, point 4). Nothing about the account goes in the e-mail: no
+  // number, name or amount. Draft copy for the founder and legal review. E-mail only, never a push.
+  VENDOR_PAYOUT_DESTINATION_CHANGED: ["Payout account changed", "The payout account for your shop was changed. Payouts wait 24 hours while BeautyBOX Finance checks the new account. If you did not make this change, contact BeautyBOX support straight away."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
   // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.
