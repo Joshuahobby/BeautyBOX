@@ -2,6 +2,7 @@ import "server-only";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { SELLER_AGREEMENT } from "@/content/seller-agreement";
 import type { SellerAgreement } from "@/lib/seller-agreement";
 import { serverEnv } from "@/server/env";
 import { AGREEMENT_VERSION } from "@/server/http/vendor-schemas";
@@ -13,10 +14,13 @@ const agreement = z.strictObject({
 });
 
 /**
- * Publishing the Seller Agreement means adding the founder- and counsel-approved text here, under
- * AGREEMENT_VERSION. Until then the list is empty and no application can be sent.
+ * The Seller Agreements that can be accepted, each under its version. A new version is added here and
+ * AGREEMENT_VERSION moves to it; the earlier text stays so that what a seller accepted can be read again.
+ * The text of 2026-12-v1 is a draft until the founder has approved it and counsel has reviewed it
+ * (docs/legal/SELLER-AGREEMENT-REVIEW.md); it does not open applications by itself, because
+ * vendorSignupEnabled stays off until the founder switches it on.
  */
-const PUBLISHED: readonly SellerAgreement[] = [];
+const PUBLISHED: readonly SellerAgreement[] = [SELLER_AGREEMENT];
 
 /** The published text for the version applications are accepted against, or null. */
 export function publishedAgreement(): SellerAgreement | null {

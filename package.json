@@ -29,6 +29,7 @@
     "design:tokens:check": "node scripts/design/generate-tokens.mjs --check",
     "design:font": "node scripts/design/build-font.mjs",
     "contract:check": "node scripts/contract/build-contract.mjs --check",
+    "agreement:export": "tsx scripts/legal/export-seller-agreement.ts",
     "verify": "npm run design:tokens:check && npm run contract:check && npm run images:check && npm run typecheck && npm run lint && npm run test:unit",
     "setup:local": "node scripts/setup-local.mjs",
     "staff:grant": "tsx --conditions=react-server --env-file=.env.local scripts/staff/grant.ts",

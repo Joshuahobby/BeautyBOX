@@ -1,0 +1,13 @@
+{
+  "version": "2025-01-v0",
+  "title": "Synthetic test agreement for another version (not the BeautyBOX Seller Agreement)",
+  "sections": [
+    {
+      "heading": "Test text only",
+      "paragraphs": [
+        "This is made-up text for a version applications are not accepted against, so that a test can check what happens while nothing is published for the current version.",
+        "It has no legal meaning."
+      ]
+    }
+  ]
+}

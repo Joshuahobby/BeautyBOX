@@ -1,5 +1,22 @@
 # Test evidence
 
+## Seller Agreement written — 30 December 2026
+
+Branch `t3/seller-agreement`, cut from `main` at `d0c36a9`. The work is uncommitted at the time of writing, so there is no source commit yet; record it when the commit is made. No migration, API or contract change. **Not released.**
+
+What changed: the full Seller Agreement text (`src/content/seller-agreement.ts`), listed in `PUBLISHED` in `src/modules/vendors/agreement.ts`; the second of the four main points on step 4 ("48 hours for shops with faster payout" in place of "for trusted sellers"); a readable copy and a review brief under `docs/legal/`; `npm run agreement:export`; and a fixture for another agreement version so the "nothing published" refusal can still be tested.
+
+Run on Windows with Node 22.23.1, no hosted service, synthetic data only:
+
+- `npm run verify` passed: design tokens, contract check, image check, TypeScript, ESLint and all 1,862 unit tests across 122 files. `tests/unit/seller-agreement.test.ts` (13 tests) ties the text to `prisma/schema.prisma` (fee, holds, minimum payout, confirmation time), to `RETURN_WINDOW_HOURS`, to the document deletion periods in `kyc-purge.ts`, and to the ledger's own `commissionFor` for the worked example. It also checks the numbering, that every "section N" reference exists, that the four main points agree with the text, and that the readable copy in `docs/legal/` is current.
+- `npx vitest run --project integration tests/integration/phase2-m1-vendor-onboarding.test.ts` passed 58 of 58 on the local synthetic `beautybox_test` database, including the refusal while no text is published for the current version (now run with the other-version fixture).
+
+Not run, and why:
+
+- The full integration suite and the Playwright browser suite: left to CI. The browser onboarding test uses the synthetic agreement fixture, so it does not read the real text.
+- The real text in the application dialog on a phone, at 320 px and at 200% zoom, and with a screen reader. The dialog scrolls (`max-height: 90dvh`) but its only Close button is at the bottom of a long text; Escape and a tap outside also close it. A browser check is still to do.
+- Legal review of any kind. The founder has not approved the text, and counsel, the RRA, Rwanda FDA and a data protection officer have not seen it.
+
 ## Automatic shop web links — 30 December 2026
 
 Release branch `feat/automatic-shop-links` at `1ea40b1735fc191caa30272f9071d4bbff7e835f`, based directly on `origin/main` at `d0c36a9` (later merged with `origin/main` at `84e7cdb`). After `npm ci --prefer-offline --no-audit --no-fund`, `npm run contract:check` and `git diff --check` passed. `npm run test:unit -- tests/unit/vendor-onboarding-form.test.ts tests/unit/seller-draft.test.ts tests/unit/vendor-schemas.test.ts tests/unit/vendor-product-form.test.ts` passed all 143 tests across four files.
