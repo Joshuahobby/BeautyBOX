@@ -1,5 +1,41 @@
 # Test evidence
 
+## Seller changes merged and live — 30 December 2026
+
+The founder asked for the six seller pull requests to be made mergeable, and then wrote: "When all is fixed, you also merge and run the migration". All times are UTC on 30 December 2026 (two hours later, after midnight, in Kigali). The pull requests are [#129](https://github.com/Joshuahobby/BeautyBOX/pull/129) (Seller Agreement), [#130](https://github.com/Joshuahobby/BeautyBOX/pull/130) (payout-account change notice), [#132](https://github.com/Joshuahobby/BeautyBOX/pull/132) (pickup-address change), [#133](https://github.com/Joshuahobby/BeautyBOX/pull/133) (seller pause and close), [#136](https://github.com/Joshuahobby/BeautyBOX/pull/136) (BeautyBOX closes a shop) and [#137](https://github.com/Joshuahobby/BeautyBOX/pull/137) (a payment and a shop that stops). The steps of the [runbook](DEPLOYMENT.md#pickup-address-change-30-december-2026) were followed in order.
+
+**CI on the six heads, each with `main` (`8d22e59`) merged in.** GitHub Actions passed on all six: `ba97909` (run `52840486665`), `f17bbd2` (`52840486640`), `48434b3` (`52840486740`), `d8301a9` (`52840734673`), `9c1ecc8` (`52840489232`) and `3aa9a62` (`52840488742`). On `3aa9a62`, which holds all six changes: 124 unit files and 1,878 tests passed; 102 integration files passed and 2 were skipped, with 1,801 tests passed and 8 skipped; 417 browser tests passed and 13 were skipped. `Vercel` and `Vercel Preview Comments` also passed. The runs took 63 to 68 minutes, as usual.
+
+**DR-037, the live build on the new schema.** Both hosts served `8d22e59`. Its code, with a Prisma client made from its own schema, ran its whole integration suite on a local database that already had the three new migrations (34 applied):
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run --project integration` of `8d22e59` on the 34-migration schema | 95 files passed and 2 were skipped; 1,690 tests passed and 8 were skipped; none failed (40 minutes) |
+
+The two skipped files are the pawaPay sandbox and Supabase Storage tests, which need hosted keys.
+
+**Hosted migrations.** Each was run from a checkout of its own branch head, so each plan listed one pending migration and nothing else. Both hosts served `8d22e59` throughout.
+
+| Step on hosted `PRODUCTION` | Result |
+| --- | --- |
+| Pickup address, checks before (`48434b3`) | Table absent, runtime role `1`, no shop with two active pickup addresses: as expected |
+| Read-only plan | `31 applied; 1 pending: 20261230100000_phase2_pickup_address_change` |
+| Apply, 22:42:17 | Applied at the first attempt |
+| Checks after | Table exists, `0` rows, runtime may not `DELETE` or `TRUNCATE`; plan `32 applied; 0 pending` |
+| Shop pause, checks before (`d8301a9`) | Column absent: as expected |
+| Read-only plan | `32 applied; 1 pending: 20261230200000_phase2_shop_pause` |
+| Apply, 22:42:44 | Applied at the first attempt |
+| Checks after | Column exists, `0` shops marked, the check exists; plan `33 applied; 0 pending` |
+| Staff close notice, checks before (`9c1ecc8`) | Column absent: as expected |
+| Read-only plan | `33 applied; 1 pending: 20261230300000_phase2_staff_close_notice` |
+| Apply, 22:43:09 | Applied at the first attempt |
+| Checks after | Column exists, `0` shops given notice, the check exists; plan `34 applied; 0 pending` |
+| The live build after the three applies, 22:43 | `/` and `/shop` answered 200 on both hosts |
+
+**Merge and deployment.** The six pull requests were merged at 22:44 with merge commits, lowest first; `main` is `f0392a1e13ca412cc96bd0d33fd870afee1e9b8f`, and its files are the same as at `3aa9a62`, the head CI tested. Both hosts answered `X-Beautybox-Revision: 8d22e59…` at 22:45:41 and `f0392a1…` at 22:46:11. On the new build, on both hosts: `/`, `/shop`, `/sell` and `/api/v1/catalog/products` answered 200; `/vendor/settings` and `/vendor/close-shop` sent a signed-out visitor to the seller sign-in, and `/staff` to the staff sign-in. The run on `main` after the merge (`52855540353`) tests the same files as the run on `3aa9a62`.
+
+**Not run, and why:** the runbook's screen checks after the merge (the pickup-address move, the pause, the owner's close, and the staff notice and close, each with a synthetic shop): they need a seller sign-in and a staff sign-in and they create shops on the live database, so they wait for the founder. No hosted setting was changed, no real shop was touched, no payment was made and no e-mail was sent. The legal (RRA/EBM) review of the Seller Agreement is still open.
+
 ## A payment and a shop that stops taking orders — 30 December 2026
 
 Branch `t3/payment-after-shop-stops`, on top of `c114f9f` (the tip of `t3/staff-close-shop`, draft PR #136). Committed in one commit together with this entry. **No migration.** Contract change CC-65 (version 1.2.29) changes two descriptions only: the contract stays at 177 paths, 211 operations and 242 schemas. **Not released.**
