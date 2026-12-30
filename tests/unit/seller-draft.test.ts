@@ -4,8 +4,6 @@ import { customForm } from "@/lib/weekly-hours";
 
 const draft: SellerDraft = {
   shopName: "Glow by Amina",
-  slug: "glow-by-amina",
-  slugTouched: true,
   bio: "Skin care",
   neighborhood: "Kimironko",
   entityType: "INDIVIDUAL",
@@ -19,6 +17,8 @@ const NOW = 1_800_000_000_000;
 describe("the copy of the application kept on the seller's own device", () => {
   it("gives back what was typed, for the same seller and the same saved version", () => {
     const raw = serializeDraft(draft, 3, NOW);
+    const legacy = JSON.stringify({ version: 3, savedAt: NOW, values: { ...draft, slug: "old-link", slugTouched: true } });
+    expect(restoreDraft(legacy, 3, NOW + 1000)).toEqual(draft);
     expect(restoreDraft(raw, 3, NOW + 1000)).toEqual(draft);
     expect(draftKey("abc")).toBe("beautybox:sell-draft:abc");
   });

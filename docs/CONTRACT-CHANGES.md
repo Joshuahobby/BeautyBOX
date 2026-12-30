@@ -593,3 +593,11 @@ Contract version 1.2.24, 30 December 2026 (DR-213). Strictly additive: 4 new pat
 **Privacy.** The audit trail records that a request was made, not the address. The e-mails to the shop say nothing about the address. The reason Operations gives is shown to the shop's owner in the seller app only, never in an e-mail.
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of the five operations against the contract, and `npm run contract:check` passes.
+
+## CC-64 — Generate the shop web link from the shop name
+
+Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.
+
+`PUT /api/v1/vendor/onboarding` now accepts the shop name without a separate link. The server generates `slug` on the first save of `shopName` and when the draft name changes. It adds a suffix for a duplicate and keeps that suffix on repeated saves of the same name. The response still includes `slug`. The client displays the returned address after saving.
+
+This changes the request contract. A client that sends `slug` receives HTTP 422, even if it also supplies a name. Release the form and API together. An older open form needs a reload. No migration or change to published shop addresses.

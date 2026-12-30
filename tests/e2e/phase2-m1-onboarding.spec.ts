@@ -223,10 +223,9 @@ for (const journey of JOURNEYS) {
     // ---- Step 1: shop and business details ----
     await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
     await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(shopName);
-    // The link is shown as it is typed; editing it is a choice.
+    // The link is derived from the name, including when the signup name is unchanged.
     await expect(page.getByLabel("Shop web link").filter({ visible: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true }).click();
-    await page.getByLabel("Shop web link").filter({ visible: true }).fill(slug);
+    await expect(page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true })).toHaveCount(0);
     await expect(preview).toBeVisible();
     await page.getByLabel("About your shop").filter({ visible: true }).fill("Synthetic test shop for the browser rehearsal.");
     await page.getByLabel("Area of Kigali").filter({ visible: true }).selectOption("Kimironko");
@@ -448,8 +447,38 @@ for (const journey of JOURNEYS) {
     await confirm.click();
     await expect(dialog.getByText(/invalid or has expired/).filter({ visible: true }).first()).toBeVisible({ timeout: 4000 });
     await dialog.getByLabel("6-digit code").filter({ visible: true }).fill(code);
-    await dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click();
+    // The local confirmation appears before router.refresh() replaces the route metadata.
+    // Waiting for a title alone can match the old one just before it disappears, and Next.js
+    // can close the RSC stream as ERR_ABORTED once read, so wait for the response and its
+    // request lifecycle to settle before running axe.
+    const isSellRefresh = (request: { url(): string; headers(): Record<string, string> }) =>
+      new URL(request.url()).pathname === "/sell" && request.headers().rsc === "1";
+    let stopListening = () => {};
+    const refreshSettled = new Promise<void>((resolve) => {
+      const done = (request: { url(): string; headers(): Record<string, string> }) => {
+        if (!isSellRefresh(request)) return;
+        stopListening();
+        resolve();
+      };
+      stopListening = () => {
+        page.off("requestfinished", done);
+        page.off("requestfailed", done);
+      };
+      page.on("requestfinished", done);
+      page.on("requestfailed", done);
+    });
+    try {
+      await Promise.all([
+        page.waitForResponse(response => isSellRefresh(response.request())),
+        refreshSettled,
+        dialog.getByRole("button", { name: "Send application" }).filter({ visible: true }).click(),
+      ]);
+    } finally {
+      stopListening();
+    }
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(page.getByText("Your application has been sent").filter({ visible: true })).toBeVisible();
+    await expect(page).toHaveTitle("Sell on BeautyBOX | BeautyBOX");
     await audit(page, "/sell sent");
 
     const [seller] = await sql<{ id: string; status: string }>(
@@ -543,8 +572,7 @@ async function sellerOnDocuments(page: Page) {
   await page.getByRole("button", { name: "Create account and start" }).filter({ visible: true }).click();
   await expect(page.getByRole("heading", { name: "Step 1 of 4: Your shop" }).filter({ visible: true })).toBeVisible();
   await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(`Autosave Glow ${suffix}`);
-  await page.getByRole("button", { name: "Edit shop link" }).filter({ visible: true }).click();
-  await page.getByLabel("Shop web link").filter({ visible: true }).fill(`autosave-glow-${suffix}`);
+  await expect(page.getByText(`beautyboxmarket.com/shops/autosave-glow-${suffix}`, { exact: true }).filter({ visible: true })).toBeVisible();
   await page.getByLabel("Area of Kigali").filter({ visible: true }).selectOption("Remera");
   await page.getByRole("radio", { name: /^Individual/ }).filter({ visible: true }).check();
   await page.getByLabel("Contact phone").filter({ visible: true }).fill("0788 777 360");
@@ -638,7 +666,27 @@ test("a stalled Save and continue unlocks the form within the limit, keeps the t
   }
 });
 
-test("a rejected shop link leaves the cursor on that field once the form unlocks", async ({ page }) => {
+test("renaming a saved draft updates its read-only shop link through autosave and reload", async ({ page }) => {
+  await sellerOnDocuments(page);
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  const suffix = randomUUID().slice(0, 8);
+  const name = `Glow & Co ${suffix}`;
+  const slug = `glow-co-${suffix}`;
+  const preview = page.getByText(`beautyboxmarket.com/shops/${slug}`, { exact: true }).filter({ visible: true });
+  const saved = page.waitForResponse(response => response.url().endsWith("/vendor/onboarding") &&
+    response.request().method() === "PUT" && response.request().postDataJSON().shopName === name);
+  await page.getByLabel("Shop name", { exact: true }).filter({ visible: true }).fill(name);
+  await expect(preview).toBeVisible();
+  const response = await saved;
+  expect(response.request().postDataJSON()).not.toHaveProperty("slug");
+  expect(await response.json()).toMatchObject({ slug });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Step 2 of 4: Documents" }).filter({ visible: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
+  await expect(preview).toBeVisible();
+});
+
+test("a rejected shop name leaves the cursor on that field once the form unlocks", async ({ page }) => {
   await sellerOnDocuments(page);
   await page.getByRole("button", { name: "Back" }).filter({ visible: true }).click();
   await page.getByRole("button", { name: "Change phone" }).filter({ visible: true }).click();
@@ -649,17 +697,17 @@ test("a rejected shop link leaves the cursor on that field once the form unlocks
       await route.fulfill({
         status: 422,
         contentType: "application/json",
-        body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Check the highlighted details.", fieldErrors: [{ field: "slug", message: "That shop link is already taken." }] }),
+        body: JSON.stringify({ code: "VALIDATION_ERROR", message: "Check the highlighted details.", fieldErrors: [{ field: "shopName", message: "Check your shop name." }] }),
       });
       return;
     }
     await route.continue();
   });
   await page.getByRole("button", { name: "Save and continue" }).filter({ visible: true }).click();
-  const link = page.getByLabel("Shop web link").filter({ visible: true });
-  await expect(link).toBeEnabled();
-  await expect(link).toBeFocused();
-  await expect(page.getByText("That shop link is already taken.").filter({ visible: true })).toBeVisible();
+  const name = page.getByLabel("Shop name", { exact: true }).filter({ visible: true });
+  await expect(name).toBeEnabled();
+  await expect(name).toBeFocused();
+  await expect(page.getByText("Check your shop name.").filter({ visible: true })).toBeVisible();
 });
 
 test("returning after a stalled final save reads the opened account before saving again", async ({ page }) => {

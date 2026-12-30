@@ -1261,14 +1261,6 @@ const vendorOperation = ({ operationId, summary, description, security, paramete
 });
 const vendorEntityType = { type: "string", enum: ["REGISTERED_BUSINESS", "INDIVIDUAL"] };
 const vendorDocTypes = ["RDB_CERTIFICATE", "TIN_CERTIFICATE", "NATIONAL_ID", "PASSPORT"];
-const vendorSlug = {
-  type: "string",
-  minLength: 3,
-  maxLength: 60,
-  pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-  description:
-    "Lower-case shop address. Not one of: shop, staff, vendor, sell, api, media, admin, beautybox, help, cart, checkout, orders, payment, order-access, launching-soon, and not used by another shop.",
-};
 const vendorMobile = {
   type: "string",
   minLength: 1,
@@ -1305,8 +1297,7 @@ Object.assign(schemas, {
     properties: {
       expectedVersion: { type: "integer", minimum: 1, maximum: 9007199254740991 },
       onboardingStep: { type: "integer", minimum: 1, maximum: 4, description: "The step being saved. The furthest step reached is kept." },
-      shopName: { type: "string", minLength: 2, maxLength: 80 },
-      slug: vendorSlug,
+      shopName: { type: "string", minLength: 2, maxLength: 80, description: "The server generates the shop link from this name and adds a suffix if needed." },
       bio: { type: ["string", "null"], maxLength: 600 },
       neighborhood: { type: "string", minLength: 2, maxLength: 80 },
       entityType: vendorEntityType,
@@ -1353,7 +1344,7 @@ Object.assign(schemas, {
       lastSubmittedAt: { type: ["string", "null"], format: "date-time" },
       reviewNote: { type: ["string", "null"], description: "Staff feedback; present only while the application is REJECTED." },
       shopName: { type: "string" },
-      slug: { type: ["string", "null"] },
+      slug: { type: ["string", "null"], description: "Generated shop address under /shops/. Null until the shop name is saved." },
       bio: { type: ["string", "null"] },
       neighborhood: { type: ["string", "null"] },
       entityType: { anyOf: [vendorEntityType, { type: "null" }] },
@@ -5089,6 +5080,11 @@ Object.assign(contract.paths, {
 contract.info.version = "1.2.24";
 contract.info.description +=
   "\n\nv1.2.24: CC-60 adds the pickup-address move. A seller asks with an e-mailed code (POST /vendor/step-up with action VENDOR_PICKUP_ADDRESS, then GET and POST /vendor/pickup-address and POST /vendor/pickup-address/cancel); BeautyBOX Operations confirms or sends it back (GET /staff/vendors/{sellerId}/pickup-address and POST its decision). Everything is additive.";
+
+// CC-64 (DR-218): the shop link is generated from the name.
+contract.info.version = "1.2.28";
+contract.info.description +=
+  "\n\nv1.2.28: CC-64 removes slug from PUT /vendor/onboarding requests. The server generates it from shopName and returns it in the application.";
 
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");

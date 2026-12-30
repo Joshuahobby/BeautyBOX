@@ -1694,7 +1694,7 @@ describe("API contract conformance (v1.1)", () => {
     });
     const draft = await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
       vendor, body: {
-        expectedVersion: 1, onboardingStep: 4, shopName: "Contract Vendor Shop", slug: "contract-vendor", bio: "Synthetic shop.",
+        expectedVersion: 1, onboardingStep: 4, shopName: "Contract Vendor Shop", bio: "Synthetic shop.",
         neighborhood: "Remera", entityType: "REGISTERED_BUSINESS", contactPhone: "0788 123 456", businessTin: "123456789",
         dispatch: { label: "Contract studio", addressText: "KG 11 Ave, Remera, Kigali", lat: -1.95, lng: 30.1, hours: HOURS_PRESETS.MON_SAT.hours },
         kycHolderName: "Amina Uwase",
@@ -1703,11 +1703,11 @@ describe("API contract conformance (v1.1)", () => {
       },
     });
     expect(draft.body).toMatchObject({
-      version: 2, contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: "•••••6789", logoUploadId: uploadId,
+      version: 2, slug: "contract-vendor-shop", contactPhoneMasked: "+250 7•• ••• 456", businessTinMasked: "•••••6789", logoUploadId: uploadId,
     });
     expect(JSON.stringify(draft.body)).not.toMatch(/788123456|123456789|v1\./);
     await call(vendorOnboarding.PUT, "PUT", "/vendor/onboarding", {
-      vendor, status: 422, body: { expectedVersion: 2, onboardingStep: 4, slug: "admin" },
+      vendor, status: 422, body: { expectedVersion: 2, onboardingStep: 4, slug: "manual-address" },
     });
 
     await call(vendorMfa.GET, "GET", "/vendor/mfa", { vendor, body: undefined });

@@ -8,6 +8,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TextAreaField, TextField } from "@/components/ui/TextField";
 import { api, ApiError, isDefiniteRejection, NETWORK_MESSAGE, newIdempotencyKey } from "@/lib/api-client";
+import { shopLinkFrom } from "@/lib/shop-link";
 import { prepareUploadFiles, UploadFileError } from "@/lib/image-resize";
 import {
   autosavePlan,
@@ -34,7 +35,6 @@ import {
   resolveSubmitRejection,
   shopStepBody,
   shopStepErrors,
-  slugFrom,
   restoreSavedGroup,
   type AutosaveForm,
   type Entity,
@@ -141,7 +141,7 @@ function clearMarker(marker?: FinalMarker) {
 /** The saveable part of the form, as autosave compares it with the saved draft. */
 function autosaveFormOf(v: OnboardingFormValues): AutosaveForm {
   return {
-    shopName: v.shopName, slug: v.slug, bio: v.bio, neighborhood: v.neighborhood, entityType: v.entityType, kycHolderName: v.kycHolderName,
+    shopName: v.shopName, bio: v.bio, neighborhood: v.neighborhood, entityType: v.entityType, kycHolderName: v.kycHolderName,
     label: v.label, addressText: v.addressText, lat: v.lat, lng: v.lng, hoursChoice: v.hoursChoice, customHours: v.customHours,
     phone: v.phone, tin: v.tin, payoutMethod: v.payoutMethod, destination: v.destination, accountHolderName: v.accountHolderName,
   };
@@ -205,9 +205,7 @@ export function SellWizard({
 
   // Step 1
   const [shopName, setShopName] = useState(start.shopName);
-  const [slug, setSlug] = useState(start.slug);
-  const [slugTouched, setSlugTouched] = useState(start.slugTouched);
-  const [slugOpen, setSlugOpen] = useState(false);
+  const previewSlug = shopName.trim() === shop.shopName && shop.slug ? shop.slug : shopLinkFrom(shopName);
   const [bio, setBio] = useState(start.bio);
   const [neighborhood, setNeighborhood] = useState(start.neighborhood);
   const [entityType, setEntityType] = useState<Entity | "">(start.entityType);
@@ -296,8 +294,6 @@ export function SellWizard({
       }
       if (kept) {
         setShopName(kept.shopName);
-        setSlug(kept.slug);
-        setSlugTouched(kept.slugTouched);
         setBio(kept.bio);
         setNeighborhood(kept.neighborhood);
         setEntityType(kept.entityType);
@@ -319,7 +315,7 @@ export function SellWizard({
       try {
         if (shop.status === "PENDING_APPROVAL" || conflictsRef.current.length) window.localStorage.removeItem(draftKey(sellerId));
         else {
-          const values = { shopName, slug, slugTouched, bio, neighborhood, entityType, label: dispatchLabel, hoursChoice, customHours, payoutMethod: method };
+          const values = { shopName, bio, neighborhood, entityType, label: dispatchLabel, hoursChoice, customHours, payoutMethod: method };
           window.localStorage.setItem(draftKey(sellerId), serializeDraft(values, shop.version, Date.now()));
         }
       } catch {
@@ -327,7 +323,7 @@ export function SellWizard({
       }
     }, 400);
     return () => window.clearTimeout(timer);
-  }, [draftRead, sellerId, conflicts, shop.status, shop.version, shopName, slug, slugTouched, bio, neighborhood, entityType, dispatchLabel, hoursChoice, customHours, method]);
+  }, [draftRead, sellerId, conflicts, shop.status, shop.version, shopName, bio, neighborhood, entityType, dispatchLabel, hoursChoice, customHours, method]);
 
   useEffect(() => {
     if (firstRender.current) {
@@ -347,7 +343,6 @@ export function SellWizard({
       if (cause.fieldErrors.length) {
         // Nested names ("payout.destination") are matched to the input they belong to.
         const found = normalizeFieldErrors(cause.fieldErrors);
-        if (found.slug) setSlugOpen(true);
         setErrors(found);
         const first = firstErrorField(found);
         if (deferFocus) fieldId = first ? `sell-${first}` : null;
@@ -365,8 +360,6 @@ export function SellWizard({
   function applyForm(values: OnboardingFormValues, keepUploads = false) {
     live.current = { values, rejected: {} };
     setShopName(values.shopName);
-    setSlug(values.slug);
-    setSlugTouched(values.slugTouched);
     setBio(values.bio);
     setNeighborhood(values.neighborhood);
     setEntityType(values.entityType);
@@ -454,7 +447,7 @@ export function SellWizard({
   /** Every control's current value. */
   function currentForm(): OnboardingFormValues {
     return {
-      shopName, slug, slugTouched, bio, neighborhood, entityType, phone, editPhone, tin, editTin,
+      shopName, bio, neighborhood, entityType, phone, editPhone, tin, editTin,
       label: dispatchLabel, addressText: dispatchAddress, lat, lng, hoursChoice, customHours,
       payoutMethod: method, destination, accountHolderName: holder, editPayout, idType, kycHolderName, agreed,
     };
@@ -523,7 +516,7 @@ export function SellWizard({
 
   /**
    * Sends the details that changed and pass the server's check, against the latest saved version. A
-   * detail the server refuses (for example a shop link someone else has) is left out and the rest is
+   * detail the server refuses (for example an invalid pickup address) is left out and the rest is
    * sent again once; the status line then names it as not saved. A result that arrives after the form
    * was replaced is dropped.
    */
@@ -806,7 +799,6 @@ export function SellWizard({
     setNotice(null);
     setErrors({});
     setSubmitProblem(null);
-    if (focusId === "sell-slug") setSlugOpen(true);
     setStep(next);
     if (focusId) window.setTimeout(() => document.getElementById(focusId)?.focus(), 0);
   }
@@ -819,9 +811,8 @@ export function SellWizard({
 
   async function saveShop(event: React.FormEvent) {
     event.preventDefault();
-    const input = { shopName, slug, bio, neighborhood, entityType, phone, tin };
+    const input = { shopName, bio, neighborhood, entityType, phone, tin };
     const found = shopStepErrors(input, editing);
-    if (found.slug) setSlugOpen(true);
     setErrors(found);
     if (Object.keys(found).length) {
       focusFirstError(found);
@@ -1194,49 +1185,16 @@ export function SellWizard({
             label="Shop name"
             autoComplete="organization"
             value={shopName}
-            onChange={(e) => {
-              setShopName(e.target.value);
-              if (!slugTouched) setSlug(slugFrom(e.target.value));
-            }}
+            onChange={(e) => setShopName(e.target.value)}
             error={errors.shopName}
+            aria-describedby="sell-link-preview"
           />
           <div className={styles.field}>
-            {slugOpen || errors.slug ? null : <p className="label-text u-w-500">Shop web link</p>}
+            <p className="label-text u-w-500">Shop web link</p>
             <p className={styles.linkPreview} id="sell-link-preview">
-              beautyboxmarket.com/shops/{slug || "your-shop-name"}
+              beautyboxmarket.com/shops/{shopName.trim() ? previewSlug : "your-shop-name"}
             </p>
-            {slugOpen || errors.slug ? null : (
-              <div>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSlugOpen(true);
-                    window.setTimeout(() => document.getElementById("sell-slug")?.focus(), 0);
-                  }}
-                >
-                  Edit shop link
-                </Button>
-              </div>
-            )}
           </div>
-          {slugOpen || errors.slug ? (
-            <TextField
-              id="sell-slug"
-              label="Shop web link"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={slug}
-              onChange={(e) => {
-                setSlugTouched(true);
-                setSlug(e.target.value.toLowerCase());
-              }}
-              error={errors.slug}
-              help="This is how customers find your shop. Letters, digits and dashes only."
-              // The field's own error and help, plus the live preview above it, so a screen reader hears the link as it changes.
-              aria-describedby={[errors.slug ? "sell-slug-error" : null, "sell-slug-help", "sell-link-preview"].filter(Boolean).join(" ")}
-            />
-          ) : null}
           <TextAreaField id="sell-bio" label="About your shop" optional rows={3} value={bio} onChange={(e) => setBio(e.target.value)} error={errors.bio} help="A sentence or two for customers. Up to 600 characters." />
           <div className={styles.field}>
             <label htmlFor="sell-neighborhood" className="label-text u-w-500">Area of Kigali</label>
@@ -1540,7 +1498,7 @@ export function SellWizard({
 
           <dl className={styles.facts}>
             <div><dt>Shop</dt><dd>{shop.shopName}</dd></div>
-            <div><dt>Shop web link</dt><dd>{shop.slug ?? "Not chosen yet"}</dd></div>
+            <div><dt>Shop web link</dt><dd className={styles.linkPreview}>{shop.slug ? `beautyboxmarket.com/shops/${shop.slug}` : "Save your shop name first"}</dd></div>
             <div><dt>Area</dt><dd>{shop.neighborhood ?? "Not chosen yet"}</dd></div>
             <div><dt>Type of seller</dt><dd>{shop.entityType ? ENTITY_TYPE_LABEL[shop.entityType] : "Not chosen yet"}</dd></div>
             <div><dt>Phone</dt><dd>{shop.contactPhoneMasked ?? "Not set"}</dd></div>
