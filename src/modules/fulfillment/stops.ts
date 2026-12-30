@@ -226,6 +226,9 @@ async function assertCommandTimeouts(tx: Tx): Promise<void> {
  * has no stop yet (a cancelled stop does not count), numbered on from the trip's last stop. A
  * shop's stop gets a fresh 4-digit rider pickup code, stored as a keyed hash and an encrypted
  * copy. BeautyBOX's own slice gets a stop without a code (spec §11.2: no code ceremony).
+ * A shop's slice that is on hold gets none: its shop stopped taking orders before the payment was
+ * confirmed and its items are about to be cancelled (orders/stopped-shops.ts, DR-219), so no rider
+ * is sent there. A handover still waits for it: a live shop slice without a stop refuses it.
  *
  * What the caller must have done first, in this transaction:
  * 1. Set the command timeouts (setCommandTimeouts), so a stuck lock fails fast (DR-011). This is
@@ -250,6 +253,7 @@ export async function ensureStopsForOrder(tx: Tx, orderId: string, fulfillmentId
       snapshotRevision: order.snapshotRevision,
       supersededAt: null,
       state: { not: "CANCELLED_BEFORE_PICKUP" },
+      NOT: { sellerType: "THIRD_PARTY", state: "ON_HOLD" },
       stops: { none: { orderId, state: { not: "CANCELLED" } } },
     },
     orderBy: { sliceIndex: "asc" },

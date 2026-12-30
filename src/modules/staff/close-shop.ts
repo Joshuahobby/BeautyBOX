@@ -141,7 +141,8 @@ export async function closeShopByStaff(
       }
     }
     // Read again here, not taken from the page: an order paid since the page was opened stops the closing. A payment that
-    // starts in the very same instant is not covered; it is an open point on the release checklist.
+    // starts in the very same instant holds this shop's row (shared) until it commits: this closing then sees it here and
+    // is refused, or the payment sees the closed shop and is refused (DR-219).
     const view = staffCloseView(await readCloseFacts(tx, seller, at), seller, at);
     if (view.blockers[0]) throw refuse(view.blockers[0].message);
 

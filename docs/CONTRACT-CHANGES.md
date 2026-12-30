@@ -672,3 +672,20 @@ Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 an
 `PUT /api/v1/vendor/onboarding` now accepts the shop name without a separate link. The server generates `slug` on the first save of `shopName` and when the draft name changes. It adds a suffix for a duplicate and keeps that suffix on repeated saves of the same name. The response still includes `slug`. The client displays the returned address after saving.
 
 This changes the request contract. A client that sends `slug` receives HTTP 422, even if it also supplies a name. Release the form and API together. An older open form needs a reload. No migration or change to published shop addresses.
+
+## CC-65 — A payment and a shop that stops taking orders (Phase 2)
+
+Contract version 1.2.29, 30 December 2026 (DR-219). **No path, operation or schema is added or changed:** the contract stays at 177 paths, 211 operations and 242 schemas. Two operations answer differently in a case that had no rule before, and their descriptions say so. No migration. It follows version 1.2.28 (CC-64, the shop web link).
+
+**Changed behaviour.**
+
+| Operation | What changed |
+| --- | --- |
+| `POST /checkouts/{checkoutId}/payments` (`startPayment`) | A marketplace shop of the bag that was closed, suspended or paused in the moment before the payment is now refused with 409 `STOCK_CHANGED`, the same answer as for any item that can no longer be bought. Nothing is kept and no money is requested. Before, such a payment could start. |
+| `POST /staff/orders/{orderId}/cancel-suspended-slice` (`cancelSuspendedOrderSlice`) | It also cancels a shop's part of an order that is `ON_HOLD`, whatever the shop's status is now. Before, the shop had to be `SUSPENDED`. A part that is open and whose shop is not suspended is still 409 `ACTION_NOT_ALLOWED`. |
+
+**What an integrator sees.** When a shop stops taking orders (closed, suspended, paused or switched off) while a payment is with the provider, the shop's part of the order (`vendorSlices[].state`) is `ON_HOLD` when the payment is confirmed, without an acceptance deadline or a pickup stop, and becomes `CANCELLED_BEFORE_PICKUP` within moments, with the reason "The shop was not taking orders when the payment was confirmed." Both values already exist in the contract. The order stays `PAID` with its other parts, or becomes `CANCELLED` when that was its only part; the refund is owed on the order's refund case as for any cancelled part. The same happens when the paid order itself is `ON_HOLD` because its stock could not be allocated: the stopped shop's part is cancelled and the order keeps waiting for staff. The shop is not asked to accept a held part and no pickup is planned for it; the shop can see it among its orders, on hold and then cancelled.
+
+**Related, no contract text changed.** The count of orders that stand in the way of closing a shop (the owner's `GET /vendor/shop/close` and the staff close) no longer includes a part of an order that was cancelled as a whole. Such a part keeps the state it had, so it used to stand in the way for ever.
+
+**Conformance.** `npm run contract:check` passes. No answer changed shape, so `tests/integration/contract.test.ts` needed no change; the behaviour is tested in `tests/integration/phase2-payment-shop-stops.test.ts`.

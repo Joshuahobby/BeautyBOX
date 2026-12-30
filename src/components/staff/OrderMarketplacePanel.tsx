@@ -11,6 +11,7 @@ import {
   canOfferSplit,
   canOverridePickup,
   countOf,
+  isHeldForStoppedShop,
   showsDispatchBrief,
   SLICE_STATE_LABEL,
   SLICE_STATE_TONE,
@@ -63,6 +64,7 @@ function SliceStatus({ slice }: { slice: Slice }) {
       <StatusPill tone={SLICE_STATE_TONE[slice.state] ?? "plain"}>{SLICE_STATE_LABEL[slice.state] ?? slice.state}</StatusPill>
       {slice.sellerStatus === "SUSPENDED" ? <StatusPill tone="danger">Shop suspended</StatusPill> : null}
       {slice.sellerStatus === "CLOSED" ? <StatusPill tone="danger">Shop closed</StatusPill> : null}
+      {isHeldForStoppedShop(slice) ? <StatusPill tone="warn">Shop not taking orders</StatusPill> : null}
     </div>
   );
 }
@@ -113,6 +115,8 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
     const sliceLine = `${slice.sellerName} · shop order ${slice.reference} · ${formatRwf(slice.subtotalRwf)}`;
     const override = canFulfil && canOverridePickup(order, slice);
     const cancel = canCancel && canCancelSuspendedSlice(order, slice);
+    // Items on hold because their shop stopped taking orders before the payment was confirmed.
+    const held = isHeldForStoppedShop(slice);
     if (!override && !cancel) return null;
     return (
       <div className={local.actions}>
@@ -138,13 +142,15 @@ export function OrderMarketplacePanel({ order, canFulfil, canCancel, canHoldPayo
         {cancel ? (
           <ActionDialog
             alert
-            triggerLabel="Cancel suspended shop items"
-            triggerAriaLabel={`Cancel suspended shop items: ${slice.sellerName}, shop order ${slice.reference}`}
+            triggerLabel={held ? "Cancel held shop items" : "Cancel suspended shop items"}
+            triggerAriaLabel={`${held ? "Cancel held shop items" : "Cancel suspended shop items"}: ${slice.sellerName}, shop order ${slice.reference}`}
             title={`Cancel ${slice.sellerName}'s items on this order`}
             summary={[
               orderLine,
               sliceLine,
-              `${slice.sellerName} is suspended, so its items cannot be collected. Cancelling them lets the rest of the order go out. Where payment was collected, a refund of ${formatRwf(slice.subtotalRwf)} for these items opens for Finance.`,
+              held
+                ? `${slice.sellerName} stopped taking orders before this payment was confirmed, so its items were put on hold and should have been cancelled automatically. Cancelling them here lets the rest of the order go out. A refund of ${formatRwf(slice.subtotalRwf)} for these items opens for Finance.`
+                : `${slice.sellerName} is suspended, so its items cannot be collected. Cancelling them lets the rest of the order go out. Where payment was collected, a refund of ${formatRwf(slice.subtotalRwf)} for these items opens for Finance.`,
               "If these were most of the order, the shopper is asked whether to receive the rest. This cannot be undone.",
             ]}
             warning={`The shop sees this reason. ${NO_IDENTIFIERS}`}

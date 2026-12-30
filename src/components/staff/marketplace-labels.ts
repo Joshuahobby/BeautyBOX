@@ -175,11 +175,21 @@ export function canOverridePickup(order: Pick<MarketplaceOrder, "state" | "shopp
 const CANCELLABLE_SLICE_STATES: ReadonlySet<string> = new Set(["AWAITING_PAYMENT", "PAID_PENDING_ACCEPT", "ACCEPTED", "READY_FOR_PICKUP", "ON_HOLD"]);
 
 /**
- * A suspended shop's items can be cancelled so the rest of the order still goes out, until the
- * rider has them. On a dispatched order that means goods still waiting for a trip that has not left.
+ * A shop's items that are on hold: the shop stopped taking orders (closed, suspended or paused) before the
+ * payment was confirmed, so the items were never passed to it. They are cancelled automatically; staff see
+ * them only in the moment before that, or when that cancellation could not go through.
+ */
+export function isHeldForStoppedShop(slice: Pick<Slice, "sellerType" | "state">): boolean {
+  return slice.sellerType === "THIRD_PARTY" && slice.state === "ON_HOLD";
+}
+
+/**
+ * A suspended shop's items, and items on hold because their shop stopped taking orders, can be cancelled so
+ * the rest of the order still goes out, until the rider has them. On a dispatched order that means goods
+ * still waiting for a trip that has not left.
  */
 export function canCancelSuspendedSlice(order: Pick<MarketplaceOrder, "state" | "fulfillments">, slice: Slice): boolean {
-  if (slice.sellerType !== "THIRD_PARTY" || slice.sellerStatus !== "SUSPENDED") return false;
+  if (slice.sellerType !== "THIRD_PARTY" || (slice.sellerStatus !== "SUSPENDED" && !isHeldForStoppedShop(slice))) return false;
   if (order.state === "CANCELLED" || order.state === "DELIVERED" || !CANCELLABLE_SLICE_STATES.has(slice.state)) return false;
   if (order.state !== "DISPATCHED") return true;
   const stop = liveStop(slice);

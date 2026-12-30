@@ -660,32 +660,34 @@ describe("applyVerifiedSuccess for a bag with shops", () => {
     expect(email.sent.filter((m) => m.subject === "BeautyBOX - New paid order").map((m) => m.to)).toEqual(["shop-contact@example.test"]);
   });
 
-  it("opens the slice of a shop suspended while the payment was in flight; Operations cancels it and the rest goes on", async () => {
+  it("keeps the open slice of a shop suspended after the payment was confirmed; Operations cancels it and the rest goes on", async () => {
     const { a, b, attemptId } = await paidBag();
-    // The payment is with the provider when the shop is suspended.
-    await db().seller.update({ where: { id: a.sellerId }, data: { status: "SUSPENDED" } });
     await drainJobs();
     await settleAndDrain();
+    // The payment is confirmed and the slices are open when the shop is suspended. A shop suspended before
+    // that never gets its slice (DR-219, phase2-payment-shop-stops.test.ts).
+    await db().seller.update({ where: { id: a.sellerId }, data: { status: "SUSPENDED" } });
+    await drainJobs();
 
     const order = await orderOf(attemptId);
     expect(order.state).toBe("PAID");
     const slices = await slicesOf(order.id);
     const sliceA = slices.find((s) => s.sellerId === a.sellerId)!;
     const sliceB = slices.find((s) => s.sellerId === b.sellerId)!;
-    // The money was collected, so the slice is opened like any other: it must not be left unpaid and unseen.
+    // A paid order in flight: the slice stays open until Operations decide.
     expect(sliceA).toMatchObject({ state: "PAID_PENDING_ACCEPT", supersededAt: null });
     expect(sliceA.slaDeadlineAt).not.toBeNull();
 
     const ops = await staffIdentity("OPERATIONS");
     const result = await cancelSuspendedSliceAndDispatch(
-      ops, { orderId: order.id, vendorOrderId: sliceA.id, expectedVersion: order.version, reason: "Shop suspended during payment" }, key(), null,
+      ops, { orderId: order.id, vendorOrderId: sliceA.id, expectedVersion: order.version, reason: "Shop suspended after payment" }, key(), null,
     );
     // Shop A: 2 x RWF 1,000 owed back. One normal delivery fee still covers the rest, so nothing drops.
     expect(result).toMatchObject({
       vendorOrderId: sliceA.id, state: "CANCELLED_BEFORE_PICKUP", obligationRwf: 2_000, orderCancelled: false, needsShopperChoice: false, orderState: "PAID",
     });
     expect(result.remainingVendorOrderIds.sort()).toEqual(slices.filter((s) => s.id !== sliceA.id).map((s) => s.id).sort());
-    expect((await slicesOf(order.id)).find((s) => s.id === sliceA.id)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: "Shop suspended during payment" });
+    expect((await slicesOf(order.id)).find((s) => s.id === sliceA.id)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: "Shop suspended after payment" });
     expect(await db().fulfillmentStop.findFirstOrThrow({ where: { vendorOrderId: sliceA.id } })).toMatchObject({ state: "CANCELLED", pickupCodeHash: null, pickupCodeEncrypted: null });
     expect(await db().refundObligation.findMany({ where: { orderId: order.id } })).toMatchObject([{ source: "PARTIAL_CANCEL", vendorOrderId: sliceA.id, amountRwf: 2_000n }]);
     const lots = await db().inventoryLot.findMany({ where: { variantId: a.variantId } });

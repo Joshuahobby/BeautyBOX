@@ -253,7 +253,7 @@ async function armStage(tx: Tx, sliceId: string, stage: Stage, dueAt: Date): Pro
  * payment, or one of its attempts is CREATED or PENDING. That is the one reason cancelVendorOrder
  * refuses a slice for a while only (ruling R10).
  */
-async function paymentUnfinished(orderId: string): Promise<boolean> {
+export async function paymentUnfinished(orderId: string): Promise<boolean> {
   const order = await db().order.findUnique({ where: { id: orderId }, select: { state: true } });
   if (order?.state === "AWAITING_PAYMENT") return true;
   return (await db().paymentAttempt.count({ where: { orderId, state: { in: ["CREATED", "PENDING"] } } })) > 0;

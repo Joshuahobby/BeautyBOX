@@ -13,6 +13,19 @@ import { commissionFor } from "@/modules/shared/money-split";
 // false every slice is the shop's own (FIRST_PARTY). M3b-1 (DR-184): a bag quoted with one
 // delivery leg per seller may hold several sellers' slices (allowMultiSeller).
 
+/**
+ * The audit action written when a shop's part of a paid order is put on hold because the shop had stopped
+ * taking orders when the payment was confirmed (orders/stopped-shops.ts, DR-219).
+ */
+export const VENDOR_ORDER_HELD_SHOP_STOPPED = "VENDOR_ORDER_HELD_SHOP_STOPPED";
+
+/** Whether any of these slices was put on hold for a shop that had stopped taking orders (DR-219). */
+export async function anyHeldForStoppedShop(tx: Tx, vendorOrderIds: readonly string[]): Promise<boolean> {
+  if (vendorOrderIds.length === 0) return false;
+  const held = await tx.auditEvent.count({ where: { entityType: "vendor_order", entityId: { in: [...vendorOrderIds] }, action: VENDOR_ORDER_HELD_SHOP_STOPPED } });
+  return held > 0;
+}
+
 export type SliceLine = { sellerId: string; lineTotalRwf: bigint };
 export type PlannedSlice = { sellerId: string; sliceIndex: number; subtotalRwf: bigint; lineCount: number };
 

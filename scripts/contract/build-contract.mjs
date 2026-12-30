@@ -5270,6 +5270,24 @@ contract.info.version = "1.2.28";
 contract.info.description +=
   "\n\nv1.2.28: CC-64 removes slug from PUT /vendor/onboarding requests. The server generates it from shopName and returns it in the application.";
 
+// ---- v1.2.29 (CC-65, DR-219): a payment and a shop that stops taking orders ----------------------
+// No path, operation or schema is added or changed: two operations answer differently in a case
+// that had no rule before.
+contract.paths["/checkouts/{checkoutId}/payments"].post.description =
+  (contract.paths["/checkouts/{checkoutId}/payments"].post.description ?? "") +
+  " CC-65: a marketplace shop of the bag that was closed, suspended or paused in the moment before the payment is refused with 409 STOCK_CHANGED, like any item that can no longer be bought, and no money is requested.";
+{
+  const operation = contract.paths["/staff/orders/{orderId}/cancel-suspended-slice"].post;
+  const before = "The shop must be a marketplace shop that is SUSPENDED now (409 ACTION_NOT_ALLOWED otherwise).";
+  if (!operation.description.includes(before)) throw new Error("CC-65: the sentence to reword is not in the cancel-suspended-slice description.");
+  operation.description =
+    operation.description.replace(before, "The shop must be a marketplace shop that is SUSPENDED now, or its items must be ON_HOLD (409 ACTION_NOT_ALLOWED otherwise).") +
+    " CC-65: it also cancels a shop's items that are ON_HOLD, whatever the shop's status is now. A shop's items are ON_HOLD when the shop stopped taking orders (closed, suspended, paused or switched off) before the payment was confirmed; the shop was not asked to accept them, no pickup was planned, and they are cancelled automatically, so this is only for the case in which that did not go through.";
+}
+contract.info.version = "1.2.29";
+contract.info.description +=
+  "\n\nv1.2.29: CC-65 changes no path, operation or schema. A payment for a bag with a marketplace shop that stopped taking orders in the moment before is refused (409 STOCK_CHANGED). When a shop stops while a payment is with the provider, its part of the order becomes ON_HOLD when the payment is confirmed and is cancelled at once, with its refund owed, also when the paid order itself waits for stock; POST /staff/orders/{orderId}/cancel-suspended-slice also cancels such a part.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {
