@@ -50,6 +50,8 @@ import * as vendorStatementRoute from "@/app/api/v1/vendor/statements/[month]/ro
 import * as vendorStatementCsvRoute from "@/app/api/v1/vendor/statements/[month]/csv/route";
 import * as pickupAddressRoute from "@/app/api/v1/vendor/pickup-address/route";
 import * as pickupAddressCancelRoute from "@/app/api/v1/vendor/pickup-address/cancel/route";
+import * as shopStatusRoute from "@/app/api/v1/vendor/shop-status/route";
+import * as closeShopRoute from "@/app/api/v1/vendor/close-shop/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -245,6 +247,10 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["pickup-address/route.ts", pickupAddressRoute.GET, "GET", "/vendor/pickup-address"],
   ["pickup-address/route.ts", pickupAddressRoute.POST, "POST", "/vendor/pickup-address", { body: {} }],
   ["pickup-address/cancel/route.ts", pickupAddressCancelRoute.POST, "POST", "/vendor/pickup-address/cancel", { body: {} }],
+  ["shop-status/route.ts", shopStatusRoute.GET, "GET", "/vendor/shop-status"],
+  ["shop-status/route.ts", shopStatusRoute.POST, "POST", "/vendor/shop-status", { body: {} }],
+  ["close-shop/route.ts", closeShopRoute.GET, "GET", "/vendor/close-shop"],
+  ["close-shop/route.ts", closeShopRoute.POST, "POST", "/vendor/close-shop", { body: {} }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];
