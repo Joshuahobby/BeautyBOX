@@ -13,6 +13,7 @@ import { DomainError, notFound, type FieldError } from "@/modules/shared/errors"
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
+import { readCloseFacts, staffCloseView } from "@/modules/vendors/close-shop";
 import { mfaRevocationCutoff } from "@/modules/vendors/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
@@ -247,6 +248,11 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
   const hasLocation = activeLocations > 0;
   const missing = approvalGaps(seller, documents, hasLocation);
   const payoutReady = seller.payoutMethod && seller.payoutDestinationMasked && seller.payoutAccountHolderName;
+  // What closing the shop would meet (DR-216). Only for the roles that may close it: it shows what the shop is owed.
+  const at = now();
+  const close = can(staff.role, "vendors.close") && (seller.status === "APPROVED" || seller.status === "SUSPENDED")
+    ? staffCloseView(await readCloseFacts(db(), seller, at), seller, at)
+    : null;
   return {
     ...summaryOf(seller),
     fastPayoutEnabled: seller.fastPayoutEnabled,
@@ -256,6 +262,7 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
     payoutDestinationVersion: seller.payoutDestinationVersion,
     payoutDestinationVerifiedAt: seller.payoutDestinationVerifiedAt?.toISOString() ?? null,
     trustedGuide,
+    close,
     bio: seller.bio,
     pauseReason: seller.pauseReason,
     reviewNote: seller.reviewNote,

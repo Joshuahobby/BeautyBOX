@@ -34,6 +34,13 @@ export const VENDOR_EMAIL_TEMPLATES = {
   // The owner closes the shop for good (DR-215). The shop's owners and contact address are told, so a stolen sign-in
   // cannot close the shop quietly. E-mail only, never a push. Draft copy for the founder and legal review.
   VENDOR_SHOP_CLOSED: ["Shop closed", "Your shop is closed and shoppers can no longer see it. BeautyBOX pays the balance in your account on the next payout day, and your statements stay available when you sign in. If you did not close it, contact BeautyBOX support straight away."],
+  // BeautyBOX gives notice that it will close the shop, withdraws it, or closes the shop (Seller Agreement 11.4, DR-216).
+  // The owners and contact address are told. The reason staff write is kept in the audit and is not in the e-mail.
+  // The 14 is the agreement's notice period (CLOSE_NOTICE_DAYS; a unit test ties them). E-mail only, never a push.
+  // Draft copy for the founder and legal review.
+  VENDOR_CLOSE_NOTICE_GIVEN: ["BeautyBOX will close your shop", "BeautyBOX has given you 14 days' notice that it will close your shop, under section 11.4 of the Seller Agreement. BeautyBOX may close it 14 days after the date of this e-mail. Orders that are already paid are completed or refunded as the agreement says, and BeautyBOX settles the money with you. Please make sure BeautyBOX has the right payout account for you. If you have questions, contact BeautyBOX support."],
+  VENDOR_CLOSE_NOTICE_WITHDRAWN: ["Notice withdrawn", "BeautyBOX has withdrawn its notice that it would close your shop. If you have questions, contact BeautyBOX support."],
+  VENDOR_SHOP_CLOSED_BY_BEAUTYBOX: ["Shop closed by BeautyBOX", "BeautyBOX has closed your shop under the Seller Agreement, and shoppers can no longer see it. Orders that are already paid are completed or refunded as the agreement says, and BeautyBOX settles the money with you. Your statements stay available when you sign in. If you have questions, contact BeautyBOX support."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
   // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.

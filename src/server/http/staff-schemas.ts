@@ -1,3 +1,4 @@
+import { CLOSE_BASES } from "@/lib/close-basis";
 import { z } from "@/lib/validation";
 import { MODERATION_NOTE_MAX } from "@/modules/catalog/moderation-checks";
 import { RETURN_REQUEST_STATES } from "@/modules/returns/policy";
@@ -413,6 +414,23 @@ export const staffVendorDecisionInput = z.strictObject({
   documents: z.array(z.strictObject({ docId: z.uuid(), sha256: z.string().regex(/^[0-9a-f]{64}$/) })).max(10).optional(),
 });
 export type StaffVendorDecisionInput = z.infer<typeof staffVendorDecisionInput>;
+
+// BeautyBOX closes a shop for good (Seller Agreement 11.4, DR-216). The word CLOSE is typed, so a click cannot do it.
+export const staffVendorCloseInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  basis: z.enum(CLOSE_BASES),
+  reason: staffReason,
+  confirm: z.literal("CLOSE"),
+});
+export type StaffVendorCloseInput = z.infer<typeof staffVendorCloseInput>;
+
+// Notice that BeautyBOX will close a shop (14 days), or the withdrawing of it (DR-216).
+export const staffVendorCloseNoticeInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  action: z.enum(["GIVE", "WITHDRAW"]),
+  reason: staffReason,
+});
+export type StaffVendorCloseNoticeInput = z.infer<typeof staffVendorCloseNoticeInput>;
 
 // A shop's request to move its pickup address (DR-213): confirm it or send it back with a reason.
 export const staffPickupAddressDecisionInput = z.strictObject({

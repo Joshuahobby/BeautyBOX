@@ -188,6 +188,8 @@ import * as shopReviews from "@/app/api/v1/shops/[slug]/reviews/route";
 import * as reviewReports from "@/app/api/v1/reviews/[reviewId]/reports/route";
 import * as staffReviews from "@/app/api/v1/staff/reviews/route";
 import * as staffReviewDecision from "@/app/api/v1/staff/reviews/[reviewId]/decision/route";
+import * as staffVendorClose from "@/app/api/v1/staff/vendors/[sellerId]/close/route";
+import * as staffVendorCloseNotice from "@/app/api/v1/staff/vendors/[sellerId]/close-notice/route";
 import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
@@ -3070,6 +3072,102 @@ describe("API contract conformance (v1.1)", () => {
     await call(vendorCloseShop.GET, "GET", path, { vendor: shopA.session, status: 403 });
     await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version + 1 }, { status: 403 });
     expect((await call(vendorCloseShop.GET, "GET", path, { vendor: shopB.session })).body).toMatchObject({ version: busyVersion });
+    expectConformance();
+  });
+
+  it("BeautyBOX gives a shop notice and closes it (CC-63)", async () => {
+    // The rules (the 14 days, the four reasons for closing at once, what stops it, the notices, the audit, what
+    // Finance can do afterwards) are in phase2-staff-close.test.ts; here both operations answer over HTTP in the
+    // contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    await setMarketplaceForTests(true);
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const shopC = await approvedVendor();
+    const admin = await staffHeader("ADMIN");
+    const ops = await staffHeader("OPERATIONS");
+    const finance = await staffHeader("FINANCE");
+    type As = { staff?: string | null; status?: number; idempotencyKey?: string };
+    const notice = (id: string, body: Json, as: As = {}) =>
+      call(staffVendorCloseNotice.POST, "POST", `/staff/vendors/${id}/close-notice`, {
+        staff: as.staff === undefined ? admin : as.staff ?? undefined, params: { sellerId: id }, status: as.status, idempotencyKey: as.idempotencyKey, body,
+      });
+    const close = (id: string, body: Json, as: As = {}) =>
+      call(staffVendorClose.POST, "POST", `/staff/vendors/${id}/close`, {
+        staff: as.staff === undefined ? admin : as.staff ?? undefined, params: { sellerId: id }, status: as.status, idempotencyKey: as.idempotencyKey, body,
+      });
+    const detail = (id: string, staff: string) => call(staffVendor.GET, "GET", `/staff/vendors/${id}`, { staff, params: { sellerId: id } });
+    const giveBody = (expectedVersion: number): Json => ({ expectedVersion, action: "GIVE", reason: "Repeated breaches of the agreement." });
+    const withdrawBody = (expectedVersion: number): Json => ({ expectedVersion, action: "WITHDRAW", reason: "The shop put it right." });
+    const closeBody = (expectedVersion: number, basis = "FRAUD"): Json => ({ expectedVersion, basis, reason: "The shop sold a product the agreement does not allow.", confirm: "CLOSE" });
+
+    // What staff see: the administrator sees what closing would meet; Operations and Finance see nothing of it.
+    const opened = await detail(shopA.sellerId, admin);
+    const version = opened.body.version as number;
+    expect(opened.body.close).toMatchObject({ canClose: true, blockers: [], warnings: [], notice: null, balanceRwf: 0 });
+    expect((await detail(shopA.sellerId, ops)).body.close).toBeNull();
+    expect((await detail(shopA.sellerId, finance)).body.close).toBeNull();
+
+    // Notice refused: no session, the wrong role, an unknown shop, BeautyBOX's own shop, a malformed body, a stale
+    // version, and a withdrawal when none was given.
+    await notice(shopA.sellerId, giveBody(version), { staff: null, status: 401 });
+    await notice(shopA.sellerId, giveBody(version), { staff: ops, status: 403 });
+    await notice(shopA.sellerId, giveBody(version), { staff: finance, status: 403 });
+    await notice(randomUUID(), giveBody(version), { status: 404 });
+    await notice(shop.seller.id, giveBody(version), { status: 404 });
+    await notice(shopA.sellerId, { ...giveBody(version), action: "CLOSE" }, { status: 422 });
+    await notice(shopA.sellerId, { ...giveBody(version), extra: true }, { status: 422 });
+    await notice(shopA.sellerId, { ...giveBody(version), reason: "" }, { status: 422 });
+    await notice(shopA.sellerId, giveBody(version + 1), { status: 409 });
+    await notice(shopA.sellerId, withdrawBody(version), { status: 409 });
+
+    // Given once, however often the request is repeated; a second notice is refused.
+    const given = await notice(shopA.sellerId, giveBody(version), { idempotencyKey: "contract-close-notice-1" });
+    expect(given.body).toMatchObject({ sellerId: shopA.sellerId, status: "APPROVED", version: version + 1, close: { canClose: true, notice: { periodOver: false } } });
+    const repeated = await notice(shopA.sellerId, giveBody(version), { idempotencyKey: "contract-close-notice-1" });
+    expect(repeated.body).toEqual(given.body);
+    await notice(shopA.sellerId, giveBody(version + 1), { status: 409 });
+
+    // Closing refused: no session, the wrong role, an unknown shop, BeautyBOX's own shop, a malformed body, a stale
+    // version, and "with notice" while the 14 days have not run.
+    await close(shopA.sellerId, closeBody(version + 1), { staff: null, status: 401 });
+    await close(shopA.sellerId, closeBody(version + 1), { staff: ops, status: 403 });
+    await close(randomUUID(), closeBody(1), { status: 404 });
+    await close(shop.seller.id, closeBody(1), { status: 404 });
+    await close(shopA.sellerId, { ...closeBody(version + 1), confirm: "close" }, { status: 422 });
+    await close(shopA.sellerId, { ...closeBody(version + 1), basis: "BECAUSE" }, { status: 422 });
+    await close(shopA.sellerId, { ...closeBody(version + 1), extra: true }, { status: 422 });
+    await close(shopA.sellerId, closeBody(version + 2), { status: 409 });
+    await close(shopA.sellerId, closeBody(version + 1, "NOTICE"), { status: 409 });
+
+    // Withdrawn, then BeautyBOX has no notice to close on; a shop with an order still to finish cannot be closed.
+    const withdrawn = await notice(shopA.sellerId, withdrawBody(version + 1));
+    expect(withdrawn.body).toMatchObject({ version: version + 2, close: { notice: null } });
+    await close(shopA.sellerId, closeBody(version + 2, "NOTICE"), { status: 409 });
+    await seedThirdPartyOrder({ sellers: [{ sellerId: shopB.sellerId, subtotalRwf: 3_000n, lines: [{ quantity: 1, unitPriceRwf: 3_000n }] }], state: "PAID", paid: true });
+    const busy = await detail(shopB.sellerId, admin);
+    expect(busy.body.close).toMatchObject({ canClose: false, blockers: [{ code: "ACTIVE_ORDERS" }] });
+    const busyRefused = await close(shopB.sellerId, closeBody(busy.body.version as number), { status: 409 });
+    expect(JSON.stringify(busyRefused.body)).toContain("still to finish");
+
+    // Closed at once, once, however often the request is repeated; a closed shop cannot be closed again.
+    const closed = await close(shopA.sellerId, closeBody(version + 2, "SERIOUS_BREACH"), { idempotencyKey: "contract-close-1" });
+    expect(closed.body).toMatchObject({ sellerId: shopA.sellerId, status: "CLOSED", isPaused: false, version: version + 3, close: null });
+    expect(String(closed.body.pauseReason)).toContain("Closed by BeautyBOX (A serious breach of the agreement)");
+    const closedAgain = await close(shopA.sellerId, closeBody(version + 2, "SERIOUS_BREACH"), { idempotencyKey: "contract-close-1" });
+    expect(closedAgain.body).toEqual(closed.body);
+    await close(shopA.sellerId, closeBody(version + 3), { status: 409 });
+    await notice(shopA.sellerId, giveBody(version + 3), { status: 409 });
+    expect((await detail(shopA.sellerId, admin)).body).toMatchObject({ status: "CLOSED", close: null });
+
+    // Closed with notice: given, then 14 days later closed on the strength of it.
+    const noticeVersion = (await detail(shopC.sellerId, admin)).body.version as number;
+    await notice(shopC.sellerId, giveBody(noticeVersion));
+    await close(shopC.sellerId, closeBody(noticeVersion + 1, "NOTICE"), { status: 409 });
+    advanceSeconds(14 * 24 * 3_600);
+    expect((await detail(shopC.sellerId, admin)).body.close).toMatchObject({ notice: { periodOver: true } });
+    const byNotice = await close(shopC.sellerId, closeBody(noticeVersion + 1, "NOTICE"));
+    expect(byNotice.body).toMatchObject({ status: "CLOSED", close: null });
     expectConformance();
   });
 

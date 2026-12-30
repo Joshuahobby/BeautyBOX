@@ -638,6 +638,33 @@ Contract version 1.2.26, 30 December 2026 (DR-215). Strictly additive: 1 new pat
 
 **Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations and of the new step-up action against the contract, and `npm run contract:check` passes.
 
+## CC-63 — BeautyBOX gives a shop notice and closes it (Phase 2)
+
+Contract version 1.2.27, 30 December 2026 (DR-216). Strictly additive: 2 new paths with 2 operations, 6 new schemas and 1 extended schema. The contract goes from 175 paths, 209 operations and 236 schemas to 177, 211 and 242. Paths are relative to `/api/v1`. The migration behind it is `20261230300000_phase2_staff_close_notice`.
+
+**New paths.**
+
+| Path | What it does |
+| --- | --- |
+| `/staff/vendors/{sellerId}/close-notice` | `POST` (`setStaffVendorCloseNotice`; ADMIN only): `GIVE` records the time and e-mails the shop's owners and contact address that BeautyBOX will close the shop, which it may do 14 days later (Seller Agreement 11.4); the shop's status does not change. It is refused (409 `ACTION_NOT_ALLOWED`, nothing recorded or sent) while seller e-mail is off or the shop has no usable address, because the 14 days start only when the shop has been told. `WITHDRAW` takes the notice back and e-mails the same addresses. A reason is required and audited; it is in no e-mail. Idempotent and versioned. Returns the shop's `StaffVendorDetail`. |
+| `/staff/vendors/{sellerId}/close` | `POST` (`closeStaffVendor`; ADMIN only): closes the shop for good, sending the version, the basis, a reason and the word `CLOSE`. Idempotent and versioned. Returns the shop's `StaffVendorDetail`. |
+
+**Extended schema (1).** `StaffVendorDetail` gains a required field, `close`. It is `null` for every role but ADMIN and for a shop that is not APPROVED or SUSPENDED; otherwise it says what closing would meet. The description of `POST /staff/vendors/{sellerId}/payout-destination/verify` now says it also works for a CLOSED shop.
+
+**New schemas (6).** `StaffVendorClose` (`canClose`, `blockers`, `warnings`, `notice`, `balanceRwf`), `StaffVendorCloseBlocker` (only `ACTIVE_ORDERS`), `StaffVendorCloseWarning` (`BALANCE_BELOW_ZERO`, `RETURN_PERIOD_OPEN`, `OPEN_RETURN_REQUESTS` and `PAYOUT_ACCOUNT_UNCHECKED`), `StaffVendorCloseNotice` (`givenAt`, `closeableFrom` and `periodOver`), `StaffVendorCloseInput` and `StaffVendorCloseNoticeInput`.
+
+**The basis.** `basis` is `NOTICE` or one of the four reasons for closing at once: `SERIOUS_BREACH`, `PRODUCT_NOT_ALLOWED`, `FRAUD`, `LAW_OR_REGULATOR`. `NOTICE` needs a notice given at least 14 days earlier (409 `ACTION_NOT_ALLOWED` before that, and when none was given). The audit records the basis and the reason.
+
+**What staff can and cannot do.** Only an ADMIN (403 for every other role, 401 without a session). Only an APPROVED or SUSPENDED shop (409 `ACTION_NOT_ALLOWED` otherwise; a CLOSED shop is "already closed"). An unknown or malformed id, and BeautyBOX's own seller, are 404. A stale version is 409 `VERSION_CONFLICT`. A second notice, a withdrawal when none was given, and a shop with an order left to finish are 409 `ACTION_NOT_ALLOWED`. Any word but `CLOSE`, an unknown field and a missing basis are 422. Repeating a request with the same `Idempotency-Key` returns the same answer and sends nothing more; the same key for another request is 409 `IDEMPOTENCY_CONFLICT`.
+
+**Blockers and warnings.** `blockers` holds `ACTIVE_ORDERS` while an order is paid and not delivered or cancelled, held for stock, or has a payment in progress; it is read again when the shop is closed. Its message says what to do: pause the shop (the SUSPEND decision, which stops new orders and locks the shop out of its orders but does not hold them), then cancel the shop's items on each order the rider has not collected (`POST /staff/orders/{orderId}/cancel-suspended-slice`); the orders the rider already has are delivered. Everything else is a warning: it is shown, written to the audit and does not stop the closing. `PAYOUT_ACCOUNT_UNCHECKED` says whether the shop has no account (a closed shop cannot add one) or one Finance has not checked.
+
+**What closing does.** The shop and its products are hidden from shoppers and `GET /shops/{slug}` answers 404. A pause or suspension ends. Every identity document is scheduled for deletion 90 days later. The owners and the contact address are e-mailed, and the change is audited (`VENDOR_SHOP_CLOSED_BY_STAFF`, with the basis, the reason and the warnings). A closed shop is never opened again, and its owner reads its money and statements.
+
+**Changed behaviour with no other contract change.** Finance's check of a payout account (`POST /staff/vendors/{sellerId}/payout-destination/verify`) is now allowed for a CLOSED shop as well as an APPROVED one, so BeautyBOX can pay a shop it closed. A SUSPENDED shop is still refused. The staff shop page (not part of the contract) shows the "Close this shop" section to an administrator.
+
+**Conformance.** `tests/integration/contract.test.ts` checks real answers of both operations against the contract (no session, the wrong role, an unknown shop, a stale version, a malformed body, notice before and after the 14 days, an order in the way, a repeat with the same key), and `npm run contract:check` passes.
+
 ## CC-64 — Generate the shop web link from the shop name
 
 Contract version 1.2.28, 30 December 2026 (DR-218). Versions 1.2.24 to 1.2.27 and CC-60 to CC-63 are allocated to separate pending seller changes. This release adds only CC-64 to 1.2.23.

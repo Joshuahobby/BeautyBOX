@@ -44,6 +44,20 @@ async function lockApprovedShop(tx: Tx, sellerId: string, version: number) {
   return seller;
 }
 
+/**
+ * The shop whose payout account Finance checks: an approved shop, or a closed one. BeautyBOX can close a shop whose
+ * account was never checked (DR-216) and still owes it money, so Finance must be able to check it afterwards.
+ */
+async function lockVerifiableShop(tx: Tx, sellerId: string, version: number) {
+  const [seller] = await lockSellers(tx, [sellerId]);
+  if (seller?.type !== "THIRD_PARTY") throw notFound();
+  if (seller.version !== version) throw new DomainError("VERSION_CONFLICT", "The shop changed. Reload before continuing.");
+  if (!seller.isActive || (seller.status !== "APPROVED" && seller.status !== "CLOSED")) {
+    throw new DomainError("ACTION_NOT_ALLOWED", "This shop must be active and approved, or closed.");
+  }
+  return seller;
+}
+
 export async function verifyPayoutDestination(
   staff: StaffIdentity,
   sellerId: string,
@@ -65,7 +79,7 @@ export async function verifyPayoutDestination(
     const destinationVersion = input.expectedDestinationVersion;
     // Keep the original timestamp for a retry even if the shop subsequently edits its details.
     if (claim.kind === "REPLAY") return { verifiedAt: claim.resourceId, destinationVersion };
-    const seller = await lockApprovedShop(tx, sellerId, input.expectedVersion);
+    const seller = await lockVerifiableShop(tx, sellerId, input.expectedVersion);
     if (seller.payoutDestinationVersion !== destinationVersion) throw new DomainError("VERSION_CONFLICT", "The payout destination changed. Reload and verify it again.");
     if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutDestinationMasked || !seller.payoutAccountHolderName) {
       throw new DomainError("ACTION_NOT_ALLOWED", "The shop has not supplied a payout destination.");

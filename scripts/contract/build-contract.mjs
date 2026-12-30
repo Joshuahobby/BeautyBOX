@@ -5185,6 +5185,86 @@ contract.info.version = "1.2.26";
 contract.info.description +=
   "\n\nv1.2.26: CC-62 adds GET and POST /vendor/close-shop, with which the owner of an approved shop closes it for good, and action VENDOR_CLOSE_SHOP on POST /vendor/step-up. The money and statement reads now also answer for a closed shop's owner. Everything is additive.";
 
+// CC-63 (Phase 2, DR-216): BeautyBOX closes a shop for good (Seller Agreement 11.4). An administrator gives the shop 14
+// days' notice and closes it once the period has run, or closes it at once for a serious breach, a product that is not
+// allowed, fraud, or when the law or a regulator requires it. Closing waits until no order is left to finish.
+const staffCloseBases = ["NOTICE", "SERIOUS_BREACH", "PRODUCT_NOT_ALLOWED", "FRAUD", "LAW_OR_REGULATOR"];
+const staffCloseNotes =
+  " Needs vendors.close (ADMIN only; 403 for every other role). Only an APPROVED or SUSPENDED shop can be given notice or closed (409 ACTION_NOT_ALLOWED otherwise). An out-of-date expectedVersion is 409 VERSION_CONFLICT; an unknown field is 422; a malformed id, an unknown id and the BeautyBOX seller are all 404." + keyNotes;
+Object.assign(schemas, {
+  StaffVendorCloseBlocker: m3bObject(["code", "message"], {
+    code: { type: "string", enum: ["ACTIVE_ORDERS"], description: "ACTIVE_ORDERS: an order is paid and not yet delivered or cancelled, or a payment is still in progress. It is the only thing that stops BeautyBOX closing a shop." },
+    message: { type: "string", description: "What the staff member is told, in plain words, including what to do first." },
+  }, "CC-63: something that stops the shop being closed."),
+  StaffVendorCloseWarning: m3bObject(["code", "message"], {
+    code: { type: "string", enum: ["BALANCE_BELOW_ZERO", "RETURN_PERIOD_OPEN", "OPEN_RETURN_REQUESTS", "PAYOUT_ACCOUNT_UNCHECKED"] },
+    message: { type: "string" },
+  }, "CC-63: something to know before closing. It never stops the closing."),
+  StaffVendorCloseNotice: m3bObject(["givenAt", "closeableFrom", "periodOver"], {
+    givenAt: m3bTime,
+    closeableFrom: { ...m3bTime, description: "givenAt plus 14 days (Seller Agreement 11.4). Before this, basis NOTICE is refused." },
+    periodOver: { type: "boolean", description: "True once closeableFrom has passed." },
+  }, "CC-63: the 14 days' notice BeautyBOX gave the shop."),
+  StaffVendorClose: m3bObject(["canClose", "blockers", "warnings", "notice", "balanceRwf"], {
+    canClose: { type: "boolean", description: "True when blockers is empty." },
+    blockers: { type: "array", items: vendorRef("StaffVendorCloseBlocker") },
+    warnings: { type: "array", items: vendorRef("StaffVendorCloseWarning") },
+    notice: m3bNullable(vendorRef("StaffVendorCloseNotice")),
+    balanceRwf: { type: "integer", description: "What BeautyBOX holds for the shop, in whole RWF. Below zero when the shop owes BeautyBOX." },
+  }, "CC-63: what closing this shop would meet, and where the notice stands."),
+  StaffVendorCloseInput: m3bObject(["expectedVersion", "basis", "reason", "confirm"], {
+    expectedVersion: { ...m3bVersion, description: "The StaffVendorDetail.version the staff member is looking at." },
+    basis: {
+      type: "string",
+      enum: staffCloseBases,
+      description: "Why BeautyBOX closes the shop, as Seller Agreement 11.4 says. NOTICE needs notice given at least 14 days ago (409 ACTION_NOT_ALLOWED before that, or without notice). The other four close the shop at once.",
+    },
+    reason: m3bReason,
+    confirm: { type: "string", enum: ["CLOSE"], description: "The word the staff member types." },
+  }, "CC-63: close the shop for good."),
+  StaffVendorCloseNoticeInput: m3bObject(["expectedVersion", "action", "reason"], {
+    expectedVersion: { ...m3bVersion, description: "The StaffVendorDetail.version the staff member is looking at." },
+    action: { type: "string", enum: ["GIVE", "WITHDRAW"], description: "GIVE starts the 14 days. WITHDRAW takes the notice back." },
+    reason: m3bReason,
+  }, "CC-63: give a shop notice that BeautyBOX will close it, or withdraw it."),
+});
+schemas.StaffVendorDetail.required.push("close");
+schemas.StaffVendorDetail.properties.close = {
+  ...m3bNullable(vendorRef("StaffVendorClose")),
+  description: "CC-63: what closing this shop would meet. Null unless the shop is APPROVED or SUSPENDED and the role has vendors.close (ADMIN), because it shows what the shop is owed.",
+};
+Object.assign(contract.paths, {
+  "/staff/vendors/{sellerId}/close-notice": {
+    post: staffVendorOperation(["ADMIN"], {
+      operationId: "setStaffVendorCloseNotice",
+      summary: "CC-63: give a shop 14 days' notice that BeautyBOX will close it, or withdraw the notice",
+      description:
+        "GIVE records the time and e-mails the shop's owners and contact address that BeautyBOX will close the shop, which it may do 14 days after the notice (Seller Agreement 11.4). The shop's status does not change (an approved shop stays approved, a suspended one stays suspended). 409 ACTION_NOT_ALLOWED when the shop already has notice, and when seller e-mail is switched off or the shop has no usable e-mail address: the 14 days start only when the shop has been told, so nothing is recorded or sent then. WITHDRAW takes it back and e-mails the same addresses (409 ACTION_NOT_ALLOWED when there is none). A reason is required and audited; it is not in the e-mail. Returns the shop's detail." +
+        staffCloseNotes,
+      parameters: [vendorId("sellerId"), ...vendorIdempotency],
+      body: vendorRef("StaffVendorCloseNoticeInput"),
+      response: vendorRef("StaffVendorDetail"),
+    }),
+  },
+  "/staff/vendors/{sellerId}/close": {
+    post: staffVendorOperation(["ADMIN"], {
+      operationId: "closeStaffVendor",
+      summary: "CC-63: close a shop for good",
+      description:
+        "Closes the shop for good: it is hidden from shoppers at once, a pause or suspension ends, every KYC document is scheduled for deletion 90 days later, the shop's owners and contact address are e-mailed, and it is audited with the basis and the reason. A closed shop is never opened again, and its owner reads its money and statements. Refused with 409 ACTION_NOT_ALLOWED while StaffVendorClose.blockers is not empty (an order is left to finish: pausing the shop, the staff decision SUSPEND, stops new orders and locks the shop out of its orders but does not hold them; Operations then cancels the shop's items on each order the rider has not collected with cancelSuspendedOrderSlice, and the orders the rider already has are delivered), and for basis NOTICE before the 14 days have run or without notice. Money owed to the shop is paid on the next payout day once Finance has checked its payout account, which Finance can do after the closing. A closed shop cannot add or change its payout account, so one with none, or a wrong one, cannot be paid; the warning says so before the closing. Money the shop owes BeautyBOX stays owed. The requested shop's detail is returned." +
+        staffCloseNotes,
+      parameters: [vendorId("sellerId"), ...vendorIdempotency],
+      body: vendorRef("StaffVendorCloseInput"),
+      response: vendorRef("StaffVendorDetail"),
+    }),
+  },
+});
+contract.paths["/staff/vendors/{sellerId}/payout-destination/verify"].post.description +=
+  " CC-63: also for a CLOSED shop, so Finance can check the account of a shop BeautyBOX closed and still owes money.";
+contract.info.version = "1.2.27";
+contract.info.description +=
+  "\n\nv1.2.27: CC-63 adds POST /staff/vendors/{sellerId}/close-notice and POST /staff/vendors/{sellerId}/close, with which an administrator gives a shop 14 days' notice and closes it (Seller Agreement 11.4), and the nullable close on StaffVendorDetail. Verifying a payout account now also works for a closed shop. Everything is additive.";
+
 // CC-64 (DR-218): the shop link is generated from the name.
 contract.info.version = "1.2.28";
 contract.info.description +=
