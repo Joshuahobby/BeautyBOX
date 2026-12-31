@@ -244,7 +244,8 @@ test("the owner of a shop BeautyBOX closed applies only after an administrator h
 
   // An administrator agrees, with a reason.
   await asStaff("ADMIN");
-  await expect(section.getByText("so its owner can apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement 11.4).", { exact: false })).toBeVisible();
+  await expect(section.getByText("so the owner can apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement 11.4).", { exact: false })).toBeVisible();
+  await expect(section.getByText("BeautyBOX closed the shop.", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectAccessible(page, "Staff, consent not given");
   await section.getByRole("button", { name: "Give consent" }).click();
@@ -298,6 +299,9 @@ test("an owner who closed the shop under BeautyBOX's notice is told so, and staf
   await page.setExtraHTTPHeaders({ "x-test-staff": await staffHeader("ADMIN") });
   await page.goto(`/staff/vendors/${shop.sellerId}`);
   const section = page.getByRole("region", { name: "New shop for the owner" });
+  await expect(section.getByText(/^The owner closed the shop while BeautyBOX's notice was in force\. Notice given \d{1,2} /)).toBeVisible();
   await expect(section.getByText("Not given", { exact: true })).toBeVisible();
   await expect(section.getByRole("button", { name: "Give consent" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectAccessible(page, "Staff, closed by the owner under notice");
 });

@@ -13,7 +13,7 @@ import { DomainError, notFound, type FieldError } from "@/modules/shared/errors"
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { needsBeautyboxAgreement, readCloseFacts, staffCloseView } from "@/modules/vendors/close-shop";
+import { CLOSED_BY_SHOP_REASON, needsBeautyboxAgreement, readCloseFacts, staffCloseView } from "@/modules/vendors/close-shop";
 import { mfaRevocationCutoff } from "@/modules/vendors/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
@@ -272,8 +272,14 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
     earlierShops,
     laterShop,
     // DR-224 (CC-68): for a closed shop whose owner needs BeautyBOX's agreement to apply for a new shop (BeautyBOX
-    // closed it, or the owner closed it under BeautyBOX's notice), whether BeautyBOX has given it. Null for every other shop.
-    newShopConsent: needsBeautyboxAgreement(seller) ? { allowedAt: seller.newShopAllowedAt?.toISOString() ?? null } : null,
+    // closed it, or the owner closed it under BeautyBOX's notice), whether BeautyBOX has given it, and which of the two
+    // it is: the time of the notice when the owner closed the shop under it. Null for every other shop.
+    newShopConsent: needsBeautyboxAgreement(seller)
+      ? {
+          allowedAt: seller.newShopAllowedAt?.toISOString() ?? null,
+          ownerClosedUnderNoticeAt: seller.pauseReason === CLOSED_BY_SHOP_REASON ? seller.closeNoticeGivenAt?.toISOString() ?? null : null,
+        }
+      : null,
     bio: seller.bio,
     pauseReason: seller.pauseReason,
     reviewNote: seller.reviewNote,

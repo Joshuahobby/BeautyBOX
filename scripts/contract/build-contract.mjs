@@ -5447,8 +5447,9 @@ Object.assign(schemas, {
   }, "CC-68: give BeautyBOX's consent for the owner of a closed shop to apply for a new shop, or withdraw it."),
 });
 schemas.StaffVendorDetail.required.push("newShopConsent");
-schemas.StaffVendorDetail.properties.newShopConsent = m3bNullable(m3bObject(["allowedAt"], {
+schemas.StaffVendorDetail.properties.newShopConsent = m3bNullable(m3bObject(["allowedAt", "ownerClosedUnderNoticeAt"], {
   allowedAt: { type: ["string", "null"], format: "date-time", description: "When BeautyBOX agreed; null while it has not, or after it took the agreement back." },
+  ownerClosedUnderNoticeAt: { type: ["string", "null"], format: "date-time", description: "Why the agreement is needed. When the owner closed the shop while BeautyBOX's notice to close it was in force: the time that notice was given. Null when BeautyBOX closed the shop." },
 }, "CC-68: for a CLOSED shop whose owner needs BeautyBOX's agreement to apply for a new shop (BeautyBOX closed it, or its owner closed it while BeautyBOX's notice to close it was in force), whether BeautyBOX has given it. Null for every other shop: an owner who closed the shop themselves with no notice in force needs no agreement."));
 Object.assign(contract.paths, {
   "/staff/vendors/{sellerId}/new-shop-consent": {

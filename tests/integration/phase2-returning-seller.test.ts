@@ -513,7 +513,7 @@ describe("a shop BeautyBOX closed", () => {
     expect(await db().sellerMembership.count({ where: { supersededAt: { not: null } } })).toBe(0);
     expect(await db().auditEvent.count({ where: { action: "VENDOR_OWNER_STARTED_NEW_SHOP" } })).toBe(0);
     // The staff page says that the agreement is missing; for a shop its owner closed there is nothing to say.
-    expect((await getStaffVendorDetail(s.admin, s.sellerId)).newShopConsent).toEqual({ allowedAt: null });
+    expect((await getStaffVendorDetail(s.admin, s.sellerId)).newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: null });
     const own = await closedShop();
     expect((await getStaffVendorDetail(s.admin, own.sellerId)).newShopConsent).toBeNull();
     expect((await getStaffVendorDetail(s.admin, (await approvedVendor()).sellerId)).newShopConsent).toBeNull();
@@ -529,7 +529,7 @@ describe("a shop BeautyBOX closed", () => {
     expect(after.newShopAllowedAt).not.toBeNull();
     expect(after.version).toBe(before.version + 1);
     expect(after.status).toBe("CLOSED");
-    expect(agreed.body.newShopConsent).toEqual({ allowedAt: after.newShopAllowedAt!.toISOString() });
+    expect(agreed.body.newShopConsent).toEqual({ allowedAt: after.newShopAllowedAt!.toISOString(), ownerClosedUnderNoticeAt: null });
     const [event] = await s.audits("VENDOR_NEW_SHOP_ALLOWED");
     expect(event).toMatchObject({ actorType: "STAFF", actorId: s.admin.staffId, reason: "The owner settled the complaint." });
     expect(event!.afterSummary).toMatchObject({ newShopAllowedAt: after.newShopAllowedAt!.toISOString(), version: after.version, noticesQueued: 1, sellerEmailOff: false });
@@ -549,7 +549,7 @@ describe("a shop BeautyBOX closed", () => {
     advanceSeconds(60);
     const back = await s.consent("WITHDRAW", { reason: "Agreed by mistake." });
     expect(back.status, JSON.stringify(back.body)).toBe(200);
-    expect(back.body.newShopConsent).toEqual({ allowedAt: null });
+    expect(back.body.newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: null });
     expect((await s.seller()).newShopAllowedAt).toBeNull();
     expect(await s.audits("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN")).toHaveLength(1);
     expect(await s.notices("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN")).toBe(1);
@@ -656,7 +656,7 @@ describe("a shop BeautyBOX closed", () => {
     }]);
     expect((await read())[0]!.code).toBe("NEEDS_BEAUTYBOX_AGREEMENT");
     expect((await start()).status).toBe(403);
-    expect((await getStaffVendorDetail(admin, vendor.sellerId)).newShopConsent).toEqual({ allowedAt: null });
+    expect((await getStaffVendorDetail(admin, vendor.sellerId)).newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: given!.toISOString() });
 
     // BeautyBOX agrees: the missing agreement no longer stands in the way, and the reviewer of the new application is
     // told that BeautyBOX was about to close the earlier shop.
@@ -666,7 +666,7 @@ describe("a shop BeautyBOX closed", () => {
     expect(started.status, JSON.stringify(started.body)).toBe(201);
     const [earlier] = (await getStaffVendorDetail(admin, started.body.sellerId as string)).earlierShops;
     expect(earlier).toMatchObject({ sellerId: vendor.sellerId, closedByShop: true });
-    expect(earlier!.closeReason).toMatch(/^Closed by the owner after BeautyBOX gave notice on \d{1,2} \w+ \d{4} that it would close the shop$/);
+    expect(earlier!.closeReason).toBe("Closed by the owner while BeautyBOX's notice to close the shop was in force");
   });
 
   it("a notice BeautyBOX withdrew before the owner closed counts for nothing, and agreeing leaves the other conditions standing", async () => {

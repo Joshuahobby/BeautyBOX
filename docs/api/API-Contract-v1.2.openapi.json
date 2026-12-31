@@ -21355,7 +21355,8 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "allowedAt"
+                  "allowedAt",
+                  "ownerClosedUnderNoticeAt"
                 ],
                 "properties": {
                   "allowedAt": {
@@ -21365,6 +21366,14 @@
                     ],
                     "format": "date-time",
                     "description": "When BeautyBOX agreed; null while it has not, or after it took the agreement back."
+                  },
+                  "ownerClosedUnderNoticeAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "description": "Why the agreement is needed. When the owner closed the shop while BeautyBOX's notice to close it was in force: the time that notice was given. Null when BeautyBOX closed the shop."
                   }
                 },
                 "description": "CC-68: for a CLOSED shop whose owner needs BeautyBOX's agreement to apply for a new shop (BeautyBOX closed it, or its owner closed it while BeautyBOX's notice to close it was in force), whether BeautyBOX has given it. Null for every other shop: an owner who closed the shop themselves with no notice in force needs no agreement."

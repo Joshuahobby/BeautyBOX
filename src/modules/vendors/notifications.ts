@@ -44,7 +44,7 @@ export const VENDOR_EMAIL_TEMPLATES = {
   // BeautyBOX agrees that the owner of a shop it closed may apply for a new shop, or takes that back (DR-224). The
   // reason staff write is kept in the audit and is not in the e-mail. E-mail only, never a push.
   VENDOR_NEW_SHOP_ALLOWED: ["BeautyBOX agrees that you apply for a new shop", "BeautyBOX has agreed that you can apply for a new shop. Sign in to your seller account and open your closed shop's page: it offers \"Apply for a new shop\", or lists what has to be settled first. It is a new application, and BeautyBOX reviews it like any other. If you have questions, contact BeautyBOX support."],
-  VENDOR_NEW_SHOP_CONSENT_WITHDRAWN: ["New shop application not open to you", "BeautyBOX has taken back its agreement that you can apply for a new shop. If you have questions, contact BeautyBOX support."],
+  VENDOR_NEW_SHOP_CONSENT_WITHDRAWN: ["New shop application not open to you", "BeautyBOX has withdrawn its agreement that you can apply for a new shop. If you have questions, contact BeautyBOX support."],
   // Product decisions (Staff → Moderation, M2c). Draft copy for the founder and legal review. The note
   // a reviewer writes is shown in the seller app only, never in an e-mail or a push. Approval does not
   // always put the product in the shop (no stock, photos not ready: R16), so the e-mail never says it does.

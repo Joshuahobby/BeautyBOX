@@ -97,7 +97,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
             {detail.earlierShops.map((shop) => (
               <li key={shop.sellerId}>
                 <Link href={`/staff/vendors/${shop.sellerId}`}>{shop.name}</Link>
-                {shop.closeReason ? `: ${shop.closeReason}.` : shop.closedByShop ? ": closed by the owner." : ": closed by BeautyBOX."}
+                {shop.closeReason ? `: ${shop.closeReason.replace(/\.$/, "")}.` : shop.closedByShop ? ": closed by the owner." : ": closed by BeautyBOX."}
                 {` The owner applied again on ${formatKigaliDateTime(shop.until)}.`}
               </li>
             ))}
@@ -454,13 +454,22 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
         <section className={styles.panel} aria-labelledby="vendor-new-shop">
           <h2 id="vendor-new-shop">New shop for the owner</h2>
           <p>
-            BeautyBOX closed this shop, or had given notice that it would close it, so its owner can apply for a new shop only after
-            BeautyBOX has agreed to it (Seller Agreement 11.4). Consent approves nothing: the new application is reviewed like any
-            other, and its reviewer sees this shop and why it was closed.
+            BeautyBOX closed this shop, or its owner closed it while BeautyBOX&apos;s notice to close it was in force, so the owner can
+            apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement 11.4). BeautyBOX agrees by giving its
+            consent here. Consent approves nothing: the new application is reviewed like any other, and its reviewer sees this
+            shop and why it was closed.
           </p>
           <dl className={styles.facts}>
             <div>
-              <dt>Consent to apply again</dt>
+              <dt>Why consent is needed</dt>
+              <dd>
+                {detail.newShopConsent.ownerClosedUnderNoticeAt
+                  ? `The owner closed the shop while BeautyBOX's notice was in force. Notice given ${formatKigaliDateTime(detail.newShopConsent.ownerClosedUnderNoticeAt)}.`
+                  : "BeautyBOX closed the shop."}
+              </dd>
+            </div>
+            <div>
+              <dt>Consent to apply for a new shop</dt>
               <dd>
                 {detail.newShopConsent.allowedAt ? `Given ${formatKigaliDateTime(detail.newShopConsent.allowedAt)}` : "Not given"}
               </dd>

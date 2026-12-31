@@ -70,7 +70,7 @@ describe("applying again after a shop is closed, as the Seller Agreement says it
     // Agreeing is not yet "you can apply": the closed shop may still have something to settle.
     expect(allowed).toContain("or lists what has to be settled first");
     expect(allowed).not.toContain('["You can apply for a new shop"');
-    expect(withdrawn).toContain("BeautyBOX has taken back its agreement that you can apply for a new shop.");
+    expect(withdrawn).toContain("BeautyBOX has withdrawn its agreement that you can apply for a new shop.");
     for (const line of [allowed, withdrawn]) expect(line).not.toMatch(/because|reason/i);
   });
 });

@@ -3278,7 +3278,7 @@ describe("API contract conformance (v1.1)", () => {
     // Agreed once, however often the request is repeated; then taken back, and agreed again.
     const agreed = await consent(owner.sellerId, allow(version), { idempotencyKey: "contract-new-shop-consent-1" });
     expect(agreed.body).toMatchObject({ sellerId: owner.sellerId, status: "CLOSED", version: version + 1 });
-    expect(agreed.body.newShopConsent).toEqual({ allowedAt: expect.any(String) });
+    expect(agreed.body.newShopConsent).toEqual({ allowedAt: expect.any(String), ownerClosedUnderNoticeAt: null });
     const repeated = await consent(owner.sellerId, allow(version), { idempotencyKey: "contract-new-shop-consent-1" });
     expect(repeated.body).toEqual(agreed.body);
     await consent(owner.sellerId, allow(version + 1), { status: 409 });

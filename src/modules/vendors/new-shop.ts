@@ -291,7 +291,7 @@ export async function staffEarlierShops(client: Tx | Db, sellerId: string): Prom
       sellerId: row.seller.id, name: row.seller.name, until: row.supersededAt!.toISOString(), closedByShop,
       // The reviewer of the new application reads that BeautyBOX was about to close the shop its owner closed.
       closeReason: !closedByShop ? row.seller.pauseReason
-        : row.seller.closeNoticeGivenAt ? `Closed by the owner after BeautyBOX gave notice on ${kigaliDay.format(row.seller.closeNoticeGivenAt)} that it would close the shop`
+        : row.seller.closeNoticeGivenAt ? "Closed by the owner while BeautyBOX's notice to close the shop was in force"
         : null,
     };
   });
