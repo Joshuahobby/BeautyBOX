@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { FakeAuthAdminAdapter } from "@/adapters/auth/admin";
-import { FakeEmailAdapter } from "@/adapters/email/fake";
+import { DisabledEmailAdapter, FakeEmailAdapter } from "@/adapters/email/fake";
 import { setAdaptersForTests } from "@/adapters/registry";
 import * as staffSettings from "@/app/api/v1/staff/settings/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
+import * as consentRoute from "@/app/api/v1/staff/vendors/[sellerId]/new-shop-consent/route";
 import * as moneyRoute from "@/app/api/v1/vendor/money/route";
 import * as newShopRoute from "@/app/api/v1/vendor/new-shop/route";
 import * as payoutAccountRoute from "@/app/api/v1/vendor/payout-account/route";
@@ -13,8 +14,9 @@ import * as statementRoute from "@/app/api/v1/vendor/statements/[month]/route";
 import * as statementsRoute from "@/app/api/v1/vendor/statements/route";
 import { issuePayoutDestinationStepUp, updateVendorPayoutDestination } from "@/modules/payouts/destination";
 import { now } from "@/modules/shared/clock";
+import { closeShopByStaff, setStaffCloseNotice } from "@/modules/staff/close-shop";
 import { getStaffVendorDetail } from "@/modules/staff/vendors";
-import { CLOSED_BY_SHOP_REASON } from "@/modules/vendors/close-shop";
+import { CLOSED_BY_SHOP_REASON, closeVendorShop, issueCloseShopStepUp } from "@/modules/vendors/close-shop";
 import { mfaRevocationCutoff, requireEligibleVendorContext, resolveVendor, type VendorContext } from "@/modules/vendors/identity";
 import { MFA_RESET_MOVED, recordVendorMfaRevoked } from "@/modules/vendors/mfa";
 import { earlierShopOf, listEarlierShops, startNewShop } from "@/modules/vendors/new-shop";
@@ -425,6 +427,8 @@ describe("what BeautyBOX staff see", () => {
     const admin = await staffIdentity("ADMIN");
     const byStaff = "Closed by BeautyBOX (Fraud): Synthetic reason";
     const s = await closedShop(byStaff);
+    // BeautyBOX closed it, so BeautyBOX agrees before its owner applies (DR-224).
+    await db().seller.update({ where: { id: s.sellerId }, data: { newShopAllowedAt: now() } });
     const secondId = (await s.start()).body.sellerId as string;
 
     const first = await getStaffVendorDetail(admin, s.sellerId);
@@ -457,5 +461,254 @@ describe("what BeautyBOX staff see", () => {
     // A first application has neither.
     const fresh = await approvedVendor();
     expect(await getStaffVendorDetail(admin, fresh.sellerId)).toMatchObject({ earlierShops: [], laterShop: null });
+  });
+});
+
+// DR-224: the owner of a shop BeautyBOX closed applies again only when BeautyBOX has agreed to it (Seller Agreement
+// 11.4). An administrator records the agreement on the closed shop and can take it back until the owner has applied.
+// The same holds for an owner who closed the shop while BeautyBOX's notice to close it was in force.
+// Migration 20261231100000_phase2_new_shop_consent.
+describe("a shop BeautyBOX closed", () => {
+  /** A shop an administrator closed at once, with what the tests do as its owner and as staff. */
+  async function closedByBeautybox() {
+    const vendor = await approvedVendor();
+    const admin = await staffIdentity("ADMIN");
+    const seller = () => db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } });
+    await closeShopByStaff(
+      admin, vendor.sellerId,
+      { expectedVersion: (await seller()).version, basis: "FRAUD", reason: "Synthetic reason for the test.", confirm: "CLOSE" }, key(), null,
+    );
+    const blockers = async () => (await call(newShopRoute.GET, "GET", "/vendor/new-shop", { vendor: vendor.session })).body.blockers as { code: string; message: string }[];
+    const codes = async () => (await blockers()).map((b) => b.code);
+    const start = () => call(newShopRoute.POST, "POST", "/vendor/new-shop", { vendor: vendor.session, body: { closedSellerId: vendor.sellerId } });
+    const consent = async (action: string, over: { staff?: string | null; version?: number; reason?: string; token?: string; sellerId?: string } = {}) => {
+      const sellerId = over.sellerId ?? vendor.sellerId;
+      return call(consentRoute.POST, "POST", `/staff/vendors/${sellerId}/new-shop-consent`, {
+        ...(over.staff === null ? {} : { staff: over.staff ?? `${admin.authUserId}:aal2` }), key: over.token ?? tokenKey(), params: { sellerId },
+        body: { expectedVersion: over.version ?? (await db().seller.findUniqueOrThrow({ where: { id: sellerId } })).version, action, reason: over.reason ?? "The owner settled the complaint." },
+      });
+    };
+    const audits = (action: string) => db().auditEvent.findMany({ where: { entityId: vendor.sellerId, action } });
+    const notices = (eventType: string) => db().vendorNotification.count({ where: { sellerId: vendor.sellerId, eventType } });
+    return { ...vendor, admin, seller, blockers, codes, start, consent, audits, notices };
+  }
+
+  it("its owner cannot apply until BeautyBOX has agreed, and is told to contact BeautyBOX", async () => {
+    const s = await closedByBeautybox();
+    const [first, ...rest] = await s.blockers();
+    expect(first!.code).toBe("NEEDS_BEAUTYBOX_AGREEMENT");
+    expect(first!.message).toBe("BeautyBOX closed this shop. You can apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement, section 11.4). Contact BeautyBOX support.");
+    expect(rest).toEqual([]);
+    const refused = await s.start();
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ code: "FORBIDDEN" });
+    expect(refused.body.message).toContain("BeautyBOX closed this shop.");
+
+    // It is said before anything else that stands in the way.
+    await applications(false);
+    expect(await s.codes()).toEqual(["NEEDS_BEAUTYBOX_AGREEMENT", "APPLICATIONS_CLOSED"]);
+    await applications(true);
+
+    expect(await shops()).toBe(1);
+    expect(await db().sellerMembership.count({ where: { supersededAt: { not: null } } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: "VENDOR_OWNER_STARTED_NEW_SHOP" } })).toBe(0);
+    // The staff page says that the agreement is missing; for a shop its owner closed there is nothing to say.
+    expect((await getStaffVendorDetail(s.admin, s.sellerId)).newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: null });
+    const own = await closedShop();
+    expect((await getStaffVendorDetail(s.admin, own.sellerId)).newShopConsent).toBeNull();
+    expect((await getStaffVendorDetail(s.admin, (await approvedVendor()).sellerId)).newShopConsent).toBeNull();
+  });
+
+  it("an administrator agrees, the owner is told and can apply; the agreement can be taken back until then", async () => {
+    const s = await closedByBeautybox();
+    const before = await s.seller();
+    const token = tokenKey();
+    const agreed = await s.consent("ALLOW", { token });
+    expect(agreed.status, JSON.stringify(agreed.body)).toBe(200);
+    const after = await s.seller();
+    expect(after.newShopAllowedAt).not.toBeNull();
+    expect(after.version).toBe(before.version + 1);
+    expect(after.status).toBe("CLOSED");
+    expect(agreed.body.newShopConsent).toEqual({ allowedAt: after.newShopAllowedAt!.toISOString(), ownerClosedUnderNoticeAt: null });
+    const [event] = await s.audits("VENDOR_NEW_SHOP_ALLOWED");
+    expect(event).toMatchObject({ actorType: "STAFF", actorId: s.admin.staffId, reason: "The owner settled the complaint." });
+    expect(event!.afterSummary).toMatchObject({ newShopAllowedAt: after.newShopAllowedAt!.toISOString(), version: after.version, noticesQueued: 1, sellerEmailOff: false });
+    expect(await s.notices("VENDOR_NEW_SHOP_ALLOWED")).toBe(1);
+    // The reason is for the shop's history, not for the e-mail.
+    expect(JSON.stringify(await db().vendorNotification.findMany({ where: { sellerId: s.sellerId } }))).not.toContain("settled the complaint");
+
+    // The same request again changes nothing more.
+    expect((await s.consent("ALLOW", { token, version: before.version })).status).toBe(200);
+    expect((await s.seller()).version).toBe(after.version);
+    expect(await s.audits("VENDOR_NEW_SHOP_ALLOWED")).toHaveLength(1);
+    expect(await s.notices("VENDOR_NEW_SHOP_ALLOWED")).toBe(1);
+
+    expect(await s.codes()).toEqual([]);
+
+    // Taken back: the owner is told, and is refused again.
+    advanceSeconds(60);
+    const back = await s.consent("WITHDRAW", { reason: "Agreed by mistake." });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body.newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: null });
+    expect((await s.seller()).newShopAllowedAt).toBeNull();
+    expect(await s.audits("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN")).toHaveLength(1);
+    expect(await s.notices("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN")).toBe(1);
+    expect(await s.codes()).toEqual(["NEEDS_BEAUTYBOX_AGREEMENT"]);
+    expect((await s.start()).status).toBe(403);
+
+    // Agreed again, and the owner applies: a draft application like any other, which names the closed shop to its reviewer.
+    expect((await s.consent("ALLOW")).status).toBe(200);
+    const started = await s.start();
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const reviewed = await getStaffVendorDetail(s.admin, started.body.sellerId as string);
+    expect(reviewed.status).toBe("DRAFT");
+    expect(reviewed.newShopConsent).toBeNull();
+    expect(reviewed.earlierShops).toMatchObject([{ sellerId: s.sellerId, closedByShop: false }]);
+    expect(reviewed.earlierShops[0]!.closeReason).toContain("Closed by BeautyBOX");
+
+    // After that nothing about the agreement can be changed.
+    for (const action of ["ALLOW", "WITHDRAW"]) {
+      const late = await s.consent(action);
+      expect(late.status).toBe(409);
+      expect(late.body.message).toBe("The owner has already applied with a new shop.");
+    }
+    expect((await s.seller()).newShopAllowedAt).not.toBeNull();
+  });
+
+  it("only an administrator, only for a shop BeautyBOX closed, and only on the page as it was read", async () => {
+    const s = await closedByBeautybox();
+    expect((await s.consent("ALLOW", { staff: null })).status).toBe(401);
+    for (const role of ["OPERATIONS", "FINANCE", "SUPPORT"] as const) {
+      const other = await staffIdentity(role);
+      expect((await s.consent("ALLOW", { staff: `${other.authUserId}:aal2` })).status, role).toBe(403);
+    }
+    // Asked for with a reason, a known action and the version that was read.
+    expect((await s.consent("ALLOW", { reason: "  " })).status).toBe(422);
+    expect((await s.consent("APPROVE")).status).toBe(422);
+    const stale = await s.consent("ALLOW", { version: (await s.seller()).version - 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.body).toMatchObject({ code: "VERSION_CONFLICT" });
+    // Nothing to take back yet, and nothing to agree to twice.
+    expect((await s.consent("WITHDRAW")).body.message).toBe("BeautyBOX has not given its consent for the owner of this shop to apply again.");
+    expect((await s.consent("ALLOW")).status).toBe(200);
+    const twice = await s.consent("ALLOW");
+    expect(twice.status).toBe(409);
+    expect(twice.body.message).toContain("BeautyBOX already gave its consent on ");
+
+    // The owner of a shop that closed it themselves needs no agreement, and a shop that is trading has no closed shop to leave.
+    const own = await closedShop();
+    const ownRefused = await s.consent("ALLOW", { sellerId: own.sellerId });
+    expect(ownRefused.status).toBe(409);
+    expect(ownRefused.body.message).toBe("The owner closed this shop themselves, and can apply for a new shop without BeautyBOX's consent.");
+    expect((await own.read()).body.blockers).toEqual([]);
+    const open = await approvedVendor();
+    const openRefused = await s.consent("ALLOW", { sellerId: open.sellerId });
+    expect(openRefused.status).toBe(409);
+    expect(openRefused.body.message).toBe("This shop is not closed. Only the owner of a closed shop applies for a new shop.");
+    expect((await s.consent("ALLOW", { sellerId: randomUUID(), version: 1 })).status).toBe(404);
+    expect(await db().seller.count({ where: { newShopAllowedAt: { not: null } } })).toBe(1);
+
+    // The database keeps the date to closed shops.
+    await expect(db().seller.update({ where: { id: open.sellerId }, data: { newShopAllowedAt: now() } })).rejects.toThrow(/sellers_new_shop_allowed_check/);
+  });
+
+  it("the agreement is recorded when seller e-mail is off; nothing is queued, and the audit says nobody was e-mailed", async () => {
+    const s = await closedByBeautybox();
+    const queuedBefore = await db().vendorNotification.count({ where: { sellerId: s.sellerId } });
+    setAdaptersForTests({ email: new DisabledEmailAdapter(), authAdmin: new FakeAuthAdminAdapter() });
+    expect((await s.consent("ALLOW")).status).toBe(200);
+    expect((await s.seller()).newShopAllowedAt).not.toBeNull();
+    expect(await s.codes()).toEqual([]);
+    expect(await db().vendorNotification.count({ where: { sellerId: s.sellerId } })).toBe(queuedBefore);
+    expect(await s.notices("VENDOR_NEW_SHOP_ALLOWED")).toBe(0);
+    const [event] = await s.audits("VENDOR_NEW_SHOP_ALLOWED");
+    expect(event!.afterSummary).toMatchObject({ noticesQueued: 0, sellerEmailOff: true });
+    expect((await s.consent("WITHDRAW")).status).toBe(200);
+    expect(await s.notices("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN")).toBe(0);
+    expect((await s.audits("VENDOR_NEW_SHOP_CONSENT_WITHDRAWN"))[0]!.afterSummary).toMatchObject({ noticesQueued: 0, sellerEmailOff: true });
+  });
+
+  it("an owner who closes the shop while BeautyBOX's notice is in force needs the agreement too", async () => {
+    // The real path: an administrator gives notice, and the owner closes the shop with a code before the period ends.
+    const vendor = await approvedVendor();
+    const admin = await staffIdentity("ADMIN");
+    const seller = () => db().seller.findUniqueOrThrow({ where: { id: vendor.sellerId } });
+    await setStaffCloseNotice(admin, vendor.sellerId, { expectedVersion: (await seller()).version, action: "GIVE", reason: "Synthetic reason for the test." }, key(), null);
+    const given = (await seller()).closeNoticeGivenAt;
+    expect(given).toBeInstanceOf(Date);
+    const ctx = await requireEligibleVendorContext(auth(vendor.session), {});
+    const version = (await seller()).version;
+    const issued = await issueCloseShopStepUp(ctx, { expectedVersion: version });
+    const { code } = await vendorCode(issued.challengeId);
+    await closeVendorShop(ctx, { expectedVersion: version, confirm: "CLOSE", stepUp: { challengeId: issued.challengeId, code } }, key(), null);
+    // The owner closed it, and the notice is still on the closed shop.
+    expect(await seller()).toMatchObject({ status: "CLOSED", pauseReason: CLOSED_BY_SHOP_REASON, closeNoticeGivenAt: given });
+
+    const read = async () => (await call(newShopRoute.GET, "GET", "/vendor/new-shop", { vendor: vendor.session })).body.blockers as { code: string; message: string }[];
+    const start = () => call(newShopRoute.POST, "POST", "/vendor/new-shop", { vendor: vendor.session, body: { closedSellerId: vendor.sellerId } });
+    const consent = async (action: string) => call(consentRoute.POST, "POST", `/staff/vendors/${vendor.sellerId}/new-shop-consent`, {
+      staff: `${admin.authUserId}:aal2`, key: tokenKey(), params: { sellerId: vendor.sellerId },
+      body: { expectedVersion: (await seller()).version, action, reason: "The owner settled the complaint." },
+    });
+    expect((await read()).filter((b) => b.code === "NEEDS_BEAUTYBOX_AGREEMENT")).toEqual([{
+      code: "NEEDS_BEAUTYBOX_AGREEMENT",
+      message: "BeautyBOX had given notice that it would close this shop when you closed it. You can apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement, section 11.4). Contact BeautyBOX support.",
+    }]);
+    expect((await read())[0]!.code).toBe("NEEDS_BEAUTYBOX_AGREEMENT");
+    expect((await start()).status).toBe(403);
+    expect((await getStaffVendorDetail(admin, vendor.sellerId)).newShopConsent).toEqual({ allowedAt: null, ownerClosedUnderNoticeAt: given!.toISOString() });
+
+    // BeautyBOX agrees: the missing agreement no longer stands in the way, and the reviewer of the new application is
+    // told that BeautyBOX was about to close the earlier shop.
+    expect((await consent("ALLOW")).status).toBe(200);
+    expect(await read()).toEqual([]);
+    const started = await start();
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const [earlier] = (await getStaffVendorDetail(admin, started.body.sellerId as string)).earlierShops;
+    expect(earlier).toMatchObject({ sellerId: vendor.sellerId, closedByShop: true });
+    expect(earlier!.closeReason).toBe("Closed by the owner while BeautyBOX's notice to close the shop was in force");
+  });
+
+  it("a notice BeautyBOX withdrew before the owner closed counts for nothing, and agreeing leaves the other conditions standing", async () => {
+    // Withdrawn notice: the owner closed a shop that BeautyBOX was no longer closing.
+    const free = await closedShop();
+    expect((await db().seller.findUniqueOrThrow({ where: { id: free.sellerId } })).closeNoticeGivenAt).toBeNull();
+    expect((await free.read()).body.blockers).toEqual([]);
+    // With the notice still on the shop, the same shop needs the agreement.
+    await db().seller.update({ where: { id: free.sellerId }, data: { closeNoticeGivenAt: new Date(now().getTime() - HOUR) } });
+    expect(((await free.read()).body.blockers as { code: string }[]).map((b) => b.code)).toEqual(["NEEDS_BEAUTYBOX_AGREEMENT"]);
+
+    // BeautyBOX agrees while the closed shop is still owed money: the owner is still held back, by that alone.
+    const s = await closedByBeautybox();
+    await db().vendorLedgerEntry.create({
+      data: { sellerId: s.sellerId, type: "MANUAL_ADJUSTMENT", amountRwf: 1_800n, availableAt: new Date(now().getTime() - HOUR), createdAt: new Date(now().getTime() - HOUR), dedupeKey: `adjustment:${randomUUID()}`, note: "Test entry" },
+    });
+    expect(await s.codes()).toEqual(["NEEDS_BEAUTYBOX_AGREEMENT", "BALANCE_OWED_TO_SHOP"]);
+    expect((await s.consent("ALLOW")).status).toBe(200);
+    expect(await s.codes()).toEqual(["BALANCE_OWED_TO_SHOP"]);
+    const held = await s.start();
+    expect(held.status).toBe(409);
+    expect(held.body).toMatchObject({ code: "ACTION_NOT_ALLOWED" });
+  });
+
+  it("the owner's application and an administrator's withdrawal at the same moment end one way or the other, never both", async () => {
+    const s = await closedByBeautybox();
+    expect((await s.consent("ALLOW")).status).toBe(200);
+    const [started, withdrawn] = await Promise.all([s.start(), s.consent("WITHDRAW")]);
+    const applied = await db().sellerMembership.count({ where: { sellerId: s.sellerId, supersededAt: { not: null } } });
+    const consentNow = (await s.seller()).newShopAllowedAt;
+    if (started.status === 201) {
+      // The owner was first: the consent stands, and the withdrawal is refused or stale.
+      expect(applied).toBe(1);
+      expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(409);
+      expect(consentNow).not.toBeNull();
+    } else {
+      // The administrator was first: the owner is refused and nothing was started.
+      expect(started.status, JSON.stringify(started.body)).toBe(403);
+      expect(withdrawn.status, JSON.stringify(withdrawn.body)).toBe(200);
+      expect(applied).toBe(0);
+      expect(consentNow).toBeNull();
+      expect(await shops()).toBe(1);
+    }
   });
 });

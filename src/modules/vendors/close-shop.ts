@@ -35,8 +35,20 @@ import { issueStepUpChallenge, verifyAndConsumeStepUpChallenge, verifyStepUpChal
 export const CLOSE_SHOP_ACTION = "VENDOR_CLOSE_SHOP";
 /** The word the owner types to confirm. */
 export const CLOSE_CONFIRM_WORD = "CLOSE";
-/** What staff see as the reason. The marker is the status, not this text. */
+/**
+ * The reason recorded on a shop its owner closed, which staff read. It is stored on the shop and read back by
+ * needsBeautyboxAgreement below, so it must not be reworded: every shop closed under the old words would then count
+ * as one BeautyBOX closed (a unit test holds the text).
+ */
 export const CLOSED_BY_SHOP_REASON = "Closed by the shop";
+/**
+ * Whether the owner of this closed shop needs BeautyBOX's agreement to apply for a new shop (Seller Agreement 11.4,
+ * DR-224): BeautyBOX closed the shop, or its owner closed it while BeautyBOX's notice to close it was in force. The
+ * notice stays on the shop when it is closed; one that BeautyBOX withdrew is gone. Every closing but the owner's own
+ * counts as BeautyBOX's, so a shop whose reason was written some other way is never taken for one the owner closed.
+ */
+export const needsBeautyboxAgreement = (seller: { status: string; pauseReason: string | null; closeNoticeGivenAt: Date | null }) =>
+  seller.status === "CLOSED" && (seller.pauseReason !== CLOSED_BY_SHOP_REASON || seller.closeNoticeGivenAt !== null);
 /** The notice BeautyBOX gives to close a shop without a serious reason (Seller Agreement 11.4; a unit test ties it to the text). */
 export const CLOSE_NOTICE_DAYS = 14;
 const DAY_MS = 86_400_000;

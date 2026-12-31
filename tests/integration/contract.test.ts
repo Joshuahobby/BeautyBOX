@@ -192,6 +192,7 @@ import * as staffReviews from "@/app/api/v1/staff/reviews/route";
 import * as staffReviewDecision from "@/app/api/v1/staff/reviews/[reviewId]/decision/route";
 import * as staffVendorClose from "@/app/api/v1/staff/vendors/[sellerId]/close/route";
 import * as staffVendorCloseNotice from "@/app/api/v1/staff/vendors/[sellerId]/close-notice/route";
+import * as staffVendorNewShopConsent from "@/app/api/v1/staff/vendors/[sellerId]/new-shop-consent/route";
 import { decryptPickupCode } from "@/modules/fulfillment/pickup-code";
 import { ensurePrimaryFulfillment } from "@/modules/fulfillment/primary";
 import { ensureStopsForOrder } from "@/modules/fulfillment/stops";
@@ -3216,6 +3217,81 @@ describe("API contract conformance (v1.1)", () => {
     const closedDetail = await call(staffVendor.GET, "GET", `/staff/vendors/${owner.sellerId}`, { staff: ops, params: { sellerId: owner.sellerId } });
     expect(closedDetail.body).toMatchObject({ status: "CLOSED", earlierShops: [], laterShop: { sellerId: newSellerId, status: "DRAFT" } });
     await call(staffVendorMfa.POST, "POST", `/staff/vendors/${owner.sellerId}/mfa-reset`, { staff: admin, status: 409, params: { sellerId: owner.sellerId }, body: { reason: "Lost authenticator." } });
+    expectConformance();
+  });
+
+  it("BeautyBOX agrees that the owner of a shop it closed applies for a new shop (CC-68)", async () => {
+    // The rules (who needs the agreement, who gives it, until when it can be taken back, the e-mails and the audit)
+    // are in phase2-returning-seller.test.ts; here the operation answers over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    await setMarketplaceForTests(true);
+    const admin = await staffHeader("ADMIN");
+    const ops = await staffHeader("OPERATIONS");
+    const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    const { version: settingsVersion, publicationBlocks: _blocks, ...editable } = current.body;
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: settingsVersion, settings: { ...editable, vendorSignupEnabled: true }, reason: "Synthetic new shop agreement contract check" },
+    });
+    const owner = await approvedVendor();
+    const ownClosed = await approvedVendor();
+    const trading = await approvedVendor();
+    type As = { staff?: string | null; status?: number; idempotencyKey?: string };
+    const consent = (id: string, body: Json, as: As = {}) =>
+      call(staffVendorNewShopConsent.POST, "POST", `/staff/vendors/${id}/new-shop-consent`, {
+        staff: as.staff === undefined ? admin : as.staff ?? undefined, params: { sellerId: id }, status: as.status, idempotencyKey: as.idempotencyKey, body,
+      });
+    const detail = (id: string, staff: string) => call(staffVendor.GET, "GET", `/staff/vendors/${id}`, { staff, params: { sellerId: id } });
+    const allow = (expectedVersion: number): Json => ({ expectedVersion, action: "ALLOW", reason: "The owner settled the complaint." });
+    const withdraw = (expectedVersion: number): Json => ({ expectedVersion, action: "WITHDRAW", reason: "Agreed by mistake." });
+    const apply = (status: number) => call(vendorNewShop.POST, "POST", "/vendor/new-shop", { vendor: owner.session, status, body: { closedSellerId: owner.sellerId } });
+
+    // An administrator closes the first shop at once; the owner of the second closes it themselves.
+    const before = (await detail(owner.sellerId, admin)).body.version as number;
+    const closed = await call(staffVendorClose.POST, "POST", `/staff/vendors/${owner.sellerId}/close`, {
+      staff: admin, params: { sellerId: owner.sellerId }, body: { expectedVersion: before, basis: "FRAUD", reason: "The shop sold a product the agreement does not allow.", confirm: "CLOSE" },
+    });
+    const version = closed.body.version as number;
+    expect(closed.body).toMatchObject({ status: "CLOSED", newShopConsent: { allowedAt: null } });
+    await db().seller.update({ where: { id: ownClosed.sellerId }, data: { status: "CLOSED", visibleToShoppers: false, pauseReason: "Closed by the shop" } });
+    expect((await detail(ownClosed.sellerId, ops)).body.newShopConsent).toBeNull();
+    expect((await detail(trading.sellerId, ops)).body.newShopConsent).toBeNull();
+
+    // The owner is told what stands in the way, and is refused.
+    const blocked = await call(vendorNewShop.GET, "GET", "/vendor/new-shop", { vendor: owner.session });
+    expect(blocked.body).toMatchObject({ closedSellerId: owner.sellerId, blockers: [{ code: "NEEDS_BEAUTYBOX_AGREEMENT" }] });
+    await apply(403);
+
+    // Refused: no session, the wrong role, an unknown shop, BeautyBOX's own shop, a malformed body, a stale version,
+    // nothing to take back, a shop its owner closed, and a shop that is trading.
+    await consent(owner.sellerId, allow(version), { staff: null, status: 401 });
+    await consent(owner.sellerId, allow(version), { staff: ops, status: 403 });
+    await consent(randomUUID(), allow(version), { status: 404 });
+    await consent(shop.seller.id, allow(version), { status: 404 });
+    await consent(owner.sellerId, { ...allow(version), action: "APPROVE" }, { status: 422 });
+    await consent(owner.sellerId, { ...allow(version), extra: true }, { status: 422 });
+    await consent(owner.sellerId, { ...allow(version), reason: "" }, { status: 422 });
+    await consent(owner.sellerId, allow(version + 1), { status: 409 });
+    await consent(owner.sellerId, withdraw(version), { status: 409 });
+    await consent(ownClosed.sellerId, allow((await detail(ownClosed.sellerId, admin)).body.version as number), { status: 409 });
+    await consent(trading.sellerId, allow((await detail(trading.sellerId, admin)).body.version as number), { status: 409 });
+
+    // Agreed once, however often the request is repeated; then taken back, and agreed again.
+    const agreed = await consent(owner.sellerId, allow(version), { idempotencyKey: "contract-new-shop-consent-1" });
+    expect(agreed.body).toMatchObject({ sellerId: owner.sellerId, status: "CLOSED", version: version + 1 });
+    expect(agreed.body.newShopConsent).toEqual({ allowedAt: expect.any(String), ownerClosedUnderNoticeAt: null });
+    const repeated = await consent(owner.sellerId, allow(version), { idempotencyKey: "contract-new-shop-consent-1" });
+    expect(repeated.body).toEqual(agreed.body);
+    await consent(owner.sellerId, allow(version + 1), { status: 409 });
+    const back = await consent(owner.sellerId, withdraw(version + 1));
+    expect(back.body).toMatchObject({ version: version + 2, newShopConsent: { allowedAt: null } });
+    await apply(403);
+    await consent(owner.sellerId, allow(version + 2));
+
+    // The owner applies, and from then on the agreement cannot be changed.
+    const started = await apply(201);
+    const application = await detail(String(started.body.sellerId), ops);
+    expect(application.body).toMatchObject({ status: "DRAFT", newShopConsent: null, earlierShops: [{ sellerId: owner.sellerId, closedByShop: false }] });
+    await consent(owner.sellerId, withdraw(version + 3), { status: 409 });
     expectConformance();
   });
 

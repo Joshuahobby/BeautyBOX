@@ -5429,6 +5429,47 @@ contract.info.version = "1.2.31";
 contract.info.description +=
   "\n\nv1.2.31: CC-67 adds GET and POST /vendor/new-shop, with which the owner of a closed shop applies for a new shop with the same sign-in, the formerSellerId query on the money and statement reads for an earlier closed shop of the same sign-in, and earlierShops and laterShop on StaffVendorDetail. Everything is additive.";
 
+// ---- v1.2.32 (CC-68, DR-224): the owner of a shop BeautyBOX closed applies again only when BeautyBOX agrees ----
+// Seller Agreement 11.4. An administrator records the agreement on the closed shop, and can take it back until the
+// owner has applied. The owner of a shop that closed it themselves (11.3) needs no agreement, unless they closed it
+// while BeautyBOX's notice to close it was in force.
+schemas.VendorNewShopBlocker.properties.code.enum.unshift("NEEDS_BEAUTYBOX_AGREEMENT");
+for (const method of ["get", "post"]) {
+  contract.paths["/vendor/new-shop"][method].description +=
+    " CC-68: when BeautyBOX closed the shop, or its owner closed it while BeautyBOX's notice to close it was in force, its owner applies only after BeautyBOX has agreed to it (StaffVendorDetail.newShopConsent). Until then the blocker NEEDS_BEAUTYBOX_AGREEMENT is listed first" +
+    (method === "post" ? ", and the request is refused with 403 FORBIDDEN." : ".");
+}
+Object.assign(schemas, {
+  StaffVendorNewShopConsentInput: m3bObject(["expectedVersion", "action", "reason"], {
+    expectedVersion: { ...m3bVersion, description: "The StaffVendorDetail.version the staff member is looking at." },
+    action: { type: "string", enum: ["ALLOW", "WITHDRAW"], description: "ALLOW records that BeautyBOX agrees. WITHDRAW takes the agreement back." },
+    reason: m3bReason,
+  }, "CC-68: give BeautyBOX's consent for the owner of a closed shop to apply for a new shop, or withdraw it."),
+});
+schemas.StaffVendorDetail.required.push("newShopConsent");
+schemas.StaffVendorDetail.properties.newShopConsent = m3bNullable(m3bObject(["allowedAt", "ownerClosedUnderNoticeAt"], {
+  allowedAt: { type: ["string", "null"], format: "date-time", description: "When BeautyBOX agreed; null while it has not, or after it took the agreement back." },
+  ownerClosedUnderNoticeAt: { type: ["string", "null"], format: "date-time", description: "Why the agreement is needed. When the owner closed the shop while BeautyBOX's notice to close it was in force: the time that notice was given. Null when BeautyBOX closed the shop." },
+}, "CC-68: for a CLOSED shop whose owner needs BeautyBOX's agreement to apply for a new shop (BeautyBOX closed it, or its owner closed it while BeautyBOX's notice to close it was in force), whether BeautyBOX has given it. Null for every other shop: an owner who closed the shop themselves with no notice in force needs no agreement."));
+Object.assign(contract.paths, {
+  "/staff/vendors/{sellerId}/new-shop-consent": {
+    post: staffVendorOperation(["ADMIN"], {
+      operationId: "setStaffVendorNewShopConsent",
+      summary: "CC-68: agree that the owner of a shop BeautyBOX closed applies for a new shop, or take that back",
+      description:
+        "ALLOW records the time on the closed shop; from then on its owner can start a new application (POST /vendor/new-shop) once the closed shop is settled and while applications are open. It approves nothing: the application is reviewed like any other, and its reviewer sees the closed shop and why it was closed (earlierShops). WITHDRAW clears the time. Either way the shop's owners and contact address are e-mailed (while seller e-mail is off nothing is queued or sent; the change is still recorded, and the audit says that nobody was e-mailed), and it is audited with the reason, which is not in the e-mail. 409 ACTION_NOT_ALLOWED when the shop is not CLOSED, when its owner closed it themselves with no notice from BeautyBOX in force (newShopConsent is null), when the owner has already applied with a new shop (laterShop), when ALLOW is sent for a shop that already has the agreement, and when WITHDRAW is sent for one that has not. 409 VERSION_CONFLICT when expectedVersion is not the shop's version. Idempotent: the same key and body returns the shop as it is and changes nothing more.",
+      parameters: [vendorId("sellerId"), ...vendorIdempotency],
+      body: vendorRef("StaffVendorNewShopConsentInput"),
+      response: vendorRef("StaffVendorDetail"),
+    }),
+  },
+});
+schemas.StaffEarlierShop.properties.closeReason.anyOf[0].description =
+  "What BeautyBOX recorded when it closed the shop. When the owner closed it: a sentence that says so if BeautyBOX's notice to close it was in force (CC-68), otherwise null.";
+contract.info.version = "1.2.32";
+contract.info.description +=
+  "\n\nv1.2.32: CC-68 adds POST /staff/vendors/{sellerId}/new-shop-consent, with which an administrator agrees that the owner of a shop BeautyBOX closed may apply for a new shop, newShopConsent on StaffVendorDetail, and the blocker code NEEDS_BEAUTYBOX_AGREEMENT on VendorNewShopBlocker. The owner of a shop BeautyBOX closed, or of one they closed while BeautyBOX's notice to close it was in force, is now refused by POST /vendor/new-shop (403) until BeautyBOX has agreed. StaffEarlierShop.closeReason now also says when the owner closed a shop under such a notice. Nothing else changes.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

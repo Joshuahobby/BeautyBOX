@@ -40,6 +40,8 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
   const canApprove = can(role, "vendors.approve");
   const canConfigure = can(role, "vendors.configureCommercial");
   const canResetMfa = can(role, "staff.manage");
+  // Only an administrator gives or withdraws BeautyBOX's consent for the owner of a closed shop to apply again (DR-224).
+  const canGiveNewShopConsent = can(role, "vendors.close");
   const statementMonths = can(role, "payouts.read") ? await listStatementMonths(detail.sellerId) : null;
   // Pilot visibility and payout verification (Phase 2 M3b-2, spec §7.0 and §7.3).
   const { marketplaceEnabled } = await currentSettings();
@@ -95,7 +97,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
             {detail.earlierShops.map((shop) => (
               <li key={shop.sellerId}>
                 <Link href={`/staff/vendors/${shop.sellerId}`}>{shop.name}</Link>
-                {shop.closedByShop ? ": closed by the owner." : `: ${shop.closeReason ?? "closed by BeautyBOX"}.`}
+                {shop.closeReason ? `: ${shop.closeReason.replace(/\.$/, "")}.` : shop.closedByShop ? ": closed by the owner." : ": closed by BeautyBOX."}
                 {` The owner applied again on ${formatKigaliDateTime(shop.until)}.`}
               </li>
             ))}
@@ -445,6 +447,70 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
               />
             ) : null}
           </div>
+        </section>
+      ) : null}
+
+      {detail.newShopConsent ? (
+        <section className={styles.panel} aria-labelledby="vendor-new-shop">
+          <h2 id="vendor-new-shop">New shop for the owner</h2>
+          <p>
+            BeautyBOX closed this shop, or its owner closed it while BeautyBOX&apos;s notice to close it was in force, so the owner can
+            apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement 11.4). BeautyBOX agrees by giving its
+            consent here. Consent approves nothing: the new application is reviewed like any other, and its reviewer sees this
+            shop and why it was closed.
+          </p>
+          <dl className={styles.facts}>
+            <div>
+              <dt>Why consent is needed</dt>
+              <dd>
+                {detail.newShopConsent.ownerClosedUnderNoticeAt
+                  ? `The owner closed the shop while BeautyBOX's notice was in force. Notice given ${formatKigaliDateTime(detail.newShopConsent.ownerClosedUnderNoticeAt)}.`
+                  : "BeautyBOX closed the shop."}
+              </dd>
+            </div>
+            <div>
+              <dt>Consent to apply for a new shop</dt>
+              <dd>
+                {detail.newShopConsent.allowedAt ? `Given ${formatKigaliDateTime(detail.newShopConsent.allowedAt)}` : "Not given"}
+              </dd>
+            </div>
+          </dl>
+          {detail.laterShop ? (
+            <p>The owner has applied with a new shop, so this can no longer be changed.</p>
+          ) : canGiveNewShopConsent ? (
+            <div className={styles.actions}>
+              {detail.newShopConsent.allowedAt ? (
+                <ActionDialog
+                  key="withdraw-new-shop-consent"
+                  triggerLabel="Withdraw consent"
+                  title={`Withdraw the consent given to the owner of ${detail.shopName}`}
+                  summary={[
+                    "BeautyBOX takes back its consent, and the owner can no longer apply for a new shop. The shop's owners and contact address are e-mailed. If seller e-mail is switched off, nobody is e-mailed: tell the owner yourself.",
+                  ]}
+                  endpoint={`/staff/vendors/${detail.sellerId}/new-shop-consent`}
+                  staticBody={{ expectedVersion: detail.version, action: "WITHDRAW" }}
+                  fields={[{ name: "reason", label: "Why you are withdrawing it", kind: "textarea", help: "Recorded in the shop's history." }]}
+                  confirmLabel="Withdraw consent"
+                />
+              ) : (
+                <ActionDialog
+                  key="give-new-shop-consent"
+                  triggerLabel="Give consent"
+                  title={`Give the owner of ${detail.shopName} consent to apply for a new shop`}
+                  summary={[
+                    "The owner can then apply for a new shop with the same account, once this closed shop is settled and while BeautyBOX is taking applications. The shop's owners and contact address are e-mailed. If seller e-mail is switched off, nobody is e-mailed: tell the owner yourself.",
+                    "The reason you write is kept in the shop's history. It is not in the e-mail.",
+                  ]}
+                  endpoint={`/staff/vendors/${detail.sellerId}/new-shop-consent`}
+                  staticBody={{ expectedVersion: detail.version, action: "ALLOW" }}
+                  fields={[{ name: "reason", label: "Why BeautyBOX gives consent", kind: "textarea", help: "Recorded in the shop's history. Do not type phone or ID numbers." }]}
+                  confirmLabel="Give consent"
+                />
+              )}
+            </div>
+          ) : (
+            <p>Your role cannot give or withdraw this consent.</p>
+          )}
         </section>
       ) : null}
     </div>

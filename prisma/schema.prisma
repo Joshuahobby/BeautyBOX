@@ -553,6 +553,8 @@ model Seller {
   ownerPausedAt                 DateTime?         @map("owner_paused_at") @db.Timestamptz(3)
   /// DR-216: when BeautyBOX gave the shop notice that it will close it (Seller Agreement 11.4). It may close the shop once the notice period has run.
   closeNoticeGivenAt            DateTime?         @map("close_notice_given_at") @db.Timestamptz(3)
+  /// DR-224: when BeautyBOX agreed that the owner of this shop, which BeautyBOX closed, may apply for a new shop.
+  newShopAllowedAt              DateTime?         @map("new_shop_allowed_at") @db.Timestamptz(3)
   trustedAutoPublish            Boolean           @default(false) @map("trusted_auto_publish")
   /// DR-183 pilot gate: a THIRD_PARTY shop stays hidden until this is true. FIRST_PARTY ignores it.
   visibleToShoppers             Boolean           @default(false) @map("visible_to_shoppers")

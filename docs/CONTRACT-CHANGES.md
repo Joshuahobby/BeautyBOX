@@ -737,3 +737,29 @@ Contract version 1.2.31, 31 December 2026 (DR-223). Strictly additive: 1 new pat
 **Changed behaviour of an existing operation, no contract shape changed.** `POST /staff/vendors/{sellerId}/mfa-reset` answers 409 `ACTION_NOT_ALLOWED` for a closed shop whose owner has since applied with a new shop: two-step verification belongs to the sign-in, and it is reset from the newer shop's page.
 
 **Conformance.** `npm run contract:check` passes. `tests/integration/contract.test.ts` checks both operations, the money and statement reads with `formerSellerId` and the two staff fields against the contract's shapes ("the owner of a closed shop applies for a new shop and still reads the closed one (CC-67)"); the rules are tested in `tests/integration/phase2-returning-seller.test.ts`.
+
+## CC-68 — BeautyBOX's consent before the owner of a shop it closed applies again (Phase 2)
+
+Contract version 1.2.32, 31 December 2026 (DR-224). 1 new path with 1 operation, 1 new schema, 1 new field on an existing response and 1 new value of an existing code list; one existing request is now refused in a case where it was accepted. The contract goes from 179 paths, 215 operations and 249 schemas to 180, 216 and 250. Paths are relative to `/api/v1`. One migration: `20261231100000_phase2_new_shop_consent`.
+
+**Who needs BeautyBOX's consent.** The owner of a `CLOSED` shop that BeautyBOX closed, and the owner of one they closed themselves while BeautyBOX's notice to close it was in force (Seller Agreement 11.4). The owner of a shop they closed with no notice in force needs none (11.3) and applies as CC-67 describes.
+
+**New path.**
+
+| Path | What it does |
+| --- | --- |
+| `POST /staff/vendors/{sellerId}/new-shop-consent` (`setStaffVendorNewShopConsent`) | Gives BeautyBOX's consent for the owner of the closed shop to apply for a new shop, or withdraws it. Body `StaffVendorNewShopConsentInput`: `expectedVersion`, `action` (`ALLOW` or `WITHDRAW`) and a `reason`. Needs an `Idempotency-Key`. Answers 200 with `StaffVendorDetail`. |
+
+**Who.** An administrator only; every other role is 403 `FORBIDDEN`. 404 for a shop that does not exist or is BeautyBOX's own.
+
+**What it does.** `ALLOW` records the time on the closed shop; `WITHDRAW` clears it. The shop's version goes up by one. Consent approves nothing: the owner can then start a new application with `POST /vendor/new-shop` once the closed shop is settled and while applications are open, and the application is reviewed like any other. The shop's owners and its contact address are e-mailed; the reason is kept in the audit trail (`VENDOR_NEW_SHOP_ALLOWED`, `VENDOR_NEW_SHOP_CONSENT_WITHDRAWN`) and is not in the e-mail. While seller e-mail is off nothing is queued or sent; the change is still recorded and the audit says that nobody was e-mailed.
+
+**When it is refused.** 409 `ACTION_NOT_ALLOWED` when the shop is not `CLOSED`; when its owner needs no consent; when the owner has already applied with a new shop (`laterShop`); for `ALLOW` when consent is already given, and for `WITHDRAW` when it is not. 409 `VERSION_CONFLICT` when `expectedVersion` is not the shop's version. 422 `VALIDATION_ERROR` for an unknown action, an empty reason or an extra field. The same key and body again answers with the shop as it is and changes nothing more.
+
+**New field on `StaffVendorDetail`** (`GET /staff/vendors/{sellerId}`), always present: `newShopConsent`. For a closed shop whose owner needs consent it is an object with `allowedAt`, the time consent was given, or null while it is not given, and `ownerClosedUnderNoticeAt`, which says why consent is needed: the time of BeautyBOX's notice when the owner closed the shop while it was in force, or null when BeautyBOX closed the shop. For every other shop the field itself is null.
+
+**New value in `VendorNewShopBlocker.code`:** `NEEDS_BEAUTYBOX_AGREEMENT`, listed first among what stands in the way. Its `message` says whether BeautyBOX closed the shop or had given notice when the owner closed it, names section 11.4 and tells the owner to contact BeautyBOX support. A client that shows `message` for a code it does not know needs no change.
+
+**Changed behaviour of existing operations.** `POST /vendor/new-shop` (`startVendorNewShop`) now answers 403 `FORBIDDEN` for an owner who needs consent and does not have it; before, it started the application. `GET /vendor/new-shop` lists the new blocker for that owner. `StaffEarlierShop.closeReason` (in `earlierShops`) was null whenever the owner had closed the shop; it now holds a sentence that says so when the owner closed it while BeautyBOX's notice was in force, and stays null otherwise. Its shape is unchanged.
+
+**Conformance.** `npm run contract:check` passes. `tests/integration/contract.test.ts` checks the new operation, the field and the refusals against the contract's shapes ("BeautyBOX agrees that the owner of a shop it closed applies for a new shop (CC-68)"); `tests/unit/new-shop-consent.test.ts` checks that the request body, the role and the order of the blocker codes are the server's; the rules are tested in `tests/integration/phase2-returning-seller.test.ts`.

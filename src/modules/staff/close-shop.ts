@@ -9,12 +9,12 @@ import { lockSellers, setCommandTimeouts } from "@/modules/shared/locks";
 import { assertSafeStaffReason } from "@/modules/shared/sensitive-text";
 import { can } from "@/modules/staff/capabilities";
 import type { StaffIdentity } from "@/modules/staff/identity";
-import { CLOSE_NOTICE_DAYS, closeShopRows, noticeEndsAt, readCloseFacts, staffCloseView } from "@/modules/vendors/close-shop";
+import { CLOSE_NOTICE_DAYS, closeShopRows, needsBeautyboxAgreement, noticeEndsAt, readCloseFacts, staffCloseView } from "@/modules/vendors/close-shop";
 import { queueSecurityNotices } from "@/modules/vendors/notice-recipients";
 import { vendorEmailIsOff } from "@/modules/vendors/notifications";
 import { syncAfterCommit } from "@/modules/vendors/public-sync";
 import { transaction } from "@/server/db";
-import type { StaffVendorCloseInput, StaffVendorCloseNoticeInput } from "@/server/http/staff-schemas";
+import type { StaffVendorCloseInput, StaffVendorCloseNoticeInput, StaffVendorNewShopConsentInput } from "@/server/http/staff-schemas";
 import { getStaffVendorDetail, type StaffVendorDetail } from "./vendors";
 
 // BeautyBOX closes a shop (Seller Agreement 11.4, DR-216). The agreement lets BeautyBOX close a shop by giving 14
@@ -160,5 +160,70 @@ export async function closeShopByStaff(
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
   });
   await syncAfterCommit(syncKeys);
+  return getStaffVendorDetail(staff, sellerId);
+}
+
+/**
+ * Gives BeautyBOX's consent for the owner of a closed shop to apply for a new shop, or withdraws it (DR-224, Seller
+ * Agreement 11.4). It is needed when BeautyBOX closed the shop, or its owner closed it while BeautyBOX's notice was in
+ * force (needsBeautyboxAgreement); any other owner needs none, so this is refused for their shop. Only an
+ * administrator, and only until the owner has applied. Consent approves nothing: the new application is reviewed like
+ * any other, and its reviewer sees this shop and why it was closed. The owners and the contact address are e-mailed.
+ * With seller e-mail off the consent is still recorded, nothing is queued, the audit says so, and the page tells the
+ * administrator to tell the owner. Versioned and idempotent.
+ */
+export async function setStaffNewShopConsent(
+  staff: StaffIdentity,
+  sellerId: string,
+  input: StaffVendorNewShopConsentInput,
+  idempotencyKey: string,
+  requestId: string | null,
+): Promise<StaffVendorDetail> {
+  if (!can(staff.role, "vendors.close")) {
+    throw new DomainError("FORBIDDEN", "Only an administrator can give or withdraw consent for the owner of a closed shop to apply again.");
+  }
+  if (!isUuid(sellerId)) throw notFound();
+  const reason = cleanReason(input.reason);
+  const allowing = input.action === "ALLOW";
+  await transaction(async (tx) => {
+    await setCommandTimeouts(tx);
+    const claim = await claimIdempotencyKey(tx, {
+      scope: `staff:${staff.staffId}:vendor-new-shop-consent:${sellerId}`, key: idempotencyKey,
+      requestHash: requestHash("staffVendorNewShopConsent", { sellerId, ...input }),
+    });
+    if (claim.kind === "REPLAY") return;
+    const [seller] = await lockSellers(tx, [sellerId]);
+    if (seller?.type !== "THIRD_PARTY") throw notFound();
+    if (seller.version !== input.expectedVersion) throw stale();
+    if (seller.status !== "CLOSED") throw refuse("This shop is not closed. Only the owner of a closed shop applies for a new shop.");
+    if (!needsBeautyboxAgreement(seller)) {
+      throw refuse("The owner closed this shop themselves, and can apply for a new shop without BeautyBOX's consent.");
+    }
+    // Read under the shop's lock, which the owner's application takes too: it has happened, or it waits for this.
+    const applied = await tx.sellerMembership.findFirst({ where: { sellerId, role: "OWNER", supersededAt: { not: null } }, select: { id: true } });
+    if (applied) throw refuse("The owner has already applied with a new shop.");
+    const given = seller.newShopAllowedAt;
+    if (allowing && given) throw refuse(`BeautyBOX already gave its consent on ${kigaliDay.format(given)}.`);
+    if (!allowing && !given) throw refuse("BeautyBOX has not given its consent for the owner of this shop to apply again.");
+    const at = now();
+    const updated = await tx.seller.update({
+      where: { id: sellerId }, data: { newShopAllowedAt: allowing ? at : null, version: { increment: 1 }, updatedAt: at },
+    });
+    // Unlike a notice to close, consent does not start a period, so it is recorded also when nobody can be e-mailed.
+    // Then nothing is queued (a queued e-mail would only fail later) and the audit says that nobody was told.
+    const sellerEmailOff = await vendorEmailIsOff();
+    const noticesQueued = sellerEmailOff ? 0 : await queueSecurityNotices(
+      tx, seller, allowing ? "VENDOR_NEW_SHOP_ALLOWED" : "VENDOR_NEW_SHOP_CONSENT_WITHDRAWN",
+      `vendor-new-shop-consent-${allowing ? "given" : "withdrawn"}:${sellerId}:${updated.version}`,
+    );
+    await audit(tx, {
+      actor: { type: "STAFF", id: staff.staffId }, entityType: "seller", entityId: sellerId,
+      action: allowing ? "VENDOR_NEW_SHOP_ALLOWED" : "VENDOR_NEW_SHOP_CONSENT_WITHDRAWN",
+      before: { newShopAllowedAt: given?.toISOString() ?? null, version: seller.version },
+      after: { newShopAllowedAt: updated.newShopAllowedAt?.toISOString() ?? null, version: updated.version, noticesQueued, sellerEmailOff },
+      reason, requestId,
+    });
+    await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
+  });
   return getStaffVendorDetail(staff, sellerId);
 }
