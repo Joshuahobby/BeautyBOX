@@ -2,7 +2,7 @@
 
 ## BeautyBOX's consent before the owner of a shop it closed applies again — 31 December 2026
 
-DR-224 and CC-68 (contract 1.2.32), on `t3/new-shop-needs-consent`, on top of the returning-seller change (DR-223). An owner who closed their own shop applies for a new shop by themselves; the owner of a shop BeautyBOX closed, or of one they closed while BeautyBOX's notice was in force, applies only after an administrator has given BeautyBOX's consent. Seller Agreement 11.3 and 11.4 are reworded to say so. One migration, `20261231100000_phase2_new_shop_consent`, applied only to the local test databases.
+DR-224 and CC-68 (contract 1.2.32), on `t3/new-shop-needs-consent`, on top of the returning-seller change (DR-223). An owner who closed their own shop applies for a new shop by themselves; the owner of a shop BeautyBOX closed, or of one they closed while BeautyBOX's notice was in force, applies only after an administrator has given BeautyBOX's consent. Seller Agreement 11.3 and 11.4 are reworded to say so. One migration, `20261231100000_phase2_new_shop_consent`: for the runs in the table it was applied only to the local test databases; it was applied to the hosted database afterwards (see the end of this entry).
 
 All runs were local, in a clean checkout, on Node 22.23.1 and local PostgreSQL test databases that have the new migration (36 applied), on 31 December 2026 between 08:35 and 08:45 UTC, after the fixes that followed the reviews (below).
 
@@ -25,7 +25,22 @@ All runs were local, in a clean checkout, on Node 22.23.1 and local PostgreSQL t
 
 **Order of the runs.** The first runs were made before the two reviews (79 integration tests and 8 browser tests passed then). After the reviews these changed: who needs consent (the notice), the owner's sentence, the reviewer's line, the e-mail-off case, the first e-mail, sections 11.3 and 11.4, the staff section's wording, six descriptions in the contract, and the tests. A second set of runs followed (101 integration tests in 4 files, 9 browser tests and `npm run verify` passed). After the second screen check these changed: the staff section, one field of the staff response and of the contract, the reviewer's line, one e-mail and the tests. Every run in the table was made after all of that. The records in `docs/` were written after the runs; `npm run verify` was run once more after them.
 
-**Not run, and why:** the whole integration suite and the whole browser suite locally (CI runs both on the pull request; the files that exercise the changed paths were run); the DR-037 check of the live build on the new schema, which comes before the hosted apply ([steps](DEPLOYMENT.md#beautyboxs-consent-to-a-new-shop-31-december-2026)); anything on a hosted database: the migration is not applied and the change is not merged or deployed, and both wait for the founder's go-ahead; a real e-mail; the screen checks on staging with a synthetic shop (they need a seller sign-in and a staff sign-in, so they wait for the founder). Not rendered by a person: the screens were checked by the browser tests and from the code, not by eye on a phone.
+**Not run, and why:** the whole integration suite and the whole browser suite of this change locally (CI runs both on the pull request; the files that exercise the changed paths were run); a real e-mail; the screen checks on staging with a synthetic shop ([steps](DEPLOYMENT.md#beautyboxs-consent-to-a-new-shop-31-december-2026): they need a seller sign-in and a staff sign-in, so they wait for the founder). Not rendered by a person: the screens were checked by the browser tests and from the code, not by eye on a phone. When the runs above were made, the DR-037 check and the hosted migration had not been run and the change was not merged or deployed; the two paragraphs below were added afterwards.
+
+**DR-037: the live build on the new schema (31 December 2026, 08:46 to 09:31 UTC, after the entry above was written).** Both hosts served `1e63803`, before and after the run. In the same clean checkout, `1e63803` was checked out with its own generated Prisma client, which does not know the new column, and `npx vitest run --project integration` was run on a local test database that has all 36 migrations, the new one included: **105 files passed and 2 were skipped; 1,836 tests passed and 8 were skipped; none failed** (45 minutes). The checkout was then returned to this branch at `a3ab615` and its Prisma client generated again. Not run for this check: the browser suite of `1e63803` on the new schema.
+
+**The hosted migration (31 December 2026, on the founder's go-ahead of that day: "Go ahead, apply the migration and merge #143").** Run from the checkout at `a3ab615` against the hosted `PRODUCTION` database, with `scripts/ops/hosted-migrate.ts` and the read-only queries in [the steps](DEPLOYMENT.md#beautyboxs-consent-to-a-new-shop-31-december-2026), while both hosts served `1e63803`. The queries run inside `BEGIN READ ONLY` and print names, counts and yes or no only.
+
+| Step (UTC) | Result |
+| --- | --- |
+| Read-only checks before, 08:57 and again 09:31 | The column was not there (0), nor the check (0); no marketplace shop had accepted a Seller Agreement version (0); no marketplace shop was closed (0) |
+| Read-only plan, 09:31 | `35 applied; 1 pending: 20261231100000_phase2_new_shop_consent` |
+| Apply with `--apply --confirm PRODUCTION`, 09:31 | `applied 20261231100000_phase2_new_shop_consent` |
+| Read-only checks after, 09:31 | The column is there (1) and so is the check (1); no shop has been given consent (0) |
+| Read-only plan again, 09:31 | `36 applied; 0 pending` |
+| Both hosts after the apply, 09:32 | `X-Beautybox-Revision: 1e63803`; `/`, `/shop`, `/sell`, `/vendor/sign-in` and `/staff/sign-in` answered 200 on each |
+
+**Not run:** a signed-in seller or staff request on a hosted host after the apply (the DR-037 run above covers the live build on the new schema locally); the staging screen checks. This paragraph was written before the merge and says nothing about it. The count of shops that have accepted the agreement is read once more immediately before the merge, because seller applications are switched on in hosted.
 
 ## The order cancel, the payout account and the returning seller merged and live — 31 December 2026
 
