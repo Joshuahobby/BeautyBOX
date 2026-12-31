@@ -2,7 +2,7 @@ import "server-only";
 import type { AuthInput, StaffIdentityVerifier, VerifiedStaffClaims } from "@/adapters/auth/types";
 import { SupabaseStaffVerifier } from "@/adapters/auth/supabase";
 import { TestVendorVerifier } from "@/adapters/auth/test";
-import type { SellerRole, SellerStatus, VendorMfaState } from "@/generated/prisma/client";
+import type { Prisma, SellerRole, SellerStatus, VendorMfaState } from "@/generated/prisma/client";
 import { DomainError } from "@/modules/shared/errors";
 import { hasPendingIdentityDeletion, identityDeletedSince, identityMatch, lockPersonaGrants, type PersonaIdentity } from "@/modules/shared/personas";
 import { sha256Hex } from "@/server/crypto";
@@ -46,7 +46,7 @@ const WRITER_REFUSAL = {
 export async function lockProductWriter(tx: Tx, ctx: VendorContext, purpose: "products" | "offers" = "products") {
   const [writer] = await tx.$queryRaw<{ slug: string | null; trusted: boolean; approved: boolean; open: boolean }[]>`
     SELECT s.slug, s.trusted_auto_publish AS trusted, s.status = 'APPROVED' AS approved,
-      s.status <> 'SUSPENDED' AND s.is_active AND m.is_active
+      s.status <> 'SUSPENDED' AND s.is_active AND m.is_active AND m.superseded_at IS NULL
         AND m.credential_epoch = ${ctx.credentialEpoch} AND m.mfa_state <> 'RECOVERY_PENDING' AS open
     FROM commerce.sellers s JOIN commerce.seller_memberships m ON m.seller_id = s.id
     WHERE s.id = ${ctx.sellerId}::uuid AND s.type = 'THIRD_PARTY'
@@ -112,6 +112,16 @@ export async function assertVendorIdentityAvailable(tx: Tx, { provenAt, ...ident
   }
 }
 
+/**
+ * The membership a sign-in acts with: the one that is not superseded (DR-223). A sign-in has at most one (a partial
+ * unique index), and a seller who closed a shop and applied again also keeps the superseded membership of each
+ * earlier shop, which only opens that shop's money and statements (new-shop.ts). Every look-up of "the seller behind
+ * this sign-in" goes through here, so none can pick an earlier shop by accident.
+ */
+export function currentMembership<T extends Omit<Prisma.SellerMembershipFindFirstArgs, "where">>(authUserId: string, args: T) {
+  return db().sellerMembership.findFirst({ ...args, where: { authUserId, supersededAt: null } } as Prisma.SelectSubset<T & { where: { authUserId: string; supersededAt: null } }, Prisma.SellerMembershipFindFirstArgs>);
+}
+
 function vendorVerifier(): StaffIdentityVerifier | null {
   const env = serverEnv();
   if (env.STAFF_AUTH_PROVIDER === "supabase") {
@@ -128,10 +138,7 @@ export async function recoveryMethod(auth: AuthInput) {
   if (!claims.amrMethods.some(method => method === "recovery" || method === "otp")) {
     throw new DomainError("FORBIDDEN", "Request a new password reset link.");
   }
-  const member = await db().sellerMembership.findUnique({
-    where: { authUserId: claims.authUserId },
-    select: { signupMethod: true, isActive: true },
-  });
+  const member = await currentMembership(claims.authUserId, { select: { signupMethod: true, isActive: true } });
   if (!member?.isActive) throw new DomainError("FORBIDDEN", "This account does not have vendor access.");
   return { method: member.signupMethod ?? "PASSWORD" };
 }
@@ -203,10 +210,7 @@ export async function resolveVendor(auth: AuthInput, opts: VendorAccessOptions =
   const claims = await vendorVerifier()?.verify(auth);
   if (!claims?.sessionId) return { kind: "SIGNED_OUT" };
 
-  const member = await db().sellerMembership.findUnique({
-    where: { authUserId: claims.authUserId },
-    include: { seller: { select: { type: true, status: true, slug: true, isActive: true } } },
-  });
+  const member = await currentMembership(claims.authUserId, { include: { seller: { select: { type: true, status: true, slug: true, isActive: true } } } });
   const firstFactor = vendorFirstFactor(claims, vendorGoogleSignInEnabled());
   if (!firstFactor) {
     return { kind: member?.mfaState === "RECOVERY_PENDING" ? "MFA_REQUIRED" : "SIGNED_OUT" };

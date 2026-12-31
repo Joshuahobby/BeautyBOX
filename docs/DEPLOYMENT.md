@@ -1058,6 +1058,64 @@ Then the read-only plan must report `34 applied; 0 pending`. **After the merge, 
 
 **Rollback.** Leave the column and the check in place: the previous build ignores the column. With that build nobody can give a notice or close a shop from the staff page, a shop already given notice just keeps its status, and the e-mails already sent stay sent. A shop BeautyBOX closed stays closed under either build. The previous build lets Finance check the payout account of an approved shop only, so a closed shop whose account was never checked cannot be paid until the new build is back. The check also refuses moving a shop that holds a notice back to a status other than approved, suspended or closed; the staff decision rules never do that.
 
+### A closed shop's owner applies for a new shop (31 December 2026)
+
+One migration (DR-223, CC-67): `20261231000000_phase2_returning_seller`. **Not applied to any hosted database, and not merged: both wait for the founder's go-ahead.** The new build reads the new column every time a seller's session is resolved, so apply the migration **before** the merge; without it every seller page and seller request fails.
+
+What it changes: one nullable column, `commerce.seller_memberships.superseded_at`; the unique index `seller_memberships_auth_user_id_key` is dropped and replaced by the partial unique index `seller_memberships_auth_user_id_current_key` (one membership per sign-in among those that are not superseded) and the plain index `seller_memberships_auth_user_id_idx`. It changes no row. It takes an exclusive lock on `commerce.seller_memberships` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again. The table is small, so building the two indexes is quick.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** on the new schema: run it as for the earlier migrations, for the revision both hosts serve. The live build never writes the column, so for it every membership is current; it looks a membership up by `auth_user_id` with a query that needs no unique index, and it has no upsert on that column (read in the code of `cfff24a`).
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- the column is not there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND table_name = 'seller_memberships' AND column_name = 'superseded_at';
+   -- the index the migration drops is there: must be 1
+   SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexname = 'seller_memberships_auth_user_id_key';
+   -- and it is an index, not a constraint: must be 0
+   SELECT count(*) FROM pg_constraint WHERE conname = 'seller_memberships_auth_user_id_key';
+   -- no sign-in has two memberships: must be 0 rows
+   SELECT auth_user_id FROM commerce.seller_memberships GROUP BY auth_user_id HAVING count(*) > 1;
+   ROLLBACK;
+   ```
+
+3. **The read-only plan** (the same commands as for M4b above). It must report `34 applied; 1 pending: 20261231000000_phase2_returning_seller` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+-- the column exists: must be 1
+SELECT count(*) FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'seller_memberships' AND column_name = 'superseded_at';
+-- nobody has applied again yet: must be 0
+SELECT count(*) FROM commerce.seller_memberships WHERE superseded_at IS NOT NULL;
+-- the two new indexes exist and the old one is gone: must be 2, then 0
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce'
+   AND indexname IN ('seller_memberships_auth_user_id_current_key', 'seller_memberships_auth_user_id_idx');
+SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexname = 'seller_memberships_auth_user_id_key';
+ROLLBACK;
+```
+
+Then the read-only plan must report `35 applied; 0 pending`. **After the merge, on staging only,** with a synthetic shop that has no orders and no money: close it from Shop settings, check the closed-shop page shows "New shop" with "Apply for a new shop", apply, and check the application page opens with "Your earlier shop" on it and that the earlier shop's money page opens and offers nothing to change. As an administrator, check the new application's staff page names the earlier shop, and the closed shop's page names the newer one and shows no button to reset two-step verification. With `vendorSignupEnabled` off, the page must say that applications are closed and show no button. **Do not close a real shop to test it: closing cannot be undone.**
+
+**Rollback.** Leave the column and the indexes in place. Before going back to a build from before this change, read this count on the hosted database:
+
+```sql
+BEGIN READ ONLY;
+-- sign-ins that have applied again, so have two memberships
+SELECT count(*) FROM (
+  SELECT auth_user_id FROM commerce.seller_memberships GROUP BY auth_user_id HAVING count(*) > 1
+) AS returning_sellers;
+ROLLBACK;
+```
+
+**With 0, the rollback is clean:** the previous build ignores the column, a closed shop's owner simply has no "New shop" section, and a second membership for a sign-in is still refused, by the partial index. **With 1 or more, do not roll back past this change; fix forward.** An earlier build finds a seller's membership by `auth_user_id` alone and would take whichever of the two rows the database returns first, so a returning seller could be signed in to the closed shop one moment and to the new one the next. Their money is not at risk (a closed shop accepts no change but its payout account, and that needs a code), but their pages would be wrong.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.

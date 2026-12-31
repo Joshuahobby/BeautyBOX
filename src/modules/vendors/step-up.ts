@@ -27,7 +27,7 @@ const mac = (ctx: VendorContext, id: string, otp: string) =>
 function membership(ctx: VendorContext) {
   return Prisma.sql`id = ${ctx.membershipId}::uuid AND auth_user_id = ${ctx.authUserId}::uuid
     AND seller_id = ${ctx.sellerId}::uuid AND is_active AND credential_epoch = ${ctx.credentialEpoch}
-    AND mfa_state = ${ctx.mfaState}::commerce."VendorMfaState" AND mfa_state <> 'RECOVERY_PENDING'`;
+    AND mfa_state = ${ctx.mfaState}::commerce."VendorMfaState" AND mfa_state <> 'RECOVERY_PENDING' AND superseded_at IS NULL`;
 }
 
 // Serialize issuance and consumption with changes to the owner's credentials.

@@ -53,6 +53,7 @@ import * as pickupAddressCancelRoute from "@/app/api/v1/vendor/pickup-address/ca
 import * as shopStatusRoute from "@/app/api/v1/vendor/shop-status/route";
 import * as closeShopRoute from "@/app/api/v1/vendor/close-shop/route";
 import * as payoutAccountRoute from "@/app/api/v1/vendor/payout-account/route";
+import * as newShopRoute from "@/app/api/v1/vendor/new-shop/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -182,7 +183,7 @@ async function googleSignUp(name = "Google Shop", email = `google-${randomUUID()
   const { cookie } = await intent("signup");
   const done = await callback({ session: googleSession(authUserId), email, name, intent: cookie });
   expect(done.redirect).toBe("/sell");
-  const membership = await db().sellerMembership.findUniqueOrThrow({ where: { authUserId } });
+  const membership = await db().sellerMembership.findFirstOrThrow({ where: { authUserId, supersededAt: null } });
   return { email, authUserId, sellerId: membership.sellerId, membershipId: membership.id, done };
 }
 
@@ -254,6 +255,8 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["close-shop/route.ts", closeShopRoute.POST, "POST", "/vendor/close-shop", { body: {} }],
   ["payout-account/route.ts", payoutAccountRoute.GET, "GET", "/vendor/payout-account"],
   ["payout-account/route.ts", payoutAccountRoute.POST, "POST", "/vendor/payout-account", { body: {} }],
+  ["new-shop/route.ts", newShopRoute.GET, "GET", "/vendor/new-shop"],
+  ["new-shop/route.ts", newShopRoute.POST, "POST", "/vendor/new-shop", { body: { closedSellerId: id() } }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];
@@ -393,7 +396,7 @@ describe("Google sign-up and sign-in", () => {
     expect(done.signedIn).toBe(true);
     expect(done.clearsIntent).toBe(true);
     expect(await sellerCount()).toBe(sellers + 1);
-    const membership = await db().sellerMembership.findUniqueOrThrow({ where: { authUserId } });
+    const membership = await db().sellerMembership.findFirstOrThrow({ where: { authUserId, supersededAt: null } });
     expect(membership).toMatchObject({ email, role: "OWNER", mfaState: "OPTIONAL", signupMethod: "GOOGLE", isActive: true });
     expect(await db().seller.findUniqueOrThrow({ where: { id: sellerId } })).toMatchObject({
       name: "Amahoro Beauty", type: "THIRD_PARTY", status: "DRAFT", contactEmail: email,
@@ -565,7 +568,7 @@ describe("identity isolation", () => {
     advanceSeconds(2);
     const fresh = { "x-test-vendor-auth-at": String(now().getTime()) };
     expect((await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: `${authUserId}:aal2`, body: {}, headers: fresh })).status).toBe(403);
-    expect(await db().sellerMembership.findUniqueOrThrow({ where: { authUserId } })).toMatchObject({ mfaState: "RECOVERY_PENDING" });
+    expect(await db().sellerMembership.findFirstOrThrow({ where: { authUserId, supersededAt: null } })).toMatchObject({ mfaState: "RECOVERY_PENDING" });
 
     const recovered = await call(vendorMfaRoute.POST, "POST", "/vendor/mfa", { vendor: aal2, body: {}, headers: fresh });
     expect(recovered.body).toEqual({ mfaState: "VERIFIED_REQUIRED", sessionVerified: true });

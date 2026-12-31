@@ -298,7 +298,13 @@ export const vendorOrderQuery = z.strictObject({
 });
 
 /** GET /vendor/money. */
-export const vendorMoneyQuery = z.strictObject({ expectedSellerId: z.uuid().optional() });
+/**
+ * The money and statement reads. `formerSellerId` (DR-223, CC-67) asks for an earlier, closed shop of the same
+ * sign-in in place of the session's own shop; `expectedSellerId` is always the session's shop.
+ */
+export const vendorMoneyQuery = z.strictObject({ expectedSellerId: z.uuid().optional(), formerSellerId: z.uuid().optional() });
+/** POST /vendor/new-shop: the closed shop the owner was looking at when applying again (DR-223). */
+export const vendorNewShopInput = z.strictObject({ closedSellerId: z.uuid() });
 
 /** POST /vendor/orders/{vendorOrderId}/accept and /ready. */
 export const vendorOrderStepInput = z.strictObject({ expectedSellerId: z.uuid().optional(), expectedOrderVersion: version });

@@ -55,6 +55,8 @@ export const MONEY_COPY = {
   unverified: "Waiting for verification",
   unverifiedHelp: "BeautyBOX checks your payout account before the first payout.",
   noAccount: "No payout account is saved for your shop yet.",
+  /** An earlier, closed shop of the same seller (DR-223): nothing of it can be changed, so no "yet". */
+  noAccountEarlier: "No payout account is saved for this shop.",
   activity: "Balance activity",
   forOrder: (reference: string) => `Order ${reference}`,
   heldUntil: (when: string) => `Held until ${when}`,

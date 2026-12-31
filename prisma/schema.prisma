@@ -613,7 +613,9 @@ model Seller {
 model SellerMembership {
   id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   sellerId        String         @map("seller_id") @db.Uuid
-  authUserId      String         @unique @map("auth_user_id") @db.Uuid
+  /// One current membership per sign-in: the partial unique index seller_memberships_auth_user_id_current_key
+  /// (auth_user_id) WHERE superseded_at IS NULL lives in SQL (DR-223).
+  authUserId      String         @map("auth_user_id") @db.Uuid
   /// Existing memberships and explicit nulls count as PASSWORD.
   signupMethod    String?        @default("PASSWORD") @map("signup_method")
   email           String
@@ -626,6 +628,9 @@ model SellerMembership {
   version         Int            @default(1)
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Set when the owner of a closed shop starts a new application (DR-223). A superseded membership only opens
+  /// that closed shop's money and statements, read only; the sign-in's current membership is the one without it.
+  supersededAt    DateTime?      @map("superseded_at") @db.Timestamptz(3)
 
   seller          Seller                 @relation(fields: [sellerId], references: [id], onDelete: Restrict)
   pushEnrollments VendorPushEnrollment[]
@@ -637,6 +642,7 @@ model SellerMembership {
 
   @@unique([id, sellerId])
   @@index([sellerId])
+  @@index([authUserId])
   @@map("seller_memberships")
   @@schema("commerce")
 }

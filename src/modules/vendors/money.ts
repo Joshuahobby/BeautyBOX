@@ -11,7 +11,8 @@ import type { VendorContext } from "@/modules/vendors/identity";
 // A shop's own money (Phase 2 M3b-2, contract CC-55): what BeautyBOX owes it, what is still held,
 // its latest ledger entries and its latest payouts.
 //
-// Every read is scoped by the signed-in shop's seller id; no parameter selects another shop.
+// Every read is scoped by one seller id, which the caller takes from the session: the signed-in shop's, or an
+// earlier, closed shop of the same sign-in (vendorMoneyReader, DR-223). No parameter here selects another shop.
 //
 // Zero leak. A ledger entry is shown with its own slice's reference only: never the shopper's
 // order id, totals, recipient or address, and never who at BeautyBOX wrote it. A payout is shown

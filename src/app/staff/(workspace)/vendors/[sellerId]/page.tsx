@@ -89,6 +89,26 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <p>{detail.pauseReason}</p>
         </Notice>
       ) : null}
+      {detail.earlierShops.length > 0 ? (
+        <Notice tone="info" title={detail.earlierShops.length === 1 ? "The owner had a shop on BeautyBOX before" : "The owner had shops on BeautyBOX before"}>
+          <ul>
+            {detail.earlierShops.map((shop) => (
+              <li key={shop.sellerId}>
+                <Link href={`/staff/vendors/${shop.sellerId}`}>{shop.name}</Link>
+                {shop.closedByShop ? ": closed by the owner." : `: ${shop.closeReason ?? "closed by BeautyBOX"}.`}
+                {` The owner applied again on ${formatKigaliDateTime(shop.until)}.`}
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {detail.laterShop ? (
+        <Notice tone="info" title="The owner has applied with a new shop">
+          <p>
+            The owner now signs in for <Link href={`/staff/vendors/${detail.laterShop.sellerId}`}>{detail.laterShop.name}</Link> ({SELLER_STATUS_LABEL[detail.laterShop.status] ?? detail.laterShop.status}) and can still read this shop&apos;s money and statements. Reset two-step verification from that shop&apos;s page.
+          </p>
+        </Notice>
+      ) : null}
       {detail.negativeBalanceSince ? (
         <Notice tone="warning" title="Shop owes BeautyBOX money">
           <p>
@@ -330,7 +350,7 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
               trustedGuide={detail.trustedGuide}
             />
           ) : null}
-          {canResetMfa ? (
+          {canResetMfa && !detail.laterShop ? (
             <ActionDialog
               triggerLabel="Reset two-step verification"
               title={`Reset two-step verification for ${detail.shopName}`}

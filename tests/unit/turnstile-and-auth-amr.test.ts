@@ -30,7 +30,11 @@ const membership = vi.fn();
 const auditFindMany = vi.fn();
 const db = {
   staffMember: { findUnique: vi.fn(), findFirst: staffMatch, create: async () => staff },
-  sellerMembership: { findUnique: membership, findFirst: vendorMatch },
+  // The seller behind a sign-in is its membership that is not superseded (DR-223); any other look-up is the
+  // check for a seller with the same identity.
+  sellerMembership: {
+    findFirst: (args: { where?: { supersededAt?: null } }) => (args.where?.supersededAt === null ? membership(args) : vendorMatch(args)),
+  },
   $transaction: (fn: (tx: unknown) => unknown) => fn(db),
   $executeRaw: async () => 1,
   auditEvent: { create: async () => ({}), findMany: auditFindMany },

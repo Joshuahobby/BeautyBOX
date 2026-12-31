@@ -120,7 +120,7 @@ async function render(row: VendorNotification) {
       AND m.auth_user_id = c.actor_auth_user_id AND m.credential_epoch = c.credential_epoch
     WHERE c.id = ${challengeId}::uuid AND c.seller_id = ${row.sellerId}::uuid
       AND c.consumed_at IS NULL AND c.attempts < 5 AND c.expires_at > ${now()}
-      AND m.is_active AND m.mfa_state <> 'RECOVERY_PENDING' AND m.email = ${row.recipientEmail}`;
+      AND m.is_active AND m.superseded_at IS NULL AND m.mfa_state <> 'RECOVERY_PENDING' AND m.email = ${row.recipientEmail}`;
   if (!challenge) return null;
   return ["Your verification code", `Your BeautyBOX verification code is ${decryptField(encryptedOtp)}. It expires 10 minutes after you requested it. Never share this code.`] as const;
 }

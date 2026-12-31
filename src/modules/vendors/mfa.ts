@@ -109,6 +109,9 @@ export type MfaRecovery =
  * seller_memberships, sellers, beautybox:kyc:<seller>:<type>, then documents, challenges and locations.
  * The owner membership is therefore locked here before anything touches the seller.
  */
+/** What an administrator reads when a two-step reset is asked for through a shop its owner has left behind. */
+export const MFA_RESET_MOVED = "The owner of this shop now signs in for a newer shop. Reset two-step verification from that shop's page.";
+
 export async function lockAndMarkVendorMfaRecovery(
   tx: Tx, staff: StaffIdentity, sellerId: string, input: { requestId: string; reason: string },
   expectedRecovery?: { ownerId: string; epoch: number },
@@ -120,8 +123,16 @@ export async function lockAndMarkVendorMfaRecovery(
   const [locked] = await tx.$queryRaw<{ id: string }[]>`
     SELECT m.id FROM commerce.seller_memberships m JOIN commerce.sellers s ON s.id = m.seller_id
     WHERE m.seller_id = ${sellerId}::uuid AND m.role = 'OWNER' AND m.is_active AND s.type = 'THIRD_PARTY'
+      AND m.superseded_at IS NULL
     FOR UPDATE OF m`;
-  if (!locked) throw notFound();
+  if (!locked) {
+    // The owner has applied with a new shop since this one closed (DR-223). The sign-in is one and the same, and its
+    // two-step verification belongs to the membership it acts with now: a reset through the earlier shop would
+    // revoke the factors at the provider and leave the current membership believing they are still there.
+    const moved = await tx.sellerMembership.findFirst({ where: { sellerId, role: "OWNER", supersededAt: { not: null } }, select: { id: true } });
+    if (moved) throw new DomainError("ACTION_NOT_ALLOWED", MFA_RESET_MOVED);
+    throw notFound();
+  }
   const owner = await tx.sellerMembership.findUnique({ where: { id: locked.id } });
   if (!owner) throw notFound();
   if (
