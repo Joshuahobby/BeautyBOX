@@ -303,12 +303,14 @@ describe("signup gating", () => {
       },
     });
     const spy2 = vi.spyOn(db().staffMember, "findFirst").mockResolvedValueOnce(null);
-    const findUniqueSpy = vi.spyOn(db().sellerMembership, "findUnique").mockRejectedValueOnce(new Error("connection lost"));
+    // The first look-up is the check before a provider user exists; the second is the one after the shop was not saved.
+    const lookupSpy = vi.spyOn(db().sellerMembership, "findFirst").mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("connection lost"));
     try {
       await expect(registerVendorAccount(signupInput({ email: existingEmail }), meta)).rejects.toMatchObject({ code: "ACTION_NOT_ALLOWED" });
       expect(remove).not.toHaveBeenCalled();
     } finally {
-      findUniqueSpy.mockRestore();
+      expect(lookupSpy).toHaveBeenCalledTimes(2);
+      lookupSpy.mockRestore();
       spy2.mockRestore();
     }
   });

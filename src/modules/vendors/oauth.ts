@@ -13,7 +13,7 @@ import { db } from "@/server/db";
 import { serverEnv } from "@/server/env";
 import { rateLimit } from "@/server/http/rate-limit";
 import { logEvent } from "@/server/log";
-import { vendorFirstFactor, vendorGoogleSignInEnabled } from "./identity";
+import { currentMembership, vendorFirstFactor, vendorGoogleSignInEnabled } from "./identity";
 import { registerGoogleVendorAccount } from "./onboarding";
 
 // Seller Google sign-in (Phase 2 M2b, DR-162), inert until the founder adds keys and turns on
@@ -133,7 +133,7 @@ async function decide(session: VendorOAuthSession, purpose: VendorOAuthPurpose, 
   if (await db().staffMember.findFirst({ where: identityMatch(identity), select: { id: true } })) {
     return refuse(OAUTH_REDIRECTS.notAllowed);
   }
-  const member = await db().sellerMembership.findUnique({ where: { authUserId: claims.authUserId }, select: { signupMethod: true } });
+  const member = await currentMembership(claims.authUserId, { select: { signupMethod: true } });
   if (member) {
     // No automatic linking: a password shop (NULL counts as PASSWORD) keeps its password sign-in.
     if (member.signupMethod !== "GOOGLE") return refuse(OAUTH_REDIRECTS.usePassword);

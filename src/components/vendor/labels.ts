@@ -76,6 +76,39 @@ export const VENDOR_SHELL_COPY = {
   waiting: (label: string, count: number) => `${label}, ${count} waiting`,
 };
 
+const kigaliDay = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kigali", dateStyle: "long" });
+
+/**
+ * A seller whose shop is closed applies for a new shop with the same account, and goes on reading the closed shop's
+ * money and statements (DR-223). One word for the action throughout: apply. Wording for the founder to adjust here.
+ */
+export const NEW_SHOP_COPY = {
+  title: "New shop",
+  lead: "This shop stays closed. To sell on BeautyBOX again, apply for a new shop with this account. You fill in the application again (your shop, your documents, where we collect orders and how we pay you) and accept the Seller Agreement. BeautyBOX reviews it like any other application.",
+  keeps: "You keep reading this shop's money and statements. After you apply, nothing of this shop can be changed, its payout account included.",
+  apply: "Apply for a new shop",
+  confirmTitle: "Apply for a new shop?",
+  confirmBody: "From now on this account opens your new application, and nothing of this shop can be changed. You keep reading its money and statements. This cannot be undone.",
+  confirm: "Yes, apply for a new shop",
+  confirming: "Starting your application",
+  cancel: "Not now",
+  blockedTitle: "You cannot apply for a new shop yet",
+  blockedBody: "You can apply once nothing here stands in the way:",
+  failed: "Something went wrong. Please try again.",
+  earlierOne: "Your earlier shop",
+  earlierMany: "Your earlier shops",
+  earlierLink: (name: string) => `Money and statements of ${name}`,
+  earlierUntil: (iso: string) => `You applied again on ${kigaliDay.format(new Date(iso))}.`,
+  earlierTitle: (name: string) => `${name} (closed)`,
+  earlierNoteTitle: "This shop is closed",
+  earlierNoteBody: "You can read its money and statements here. Nothing of it can be changed.",
+  backToEarlier: "Back to your earlier shop",
+  backToApplication: "Back to your application",
+  closedOnSell: "Your shop is closed",
+  closedOnSellBody: "Open your closed shop to read its money and statements, or to apply for a new shop.",
+  openClosed: "Open your closed shop",
+} as const;
+
 export const SELLER_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Application in progress",
   PENDING_APPROVAL: "Waiting for BeautyBOX review",

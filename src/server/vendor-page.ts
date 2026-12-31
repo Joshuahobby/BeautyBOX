@@ -32,3 +32,10 @@ export const vendorWorkspaceAccess = cache(() => vendorPageAccess({ allowDraft: 
  * page access that lets a closed shop in; the workspace above never does.
  */
 export const vendorClosedAccess = cache(() => vendorPageAccess({ allowClosed: true }));
+
+/**
+ * The pages of an earlier, closed shop of the same sign-in (DR-223): its money and statements, read only. The
+ * sign-in's current shop may be an application, an approved shop or a closed one; which earlier shop may be read is
+ * checked against the sign-in on each page (earlierShopOf).
+ */
+export const vendorEarlierShopAccess = cache(() => vendorPageAccess({ allowDraft: true, allowPending: true, allowClosed: true }));

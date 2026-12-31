@@ -39,8 +39,14 @@ function Balance({ title, amountRwf, waits, help }: { title: string; amountRwf: 
  * owner, the page says where the payout account is changed (payoutAccountPath, DR-222).
  */
 export function VendorMoneyView({
-  sellerId, initial, months, at, statementsPath = "/vendor/statements", closed = false, payoutAccountPath,
-}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string; closed?: boolean; payoutAccountPath?: string }) {
+  sellerId, initial, months, at, statementsPath = "/vendor/statements", closed = false, payoutAccountPath, formerSellerId, title = copy.title, note,
+}: {
+  sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string; closed?: boolean; payoutAccountPath?: string;
+  /** An earlier, closed shop of the same sign-in is read in place of the session's shop (DR-223); the page names it in `title`. */
+  formerSellerId?: string; title?: string;
+  /** Said straight under the title, before the figures: what kind of shop this is when it is not the seller's current one. */
+  note?: React.ReactNode;
+}) {
   const [money, setMoney] = useState(initial);
   const [statements, setStatements] = useState(months);
   const [loadedAt, setLoadedAt] = useState(at);
@@ -56,7 +62,7 @@ export function VendorMoneyView({
     setBusy(true);
     setProblem(null);
     setListProblem(null);
-    const query = `expectedSellerId=${encodeURIComponent(sellerId)}`;
+    const query = `expectedSellerId=${encodeURIComponent(sellerId)}` + (formerSellerId ? `&formerSellerId=${encodeURIComponent(formerSellerId)}` : "");
     const [fresh, list] = await Promise.allSettled([
       api<VendorMoney>(`/vendor/money?${query}`),
       api<{ items: StatementMonths }>(`/vendor/statements?${query}`),
@@ -85,11 +91,12 @@ export function VendorMoneyView({
   return (
     <div className={styles.stack}>
       <div className={styles.titleRow}>
-        <h1 className="page-title">{copy.title}</h1>
+        <h1 className="page-title">{title}</h1>
         <Button variant="secondary" disabled={stopped} busy={busy} busyLabel={copy.refreshing} onClick={() => void refresh()}>
           <RefreshCw size={18} aria-hidden="true" /> {copy.refresh}
         </Button>
       </div>
+      {note}
       <p role="status" className={`label-text tabular ${styles.lead}`}>{copy.updated(kigaliTime(loadedAt))}</p>
 
       {problem ? (
@@ -136,7 +143,7 @@ export function VendorMoneyView({
             </dl>
           </>
         ) : (
-          <p>{copy.noAccount}</p>
+          <p>{formerSellerId ? copy.noAccountEarlier : copy.noAccount}</p>
         )}
         {payoutAccountPath ? (
           <p>

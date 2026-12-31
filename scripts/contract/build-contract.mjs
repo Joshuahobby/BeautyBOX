@@ -5351,6 +5351,84 @@ contract.info.version = "1.2.30";
 contract.info.description +=
   "\n\nv1.2.30: CC-66 adds GET and POST /vendor/payout-account, with which the owner of an approved or closed shop reads and changes the shop's payout account, and action VENDOR_PAYOUT_DESTINATION on POST /vendor/step-up, the one code a closed shop's owner may ask for. Everything is additive.";
 
+// ---- v1.2.31 (CC-67, DR-223): a seller whose shop is closed applies for a new shop --------------------
+// A closed shop is never opened again (Seller Agreement 11.3). Its owner now applies for a new shop with the same
+// sign-in, once the closed shop is settled, and goes on reading the closed shop's money and statements.
+const newShopNotes =
+  " Only the owner of a CLOSED shop (403 FORBIDDEN otherwise).";
+const formerSellerQuery = {
+  name: "formerSellerId",
+  in: "query",
+  required: false,
+  schema: m3bUuid,
+  description:
+    "CC-67: read an earlier, closed shop of the same sign-in in place of the session's shop: one the signed-in owner had before applying for a new shop (VendorNewShop). 404 NOT_FOUND for any other shop, so the answer never says whether another shop exists. With it the session may also belong to a shop that is still applying. expectedSellerId stays the session's shop.",
+};
+for (const route of ["/vendor/money", "/vendor/statements", "/vendor/statements/{month}", "/vendor/statements/{month}/csv"]) {
+  const get = contract.paths[route].get;
+  get.parameters = [...get.parameters, structuredClone(formerSellerQuery)];
+  get.description += " CC-67: formerSellerId reads an earlier, closed shop of the same sign-in.";
+}
+Object.assign(schemas, {
+  VendorNewShopBlocker: m3bObject(["code", "message"], {
+    code: { type: "string", enum: ["APPLICATIONS_CLOSED", "ACTIVE_ORDERS", "BALANCE_OWED_TO_SHOP", "BALANCE_BELOW_ZERO", "RETURN_PERIOD_OPEN", "OPEN_RETURN_REQUESTS", "PAYOUT_IN_PROGRESS"] },
+    message: m3b2Text("A sentence to show the owner."),
+  }, "CC-67: one thing that stands in the way of applying for a new shop."),
+  VendorNewShop: m3bObject(["closedSellerId", "blockers"], {
+    closedSellerId: { ...m3bUuid, description: "The closed shop of the session. Send it back with the request." },
+    blockers: { type: "array", items: vendorRef("VendorNewShopBlocker"), description: "Empty when the owner can apply for a new shop now." },
+  }, "CC-67: whether the owner of the signed-in closed shop can apply for a new shop."),
+  VendorNewShopInput: m3bObject(["closedSellerId"], {
+    closedSellerId: { ...m3bUuid, description: "VendorNewShop.closedSellerId: the closed shop the owner was looking at." },
+  }, "CC-67: start a new application with the same sign-in."),
+  VendorNewShopStarted: m3bObject(["sellerId"], {
+    sellerId: { ...m3bUuid, description: "The new shop, a DRAFT. The sign-in now belongs to it." },
+  }, "CC-67: the new application was started."),
+  StaffEarlierShop: m3bObject(["sellerId", "name", "closedByShop", "closeReason", "until"], {
+    sellerId: m3bUuid,
+    name: m3b2Text(),
+    closedByShop: { type: "boolean", description: "True when the owner closed the shop; false when BeautyBOX closed it." },
+    closeReason: m3bNullable(m3b2Text("What BeautyBOX recorded when it closed the shop; null when the owner closed it.")),
+    until: { ...m3bTime, description: "When the owner applied again, which ended their sign-in for this shop." },
+  }, "CC-67: a closed shop the owner of this shop had before."),
+});
+Object.assign(contract.paths, {
+  "/vendor/new-shop": {
+    get: vendorOperation({
+      operationId: "getVendorNewShop",
+      summary: "CC-67: whether the owner of a closed shop can apply for a new shop, and what stands in the way",
+      description: "Read-only and never cached. The shop is the session's; a different expectedSellerId returns 409 ACCOUNT_CHANGED." + newShopNotes,
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorNewShop"),
+    }),
+    post: vendorOperation({
+      operationId: "startVendorNewShop",
+      summary: "CC-67: start a new application with the same sign-in",
+      description:
+        "Makes a new DRAFT shop owned by the same sign-in and ends the sign-in's membership of the closed shop: from then on the session is the new shop's, and the application is filled in and sent like any other (PUT /vendor/onboarding, POST /vendor/onboarding/submit) and reviewed by BeautyBOX staff. Nothing of the closed shop is carried over except the sign-in itself (its e-mail address, sign-in method and two-step verification): no shop link, product, document, pickup address, payout account or acceptance of the Seller Agreement. The closed shop is never opened again, and after this nothing of it can be changed, its payout account included; its money and statements stay readable with formerSellerId on GET /vendor/money and GET /vendor/statements. Refused with 409 ACTION_NOT_ALLOWED while anything in VendorNewShop.blockers stands in the way (403 FORBIDDEN while seller applications are closed), and while two-step verification is being reset; 409 ACCOUNT_CHANGED when closedSellerId is not the session's shop; the vendor sign-up rate limit applies (429). Idempotent: repeating the same request with the same Idempotency-Key returns the same new shop, also from the session of that new shop. Audited on both shops." +
+        newShopNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorNewShopInput"),
+      status: "201",
+      response: vendorRef("VendorNewShopStarted"),
+    }),
+  },
+});
+schemas.StaffVendorDetail.required.push("earlierShops", "laterShop");
+Object.assign(schemas.StaffVendorDetail.properties, {
+  earlierShops: { type: "array", items: vendorRef("StaffEarlierShop"), description: "CC-67: the closed shops the owner of this shop had before, the latest first. Empty for a first application." },
+  laterShop: m3bNullable(m3bObject(["sellerId", "name", "status"], {
+    sellerId: m3bUuid,
+    name: m3b2Text(),
+    status: structuredClone(staffVendorStatus),
+  }, "CC-67: the shop the owner of this closed shop signs in for now, after applying again (the latest one, if the owner applied more than once); null when the owner has not applied again.")),
+});
+contract.paths["/staff/vendors/{sellerId}/mfa-reset"].post.description +=
+  " CC-67: 409 ACTION_NOT_ALLOWED for a closed shop whose owner has since applied with a new shop (laterShop): reset two-step verification from that shop.";
+contract.info.version = "1.2.31";
+contract.info.description +=
+  "\n\nv1.2.31: CC-67 adds GET and POST /vendor/new-shop, with which the owner of a closed shop applies for a new shop with the same sign-in, the formerSellerId query on the money and statement reads for an earlier closed shop of the same sign-in, and earlierShops and laterShop on StaffVendorDetail. Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

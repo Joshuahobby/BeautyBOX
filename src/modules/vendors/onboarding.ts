@@ -75,7 +75,8 @@ export async function registerVendorAccount(
     // cleanly confirm no account owns authUserId. Fail closed on lookup error.
     let owned = true;
     try {
-      const vendorOwner = await db().sellerMembership.findUnique({ where: { authUserId }, select: { id: true } });
+      // Any membership counts, a superseded one too (DR-223): the provider user then belongs to a seller.
+      const vendorOwner = await db().sellerMembership.findFirst({ where: { authUserId }, select: { id: true } });
       if (!vendorOwner) {
         const staffOwner = await db().staffMember.findUnique({ where: { authUserId }, select: { id: true } });
         owned = Boolean(staffOwner);

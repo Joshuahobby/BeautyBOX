@@ -18,6 +18,7 @@ import { mfaRevocationCutoff } from "@/modules/vendors/identity";
 import { readReviewedKycArtifact } from "@/modules/vendors/kyc";
 import { enqueueKycPurge } from "@/modules/vendors/kyc-purge";
 import { isCurrentMfaRecovery, lockAndMarkVendorMfaRecovery, recordVendorMfaRevoked, revokeVendorMfaAtProvider } from "@/modules/vendors/mfa";
+import { staffEarlierShops, staffLaterShop } from "@/modules/vendors/new-shop";
 import { enqueueVendorNotification } from "@/modules/vendors/notifications";
 import { queuePhotoSync, syncAfterCommit } from "@/modules/vendors/public-sync";
 import { decryptField, sha256Hex } from "@/server/crypto";
@@ -233,7 +234,7 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
   if (!can(staff.role, "vendors.read")) throw new DomainError("FORBIDDEN", "Your role cannot view vendors.");
   const seller = await findThirdParty(sellerId);
   const canViewKyc = can(staff.role, "vendors.readKyc");
-  const [documents, activeLocations, trustedGuide] = await Promise.all([
+  const [documents, activeLocations, trustedGuide, earlierShops, laterShop] = await Promise.all([
     db().sellerKycDocument.findMany({
       // Only documents staff can actually open. A file refused at upload never produced pages.
       where: {
@@ -244,6 +245,9 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
     }),
     db().dispatchLocation.count({ where: { sellerId: seller.id, isActive: true } }),
     trustedGuideFor(seller),
+    // The same sign-in can have had a shop before this one, and a closed shop can have a successor (DR-223).
+    staffEarlierShops(db(), seller.id),
+    staffLaterShop(db(), seller.id),
   ]);
   const hasLocation = activeLocations > 0;
   const missing = approvalGaps(seller, documents, hasLocation);
@@ -263,6 +267,10 @@ export async function getStaffVendorDetail(staff: StaffIdentity, sellerId: strin
     payoutDestinationVerifiedAt: seller.payoutDestinationVerifiedAt?.toISOString() ?? null,
     trustedGuide,
     close,
+    // DR-223 (CC-67): the closed shops the owner of this shop had before it, for whoever reviews the application,
+    // and for a closed shop the shop its owner applied with afterwards (two-step verification is then reset there).
+    earlierShops,
+    laterShop,
     bio: seller.bio,
     pauseReason: seller.pauseReason,
     reviewNote: seller.reviewNote,

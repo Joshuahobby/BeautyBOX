@@ -148,6 +148,7 @@ import * as staffPickupAddressDecision from "@/app/api/v1/staff/vendors/[sellerI
 import * as vendorShopStatus from "@/app/api/v1/vendor/shop-status/route";
 import * as vendorCloseShop from "@/app/api/v1/vendor/close-shop/route";
 import * as vendorPayoutAccount from "@/app/api/v1/vendor/payout-account/route";
+import * as vendorNewShop from "@/app/api/v1/vendor/new-shop/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -3145,6 +3146,76 @@ describe("API contract conformance (v1.1)", () => {
     await call(vendorPayoutAccount.GET, "GET", path, { vendor: shopB.session, status: 403 });
     await stepUp({ action: ACTION, expectedVersion: 1, payout }, { vendor: shopB.session, status: 403 });
     await change({ ...request, expectedVersion: 1 }, { vendor: shopB.session, status: 403 });
+    expectConformance();
+  });
+
+  it("the owner of a closed shop applies for a new shop and still reads the closed one (CC-67)", async () => {
+    // The rules (what stands in the way, what is and is not carried over, two-step verification, who may read an
+    // earlier shop) are in phase2-returning-seller.test.ts; here every operation answers over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const admin = await staffHeader("ADMIN");
+    const current = await call(settingsRoute.GET, "GET", "/staff/settings", { staff: admin });
+    const { version: settingsVersion, publicationBlocks: _blocks, ...editable } = current.body;
+    await call(settingsRoute.PUT, "PUT", "/staff/settings", {
+      staff: admin, body: { expectedVersion: settingsVersion, settings: { ...editable, vendorSignupEnabled: true }, reason: "Synthetic returning seller contract check" },
+    });
+    const owner = await approvedVendor();
+    const other = await approvedVendor();
+    const path = "/vendor/new-shop";
+    const start = (body: Json, opts: { vendor?: string; status?: number; idempotencyKey?: string } = {}) =>
+      call(vendorNewShop.POST, "POST", path, { vendor: opts.vendor ?? owner.session, status: opts.status ?? 201, idempotencyKey: opts.idempotencyKey, body });
+
+    // Only the owner of a closed shop.
+    await call(vendorNewShop.GET, "GET", path, { status: 401 });
+    await call(vendorNewShop.GET, "GET", path, { vendor: owner.session, status: 403 });
+    await start({ closedSellerId: owner.sellerId }, { status: 403 });
+    await db().seller.update({ where: { id: owner.sellerId }, data: { status: "CLOSED", visibleToShoppers: false, pauseReason: "Closed by the shop" } });
+    await call(vendorNewShop.GET, "GET", `${path}?expectedSellerId=${other.sellerId}`, { vendor: owner.session, status: 409 });
+
+    // Money owed stands in the way, and is named.
+    await transaction((tx) => postLedgerEntry(tx, {
+      sellerId: owner.sellerId, type: "MANUAL_ADJUSTMENT", amountRwf: 2_500n, availableAt: now(), dedupeKey: `adjustment:contract-${randomUUID()}`, note: "Synthetic correction",
+    }));
+    const blocked = await call(vendorNewShop.GET, "GET", path, { vendor: owner.session });
+    expect(blocked.body).toMatchObject({ closedSellerId: owner.sellerId, blockers: [{ code: "BALANCE_OWED_TO_SHOP" }] });
+    await start({ closedSellerId: owner.sellerId }, { status: 409 });
+    await transaction((tx) => postLedgerEntry(tx, {
+      sellerId: owner.sellerId, type: "MANUAL_ADJUSTMENT", amountRwf: -2_500n, availableAt: now(), dedupeKey: `adjustment:contract-${randomUUID()}`, note: "Synthetic correction",
+    }));
+    const ready = await call(vendorNewShop.GET, "GET", path, { vendor: owner.session });
+    expect(ready.body).toEqual({ closedSellerId: owner.sellerId, blockers: [] });
+
+    // Starting: strict input, one application however often the request is repeated.
+    await start({ closedSellerId: owner.sellerId, name: "New" }, { status: 422 });
+    await start({ closedSellerId: other.sellerId }, { status: 409 });
+    const started = await start({ closedSellerId: owner.sellerId }, { idempotencyKey: "contract-new-shop-1" });
+    const newSellerId = String(started.body.sellerId);
+    expect(newSellerId).not.toBe(owner.sellerId);
+    const repeated = await start({ closedSellerId: owner.sellerId }, { idempotencyKey: "contract-new-shop-1" });
+    expect(repeated.body).toEqual(started.body);
+    await start({ closedSellerId: owner.sellerId }, { status: 409 });
+
+    // The earlier shop's money and statements, for the same sign-in only.
+    const former = `formerSellerId=${owner.sellerId}`;
+    const money = await call(vendorMoney.GET, "GET", `/vendor/money?${former}&expectedSellerId=${newSellerId}`, { vendor: owner.session });
+    expect(money.body).toMatchObject({ balances: { totalRwf: 0 } });
+    const months = await call(vendorStatements.GET, "GET", `/vendor/statements?${former}`, { vendor: owner.session });
+    const month = String((months.body.items as Json[])[0]!.month);
+    const statement = await call(vendorStatement.GET, "GET", `/vendor/statements/${month}?${former}`, { vendor: owner.session, params: { month } });
+    expect(statement.body).toMatchObject({ month, closingRwf: 0 });
+    await call(vendorMoney.GET, "GET", `/vendor/money?${former}`, { vendor: other.session, status: 404 });
+    await call(vendorStatements.GET, "GET", `/vendor/statements?formerSellerId=${other.sellerId}`, { vendor: owner.session, status: 404 });
+    await call(vendorStatement.GET, "GET", `/vendor/statements/${month}?formerSellerId=${randomUUID()}`, { vendor: owner.session, status: 404, params: { month } });
+    await call(vendorMoney.GET, "GET", "/vendor/money?formerSellerId=nope", { vendor: owner.session, status: 422 });
+    await call(vendorMoney.GET, "GET", "/vendor/money", { vendor: owner.session, status: 403 });
+
+    // What staff read on both shops, and where two-step verification is reset.
+    const ops = await staffHeader("OPERATIONS");
+    const application = await call(staffVendor.GET, "GET", `/staff/vendors/${newSellerId}`, { staff: ops, params: { sellerId: newSellerId } });
+    expect(application.body).toMatchObject({ status: "DRAFT", laterShop: null, earlierShops: [{ sellerId: owner.sellerId, closedByShop: true, closeReason: null }] });
+    const closedDetail = await call(staffVendor.GET, "GET", `/staff/vendors/${owner.sellerId}`, { staff: ops, params: { sellerId: owner.sellerId } });
+    expect(closedDetail.body).toMatchObject({ status: "CLOSED", earlierShops: [], laterShop: { sellerId: newSellerId, status: "DRAFT" } });
+    await call(staffVendorMfa.POST, "POST", `/staff/vendors/${owner.sellerId}/mfa-reset`, { staff: admin, status: 409, params: { sellerId: owner.sellerId }, body: { reason: "Lost authenticator." } });
     expectConformance();
   });
 

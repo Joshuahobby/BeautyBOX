@@ -16,7 +16,9 @@ import local from "./VendorStatement.module.css";
  * frame. Nothing about a shopper is shown. The download asks for the shop this screen was opened for
  * (409 ACCOUNT_CHANGED if another account has signed in since).
  */
-export function VendorStatement({ sellerId, statement }: { sellerId: string; statement: SellerStatement }) {
+export function VendorStatement({ sellerId, statement, formerSellerId }: { sellerId: string; statement: SellerStatement; formerSellerId?: string }) {
+  // An earlier, closed shop of the same sign-in (DR-223): the file is asked for that shop.
+  const former = formerSellerId ? `&formerSellerId=${encodeURIComponent(formerSellerId)}` : "";
   const summary = statementSummary(statement);
   return (
     <div className={`${styles.stack} ${local.statement}`}>
@@ -30,7 +32,7 @@ export function VendorStatement({ sellerId, statement }: { sellerId: string; sta
       {statement.isOpen ? <p><StatementOpenPill /></p> : null}
       <p className={`label-text ${styles.lead}`}>{copy.notInvoice}</p>
       <p className={local.screenOnly}>
-        <a className={`${styles.actionLink} ${local.download}`} href={`/api/v1/vendor/statements/${statement.month}/csv?expectedSellerId=${encodeURIComponent(sellerId)}`} download>
+        <a className={`${styles.actionLink} ${local.download}`} href={`/api/v1/vendor/statements/${statement.month}/csv?expectedSellerId=${encodeURIComponent(sellerId)}${former}`} download>
           <Download size={18} aria-hidden="true" /> {copy.download}
         </a>
       </p>

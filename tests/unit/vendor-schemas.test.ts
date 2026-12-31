@@ -7,6 +7,8 @@ import {
   vendorKycIntentInput,
   vendorMediaFinalizeInput,
   vendorMediaIntentInput,
+  vendorMoneyQuery,
+  vendorNewShopInput,
   vendorAppConfigResult,
   vendorOnboardingDraftInput,
   vendorPushEnrollInput,
@@ -220,6 +222,28 @@ describe("seller push schemas (CC-51)", () => {
     expect(vendorPushRevokeInput.safeParse({ endpoint: subscription().endpoint }).success).toBe(true);
     expect(vendorPushRevokeInput.safeParse({ endpoint: "https://evil.example.test/x" }).success).toBe(false);
     expect(vendorPushRevokeInput.safeParse({ endpoint: subscription().endpoint, membershipId: randomUUID() }).success).toBe(false);
+  });
+
+  it("a new application names the closed shop and nothing else (DR-223)", () => {
+    const closedSellerId = randomUUID();
+    expect(vendorNewShopInput.safeParse({ closedSellerId }).success).toBe(true);
+    // The new shop is made from the sign-in alone: no name, status or owner can be sent along.
+    for (const body of [{}, { closedSellerId: "shop" }, { closedSellerId, name: "New shop" }, { closedSellerId, status: "APPROVED" }, { closedSellerId, authUserId: randomUUID() }]) {
+      expect(vendorNewShopInput.safeParse(body).success).toBe(false);
+    }
+  });
+
+  it("the money and statement reads take the session's shop and, at most, one earlier shop (DR-223)", () => {
+    const id = randomUUID();
+    for (const query of [{}, { expectedSellerId: id }, { formerSellerId: id }, { expectedSellerId: id, formerSellerId: randomUUID() }]) {
+      expect(vendorMoneyQuery.safeParse(query).success).toBe(true);
+    }
+    for (const query of [{ formerSellerId: "nope" }, { sellerId: id }, { formerSellerId: id, month: "2026-12" }]) {
+      expect(vendorMoneyQuery.safeParse(query).success).toBe(false);
+    }
+    // The contract says the same.
+    const names = (route: keyof typeof contract.paths) => (contract.paths[route] as { get: { parameters: { name?: string }[] } }).get.parameters.map((p) => p.name).filter(Boolean);
+    for (const route of ["/vendor/money", "/vendor/statements"] as const) expect(names(route)).toEqual(["expectedSellerId", "formerSellerId"]);
   });
 
   it("describes the zero-PII responses exactly", () => {

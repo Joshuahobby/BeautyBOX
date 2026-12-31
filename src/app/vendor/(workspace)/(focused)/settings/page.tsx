@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
+import { EarlierShops } from "@/components/vendor/EarlierShops";
 import { ENTITY_TYPE_LABEL, PAYOUT_METHOD_LABEL, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
 import { PAYOUT_ACCOUNT_COPY } from "@/components/vendor/money-labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
 import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
+import { listEarlierShops } from "@/modules/vendors/new-shop";
 import { getVendorOnboarding } from "@/modules/vendors/onboarding";
 import { vendorWorkspaceAccess } from "@/server/vendor-page";
 
@@ -13,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function VendorSettingsPage() {
   const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return <NoVendorAccess />;
-  const shop = await getVendorOnboarding(access.vendor);
+  const [shop, earlier] = await Promise.all([getVendorOnboarding(access.vendor), listEarlierShops(access.vendor)]);
   return (
     <div className={styles.stack}>
       <VendorBackBar href="/vendor/shop" label={VENDOR_SHELL_COPY.backToShop} />
@@ -74,6 +76,8 @@ export default async function VendorSettingsPage() {
           </p>
         ) : null}
       </section>
+
+      <EarlierShops shops={earlier} />
 
       <Notice title="Commission, publishing and payout holds">
         <p>BeautyBOX sets your commission rate, whether new products are published automatically and any hold on payouts. Contact BeautyBOX support to ask about them.</p>
