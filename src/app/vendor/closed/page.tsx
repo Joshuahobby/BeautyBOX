@@ -9,7 +9,8 @@ import { vendorClosedAccess } from "@/server/vendor-page";
 
 export const dynamic = "force-dynamic";
 
-// A closed shop's owner reads the shop's money and statements here (DR-215). Nothing can be changed.
+// A closed shop's owner reads the shop's money and statements here (DR-215). The one thing that can be changed is
+// the payout account, on its own page (DR-222): BeautyBOX can still owe a closed shop money.
 export default async function ClosedShopPage() {
   const access = await vendorClosedAccess();
   if (access.kind !== "OK" || access.vendor.sellerStatus !== "CLOSED") return null;
@@ -25,7 +26,9 @@ export default async function ClosedShopPage() {
       <Notice tone={note.tone} title={note.title}>
         <p>{note.body}</p>
       </Notice>
-      <VendorMoneyView sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()} statementsPath="/vendor/closed/statements" closed />
+      <VendorMoneyView sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()} statementsPath="/vendor/closed/statements" closed
+        payoutAccountPath={access.vendor.role === "OWNER" ? "/vendor/closed/payout-account" : undefined}
+      />
     </div>
   );
 }

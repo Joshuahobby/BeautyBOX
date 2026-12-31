@@ -30,7 +30,7 @@ export function CloseShopDialog({ sellerId, shopName, version, balanceRwf, perio
         "This cannot be undone. The shop and its products are hidden from shoppers at once and the shop is never opened again.",
         balanceRwf < 0
           ? `The shop owes BeautyBOX ${formatRwf(-balanceRwf)}. Closing does not clear it.`
-          : `BeautyBOX owes the shop ${formatRwf(balanceRwf)}. Paying it needs a payout account that Finance has checked, and a closed shop cannot add or change one.`,
+          : `BeautyBOX owes the shop ${formatRwf(balanceRwf)}. Paying it needs a payout account that Finance has checked. The owner can still add or change it after the shop is closed.`,
         "The owners and the contact address are e-mailed. The reason you write is kept in the shop's history and is not in the e-mail.",
       ]}
       endpoint={`/staff/vendors/${sellerId}/close`}

@@ -511,9 +511,9 @@ describe("an order left to finish stops the closing, and nothing else does", () 
     const view = (await s.detail()).close!;
     expect(view).toMatchObject({ canClose: true, balanceRwf: 4_000 });
     expect(view.warnings.map((w) => w.code)).toEqual(["PAYOUT_ACCOUNT_UNCHECKED"]);
-    // No account at all: a closed shop cannot add one, and the warning says so instead of promising a check.
+    // No account at all: nothing can be paid yet, and the owner can still add one after the closing (DR-222).
     expect(view.warnings[0]!.message).toContain("has no payout account");
-    expect(view.warnings[0]!.message).toContain("cannot add one");
+    expect(view.warnings[0]!.message).toContain("The owner can still add one after the shop is closed");
     expect(view.warnings[0]!.message).not.toContain("Finance can check");
 
     await giveDestination(s.vendor.sellerId, { payoutDestinationVerifiedAt: null });

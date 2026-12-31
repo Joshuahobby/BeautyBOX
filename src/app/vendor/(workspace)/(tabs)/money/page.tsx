@@ -12,5 +12,12 @@ export default async function VendorMoneyPage() {
   const access = await vendorWorkspaceAccess();
   if (access.kind !== "OK") return null;
   const [initial, months] = await Promise.all([getVendorMoney(access.vendor), listStatementMonths(access.vendor.sellerId)]);
-  return <VendorMoneyView sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()} />;
+  // Only the owner of an approved shop changes the payout account (DR-222); an application does it in its form.
+  const owner = access.vendor.role === "OWNER" && access.vendor.sellerStatus === "APPROVED";
+  return (
+    <VendorMoneyView
+      sellerId={access.vendor.sellerId} initial={initial} months={months} at={now().toISOString()}
+      payoutAccountPath={owner ? "/vendor/payout-account?from=money" : undefined}
+    />
+  );
 }

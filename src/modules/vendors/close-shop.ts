@@ -155,11 +155,12 @@ export async function closeBlockers(client: Tx | Db, seller: ShopFacts, at: Date
   if (facts.openReturnRequests) {
     blockers.push({ code: "OPEN_RETURN_REQUESTS", message: "A shopper has asked to return an order. You can close your shop once BeautyBOX has dealt with the request." });
   }
-  // A closed shop's account cannot be checked by the owner, so an unchecked account stops the owner here.
+  // The owner closes a shop that can be paid: an account BeautyBOX has not checked stops the owner here. The owner
+  // changes the account on the Payout account page (DR-222) and waits for BeautyBOX to check it.
   if (facts.balance > 0n && (!facts.hasPayoutAccount || !facts.payoutAccountChecked)) {
     blockers.push({
       code: "PAYOUT_ACCOUNT_MISSING",
-      message: "Your shop is owed money and has no payout account that BeautyBOX has checked, so BeautyBOX could not pay you. Contact BeautyBOX support first.",
+      message: "Your shop is owed money and has no payout account that BeautyBOX has checked, so BeautyBOX could not pay you. Add or correct it under Payout account in your shop settings, then wait until BeautyBOX has checked it.",
     });
   }
   return { blockers, balanceRwf: toSignedRwf(facts.balance) };
@@ -209,13 +210,13 @@ export function staffCloseView(facts: CloseFacts, seller: Pick<Seller, "closeNot
     warnings.push({ code: "OPEN_RETURN_REQUESTS", message: "A shopper has asked to return an order and nobody has decided. Decide it first if you can: the earnings of that order stay held back until you do." });
   }
   if (facts.balance > 0n && (!facts.hasPayoutAccount || !facts.payoutAccountChecked)) {
-    // A closed shop cannot add or change its payout account (only an approved shop's owner can), so BeautyBOX says so now.
+    // The owner can still add or change the payout account after the shop is closed (DR-222), and Finance can check it then.
     const owed = formatRwf(toRwf(facts.balance));
     warnings.push({
       code: "PAYOUT_ACCOUNT_UNCHECKED",
       message: facts.hasPayoutAccount
-        ? `The shop is owed ${owed} and Finance has not checked its payout account. Finance can check it after the shop is closed and then pay it. A closed shop cannot change its account, so if you doubt it, ask the owner to correct it while the shop is still open.`
-        : `The shop is owed ${owed} and has no payout account. A closed shop cannot add one, so BeautyBOX could not pay it. Ask the owner to add one while the shop is still open: giving notice first leaves time for that.`,
+        ? `The shop is owed ${owed} and Finance has not checked its payout account. Finance can check it after the shop is closed and then pay it. The owner can still correct the account after the shop is closed, by signing in.`
+        : `The shop is owed ${owed} and has no payout account, so BeautyBOX cannot pay it yet. The owner can still add one after the shop is closed, by signing in. Finance then checks it and pays.`,
     });
   }
   const given = seller.closeNoticeGivenAt;

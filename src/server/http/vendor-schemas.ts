@@ -182,11 +182,20 @@ export const vendorCloseShopInput = vendorEndPromotionInput.extend({
   expectedVersion: z.int32().positive(), confirm: z.literal("CLOSE"), stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }),
 });
 export type VendorCloseShopInput = z.infer<typeof vendorCloseShopInput>;
+// The owner of an approved or closed shop changes the payout account (DR-222). The code is tied to the exact new
+// account and the version of the shop it was asked against.
+const payoutEdit = { expectedVersion: z.int32().positive(), payout };
+export const vendorPayoutAccountStepUpInput = vendorEndPromotionInput.extend({ action: z.literal("VENDOR_PAYOUT_DESTINATION"), ...payoutEdit });
+export const vendorPayoutAccountInput = vendorEndPromotionInput.extend({
+  ...payoutEdit, stepUp: z.strictObject({ challengeId: z.uuid(), code: z.string().regex(/^\d{6}$/) }),
+});
+export type VendorPayoutAccountInput = z.infer<typeof vendorPayoutAccountInput>;
 export const vendorStepUpIssueInput = z.discriminatedUnion("action", [
   onboardingStepUpInput,
   vendorEndPromotionInput.extend({ action: z.literal("VENDOR_STEEP_DISCOUNT"), payload: z.union([offer, bundle]) }),
   vendorPickupAddressStepUpInput,
   vendorCloseShopStepUpInput,
+  vendorPayoutAccountStepUpInput,
 ]);
 export const vendorMediaFinalizeInput = z.strictObject({ alt: productString.max(240) });
 

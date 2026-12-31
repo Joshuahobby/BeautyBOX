@@ -5288,6 +5288,69 @@ contract.info.version = "1.2.29";
 contract.info.description +=
   "\n\nv1.2.29: CC-65 changes no path, operation or schema. A payment for a bag with a marketplace shop that stopped taking orders in the moment before is refused (409 STOCK_CHANGED). When a shop stops while a payment is with the provider, its part of the order becomes ON_HOLD when the payment is confirmed and is cancelled at once, with its refund owed, also when the paid order itself waits for stock; POST /staff/orders/{orderId}/cancel-suspended-slice also cancels such a part.";
 
+// ---- v1.2.30 (CC-66, DR-222): the payout account of an approved or closed shop -------------------
+// Until now a shop gave its payout account in the application and could not change it afterwards, and a closed
+// shop BeautyBOX still owed money had no way to give one. The owner now changes it with an e-mailed code.
+const payoutAccountNotes =
+  " Only the owner of an APPROVED or CLOSED shop (403 FORBIDDEN otherwise: a shop that is still applying gives its account with PUT /vendor/onboarding, and a suspended shop cannot change it). The shop is the session's; a different expectedSellerId returns 409 ACCOUNT_CHANGED.";
+const payoutAccountMethods = ["MTN_MOMO_RWA", "AIRTEL_RWA", "BANK_TRANSFER"];
+const payoutAccountEdit = (description) => ({ ...structuredClone(schemas.VendorOnboardingDraftInput.properties.payout), description });
+schemas.VendorStepUpIssueInput.properties.action.enum.push("VENDOR_PAYOUT_DESTINATION");
+schemas.VendorStepUpIssueInput.properties.expectedVersion.description =
+  "CC-60, CC-62 and CC-66: required with action VENDOR_PICKUP_ADDRESS (the version of the shop's pickup address, PickupAddress.current.version), with action VENDOR_CLOSE_SHOP (the shop's version, VendorCloseShop.version) and with action VENDOR_PAYOUT_DESTINATION (the shop's version, VendorPayoutAccount.version), and refused with the other actions.";
+schemas.VendorStepUpIssueInput.properties.payout = payoutAccountEdit(
+  "CC-66: required with action VENDOR_PAYOUT_DESTINATION and refused with the other actions. The exact new payout account the code is tied to: a Rwanda mobile number for mobile money, or 6 to 34 letters and digits for a bank transfer (spaces and hyphens are ignored).",
+);
+contract.paths["/vendor/step-up"].post.description +=
+  " CC-66: action VENDOR_PAYOUT_DESTINATION e-mails a code bound to one exact new payout account (payout) and the version of the shop it was asked against (expectedVersion; 409 VERSION_CONFLICT, and no code is sent, when the shop has changed since)." + payoutAccountNotes + " It is the only action the owner of a CLOSED shop may ask a code for: every other action answers 403 FORBIDDEN for a closed shop. The same one-minute wait and limits apply. Address and payload are refused with this action.";
+Object.assign(schemas, {
+  VendorPayoutAccount: m3bObject(["version", "shopStatus", "account", "payoutsWaitUntil"], {
+    version: { ...m3bVersion, description: "The shop's version. Send it back with the request for a code and with the change." },
+    shopStatus: { type: "string", enum: ["APPROVED", "CLOSED"] },
+    account: m3bNullable(m3bObject(["method", "destinationMasked", "accountHolderName", "verifiedAt", "updatedAt"], {
+      method: { type: "string", enum: payoutAccountMethods },
+      destinationMasked: m3b2Text("Masked: never the full number."),
+      accountHolderName: m3b2Text(),
+      verifiedAt: m3bNullable({ ...m3bTime, description: "When BeautyBOX Finance checked this account; null while it has not. Nothing is paid to an account Finance has not checked." }),
+      updatedAt: m3bNullable({ ...m3bTime, description: "When the account was last changed." }),
+    }, "The account BeautyBOX holds for the shop; null when it holds none.")),
+    payoutsWaitUntil: m3bNullable({ ...m3bTime, description: "Payouts wait 24 hours after the account changes. The time that wait ends, or null when it is over or there is no account." }),
+  }, "CC-66: the payout account of the signed-in shop, masked, and whether BeautyBOX can pay it yet."),
+  VendorPayoutAccountInput: m3bObject(["expectedVersion", "payout", "stepUp"], {
+    expectedSellerId: structuredClone(vendorExpectedSeller),
+    expectedVersion: { ...m3bVersion, description: "The VendorPayoutAccount.version the owner is looking at, the one the code was issued for." },
+    payout: payoutAccountEdit("The new payout account, exactly as it was sent for the code. Stored encrypted; only a masked form is ever returned."),
+    stepUp: m3bObject(["challengeId", "code"], {
+      challengeId: m3bUuid,
+      code: { type: "string", pattern: "^[0-9]{6}$" },
+    }, "The code from POST /vendor/step-up with action VENDOR_PAYOUT_DESTINATION, for exactly this account and version. Spent by this request."),
+  }, "CC-66: change the shop's payout account."),
+});
+Object.assign(contract.paths, {
+  "/vendor/payout-account": {
+    get: vendorOperation({
+      operationId: "getVendorPayoutAccount",
+      summary: "CC-66: the shop's payout account, masked",
+      description: "Read-only and never cached. The full account number is never returned." + payoutAccountNotes,
+      parameters: [structuredClone(vendorExpectedSellerQuery)],
+      response: vendorRef("VendorPayoutAccount"),
+    }),
+    post: vendorOperation({
+      operationId: "changeVendorPayoutAccount",
+      summary: "CC-66: change the shop's payout account",
+      description:
+        "Needs the e-mailed code from POST /vendor/step-up with action VENDOR_PAYOUT_DESTINATION, for exactly this account and version of the shop (401 UNAUTHORIZED with the reason PROOF_REJECTED for a wrong, expired, spent or other-account code; five wrong guesses use the code up). Versioned (409 VERSION_CONFLICT) and idempotent: repeating the same request with the same Idempotency-Key returns the account as it is now and spends no second code. After a change the account is no longer verified: payouts wait 24 hours (payoutsWaitUntil) and until BeautyBOX Finance has checked it (POST /staff/vendors/{sellerId}/payout-destination/verify), a payout that was being prepared for the old account is cancelled and its money goes back to the shop's balance, the shop's owners and contact address are e-mailed without any detail of the account, and the change is audited without it. Saving the account the shop already has changes nothing, tells nobody and does not restart the wait." +
+        payoutAccountNotes,
+      parameters: vendorIdempotency,
+      body: vendorRef("VendorPayoutAccountInput"),
+      response: vendorRef("VendorPayoutAccount"),
+    }),
+  },
+});
+contract.info.version = "1.2.30";
+contract.info.description +=
+  "\n\nv1.2.30: CC-66 adds GET and POST /vendor/payout-account, with which the owner of an approved or closed shop reads and changes the shop's payout account, and action VENDOR_PAYOUT_DESTINATION on POST /vendor/step-up, the one code a closed shop's owner may ask for. Everything is additive.";
+
 const output = JSON.stringify(contract, null, 2) + "\n";
 const target = path.join(root, "docs/api/API-Contract-v1.2.openapi.json");
 if (process.argv.includes("--check")) {

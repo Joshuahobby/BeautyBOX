@@ -9,7 +9,7 @@ import { api } from "@/lib/api-client";
 import type { StatementMonth } from "@/modules/ledger/statements";
 import type { VendorMoney } from "@/modules/vendors/money";
 import { PAYOUT_METHOD_LABEL, VENDOR_EMPTY } from "./labels";
-import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy, waitsForReturn } from "./money-labels";
+import { balanceAmount, formatSignedRwf, holdExplanation, ledgerTypeLabel, maturedHelp, MONEY_COPY as copy, PAYOUT_ACCOUNT_COPY, waitsForReturn } from "./money-labels";
 import { kigaliDateTime, kigaliTime, orderProblem } from "./order-labels";
 import { PayoutAccountPill, PayoutStatePill, StatementOpenPill } from "./OrderStatePill";
 import { STATEMENT_COPY, statementMonthLabel } from "@/modules/ledger/statement-wording";
@@ -35,11 +35,12 @@ function Balance({ title, amountRwf, waits, help }: { title: string; amountRwf: 
  * Refresh reads GET /vendor/money and /vendor/statements for the account this screen was opened
  * for (409 ACCOUNT_CHANGED otherwise). One of them failing does not hold back the other.
  * Nothing about a shopper is shown, and the payout account only as the server masked it. A closed shop's owner
- * reads the same screen under /vendor/closed, so the statements open there (statementsPath).
+ * reads the same screen under /vendor/closed, so the statements open there (statementsPath). Where the reader is the
+ * owner, the page says where the payout account is changed (payoutAccountPath, DR-222).
  */
 export function VendorMoneyView({
-  sellerId, initial, months, at, statementsPath = "/vendor/statements", closed = false,
-}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string; closed?: boolean }) {
+  sellerId, initial, months, at, statementsPath = "/vendor/statements", closed = false, payoutAccountPath,
+}: { sellerId: string; initial: VendorMoney; months: StatementMonths; at: string; statementsPath?: string; closed?: boolean; payoutAccountPath?: string }) {
   const [money, setMoney] = useState(initial);
   const [statements, setStatements] = useState(months);
   const [loadedAt, setLoadedAt] = useState(at);
@@ -137,6 +138,11 @@ export function VendorMoneyView({
         ) : (
           <p>{copy.noAccount}</p>
         )}
+        {payoutAccountPath ? (
+          <p>
+            <Link href={payoutAccountPath} className={styles.actionLink}>{account ? PAYOUT_ACCOUNT_COPY.change : PAYOUT_ACCOUNT_COPY.add}</Link>
+          </p>
+        ) : null}
       </section>
 
       <section className={styles.fieldset} aria-labelledby="money-activity-title">

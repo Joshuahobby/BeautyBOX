@@ -1,5 +1,31 @@
 # Test evidence
 
+## The owner changes the shop's payout account — 31 December 2026
+
+DR-222 and CC-66 (contract 1.2.30), on `t3/payout-account-change`, on top of `t3/order-cancel-ends-shop-parts`. The owner of an approved shop, or of a closed one, reads the shop's payout account and changes it with an e-mailed code. No migration.
+
+All runs were local, in a clean checkout, on Node 22.23.1 and a local PostgreSQL test database, on 31 December 2026 (UTC).
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run --project integration` (the whole suite) | 104 files passed and 2 were skipped; 1,819 tests passed and 8 were skipped; none failed (44 minutes) |
+| `tests/integration/phase2-payout-account.test.ts` (new, in that run; run again alone after one check was added to it) | 10 of 10 passed |
+| `tests/integration/contract.test.ts`, `phase2-staff-close.test.ts` and the seller route list in `phase2-m2b-google-identity.test.ts` (changed, in that run) | Passed |
+| `npx playwright test tests/e2e/phase2-payout-account.spec.ts tests/e2e/phase2-staff-close.spec.ts` (Chromium, production build) | 5 of 5 passed |
+| `npm run verify` (design tokens, contract check, image hashes, typecheck, lint, unit tests) | Passed; 125 unit files and 1,887 tests |
+
+The two skipped files are the pawaPay sandbox and Supabase Storage tests, which need hosted keys.
+
+**What the integration tests show.** An approved shop reads its account masked and changes it with a code for exactly that account: the full number is in no answer, the account is no longer verified, the owner and the contact address are told once, and the audit has no detail of the account. A repeated request with the same key answers the same and spends no second code. A wrong code, a code issued for another account and a shop that changed since the page was read are refused and change nothing. Saving the account that is already there changes nothing and tells nobody. The answer says until when payouts wait, and stops saying it a day later. **A closed shop** with money owed and no account: the owner adds one; a payout is refused with `PAYOUT_DESTINATION_MISSING` before it, with `PAYOUT_COOLDOWN` in the first 24 hours and with `PAYOUT_DESTINATION_UNVERIFIED` after them; Finance checks the account; the payout is then prepared for the whole balance (1,800 RWF, below the usual minimum); when the owner changes the account again while that payout is being prepared, it is cancelled and the money is back in the balance. A closed shop can correct an account Finance had already checked, which Finance then has to check again. A closed shop may ask a code for its payout account and for nothing else (403 for the others). A shop that is still applying and a suspended shop are refused (403). A request without a sign-in, for another shop, from another origin, or with another shop's code is refused.
+
+**What the browser tests show.** On a 320-pixel phone, a closed shop's owner opens "Add a payout account" from the closed-shop page, is told at the field what is missing (the field takes the focus, no code is sent), receives a code in the test mailbox, has a wrong code refused at the code field, and saves the account with the right one: the page then shows the masked number, "Waiting for verification" and until when no payout is made, and the number that was typed is gone from the screen. Back on the closed-shop page the note says BeautyBOX has yet to check the account. At 1,440 pixels an approved shop's owner opens the page from Money (the bar goes back to Money) and from Shop settings (the bar goes back to Shop settings), reaches the code step for a bank account and goes back to change the details without anything being saved. Neither shop can open the other's page. No horizontal scroll, and no serious or critical accessibility finding (axe), at each step. The staff close screen and the closed-shop note say the owner can still add or correct the account.
+
+**The screens were read by a second checker.** A separate agent, which had not written the page, compared the new screens with the two existing screens of the same kind (pickup address and close shop), after it was shown to find a difference planted in a copy. It found four differences, all fixed before the last browser run: the account shown could be an old reading after the server had changed it; the back bar always went to Shop settings, also when the page was opened from Money; a seller adding a first account read "change"; and the verification status was a line of text where the Money screen shows a status pill. Left as they are, with the reason: the validation messages and the back-bar labels of the two older screens are literals in their components, where the new screen keeps them in its copy object.
+
+**Order of the runs.** The whole integration suite started before those four fixes. They changed the form component, the two pages, the link from Money, the wording object and the unit and browser tests; no route or module the integration suite loads changed after its start, apart from the wording object, of which it reads only the closed-shop note. The browser run and `npm run verify` were made after the fixes.
+
+**Not run, and why:** the whole browser suite locally (CI runs it on the pull request; the two specs that touch the changed screens were run); anything on a hosted host (the change is not deployed, and the live database has no marketplace shop that is owed money); a real e-mail, a real payout or pawaPay. Not rendered by a person: the screens were checked by the browser tests and from the code, not by eye on a phone. Not merged and not deployed.
+
 ## A whole-order cancel ends the shops' parts — 31 December 2026
 
 DR-221, on `t3/order-cancel-ends-shop-parts` (from `main` at `cfff24a`). When staff cancel a whole order, each marketplace shop's open part of it now ends with the order. No migration and no contract change. The same branch records the founder's statement of 31 December 2026 about the Seller Agreement and the closing e-mails (DR-220): documents and one code comment.
