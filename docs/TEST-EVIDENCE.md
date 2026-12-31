@@ -2,7 +2,7 @@
 
 ## The owner of a closed shop applies for a new shop — 31 December 2026
 
-DR-223 and CC-67 (contract 1.2.31), on `t3/returning-seller-new-shop`, on top of `t3/payout-account-change`. The owner of a closed shop that is settled applies for a new shop with the same sign-in, and goes on reading the closed shop's money and statements. One migration, `20261231000000_phase2_returning_seller`, applied only to the local test databases.
+DR-223 and CC-67 (contract 1.2.31), on `t3/returning-seller-new-shop`, on top of `t3/payout-account-change`. The owner of a closed shop that is settled applies for a new shop with the same sign-in, and goes on reading the closed shop's money and statements. One migration, `20261231000000_phase2_returning_seller`: for the runs in the table it was applied only to the local test databases; it was applied to the hosted database afterwards (see the end of this entry).
 
 All runs were local, in a clean checkout, on Node 22.23.1 and local PostgreSQL test databases that have the new migration (35 applied), on 31 December 2026 (UTC).
 
@@ -26,7 +26,22 @@ The two skipped files are the pawaPay sandbox and Supabase Storage tests, which 
 
 **Order of the runs.** The whole integration suite started before the screen fixes and the three fixes above, and ran on the code as it was then. After it, these changed: `src/modules/vendors/new-shop.ts`, one condition each in `step-up.ts`, `identity.ts` and `notifications.ts` (`superseded_at IS NULL`, which changes nothing while no membership is superseded), a comment in `money.ts`, one description in the contract, the seller components and pages, the wording objects, and the tests. The 16 integration files that exercise those paths, `npm run verify` and the browser run were made after all of them. CI runs the whole suite again on the pull request.
 
-**Not run, and why:** the DR-037 check of the live build on the new schema (it comes before the hosted apply, which waits for the founder's go-ahead; [steps](DEPLOYMENT.md#a-closed-shops-owner-applies-for-a-new-shop-31-december-2026)); the migration on any hosted database; the whole browser suite locally (CI runs it on the pull request; the specs that touch the changed screens were run); anything on a hosted host; a real e-mail. Not rendered by a person: the screens were checked by the browser tests and from the code, not by eye on a phone. Not merged and not deployed.
+**Not run, and why:** the whole browser suite locally (CI runs it on the pull request; the specs that touch the changed screens were run); a real e-mail; the screen checks on staging with a synthetic shop ([steps](DEPLOYMENT.md#a-closed-shops-owner-applies-for-a-new-shop-31-december-2026): they need a seller sign-in and a staff sign-in, so they wait for the founder). Not rendered by a person: the screens were checked by the browser tests and from the code, not by eye on a phone. When the runs above were made, the DR-037 check and the hosted migration had not been run and the change was not merged or deployed; the two paragraphs below were added afterwards.
+
+**DR-037: the live build on the new schema (31 December 2026, 03:33 to 04:17 UTC, after the entry above was written).** Both hosts served `cfff24a`. In the same clean checkout, `cfff24a` was checked out with its own generated Prisma client, which does not know the new column, and `npx vitest run --project integration` was run on a local test database that has all 35 migrations, the new one included: **102 files passed and 2 were skipped; 1,801 tests passed and 8 were skipped; none failed** (43 minutes). These are the same counts as CI reported for that code on its own schema (the entry "Seller changes merged and live" below). The checkout was then returned to this branch at `75c6f78` and its Prisma client generated again. Not run for this check: the browser suite of `cfff24a` on the new schema.
+
+**The hosted migration (31 December 2026, on the founder's go-ahead of that day).** Run from the checkout at `75c6f78` against the hosted `PRODUCTION` database, with `scripts/ops/hosted-migrate.ts` and the read-only queries in [the steps](DEPLOYMENT.md#a-closed-shops-owner-applies-for-a-new-shop-31-december-2026), while both hosts served `cfff24a`. The queries run inside `BEGIN READ ONLY` and print names, counts and yes or no only.
+
+| Step (UTC) | Result |
+| --- | --- |
+| Read-only checks before, 07:20 | The column was not there (0); the index to drop was there (1) and was an index, not a constraint (0); no sign-in had two memberships (0 rows) |
+| Read-only plan, 07:21 | `34 applied; 1 pending: 20261231000000_phase2_returning_seller` |
+| Apply with `--apply --confirm PRODUCTION`, 07:21 | `applied 20261231000000_phase2_returning_seller` |
+| Read-only checks after, 07:21 | The column is there (1); no membership is superseded (0); both new indexes are there (2) and the old one is gone (0); the new unique index covers only memberships whose `superseded_at` is empty |
+| Read-only plan again, 07:21 | `35 applied; 0 pending` |
+| Both hosts after the apply, 07:21 | `X-Beautybox-Revision: cfff24a`; `/`, `/shop`, `/sell` and `/vendor/sign-in` answered 200 on each |
+
+The same read-only count as for DR-221 was read again at 07:20 UTC: no shop's part of a cancelled order is still shown as waiting, open or on hold on the hosted database, and the database holds no marketplace shop part at all. **Not run:** a signed-in seller request on a hosted host after the apply (the DR-037 run above covers the live build on the new schema locally); the staging screen checks. This paragraph was written before the merge and says nothing about it.
 
 ## The owner changes the shop's payout account — 31 December 2026
 

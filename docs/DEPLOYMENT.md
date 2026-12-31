@@ -1060,13 +1060,13 @@ Then the read-only plan must report `34 applied; 0 pending`. **After the merge, 
 
 ### A closed shop's owner applies for a new shop (31 December 2026)
 
-One migration (DR-223, CC-67): `20261231000000_phase2_returning_seller`. **Not applied to any hosted database, and not merged: both wait for the founder's go-ahead.** The new build reads the new column every time a seller's session is resolved, so apply the migration **before** the merge; without it every seller page and seller request fails.
+One migration (DR-223, CC-67): `20261231000000_phase2_returning_seller`. **Applied to the hosted `PRODUCTION` database on 31 December 2026 at 07:21 UTC, on the founder's go-ahead of that day and before the merge** ([evidence](TEST-EVIDENCE.md#the-owner-of-a-closed-shop-applies-for-a-new-shop--31-december-2026)): `35 applied; 0 pending`. The steps below are kept as the record of what was done, and for an isolated staging database later. The new build reads the new column every time a seller's session is resolved, so apply the migration **before** the merge; without it every seller page and seller request fails.
 
 What it changes: one nullable column, `commerce.seller_memberships.superseded_at`; the unique index `seller_memberships_auth_user_id_key` is dropped and replaced by the partial unique index `seller_memberships_auth_user_id_current_key` (one membership per sign-in among those that are not superseded) and the plain index `seller_memberships_auth_user_id_idx`. It changes no row. It takes an exclusive lock on `commerce.seller_memberships` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again. The table is small, so building the two indexes is quick.
 
 **Before the hosted apply**, in order; stop at the first one that fails:
 
-1. **DR-037 compatibility of the live build** on the new schema: run it as for the earlier migrations, for the revision both hosts serve. The live build never writes the column, so for it every membership is current; it looks a membership up by `auth_user_id` with a query that needs no unique index, and it has no upsert on that column (read in the code of `cfff24a`).
+1. **DR-037 compatibility of the live build** on the new schema: run it as for the earlier migrations, for the revision both hosts serve. The live build never writes the column, so for it every membership is current; it looks a membership up by `auth_user_id` with a query that needs no unique index, and it has no upsert on that column (read in the code of `cfff24a`). **Passed on 31 December 2026 for `cfff24a`:** its whole integration suite on a database with the new migration, 102 files and 1,801 tests passed, none failed.
 2. **This read-only query.**
 
    ```sql
@@ -1083,7 +1083,7 @@ What it changes: one nullable column, `commerce.seller_memberships.superseded_at
    ROLLBACK;
    ```
 
-3. **The read-only plan** (the same commands as for M4b above). It must report `34 applied; 1 pending: 20261231000000_phase2_returning_seller` and nothing else.
+3. **The read-only plan** (the same commands as for M4b above). It must report `34 applied; 1 pending: 20261231000000_phase2_returning_seller` and nothing else. **Steps 2 and 3 passed on 31 December 2026 at 07:20 and 07:21 UTC.**
 
 **After the apply, before merging:**
 
@@ -1101,7 +1101,7 @@ SELECT count(*) FROM pg_indexes WHERE schemaname = 'commerce' AND indexname = 's
 ROLLBACK;
 ```
 
-Then the read-only plan must report `35 applied; 0 pending`. **After the merge, on staging only,** with a synthetic shop that has no orders and no money: close it from Shop settings, check the closed-shop page shows "New shop" with "Apply for a new shop", apply, and check the application page opens with "Your earlier shop" on it and that the earlier shop's money page opens and offers nothing to change. As an administrator, check the new application's staff page names the earlier shop, and the closed shop's page names the newer one and shows no button to reset two-step verification. With `vendorSignupEnabled` off, the page must say that applications are closed and show no button. **Do not close a real shop to test it: closing cannot be undone.**
+Then the read-only plan must report `35 applied; 0 pending`. **Both passed on 31 December 2026 at 07:21 UTC.** **After the merge, on staging only,** with a synthetic shop that has no orders and no money: close it from Shop settings, check the closed-shop page shows "New shop" with "Apply for a new shop", apply, and check the application page opens with "Your earlier shop" on it and that the earlier shop's money page opens and offers nothing to change. As an administrator, check the new application's staff page names the earlier shop, and the closed shop's page names the newer one and shows no button to reset two-step verification. With `vendorSignupEnabled` off, the page must say that applications are closed and show no button. **Do not close a real shop to test it: closing cannot be undone.**
 
 **Rollback.** Leave the column and the indexes in place. Before going back to a build from before this change, read this count on the hosted database:
 
