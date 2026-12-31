@@ -1118,7 +1118,7 @@ ROLLBACK;
 
 ### BeautyBOX's consent to a new shop (31 December 2026)
 
-One migration (DR-224, CC-68): `20261231100000_phase2_new_shop_consent`. **Applied to the hosted `PRODUCTION` database on 31 December 2026 at 09:31 UTC, on the founder's go-ahead of that day and before the merge** ([evidence](TEST-EVIDENCE.md#beautyboxs-consent-before-the-owner-of-a-shop-it-closed-applies-again--31-december-2026)): `36 applied; 0 pending`. The steps below are kept as the record of what was done, and for an isolated staging database later. The new build reads the new column every time it reads a shop, so apply the migration **before** the merge; without it the seller and staff pages fail.
+One migration (DR-224, CC-68): `20261231100000_phase2_new_shop_consent`. **Applied to the hosted `PRODUCTION` database on 31 December 2026 at 09:31 UTC, on the founder's go-ahead of that day and before the merge** ([evidence](TEST-EVIDENCE.md#beautyboxs-consent-before-the-owner-of-a-shop-it-closed-applies-again--31-december-2026)): `36 applied; 0 pending`. The change was merged the same day at 10:43 UTC; both hosts serve `99017e8`. The steps below are kept as the record of what was done, and for an isolated staging database later. The new build reads the new column every time it reads a shop, so apply the migration **before** the merge; without it the seller and staff pages fail.
 
 What it changes: one nullable column, `commerce.sellers.new_shop_allowed_at`, and the check `sellers_new_shop_allowed_check`, which keeps the column empty unless the shop's status is `CLOSED`. It changes no row. It takes an exclusive lock on `commerce.sellers` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again.
 

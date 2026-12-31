@@ -1,5 +1,20 @@
 # Test evidence
 
+## BeautyBOX's consent to a new shop merged and live — 31 December 2026
+
+Pull request #143 (DR-224, CC-68) was merged into `main` on 31 December 2026 with a merge commit, on the founder's go-ahead of that day ("Go ahead, apply the migration and merge #143"), after its migration had been applied to the hosted database at 09:31 UTC (see the entry below).
+
+| Check | Result |
+| --- | --- |
+| CI on the head `2ee4e21` before the merge (09:35 to 10:41 UTC, 66 minutes, the usual length) | 3 of 3 checks passed; no failed or pending check, no open review thread. The run on the head before it, `a3ab615`, was cancelled by the push of `2ee4e21` and never finished; `2ee4e21` adds documents only |
+| Shops that have accepted a Seller Agreement version, read-only on the hosted database (10:42 UTC) | 0, so the reworded 11.3 and 11.4 went out under `2026-12-v1` |
+| `main` after the merge (10:43 UTC) | `99017e8`; its files are the same as those of `2ee4e21`, the head CI had checked (`git diff` between the two is empty) |
+| `X-Beautybox-Revision` on `beautyboxmarket.com` and `staging.beautyboxmarket.com` (10:45 UTC) | `99017e8` on both; at 10:43 UTC both still served `1e63803` |
+| `/`, `/shop`, `/sell`, `/vendor/sign-in`, `/staff/sign-in` on both hosts (10:45 UTC) | 200 on each |
+| Runtime errors reported for the production project in the hour before 10:47 UTC | None |
+
+**Not run, and why:** a signed-in check of the closed-shop page, the staff section "New shop for the owner" and the two e-mails on either host (it needs a seller sign-in and a staff sign-in and a synthetic closed shop, so it waits for the founder; [steps](DEPLOYMENT.md#beautyboxs-consent-to-a-new-shop-31-december-2026)); the agreement's new sentences were not read on a hosted page, because the agreement is shown only inside the seller application; the hosted database was not read again after the merge, because the merge changes no data.
+
 ## BeautyBOX's consent before the owner of a shop it closed applies again — 31 December 2026
 
 DR-224 and CC-68 (contract 1.2.32), on `t3/new-shop-needs-consent`, on top of the returning-seller change (DR-223). An owner who closed their own shop applies for a new shop by themselves; the owner of a shop BeautyBOX closed, or of one they closed while BeautyBOX's notice was in force, applies only after an administrator has given BeautyBOX's consent. Seller Agreement 11.3 and 11.4 are reworded to say so. One migration, `20261231100000_phase2_new_shop_consent`: for the runs in the table it was applied only to the local test databases; it was applied to the hosted database afterwards (see the end of this entry).
