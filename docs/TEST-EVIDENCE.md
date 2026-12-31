@@ -1,5 +1,28 @@
 # Test evidence
 
+## A whole-order cancel ends the shops' parts — 31 December 2026
+
+DR-221, on `t3/order-cancel-ends-shop-parts` (from `main` at `cfff24a`). When staff cancel a whole order, each marketplace shop's open part of it now ends with the order. No migration and no contract change. The same branch records the founder's statement of 31 December 2026 about the Seller Agreement and the closing e-mails (DR-220): documents and one code comment.
+
+All runs were local, in a clean checkout, on Node 22.23.1 and a local PostgreSQL test database, on 31 December 2026 (UTC).
+
+| Check | Result |
+| --- | --- |
+| `npx vitest run --project integration` (the whole suite) | 103 files passed and 2 were skipped; 1,808 tests passed and 8 were skipped; none failed (44 minutes) |
+| `tests/integration/phase2-order-cancel-shop-parts.test.ts` (new, in that run) | 6 of 6 passed |
+| `tests/integration/phase2-payment-shop-stops.test.ts` (one test rewritten, one added, in that run) | 27 of 27 passed |
+| `npm run verify` (design tokens, contract check, image hashes, typecheck, lint, unit tests) | Passed; 124 unit files and 1,878 tests |
+
+The two skipped files are the pawaPay sandbox and Supabase Storage tests, which need hosted keys.
+
+**What the new tests show.** With three shops in one order (one waiting for the shop, one accepted, one ready for pickup), a staff cancel sets all three parts to cancelled with the fixed reason "BeautyBOX cancelled the whole order." and one audit event each in the name of the staff member; the shops' lists, detail pages and count of waiting orders follow; the shop cannot accept the part afterwards (409 `ACTION_NOT_ALLOWED`); the reason staff typed and the shopper's name and phone number are not in what the shop reads; the stock comes back once, the stops are cancelled, and the refund is one open cancellation case with no refund recorded per part; the count of orders that stand in the way of closing the shop goes from 1 to 0. A part on hold ends too. A part nobody paid for is left as it is and gets no event. A part that was cancelled earlier keeps its own reason and refund. BeautyBOX's own part follows the order as before and gets no such event. Repeating the cancel with the same key changes nothing.
+
+**The job of DR-219 is now a fallback.** `phase2-payment-shop-stops.test.ts` used to pin that a whole-order cancel left a held part on hold until the job ended it. It now shows the cancel ending both shop parts at once and the job finding nothing to do, and a new test shows the job still ending a held part of an order that was cancelled before this change.
+
+**Hosted database, read only.** On 31 December 2026 at 00:21 UTC, one read-only transaction on the hosted database (profile `PRODUCTION`) counted the parts this change would have ended: marketplace shop parts that are waiting, accepted, ready or on hold on an order that is cancelled: 0. Marketplace shop parts in all: 0. So no old part needs to be corrected, and the branch has no migration.
+
+**Not run, and why:** the browser suite (CI runs it on the pull request; no screen was changed, the shop's order pages only receive a different state); a staff cancel on a hosted host (it needs a staff sign-in and a paid marketplace order, and the live database has no marketplace order); a real payment, refund, SMS or e-mail. A shop is still not told by e-mail or push when BeautyBOX cancels a part of an order: that was so before and is listed in `docs/RELEASE-CHECKLIST.md`. Not merged and not deployed.
+
 ## Seller changes merged and live — 30 December 2026
 
 The founder asked for the six seller pull requests to be made mergeable, and then wrote: "When all is fixed, you also merge and run the migration". All times are UTC on 30 December 2026 (two hours later, after midnight, in Kigali). The pull requests are [#129](https://github.com/Joshuahobby/BeautyBOX/pull/129) (Seller Agreement), [#130](https://github.com/Joshuahobby/BeautyBOX/pull/130) (payout-account change notice), [#132](https://github.com/Joshuahobby/BeautyBOX/pull/132) (pickup-address change), [#133](https://github.com/Joshuahobby/BeautyBOX/pull/133) (seller pause and close), [#136](https://github.com/Joshuahobby/BeautyBOX/pull/136) (BeautyBOX closes a shop) and [#137](https://github.com/Joshuahobby/BeautyBOX/pull/137) (a payment and a shop that stops). The steps of the [runbook](DEPLOYMENT.md#pickup-address-change-30-december-2026) were followed in order.
