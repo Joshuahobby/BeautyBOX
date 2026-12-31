@@ -95,8 +95,9 @@ export async function readCloseFacts(client: Tx | Db, seller: ShopFacts, at: Dat
         sellerId: seller.id, supersededAt: null, earningsSkippedAt: null,
         OR: [
           // A cancelled order is over for the shop too: nothing of it was with a rider (a whole-order cancel is
-          // refused once anything was collected), its stock is back and its refund is owed. That cancel leaves a
-          // shop's part in the state it had, so the state alone would block the closing for ever.
+          // refused once anything was collected), its stock is back and its refund is owed. That cancel ends the
+          // shop's open part with it (DR-221); an order cancelled before that change left the part in the state
+          // it had, and the state alone would block the closing for ever.
           { state: { in: ACTIVE_STATES }, order: { state: { not: "CANCELLED" } } },
           // Unpaid parts count while the shopper's payment is unresolved, and once it has been taken: a paid order held for
           // stock keeps its parts awaiting payment until staff decide.

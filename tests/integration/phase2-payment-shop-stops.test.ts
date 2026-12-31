@@ -10,6 +10,7 @@ import { requestQuote } from "@/modules/delivery/quote";
 import type { ClaimedJob } from "@/modules/jobs/outbox";
 import { vendorOrderSlaKey } from "@/modules/orders/sla";
 import { cancelSuspendedSliceAndDispatch, resolveStockHold } from "@/modules/orders/slice-commands";
+import { ORDER_CANCELLED_REASON, VENDOR_ORDER_ENDED_WITH_ORDER } from "@/modules/orders/vendor-orders";
 import {
   SHOP_STOPPED_REASON, VENDOR_ORDER_HELD_ENDED_WITH_ORDER, VENDOR_ORDER_HELD_SHOP_STOPPED, handleShopStoppedCancel, shopStoppedCancelKey,
 } from "@/modules/orders/stopped-shops";
@@ -511,28 +512,61 @@ describe("when the payment is confirmed", () => {
     expect(await blocking(a.sellerId)).toBe(1);
     expect(await blocking(b.sellerId)).toBe(1);
 
+    const staff = await staffIdentity("OPERATIONS");
+    await applyOrderCommand(
+      staff, order.id,
+      { action: "CANCEL", expectedVersion: (await orderOf(attemptId)).version, reason: "The customer asked to cancel" }, key(), null,
+    );
+    expect(await orderOf(attemptId)).toMatchObject({ state: "CANCELLED", paymentState: "PAID" });
+    // The whole-order cancel ends each shop's part with it (DR-221): the held one and the one that waited for its shop.
+    expect(await sliceOf(order.id, a.sellerId)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: ORDER_CANCELLED_REASON });
+    expect(await sliceOf(order.id, b.sellerId)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: ORDER_CANCELLED_REASON });
+    const ended = await db().auditEvent.findMany({ where: { action: VENDOR_ORDER_ENDED_WITH_ORDER } });
+    expect(ended.map((e) => e.entityId).sort()).toEqual([held.id, (await sliceOf(order.id, b.sellerId)).id].sort());
+    expect(ended.every((e) => e.actorType === "STAFF" && e.actorId === staff.staffId)).toBe(true);
+    expect(await blocking(a.sellerId)).toBe(0);
+    expect(await blocking(b.sellerId)).toBe(0);
+    expect(await lotsOf(a.variantId)).toEqual([[0, 0]]);
+    expect(await lotsOf(b.variantId)).toEqual([[0, 0]]);
+
+    // The job finds the held part already ended and has nothing to do. The order's cancellation already owes the whole payment.
+    const owed = await db().refundObligation.count({ where: { orderId: order.id } });
+    await drainJobs();
+    expect(await sliceOf(order.id, a.sellerId)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: ORDER_CANCELLED_REASON });
+    expect(await jobOf(shopStoppedCancelKey(held.id))).toMatchObject({ state: "SUCCEEDED" });
+    expect(await db().auditEvent.count({ where: { action: VENDOR_ORDER_HELD_ENDED_WITH_ORDER } })).toBe(0);
+    expect(await db().auditEvent.count({ where: { action: VENDOR_ORDER_ENDED_WITH_ORDER } })).toBe(2);
+    expect(await db().refundObligation.count({ where: { orderId: order.id } })).toBe(owed);
+    expect(await db().refundObligation.count({ where: { vendorOrderId: held.id } })).toBe(0);
+    expect(await lotsOf(a.variantId)).toEqual([[0, 0]]);
+    await expectNeverOpened(held);
+
+    // Again: nothing more.
+    expect(await handleShopStoppedCancel(claimed(held.id))).toEqual({ kind: "DONE" });
+    expect(await db().auditEvent.count({ where: { action: VENDOR_ORDER_ENDED_WITH_ORDER } })).toBe(2);
+  });
+
+  it("still closes a held part that an order cancelled before DR-221 left on hold", async () => {
+    const { a, attemptId, quoted, order } = await paymentInFlight();
+    await pauseByOwner(a.sellerId);
+    expect(await applyVerifiedSuccess(attemptId, verified(quoted.total))).toBe("APPLIED");
+    const held = await sliceOf(order.id, a.sellerId);
     await applyOrderCommand(
       await staffIdentity("OPERATIONS"), order.id,
       { action: "CANCEL", expectedVersion: (await orderOf(attemptId)).version, reason: "The customer asked to cancel" }, key(), null,
     );
-    expect(await orderOf(attemptId)).toMatchObject({ state: "CANCELLED", paymentState: "PAID" });
-    // The whole-order cancel leaves each shop's part in the state it had. Neither counts against closing the shop any more.
-    expect((await sliceOf(order.id, a.sellerId)).state).toBe("ON_HOLD");
-    expect((await sliceOf(order.id, b.sellerId)).state).toBe("PAID_PENDING_ACCEPT");
-    expect(await blocking(a.sellerId)).toBe(0);
-    expect(await blocking(b.sellerId)).toBe(0);
-    expect(await lotsOf(a.variantId)).toEqual([[0, 0]]);
-
-    // The job finds the order cancelled and closes the held part with it. The order's cancellation already owes the whole payment.
+    // The row as the earlier build left it: the order cancelled, the shop's part still on hold.
+    await db().vendorOrder.update({ where: { id: held.id }, data: { state: "ON_HOLD", cancelledAt: null, cancellationReason: null } });
     const owed = await db().refundObligation.count({ where: { orderId: order.id } });
+
     await drainJobs();
+
     expect(await sliceOf(order.id, a.sellerId)).toMatchObject({ state: "CANCELLED_BEFORE_PICKUP", cancellationReason: SHOP_STOPPED_REASON });
     expect(await jobOf(shopStoppedCancelKey(held.id))).toMatchObject({ state: "SUCCEEDED" });
     expect(await db().auditEvent.findMany({ where: { action: VENDOR_ORDER_HELD_ENDED_WITH_ORDER } })).toMatchObject([{ entityId: held.id, actorType: "SYSTEM", reason: SHOP_STOPPED_REASON }]);
     expect(await db().refundObligation.count({ where: { orderId: order.id } })).toBe(owed);
     expect(await db().refundObligation.count({ where: { vendorOrderId: held.id } })).toBe(0);
     expect(await lotsOf(a.variantId)).toEqual([[0, 0]]);
-    await expectNeverOpened(held);
 
     // Again: nothing more.
     expect(await handleShopStoppedCancel(claimed(held.id))).toEqual({ kind: "DONE" });

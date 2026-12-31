@@ -26,6 +26,54 @@ export async function anyHeldForStoppedShop(tx: Tx, vendorOrderIds: readonly str
   return held > 0;
 }
 
+/** The audit action written when a shop's open part of an order ends because the whole order was cancelled. */
+export const VENDOR_ORDER_ENDED_WITH_ORDER = "VENDOR_ORDER_ENDED_WITH_ORDER";
+/**
+ * Stored on a shop's part that ended with its order, where the shop and staff read it. A fixed sentence:
+ * the reason staff type when they cancel an order can name the shopper, and the shop must not read that.
+ */
+export const ORDER_CANCELLED_REASON = "BeautyBOX cancelled the whole order.";
+
+// The states in which a marketplace shop can see a part and nothing of it is with a rider yet.
+const ENDS_WITH_ORDER: readonly VendorOrderState[] = ["PAID_PENDING_ACCEPT", "ACCEPTED", "READY_FOR_PICKUP", "ON_HOLD"];
+
+/**
+ * Ends every marketplace shop's open part of an order that is cancelled as a whole, in the transaction
+ * that cancels it (cancelOrder, which holds the order). Only the part's own row changes, with one audit
+ * event per part: the cancellation has already given back the order's stock, cancelled the pickup stops
+ * and owes the whole payment, so no stock moves and no refund is recorded here. Without this the shop
+ * would go on seeing the part as waiting or open, with buttons the server refuses.
+ *
+ * A part that is still AWAITING_PAYMENT stays as it is: a shop never sees an unpaid part, and ending it
+ * would put an order nobody paid for in the shop's list. A part with a rider cannot be here, because
+ * cancelOrder refuses once anything was collected. BeautyBOX's own parts follow the order through
+ * syncFirstPartySlices.
+ */
+export async function endShopSlicesWithOrder(tx: Tx, order: { id: string; snapshotRevision: number }, actor: Parameters<typeof audit>[1]["actor"]): Promise<number> {
+  const open = await tx.vendorOrder.findMany({
+    where: { orderId: order.id, snapshotRevision: order.snapshotRevision, supersededAt: null, sellerType: "THIRD_PARTY", state: { in: [...ENDS_WITH_ORDER] } },
+    orderBy: { id: "asc" },
+    select: { id: true, state: true },
+  });
+  const at = now();
+  for (const slice of open) {
+    await tx.vendorOrder.update({
+      where: { id: slice.id },
+      data: { state: "CANCELLED_BEFORE_PICKUP", cancelledAt: at, cancellationReason: ORDER_CANCELLED_REASON, version: { increment: 1 }, updatedAt: at },
+    });
+    await audit(tx, {
+      actor,
+      entityType: "vendor_order",
+      entityId: slice.id,
+      action: VENDOR_ORDER_ENDED_WITH_ORDER,
+      before: { orderId: order.id, state: slice.state },
+      after: { orderId: order.id, state: "CANCELLED_BEFORE_PICKUP", orderState: "CANCELLED" },
+      reason: ORDER_CANCELLED_REASON,
+    });
+  }
+  return open.length;
+}
+
 export type SliceLine = { sellerId: string; lineTotalRwf: bigint };
 export type PlannedSlice = { sellerId: string; sliceIndex: number; subtotalRwf: bigint; lineCount: number };
 

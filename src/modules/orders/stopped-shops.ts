@@ -90,10 +90,12 @@ export async function holdStoppedShopSlices(tx: Tx, orderId: string, at: Date): 
 const DONE: JobOutcome = { kind: "DONE" };
 
 /**
- * The order was cancelled as a whole while this part was still on hold. That cancel gave back the order's
- * stock and owes the whole payment, and leaves a shop's part in the state it had, so the held part is
- * closed here: nothing of a cancelled order stays on hold with a shop. Changes nothing when the order is
- * not cancelled or the part is no longer on hold.
+ * The order is cancelled as a whole and this part is still on hold. A whole-order cancel now ends each
+ * shop's open part itself (endShopSlicesWithOrder, DR-221), so this is reached only for an order that was
+ * cancelled before that change, which left the part in the state it had. That cancel gave back the
+ * order's stock and owes the whole payment, so the held part is only closed here: nothing of a cancelled
+ * order stays on hold with a shop. Changes nothing when the order is not cancelled or the part is no
+ * longer on hold.
  */
 async function endHeldSliceOfCancelledOrder(orderId: string, vendorOrderId: string): Promise<void> {
   await transaction(async (tx) => {
@@ -122,8 +124,8 @@ async function endHeldSliceOfCancelledOrder(orderId: string, vendorOrderId: stri
  * Cancels a slice that holdStoppedShopSlices put on hold, through cancelVendorOrder as the system. The
  * order's version is read before the slice, so any change that lands in between makes the cancel fail
  * with VERSION_CONFLICT and the job looks again. A slice that is no longer on hold (cancelled already,
- * superseded) needs nothing; one whose order was cancelled as a whole meanwhile is closed with it
- * (endHeldSliceOfCancelledOrder). A cancel refused because another payment of the order is unfinished is
+ * superseded, ended with its order by a whole-order cancel) needs nothing; one that an earlier
+ * whole-order cancel left on hold is closed with it (endHeldSliceOfCancelledOrder). A cancel refused because another payment of the order is unfinished is
  * tried again; one refused for good goes to Operations at once (NEEDS_REVIEW), who can cancel the held
  * items from the order (cancelSuspendedSliceAndDispatch).
  */

@@ -12,7 +12,7 @@ import { openRefundCase } from "@/modules/refunds/cases";
 import { OPEN_RETURN_REQUEST_STATES } from "@/modules/returns/policy";
 import { addResidualOrShortfall } from "@/modules/refunds/obligations";
 import { createNotificationIntent } from "@/modules/notifications/intents";
-import { syncFirstPartySlices } from "@/modules/orders/vendor-orders";
+import { endShopSlicesWithOrder, syncFirstPartySlices } from "@/modules/orders/vendor-orders";
 import { lockFulfillmentsAndStops, lockOrderAggregate, lockReceipt, setCommandTimeouts } from "@/modules/shared/locks";
 import { postDeliveryEarnings } from "@/modules/ledger/earnings";
 import { can } from "@/modules/staff/capabilities";
@@ -767,6 +767,8 @@ export async function cancelOrder(tx: Tx, order: Order, reason: string, actor: A
       version: { increment: 1 },
     },
   });
+  // Each marketplace shop's open part ends with the order, so the shop stops seeing it as waiting or open.
+  await endShopSlicesWithOrder(tx, order, actor);
   await queueAlerts(tx, order.id, "CANCELLED");
   // The customer cannot pay this checkout any more; their cart stays editable.
   await tx.checkout.updateMany({ where: { id: order.checkoutId, state: { in: ["EDITING", "REVIEWED", "PAYMENT_PENDING"] } }, data: { state: "EXPIRED" } });

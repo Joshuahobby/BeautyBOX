@@ -688,4 +688,6 @@ Contract version 1.2.29, 30 December 2026 (DR-219). **No path, operation or sche
 
 **Related, no contract text changed.** The count of orders that stand in the way of closing a shop (the owner's `GET /vendor/shop/close` and the staff close) no longer includes a part of an order that was cancelled as a whole. Such a part keeps the state it had, so it used to stand in the way for ever.
 
+**Behaviour since DR-221 (31 December 2026), no contract text changed.** A whole-order cancel now ends each marketplace shop's open part with the order. After staff cancel an order, `GET /vendor/orders` and `GET /vendor/orders/{vendorOrderId}` return that part with `state` `CANCELLED_BEFORE_PICKUP`, a `cancelledAt`, and in the detail the fixed `cancellationReason` "BeautyBOX cancelled the whole order." (never the reason staff typed). The staff order responses show the same state for the part. Every field and value was already in the contract, which stays at version 1.2.29.
+
 **Conformance.** `npm run contract:check` passes. No answer changed shape, so `tests/integration/contract.test.ts` needed no change; the behaviour is tested in `tests/integration/phase2-payment-shop-stops.test.ts`.
