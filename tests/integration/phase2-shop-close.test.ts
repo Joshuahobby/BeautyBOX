@@ -11,7 +11,7 @@ import { createReturnRequest, decideReturnRequest } from "@/modules/returns/requ
 import { now, setClockForTests } from "@/modules/shared/clock";
 import { applyVendorDecision } from "@/modules/staff/vendors";
 import {
-  CLOSED_BY_SHOP_REASON, closeVendorShop, getVendorCloseShop, issueCloseShopStepUp,
+  CLOSED_BY_SHOP_REASON, closeVendorShop, getVendorCloseShop, issueCloseShopStepUp, needsBeautyboxAgreement,
 } from "@/modules/vendors/close-shop";
 import { requireEligibleVendorContext, type VendorContext } from "@/modules/vendors/identity";
 import { getVendorMoney } from "@/modules/vendors/money";
@@ -252,6 +252,20 @@ describe("closing the shop", () => {
 
     await drainJobs();
     expect(await db().vendorNotification.count({ where: { eventType: "VENDOR_SHOP_CLOSED", state: "SENT" } })).toBe(2);
+  });
+
+  it("keeps BeautyBOX's notice on a shop its owner closes while the notice is in force (DR-224)", async () => {
+    const noticed = await shop();
+    const at = new Date(now().getTime() - 3_600_000);
+    await db().seller.update({ where: { id: noticed.vendor.sellerId }, data: { closeNoticeGivenAt: at } });
+    await noticed.close();
+    const closed = await noticed.seller();
+    expect(closed).toMatchObject({ status: "CLOSED", pauseReason: CLOSED_BY_SHOP_REASON, closeNoticeGivenAt: at });
+    // So its owner needs BeautyBOX's agreement to apply for a new shop; an owner who closed with no notice does not.
+    expect(needsBeautyboxAgreement(closed)).toBe(true);
+    const free = await shop();
+    await free.close();
+    expect(needsBeautyboxAgreement(await free.seller())).toBe(false);
   });
 
   it("ends an owner's pause and a BeautyBOX-visible pause marker", async () => {

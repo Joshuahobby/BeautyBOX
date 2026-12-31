@@ -432,6 +432,14 @@ export const staffVendorCloseNoticeInput = z.strictObject({
 });
 export type StaffVendorCloseNoticeInput = z.infer<typeof staffVendorCloseNoticeInput>;
 
+// BeautyBOX agrees that the owner of a shop it closed may apply for a new shop, or takes that back (DR-224).
+export const staffVendorNewShopConsentInput = z.strictObject({
+  expectedVersion: safeInt(1),
+  action: z.enum(["ALLOW", "WITHDRAW"]),
+  reason: staffReason,
+});
+export type StaffVendorNewShopConsentInput = z.infer<typeof staffVendorNewShopConsentInput>;
+
 // A shop's request to move its pickup address (DR-213): confirm it or send it back with a reason.
 export const staffPickupAddressDecisionInput = z.strictObject({
   expectedVersion: safeInt(1),

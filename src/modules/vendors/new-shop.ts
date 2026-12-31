@@ -10,7 +10,7 @@ import { hasPendingIdentityDeletion, identityMatch, lockPersonaGrants, sameEmail
 import { sha256Hex } from "@/server/crypto";
 import { db, transaction, type Db, type Tx } from "@/server/db";
 import { rateLimit } from "@/server/http/rate-limit";
-import { CLOSED_BY_SHOP_REASON, readCloseFacts } from "./close-shop";
+import { CLOSED_BY_SHOP_REASON, needsBeautyboxAgreement, readCloseFacts } from "./close-shop";
 import { mfaRevocationCutoff, VENDOR_MFA_REVOKED_ACTION, type VendorContext } from "./identity";
 
 // A seller whose shop is closed applies for a new shop with the same sign-in (DR-223). Closing is final (Seller
@@ -24,6 +24,12 @@ import { mfaRevocationCutoff, VENDOR_MFA_REVOKED_ACTION, type VendorContext } fr
 //
 // The closed shop must be settled first, because nothing of it can be changed afterwards, its payout account
 // included: no money owed either way, nothing a shopper can still return, no payout on its way.
+//
+// The owner of a shop that closed it themselves applies without asking anyone. The owner of a shop BeautyBOX closed
+// applies only when BeautyBOX has agreed to it (DR-224, Seller Agreement 11.4): an administrator records that on the
+// closed shop (sellers.new_shop_allowed_at, src/modules/staff/close-shop.ts). Agreeing approves nothing. An owner who
+// closed the shop while BeautyBOX's notice to close it was in force needs the agreement too: otherwise closing first
+// would be the way around it.
 
 const copy = {
   ownerOnly: "Only the owner of a closed shop can apply for a new shop here.",
@@ -35,7 +41,7 @@ const kigaliDay = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Kigali", 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type NewShopBlockerCode =
-  | "APPLICATIONS_CLOSED" | "ACTIVE_ORDERS" | "BALANCE_OWED_TO_SHOP" | "BALANCE_BELOW_ZERO" | "RETURN_PERIOD_OPEN"
+  | "NEEDS_BEAUTYBOX_AGREEMENT" | "APPLICATIONS_CLOSED" | "ACTIVE_ORDERS" | "BALANCE_OWED_TO_SHOP" | "BALANCE_BELOW_ZERO" | "RETURN_PERIOD_OPEN"
   | "OPEN_RETURN_REQUESTS" | "PAYOUT_IN_PROGRESS";
 export type NewShopBlocker = { code: NewShopBlockerCode; message: string };
 /** What the owner of a closed shop reads before applying again. An empty list means the application can start. */
@@ -43,11 +49,13 @@ export type VendorNewShop = { closedSellerId: string; blockers: NewShopBlocker[]
 
 const factsSelect = {
   id: true, type: true, status: true, payoutMethod: true, payoutDestinationMasked: true,
-  payoutDestinationVerifiedAt: true, payoutAccountUpdatedAt: true,
+  payoutDestinationVerifiedAt: true, payoutAccountUpdatedAt: true, pauseReason: true, newShopAllowedAt: true,
+  closeNoticeGivenAt: true,
 } as const;
 type ShopFacts = {
-  id: string; payoutMethod: string | null; payoutDestinationMasked: string | null;
+  id: string; status: string; payoutMethod: string | null; payoutDestinationMasked: string | null;
   payoutDestinationVerifiedAt: Date | null; payoutAccountUpdatedAt: Date | null;
+  pauseReason: string | null; newShopAllowedAt: Date | null; closeNoticeGivenAt: Date | null;
 };
 
 /** Everything that stands between a closed shop's owner and a new application, in the order to deal with it. Read-only. */
@@ -58,6 +66,16 @@ export async function newShopBlockers(client: Tx | Db, seller: ShopFacts, at: Da
     client.vendorPayout.count({ where: { sellerId: seller.id, state: { in: ["DRAFT", "PROCESSING", "NEEDS_REVIEW"] } } }),
   ]);
   const blockers: NewShopBlocker[] = [];
+  // Said first: nothing else on the list matters until BeautyBOX has agreed.
+  if (needsBeautyboxAgreement(seller) && !seller.newShopAllowedAt) {
+    const why = seller.pauseReason === CLOSED_BY_SHOP_REASON
+      ? "BeautyBOX had given notice that it would close this shop when you closed it."
+      : "BeautyBOX closed this shop.";
+    blockers.push({
+      code: "NEEDS_BEAUTYBOX_AGREEMENT",
+      message: `${why} You can apply for a new shop only after BeautyBOX has agreed to it (Seller Agreement, section 11.4). Contact BeautyBOX support.`,
+    });
+  }
   if (!settings.vendorSignupEnabled) {
     blockers.push({ code: "APPLICATIONS_CLOSED", message: "Seller applications are closed for now." });
   }
@@ -150,7 +168,11 @@ export async function startNewShop(
     const at = now();
     // Read under the shop's lock: a payout or a ledger entry may have been written since the page was read.
     const [blocker] = await newShopBlockers(tx, seller, at);
-    if (blocker) throw new DomainError(blocker.code === "APPLICATIONS_CLOSED" ? "FORBIDDEN" : "ACTION_NOT_ALLOWED", copy.blockedPrefix + blocker.message);
+    if (blocker) {
+      // Not allowed to apply at all (403), or not yet (409).
+      const notAllowed = blocker.code === "APPLICATIONS_CLOSED" || blocker.code === "NEEDS_BEAUTYBOX_AGREEMENT";
+      throw new DomainError(notAllowed ? "FORBIDDEN" : "ACTION_NOT_ALLOWED", copy.blockedPrefix + blocker.message);
+    }
 
     // The sign-in must still be free to hold a shop: no staff member has the account or the address, no other
     // sign-in has a shop under the same address, and the account is not about to be deleted. The owner's own
@@ -261,13 +283,18 @@ export async function staffEarlierShops(client: Tx | Db, sellerId: string): Prom
       OR: owners.map((owner) => ({ authUserId: owner.authUserId, supersededAt: owner.supersededAt ? { lt: owner.supersededAt } : { not: null } })),
     },
     orderBy: { supersededAt: "desc" },
-    select: { supersededAt: true, seller: { select: { id: true, name: true, pauseReason: true } } },
+    select: { supersededAt: true, seller: { select: { id: true, name: true, pauseReason: true, closeNoticeGivenAt: true } } },
   });
-  return rows.map((row) => ({
-    sellerId: row.seller.id, name: row.seller.name, until: row.supersededAt!.toISOString(),
-    closedByShop: row.seller.pauseReason === CLOSED_BY_SHOP_REASON,
-    closeReason: row.seller.pauseReason === CLOSED_BY_SHOP_REASON ? null : row.seller.pauseReason,
-  }));
+  return rows.map((row) => {
+    const closedByShop = row.seller.pauseReason === CLOSED_BY_SHOP_REASON;
+    return {
+      sellerId: row.seller.id, name: row.seller.name, until: row.supersededAt!.toISOString(), closedByShop,
+      // The reviewer of the new application reads that BeautyBOX was about to close the shop its owner closed.
+      closeReason: !closedByShop ? row.seller.pauseReason
+        : row.seller.closeNoticeGivenAt ? `Closed by the owner after BeautyBOX gave notice on ${kigaliDay.format(row.seller.closeNoticeGivenAt)} that it would close the shop`
+        : null,
+    };
+  });
 }
 
 /** For a closed shop's staff page: the shop its owner signs in for now, after applying again, if any. */

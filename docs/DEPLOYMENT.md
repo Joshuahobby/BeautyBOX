@@ -1116,6 +1116,53 @@ ROLLBACK;
 
 **With 0, the rollback is clean:** the previous build ignores the column, a closed shop's owner simply has no "New shop" section, and a second membership for a sign-in is still refused, by the partial index. **With 1 or more, do not roll back past this change; fix forward.** An earlier build finds a seller's membership by `auth_user_id` alone and would take whichever of the two rows the database returns first, so a returning seller could be signed in to the closed shop one moment and to the new one the next. Their money is not at risk (a closed shop accepts no change but its payout account, and that needs a code), but their pages would be wrong.
 
+### BeautyBOX's consent to a new shop (31 December 2026)
+
+One migration (DR-224, CC-68): `20261231100000_phase2_new_shop_consent`. **Not applied to any hosted database. It needs the founder's go-ahead, and so does the merge.** The new build reads the new column every time it reads a shop, so apply the migration **before** the merge; without it the seller and staff pages fail.
+
+What it changes: one nullable column, `commerce.sellers.new_shop_allowed_at`, and the check `sellers_new_shop_allowed_check`, which keeps the column empty unless the shop's status is `CLOSED`. It changes no row. It takes an exclusive lock on `commerce.sellers` with `NOWAIT`: after contention the migration stops, changes nothing and can be run again.
+
+**Before the hosted apply**, in order; stop at the first one that fails:
+
+1. **DR-037 compatibility of the live build** on the new schema: run its whole integration suite on a database that has the new migration, for the revision both hosts serve. The live build never names the column, so every shop has it empty and the check refuses nothing that build does.
+2. **This read-only query.**
+
+   ```sql
+   BEGIN READ ONLY;
+   -- the column is not there yet: must be 0
+   SELECT count(*) FROM information_schema.columns
+    WHERE table_schema = 'commerce' AND table_name = 'sellers' AND column_name = 'new_shop_allowed_at';
+   -- nor the check: must be 0
+   SELECT count(*) FROM pg_constraint WHERE conname = 'sellers_new_shop_allowed_check';
+   -- no shop has accepted the Seller Agreement yet: must be 0 (see below)
+   SELECT count(*) FROM commerce.sellers WHERE type = 'THIRD_PARTY' AND agreement_version IS NOT NULL;
+   -- closed marketplace shops: a number to know, not a condition
+   SELECT count(*) FROM commerce.sellers WHERE type = 'THIRD_PARTY' AND status = 'CLOSED';
+   ROLLBACK;
+   ```
+
+   **If a shop has accepted the agreement, stop before the merge.** This change rewords sections 11.3 and 11.4 under the version `2026-12-v1`, which is right only while nobody has accepted that version. With 1 or more, the wording has to ship as a new version first (a code change: the version, its date and the acceptance rule of DR-175), so tell the founder. On 31 December 2026 at 07:53 UTC the count was 0, and so was the count of closed marketplace shops. The migration itself is safe to apply either way.
+
+   Each closed marketplace shop that BeautyBOX closed needs consent before its owner can apply, from the moment the new build is live. An owner who was offered "Apply for a new shop" under the earlier rule and has not applied is no longer offered it.
+3. **The read-only plan** (the same commands as for M4b above). It must report `35 applied; 1 pending: 20261231100000_phase2_new_shop_consent` and nothing else.
+
+**After the apply, before merging:**
+
+```sql
+BEGIN READ ONLY;
+-- the column and the check exist: must be 1 and 1
+SELECT count(*) FROM information_schema.columns
+ WHERE table_schema = 'commerce' AND table_name = 'sellers' AND column_name = 'new_shop_allowed_at';
+SELECT count(*) FROM pg_constraint WHERE conname = 'sellers_new_shop_allowed_check';
+-- nobody has been given consent yet: must be 0
+SELECT count(*) FROM commerce.sellers WHERE new_shop_allowed_at IS NOT NULL;
+ROLLBACK;
+```
+
+Then the read-only plan must report `36 applied; 0 pending`. **After the merge, on staging only,** with a synthetic shop that has no orders and no money: as an administrator close it from its staff page ("Close this shop", at once), then check as its owner that the closed-shop page says BeautyBOX closed the shop and offers no button. On the staff page, check the section "New shop for the owner" reads "Not given", give consent with a reason, and check it reads "Given" with the time and offers "Withdraw consent". As the owner, check "Apply for a new shop" is now offered. Withdraw the consent and check it is gone again. As Operations, check the section shows no button. Check that the two e-mails arrive at an address the founder controls, and that neither carries the reason. **Do not close a real shop to test it: closing cannot be undone.**
+
+**Rollback.** Leave the column and the check in place: the previous build ignores the column. Under that build the owner of a shop BeautyBOX closed can apply without consent again, as DR-223 built it, and nobody can give or withdraw consent; consent already given stays recorded and takes effect again with the new build. The agreement's text goes back with the build, so 11.3 would again say "contact us" where the product offers the application.
+
 ### Vercel settings
 
 Check the linked project in `.vercel/project.json` and validate the file with `serverEnv()` first. The script checks app settings but cannot establish project identity. The production slot of a dedicated staging project serves staging.
