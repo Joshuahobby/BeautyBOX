@@ -71,6 +71,58 @@ export const MONEY_COPY = {
   reload: "Reload the page",
 } as const;
 
+/**
+ * The payout-account screen (DR-222): the owner of an approved shop, or of a closed one, changes where BeautyBOX
+ * pays the shop, with an e-mailed code. Wording for the founder to adjust here.
+ */
+export const PAYOUT_ACCOUNT_COPY = {
+  title: "Payout account",
+  lead: "BeautyBOX pays your shop to this account. To add or change it, we e-mail you a code to make sure it is you. Payouts then wait 24 hours, and until BeautyBOX has checked the new account.",
+  current: "Your payout account now",
+  none: MONEY_COPY.noAccount,
+  newAccount: "New payout account",
+  method: "Payout method",
+  bankNumber: "Bank account number",
+  bankHelp: "Letters and digits only, 6 to 34 characters.",
+  mobileNumber: "Mobile Money number",
+  mobileHelp: "A Rwanda mobile number registered for Mobile Money.",
+  holder: "Name on the account",
+  holderHelp: "Must match the name on your National ID or RDB certificate so payouts are not delayed.",
+  send: "Send me a code",
+  sending: "Sending the code",
+  codeSent: (email: string | null) => `We sent a 6-digit code to ${email ?? "your e-mail address"}. It works for 10 minutes and only for the account below.`,
+  code: "6-digit code",
+  confirm: "Save this payout account",
+  confirming: "Saving your payout account",
+  resend: "Send a new code",
+  edit: "Change the details",
+  savedTitle: "Your payout account is saved",
+  savedBody: "Payouts wait 24 hours, and until BeautyBOX has checked the new account. We have e-mailed you about the change.",
+  sameTitle: "This is already your payout account",
+  sameBody: "Nothing was changed.",
+  failed: "Something went wrong. Please try again.",
+  expired: "Your code has expired. Send a new one.",
+  codeDigits: "Enter the 6 digits from the e-mail.",
+  change: "Change payout account",
+  add: "Add a payout account",
+  ownerOnly: "Only the owner of an approved shop can change the payout account.",
+  ownerOnlyClosed: "Only the owner of the shop can change the payout account.",
+  backToMoney: "Back to Money",
+  backToSettings: "Back to shop settings",
+  backToClosed: "Back to your closed shop",
+} as const;
+
+/**
+ * The line under the "Verified" or "Waiting for verification" pill on the payout-account screen: what still stands
+ * between the shop and a payout to this account. `waitsUntil` is the end of the 24-hour wait as the seller reads it.
+ * Null when the account is checked and no wait is running.
+ */
+export function payoutAccountWait(account: { verifiedAt: string | null }, waitsUntil: string | null): string | null {
+  const wait = waitsUntil ? `No payout before ${waitsUntil}.` : null;
+  if (account.verifiedAt) return wait;
+  return wait ? `BeautyBOX checks this account before it pays you. ${wait}` : "BeautyBOX checks this account before it pays you.";
+}
+
 const plural = new Intl.PluralRules("en-US");
 
 /** The part of that amount an open return request holds back (Phase 2 M4b): how much, never who asked or why. */
@@ -91,7 +143,8 @@ export type ClosedShopNote = { tone: "info" | "warning"; title: string; body: st
 /**
  * What a closed shop reads at the top of its money screen. The owner can close a shop only when it is owed money that can be
  * paid or nothing, but BeautyBOX can close one that owes BeautyBOX, or is owed money with no payout account Finance has
- * checked, so this never promises a payout the shop will not get.
+ * checked, so this never promises a payout the shop will not get. A closed shop's owner can still add or change the
+ * payout account (DR-222), and the note says so where that is what stands in the way.
  */
 export function closedShopNote(money: { totalRwf: number; hasAccount: boolean; accountChecked: boolean; payoutHoldActive: boolean }): ClosedShopNote {
   const statements = "Your statements stay here to read.";
@@ -104,13 +157,13 @@ export function closedShopNote(money: { totalRwf: number; hasAccount: boolean; a
   if (!money.hasAccount) {
     return {
       tone: "warning", title: "BeautyBOX cannot pay you yet",
-      body: `BeautyBOX holds money for your shop but has no payout account for it, and a closed shop cannot add one. Contact BeautyBOX support. ${statements}`,
+      body: `BeautyBOX holds money for your shop but has no payout account for it. Add one under Payout account below. BeautyBOX pays you once it has checked the account. ${statements}`,
     };
   }
   if (!money.accountChecked) {
     return {
       tone: "warning", title: "BeautyBOX cannot pay you yet",
-      body: `BeautyBOX has not checked your payout account yet, so it cannot pay it. Contact BeautyBOX support. ${statements}`,
+      body: `BeautyBOX has not checked your payout account yet, so it cannot pay it. If the account under Payout account below is wrong, change it there. ${statements} ${ask}`,
     };
   }
   if (money.payoutHoldActive) {

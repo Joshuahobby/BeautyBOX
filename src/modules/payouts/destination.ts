@@ -16,7 +16,7 @@ import { queueSecurityNotices } from "@/modules/vendors/notice-recipients";
 import { canonicalJson, decryptField, encryptField, hashToken, sha256Hex } from "@/server/crypto";
 import { db, transaction, type Tx } from "@/server/db";
 import { vendorOnboardingDraftInput, type VendorOnboardingDraftInput } from "@/server/http/vendor-schemas";
-import { invalidateDraftPayouts } from "./payouts";
+import { DESTINATION_COOLDOWN_MS, invalidateDraftPayouts } from "./payouts";
 
 type Destination = NonNullable<VendorOnboardingDraftInput["payout"]>;
 
@@ -36,25 +36,21 @@ export function destinationChange(seller: Seller, payout: Destination) {
   };
 }
 
-async function lockApprovedShop(tx: Tx, sellerId: string, version: number) {
-  const [seller] = await lockSellers(tx, [sellerId]);
-  if (seller?.type !== "THIRD_PARTY") throw notFound();
-  if (seller.version !== version) throw new DomainError("VERSION_CONFLICT", "The shop changed. Reload before continuing.");
-  if (!seller.isActive || seller.status !== "APPROVED") throw new DomainError("ACTION_NOT_ALLOWED", "This shop must be active and approved.");
-  return seller;
-}
+const VERSION_CHANGED = () => new DomainError("VERSION_CONFLICT", "The shop changed. Reload before continuing.");
+const NOT_PAYABLE = () => new DomainError("ACTION_NOT_ALLOWED", "This shop must be active and approved, or closed.");
+/** An approved shop, or a closed one: the two BeautyBOX can owe money and pay. */
+const payable = (seller: Pick<Seller, "isActive" | "status">) => seller.isActive && (seller.status === "APPROVED" || seller.status === "CLOSED");
 
 /**
- * The shop whose payout account Finance checks: an approved shop, or a closed one. BeautyBOX can close a shop whose
- * account was never checked (DR-216) and still owes it money, so Finance must be able to check it afterwards.
+ * The shop whose payout account its owner changes and Finance checks: an approved shop, or a closed one. BeautyBOX can
+ * close a shop that has no account Finance has checked (DR-216) and still owes it money, so the owner must be able to
+ * give or correct the account afterwards (DR-222) and Finance to check it.
  */
-async function lockVerifiableShop(tx: Tx, sellerId: string, version: number) {
+async function lockPayableShop(tx: Tx, sellerId: string, version: number) {
   const [seller] = await lockSellers(tx, [sellerId]);
   if (seller?.type !== "THIRD_PARTY") throw notFound();
-  if (seller.version !== version) throw new DomainError("VERSION_CONFLICT", "The shop changed. Reload before continuing.");
-  if (!seller.isActive || (seller.status !== "APPROVED" && seller.status !== "CLOSED")) {
-    throw new DomainError("ACTION_NOT_ALLOWED", "This shop must be active and approved, or closed.");
-  }
+  if (seller.version !== version) throw VERSION_CHANGED();
+  if (!payable(seller)) throw NOT_PAYABLE();
   return seller;
 }
 
@@ -79,7 +75,7 @@ export async function verifyPayoutDestination(
     const destinationVersion = input.expectedDestinationVersion;
     // Keep the original timestamp for a retry even if the shop subsequently edits its details.
     if (claim.kind === "REPLAY") return { verifiedAt: claim.resourceId, destinationVersion };
-    const seller = await lockVerifiableShop(tx, sellerId, input.expectedVersion);
+    const seller = await lockPayableShop(tx, sellerId, input.expectedVersion);
     if (seller.payoutDestinationVersion !== destinationVersion) throw new DomainError("VERSION_CONFLICT", "The payout destination changed. Reload and verify it again.");
     if (!seller.payoutMethod || !seller.payoutDestinationEncrypted || !seller.payoutDestinationMasked || !seller.payoutAccountHolderName) {
       throw new DomainError("ACTION_NOT_ALLOWED", "The shop has not supplied a payout destination.");
@@ -106,8 +102,15 @@ export async function verifyPayoutDestination(
 
 type DestinationEdit = { expectedVersion: number; payout: Destination };
 
+/** Only the owner, and only of an approved or closed shop: an application changes its account in the form (DR-222). */
+function assertOwnerOfPayableShop(ctx: VendorContext) {
+  if (ctx.role !== "OWNER" || (ctx.sellerStatus !== "APPROVED" && ctx.sellerStatus !== "CLOSED")) {
+    throw new DomainError("FORBIDDEN", "Only the owner of an approved or closed shop can change payout details.");
+  }
+}
+
 function bindEdit(ctx: VendorContext, input: DestinationEdit) {
-  if (ctx.role !== "OWNER" || ctx.sellerStatus !== "APPROVED") throw new DomainError("FORBIDDEN", "Only the approved shop owner can change payout details.");
+  assertOwnerOfPayableShop(ctx);
   const parsed = vendorOnboardingDraftInput.shape.payout.unwrap().safeParse(input.payout);
   if (!parsed.success) throw new DomainError("VALIDATION_ERROR", "Check the payout details.");
   const binding = {
@@ -117,10 +120,19 @@ function bindEdit(ctx: VendorContext, input: DestinationEdit) {
   return { binding, payout: parsed.data };
 }
 
+/**
+ * E-mails the owner a code for exactly this account and this version of the shop. No code is sent for a shop that has
+ * changed since the page was read, or that can no longer be paid: the change would be refused anyway. An unchanged
+ * account still gets a code; saving it then changes nothing.
+ */
 export async function issuePayoutDestinationStepUp(ctx: VendorContext, input: DestinationEdit) {
   const { binding } = bindEdit(ctx, input);
-  const { challengeId, expiresAt } = await issueStepUpChallenge(ctx, binding);
-  return { challengeId, expiresAt };
+  const seller = await db().seller.findUnique({ where: { id: ctx.sellerId }, select: { type: true, version: true, isActive: true, status: true } });
+  if (seller?.type !== "THIRD_PARTY") throw notFound();
+  if (seller.version !== input.expectedVersion) throw VERSION_CHANGED();
+  if (!payable(seller)) throw NOT_PAYABLE();
+  const { expiresAt, ...challenge } = await issueStepUpChallenge(ctx, binding);
+  return { ...challenge, expiresAt: expiresAt.toISOString() };
 }
 
 export async function updateVendorPayoutDestination(
@@ -148,7 +160,7 @@ export async function updateVendorPayoutDestination(
     if (claim.kind === "REPLAY") return;
     // MFA reset and onboarding also take the membership before the seller.
     await verifyAndConsumeStepUpChallenge(tx, ctx, { ...challenge, proof });
-    const seller = await lockApprovedShop(tx, sellerId, input.expectedVersion);
+    const seller = await lockPayableShop(tx, sellerId, input.expectedVersion);
     const change = destinationChange(seller, payout);
     if (change) {
       await tx.seller.update({ where: { id: sellerId }, data: { ...change, version: { increment: 1 } } });
@@ -164,4 +176,37 @@ export async function updateVendorPayoutDestination(
     }
     await completeIdempotencyKey(tx, claim.recordId, { resourceType: "seller", resourceId: sellerId, responseStatus: 200 });
   });
+}
+
+/** What the owner reads about the shop's payout account: masked, never the full number. */
+export type VendorPayoutAccount = {
+  /** The shop's version: sent back with the request for a code and with the change. */
+  version: number;
+  shopStatus: "APPROVED" | "CLOSED";
+  account: { method: string; destinationMasked: string; accountHolderName: string; verifiedAt: string | null; updatedAt: string | null } | null;
+  /** Payouts wait a day after a change (DESTINATION_COOLDOWN_MS). The end of that wait, or null when it is over. */
+  payoutsWaitUntil: string | null;
+};
+
+export async function getVendorPayoutAccount(ctx: VendorContext): Promise<VendorPayoutAccount> {
+  assertOwnerOfPayableShop(ctx);
+  const seller = await db().seller.findUnique({
+    where: { id: ctx.sellerId },
+    select: {
+      type: true, version: true, status: true, payoutMethod: true, payoutDestinationMasked: true, payoutAccountHolderName: true,
+      payoutDestinationVerifiedAt: true, payoutAccountUpdatedAt: true,
+    },
+  });
+  if (seller?.type !== "THIRD_PARTY" || (seller.status !== "APPROVED" && seller.status !== "CLOSED")) throw notFound();
+  const has = seller.payoutMethod !== null && seller.payoutDestinationMasked !== null && seller.payoutAccountHolderName !== null;
+  const waitUntil = has && seller.payoutAccountUpdatedAt ? new Date(seller.payoutAccountUpdatedAt.getTime() + DESTINATION_COOLDOWN_MS) : null;
+  return {
+    version: seller.version,
+    shopStatus: seller.status,
+    account: has ? {
+      method: seller.payoutMethod!, destinationMasked: seller.payoutDestinationMasked!, accountHolderName: seller.payoutAccountHolderName!,
+      verifiedAt: seller.payoutDestinationVerifiedAt?.toISOString() ?? null, updatedAt: seller.payoutAccountUpdatedAt?.toISOString() ?? null,
+    } : null,
+    payoutsWaitUntil: waitUntil && waitUntil.getTime() > now().getTime() ? waitUntil.toISOString() : null,
+  };
 }

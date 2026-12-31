@@ -155,8 +155,8 @@ test("the Close this shop section fits a phone and a desktop, and only an admini
     await expect(section).toBeVisible();
     await expect(section.getByText("BeautyBOX owes the shop", { exact: true })).toBeVisible();
     await expect(section.getByText("RWF 4,000", { exact: true })).toBeVisible();
-    // This synthetic shop has no payout account at all, and a closed shop cannot add one: the warning says so.
-    await expect(section.getByText(/has no payout account\. A closed shop cannot add one/)).toBeVisible();
+    // This synthetic shop has no payout account at all. The owner can still add one after the closing (DR-222): the warning says so.
+    await expect(section.getByText(/has no payout account, so BeautyBOX cannot pay it yet\. The owner can still add one after the shop is closed/)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectAccessible(page, `Close this shop at ${width}px`);
 
@@ -164,7 +164,7 @@ test("the Close this shop section fits a phone and a desktop, and only an admini
     await section.getByRole("button", { name: "Close shop for good" }).click();
     const dialog = page.getByRole("alertdialog", { name: `Close ${shop.shopName} for good` });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("BeautyBOX owes the shop RWF 4,000. Paying it needs a payout account that Finance has checked, and a closed shop cannot add or change one.")).toBeVisible();
+    await expect(dialog.getByText("BeautyBOX owes the shop RWF 4,000. Paying it needs a payout account that Finance has checked. The owner can still add or change it after the shop is closed.")).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectAccessible(page, `Close dialog at ${width}px`);
     await page.keyboard.press("Escape");
@@ -208,7 +208,8 @@ test("a shop BeautyBOX closed reads what is true about its money, and is not pro
   await signInAs(owed);
   await page.goto("/vendor/closed");
   await expect(page.getByText("BeautyBOX cannot pay you yet", { exact: true })).toBeVisible();
-  await expect(page.getByText(/no payout account for it, and a closed shop cannot add one/)).toBeVisible();
+  await expect(page.getByText(/no payout account for it\. Add one under Payout account below/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add a payout account" })).toHaveAttribute("href", "/vendor/closed/payout-account");
   await expect(page.getByText(/BeautyBOX pays the balance below/)).toHaveCount(0);
   await expectNoHorizontalScroll(page);
   await expectAccessible(page, "A closed shop with money and no payout account");

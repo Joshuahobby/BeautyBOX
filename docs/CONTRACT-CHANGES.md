@@ -691,3 +691,24 @@ Contract version 1.2.29, 30 December 2026 (DR-219). **No path, operation or sche
 **Behaviour since DR-221 (31 December 2026), no contract text changed.** A whole-order cancel now ends each marketplace shop's open part with the order. After staff cancel an order, `GET /vendor/orders` and `GET /vendor/orders/{vendorOrderId}` return that part with `state` `CANCELLED_BEFORE_PICKUP`, a `cancelledAt`, and in the detail the fixed `cancellationReason` "BeautyBOX cancelled the whole order." (never the reason staff typed). The staff order responses show the same state for the part. Every field and value was already in the contract, which stays at version 1.2.29.
 
 **Conformance.** `npm run contract:check` passes. No answer changed shape, so `tests/integration/contract.test.ts` needed no change; the behaviour is tested in `tests/integration/phase2-payment-shop-stops.test.ts`.
+
+## CC-66 — The owner changes the shop's payout account (Phase 2)
+
+Contract version 1.2.30, 31 December 2026 (DR-222). Strictly additive: 1 new path with 2 operations and 2 new schemas, one new value of an existing field and one new field on an existing request. The contract goes from 177 paths, 211 operations and 242 schemas to 178, 213 and 244. Paths are relative to `/api/v1`. No migration.
+
+**New path.**
+
+| Path | What it does |
+| --- | --- |
+| `GET /vendor/payout-account` (`getVendorPayoutAccount`) | The payout account BeautyBOX holds for the signed-in shop, masked: `VendorPayoutAccount` with the shop's `version`, its `shopStatus` (`APPROVED` or `CLOSED`), the `account` (method, masked number, name on the account, `verifiedAt`, `updatedAt`; null when there is none) and `payoutsWaitUntil`, the end of the 24-hour wait after a change, or null. The full number is never returned. |
+| `POST /vendor/payout-account` (`changeVendorPayoutAccount`) | Gives a new account (`VendorPayoutAccountInput`: `expectedVersion`, `payout`, `stepUp` with `challengeId` and `code`). Needs an `Idempotency-Key`. Answers with the `VendorPayoutAccount` as it is now. |
+
+**Who.** Only the owner of an `APPROVED` or `CLOSED` shop; anyone else is 403 `FORBIDDEN` (a manager; a shop that is still applying, which gives its account with `PUT /vendor/onboarding`; a suspended shop). The shop is the session's: a different `expectedSellerId` is 409 `ACCOUNT_CHANGED`.
+
+**The code.** `POST /vendor/step-up` takes a new action, `VENDOR_PAYOUT_DESTINATION`, with `expectedVersion` and a new field `payout`, the exact account the code is for. `payout` is refused with every other action, and `address` and `payload` are refused with this one. No code is sent when the shop changed since the page was read (409 `VERSION_CONFLICT`). **It is the only action a closed shop's owner may ask a code for;** every other action answers 403 `FORBIDDEN` for a closed shop. The one-minute wait between codes and the limit of 5 requests in 30 minutes apply as for the other actions.
+
+**What the change does.** A wrong, expired, spent or other-account code is 401 `UNAUTHORIZED` with the reason `PROOF_REJECTED`, and five wrong guesses use the code up. A shop that changed since is 409 `VERSION_CONFLICT`. After a change the account is not verified: nothing is paid to it until `payoutsWaitUntil` has passed and Finance has checked it with `POST /staff/vendors/{sellerId}/payout-destination/verify`; a payout that was being prepared for the old account is cancelled and its money goes back to the shop's balance; the shop's owners and contact address are e-mailed, without any detail of the account. Sending the account that is already saved spends the code, changes nothing, keeps `version` and tells nobody. Repeating a request with the same key returns the account as it is now and spends no second code.
+
+**Changed behaviour of an existing operation, no contract shape changed.** `POST /staff/vendors/{sellerId}/payout-destination/verify` (`verifyPayoutDestination`) now also accepts a `CLOSED` shop. Before, it answered 409 `ACTION_NOT_ALLOWED` for every shop that was not approved, so a closed shop's account could never be checked. `GET /vendor/shop/close` (`VendorCloseShop`) keeps its shape; the text of the blocker about a missing or unchecked payout account now points to the new screen.
+
+**Conformance.** `npm run contract:check` passes. `tests/integration/contract.test.ts` checks both operations and the new action against the contract's shapes ("the owner of an approved or closed shop changes the payout account with a code (CC-66)"); the rules are tested in `tests/integration/phase2-payout-account.test.ts`.

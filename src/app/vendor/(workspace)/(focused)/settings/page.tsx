@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
 import { ENTITY_TYPE_LABEL, PAYOUT_METHOD_LABEL, VENDOR_SHELL_COPY } from "@/components/vendor/labels";
+import { PAYOUT_ACCOUNT_COPY } from "@/components/vendor/money-labels";
 import { NoVendorAccess } from "@/components/vendor/NoVendorAccess";
 import { VendorBackBar } from "@/components/vendor/VendorBackBar";
 import styles from "@/components/vendor/Vendor.module.css";
@@ -67,6 +68,11 @@ export default async function VendorSettingsPage() {
         ) : (
           <p>Not set yet.</p>
         )}
+        {access.vendor.role === "OWNER" && access.vendor.sellerStatus === "APPROVED" ? (
+          <p>
+            <Link href="/vendor/payout-account" className={styles.actionLink}>{shop.payout ? PAYOUT_ACCOUNT_COPY.change : PAYOUT_ACCOUNT_COPY.add}</Link>
+          </p>
+        ) : null}
       </section>
 
       <Notice title="Commission, publishing and payout holds">

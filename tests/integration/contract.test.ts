@@ -147,6 +147,7 @@ import * as staffPickupAddress from "@/app/api/v1/staff/vendors/[sellerId]/picku
 import * as staffPickupAddressDecision from "@/app/api/v1/staff/vendors/[sellerId]/pickup-address/[changeId]/decision/route";
 import * as vendorShopStatus from "@/app/api/v1/vendor/shop-status/route";
 import * as vendorCloseShop from "@/app/api/v1/vendor/close-shop/route";
+import * as vendorPayoutAccount from "@/app/api/v1/vendor/payout-account/route";
 import * as staffPayoutResolve from "@/app/api/v1/staff/payouts/[payoutId]/resolve/route";
 import * as refundMismatch from "@/app/api/v1/staff/refunds/[refundId]/mismatch/route";
 import * as payoutDestinationVerify from "@/app/api/v1/staff/vendors/[sellerId]/payout-destination/verify/route";
@@ -3072,6 +3073,78 @@ describe("API contract conformance (v1.1)", () => {
     await call(vendorCloseShop.GET, "GET", path, { vendor: shopA.session, status: 403 });
     await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version + 1 }, { status: 403 });
     expect((await call(vendorCloseShop.GET, "GET", path, { vendor: shopB.session })).body).toMatchObject({ version: busyVersion });
+    expectConformance();
+  });
+
+  it("the owner of an approved or closed shop changes the payout account with a code (CC-66)", async () => {
+    // The rules (who may, what a change does to payouts, the notices, the audit, a closed shop being paid) are in
+    // phase2-payout-account.test.ts; here every operation answers over HTTP in the contract's shape.
+    setAdaptersForTests({ sms, email: new FakeEmailAdapter({ persist: false }) });
+    const shopA = await approvedVendor();
+    const shopB = await approvedVendor();
+    const path = "/vendor/payout-account";
+    const ACTION = "VENDOR_PAYOUT_DESTINATION";
+    const payout = { method: "BANK_TRANSFER", destination: "RW00 1234 5678 9012", accountHolderName: "Closing Corner Ltd" };
+    const momo = { method: "MTN_MOMO_RWA", destination: "0788 123 457", accountHolderName: "Closing Corner Ltd" };
+    const stepUp = (body: Json, opts: { vendor?: string; status?: number } = {}) =>
+      call(vendorStepUp.POST, "POST", "/vendor/step-up", { vendor: opts.vendor ?? shopA.session, status: opts.status, body });
+    const change = (body: Json, opts: { vendor?: string | null; status?: number; idempotencyKey?: string } = {}) =>
+      call(vendorPayoutAccount.POST, "POST", path, { vendor: opts.vendor === undefined ? shopA.session : opts.vendor ?? undefined, status: opts.status, idempotencyKey: opts.idempotencyKey, body });
+
+    // Reading: nothing saved yet, and only for the shop the session belongs to.
+    await call(vendorPayoutAccount.GET, "GET", path, { status: 401 });
+    const empty = await call(vendorPayoutAccount.GET, "GET", path, { vendor: shopA.session });
+    expect(empty.body).toMatchObject({ shopStatus: "APPROVED", account: null, payoutsWaitUntil: null });
+    const version = empty.body.version as number;
+    await call(vendorPayoutAccount.GET, "GET", `${path}?expectedSellerId=${shopB.sellerId}`, { vendor: shopA.session, status: 409 });
+
+    // The code: only for one exact account at the shop's current version.
+    await stepUp({ action: ACTION, expectedVersion: version }, { status: 422 });
+    await stepUp({ action: ACTION, payout }, { status: 422 });
+    await stepUp({ action: ACTION, expectedVersion: version, payout: { ...payout, destination: "12" } }, { status: 422 });
+    await stepUp({ action: ACTION, expectedVersion: version, payout, address: {} }, { status: 422 });
+    await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version, payout }, { status: 422 });
+    await stepUp({ action: ACTION, expectedVersion: version + 1, payout }, { status: 409 });
+    expect(await db().stepUpChallenge.count({ where: { sellerId: shopA.sellerId } })).toBe(0);
+    const issued = await stepUp({ action: ACTION, expectedVersion: version, payout });
+    expect(Object.keys(issued.body).sort()).toEqual(["challengeId", "expiresAt"]);
+    const { code } = await vendorCode(issued.body.challengeId as string);
+    const request = { expectedVersion: version, payout, stepUp: { challengeId: issued.body.challengeId, code } };
+
+    // The change: refused without the right code, account or shop, then done once.
+    await change(request, { vendor: null, status: 401 });
+    await change({ ...request, extra: true }, { status: 422 });
+    await change({ ...request, expectedSellerId: shopB.sellerId }, { status: 409 });
+    await change({ ...request, stepUp: { ...request.stepUp, code: code === "000000" ? "111111" : "000000" } }, { status: 401 });
+    await change({ ...request, payout: { ...payout, accountHolderName: "Somebody Else" } }, { status: 401 });
+    const changed = await change(request, { idempotencyKey: "contract-payout-1" });
+    expect(changed.body).toMatchObject({
+      version: version + 1, shopStatus: "APPROVED",
+      account: { method: "BANK_TRANSFER", destinationMasked: "••••9012", accountHolderName: "Closing Corner Ltd", verifiedAt: null },
+    });
+    expect(changed.body.payoutsWaitUntil).toEqual(expect.any(String));
+    expect(JSON.stringify(changed.body)).not.toContain("RW00123456789012");
+    const repeated = await change(request, { idempotencyKey: "contract-payout-1" });
+    expect(repeated.body).toEqual(changed.body);
+    await change(request, { idempotencyKey: "contract-payout-2", status: 401 });
+
+    // A closed shop: its owner still reads and changes the account, and may ask for no other code.
+    await db().seller.update({ where: { id: shopA.sellerId }, data: { status: "CLOSED", visibleToShoppers: false } });
+    const closed = await call(vendorPayoutAccount.GET, "GET", path, { vendor: shopA.session });
+    expect(closed.body).toMatchObject({ version: version + 1, shopStatus: "CLOSED", account: { destinationMasked: "••••9012" } });
+    advanceSeconds(61);
+    await stepUp({ action: "VENDOR_CLOSE_SHOP", expectedVersion: version + 1 }, { status: 403 });
+    await stepUp({ action: "VENDOR_ONBOARDING_SUBMIT" }, { status: 403 });
+    const again = await stepUp({ action: ACTION, expectedVersion: version + 1, payout: momo });
+    const next = { expectedVersion: version + 1, payout: momo, stepUp: { challengeId: again.body.challengeId, code: (await vendorCode(again.body.challengeId as string)).code } };
+    const corrected = await change(next);
+    expect(corrected.body).toMatchObject({ version: version + 2, shopStatus: "CLOSED", account: { method: "MTN_MOMO_RWA", destinationMasked: "+250 7•• ••• 457", verifiedAt: null } });
+
+    // A shop that is still applying gives its account in the application, not here.
+    await db().seller.update({ where: { id: shopB.sellerId }, data: { status: "DRAFT" } });
+    await call(vendorPayoutAccount.GET, "GET", path, { vendor: shopB.session, status: 403 });
+    await stepUp({ action: ACTION, expectedVersion: 1, payout }, { vendor: shopB.session, status: 403 });
+    await change({ ...request, expectedVersion: 1 }, { vendor: shopB.session, status: 403 });
     expectConformance();
   });
 

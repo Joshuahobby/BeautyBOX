@@ -352,8 +352,8 @@ export default async function VendorDetailPage({ params }: { params: Promise<{ s
           <h2 id="vendor-close">Close this shop</h2>
           <p>
             Closing is final. The shop and its products are hidden from shoppers at once, its identity documents are deleted 90 days later,
-            and it is never opened again. What BeautyBOX owes the shop is paid to the payout account it already has, once Finance has checked
-            it: a closed shop cannot add or change one. Seller Agreement 11.4: BeautyBOX closes a shop after {CLOSE_NOTICE_DAYS} days&apos;
+            and it is never opened again. What BeautyBOX owes the shop is paid to its payout account, once Finance has checked
+            it: the owner can still add or change that account after the shop is closed. Seller Agreement 11.4: BeautyBOX closes a shop after {CLOSE_NOTICE_DAYS} days&apos;
             notice, or at once for a serious breach, a product that is not allowed, fraud, or when the law or a regulator requires it.
           </p>
           <dl className={styles.facts}>

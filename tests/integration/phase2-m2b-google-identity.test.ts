@@ -52,6 +52,7 @@ import * as pickupAddressRoute from "@/app/api/v1/vendor/pickup-address/route";
 import * as pickupAddressCancelRoute from "@/app/api/v1/vendor/pickup-address/cancel/route";
 import * as shopStatusRoute from "@/app/api/v1/vendor/shop-status/route";
 import * as closeShopRoute from "@/app/api/v1/vendor/close-shop/route";
+import * as payoutAccountRoute from "@/app/api/v1/vendor/payout-account/route";
 import * as staffMe from "@/app/api/v1/staff/me/route";
 import * as staffList from "@/app/api/v1/staff/vendors/route";
 import * as staffMfaReset from "@/app/api/v1/staff/vendors/[sellerId]/mfa-reset/route";
@@ -251,6 +252,8 @@ const VENDOR_ROUTES: [file: string, handler: unknown, method: string, url: strin
   ["shop-status/route.ts", shopStatusRoute.POST, "POST", "/vendor/shop-status", { body: {} }],
   ["close-shop/route.ts", closeShopRoute.GET, "GET", "/vendor/close-shop"],
   ["close-shop/route.ts", closeShopRoute.POST, "POST", "/vendor/close-shop", { body: {} }],
+  ["payout-account/route.ts", payoutAccountRoute.GET, "GET", "/vendor/payout-account"],
+  ["payout-account/route.ts", payoutAccountRoute.POST, "POST", "/vendor/payout-account", { body: {} }],
 ];
 /** Routes a signed-out visitor may call: sign-up, the Google intent and the public app settings. */
 const PUBLIC_VENDOR_ROUTES = ["signup/route.ts", "oauth/intent/route.ts", "app/route.ts"];
